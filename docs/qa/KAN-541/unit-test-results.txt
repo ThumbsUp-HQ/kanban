@@ -1,25 +1,38 @@
-=== KAN-542 (unit-test-results.txt) ===
-== pytest
-........................................................................ [ 68%]
-.................................................................        [100%]
-209 passed in 2.73s
-Note: agent/tests DB-backed suites (gates, sparkle, budget) error without Postgres, unrelated to providers.
-== ruff
-=== KAN-543 (unit-test-results.txt) ===
-........................................................................ [ 19%]
-........................................................................ [ 38%]
-........................................................................ [ 58%]
-........................................................................ [ 77%]
-........................................................................ [ 97%]
-..........                                                               [100%]
-370 passed in 5.49s
-=== KAN-544 (unit-test-results.txt) ===
-...........................................                              [100%]
-43 passed in 0.99s
-=== KAN-545 (unit-test-results.txt) ===
-........................................................................ [ 66%]
-.....................................                                    [100%]
-109 passed in 14.02s
-=== KAN-546 (unit-test-results.txt) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 131 items
+
+tests/agent/test_gate_harness_registration.py .......................... [ 19%]
+..                                                                       [ 21%]
+tests/agent/test_in_app_sdk_multiturn.py ............................... [ 45%]
+..................                                                       [ 58%]
+tests/agent/test_ollama_chat_tools.py ..................                 [ 72%]
+tests/agent/test_repo_context_sync.py ...............                    [ 83%]
+tests/mcp/test_gate_sync_delivery.py ...........                         [ 92%]
+tests/integration/test_ollama_transition_gate_replay.py ........../home/adamoutler/kanban/.venv/lib/python3.12/site-packages/coverage/inorout.py:560: CoverageWarning: Module agent.cli_commands.validate_transition was never imported. (module-not-imported); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-module-not-imported
+  self.warn(f"Module {pkg} was never imported.", slug="module-not-imported")
+       [100%]
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/pgvector/sqlalchemy/functions.py:7
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pgvector/sqlalchemy/functions.py:7: SAWarning: The GenericFunction 'avg' is already registered and is going to be overridden.
+    class avg(ReturnTypeFromArgs[Any]):
+
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-236 passed, 1 warning in 8.24s
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+agent/context/repo_context.py       51      7     14      4    83%   89, 101, 138-140, 144-145
+agent/providers/ollama.py          480    228    146     22    51%   101->117, 103->117, 107->117, 115-116, 124-125, 127-128, 130-131, 133-134, 139-140, 146-153, 159-176, 252->254, 254->256, 275, 279, 301, 326-328, 332-333, 335-343, 347-348, 359-404, 431-432, 459, 461-472, 531-533, 535-536, 539-540, 554-555, 557-558, 560-561, 588-630, 642, 668-718, 728-729, 731-732, 734-735, 742-788, 792-809
+agent/testing/fixtures.py          326    169    100     13    42%   87, 197-202, 211-213, 216-220, 224-226, 230-232, 235-236, 242-246, 250-252, 276, 281, 292, 294-296, 298-300, 302-304, 315->314, 317-321, 325, 334-365, 370-374, 378-409, 422-463, 533-564, 568, 584-600, 609-613, 621-625, 635-683
+agent/testing/http_cassette.py     179     54     76     20    64%   45-46, 51, 68-69, 73-74, 80-82, 84->91, 88-89, 91->exit, 99-101, 103-104, 111->exit, 122-160, 171-178, 186-190, 199, 207-208, 218-222, 234, 245, 248, 278->280, 281->283, 287->289
+agent/tools/schemas.py              67      0      4      0   100%
+----------------------------------------------------------------------------
+TOTAL                             1103    458    340     59    54%
+======================= 131 passed, 1 warning in 13.71s ========================
