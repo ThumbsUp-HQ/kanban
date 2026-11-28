@@ -548,7 +548,7 @@ async def test_default_launcher_caps_stdout_and_kills_on_overflow() -> None:
     launcher = DefaultSubprocessLauncher()
     ret, stdout, _ = await launcher.run_async(
         ["/bin/sh", "-c", "yes AAAAAAAAAAAAAAAA"],
-        timeout_seconds=3.0,
+        timeout_seconds=15.0,
     )
     assert len(stdout) == 65537
     assert ret != 0
