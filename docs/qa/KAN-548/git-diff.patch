@@ -1,0 +1,3072 @@
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index 02625992..95512602 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -391,6 +391,10 @@ class GateWorkerRunner:
+                 "system_instructions_md": (agent_def.system_instructions_md if agent_def else ""),
+                 "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
+             }
++            if repo_ctx is not None:
++                from kanban.repos.mirror import resolve_mirror_base_dir  # noqa: PLC0415
++
++                agent_dict["allowed_mirror_root"] = str(resolve_mirror_base_dir())
+ 
+             live_provider = None
+             if (
+diff --git a/agent/gates/worker.py b/agent/gates/worker.py
+index ea10cbcd..660cf9f5 100644
+--- a/agent/gates/worker.py
++++ b/agent/gates/worker.py
+@@ -15,6 +15,8 @@ from agent.context.transition_context import (
+ )
+ from agent.context.verdict import VerdictParseError, parse_verdict_output
+ from agent.providers.errors import ProviderTimeout
++from kanban.security.scrubber import scrub_text
++from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+@@ -53,6 +55,17 @@ class GateCoordinatorProtocol(Protocol):
+         ...
+ 
+ 
++def _accepts_detail(func: Callable[..., object]) -> bool:
++    """Return True if the callable accepts a ``detail`` keyword argument."""
++    try:
++        params = inspect.signature(func).parameters
++    except (TypeError, ValueError):
++        return False
++    return "detail" in params or any(
++        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
++    )
++
++
+ class HarnessRegistry:
+     """Registry of pluggable execution harnesses keyed by harness_kind."""
+ 
+@@ -120,6 +133,47 @@ class GateWorker:
+         self._coordinator = coordinator
+         self._entity_loader = entity_loader
+ 
++    async def _record_failure(
++        self,
++        execution_id: str,
++        hook_id: str,
++        code: str,
++        exc: BaseException | None = None,
++        *,
++        legacy_append: bool = True,
++    ) -> None:
++        """Record a failure with a bounded code and scrubbed detail (3-arg mocks supported)."""
++        if self._coordinator is None:
++            return
++        func = getattr(self._coordinator, "record_failure", None)
++        if func is None:
++            return
++        detail = scrub_text(str(exc))[:16384] if exc is not None and str(exc) else None
++        accepts_detail = False
++        if detail is None or (not legacy_append and not _accepts_detail(func)):
++            res = func(
++                execution_id,
++                hook_id,
++                code,
++                **({"detail": detail} if detail and _accepts_detail(func) else {}),
++            )
++            if inspect.isawaitable(res):
++                await res
++            return
++        try:
++            params = inspect.signature(func).parameters
++            accepts_detail = "detail" in params or any(
++                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
++            )
++        except (TypeError, ValueError):
++            accepts_detail = False
++        if accepts_detail:
++            res = func(execution_id, hook_id, code, detail=detail)
++        else:
++            res = func(execution_id, hook_id, f"{code}: {detail}" if detail else code)
++        if inspect.isawaitable(res):
++            await res
++
+     async def _invoke_coordinator(self, method_name: str, *args: object) -> None:
+         """Safely invoke synchronous or asynchronous coordinator methods."""
+         if self._coordinator is None:
+@@ -189,7 +243,7 @@ class GateWorker:
+         mcp_urls = getattr(event, "mcp_urls", None) or payload.get("mcp_urls")
+         return execution, issue, agent_def, repo_context, mcp_urls
+ 
+-    async def handle_dispatch(self, event: object) -> None:
++    async def handle_dispatch(self, event: object) -> None:  # noqa: C901
+         """Handle a single workflow.gate.dispatch event."""
+         payload: dict[str, Any] = (
+             event
+@@ -206,8 +260,7 @@ class GateWorker:
+         try:
+             execution, issue, agent_def, repo_ctx, mcp_urls = await self._resolve_entities(event)
+         except Exception as exc:  # noqa: BLE001
+-            fail_code = f"ENTITY_LOAD_FAILED: {exc}"
+-            await self._invoke_coordinator("record_failure", execution_id, hook_id, fail_code)
++            await self._record_failure(execution_id, hook_id, "ENTITY_LOAD_FAILED", exc)
+             return
+ 
+         if not execution_id and execution:
+@@ -225,32 +278,42 @@ class GateWorker:
+         )
+         harness = self._registry.get(str(harness_kind))
+         if harness is None:
+-            await self._invoke_coordinator(
+-                "record_failure", execution_id, hook_id, "HARNESS_UNAVAILABLE"
+-            )
++            await self._record_failure(execution_id, hook_id, "HARNESS_UNAVAILABLE")
+             return
+ 
+         event_dict: dict[str, Any] = event if isinstance(event, dict) else {}
+-        timeout_ms = (
++        raw_timeout = (
+             event_dict.get("timeout_ms")
+             or getattr(agent_def, "timeout_ms", None)
+             or (agent_def.get("timeout_ms") if isinstance(agent_def, dict) else None)
+             or 60_000
+         )
++        try:
++            timeout_ms = resolve_effective_gate_timeout_ms(
++                hook_timeout_ms=int(raw_timeout),
++                project_default_timeout_ms=None,
++                agent_timeout_ms=None,
++            )
++        except (TypeError, ValueError):
++            timeout_ms = resolve_effective_gate_timeout_ms(
++                hook_timeout_ms=None, project_default_timeout_ms=None, agent_timeout_ms=None
++            )
+ 
+-        ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp_urls)
++        ctx: RenderedContext | None = None
+         try:
++            try:
++                ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp_urls)
++            except Exception as exc:  # noqa: BLE001
++                await self._record_failure(execution_id, hook_id, "CONTEXT_BUILD_FAILED", exc)
++                return
+             try:
+                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
+                     raw_output = await harness.run(ctx, agent_def)
+             except (TimeoutError, ProviderTimeout):
+-                await self._invoke_coordinator(
+-                    "record_failure", execution_id, hook_id, "GATE_TIMEOUT"
+-                )
++                await self._record_failure(execution_id, hook_id, "GATE_TIMEOUT")
+                 return
+             except Exception as exc:  # noqa: BLE001
+-                fail_code = f"HARNESS_ERROR: {exc}"
+-                await self._invoke_coordinator("record_failure", execution_id, hook_id, fail_code)
++                await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
+                 return
+ 
+             try:
+@@ -259,9 +322,11 @@ class GateWorker:
+                     "record_decision", execution_id, hook_id, result.decision
+                 )
+             except VerdictParseError as exc:
+-                await self._invoke_coordinator("record_failure", execution_id, hook_id, exc.code)
++                await self._record_failure(
++                    execution_id, hook_id, exc.code, exc, legacy_append=False
++                )
+             except Exception as exc:  # noqa: BLE001
+-                fail_code = f"VERDICT_MALFORMED: {exc}"
+-                await self._invoke_coordinator("record_failure", execution_id, hook_id, fail_code)
++                await self._record_failure(execution_id, hook_id, "VERDICT_MALFORMED", exc)
+         finally:
+-            ctx.destroy()
++            if ctx is not None:
++                ctx.destroy()
+diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
+index c9f05165..8c8f06e7 100644
+--- a/agent/harnesses/in_app_sdk.py
++++ b/agent/harnesses/in_app_sdk.py
+@@ -478,14 +478,12 @@ class InAppSdkHarness:
+         repo_toolkit: BareGitRepoToolkit | None = None
+         repo_ctx = ctx.repo_context
+         if repo_access_mode != "none" and repo_ctx is not None:
+-            mirror_path = repo_ctx.mirror_path or repo_ctx.mount_path
+-            try:
+-                repo_toolkit = BareGitRepoToolkit(
+-                    mirror_path=mirror_path,
+-                    head_commit=repo_ctx.head_commit,
+-                )
+-            except (RepoToolPolicyError, OSError, ValueError):
+-                repo_toolkit = None
++            # Fail closed: invalid/missing mirror raises RepoToolPolicyError/ValueError/OSError.
++            repo_toolkit = BareGitRepoToolkit(
++                mirror_path=repo_ctx.mirror_path or "",
++                head_commit=repo_ctx.head_commit,
++                allowed_mirror_root=agent_dict.get("allowed_mirror_root"),
++            )
+ 
+         mcp_toolkit = EphemeralMcpReadToolkit(
+             mcp_access=ctx.mcp_access,
+diff --git a/agent/providers/gemini.py b/agent/providers/gemini.py
+index 61a24100..6dd3a0a2 100644
+--- a/agent/providers/gemini.py
++++ b/agent/providers/gemini.py
+@@ -3,6 +3,9 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import ipaddress
++import json
+ import time
+ from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+ 
+@@ -12,6 +15,10 @@ from google.genai import errors, types
+ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+ 
+ from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ChatTurnResponse,
+     CompletionRequest,
+     EmbedBatchRequest,
+     HealthStatus,
+@@ -19,6 +26,7 @@ from agent.providers.base import (
+     StreamChunk,
+     StructuredRequest,
+     StructuredResponse,
++    ToolCallingProvider,
+ )
+ from agent.providers.errors import (
+     ProviderError,
+@@ -29,7 +37,14 @@ from agent.providers.errors import (
+     ProviderSchemaError,
+     ProviderTimeout,
+ )
++from agent.providers.openai_provider import enforce_response_cap
+ from agent.providers.schema_utils import clean_gemini_schema, strip_think_tags
++from kanban.ai_config.net_guard import (
++    is_hard_denied,
++    is_local_or_private_ip,
++    is_private_lan_hostname,
++)
++from kanban.security.scrubber import scrub_text
+ 
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator
+@@ -47,6 +62,98 @@ TModel = TypeVar("TModel", bound=BaseModel)
+ 
+ _MAX_BATCH_SIZE: int = 64
+ _MAX_INPUT_CHARS: int = 8192
++_MAX_TOOL_CALLS: int = 8
++_MAX_TOOL_ARGS_BYTES: int = 64 * 1024
++_MAX_ERROR_CHARS: int = 512
++_HTTP_REDIRECT_MIN: int = 300
++_HTTP_REDIRECT_MAX: int = 400
++
++
++def _check_custom_base_url(base_url: HttpUrl | None) -> None:
++    """Reject metadata/link-local targets and cleartext non-local custom base URLs."""
++    if base_url is None:
++        return
++    host = (base_url.host or "").strip("[]").lower()
++    try:
++        ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(host)
++    except ValueError:
++        ip = None
++    if ip is not None and is_hard_denied(ip):
++        msg = f"base_url targets a denied address '{host}'"
++        raise ProviderPolicyError(msg, code="BASE_URL_DENIED")
++    local = is_local_or_private_ip(ip) if ip is not None else is_private_lan_hostname(host)
++    if base_url.scheme != "https" and not local:
++        msg = "base_url must use HTTPS unless targeting loopback or private LAN"
++        raise ProviderPolicyError(msg, code="BASE_URL_DENIED")
++
++
++def _contents_from_messages(  # noqa: C901
++    messages: tuple[ChatMessage, ...],
++) -> tuple[str | None, list[types.Content]]:
++    """Map ChatMessages to (system_instruction, contents) coalescing consecutive user turns."""
++    system: list[str] = []
++    contents: list[types.Content] = []
++    names: dict[str, str] = {}
++
++    def add(role: str, parts: list[types.Part]) -> None:
++        if contents and contents[-1].role == role == "user":
++            contents[-1].parts = [*(contents[-1].parts or []), *parts]
++        else:
++            contents.append(types.Content(role=role, parts=parts))
++
++    for m in messages:
++        if m.role == "system":
++            system.append(m.content)
++        elif m.role == "user":
++            add("user", [types.Part.from_text(text=m.content)])
++        elif m.role == "assistant":
++            parts: list[types.Part] = []
++            if m.content:
++                parts.append(types.Part.from_text(text=m.content))
++            for tc in m.tool_calls:
++                if tc.id:
++                    names[tc.id] = tc.name
++                parts.append(
++                    types.Part(
++                        function_call=types.FunctionCall(
++                            id=tc.id, name=tc.name, args=dict(tc.arguments)
++                        )
++                    )
++                )
++            if parts:
++                add("model", parts)
++        else:
++            name = m.tool_name or names.get(m.tool_call_id or "", "") or "tool"
++            add(
++                "user",
++                [
++                    types.Part(
++                        function_response=types.FunctionResponse(
++                            id=m.tool_call_id, name=name, response={"result": m.content}
++                        )
++                    )
++                ],
++            )
++    return ("\n\n".join(system) or None), contents
++
++
++def _extract_function_calls(parts: list[types.Part], allowed: frozenset[str]) -> list[ChatToolCall]:
++    """Extract structured function_call parts only, enforcing count, allowlist and size caps."""
++    found = [p.function_call for p in parts if p.function_call is not None]
++    if len(found) > _MAX_TOOL_CALLS:
++        msg = f"Gemini returned {len(found)} tool calls (max {_MAX_TOOL_CALLS})"
++        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
++    calls: list[ChatToolCall] = []
++    for fc in found:
++        if not fc.name or fc.name not in allowed:
++            msg = "Gemini tool call names an undeclared tool"
++            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
++        args = fc.args if fc.args is not None else {}
++        if len(json.dumps(args).encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
++            msg = "Gemini tool call arguments too large"
++            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
++        calls.append(ChatToolCall(id=fc.id, name=fc.name, arguments=args))
++    return calls
+ 
+ 
+ class SafetySetting(BaseModel):
+@@ -174,7 +281,7 @@ class GeminiSettings(BaseModel):
+         return self
+ 
+ 
+-class GeminiProvider(LLMProvider):
++class GeminiProvider(LLMProvider, ToolCallingProvider):
+     """Google Gemini LLM provider adapter wrapping google-genai SDK."""
+ 
+     def __init__(
+@@ -189,6 +296,8 @@ class GeminiProvider(LLMProvider):
+ 
+         async_client_args: dict[str, object] = {
+             "trust_env": False,
++            "follow_redirects": False,
++            "event_hooks": {"response": [enforce_response_cap]},
+         }
+         if transport is not None:
+             async_client_args["transport"] = transport
+@@ -284,20 +393,28 @@ class GeminiProvider(LLMProvider):
+     def _redact(self, message: str) -> str:
+         """Redact configured API key if present in string message."""
+         if self._settings.api_key is not None:
+-            return message.replace(self._settings.api_key.get_secret_value(), "[REDACTED]")
+-        return message
++            message = message.replace(self._settings.api_key.get_secret_value(), "[REDACTED]")
++        return scrub_text(message)[:_MAX_ERROR_CHARS]
+ 
+-    def _translate_error(self, exc: Exception) -> Exception:
++    def _translate_error(self, exc: Exception) -> Exception:  # noqa: PLR0911
+         """Map upstream SDK and network exceptions to typed ProviderError instances."""
+         if isinstance(exc, ProviderError):
+             return exc
++        if isinstance(exc.__cause__, ProviderError):
++            return exc.__cause__
+         if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+             return ProviderTimeout(self._redact(str(exc)))
+         if isinstance(exc, errors.APIError):
+             status = int(exc.code) if exc.code else 500
++            if _HTTP_REDIRECT_MIN <= status < _HTTP_REDIRECT_MAX:
++                return ProviderProtocolError(
++                    f"Redirect refused ({status})", code="REDIRECT_REFUSED"
++                )
+             msg = exc.message or str(exc)
+             return ProviderHTTPError(self._redact(msg), status=status)
+         if isinstance(exc, httpx.HTTPStatusError):
++            if _HTTP_REDIRECT_MIN <= exc.response.status_code < _HTTP_REDIRECT_MAX:
++                return ProviderProtocolError("Redirect refused", code="REDIRECT_REFUSED")
+             return ProviderHTTPError(
+                 self._redact(str(exc)),
+                 status=exc.response.status_code,
+@@ -457,6 +574,76 @@ class GeminiProvider(LLMProvider):
+             completion_tokens=completion_tokens,
+         )
+ 
++    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++        """Run one tool-calling chat turn; tool calls come only from structured parts."""
++        if req.model not in self._settings.model_allowlist:
++            msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
++            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
++        _check_custom_base_url(self._settings.base_url)
++        system, contents = _contents_from_messages(req.messages)
++        config = types.GenerateContentConfig(
++            temperature=req.temperature,
++            max_output_tokens=req.max_output_tokens,
++            safety_settings=self._build_safety_settings(),
++            system_instruction=system,
++        )
++        if req.think is False:
++            config.thinking_config = types.ThinkingConfig(thinking_budget=0)
++        if req.tools:
++            config.tools = [
++                types.Tool(
++                    function_declarations=[
++                        types.FunctionDeclaration(
++                            name=t.name,
++                            description=t.description,
++                            parameters_json_schema=clean_gemini_schema(t.parameters),
++                        )
++                        for t in req.tools
++                    ]
++                )
++            ]
++        elif req.response_model is not None:
++            config.response_mime_type = "application/json"
++            config.response_schema = clean_gemini_schema(req.response_model)
++        allowed = frozenset(t.name for t in req.tools)
++        t0 = time.monotonic()
++        try:
++            async with asyncio.timeout(
++                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
++            ):
++                resp = await self._client.aio.models.generate_content(
++                    model=req.model,
++                    contents=cast("Any", contents),
++                    config=config,
++                )
++        except Exception as exc:
++            raise self._translate_error(exc) from exc
++        latency_ms = (time.monotonic() - t0) * 1000.0
++        self._check_safety(resp)
++
++        parts: list[types.Part] = []
++        if resp.candidates and resp.candidates[0].content:
++            parts = list(resp.candidates[0].content.parts or [])
++        raw_content = "".join(p.text for p in parts if p.text and not getattr(p, "thought", False))
++        thinking = "".join(p.text for p in parts if p.text and getattr(p, "thought", False))
++        tool_calls = _extract_function_calls(parts, allowed)
++        fr = resp.candidates[0].finish_reason if resp.candidates else None
++        usage = resp.usage_metadata
++        return ChatTurnResponse(
++            message=ChatMessage(
++                role="assistant",
++                content=strip_think_tags(raw_content),
++                thinking=thinking or None,
++                tool_calls=tuple(tool_calls),
++            ),
++            raw_content=raw_content,
++            done_reason=str(getattr(fr, "value", fr)).lower() if fr is not None else None,
++            ttft_ms=latency_ms,
++            total_latency_ms=latency_ms,
++            prompt_tokens=(usage.prompt_token_count or 0) if usage else 0,
++            completion_tokens=(usage.candidates_token_count or 0) if usage else 0,
++        )
++
+     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
+         """Generate batch vector embeddings with input length checks."""
+         if req.model not in self._settings.model_allowlist:
+diff --git a/agent/providers/ollama.py b/agent/providers/ollama.py
+index d180a185..d9da3605 100644
+--- a/agent/providers/ollama.py
++++ b/agent/providers/ollama.py
+@@ -3,8 +3,10 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import ipaddress
+ import json
++import random
+ import time
+ import urllib.parse
+ from ipaddress import (  # Runtime Pydantic field resolution
+@@ -41,7 +43,7 @@ from agent.providers.errors import (
+     ProviderUnavailable,
+ )
+ from agent.providers.net_guard import Resolver, resolve_and_pin
+-from agent.providers.schema_utils import dereference_json_schema, strip_think_tags
++from agent.providers.schema_utils import clean_ollama_schema, strip_think_tags
+ from kanban.security.scrubber import scrub_text
+ 
+ if TYPE_CHECKING:
+@@ -174,6 +176,18 @@ def _parse_embeddings_data(embeddings_raw: object) -> list[list[float]]:
+     return embeddings
+ 
+ 
++_HTTP_INTERNAL_ERROR = 500
++_RETRYABLE_STATUSES: frozenset[int] = frozenset({502, 503, 504})
++_RETRY_BACKOFFS_S: tuple[float, ...] = (0.2, 0.5)
++_PARSER_ERROR_MARKERS: tuple[str, ...] = (
++    "xml syntax error",
++    "unexpected eof",
++    "error parsing tool call",
++    "unmarshal",
++    "invalid character",
++)
++
++
+ def _safe_body(response: httpx.Response) -> str:
+     """Return a truncated, secret-scrubbed error body."""
+     return scrub_text(response.text[:_MAX_ERROR_BODY_CHARS])
+@@ -229,6 +243,7 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
+         out["tool_calls"] = [
+             {
+                 **({"id": c.id} if c.id else {}),
++                "type": "function",
+                 "function": {"name": c.name, "arguments": c.arguments},
+             }
+             for c in m.tool_calls
+@@ -326,6 +341,11 @@ class OllamaProvider(LLMProvider):
+                     retry_s = None
+             msg = f"Ollama rate limit exceeded (HTTP 429): {_safe_body(response)}"
+             raise ProviderHTTPError(msg, status=_HTTP_TOO_MANY_REQUESTS, retry_after_s=retry_s)
++        if response.status_code == _HTTP_INTERNAL_ERROR:
++            body = _safe_body(response)
++            if any(m in body.lower() for m in _PARSER_ERROR_MARKERS):
++                msg = f"Ollama produced malformed output (HTTP 500): {body}"
++                raise ProviderProtocolError(msg, code="MALFORMED_PROVIDER_OUTPUT")
+         if response.status_code >= _HTTP_BAD_REQUEST:
+             msg = f"Ollama returned HTTP {response.status_code}: {_safe_body(response)}"
+             raise ProviderHTTPError(msg, status=response.status_code)
+@@ -420,6 +440,39 @@ class OllamaProvider(LLMProvider):
+                 content=bytes(buf),
+             )
+ 
++    async def _post_with_availability_retry(
++        self,
++        url: str,
++        payload: dict[str, Any],
++        headers: dict[str, str],
++        extensions: dict[str, Any],
++        timeout: float | None,  # noqa: ASYNC109
++    ) -> httpx.Response:
++        """POST with max 3 attempts; retry only 502/503/504, ConnectError, RemoteProtocolError."""
++        deadline = time.monotonic() + timeout if timeout is not None else None
++        attempt = 0
++        while True:
++            remaining = None if deadline is None else max(deadline - time.monotonic(), 0.0)
++            try:
++                response = await self._post_bounded(url, payload, headers, extensions, remaining)
++                if response.status_code in _RETRYABLE_STATUSES:
++                    self._handle_error_response(response)
++            except (ProviderHTTPError, httpx.ConnectError, httpx.RemoteProtocolError) as err:
++                if isinstance(err, ProviderHTTPError) and err.status not in _RETRYABLE_STATUSES:
++                    raise
++                if attempt >= len(_RETRY_BACKOFFS_S):
++                    raise
++                delay = _RETRY_BACKOFFS_S[attempt] * (0.75 + random.random() * 0.5)  # noqa: S311
++                if deadline is not None:
++                    left = deadline - time.monotonic()
++                    if left <= 0:
++                        raise
++                    delay = min(delay, left)
++                attempt += 1
++                await asyncio.sleep(delay)
++            else:
++                return response
++
+     async def chat_turn(  # noqa: C901, PLR0912, PLR0915
+         self,
+         req: ChatTurnRequest,
+@@ -445,13 +498,13 @@ class OllamaProvider(LLMProvider):
+                     "function": {
+                         "name": t.name,
+                         "description": t.description,
+-                        "parameters": t.parameters,
++                        "parameters": clean_ollama_schema(t.parameters),
+                     },
+                 }
+                 for t in req.tools
+             ]
+         elif req.response_model is not None:
+-            payload["format"] = dereference_json_schema(req.response_model.model_json_schema())
++            payload["format"] = clean_ollama_schema(req.response_model)
+         if req.think is not None:
+             payload["think"] = req.think
+ 
+@@ -465,7 +518,9 @@ class OllamaProvider(LLMProvider):
+                 timeout = None
+                 if deadline_s is not None:
+                     timeout = max(deadline_s - (time.perf_counter() - t0), 0.001)
+-                response = await self._post_bounded(url, payload, headers, extensions, timeout)
++                response = await self._post_with_availability_retry(
++                    url, payload, headers, extensions, timeout
++                )
+                 if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
+                     del payload["think"]
+                     continue
+@@ -587,7 +642,7 @@ class OllamaProvider(LLMProvider):
+             messages.append({"role": "system", "content": req.system_prompt})
+         messages.append({"role": "user", "content": req.prompt})
+ 
+-        schema = dereference_json_schema(req.response_model.model_json_schema())
++        schema = clean_ollama_schema(req.response_model)
+         payload: dict[str, Any] = {
+             "model": req.model,
+             "messages": messages,
+@@ -607,7 +662,9 @@ class OllamaProvider(LLMProvider):
+             budget = req.max_output_tokens
+             retried_length = False
+             while True:
+-                response = await self._post_bounded(url, payload, headers, extensions, req_timeout)
++                response = await self._post_with_availability_retry(
++                    url, payload, headers, extensions, req_timeout
++                )
+                 if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
+                     del payload["think"]
+                     continue
+diff --git a/agent/providers/openai_provider.py b/agent/providers/openai_provider.py
+index 92dd0a6b..d10fce8d 100644
+--- a/agent/providers/openai_provider.py
++++ b/agent/providers/openai_provider.py
+@@ -3,6 +3,7 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import contextlib
+ import ipaddress
+ import json
+@@ -15,6 +16,10 @@ from openai import AsyncOpenAI
+ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+ 
+ from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ChatTurnResponse,
+     CompletionRequest,
+     EmbedBatchRequest,
+     HealthStatus,
+@@ -22,6 +27,7 @@ from agent.providers.base import (
+     StreamChunk,
+     StructuredRequest,
+     StructuredResponse,
++    ToolCallingProvider,
+ )
+ from agent.providers.errors import (
+     ProviderError,
+@@ -33,12 +39,17 @@ from agent.providers.errors import (
+     ProviderTimeout,
+     ProviderUnavailable,
+ )
+-from agent.providers.schema_utils import make_strict_json_schema, strip_think_tags
++from agent.providers.schema_utils import (
++    dereference_json_schema,
++    make_strict_json_schema,
++    strip_think_tags,
++)
+ from kanban.ai_config.net_guard import (
+     is_hard_denied,
+     is_local_or_private_ip,
+     is_private_lan_hostname,
+ )
++from kanban.security.scrubber import scrub_text
+ 
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator
+@@ -55,6 +66,94 @@ _HTTP_REDIRECT_MIN: int = 300
+ _HTTP_REDIRECT_MAX: int = 400
+ _HTTP_TOO_MANY_REQUESTS: int = 429
+ _HTTP_SERVER_ERROR_MIN: int = 500
++_MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024
++_MAX_TOOL_CALLS: int = 8
++_MAX_TOOL_ARGS_BYTES: int = 64 * 1024
++_MAX_ERROR_CHARS: int = 512
++
++
++async def enforce_response_cap(response: httpx.Response) -> None:
++    """Refuse oversized non-streaming bodies (declared or actual) beyond 8 MiB."""
++    if "text/event-stream" in response.headers.get("content-type", ""):
++        return
++    declared = response.headers.get("content-length", "")
++    if declared.isdigit() and int(declared) > _MAX_RESPONSE_BYTES:
++        msg = "Upstream response exceeds 8 MiB cap"
++        raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
++    chunks: list[bytes] = []
++    total = 0
++    async for chunk in response.aiter_bytes():
++        total += len(chunk)
++        if total > _MAX_RESPONSE_BYTES:
++            await response.aclose()
++            msg = "Upstream response exceeds 8 MiB cap"
++            raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
++        chunks.append(chunk)
++    response._content = b"".join(chunks)  # noqa: SLF001  # re-arm body for the SDK reader
++
++
++def _parse_openai_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
++    """Validate structured tool_calls against allowlist, count and size caps."""
++    if not raw:
++        return ()
++    items = list(raw) if isinstance(raw, (list, tuple)) else []
++    if len(items) > _MAX_TOOL_CALLS:
++        msg = f"OpenAI returned {len(items)} tool calls (max {_MAX_TOOL_CALLS})"
++        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
++    calls: list[ChatToolCall] = []
++    for item in items:
++        fn = getattr(item, "function", None)
++        name = getattr(fn, "name", None)
++        if not isinstance(name, str) or name not in allowed:
++            msg = "OpenAI tool call names an undeclared tool"
++            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
++        raw_args = getattr(fn, "arguments", "") or ""
++        if not isinstance(raw_args, str):
++            msg = "OpenAI tool call arguments are not a JSON string"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
++        if len(raw_args.encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
++            msg = "OpenAI tool call arguments too large"
++            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
++        try:
++            args = json.loads(raw_args) if raw_args.strip() else {}
++        except json.JSONDecodeError as err:
++            msg = "OpenAI tool call arguments are malformed JSON"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR") from err
++        if not isinstance(args, dict):
++            msg = "OpenAI tool call arguments are not an object"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
++        call_id = getattr(item, "id", None)
++        calls.append(
++            ChatToolCall(
++                id=call_id if isinstance(call_id, str) else None, name=name, arguments=args
++            )
++        )
++    return tuple(calls)
++
++
++def _message_to_openai(m: ChatMessage) -> dict[str, Any]:
++    """Map one ChatMessage to an OpenAI chat wire message."""
++    if m.role == "tool":
++        return {"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content}
++    if m.role != "assistant":
++        return {"role": m.role, "content": m.content}
++    out: dict[str, Any] = {
++        "role": "assistant",
++        "content": m.content or (None if m.tool_calls else ""),
++    }
++    if m.tool_calls:
++        out["tool_calls"] = [
++            {
++                "id": tc.id or f"call_{i}",
++                "type": "function",
++                "function": {
++                    "name": tc.name,
++                    "arguments": json.dumps(tc.arguments, separators=(",", ":")),
++                },
++            }
++            for i, tc in enumerate(m.tool_calls)
++        ]
++    return out
+ 
+ 
+ def _validate_openai_base_url(url: HttpUrl) -> bool:
+@@ -132,7 +231,7 @@ def _raise_ttft_timeout(ttft_ms: float, deadline: int) -> NoReturn:
+     raise ProviderTimeout(msg, code="TIMEOUT")
+ 
+ 
+-class OpenAIProvider(LLMProvider):
++class OpenAIProvider(LLMProvider, ToolCallingProvider):
+     """Vendor-neutral LLM provider adapter for OpenAI and compatible inference endpoints."""
+ 
+     def __init__(
+@@ -151,6 +250,7 @@ class OpenAIProvider(LLMProvider):
+             transport=transport,
+             trust_env=False,
+             follow_redirects=False,
++            event_hooks={"response": [enforce_response_cap]},
+         )
+         api_key_val = (
+             settings.api_key.get_secret_value()
+@@ -211,10 +311,22 @@ class OpenAIProvider(LLMProvider):
+             **extra,
+         }
+ 
+-    def _map_and_raise(self, exc: Exception) -> NoReturn:
++    def _scrub(self, text: str) -> str:
++        """Remove the configured API key and secret patterns; cap at 512 chars."""
++        key = self._settings.api_key.get_secret_value() if self._settings.api_key else ""
++        if key:
++            text = text.replace(key, "[REDACTED]")
++        return scrub_text(text)[:_MAX_ERROR_CHARS]
++
++    def _map_and_raise(self, exc: Exception) -> NoReturn:  # noqa: C901
+         """Map upstream OpenAI SDK and HTTPX exceptions to typed ProviderError hierarchy."""
+         if isinstance(exc, ProviderError):
+             raise exc
++        cause = exc.__cause__
++        if isinstance(cause, ProviderError):
++            raise cause from exc
++        if isinstance(exc, TimeoutError):
++            raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
+ 
+         if isinstance(exc, openai.APIStatusError):
+             status = exc.status_code
+@@ -227,22 +339,26 @@ class OpenAIProvider(LLMProvider):
+                     with contextlib.suppress(ValueError):
+                         retry_after = float(exc.response.headers["retry-after"])
+                 raise ProviderHTTPError(
+-                    str(exc),
++                    self._scrub(str(exc)),
+                     status=_HTTP_TOO_MANY_REQUESTS,
+                     retry_after_s=retry_after,
+                     code="RATE_LIMITED",
+                 ) from exc
+             if status >= _HTTP_SERVER_ERROR_MIN:
+-                raise ProviderHTTPError(str(exc), status=status, code="UPSTREAM_5XX") from exc
+-            raise ProviderHTTPError(str(exc), status=status, code="HTTP_ERROR") from exc
++                raise ProviderHTTPError(
++                    self._scrub(str(exc)), status=status, code="UPSTREAM_5XX"
++                ) from exc
++            raise ProviderHTTPError(
++                self._scrub(str(exc)), status=status, code="HTTP_ERROR"
++            ) from exc
+ 
+         if isinstance(exc, (openai.APITimeoutError, httpx.TimeoutException)):
+-            raise ProviderTimeout(str(exc), code="TIMEOUT") from exc
++            raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
+ 
+         if isinstance(exc, (openai.APIConnectionError, httpx.ConnectError)):
+-            raise ProviderUnavailable(str(exc), code="UNAVAILABLE") from exc
++            raise ProviderUnavailable(self._scrub(str(exc)), code="UNAVAILABLE") from exc
+ 
+-        raise ProviderError(str(exc), code="PROVIDER_ERROR") from exc
++        raise ProviderError(self._scrub(str(exc)), code="PROVIDER_ERROR") from exc
+ 
+     async def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
+         """Stream token-by-token completion chunks from OpenAI chat completion."""
+@@ -336,6 +452,71 @@ class OpenAIProvider(LLMProvider):
+             completion_tokens=completion_tokens,
+         )
+ 
++    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++        """Run one tool-calling chat turn; tool calls come only from structured fields."""
++        if req.model not in self._settings.model_allowlist:
++            msg = f"Model '{req.model}' is not in allowlist"
++            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
++        kwargs: dict[str, Any] = {
++            "model": req.model,
++            "messages": [_message_to_openai(m) for m in req.messages],
++            "store": False,
++            "temperature": req.temperature,
++            "max_tokens": req.max_output_tokens,
++        }
++        if req.tools:
++            kwargs["tools"] = [
++                {
++                    "type": "function",
++                    "function": {
++                        "name": t.name,
++                        "description": t.description,
++                        "parameters": dereference_json_schema(t.parameters),
++                    },
++                }
++                for t in req.tools
++            ]
++        elif req.response_model is not None:
++            kwargs["response_format"] = {
++                "type": "json_schema",
++                "json_schema": {
++                    "name": req.response_model.__name__,
++                    "strict": True,
++                    "schema": _make_strict_json_schema(req.response_model, dereference=True),
++                },
++            }
++        allowed = frozenset(t.name for t in req.tools)
++        t0 = time.perf_counter()
++        try:
++            async with asyncio.timeout(
++                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
++            ):
++                resp = await self._client.chat.completions.create(**kwargs)
++        except Exception as exc:  # noqa: BLE001  # Map all exceptions to ProviderError
++            self._map_and_raise(exc)
++        latency_ms = (time.perf_counter() - t0) * 1000.0
++        if not resp.choices:
++            msg = "OpenAI returned empty choices list"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
++        choice = resp.choices[0]
++        if getattr(choice.message, "refusal", None):
++            raise ProviderRefusal(self._scrub(str(choice.message.refusal)), code="REFUSAL")
++        tool_calls = _parse_openai_tool_calls(getattr(choice.message, "tool_calls", None), allowed)
++        raw_content = choice.message.content or ""
++        return ChatTurnResponse(
++            message=ChatMessage(
++                role="assistant",
++                content=strip_think_tags(raw_content),
++                tool_calls=tool_calls,
++            ),
++            raw_content=raw_content,
++            done_reason=choice.finish_reason,
++            ttft_ms=latency_ms,
++            total_latency_ms=latency_ms,
++            prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
++            completion_tokens=resp.usage.completion_tokens if resp.usage else 0,
++        )
++
+     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
+         """Generate batch vector embeddings for up to 64 inputs."""
+         if req.model not in self._settings.model_allowlist:
+@@ -370,5 +551,5 @@ class OpenAIProvider(LLMProvider):
+                 ok=False,
+                 latency_ms=latency,
+                 models=(),
+-                detail=str(exc),
++                detail=self._scrub(str(exc)),
+             )
+diff --git a/agent/providers/schema_utils.py b/agent/providers/schema_utils.py
+index 8250cf70..d42dcf03 100644
+--- a/agent/providers/schema_utils.py
++++ b/agent/providers/schema_utils.py
+@@ -13,6 +13,7 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "clean_gemini_schema",
++    "clean_ollama_schema",
+     "dereference_json_schema",
+     "make_strict_json_schema",
+     "strip_think_tags",
+@@ -85,6 +86,55 @@ def dereference_json_schema(schema: dict[str, Any]) -> dict[str, Any]:  # noqa:
+     return schema_copy
+ 
+ 
++_OLLAMA_STRIP: frozenset[str] = frozenset({"$defs", "definitions", "title", "default", "$schema"})
++_GEMINI_STRIP: frozenset[str] = _OLLAMA_STRIP | {"additionalProperties"}
++
++
++def _collapse_nullable(node: dict[str, Any]) -> dict[str, Any]:
++    """Collapse anyOf unions with null branches into the single remaining branch."""
++    branches = node.get("anyOf")
++    if not isinstance(branches, list):
++        return node
++    non_null = [b for b in branches if not (isinstance(b, dict) and b.get("type") == "null")]
++    if len(non_null) == 1 and isinstance(non_null[0], dict):
++        rest = {k: v for k, v in node.items() if k != "anyOf"}
++        return {**non_null[0], **rest}
++    if len(non_null) != len(branches) and non_null:
++        return {**{k: v for k, v in node.items() if k != "anyOf"}, "anyOf": non_null}
++    return node
++
++
++def _strip_node(node: Any, strip: frozenset[str]) -> Any:  # noqa: ANN401
++    if isinstance(node, dict):
++        cleaned: dict[str, Any] = {}
++        for k, v in node.items():
++            if k in strip:
++                continue
++            if k == "properties" and isinstance(v, dict):
++                cleaned[k] = {pk: _strip_node(pv, strip) for pk, pv in v.items()}
++            else:
++                cleaned[k] = _strip_node(v, strip)
++        return _collapse_nullable(cleaned)
++    if isinstance(node, list):
++        return [_strip_node(i, strip) for i in node]
++    return node
++
++
++def _clean(raw: dict[str, Any], strip: frozenset[str]) -> dict[str, Any]:
++    res = _strip_node(dereference_json_schema(raw), strip)
++    return res if isinstance(res, dict) else {}
++
++
++def clean_ollama_schema(schema: dict[str, Any] | type[BaseModel]) -> dict[str, Any]:
++    """Produce flat Ollama-safe schema: no $defs/$ref/title/default/$schema/nullable anyOf."""
++    if isinstance(schema, dict):
++        return _clean(schema, _OLLAMA_STRIP)
++    if hasattr(schema, "model_json_schema"):
++        return _clean(schema.model_json_schema(), _OLLAMA_STRIP)
++    msg = "Expected dict or BaseModel class"
++    raise TypeError(msg)
++
++
+ def clean_gemini_schema(schema: dict[str, Any] | type[BaseModel]) -> dict[str, Any]:
+     """Produce Gemini-compatible OpenAPI subset schema without $defs, $ref, title, or default."""
+     if isinstance(schema, dict):
+@@ -95,22 +145,7 @@ def clean_gemini_schema(schema: dict[str, Any] | type[BaseModel]) -> dict[str, A
+         msg = "Expected dict or BaseModel class"
+         raise TypeError(msg)
+ 
+-    derefed = dereference_json_schema(raw_schema)
+-
+-    def _strip_unsupported(node: Any) -> Any:  # noqa: ANN401
+-        if isinstance(node, dict):
+-            cleaned: dict[str, Any] = {}
+-            for k, v in node.items():
+-                if k in ("$defs", "definitions", "title", "default"):
+-                    continue
+-                cleaned[k] = _strip_unsupported(v)
+-            return cleaned
+-        if isinstance(node, list):
+-            return [_strip_unsupported(item) for item in node]
+-        return node
+-
+-    res = _strip_unsupported(derefed)
+-    return res if isinstance(res, dict) else {}
++    return _clean(raw_schema, _GEMINI_STRIP)
+ 
+ 
+ def _enforce_strict_dict(node: dict[str, Any]) -> None:
+diff --git a/agent/tests/gates/test_gate_runner_rls_session.py b/agent/tests/gates/test_gate_runner_rls_session.py
+index ce2a9729..366c66f5 100644
+--- a/agent/tests/gates/test_gate_runner_rls_session.py
++++ b/agent/tests/gates/test_gate_runner_rls_session.py
+@@ -683,9 +683,9 @@ async def test_negative_inference_failure_rollback(
+                 .mappings()
+                 .one()
+             )
+-            assert inv_row["status"] in ("failed", "rejected")
++            assert inv_row["status"] in ("failed", "rejected", "error")
+             assert inv_row["error_code"] is not None
+-            assert "HARNESS_ERROR:" in inv_row["error_code"]
++            assert inv_row["error_code"] == "HARNESS_ERROR"
+     finally:
+         await mock_server.stop()
+ 
+diff --git a/agent/tests/providers/test_gemini_chat_turn.py b/agent/tests/providers/test_gemini_chat_turn.py
+new file mode 100644
+index 00000000..41cace16
+--- /dev/null
++++ b/agent/tests/providers/test_gemini_chat_turn.py
+@@ -0,0 +1,374 @@
++# Copyright 2026 Kanban Platform Contributors
++# ruff: noqa: D103, ARG005, TC003, ARG001, ANN401
++"""Hardened ToolCallingProvider.chat_turn() tests for GeminiProvider (KAN-552)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import subprocess
++from collections.abc import AsyncIterator, Callable
++from pathlib import Path
++from typing import Any
++
++import httpx
++import pytest
++from pydantic import BaseModel, HttpUrl, SecretStr
++
++from agent.context.transition_context import McpAccess, RepoContext, build_transition_context
++from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ToolCallingProvider,
++    ToolDefinition,
++)
++from agent.providers.errors import (
++    ProviderError,
++    ProviderPolicyError,
++    ProviderProtocolError,
++    ProviderSafetyBlock,
++    ProviderTimeout,
++)
++from agent.providers.gemini import GeminiProvider, GeminiSettings
++
++API_KEY = "plainsecretkey-without-prefix-9f8e7d6c"
++TOOL = ToolDefinition(
++    name="repo_grep",
++    description="grep",
++    parameters={"type": "object", "properties": {"pattern": {"type": "string"}}},
++)
++
++
++class Verdict(BaseModel):
++    """Structured output model."""
++
++    decision: str
++
++
++def _fc(
++    name: str = "repo_grep", args: dict[str, Any] | None = None, cid: str | None = None
++) -> dict[str, Any]:
++    call: dict[str, Any] = {"name": name, "args": {"pattern": "FORCE"} if args is None else args}
++    if cid is not None:
++        call["id"] = cid
++    return {"functionCall": call}
++
++
++def _resp(parts: list[dict[str, Any]], finish: str = "STOP") -> dict[str, Any]:
++    return {
++        "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": finish}],
++        "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 4},
++    }
++
++
++def _text(t: str) -> dict[str, Any]:
++    return _resp([{"text": t}])
++
++
++def _provider(handler: Callable[[httpx.Request], httpx.Response | Any]) -> GeminiProvider:
++    return GeminiProvider(
++        GeminiSettings(mode="ai_studio_paid", api_key=SecretStr(API_KEY)),
++        transport=httpx.MockTransport(handler),
++    )
++
++
++def _fixed(payload: dict[str, Any], status: int = 200) -> GeminiProvider:
++    return _provider(lambda request: httpx.Response(status, json=payload))
++
++
++def _req(**kw: Any) -> ChatTurnRequest:
++    base: dict[str, Any] = {
++        "model": "gemini-2.5-flash",
++        "messages": (ChatMessage(role="user", content="hi"),),
++        "tools": (TOOL,),
++    }
++    base.update(kw)
++    return ChatTurnRequest(**base)
++
++
++def test_is_tool_calling_provider() -> None:
++    assert isinstance(_fixed(_text("x")), ToolCallingProvider)
++
++
++async def test_model_not_allowed() -> None:
++    with pytest.raises(ProviderPolicyError) as ei:
++        await _fixed(_text("x")).chat_turn(_req(model="evil"))
++    assert ei.value.code == "MODEL_NOT_ALLOWED"
++
++
++@pytest.mark.parametrize("url", ["http://169.254.169.254/", "http://example.com/"])
++async def test_custom_base_url_policy(url: str) -> None:
++    prov = GeminiProvider(
++        GeminiSettings(mode="ai_studio_paid", api_key=SecretStr(API_KEY), base_url=HttpUrl(url)),
++        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=_text("x"))),
++    )
++    with pytest.raises(ProviderPolicyError) as ei:
++        await prov.chat_turn(_req())
++    assert ei.value.code == "BASE_URL_DENIED"
++
++
++async def test_loopback_http_base_url_allowed() -> None:
++    prov = GeminiProvider(
++        GeminiSettings(
++            mode="ai_studio_paid",
++            api_key=SecretStr(API_KEY),
++            base_url=HttpUrl("http://127.0.0.1:9/"),
++        ),
++        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=_text("ok"))),
++    )
++    assert (await prov.chat_turn(_req())).message.content == "ok"
++
++
++async def test_wire_mapping_coalescing_and_thinking_budget() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_text("done"))
++
++    msgs = (
++        ChatMessage(role="system", content="sys1"),
++        ChatMessage(role="system", content="sys2"),
++        ChatMessage(role="user", content="u"),
++        ChatMessage(
++            role="assistant",
++            content="calling",
++            tool_calls=(
++                ChatToolCall(id="a", name="repo_grep", arguments={"pattern": "1"}),
++                ChatToolCall(id="b", name="repo_grep", arguments={"pattern": "2"}),
++            ),
++        ),
++        ChatMessage(role="tool", content="r1", tool_call_id="a"),
++        ChatMessage(role="tool", content="r2", tool_call_id="b", tool_name="repo_grep"),
++        ChatMessage(role="tool", content="r3"),
++        ChatMessage(role="assistant"),
++    )
++    resp = await _provider(handler).chat_turn(
++        _req(messages=msgs, think=False, temperature=0.2, max_output_tokens=77)
++    )
++    body = seen[0]
++    assert "sys1" in json.dumps(body["systemInstruction"])
++    assert "sys2" in json.dumps(body["systemInstruction"])
++    roles = [c["role"] for c in body["contents"]]
++    assert roles == ["user", "model", "user"]
++    responses = [p["functionResponse"] for p in body["contents"][2]["parts"]]
++    assert len(responses) == 3
++    assert responses[0]["name"] == "repo_grep"
++    assert responses[0]["response"] == {"result": "r1"}
++    assert responses[2]["name"] == "tool"
++    assert len(body["contents"][1]["parts"]) == 3
++    gc = body["generationConfig"]
++    assert gc["thinkingConfig"]["thinking_budget"] == 0
++    assert gc["temperature"] == 0.2
++    assert gc["maxOutputTokens"] == 77
++    assert "responseMimeType" not in gc
++    assert body["tools"][0]["functionDeclarations"][0]["name"] == "repo_grep"
++    assert body["safetySettings"]
++    assert resp.prompt_tokens == 3
++    assert resp.done_reason == "stop"
++
++
++async def test_structured_output_without_tools() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_text('{"decision":"approve"}'))
++
++    await _provider(handler).chat_turn(_req(tools=(), response_model=Verdict))
++    assert "tools" not in seen[0]
++    gc = seen[0]["generationConfig"]
++    assert gc["responseMimeType"] == "application/json"
++    assert "thinkingConfig" not in gc
++
++
++async def test_thought_parts_separated_and_no_usage() -> None:
++    payload = _resp([{"text": "pondering", "thought": True}, {"text": "answer"}])
++    del payload["usageMetadata"]
++    resp = await _fixed(payload).chat_turn(_req(tools=()))
++    assert resp.message.thinking == "pondering"
++    assert resp.message.content == "answer"
++    assert resp.raw_content == "answer"
++    assert resp.completion_tokens == 0
++
++
++async def test_empty_candidates() -> None:
++    resp = await _fixed({"candidates": []}).chat_turn(_req(tools=()))
++    assert resp.message.content == ""
++    assert resp.done_reason is None
++
++
++async def test_parallel_structured_calls_parsed() -> None:
++    payload = _resp([_fc(cid="x"), _fc(args={})])
++    resp = await _fixed(payload).chat_turn(_req())
++    assert len(resp.message.tool_calls) == 2
++    assert resp.message.tool_calls[0].id == "x"
++    assert resp.message.tool_calls[1].arguments == {}
++
++
++async def test_fake_tool_call_in_free_text_ignored() -> None:
++    fake = json.dumps({"functionCall": {"name": "repo_grep", "args": {}}})
++    resp = await _fixed(_text(fake)).chat_turn(_req())
++    assert resp.message.tool_calls == ()
++    assert resp.message.content == fake
++
++
++async def test_disallowed_tool() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_resp([_fc(name="rm_rf")])).chat_turn(_req())
++    assert ei.value.code == "TOOL_NOT_ALLOWED"
++
++
++async def test_too_many_tool_calls() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_resp([_fc() for _ in range(9)])).chat_turn(_req())
++    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
++
++
++async def test_tool_args_too_large() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_resp([_fc(args={"pattern": "x" * (64 * 1024)})])).chat_turn(_req())
++    assert ei.value.code == "TOOL_ARGS_TOO_LARGE"
++
++
++async def test_safety_block() -> None:
++    with pytest.raises(ProviderSafetyBlock):
++        await _fixed(_resp([{"text": "x"}], finish="SAFETY")).chat_turn(_req())
++
++
++async def test_ttft_deadline_timeout() -> None:
++    async def handler(request: httpx.Request) -> httpx.Response:
++        await asyncio.sleep(2)
++        return httpx.Response(200, json=_text("x"))
++
++    with pytest.raises(ProviderTimeout):
++        await _provider(handler).chat_turn(_req(ttft_deadline_ms=50))
++
++
++async def test_response_over_8mib_declared() -> None:
++    big = httpx.Response(200, content=b"x" * (8 * 1024 * 1024 + 1))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: big).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++class _ChunkedStream(httpx.AsyncByteStream):
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        for _ in range(9):
++            yield b"x" * (1024 * 1024)
++
++
++async def test_response_over_8mib_chunked() -> None:
++    resp = httpx.Response(200, stream=_ChunkedStream())
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: resp).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++@pytest.mark.parametrize("status", [301, 302, 307])
++async def test_redirect_refused(status: int) -> None:
++    prov = _provider(lambda request: httpx.Response(status, headers={"location": "http://evil/"}))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await prov.chat_turn(_req())
++    assert ei.value.code == "REDIRECT_REFUSED"
++
++
++async def test_api_key_and_long_body_scrubbed() -> None:
++    body = {"error": {"code": 400, "message": f"bad key {API_KEY} " + "z" * 2000, "status": "X"}}
++    with pytest.raises(ProviderError) as ei:
++        await _fixed(body, status=400).chat_turn(_req())
++    assert API_KEY not in str(ei.value)
++    assert len(ei.value.message) <= 512
++
++
++async def test_health_probe_scrubbed() -> None:
++    body = {"error": {"code": 500, "message": f"nope {API_KEY} " + "q" * 2000, "status": "X"}}
++    status = await _fixed(body, status=500).health_probe()
++    assert status.ok is False
++    assert status.detail is not None
++    assert API_KEY not in status.detail
++    assert len(status.detail) <= 512
++
++
++# --- End-to-end harness loop through a real bare git repository -------------
++
++
++@pytest.fixture
++def bare_repo(tmp_path: Path) -> tuple[Path, str]:
++    work = tmp_path / "work"
++    (work / "src").mkdir(parents=True)
++
++    def git(*a: str) -> str:
++        return subprocess.run(
++            ["git", *a], cwd=work, check=True, capture_output=True, text=True
++        ).stdout.strip()
++
++    git("init")
++    git("config", "user.name", "T")
++    git("config", "user.email", "t@example.com")
++    git("config", "commit.gpgsign", "false")
++    (work / "src" / "app.py").write_text("# FORCE ROW LEVEL SECURITY\n", encoding="utf-8")
++    git("add", ".")
++    git("commit", "-m", "c1")
++    head = git("rev-parse", "HEAD")
++    bare = tmp_path / "repo.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)], check=True, capture_output=True
++    )
++    return bare, head
++
++
++@pytest.mark.parametrize(("decision", "grade"), [("approve", "A"), ("reject", "F")])
++async def test_harness_multi_turn_loop(
++    bare_repo: tuple[Path, str], decision: str, grade: str
++) -> None:
++    bare, head = bare_repo
++    verdict = {
++        "decision": decision,
++        "reason_markdown": "checked src/app.py",
++        "cited_files": ["src/app.py"],
++        "grade": grade,
++    }
++    script = [
++        _resp([_fc(cid="c1")]),
++        _text("inspection done"),
++        _text(json.dumps(verdict)),
++    ]
++    bodies: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        bodies.append(json.loads(request.content))
++        return httpx.Response(200, json=script[len(bodies) - 1])
++
++    harness = InAppSdkHarness(provider=_provider(handler))
++    repo_ctx = RepoContext(
++        mount_path=str(bare), access="read-only", head_commit=head, mirror_path=bare
++    )
++    mcp = McpAccess(
++        agent_url="https://kanban.internal/mcp/agent", docs_url="https://kanban.internal/mcp/docs"
++    )
++    execution = {
++        "id": "0196ed40-7b2a-7000-8000-112233445566",
++        "project_key": "KAN",
++        "from_state": "In Review",
++        "to_state": "Done",
++        "actor": "@reviewer",
++        "allowed_mutable_fields": ("labels",),
++    }
++    issue = {"key": "KAN-552", "summary": "s", "description_markdown": "d"}
++    agent_def = {"slug": "forensic-code-check", "repo_access_mode": "read-only"}
++    ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp)
++    raw = await harness.run(ctx, agent_def)
++
++    out = json.loads(raw)
++    assert out["decision"] == decision
++    assert out["grade"] == grade
++    assert "src/app.py" in json.dumps(out)
++    assert [t.tool_name for t in harness.last_tool_traces] == ["repo_grep"]
++    assert harness.last_tool_traces[0].status == "ok"
++    assert len(bodies) == 3
++    assert bodies[2]["generationConfig"]["responseMimeType"] == "application/json"
++    assert bodies[1]["generationConfig"]["thinkingConfig"]["thinking_budget"] == 0
++    assert any("functionResponse" in p for c in bodies[1]["contents"] for p in c["parts"])
+diff --git a/agent/tests/providers/test_ollama.py b/agent/tests/providers/test_ollama.py
+index f72e0508..c9a76db1 100644
+--- a/agent/tests/providers/test_ollama.py
++++ b/agent/tests/providers/test_ollama.py
+@@ -571,6 +571,7 @@ class TestOllamaProviderOperations:
+                     "fault": {"kind": "connect_error"},
+                 }
+             ]
++            * 3  # KAN-549: bounded availability retry makes 3 attempts
+         )
+         p_conn = OllamaProvider(_make_settings(), transport=t_conn)
+         with pytest.raises(ProviderUnavailable):
+diff --git a/agent/tests/providers/test_ollama_schema_and_retry.py b/agent/tests/providers/test_ollama_schema_and_retry.py
+new file mode 100644
+index 00000000..c567a926
+--- /dev/null
++++ b/agent/tests/providers/test_ollama_schema_and_retry.py
+@@ -0,0 +1,219 @@
++# Copyright 2026 Kanban Platform Contributors
++# ruff: noqa: ASYNC109, D103, SLF001
++"""Tests for Ollama schema flattening, XML-500 classification, and bounded retry (KAN-549)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from typing import Any
++
++import httpx
++import pytest
++from pydantic import BaseModel
++
++from agent.harnesses.in_app_sdk import StrictVerdictSchema
++from agent.providers.base import ChatMessage, ChatToolCall
++from agent.providers.errors import (
++    ProviderHTTPError,
++    ProviderProtocolError,
++    ProviderTimeout,
++)
++from agent.providers.ollama import OllamaProvider, _message_to_wire
++from agent.providers.schema_utils import clean_gemini_schema, clean_ollama_schema
++from agent.tools.repo_path_guard import RepoToolPolicyError
++from agent.tools.schemas import (
++    MCP_READ_TOOL_DEFINITIONS,
++    REPO_TOOL_DEFINITIONS,
++    validate_tool_args,
++)
++
++_BANNED = ("$defs", "definitions", "title", "default", "anyOf", "$schema")
++
++
++def _walk_keys(node: object) -> set[str]:
++    keys: set[str] = set()
++    if isinstance(node, dict):
++        for k, v in node.items():
++            keys.add(k)
++            if k != "properties":
++                keys |= _walk_keys(v)
++            else:
++                for pv in v.values():
++                    keys |= _walk_keys(pv)
++    elif isinstance(node, list):
++        for i in node:
++            keys |= _walk_keys(i)
++    return keys
++
++
++class _Inner(BaseModel):
++    x: int = 1
++
++
++class _Outer(BaseModel):
++    inner: _Inner
++    opt: _Inner | None = None
++    union: int | str | None = None
++    multi: int | str = 1
++
++
++def test_clean_ollama_schema_strict_verdict() -> None:
++    out = clean_ollama_schema(StrictVerdictSchema)
++    assert not set(_BANNED) & _walk_keys(out)
++    assert "grade" in out["properties"]
++
++
++def test_clean_gemini_schema_strict_verdict() -> None:
++    out = clean_gemini_schema(StrictVerdictSchema)
++    assert not (set(_BANNED) | {"additionalProperties"}) & _walk_keys(out)
++
++
++def test_clean_ollama_schema_union_and_dict_input() -> None:
++    out = clean_ollama_schema(_Outer.model_json_schema())
++    assert out["properties"]["opt"]["type"] == "object"
++    assert out["properties"]["union"]["anyOf"] == [{"type": "integer"}, {"type": "string"}]
++    assert "anyOf" in out["properties"]["multi"]
++
++
++def test_clean_schema_rejects_bad_type() -> None:
++    with pytest.raises(TypeError):
++        clean_ollama_schema(1)  # type: ignore[arg-type]
++    with pytest.raises(TypeError):
++        clean_gemini_schema(1)  # type: ignore[arg-type]
++
++
++def test_tool_definitions_are_flat() -> None:
++    for t in (*REPO_TOOL_DEFINITIONS, *MCP_READ_TOOL_DEFINITIONS):
++        assert not {"$defs", "title", "default", "anyOf"} & _walk_keys(t.parameters)
++    assert all("repo-relative" in t.description for t in REPO_TOOL_DEFINITIONS)
++
++
++def test_message_to_wire_has_function_type() -> None:
++    m = ChatMessage(
++        role="assistant",
++        content="",
++        tool_calls=(ChatToolCall(id="1", name="repo_tree", arguments={}),),
++    )
++    assert _message_to_wire(m)["tool_calls"][0]["type"] == "function"
++
++
++def _provider(responses: list[Any], calls: list[int]) -> OllamaProvider:
++    prov = object.__new__(OllamaProvider)
++    queue = list(responses)
++
++    async def fake_post(*_a: Any, **_k: Any) -> httpx.Response:  # noqa: ANN401
++        calls.append(1)
++        item = queue.pop(0)
++        if isinstance(item, Exception):
++            raise item
++        assert isinstance(item, httpx.Response)
++        return item
++
++    prov._post_bounded = fake_post  # type: ignore[method-assign]
++    return prov
++
++
++@pytest.fixture(autouse=True)
++def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
++    async def _s(_d: float) -> None:
++        return None
++
++    monkeypatch.setattr(asyncio, "sleep", _s)
++
++
++def _resp(status: int, body: str = "x") -> httpx.Response:
++    return httpx.Response(status, content=body.encode())
++
++
++async def _go(prov: OllamaProvider, timeout: float | None = None) -> httpx.Response:
++    return await prov._post_with_availability_retry("u", {}, {}, {}, timeout)
++
++
++def test_wire_json_serializable() -> None:
++    json.dumps(_message_to_wire(ChatMessage(role="user", content="hi")))
++
++
++async def test_xml_500_is_malformed_and_not_retried() -> None:
++    calls: list[int] = []
++    prov = _provider([_resp(500, "XML syntax error on line 12: unexpected EOF")], calls)
++    resp = await _go(prov)
++    with pytest.raises(ProviderProtocolError) as ei:
++        prov._handle_error_response(resp)
++    assert ei.value.code == "MALFORMED_PROVIDER_OUTPUT"
++    assert len(calls) == 1
++
++
++@pytest.mark.parametrize("status", [502, 503, 504])
++async def test_5xx_retry_then_success(status: int) -> None:
++    calls: list[int] = []
++    prov = _provider([_resp(status), _resp(200)], calls)
++    assert (await _go(prov, 10.0)).status_code == 200
++    assert len(calls) == 2
++
++
++@pytest.mark.parametrize("status", [502, 503, 504])
++async def test_5xx_exhaust_after_three(status: int) -> None:
++    calls: list[int] = []
++    prov = _provider([_resp(status)] * 3, calls)
++    with pytest.raises(ProviderHTTPError) as ei:
++        await _go(prov)
++    assert ei.value.status == status
++    assert len(calls) == 3
++
++
++async def test_connect_error_and_remote_protocol_retry() -> None:
++    calls: list[int] = []
++    prov = _provider([httpx.ConnectError("x"), httpx.RemoteProtocolError("y"), _resp(200)], calls)
++    assert (await _go(prov)).status_code == 200
++    assert len(calls) == 3
++    calls2: list[int] = []
++    prov2 = _provider([httpx.ConnectError("x")] * 3, calls2)
++    with pytest.raises(httpx.ConnectError):
++        await _go(prov2)
++    assert len(calls2) == 3
++
++
++async def test_retry_stops_when_deadline_exhausted() -> None:
++    calls: list[int] = []
++    prov = _provider([_resp(503)] * 3, calls)
++    with pytest.raises(ProviderHTTPError):
++        await _go(prov, 0.0)
++    assert len(calls) == 1
++
++
++@pytest.mark.parametrize("status", [400, 404, 500])
++async def test_non_retryable_status_returns_once(status: int) -> None:
++    calls: list[int] = []
++    prov = _provider([_resp(status, "boom")], calls)
++    resp = await _go(prov)
++    assert resp.status_code == status
++    assert len(calls) == 1
++    with pytest.raises(ProviderHTTPError):
++        prov._handle_error_response(resp)
++
++
++async def test_timeout_not_retried() -> None:
++    calls: list[int] = []
++    prov = _provider([ProviderTimeout("t")], calls)
++    with pytest.raises(ProviderTimeout):
++        await _go(prov)
++    assert len(calls) == 1
++
++
++async def test_non_retryable_provider_http_error_reraised() -> None:
++    calls: list[int] = []
++    prov = _provider([ProviderHTTPError("m", status=429)], calls)
++    with pytest.raises(ProviderHTTPError):
++        await _go(prov)
++    assert len(calls) == 1
++
++
++def test_validate_tool_args_paths() -> None:
++    assert validate_tool_args("repo_tree", {})["path"] == ""
++    with pytest.raises(RepoToolPolicyError):
++        validate_tool_args("nope", {})
++    with pytest.raises(RepoToolPolicyError):
++        validate_tool_args("repo_tree", {"bad": 1})
++    with pytest.raises(RepoToolPolicyError):
++        validate_tool_args("repo_tree", [])  # type: ignore[arg-type]
+diff --git a/agent/tests/providers/test_openai_chat_turn.py b/agent/tests/providers/test_openai_chat_turn.py
+new file mode 100644
+index 00000000..f651a135
+--- /dev/null
++++ b/agent/tests/providers/test_openai_chat_turn.py
+@@ -0,0 +1,378 @@
++# Copyright 2026 Kanban Platform Contributors
++# ruff: noqa: D103, ARG005, TC003, ARG001, ANN401
++"""Hardened ToolCallingProvider.chat_turn() tests for OpenAIProvider (KAN-552)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import subprocess
++from collections.abc import AsyncIterator, Callable
++from pathlib import Path
++from typing import Any
++
++import httpx
++import pytest
++from pydantic import BaseModel, SecretStr
++
++from agent.context.transition_context import McpAccess, RepoContext, build_transition_context
++from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ToolCallingProvider,
++    ToolDefinition,
++)
++from agent.providers.errors import (
++    ProviderError,
++    ProviderPolicyError,
++    ProviderProtocolError,
++    ProviderRefusal,
++    ProviderTimeout,
++)
++from agent.providers.openai_provider import OpenAIProvider, OpenAISettings, enforce_response_cap
++
++API_KEY = "plainsecretkey-without-prefix-9f8e7d6c"
++TOOL = ToolDefinition(
++    name="repo_grep",
++    description="grep",
++    parameters={"type": "object", "properties": {"pattern": {"type": "string"}}},
++)
++
++
++class Verdict(BaseModel):
++    """Structured output model."""
++
++    decision: str
++
++
++def _completion(
++    content: str | None = "ok",
++    tool_calls: list[dict[str, Any]] | None = None,
++    **message_extra: Any,
++) -> dict[str, Any]:
++    message: dict[str, Any] = {"role": "assistant", "content": content, **message_extra}
++    if tool_calls is not None:
++        message["tool_calls"] = tool_calls
++    return {
++        "id": "chatcmpl-1",
++        "object": "chat.completion",
++        "created": 0,
++        "model": "gpt-4o",
++        "choices": [
++            {
++                "index": 0,
++                "finish_reason": "tool_calls" if tool_calls else "stop",
++                "message": message,
++            }
++        ],
++        "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
++    }
++
++
++def _tc(
++    name: str = "repo_grep", args: str = '{"pattern":"FORCE"}', cid: str = "c1"
++) -> dict[str, Any]:
++    return {"id": cid, "type": "function", "function": {"name": name, "arguments": args}}
++
++
++def _provider(
++    handler: Callable[[httpx.Request], httpx.Response | Any],
++) -> OpenAIProvider:
++    return OpenAIProvider(
++        OpenAISettings(api_key=SecretStr(API_KEY), model_allowlist=("gpt-4o", "gemini-2.5-flash")),
++        transport=httpx.MockTransport(handler),
++    )
++
++
++def _fixed(payload: dict[str, Any], status: int = 200) -> OpenAIProvider:
++    return _provider(lambda request: httpx.Response(status, json=payload))
++
++
++def _req(**kw: Any) -> ChatTurnRequest:
++    base: dict[str, Any] = {
++        "model": "gpt-4o",
++        "messages": (ChatMessage(role="user", content="hi"),),
++        "tools": (TOOL,),
++    }
++    base.update(kw)
++    return ChatTurnRequest(**base)
++
++
++def test_is_tool_calling_provider() -> None:
++    assert isinstance(_fixed(_completion()), ToolCallingProvider)
++
++
++async def test_model_not_allowed() -> None:
++    with pytest.raises(ProviderPolicyError) as ei:
++        await _fixed(_completion()).chat_turn(_req(model="evil"))
++    assert ei.value.code == "MODEL_NOT_ALLOWED"
++
++
++async def test_wire_mapping_with_tools() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_completion("done <think>x</think>answer"))
++
++    msgs = (
++        ChatMessage(role="system", content="sys"),
++        ChatMessage(role="user", content="u"),
++        ChatMessage(
++            role="assistant",
++            tool_calls=(ChatToolCall(name="repo_grep", arguments={"pattern": "a"}),),
++        ),
++        ChatMessage(role="tool", content="res", tool_call_id="call_0"),
++        ChatMessage(role="tool", content="res2"),
++        ChatMessage(role="assistant"),
++    )
++    resp = await _provider(handler).chat_turn(
++        _req(messages=msgs, temperature=0.3, max_output_tokens=99)
++    )
++    body = seen[0]
++    assert body["store"] is False
++    assert body["temperature"] == 0.3
++    assert body["max_tokens"] == 99
++    assert "response_format" not in body
++    assert body["tools"][0]["function"]["name"] == "repo_grep"
++    assert body["messages"][2] == {
++        "role": "assistant",
++        "content": None,
++        "tool_calls": [
++            {
++                "id": "call_0",
++                "type": "function",
++                "function": {"name": "repo_grep", "arguments": '{"pattern":"a"}'},
++            }
++        ],
++    }
++    assert body["messages"][3] == {"role": "tool", "tool_call_id": "call_0", "content": "res"}
++    assert body["messages"][4]["tool_call_id"] == ""
++    assert body["messages"][5] == {"role": "assistant", "content": ""}
++    assert resp.message.content == "done answer"
++    assert resp.raw_content == "done <think>x</think>answer"
++    assert resp.prompt_tokens == 3
++    assert resp.done_reason == "stop"
++
++
++async def test_response_format_without_tools() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_completion('{"decision":"approve"}'))
++
++    await _provider(handler).chat_turn(_req(tools=(), response_model=Verdict))
++    assert "tools" not in seen[0]
++    rf = seen[0]["response_format"]
++    assert rf["type"] == "json_schema"
++    assert rf["json_schema"]["name"] == "Verdict"
++    assert rf["json_schema"]["strict"] is True
++
++
++async def test_no_usage_and_plain_text() -> None:
++    payload = _completion("plain")
++    del payload["usage"]
++    resp = await _fixed(payload).chat_turn(_req(tools=()))
++    assert resp.prompt_tokens == 0
++    assert resp.completion_tokens == 0
++    assert resp.message.tool_calls == ()
++
++
++async def test_structured_tool_call_parsed_and_empty_args() -> None:
++    payload = _completion(None, [_tc(), _tc(args="", cid="c2")])
++    resp = await _fixed(payload).chat_turn(_req())
++    assert [c.arguments for c in resp.message.tool_calls] == [{"pattern": "FORCE"}, {}]
++    assert resp.message.tool_calls[0].id == "c1"
++
++
++async def test_fake_tool_call_in_free_text_ignored() -> None:
++    fake = json.dumps({"tool_calls": [{"function": {"name": "repo_grep", "arguments": "{}"}}]})
++    resp = await _fixed(_completion(fake)).chat_turn(_req())
++    assert resp.message.tool_calls == ()
++    assert resp.message.content == fake
++
++
++async def test_disallowed_tool() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_completion(None, [_tc(name="rm_rf")])).chat_turn(_req())
++    assert ei.value.code == "TOOL_NOT_ALLOWED"
++
++
++async def test_too_many_tool_calls() -> None:
++    calls = [_tc(cid=f"c{i}") for i in range(9)]
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_completion(None, calls)).chat_turn(_req())
++    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
++
++
++async def test_eight_tool_calls_allowed() -> None:
++    calls = [_tc(cid=f"c{i}") for i in range(8)]
++    resp = await _fixed(_completion(None, calls)).chat_turn(_req())
++    assert len(resp.message.tool_calls) == 8
++
++
++@pytest.mark.parametrize(
++    "args",
++    [json.dumps({"pattern": "x" * (64 * 1024)}), "{not json", "[1,2]"],
++)
++async def test_bad_tool_arguments(args: str) -> None:
++    with pytest.raises(ProviderProtocolError):
++        await _fixed(_completion(None, [_tc(args=args)])).chat_turn(_req())
++
++
++async def test_empty_choices_and_refusal() -> None:
++    payload = _completion()
++    payload["choices"] = []
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(payload).chat_turn(_req())
++    assert ei.value.code == "PROTOCOL_ERROR"
++    with pytest.raises(ProviderRefusal):
++        await _fixed(_completion(None, refusal="no")).chat_turn(_req())
++
++
++async def test_ttft_deadline_timeout() -> None:
++    async def handler(request: httpx.Request) -> httpx.Response:
++        await asyncio.sleep(2)
++        return httpx.Response(200, json=_completion())
++
++    with pytest.raises(ProviderTimeout):
++        await _provider(handler).chat_turn(_req(ttft_deadline_ms=50))
++
++
++async def test_response_over_8mib_declared() -> None:
++    big = httpx.Response(200, content=b"x" * (8 * 1024 * 1024 + 1))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: big).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++class _ChunkedStream(httpx.AsyncByteStream):
++    def __init__(self, chunks: int) -> None:
++        self._chunks = chunks
++
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        for _ in range(self._chunks):
++            yield b"x" * (1024 * 1024)
++
++
++async def test_response_over_8mib_chunked() -> None:
++    resp = httpx.Response(200, stream=_ChunkedStream(9))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: resp).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++async def test_cap_skips_event_stream() -> None:
++    resp = httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b"data: x")
++    await enforce_response_cap(resp)
++
++
++@pytest.mark.parametrize("status", [301, 302, 307])
++async def test_redirect_refused(status: int) -> None:
++    prov = _provider(lambda request: httpx.Response(status, headers={"location": "http://evil/"}))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await prov.chat_turn(_req())
++    assert ei.value.code == "REDIRECT_REFUSED"
++    assert prov.http_client.follow_redirects is False
++
++
++async def test_api_key_and_long_body_scrubbed() -> None:
++    body = {"error": {"message": f"bad key {API_KEY} " + "z" * 2000}}
++    prov = _fixed(body, status=400)
++    with pytest.raises(ProviderError) as ei:
++        await prov.chat_turn(_req())
++    assert API_KEY not in str(ei.value)
++    assert len(ei.value.message) <= 512
++
++
++async def test_health_probe_scrubbed() -> None:
++    body = {"error": {"message": f"nope {API_KEY} " + "q" * 2000}}
++    status = await _fixed(body, status=500).health_probe()
++    assert status.ok is False
++    assert status.detail is not None
++    assert API_KEY not in status.detail
++    assert len(status.detail) <= 512
++
++
++# --- End-to-end harness loop through a real bare git repository -------------
++
++
++@pytest.fixture
++def bare_repo(tmp_path: Path) -> tuple[Path, str]:
++    work = tmp_path / "work"
++    (work / "src").mkdir(parents=True)
++
++    def git(*a: str) -> str:
++        return subprocess.run(
++            ["git", *a], cwd=work, check=True, capture_output=True, text=True
++        ).stdout.strip()
++
++    git("init")
++    git("config", "user.name", "T")
++    git("config", "user.email", "t@example.com")
++    git("config", "commit.gpgsign", "false")
++    (work / "src" / "app.py").write_text("# FORCE ROW LEVEL SECURITY\n", encoding="utf-8")
++    git("add", ".")
++    git("commit", "-m", "c1")
++    head = git("rev-parse", "HEAD")
++    bare = tmp_path / "repo.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)], check=True, capture_output=True
++    )
++    return bare, head
++
++
++@pytest.mark.parametrize(("decision", "grade"), [("approve", "A"), ("reject", "F")])
++async def test_harness_multi_turn_loop(
++    bare_repo: tuple[Path, str], decision: str, grade: str
++) -> None:
++    bare, head = bare_repo
++    verdict = {
++        "decision": decision,
++        "reason_markdown": "checked src/app.py",
++        "cited_files": ["src/app.py"],
++        "grade": grade,
++    }
++    script = [
++        _completion(None, [_tc(args='{"pattern":"FORCE"}')]),
++        _completion("inspection done"),
++        _completion(json.dumps(verdict)),
++    ]
++    bodies: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        bodies.append(json.loads(request.content))
++        return httpx.Response(200, json=script[len(bodies) - 1])
++
++    harness = InAppSdkHarness(provider=_provider(handler))
++    repo_ctx = RepoContext(
++        mount_path=str(bare), access="read-only", head_commit=head, mirror_path=bare
++    )
++    mcp = McpAccess(
++        agent_url="https://kanban.internal/mcp/agent", docs_url="https://kanban.internal/mcp/docs"
++    )
++    execution = {
++        "id": "0196ed40-7b2a-7000-8000-112233445566",
++        "project_key": "KAN",
++        "from_state": "In Review",
++        "to_state": "Done",
++        "actor": "@reviewer",
++        "allowed_mutable_fields": ("labels",),
++    }
++    issue = {"key": "KAN-552", "summary": "s", "description_markdown": "d"}
++    agent_def = {"slug": "forensic-code-check", "repo_access_mode": "read-only"}
++    ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp)
++    raw = await harness.run(ctx, agent_def)
++
++    out = json.loads(raw)
++    assert out["decision"] == decision
++    assert out["grade"] == grade
++    assert "src/app.py" in json.dumps(out)
++    assert [t.tool_name for t in harness.last_tool_traces] == ["repo_grep"]
++    assert harness.last_tool_traces[0].status == "ok"
++    assert len(bodies) == 3
++    assert "response_format" in bodies[2]
++    assert any(m["role"] == "tool" and m["tool_call_id"] == "c1" for m in bodies[1]["messages"])
+diff --git a/agent/tests/tools/test_repo_path_and_mirror_alignment.py b/agent/tests/tools/test_repo_path_and_mirror_alignment.py
+new file mode 100644
+index 00000000..4a9d6d36
+--- /dev/null
++++ b/agent/tests/tools/test_repo_path_and_mirror_alignment.py
+@@ -0,0 +1,209 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: D103, TC003
++"""KAN-550: path prefix normalization, mirror root containment, fail-closed init."""
++
++from __future__ import annotations
++
++import subprocess
++from pathlib import Path
++
++import pytest
++
++from agent.context.transition_context import RenderedContext, RepoContext
++from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.tools.repo_path_guard import (
++    CODE_REPO_PATH_INVALID,
++    CODE_REPO_SECRET_PATH_DENIED,
++    RepoToolPolicyError,
++    normalize_repo_relpath,
++)
++from agent.tools.repo_tools import BareGitRepoToolkit, _filter_diff_blocks, _filter_tree_lines
++
++
++@pytest.fixture
++def repo(tmp_path: Path) -> tuple[Path, str]:
++    """Bare mirror under tmp_path/mirrors with a small tree plus a secret file."""
++    work = tmp_path / "work"
++    (work / "docs" / "qa").mkdir(parents=True)
++    (work / "agent").mkdir()
++
++    def git(*a: str) -> str:
++        return subprocess.run(
++            ["git", *a], cwd=work, check=True, capture_output=True, text=True
++        ).stdout.strip()
++
++    git("init", "-q")
++    git("config", "user.name", "t")
++    git("config", "user.email", "t@example.com")
++    git("config", "commit.gpgsign", "false")
++    (work / "agent" / "a.py").write_text("x = 1\n", encoding="utf-8")
++    (work / "docs" / "qa" / "r.md").write_text("report\n", encoding="utf-8")
++    (work / ".env").write_text("A=1\n", encoding="utf-8")
++    git("add", "-f", ".")
++    git("commit", "-q", "-m", "c")
++    head = git("rev-parse", "HEAD")
++    root = tmp_path / "mirrors"
++    root.mkdir()
++    mirror = root / "m.git"
++    subprocess.run(["git", "clone", "-q", "--bare", str(work), str(mirror)], check=True)
++    return mirror, head
++
++
++@pytest.mark.parametrize(
++    ("raw", "expected"),
++    [
++        ("/", ""),
++        (".", ""),
++        ("./", ""),
++        ("", ""),
++        ("/workspace/repo", ""),
++        ("/workspace/repo/", ""),
++        ("/agent/gates/runner.py", "agent/gates/runner.py"),
++        (
++            "./docs/qa/KAN-545/reality-checker-report.md",
++            "docs/qa/KAN-545/reality-checker-report.md",
++        ),
++        ("/workspace/repo/agent/tools/repo_tools.py", "agent/tools/repo_tools.py"),
++        ("./a//./b", "a/b"),
++        ("database/", "database"),
++    ],
++)
++def test_benign_prefixes_normalize(raw: str, expected: str) -> None:
++    assert normalize_repo_relpath(raw) == expected
++
++
++@pytest.mark.parametrize(
++    "raw",
++    [
++        "..",
++        "a/../b",
++        "/../etc/passwd",
++        "/-rf",
++        "./--help",
++        "///-p",
++        "-x",
++        "a\\b",
++        "a\x00b",
++        "a\nb",
++        "a\x01b",
++        "a\x7fb",
++        "a\ud800b",
++        " a",
++        "a" * 600,
++    ],
++)
++def test_adversarial_paths_rejected(raw: str) -> None:
++    with pytest.raises(RepoToolPolicyError) as ei:
++        normalize_repo_relpath(raw)
++    assert ei.value.code == CODE_REPO_PATH_INVALID
++
++
++def test_non_string_rejected() -> None:
++    with pytest.raises(RepoToolPolicyError):
++        normalize_repo_relpath(5)  # type: ignore[arg-type]
++
++
++async def test_tree_and_read_accept_prefixes(repo: tuple[Path, str]) -> None:
++    mirror, head = repo
++    tk = BareGitRepoToolkit(mirror, head)
++    for p in ("/", ".", "./"):
++        out = await tk.repo_tree(p)
++        assert "agent/a.py" in out
++        assert ".env" not in out
++    assert "x = 1" in await tk.repo_read_file("/workspace/repo/agent/a.py")
++    assert "report" in await tk.repo_read_file("./docs/qa/r.md")
++    with pytest.raises(RepoToolPolicyError) as ei:
++        await tk.repo_read_file("/")
++    assert ei.value.code == CODE_REPO_PATH_INVALID
++
++
++@pytest.mark.parametrize("p", ["/.env", "./.env", "/.git/config", "./.ssh/id_rsa"])
++async def test_secret_paths_denied_after_normalization(repo: tuple[Path, str], p: str) -> None:
++    mirror, head = repo
++    tk = BareGitRepoToolkit(mirror, head)
++    with pytest.raises(RepoToolPolicyError) as ei:
++        await tk.repo_read_file(p)
++    assert ei.value.code == CODE_REPO_SECRET_PATH_DENIED
++
++
++def test_allowed_mirror_root_containment(repo: tuple[Path, str], tmp_path: Path) -> None:
++    mirror, head = repo
++    BareGitRepoToolkit(mirror, head, allowed_mirror_root=mirror.parent)
++    other = tmp_path / "other"
++    other.mkdir()
++    with pytest.raises(RepoToolPolicyError) as ei:
++        BareGitRepoToolkit(mirror, head, allowed_mirror_root=other)
++    assert ei.value.code == CODE_REPO_PATH_INVALID
++    # symlink inside root pointing outside root must be rejected
++    link = mirror.parent / "link.git"
++    link.symlink_to(mirror)
++    root2 = tmp_path / "root2"
++    root2.mkdir()
++    (root2 / "l.git").symlink_to(mirror)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(root2 / "l.git", head, allowed_mirror_root=root2)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(mirror, head, allowed_mirror_root=tmp_path / "missing")
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(mirror / "HEAD", head)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(tmp_path / "nope", head)
++
++
++def test_from_repo_context_passes_root(repo: tuple[Path, str], tmp_path: Path) -> None:
++    mirror, head = repo
++    ctx = RepoContext(head_commit=head, mirror_path=mirror)
++    BareGitRepoToolkit.from_repo_context(ctx, allowed_mirror_root=mirror.parent)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit.from_repo_context(ctx, allowed_mirror_root=tmp_path / "work")
++
++
++def test_filter_helpers() -> None:
++    line = b"100644 blob abc\tdocs\n"
++    assert _filter_tree_lines(line, "docs", 3) == ["100644 blob abc\tdocs"]
++    diff = "diff --git a/x/.env b/x/.env\n+S=1\ndiff --git a/ok.py b/ok.py\n+y=2\n"
++    out = _filter_diff_blocks(diff)
++    assert ".env" not in out
++    assert "ok.py" in out
++
++
++@pytest.mark.parametrize("mirror", [None, "/nonexistent/mirror.git"])
++async def test_harness_fails_closed(repo: tuple[Path, str], mirror: str | None) -> None:
++    _, head = repo
++    ctx = RenderedContext(
++        yaml_bytes=b"ticket: demo\n",
++        sha256="0" * 64,
++        delimiter="<<<UNTRUSTED_abc123>>>",
++        verdict_nonce="n0nce" + "f" * 27,
++        ephemeral_token=bytearray(b"secret-token"),
++        allowed_mutable_fields=frozenset(),
++        repo_context=RepoContext(head_commit=head, mirror_path=mirror)
++        if mirror
++        else RepoContext(head_commit=head),
++        mcp_access=None,
++    )
++    harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
++    with pytest.raises((RepoToolPolicyError, ValueError, OSError)):
++        await harness.run(ctx, {"repo_access_mode": "read-only"})
++
++
++async def test_harness_rejects_mirror_outside_allowed_root(
++    repo: tuple[Path, str], tmp_path: Path
++) -> None:
++    mirror, head = repo
++    other = tmp_path / "other"
++    other.mkdir()
++    ctx = RenderedContext(
++        yaml_bytes=b"ticket: demo\n",
++        sha256="0" * 64,
++        delimiter="<<<UNTRUSTED_abc123>>>",
++        verdict_nonce="n0nce" + "f" * 27,
++        ephemeral_token=bytearray(b"secret-token"),
++        allowed_mutable_fields=frozenset(),
++        repo_context=RepoContext(head_commit=head, mirror_path=mirror),
++        mcp_access=None,
++    )
++    harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
++    with pytest.raises(RepoToolPolicyError):
++        await harness.run(ctx, {"repo_access_mode": "read-only", "allowed_mirror_root": str(other)})
+diff --git a/agent/tests/tools/test_repo_path_guard.py b/agent/tests/tools/test_repo_path_guard.py
+index b2874b0d..11d0a02c 100644
+--- a/agent/tests/tools/test_repo_path_guard.py
++++ b/agent/tests/tools/test_repo_path_guard.py
+@@ -17,7 +17,8 @@ from agent.tools.repo_path_guard import (
+ def test_normalize_repo_relpath_valid() -> None:
+     """Valid relative paths normalize cleanly."""
+     assert normalize_repo_relpath("") == ""
+-    assert normalize_repo_relpath("   ") == ""
++    assert normalize_repo_relpath("/") == ""
++    assert normalize_repo_relpath("./foo") == "foo"
+     assert normalize_repo_relpath("foo.py") == "foo.py"
+     assert normalize_repo_relpath("src/app/main.py") == "src/app/main.py"
+     assert normalize_repo_relpath("database/migrations/env.py") == "database/migrations/env.py"
+@@ -30,10 +31,8 @@ def test_normalize_repo_relpath_traversal_rejected() -> None:
+     traversals = [
+         "../etc/passwd",
+         "foo/../bar",
+-        "./foo",
+-        "foo/.",
++        "/../etc/passwd",
+         "..",
+-        ".",
+         "a/b/../../c",
+     ]
+     for path in traversals:
+@@ -52,8 +51,8 @@ def test_normalize_repo_relpath_option_injection_rejected() -> None:
+ 
+ 
+ def test_normalize_repo_relpath_absolute_paths_rejected() -> None:
+-    """Absolute paths starting with slash are rejected."""
+-    absolutes = ["/etc/shadow", "/tmp/pwn", "/"]
++    """Absolute paths that escape or hide options are rejected."""
++    absolutes = ["/-rf", "/../etc/shadow", "///-p"]
+     for path in absolutes:
+         with pytest.raises(RepoToolPolicyError) as exc_info:
+             normalize_repo_relpath(path)
+@@ -67,7 +66,7 @@ def test_normalize_repo_relpath_invalid_characters() -> None:
+         "foo\nbar",
+         "foo\rbar",
+         "foo\\bar",
+-        "foo//bar",
++        "   ",
+     ]
+     for path in invalids:
+         with pytest.raises(RepoToolPolicyError) as exc_info:
+diff --git a/agent/tests/tools/test_repo_tools.py b/agent/tests/tools/test_repo_tools.py
+index 6c0a37c2..8fc9d77c 100644
+--- a/agent/tests/tools/test_repo_tools.py
++++ b/agent/tests/tools/test_repo_tools.py
+@@ -158,7 +158,7 @@ async def test_repo_toolkit_security_traversal_and_injection(
+     assert exc_info.value.code == "REPO_PATH_INVALID"
+ 
+     with pytest.raises(RepoToolPolicyError) as exc_info:
+-        await toolkit.repo_read_file("/etc/shadow")
++        await toolkit.repo_read_file("/../etc/shadow")
+     assert exc_info.value.code == "REPO_PATH_INVALID"
+ 
+     # Option injection in repo_grep
+diff --git a/agent/tools/repo_path_guard.py b/agent/tools/repo_path_guard.py
+index a183404f..ce11e303 100644
+--- a/agent/tools/repo_path_guard.py
++++ b/agent/tools/repo_path_guard.py
+@@ -37,6 +37,7 @@ _ASCII_CTRL_LIMIT: Final[int] = 0x20
+ _ASCII_DEL: Final[int] = 0x7F
+ _SURROGATE_LO: Final[int] = 0xD800
+ _SURROGATE_HI: Final[int] = 0xDFFF
++_MOUNT_ROOT: Final[str] = "/workspace/repo"
+ 
+ SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
+     ".env",
+@@ -82,41 +83,55 @@ class RepoToolPolicyError(Exception):
+         super().__init__(f"[{code}] {self.message}" if message else code)
+ 
+ 
+-def _validate_path_chars_and_prefix(raw: str) -> None:
+-    """Validate forbidden characters and prefixes in raw path."""
++def _validate_raw_path(raw: str) -> None:
++    """Validate raw input BEFORE any prefix stripping (fail-closed, strict order)."""
++    try:
++        raw_len = len(raw.encode("utf-8"))
++    except UnicodeEncodeError as exc:
++        msg = "Path contains UTF-16 lone surrogate characters"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
++    if raw_len > MAX_REPO_PATH_BYTES:
++        msg = f"Path exceeds maximum allowed length of {MAX_REPO_PATH_BYTES} bytes"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if raw != raw.strip():
+         msg = "Path has leading or trailing whitespace"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     for ch in raw:
+         code = ord(ch)
+         if code < _ASCII_CTRL_LIMIT or code == _ASCII_DEL:
+-            msg = "Path contains ASCII control characters"
++            msg = "Path contains NUL, newline, or ASCII control characters"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+         if _SURROGATE_LO <= code <= _SURROGATE_HI:
+             msg = "Path contains UTF-16 lone surrogate characters"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-    if "\0" in raw:
+-        msg = "Path contains NUL byte"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-    if "\r" in raw or "\n" in raw:
+-        msg = "Path contains newline or carriage return characters"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if "\\" in raw:
+         msg = "Backslash path separators are forbidden; use forward slash '/'"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if raw.startswith("-"):
+         msg = "Path begins with '-' which could be interpreted as a command-line option"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++
++
++def _strip_benign_prefix(raw: str) -> str:
++    """Strip the mount root, a leading slash, or a leading './'."""
++    if raw in (_MOUNT_ROOT, "."):
++        return ""
++    if raw.startswith(_MOUNT_ROOT + "/"):
++        return raw[len(_MOUNT_ROOT) + 1 :]
+     if raw.startswith("/"):
+-        msg = "Absolute paths are forbidden; path must be relative to repository root"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        return raw[1:]
++    if raw.startswith("./"):
++        return raw[2:]
++    return raw
+ 
+ 
+ def normalize_repo_relpath(raw: str) -> str:
+     """Normalize and validate a repository-relative path.
+ 
+-    Rejects NUL, CR/LF, leading '-', leading '/', backslashes, '.' and '..' segments,
+-    consecutive slashes, and paths exceeding 512 UTF-8 bytes.
++    Strips benign root prefixes ('/', './', '/workspace/repo'), collapses '.' and
++    empty segments, and strictly rejects '..', control chars, backslashes, leading
++    '-' (before and after stripping), and paths over 512 UTF-8 bytes. Callers must
++    still run is_secret_repo_path() on the result. Returns "" for the repo root.
+ 
+     Raises:
+         RepoToolPolicyError: with code "REPO_PATH_INVALID" on any violation.
+@@ -127,35 +142,24 @@ def normalize_repo_relpath(raw: str) -> str:
+         msg = f"Path must be a string, got {type(raw_val).__name__}"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+ 
+-    stripped = raw.strip()
++    _validate_raw_path(raw)
++    stripped = _strip_benign_prefix(raw)
+     if not stripped:
+         return ""
+ 
+-    _validate_path_chars_and_prefix(raw)
+-
+-    # Normalize trailing slashes (e.g. "database/" -> "database")
+-    norm_text = raw.rstrip("/")
+-
+-    try:
+-        raw_bytes = norm_text.encode("utf-8")
+-    except UnicodeEncodeError as exc:
+-        msg = f"Path cannot be encoded to UTF-8: {exc}"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
+-
+-    if len(raw_bytes) > MAX_REPO_PATH_BYTES:
+-        msg = f"Path exceeds maximum allowed length of {MAX_REPO_PATH_BYTES} bytes"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-
+-    segments = norm_text.split("/")
+-    for segment in segments:
+-        if segment in (".", ".."):
+-            msg = f"Path traversal segment '{segment}' is strictly forbidden"
+-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-        if segment == "":
+-            msg = "Empty path segment (consecutive slashes) is forbidden"
++    kept: list[str] = []
++    for segment in stripped.split("/"):
++        if segment == "..":
++            msg = "Path traversal segment '..' is strictly forbidden"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-
+-    return "/".join(segments)
++        if segment in ("", "."):
++            continue
++        kept.append(segment)
++    norm = "/".join(kept)
++    if norm.startswith("-"):
++        msg = "Path begins with '-' after normalization"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++    return norm
+ 
+ 
+ def is_secret_repo_path(relpath: str) -> bool:
+diff --git a/agent/tools/repo_tools.py b/agent/tools/repo_tools.py
+index 2bbc560a..ec5a434b 100644
+--- a/agent/tools/repo_tools.py
++++ b/agent/tools/repo_tools.py
+@@ -66,6 +66,9 @@ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
+     ":(exclude)*id_rsa*",
+     ":(exclude)*id_ed25519*",
+     ":(exclude)*id_ecdsa*",
++    ":(exclude)*/.env*",
++    ":(exclude)*/.git/*",
++    ":(exclude)*/secrets.*",
+     ":(exclude).git",
+     ":(exclude).git/*",
+     ":(exclude).netrc",
+@@ -129,7 +132,7 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
+         if path_prefix:
+             if not file_path.startswith(path_prefix) and file_path != norm_path:
+                 continue
+-            rel = file_path[len(path_prefix) :]
++            rel = "" if file_path == norm_path else file_path[len(path_prefix) :]
+         else:
+             rel = file_path
+ 
+@@ -143,6 +146,22 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
+     return filtered_entries
+ 
+ 
++def _filter_diff_blocks(diff_text: str) -> str:
++    """Drop per-file diff blocks whose path matches a secret pattern."""
++    blocks = re.split(r"(?m)^(?=diff --git )", diff_text)
++    kept: list[str] = []
++    for block in blocks:
++        if block.startswith("diff --git "):
++            header = block.split("\n", 1)[0]
++            paths = [
++                p[2:] for p in header[len("diff --git ") :].split(" ") if p[:2] in ("a/", "b/")
++            ]
++            if any(is_secret_repo_path(p) for p in paths):
++                continue
++        kept.append(block)
++    return "".join(kept)
++
++
+ class BareGitRepoToolkit:
+     """Read-only bare Git repository toolkit executing against a pinned commit."""
+ 
+@@ -152,6 +171,7 @@ class BareGitRepoToolkit:
+         head_commit: str,
+         *,
+         timeout_s: float = DEFAULT_GIT_TIMEOUT_S,
++        allowed_mirror_root: Path | str | None = None,
+     ) -> None:
+         """Initialize bare Git repo toolkit with mirror path and head commit.
+ 
+@@ -159,12 +179,29 @@ class BareGitRepoToolkit:
+             mirror_path: Path to bare git repository mirror.
+             head_commit: Pinned 40 or 64-hex commit hash.
+             timeout_s: Per-command timeout in seconds.
++            allowed_mirror_root: When set, the resolved mirror must live beneath this root.
+ 
+         """
+-        self.mirror_path = Path(mirror_path).resolve()
+-        if not self.mirror_path.exists():
+-            msg = f"Bare repository mirror path does not exist: {self.mirror_path}"
++        if not str(mirror_path).strip():
++            msg = "Bare repository mirror path is empty"
++            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        try:
++            self.mirror_path = Path(mirror_path).resolve(strict=True)
++        except (OSError, RuntimeError) as exc:
++            msg = f"Bare repository mirror path does not exist: {mirror_path}"
++            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
++        if not self.mirror_path.is_dir():
++            msg = f"Bare repository mirror path is not a directory: {self.mirror_path}"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        if allowed_mirror_root is not None:
++            try:
++                root = Path(allowed_mirror_root).resolve(strict=True)
++            except (OSError, RuntimeError) as exc:
++                msg = "Allowed mirror root does not exist"
++                raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
++            if not self.mirror_path.is_relative_to(root):
++                msg = f"Mirror path escapes allowed mirror root: {self.mirror_path}"
++                raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+ 
+         cleaned_head = head_commit.strip()
+         if not _RE_SHA.match(cleaned_head):
+@@ -179,10 +216,16 @@ class BareGitRepoToolkit:
+         repo_ctx: RepoContext,
+         *,
+         timeout_s: float = DEFAULT_GIT_TIMEOUT_S,
++        allowed_mirror_root: Path | str | None = None,
+     ) -> BareGitRepoToolkit:
+         """Construct toolkit from a validated RepoContext."""
+         mirror = repo_ctx.mirror_path or repo_ctx.mount_path
+-        return cls(mirror_path=mirror, head_commit=repo_ctx.head_commit, timeout_s=timeout_s)
++        return cls(
++            mirror_path=mirror,
++            head_commit=repo_ctx.head_commit,
++            timeout_s=timeout_s,
++            allowed_mirror_root=allowed_mirror_root,
++        )
+ 
+     async def _exec_git(self, *args: str) -> tuple[int, bytes, bytes]:
+         """Execute a git subcommand inside the bare repository with strict hardening."""
+@@ -193,6 +236,10 @@ class BareGitRepoToolkit:
+             "core.hooksPath=/dev/null",
+             "-c",
+             "protocol.allow=never",
++            "-c",
++            "core.fsmonitor=false",
++            "-c",
++            "diff.external=false",
+             *args,
+         ]
+ 
+@@ -446,4 +493,5 @@ class BareGitRepoToolkit:
+             err_msg = stderr.decode("utf-8", errors="replace").strip()
+             return scrub_text(f"repo_git_diff error (exit {rc}): {err_msg}")
+ 
+-        return _cap_and_scrub(stdout)
++        filtered = _filter_diff_blocks(stdout.decode("utf-8", errors="replace"))
++        return _cap_and_scrub(filtered.encode("utf-8"))
+diff --git a/agent/tools/schemas.py b/agent/tools/schemas.py
+index 6ceef080..37d0141b 100644
+--- a/agent/tools/schemas.py
++++ b/agent/tools/schemas.py
+@@ -14,6 +14,7 @@ from typing import Annotated, Any, Final
+ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
+ 
+ from agent.providers.base import ToolDefinition
++from agent.providers.schema_utils import clean_ollama_schema
+ from agent.tools.repo_path_guard import CODE_REPO_PATH_INVALID, RepoToolPolicyError
+ 
+ __all__ = [
+@@ -90,21 +91,36 @@ _ARG_MODELS: Final[dict[str, type[BaseModel]]] = {
+ }
+ 
+ 
++_PATH_NOTE: Final[str] = " Paths are repo-relative ('' or '.' for repo root; never use '..')."
++
++
+ def _def(name: str, description: str) -> ToolDefinition:
+-    schema = _ARG_MODELS[name].model_json_schema()
+-    schema.pop("title", None)
+-    for prop in schema.get("properties", {}).values():
+-        prop.pop("title", None)
++    schema = clean_ollama_schema(_ARG_MODELS[name])
+     schema["additionalProperties"] = False
+     return ToolDefinition(name=name, description=description, parameters=schema)
+ 
+ 
+ REPO_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
+-    _def("repo_tree", "List files in the commit-pinned repository up to max_depth."),
+-    _def("repo_read_file", "Read a 1-indexed line range of a text file at the pinned commit."),
+-    _def("repo_grep", "Literal string search across the pinned commit."),
+-    _def("repo_git_log", "Show commit history leading to the pinned commit."),
+-    _def("repo_git_diff", "Unified diff between base_ref and the pinned commit."),
++    _def(
++        "repo_tree",
++        "List files in the commit-pinned repository up to max_depth. " + _PATH_NOTE,
++    ),
++    _def(
++        "repo_read_file",
++        "Read a 1-indexed line range of a text file at the pinned commit. " + _PATH_NOTE,
++    ),
++    _def(
++        "repo_grep",
++        "Literal string search across the pinned commit. " + _PATH_NOTE,
++    ),
++    _def(
++        "repo_git_log",
++        "Show commit history leading to the pinned commit. " + _PATH_NOTE,
++    ),
++    _def(
++        "repo_git_diff",
++        "Unified diff between base_ref and the pinned commit. " + _PATH_NOTE,
++    ),
+ )
+ 
+ MCP_READ_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
+diff --git a/kanban/repos/mirror.py b/kanban/repos/mirror.py
+index 060eb193..5c87dd24 100644
+--- a/kanban/repos/mirror.py
++++ b/kanban/repos/mirror.py
+@@ -103,14 +103,6 @@ def resolve_mirror_base_dir(override: Path | None = None) -> Path:
+     return fallback
+ 
+ 
+-_DEFAULT_BASE_DIR: Final[Path] = Path(
+-    os.environ.get("KANBAN_REPO_MIRROR_DIR")
+-    or os.environ.get("KANBAN_GIT_MIRRORS_DIR")
+-    or (f"{os.environ['KB_DATA_DIR']}/git-mirrors" if "KB_DATA_DIR" in os.environ else None)
+-    or "/var/lib/kanban/git-mirrors"
+-)
+-
+-
+ _MIRROR_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+ 
+ 
+diff --git a/kanban/tests/workflows/test_async_gate.py b/kanban/tests/workflows/test_async_gate.py
+index de1d77eb..68ac20e1 100644
+--- a/kanban/tests/workflows/test_async_gate.py
++++ b/kanban/tests/workflows/test_async_gate.py
+@@ -1482,7 +1482,7 @@ async def test_completed_state_forces_fail_closed(
+ 
+     assert ex.status == "rejected"
+     assert ex.verdict_json is not None
+-    assert ex.verdict_json["decision"] == "rejected"
++    assert ex.verdict_json["decision"] == "error"
+ 
+     # Issue must remain in original state (Todo), hold must be cleared
+     issue_post = (
+@@ -1498,7 +1498,7 @@ async def test_completed_state_forces_fail_closed(
+         .all()
+     )
+     assert len(comments) == 1
+-    assert "🛑🤖" in comments[0].body_markdown
++    assert "⚠️🤖" in comments[0].body_markdown
+     assert "Gate failed: TRANSIENT_TIMEOUT" in comments[0].body_markdown
+ 
+ 
+@@ -1719,4 +1719,4 @@ async def test_gate_worker_runner_real_rls_timeout_sweep(
+         .all()
+     )
+     assert len(comment_rows) == 1
+-    assert "🛑🤖" in comment_rows[0].body_markdown
++    assert "⚠️🤖" in comment_rows[0].body_markdown
+diff --git a/kanban/tests/workflows/test_gate_system_error_semantics.py b/kanban/tests/workflows/test_gate_system_error_semantics.py
+new file mode 100644
+index 00000000..7b1b65db
+--- /dev/null
++++ b/kanban/tests/workflows/test_gate_system_error_semantics.py
+@@ -0,0 +1,253 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: PLR0913, ARG002
++"""KAN-551: gate system errors are distinct from QA content vetoes."""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import select
++
++from agent.context.transition_context import ContextTooLargeError
++from agent.gates import worker as worker_mod
++from agent.gates.worker import GateWorker, HarnessRegistry
++from database.models.issues import Issue, IssueComment
++from database.models.workflow import WorkflowHookInvocation
++from kanban.tests.workflows.test_async_gate import (
++    _get_states,
++    create_agent_definition,
++    create_agent_hook,
++)
++from kanban.workflows.async_gate import GateCoordinator, _gate_result_from_row
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++SECRET = "sk-live-secretabcdefghijklmnop1234567890"
++
++
++async def _pending(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    key: str,
++    *,
++    policy: str = "fail_closed",
++    to_name: str = "In Progress",
++) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
++    admin = await make_user(f"adm_{key.lower()}", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project(key, created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++    states = await _get_states(api_env.seed, proj_id)
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_id, slug=f"ag-{key.lower()}"
++    )
++    hook = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        to_state_id=states[to_name],
++        name="sys_gate",
++        failure_policy=policy,
++    )
++    resp = await client.post(
++        f"/api/v1/projects/{key}/issues",
++        json={"summary": "S", "description_markdown": "D", "state_id": str(states["Todo"])},
++    )
++    issue_key = resp.json()["key"]
++    issue_id = uuid.UUID(resp.json()["id"])
++    t = await client.post(f"/api/v1/issues/{issue_key}/transitions", json={"to_state": to_name})
++    assert t.status_code == 202
++    return uuid.UUID(t.json()["execution_id"]), hook.id, issue_id
++
++
++async def _comments(api_env: ApiEnv, issue_id: uuid.UUID) -> list[str]:
++    rows = (
++        (await api_env.seed.execute(select(IssueComment).where(IssueComment.issue_id == issue_id)))
++        .scalars()
++        .all()
++    )
++    return [r.body_markdown for r in rows]
++
++
++async def test_harness_error_is_system_error_not_veto(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """HARNESS_ERROR with secret detail: error status, scrubbed, no streak, warning comment."""
++    exec_id, hook_id, issue_id = await _pending(
++        api_env, make_user, make_project, as_principal, "SE1"
++    )
++    ex = await GateCoordinator.record_failure(
++        api_env.seed, exec_id, hook_id, "HARNESS_ERROR", detail=f"boom {SECRET}"
++    )
++    await api_env.seed.commit()
++    inv = (
++        await api_env.seed.execute(
++            select(WorkflowHookInvocation).where(WorkflowHookInvocation.execution_id == exec_id)
++        )
++    ).scalar_one()
++    assert inv.status == "error"
++    assert inv.error_code == "HARNESS_ERROR"
++    vj: dict[str, Any] = ex.verdict_json or {}
++    assert vj["system_error"] is True
++    assert vj["outcome_kind"] == "system_error"
++    assert SECRET not in str(vj)
++    assert SECRET not in str(inv.output_json)
++    res = _gate_result_from_row(exec_id, ex.status, vj)
++    assert res["status"] == "failed"
++    assert res["verdict"] == "error"
++    assert res["system_error"] is True
++    assert res["error_code"] == "HARNESS_ERROR"
++    issue = (await api_env.seed.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
++    assert issue.rework_rejection_streak == 0
++    assert issue.rework_tripped_at is None
++    assert issue.pending_transition_exec_id is None
++    bodies = await _comments(api_env, issue_id)
++    assert len(bodies) == 1
++    assert bodies[0].startswith("⚠️🤖")
++    assert "vetoed" not in bodies[0]
++    assert SECRET not in bodies[0]
++
++
++async def test_legacy_code_string_is_split(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """A legacy 'HARNESS_ERROR: detail' string yields a short code plus detail."""
++    exec_id, hook_id, _ = await _pending(api_env, make_user, make_project, as_principal, "SE2")
++    ex = await GateCoordinator.record_failure(
++        api_env.seed, exec_id, hook_id, f"HARNESS_ERROR: bad {SECRET}"
++    )
++    vj: dict[str, Any] = ex.verdict_json or {}
++    assert vj["code"] == "HARNESS_ERROR"
++    assert "bad" in vj["reason"]
++    assert SECRET not in vj["reason"]
++
++
++async def test_timeout_shape(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Timeouts stay timed_out and are not system errors."""
++    exec_id, hook_id, _ = await _pending(api_env, make_user, make_project, as_principal, "SE3")
++    ex = await GateCoordinator.record_failure(api_env.seed, exec_id, hook_id, "GATE_TIMEOUT")
++    assert ex.status == "timed_out"
++    vj: dict[str, Any] = ex.verdict_json or {}
++    assert vj["system_error"] is False
++    res = _gate_result_from_row(exec_id, ex.status, vj)
++    assert res["status"] == "failed"
++    assert res["error_code"] == "GATE_TIMEOUT"
++    assert "system_error" not in res
++
++
++@pytest.mark.parametrize("code", ["VERDICT_NONCE_MISMATCH", "TOOL_NOT_PERMITTED"])
++async def test_security_codes_fail_closed_under_fail_open_warn(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    code: str,
++) -> None:
++    """Security codes never auto-approve even with fail_open_warn."""
++    exec_id, hook_id, issue_id = await _pending(
++        api_env,
++        make_user,
++        make_project,
++        as_principal,
++        f"SF{len(code) % 7}",
++        policy="fail_open_warn",
++    )
++    ex = await GateCoordinator.record_failure(api_env.seed, exec_id, hook_id, code)
++    await api_env.seed.commit()
++    assert ex.status == "rejected"
++    issue = (await api_env.seed.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
++    assert issue.pending_transition_exec_id is None
++
++
++async def test_late_failure_does_not_overwrite_terminal_state(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """A failure after approval or after a prior failure is a no-op."""
++    exec_id, hook_id, _ = await _pending(api_env, make_user, make_project, as_principal, "SE4")
++    first = await GateCoordinator.record_failure(api_env.seed, exec_id, hook_id, "HARNESS_ERROR")
++    await api_env.seed.commit()
++    again = await GateCoordinator.record_failure(api_env.seed, exec_id, hook_id, "GATE_TIMEOUT")
++    assert again.status == first.status == "rejected"
++    assert (again.verdict_json or {})["code"] == "HARNESS_ERROR"
++
++
++class _Coord:
++    def __init__(self) -> None:
++        self.calls: list[tuple[Any, ...]] = []
++
++    async def record_failure(
++        self, execution_id: object, hook_id: object, code: str, *, detail: str | None = None
++    ) -> None:
++        self.calls.append((execution_id, hook_id, code, detail))
++
++    async def record_decision(self, *a: object) -> None:  # pragma: no cover
++        raise AssertionError
++
++
++async def test_worker_context_build_failure_and_destroy(monkeypatch: pytest.MonkeyPatch) -> None:
++    """ContextTooLargeError becomes CONTEXT_BUILD_FAILED; ctx.destroy runs on later failure."""
++
++    def too_big(*_a: object, **_k: object) -> object:
++        msg = f"too large {SECRET}"
++        raise ContextTooLargeError(msg)
++
++    monkeypatch.setattr(worker_mod, "build_transition_context", too_big)
++
++    class _H:
++        async def run(self, ctx: object, agent_def: object) -> bytes:  # pragma: no cover
++            return b""
++
++    reg = HarnessRegistry(register_defaults=False)
++    reg.register("cli_pipe", _H())
++    coord = _Coord()
++    await GateWorker(reg, coord).handle_dispatch(
++        {"execution_id": "e1", "hook_id": "h1", "harness_kind": "cli_pipe", "timeout_ms": 5}
++    )
++    assert coord.calls[0][2] == "CONTEXT_BUILD_FAILED"
++    assert SECRET not in (coord.calls[0][3] or "")
++
++    destroyed: list[bool] = []
++
++    class _Ctx:
++        def destroy(self) -> None:
++            destroyed.append(True)
++
++    monkeypatch.setattr(worker_mod, "build_transition_context", lambda *_a, **_k: _Ctx())
++
++    class _Boom:
++        async def run(self, ctx: object, agent_def: object) -> bytes:
++            msg = "x"
++            raise RuntimeError(msg)
++
++    reg.register("cli_pipe", _Boom())
++    await GateWorker(reg, coord).handle_dispatch(
++        {"execution_id": "e2", "hook_id": "h2", "harness_kind": "cli_pipe"}
++    )
++    assert coord.calls[1][2] == "HARNESS_ERROR"
++    assert destroyed == [True]
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index f64ca7a4..a0055af2 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -999,7 +999,9 @@ class GateCoordinator:
+             msg = "execution_id and hook_id, or invocation_id must be provided"
+             raise ValueError(msg)
+ 
+-        effective_code = error_code or code
++        raw_code = error_code or code
++        effective_code, legacy_detail = _split_failure_code(raw_code)
++        detail = _bound_detail(detail if detail is not None else legacy_detail)
+         exec_uuid = uuid.UUID(str(execution_id))
+         hook_uuid = uuid.UUID(str(hook_id))
+         now = dt.datetime.now(dt.UTC)
+@@ -1035,6 +1037,10 @@ class GateCoordinator:
+                 detail="Hook invocation not found",
+             )
+ 
++        # Terminal-state idempotency: late or duplicate failures never overwrite a verdict.
++        if execution.status != "pending_async" or invocation.status != "running":
++            return execution
++
+         issue_stmt = select(Issue).where(Issue.id == execution.issue_id).with_for_update()
+         issue = (await session.execute(issue_stmt)).scalar_one_or_none()
+         if issue is None:  # pragma: no cover
+@@ -1064,7 +1070,11 @@ class GateCoordinator:
+ 
+         # Check failure_policy: fail_open_warn vs fail_closed (completed state MUST fail closed)
+         is_completed_target = to_state is not None and to_state.state_group == "completed"
+-        if hook.failure_policy == "fail_open_warn" and not is_completed_target:
++        if (
++            hook.failure_policy == "fail_open_warn"
++            and not is_completed_target
++            and effective_code not in _FAIL_CLOSED_SECURITY_CODES
++        ):
+             inv_status = "timed_out" if is_timeout else "error"
+             invocation.status = inv_status
+             invocation.error_code = effective_code
+@@ -1193,17 +1203,21 @@ class GateCoordinator:
+         else:
+             reason_text = detail or f"Gate failed: {effective_code}"
+ 
+-        invocation.status = final_status
++        invocation.status = "timed_out" if is_timeout else "error"
+         invocation.error_code = effective_code
+         invocation.completed_at = now
+ 
+-        execution.status = final_status
+-        execution.verdict_json = {
+-            "decision": final_status,
++        verdict_payload: dict[str, Any] = {
++            "decision": "timed_out" if is_timeout else "error",
++            "system_error": not is_timeout,
++            "outcome_kind": "timeout" if is_timeout else "system_error",
+             "hook_name": hook.name,
+             "reason": reason_text,
+             "code": effective_code,
+         }
++        execution.status = final_status
++        execution.verdict_json = verdict_payload
++        invocation.output_json = {**(invocation.output_json or {}), **verdict_payload}
+         execution.completed_at = now
+ 
+         # Clear hold
+@@ -1220,7 +1234,15 @@ class GateCoordinator:
+                 issue_id=issue.id,
+                 principal_id=agent_def.principal_id,
+             )
+-            header = f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
++            if is_timeout:
++                header = (
++                    f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
++                )
++            else:
++                header = (
++                    f"⚠️🤖 Gate `{hook.name}` ({harness_label}) encountered a system error "
++                    f"({effective_code}) during {from_name} -> {to_name} (not a QA content veto)"
++                )
+             veto_comment_body = f"{header}\n\n{reason_text}"
+             comment = IssueComment(
+                 id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+@@ -1470,6 +1492,40 @@ class GateCoordinator:
+                 session.add(new_link)
+ 
+ 
++_FAIL_CLOSED_SECURITY_CODES: Final[frozenset[str]] = frozenset(
++    {
++        "VERDICT_NONCE_MISMATCH",
++        "VERDICT_AMBIGUOUS",
++        "VERDICT_OUTPUT_TOO_LARGE",
++        "TOOL_NOT_PERMITTED",
++        "TOOL_LOOP_LIMIT_EXCEEDED",
++        "MCP_CALL_CAP_EXCEEDED",
++        "HOOK_MUTATION_NOT_ALLOWED",
++        "EGRESS_DENIED",
++        "POLICY_ERROR",
++        "REDIRECT_REFUSED",
++        "TOO_MANY_TOOL_CALLS",
++        "TOOL_NOT_ALLOWED",
++    }
++)
++_MAX_SHORT_CODE_CHARS: Final[int] = 64
++_MAX_DETAIL_CHARS: Final[int] = 16384
++
++
++def _split_failure_code(raw: str) -> tuple[str, str | None]:
++    """Split a legacy ``"CODE: detail"`` string into a bounded code and scrubbed detail."""
++    code, sep, rest = (raw or "GATE_FAILED").partition(":")
++    code = code.strip()[:_MAX_SHORT_CODE_CHARS] or "GATE_FAILED"
++    return code, (rest.strip() if sep and rest.strip() else None)
++
++
++def _bound_detail(detail: str | None) -> str | None:
++    """Scrub secrets from detail text and bound its length."""
++    if detail is None:
++        return None
++    return scrub_text(detail)[:_MAX_DETAIL_CHARS]
++
++
+ _TERMINAL_GATE_STATUSES: Final[frozenset[str]] = frozenset(
+     {"approved", "rejected", "timed_out", "cancelled", "error", "failed"}
+ )
+@@ -1483,6 +1539,18 @@ def _gate_result_from_row(
+     comment = str(verdict.get("reason") or verdict.get("reason_preview") or "")
+     findings = verdict.get("cited_files") or []
+     grade = verdict.get("grade")
++    if verdict.get("system_error") or verdict.get("decision") == "error":
++        return {
++            "grade": None,
++            "passed": False,
++            "status": "failed",
++            "verdict": "error",
++            "system_error": True,
++            "error_code": verdict.get("code") or "GATE_FAILED",
++            "comment": comment,
++            "findings": [],
++            "execution_id": str(execution_id),
++        }
+     if status in ("approved", "rejected"):
+         return {
+             "grade": grade,
