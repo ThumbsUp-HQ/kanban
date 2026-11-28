@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import ipaddress
 import json
@@ -15,6 +16,10 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
 
 from agent.providers.base import (
+    ChatMessage,
+    ChatToolCall,
+    ChatTurnRequest,
+    ChatTurnResponse,
     CompletionRequest,
     EmbedBatchRequest,
     HealthStatus,
@@ -22,6 +27,7 @@ from agent.providers.base import (
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    ToolCallingProvider,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -33,12 +39,17 @@ from agent.providers.errors import (
     ProviderTimeout,
     ProviderUnavailable,
 )
-from agent.providers.schema_utils import make_strict_json_schema, strip_think_tags
+from agent.providers.schema_utils import (
+    dereference_json_schema,
+    make_strict_json_schema,
+    strip_think_tags,
+)
 from kanban.ai_config.net_guard import (
     is_hard_denied,
     is_local_or_private_ip,
     is_private_lan_hostname,
 )
+from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -55,6 +66,94 @@ _HTTP_REDIRECT_MIN: int = 300
 _HTTP_REDIRECT_MAX: int = 400
 _HTTP_TOO_MANY_REQUESTS: int = 429
 _HTTP_SERVER_ERROR_MIN: int = 500
+_MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024
+_MAX_TOOL_CALLS: int = 8
+_MAX_TOOL_ARGS_BYTES: int = 64 * 1024
+_MAX_ERROR_CHARS: int = 512
+
+
+async def enforce_response_cap(response: httpx.Response) -> None:
+    """Refuse oversized non-streaming bodies (declared or actual) beyond 8 MiB."""
+    if "text/event-stream" in response.headers.get("content-type", ""):
+        return
+    declared = response.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > _MAX_RESPONSE_BYTES:
+        msg = "Upstream response exceeds 8 MiB cap"
+        raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > _MAX_RESPONSE_BYTES:
+            await response.aclose()
+            msg = "Upstream response exceeds 8 MiB cap"
+            raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
+        chunks.append(chunk)
+    response._content = b"".join(chunks)  # noqa: SLF001  # re-arm body for the SDK reader
+
+
+def _parse_openai_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
+    """Validate structured tool_calls against allowlist, count and size caps."""
+    if not raw:
+        return ()
+    items = list(raw) if isinstance(raw, (list, tuple)) else []
+    if len(items) > _MAX_TOOL_CALLS:
+        msg = f"OpenAI returned {len(items)} tool calls (max {_MAX_TOOL_CALLS})"
+        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+    calls: list[ChatToolCall] = []
+    for item in items:
+        fn = getattr(item, "function", None)
+        name = getattr(fn, "name", None)
+        if not isinstance(name, str) or name not in allowed:
+            msg = "OpenAI tool call names an undeclared tool"
+            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
+        raw_args = getattr(fn, "arguments", "") or ""
+        if not isinstance(raw_args, str):
+            msg = "OpenAI tool call arguments are not a JSON string"
+            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
+        if len(raw_args.encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
+            msg = "OpenAI tool call arguments too large"
+            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
+        try:
+            args = json.loads(raw_args) if raw_args.strip() else {}
+        except json.JSONDecodeError as err:
+            msg = "OpenAI tool call arguments are malformed JSON"
+            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR") from err
+        if not isinstance(args, dict):
+            msg = "OpenAI tool call arguments are not an object"
+            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
+        call_id = getattr(item, "id", None)
+        calls.append(
+            ChatToolCall(
+                id=call_id if isinstance(call_id, str) else None, name=name, arguments=args
+            )
+        )
+    return tuple(calls)
+
+
+def _message_to_openai(m: ChatMessage) -> dict[str, Any]:
+    """Map one ChatMessage to an OpenAI chat wire message."""
+    if m.role == "tool":
+        return {"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content}
+    if m.role != "assistant":
+        return {"role": m.role, "content": m.content}
+    out: dict[str, Any] = {
+        "role": "assistant",
+        "content": m.content or (None if m.tool_calls else ""),
+    }
+    if m.tool_calls:
+        out["tool_calls"] = [
+            {
+                "id": tc.id or f"call_{i}",
+                "type": "function",
+                "function": {
+                    "name": tc.name,
+                    "arguments": json.dumps(tc.arguments, separators=(",", ":")),
+                },
+            }
+            for i, tc in enumerate(m.tool_calls)
+        ]
+    return out
 
 
 def _validate_openai_base_url(url: HttpUrl) -> bool:
@@ -132,7 +231,7 @@ def _raise_ttft_timeout(ttft_ms: float, deadline: int) -> NoReturn:
     raise ProviderTimeout(msg, code="TIMEOUT")
 
 
-class OpenAIProvider(LLMProvider):
+class OpenAIProvider(LLMProvider, ToolCallingProvider):
     """Vendor-neutral LLM provider adapter for OpenAI and compatible inference endpoints."""
 
     def __init__(
@@ -151,6 +250,7 @@ class OpenAIProvider(LLMProvider):
             transport=transport,
             trust_env=False,
             follow_redirects=False,
+            event_hooks={"response": [enforce_response_cap]},
         )
         api_key_val = (
             settings.api_key.get_secret_value()
@@ -211,10 +311,22 @@ class OpenAIProvider(LLMProvider):
             **extra,
         }
 
-    def _map_and_raise(self, exc: Exception) -> NoReturn:
+    def _scrub(self, text: str) -> str:
+        """Remove the configured API key and secret patterns; cap at 512 chars."""
+        key = self._settings.api_key.get_secret_value() if self._settings.api_key else ""
+        if key:
+            text = text.replace(key, "[REDACTED]")
+        return scrub_text(text)[:_MAX_ERROR_CHARS]
+
+    def _map_and_raise(self, exc: Exception) -> NoReturn:  # noqa: C901
         """Map upstream OpenAI SDK and HTTPX exceptions to typed ProviderError hierarchy."""
         if isinstance(exc, ProviderError):
             raise exc
+        cause = exc.__cause__
+        if isinstance(cause, ProviderError):
+            raise cause from exc
+        if isinstance(exc, TimeoutError):
+            raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
 
         if isinstance(exc, openai.APIStatusError):
             status = exc.status_code
@@ -227,22 +339,26 @@ class OpenAIProvider(LLMProvider):
                     with contextlib.suppress(ValueError):
                         retry_after = float(exc.response.headers["retry-after"])
                 raise ProviderHTTPError(
-                    str(exc),
+                    self._scrub(str(exc)),
                     status=_HTTP_TOO_MANY_REQUESTS,
                     retry_after_s=retry_after,
                     code="RATE_LIMITED",
                 ) from exc
             if status >= _HTTP_SERVER_ERROR_MIN:
-                raise ProviderHTTPError(str(exc), status=status, code="UPSTREAM_5XX") from exc
-            raise ProviderHTTPError(str(exc), status=status, code="HTTP_ERROR") from exc
+                raise ProviderHTTPError(
+                    self._scrub(str(exc)), status=status, code="UPSTREAM_5XX"
+                ) from exc
+            raise ProviderHTTPError(
+                self._scrub(str(exc)), status=status, code="HTTP_ERROR"
+            ) from exc
 
         if isinstance(exc, (openai.APITimeoutError, httpx.TimeoutException)):
-            raise ProviderTimeout(str(exc), code="TIMEOUT") from exc
+            raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
 
         if isinstance(exc, (openai.APIConnectionError, httpx.ConnectError)):
-            raise ProviderUnavailable(str(exc), code="UNAVAILABLE") from exc
+            raise ProviderUnavailable(self._scrub(str(exc)), code="UNAVAILABLE") from exc
 
-        raise ProviderError(str(exc), code="PROVIDER_ERROR") from exc
+        raise ProviderError(self._scrub(str(exc)), code="PROVIDER_ERROR") from exc
 
     async def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
         """Stream token-by-token completion chunks from OpenAI chat completion."""
@@ -336,6 +452,71 @@ class OpenAIProvider(LLMProvider):
             completion_tokens=completion_tokens,
         )
 
+    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+        """Run one tool-calling chat turn; tool calls come only from structured fields."""
+        if req.model not in self._settings.model_allowlist:
+            msg = f"Model '{req.model}' is not in allowlist"
+            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+        kwargs: dict[str, Any] = {
+            "model": req.model,
+            "messages": [_message_to_openai(m) for m in req.messages],
+            "store": False,
+            "temperature": req.temperature,
+            "max_tokens": req.max_output_tokens,
+        }
+        if req.tools:
+            kwargs["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": dereference_json_schema(t.parameters),
+                    },
+                }
+                for t in req.tools
+            ]
+        elif req.response_model is not None:
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": req.response_model.__name__,
+                    "strict": True,
+                    "schema": _make_strict_json_schema(req.response_model, dereference=True),
+                },
+            }
+        allowed = frozenset(t.name for t in req.tools)
+        t0 = time.perf_counter()
+        try:
+            async with asyncio.timeout(
+                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
+            ):
+                resp = await self._client.chat.completions.create(**kwargs)
+        except Exception as exc:  # noqa: BLE001  # Map all exceptions to ProviderError
+            self._map_and_raise(exc)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        if not resp.choices:
+            msg = "OpenAI returned empty choices list"
+            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
+        choice = resp.choices[0]
+        if getattr(choice.message, "refusal", None):
+            raise ProviderRefusal(self._scrub(str(choice.message.refusal)), code="REFUSAL")
+        tool_calls = _parse_openai_tool_calls(getattr(choice.message, "tool_calls", None), allowed)
+        raw_content = choice.message.content or ""
+        return ChatTurnResponse(
+            message=ChatMessage(
+                role="assistant",
+                content=strip_think_tags(raw_content),
+                tool_calls=tool_calls,
+            ),
+            raw_content=raw_content,
+            done_reason=choice.finish_reason,
+            ttft_ms=latency_ms,
+            total_latency_ms=latency_ms,
+            prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
+            completion_tokens=resp.usage.completion_tokens if resp.usage else 0,
+        )
+
     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
         """Generate batch vector embeddings for up to 64 inputs."""
         if req.model not in self._settings.model_allowlist:
@@ -370,5 +551,5 @@ class OpenAIProvider(LLMProvider):
                 ok=False,
                 latency_ms=latency,
                 models=(),
-                detail=str(exc),
+                detail=self._scrub(str(exc)),
             )

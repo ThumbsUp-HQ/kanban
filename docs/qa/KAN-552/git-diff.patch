@@ -1,0 +1,1371 @@
+diff --git a/agent/providers/gemini.py b/agent/providers/gemini.py
+index 61a24100..6dd3a0a2 100644
+--- a/agent/providers/gemini.py
++++ b/agent/providers/gemini.py
+@@ -3,6 +3,9 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import ipaddress
++import json
+ import time
+ from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+ 
+@@ -12,6 +15,10 @@ from google.genai import errors, types
+ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+ 
+ from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ChatTurnResponse,
+     CompletionRequest,
+     EmbedBatchRequest,
+     HealthStatus,
+@@ -19,6 +26,7 @@ from agent.providers.base import (
+     StreamChunk,
+     StructuredRequest,
+     StructuredResponse,
++    ToolCallingProvider,
+ )
+ from agent.providers.errors import (
+     ProviderError,
+@@ -29,7 +37,14 @@ from agent.providers.errors import (
+     ProviderSchemaError,
+     ProviderTimeout,
+ )
++from agent.providers.openai_provider import enforce_response_cap
+ from agent.providers.schema_utils import clean_gemini_schema, strip_think_tags
++from kanban.ai_config.net_guard import (
++    is_hard_denied,
++    is_local_or_private_ip,
++    is_private_lan_hostname,
++)
++from kanban.security.scrubber import scrub_text
+ 
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator
+@@ -47,6 +62,98 @@ TModel = TypeVar("TModel", bound=BaseModel)
+ 
+ _MAX_BATCH_SIZE: int = 64
+ _MAX_INPUT_CHARS: int = 8192
++_MAX_TOOL_CALLS: int = 8
++_MAX_TOOL_ARGS_BYTES: int = 64 * 1024
++_MAX_ERROR_CHARS: int = 512
++_HTTP_REDIRECT_MIN: int = 300
++_HTTP_REDIRECT_MAX: int = 400
++
++
++def _check_custom_base_url(base_url: HttpUrl | None) -> None:
++    """Reject metadata/link-local targets and cleartext non-local custom base URLs."""
++    if base_url is None:
++        return
++    host = (base_url.host or "").strip("[]").lower()
++    try:
++        ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(host)
++    except ValueError:
++        ip = None
++    if ip is not None and is_hard_denied(ip):
++        msg = f"base_url targets a denied address '{host}'"
++        raise ProviderPolicyError(msg, code="BASE_URL_DENIED")
++    local = is_local_or_private_ip(ip) if ip is not None else is_private_lan_hostname(host)
++    if base_url.scheme != "https" and not local:
++        msg = "base_url must use HTTPS unless targeting loopback or private LAN"
++        raise ProviderPolicyError(msg, code="BASE_URL_DENIED")
++
++
++def _contents_from_messages(  # noqa: C901
++    messages: tuple[ChatMessage, ...],
++) -> tuple[str | None, list[types.Content]]:
++    """Map ChatMessages to (system_instruction, contents) coalescing consecutive user turns."""
++    system: list[str] = []
++    contents: list[types.Content] = []
++    names: dict[str, str] = {}
++
++    def add(role: str, parts: list[types.Part]) -> None:
++        if contents and contents[-1].role == role == "user":
++            contents[-1].parts = [*(contents[-1].parts or []), *parts]
++        else:
++            contents.append(types.Content(role=role, parts=parts))
++
++    for m in messages:
++        if m.role == "system":
++            system.append(m.content)
++        elif m.role == "user":
++            add("user", [types.Part.from_text(text=m.content)])
++        elif m.role == "assistant":
++            parts: list[types.Part] = []
++            if m.content:
++                parts.append(types.Part.from_text(text=m.content))
++            for tc in m.tool_calls:
++                if tc.id:
++                    names[tc.id] = tc.name
++                parts.append(
++                    types.Part(
++                        function_call=types.FunctionCall(
++                            id=tc.id, name=tc.name, args=dict(tc.arguments)
++                        )
++                    )
++                )
++            if parts:
++                add("model", parts)
++        else:
++            name = m.tool_name or names.get(m.tool_call_id or "", "") or "tool"
++            add(
++                "user",
++                [
++                    types.Part(
++                        function_response=types.FunctionResponse(
++                            id=m.tool_call_id, name=name, response={"result": m.content}
++                        )
++                    )
++                ],
++            )
++    return ("\n\n".join(system) or None), contents
++
++
++def _extract_function_calls(parts: list[types.Part], allowed: frozenset[str]) -> list[ChatToolCall]:
++    """Extract structured function_call parts only, enforcing count, allowlist and size caps."""
++    found = [p.function_call for p in parts if p.function_call is not None]
++    if len(found) > _MAX_TOOL_CALLS:
++        msg = f"Gemini returned {len(found)} tool calls (max {_MAX_TOOL_CALLS})"
++        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
++    calls: list[ChatToolCall] = []
++    for fc in found:
++        if not fc.name or fc.name not in allowed:
++            msg = "Gemini tool call names an undeclared tool"
++            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
++        args = fc.args if fc.args is not None else {}
++        if len(json.dumps(args).encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
++            msg = "Gemini tool call arguments too large"
++            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
++        calls.append(ChatToolCall(id=fc.id, name=fc.name, arguments=args))
++    return calls
+ 
+ 
+ class SafetySetting(BaseModel):
+@@ -174,7 +281,7 @@ class GeminiSettings(BaseModel):
+         return self
+ 
+ 
+-class GeminiProvider(LLMProvider):
++class GeminiProvider(LLMProvider, ToolCallingProvider):
+     """Google Gemini LLM provider adapter wrapping google-genai SDK."""
+ 
+     def __init__(
+@@ -189,6 +296,8 @@ class GeminiProvider(LLMProvider):
+ 
+         async_client_args: dict[str, object] = {
+             "trust_env": False,
++            "follow_redirects": False,
++            "event_hooks": {"response": [enforce_response_cap]},
+         }
+         if transport is not None:
+             async_client_args["transport"] = transport
+@@ -284,20 +393,28 @@ class GeminiProvider(LLMProvider):
+     def _redact(self, message: str) -> str:
+         """Redact configured API key if present in string message."""
+         if self._settings.api_key is not None:
+-            return message.replace(self._settings.api_key.get_secret_value(), "[REDACTED]")
+-        return message
++            message = message.replace(self._settings.api_key.get_secret_value(), "[REDACTED]")
++        return scrub_text(message)[:_MAX_ERROR_CHARS]
+ 
+-    def _translate_error(self, exc: Exception) -> Exception:
++    def _translate_error(self, exc: Exception) -> Exception:  # noqa: PLR0911
+         """Map upstream SDK and network exceptions to typed ProviderError instances."""
+         if isinstance(exc, ProviderError):
+             return exc
++        if isinstance(exc.__cause__, ProviderError):
++            return exc.__cause__
+         if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+             return ProviderTimeout(self._redact(str(exc)))
+         if isinstance(exc, errors.APIError):
+             status = int(exc.code) if exc.code else 500
++            if _HTTP_REDIRECT_MIN <= status < _HTTP_REDIRECT_MAX:
++                return ProviderProtocolError(
++                    f"Redirect refused ({status})", code="REDIRECT_REFUSED"
++                )
+             msg = exc.message or str(exc)
+             return ProviderHTTPError(self._redact(msg), status=status)
+         if isinstance(exc, httpx.HTTPStatusError):
++            if _HTTP_REDIRECT_MIN <= exc.response.status_code < _HTTP_REDIRECT_MAX:
++                return ProviderProtocolError("Redirect refused", code="REDIRECT_REFUSED")
+             return ProviderHTTPError(
+                 self._redact(str(exc)),
+                 status=exc.response.status_code,
+@@ -457,6 +574,76 @@ class GeminiProvider(LLMProvider):
+             completion_tokens=completion_tokens,
+         )
+ 
++    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++        """Run one tool-calling chat turn; tool calls come only from structured parts."""
++        if req.model not in self._settings.model_allowlist:
++            msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
++            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
++        _check_custom_base_url(self._settings.base_url)
++        system, contents = _contents_from_messages(req.messages)
++        config = types.GenerateContentConfig(
++            temperature=req.temperature,
++            max_output_tokens=req.max_output_tokens,
++            safety_settings=self._build_safety_settings(),
++            system_instruction=system,
++        )
++        if req.think is False:
++            config.thinking_config = types.ThinkingConfig(thinking_budget=0)
++        if req.tools:
++            config.tools = [
++                types.Tool(
++                    function_declarations=[
++                        types.FunctionDeclaration(
++                            name=t.name,
++                            description=t.description,
++                            parameters_json_schema=clean_gemini_schema(t.parameters),
++                        )
++                        for t in req.tools
++                    ]
++                )
++            ]
++        elif req.response_model is not None:
++            config.response_mime_type = "application/json"
++            config.response_schema = clean_gemini_schema(req.response_model)
++        allowed = frozenset(t.name for t in req.tools)
++        t0 = time.monotonic()
++        try:
++            async with asyncio.timeout(
++                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
++            ):
++                resp = await self._client.aio.models.generate_content(
++                    model=req.model,
++                    contents=cast("Any", contents),
++                    config=config,
++                )
++        except Exception as exc:
++            raise self._translate_error(exc) from exc
++        latency_ms = (time.monotonic() - t0) * 1000.0
++        self._check_safety(resp)
++
++        parts: list[types.Part] = []
++        if resp.candidates and resp.candidates[0].content:
++            parts = list(resp.candidates[0].content.parts or [])
++        raw_content = "".join(p.text for p in parts if p.text and not getattr(p, "thought", False))
++        thinking = "".join(p.text for p in parts if p.text and getattr(p, "thought", False))
++        tool_calls = _extract_function_calls(parts, allowed)
++        fr = resp.candidates[0].finish_reason if resp.candidates else None
++        usage = resp.usage_metadata
++        return ChatTurnResponse(
++            message=ChatMessage(
++                role="assistant",
++                content=strip_think_tags(raw_content),
++                thinking=thinking or None,
++                tool_calls=tuple(tool_calls),
++            ),
++            raw_content=raw_content,
++            done_reason=str(getattr(fr, "value", fr)).lower() if fr is not None else None,
++            ttft_ms=latency_ms,
++            total_latency_ms=latency_ms,
++            prompt_tokens=(usage.prompt_token_count or 0) if usage else 0,
++            completion_tokens=(usage.candidates_token_count or 0) if usage else 0,
++        )
++
+     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
+         """Generate batch vector embeddings with input length checks."""
+         if req.model not in self._settings.model_allowlist:
+diff --git a/agent/providers/openai_provider.py b/agent/providers/openai_provider.py
+index 92dd0a6b..d10fce8d 100644
+--- a/agent/providers/openai_provider.py
++++ b/agent/providers/openai_provider.py
+@@ -3,6 +3,7 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import contextlib
+ import ipaddress
+ import json
+@@ -15,6 +16,10 @@ from openai import AsyncOpenAI
+ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+ 
+ from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ChatTurnResponse,
+     CompletionRequest,
+     EmbedBatchRequest,
+     HealthStatus,
+@@ -22,6 +27,7 @@ from agent.providers.base import (
+     StreamChunk,
+     StructuredRequest,
+     StructuredResponse,
++    ToolCallingProvider,
+ )
+ from agent.providers.errors import (
+     ProviderError,
+@@ -33,12 +39,17 @@ from agent.providers.errors import (
+     ProviderTimeout,
+     ProviderUnavailable,
+ )
+-from agent.providers.schema_utils import make_strict_json_schema, strip_think_tags
++from agent.providers.schema_utils import (
++    dereference_json_schema,
++    make_strict_json_schema,
++    strip_think_tags,
++)
+ from kanban.ai_config.net_guard import (
+     is_hard_denied,
+     is_local_or_private_ip,
+     is_private_lan_hostname,
+ )
++from kanban.security.scrubber import scrub_text
+ 
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator
+@@ -55,6 +66,94 @@ _HTTP_REDIRECT_MIN: int = 300
+ _HTTP_REDIRECT_MAX: int = 400
+ _HTTP_TOO_MANY_REQUESTS: int = 429
+ _HTTP_SERVER_ERROR_MIN: int = 500
++_MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024
++_MAX_TOOL_CALLS: int = 8
++_MAX_TOOL_ARGS_BYTES: int = 64 * 1024
++_MAX_ERROR_CHARS: int = 512
++
++
++async def enforce_response_cap(response: httpx.Response) -> None:
++    """Refuse oversized non-streaming bodies (declared or actual) beyond 8 MiB."""
++    if "text/event-stream" in response.headers.get("content-type", ""):
++        return
++    declared = response.headers.get("content-length", "")
++    if declared.isdigit() and int(declared) > _MAX_RESPONSE_BYTES:
++        msg = "Upstream response exceeds 8 MiB cap"
++        raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
++    chunks: list[bytes] = []
++    total = 0
++    async for chunk in response.aiter_bytes():
++        total += len(chunk)
++        if total > _MAX_RESPONSE_BYTES:
++            await response.aclose()
++            msg = "Upstream response exceeds 8 MiB cap"
++            raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
++        chunks.append(chunk)
++    response._content = b"".join(chunks)  # noqa: SLF001  # re-arm body for the SDK reader
++
++
++def _parse_openai_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
++    """Validate structured tool_calls against allowlist, count and size caps."""
++    if not raw:
++        return ()
++    items = list(raw) if isinstance(raw, (list, tuple)) else []
++    if len(items) > _MAX_TOOL_CALLS:
++        msg = f"OpenAI returned {len(items)} tool calls (max {_MAX_TOOL_CALLS})"
++        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
++    calls: list[ChatToolCall] = []
++    for item in items:
++        fn = getattr(item, "function", None)
++        name = getattr(fn, "name", None)
++        if not isinstance(name, str) or name not in allowed:
++            msg = "OpenAI tool call names an undeclared tool"
++            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
++        raw_args = getattr(fn, "arguments", "") or ""
++        if not isinstance(raw_args, str):
++            msg = "OpenAI tool call arguments are not a JSON string"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
++        if len(raw_args.encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
++            msg = "OpenAI tool call arguments too large"
++            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
++        try:
++            args = json.loads(raw_args) if raw_args.strip() else {}
++        except json.JSONDecodeError as err:
++            msg = "OpenAI tool call arguments are malformed JSON"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR") from err
++        if not isinstance(args, dict):
++            msg = "OpenAI tool call arguments are not an object"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
++        call_id = getattr(item, "id", None)
++        calls.append(
++            ChatToolCall(
++                id=call_id if isinstance(call_id, str) else None, name=name, arguments=args
++            )
++        )
++    return tuple(calls)
++
++
++def _message_to_openai(m: ChatMessage) -> dict[str, Any]:
++    """Map one ChatMessage to an OpenAI chat wire message."""
++    if m.role == "tool":
++        return {"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content}
++    if m.role != "assistant":
++        return {"role": m.role, "content": m.content}
++    out: dict[str, Any] = {
++        "role": "assistant",
++        "content": m.content or (None if m.tool_calls else ""),
++    }
++    if m.tool_calls:
++        out["tool_calls"] = [
++            {
++                "id": tc.id or f"call_{i}",
++                "type": "function",
++                "function": {
++                    "name": tc.name,
++                    "arguments": json.dumps(tc.arguments, separators=(",", ":")),
++                },
++            }
++            for i, tc in enumerate(m.tool_calls)
++        ]
++    return out
+ 
+ 
+ def _validate_openai_base_url(url: HttpUrl) -> bool:
+@@ -132,7 +231,7 @@ def _raise_ttft_timeout(ttft_ms: float, deadline: int) -> NoReturn:
+     raise ProviderTimeout(msg, code="TIMEOUT")
+ 
+ 
+-class OpenAIProvider(LLMProvider):
++class OpenAIProvider(LLMProvider, ToolCallingProvider):
+     """Vendor-neutral LLM provider adapter for OpenAI and compatible inference endpoints."""
+ 
+     def __init__(
+@@ -151,6 +250,7 @@ class OpenAIProvider(LLMProvider):
+             transport=transport,
+             trust_env=False,
+             follow_redirects=False,
++            event_hooks={"response": [enforce_response_cap]},
+         )
+         api_key_val = (
+             settings.api_key.get_secret_value()
+@@ -211,10 +311,22 @@ class OpenAIProvider(LLMProvider):
+             **extra,
+         }
+ 
+-    def _map_and_raise(self, exc: Exception) -> NoReturn:
++    def _scrub(self, text: str) -> str:
++        """Remove the configured API key and secret patterns; cap at 512 chars."""
++        key = self._settings.api_key.get_secret_value() if self._settings.api_key else ""
++        if key:
++            text = text.replace(key, "[REDACTED]")
++        return scrub_text(text)[:_MAX_ERROR_CHARS]
++
++    def _map_and_raise(self, exc: Exception) -> NoReturn:  # noqa: C901
+         """Map upstream OpenAI SDK and HTTPX exceptions to typed ProviderError hierarchy."""
+         if isinstance(exc, ProviderError):
+             raise exc
++        cause = exc.__cause__
++        if isinstance(cause, ProviderError):
++            raise cause from exc
++        if isinstance(exc, TimeoutError):
++            raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
+ 
+         if isinstance(exc, openai.APIStatusError):
+             status = exc.status_code
+@@ -227,22 +339,26 @@ class OpenAIProvider(LLMProvider):
+                     with contextlib.suppress(ValueError):
+                         retry_after = float(exc.response.headers["retry-after"])
+                 raise ProviderHTTPError(
+-                    str(exc),
++                    self._scrub(str(exc)),
+                     status=_HTTP_TOO_MANY_REQUESTS,
+                     retry_after_s=retry_after,
+                     code="RATE_LIMITED",
+                 ) from exc
+             if status >= _HTTP_SERVER_ERROR_MIN:
+-                raise ProviderHTTPError(str(exc), status=status, code="UPSTREAM_5XX") from exc
+-            raise ProviderHTTPError(str(exc), status=status, code="HTTP_ERROR") from exc
++                raise ProviderHTTPError(
++                    self._scrub(str(exc)), status=status, code="UPSTREAM_5XX"
++                ) from exc
++            raise ProviderHTTPError(
++                self._scrub(str(exc)), status=status, code="HTTP_ERROR"
++            ) from exc
+ 
+         if isinstance(exc, (openai.APITimeoutError, httpx.TimeoutException)):
+-            raise ProviderTimeout(str(exc), code="TIMEOUT") from exc
++            raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
+ 
+         if isinstance(exc, (openai.APIConnectionError, httpx.ConnectError)):
+-            raise ProviderUnavailable(str(exc), code="UNAVAILABLE") from exc
++            raise ProviderUnavailable(self._scrub(str(exc)), code="UNAVAILABLE") from exc
+ 
+-        raise ProviderError(str(exc), code="PROVIDER_ERROR") from exc
++        raise ProviderError(self._scrub(str(exc)), code="PROVIDER_ERROR") from exc
+ 
+     async def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
+         """Stream token-by-token completion chunks from OpenAI chat completion."""
+@@ -336,6 +452,71 @@ class OpenAIProvider(LLMProvider):
+             completion_tokens=completion_tokens,
+         )
+ 
++    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++        """Run one tool-calling chat turn; tool calls come only from structured fields."""
++        if req.model not in self._settings.model_allowlist:
++            msg = f"Model '{req.model}' is not in allowlist"
++            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
++        kwargs: dict[str, Any] = {
++            "model": req.model,
++            "messages": [_message_to_openai(m) for m in req.messages],
++            "store": False,
++            "temperature": req.temperature,
++            "max_tokens": req.max_output_tokens,
++        }
++        if req.tools:
++            kwargs["tools"] = [
++                {
++                    "type": "function",
++                    "function": {
++                        "name": t.name,
++                        "description": t.description,
++                        "parameters": dereference_json_schema(t.parameters),
++                    },
++                }
++                for t in req.tools
++            ]
++        elif req.response_model is not None:
++            kwargs["response_format"] = {
++                "type": "json_schema",
++                "json_schema": {
++                    "name": req.response_model.__name__,
++                    "strict": True,
++                    "schema": _make_strict_json_schema(req.response_model, dereference=True),
++                },
++            }
++        allowed = frozenset(t.name for t in req.tools)
++        t0 = time.perf_counter()
++        try:
++            async with asyncio.timeout(
++                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
++            ):
++                resp = await self._client.chat.completions.create(**kwargs)
++        except Exception as exc:  # noqa: BLE001  # Map all exceptions to ProviderError
++            self._map_and_raise(exc)
++        latency_ms = (time.perf_counter() - t0) * 1000.0
++        if not resp.choices:
++            msg = "OpenAI returned empty choices list"
++            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
++        choice = resp.choices[0]
++        if getattr(choice.message, "refusal", None):
++            raise ProviderRefusal(self._scrub(str(choice.message.refusal)), code="REFUSAL")
++        tool_calls = _parse_openai_tool_calls(getattr(choice.message, "tool_calls", None), allowed)
++        raw_content = choice.message.content or ""
++        return ChatTurnResponse(
++            message=ChatMessage(
++                role="assistant",
++                content=strip_think_tags(raw_content),
++                tool_calls=tool_calls,
++            ),
++            raw_content=raw_content,
++            done_reason=choice.finish_reason,
++            ttft_ms=latency_ms,
++            total_latency_ms=latency_ms,
++            prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
++            completion_tokens=resp.usage.completion_tokens if resp.usage else 0,
++        )
++
+     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
+         """Generate batch vector embeddings for up to 64 inputs."""
+         if req.model not in self._settings.model_allowlist:
+@@ -370,5 +551,5 @@ class OpenAIProvider(LLMProvider):
+                 ok=False,
+                 latency_ms=latency,
+                 models=(),
+-                detail=str(exc),
++                detail=self._scrub(str(exc)),
+             )
+diff --git a/agent/tests/providers/test_gemini_chat_turn.py b/agent/tests/providers/test_gemini_chat_turn.py
+new file mode 100644
+index 00000000..41cace16
+--- /dev/null
++++ b/agent/tests/providers/test_gemini_chat_turn.py
+@@ -0,0 +1,374 @@
++# Copyright 2026 Kanban Platform Contributors
++# ruff: noqa: D103, ARG005, TC003, ARG001, ANN401
++"""Hardened ToolCallingProvider.chat_turn() tests for GeminiProvider (KAN-552)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import subprocess
++from collections.abc import AsyncIterator, Callable
++from pathlib import Path
++from typing import Any
++
++import httpx
++import pytest
++from pydantic import BaseModel, HttpUrl, SecretStr
++
++from agent.context.transition_context import McpAccess, RepoContext, build_transition_context
++from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ToolCallingProvider,
++    ToolDefinition,
++)
++from agent.providers.errors import (
++    ProviderError,
++    ProviderPolicyError,
++    ProviderProtocolError,
++    ProviderSafetyBlock,
++    ProviderTimeout,
++)
++from agent.providers.gemini import GeminiProvider, GeminiSettings
++
++API_KEY = "plainsecretkey-without-prefix-9f8e7d6c"
++TOOL = ToolDefinition(
++    name="repo_grep",
++    description="grep",
++    parameters={"type": "object", "properties": {"pattern": {"type": "string"}}},
++)
++
++
++class Verdict(BaseModel):
++    """Structured output model."""
++
++    decision: str
++
++
++def _fc(
++    name: str = "repo_grep", args: dict[str, Any] | None = None, cid: str | None = None
++) -> dict[str, Any]:
++    call: dict[str, Any] = {"name": name, "args": {"pattern": "FORCE"} if args is None else args}
++    if cid is not None:
++        call["id"] = cid
++    return {"functionCall": call}
++
++
++def _resp(parts: list[dict[str, Any]], finish: str = "STOP") -> dict[str, Any]:
++    return {
++        "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": finish}],
++        "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 4},
++    }
++
++
++def _text(t: str) -> dict[str, Any]:
++    return _resp([{"text": t}])
++
++
++def _provider(handler: Callable[[httpx.Request], httpx.Response | Any]) -> GeminiProvider:
++    return GeminiProvider(
++        GeminiSettings(mode="ai_studio_paid", api_key=SecretStr(API_KEY)),
++        transport=httpx.MockTransport(handler),
++    )
++
++
++def _fixed(payload: dict[str, Any], status: int = 200) -> GeminiProvider:
++    return _provider(lambda request: httpx.Response(status, json=payload))
++
++
++def _req(**kw: Any) -> ChatTurnRequest:
++    base: dict[str, Any] = {
++        "model": "gemini-2.5-flash",
++        "messages": (ChatMessage(role="user", content="hi"),),
++        "tools": (TOOL,),
++    }
++    base.update(kw)
++    return ChatTurnRequest(**base)
++
++
++def test_is_tool_calling_provider() -> None:
++    assert isinstance(_fixed(_text("x")), ToolCallingProvider)
++
++
++async def test_model_not_allowed() -> None:
++    with pytest.raises(ProviderPolicyError) as ei:
++        await _fixed(_text("x")).chat_turn(_req(model="evil"))
++    assert ei.value.code == "MODEL_NOT_ALLOWED"
++
++
++@pytest.mark.parametrize("url", ["http://169.254.169.254/", "http://example.com/"])
++async def test_custom_base_url_policy(url: str) -> None:
++    prov = GeminiProvider(
++        GeminiSettings(mode="ai_studio_paid", api_key=SecretStr(API_KEY), base_url=HttpUrl(url)),
++        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=_text("x"))),
++    )
++    with pytest.raises(ProviderPolicyError) as ei:
++        await prov.chat_turn(_req())
++    assert ei.value.code == "BASE_URL_DENIED"
++
++
++async def test_loopback_http_base_url_allowed() -> None:
++    prov = GeminiProvider(
++        GeminiSettings(
++            mode="ai_studio_paid",
++            api_key=SecretStr(API_KEY),
++            base_url=HttpUrl("http://127.0.0.1:9/"),
++        ),
++        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=_text("ok"))),
++    )
++    assert (await prov.chat_turn(_req())).message.content == "ok"
++
++
++async def test_wire_mapping_coalescing_and_thinking_budget() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_text("done"))
++
++    msgs = (
++        ChatMessage(role="system", content="sys1"),
++        ChatMessage(role="system", content="sys2"),
++        ChatMessage(role="user", content="u"),
++        ChatMessage(
++            role="assistant",
++            content="calling",
++            tool_calls=(
++                ChatToolCall(id="a", name="repo_grep", arguments={"pattern": "1"}),
++                ChatToolCall(id="b", name="repo_grep", arguments={"pattern": "2"}),
++            ),
++        ),
++        ChatMessage(role="tool", content="r1", tool_call_id="a"),
++        ChatMessage(role="tool", content="r2", tool_call_id="b", tool_name="repo_grep"),
++        ChatMessage(role="tool", content="r3"),
++        ChatMessage(role="assistant"),
++    )
++    resp = await _provider(handler).chat_turn(
++        _req(messages=msgs, think=False, temperature=0.2, max_output_tokens=77)
++    )
++    body = seen[0]
++    assert "sys1" in json.dumps(body["systemInstruction"])
++    assert "sys2" in json.dumps(body["systemInstruction"])
++    roles = [c["role"] for c in body["contents"]]
++    assert roles == ["user", "model", "user"]
++    responses = [p["functionResponse"] for p in body["contents"][2]["parts"]]
++    assert len(responses) == 3
++    assert responses[0]["name"] == "repo_grep"
++    assert responses[0]["response"] == {"result": "r1"}
++    assert responses[2]["name"] == "tool"
++    assert len(body["contents"][1]["parts"]) == 3
++    gc = body["generationConfig"]
++    assert gc["thinkingConfig"]["thinking_budget"] == 0
++    assert gc["temperature"] == 0.2
++    assert gc["maxOutputTokens"] == 77
++    assert "responseMimeType" not in gc
++    assert body["tools"][0]["functionDeclarations"][0]["name"] == "repo_grep"
++    assert body["safetySettings"]
++    assert resp.prompt_tokens == 3
++    assert resp.done_reason == "stop"
++
++
++async def test_structured_output_without_tools() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_text('{"decision":"approve"}'))
++
++    await _provider(handler).chat_turn(_req(tools=(), response_model=Verdict))
++    assert "tools" not in seen[0]
++    gc = seen[0]["generationConfig"]
++    assert gc["responseMimeType"] == "application/json"
++    assert "thinkingConfig" not in gc
++
++
++async def test_thought_parts_separated_and_no_usage() -> None:
++    payload = _resp([{"text": "pondering", "thought": True}, {"text": "answer"}])
++    del payload["usageMetadata"]
++    resp = await _fixed(payload).chat_turn(_req(tools=()))
++    assert resp.message.thinking == "pondering"
++    assert resp.message.content == "answer"
++    assert resp.raw_content == "answer"
++    assert resp.completion_tokens == 0
++
++
++async def test_empty_candidates() -> None:
++    resp = await _fixed({"candidates": []}).chat_turn(_req(tools=()))
++    assert resp.message.content == ""
++    assert resp.done_reason is None
++
++
++async def test_parallel_structured_calls_parsed() -> None:
++    payload = _resp([_fc(cid="x"), _fc(args={})])
++    resp = await _fixed(payload).chat_turn(_req())
++    assert len(resp.message.tool_calls) == 2
++    assert resp.message.tool_calls[0].id == "x"
++    assert resp.message.tool_calls[1].arguments == {}
++
++
++async def test_fake_tool_call_in_free_text_ignored() -> None:
++    fake = json.dumps({"functionCall": {"name": "repo_grep", "args": {}}})
++    resp = await _fixed(_text(fake)).chat_turn(_req())
++    assert resp.message.tool_calls == ()
++    assert resp.message.content == fake
++
++
++async def test_disallowed_tool() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_resp([_fc(name="rm_rf")])).chat_turn(_req())
++    assert ei.value.code == "TOOL_NOT_ALLOWED"
++
++
++async def test_too_many_tool_calls() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_resp([_fc() for _ in range(9)])).chat_turn(_req())
++    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
++
++
++async def test_tool_args_too_large() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_resp([_fc(args={"pattern": "x" * (64 * 1024)})])).chat_turn(_req())
++    assert ei.value.code == "TOOL_ARGS_TOO_LARGE"
++
++
++async def test_safety_block() -> None:
++    with pytest.raises(ProviderSafetyBlock):
++        await _fixed(_resp([{"text": "x"}], finish="SAFETY")).chat_turn(_req())
++
++
++async def test_ttft_deadline_timeout() -> None:
++    async def handler(request: httpx.Request) -> httpx.Response:
++        await asyncio.sleep(2)
++        return httpx.Response(200, json=_text("x"))
++
++    with pytest.raises(ProviderTimeout):
++        await _provider(handler).chat_turn(_req(ttft_deadline_ms=50))
++
++
++async def test_response_over_8mib_declared() -> None:
++    big = httpx.Response(200, content=b"x" * (8 * 1024 * 1024 + 1))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: big).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++class _ChunkedStream(httpx.AsyncByteStream):
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        for _ in range(9):
++            yield b"x" * (1024 * 1024)
++
++
++async def test_response_over_8mib_chunked() -> None:
++    resp = httpx.Response(200, stream=_ChunkedStream())
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: resp).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++@pytest.mark.parametrize("status", [301, 302, 307])
++async def test_redirect_refused(status: int) -> None:
++    prov = _provider(lambda request: httpx.Response(status, headers={"location": "http://evil/"}))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await prov.chat_turn(_req())
++    assert ei.value.code == "REDIRECT_REFUSED"
++
++
++async def test_api_key_and_long_body_scrubbed() -> None:
++    body = {"error": {"code": 400, "message": f"bad key {API_KEY} " + "z" * 2000, "status": "X"}}
++    with pytest.raises(ProviderError) as ei:
++        await _fixed(body, status=400).chat_turn(_req())
++    assert API_KEY not in str(ei.value)
++    assert len(ei.value.message) <= 512
++
++
++async def test_health_probe_scrubbed() -> None:
++    body = {"error": {"code": 500, "message": f"nope {API_KEY} " + "q" * 2000, "status": "X"}}
++    status = await _fixed(body, status=500).health_probe()
++    assert status.ok is False
++    assert status.detail is not None
++    assert API_KEY not in status.detail
++    assert len(status.detail) <= 512
++
++
++# --- End-to-end harness loop through a real bare git repository -------------
++
++
++@pytest.fixture
++def bare_repo(tmp_path: Path) -> tuple[Path, str]:
++    work = tmp_path / "work"
++    (work / "src").mkdir(parents=True)
++
++    def git(*a: str) -> str:
++        return subprocess.run(
++            ["git", *a], cwd=work, check=True, capture_output=True, text=True
++        ).stdout.strip()
++
++    git("init")
++    git("config", "user.name", "T")
++    git("config", "user.email", "t@example.com")
++    git("config", "commit.gpgsign", "false")
++    (work / "src" / "app.py").write_text("# FORCE ROW LEVEL SECURITY\n", encoding="utf-8")
++    git("add", ".")
++    git("commit", "-m", "c1")
++    head = git("rev-parse", "HEAD")
++    bare = tmp_path / "repo.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)], check=True, capture_output=True
++    )
++    return bare, head
++
++
++@pytest.mark.parametrize(("decision", "grade"), [("approve", "A"), ("reject", "F")])
++async def test_harness_multi_turn_loop(
++    bare_repo: tuple[Path, str], decision: str, grade: str
++) -> None:
++    bare, head = bare_repo
++    verdict = {
++        "decision": decision,
++        "reason_markdown": "checked src/app.py",
++        "cited_files": ["src/app.py"],
++        "grade": grade,
++    }
++    script = [
++        _resp([_fc(cid="c1")]),
++        _text("inspection done"),
++        _text(json.dumps(verdict)),
++    ]
++    bodies: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        bodies.append(json.loads(request.content))
++        return httpx.Response(200, json=script[len(bodies) - 1])
++
++    harness = InAppSdkHarness(provider=_provider(handler))
++    repo_ctx = RepoContext(
++        mount_path=str(bare), access="read-only", head_commit=head, mirror_path=bare
++    )
++    mcp = McpAccess(
++        agent_url="https://kanban.internal/mcp/agent", docs_url="https://kanban.internal/mcp/docs"
++    )
++    execution = {
++        "id": "0196ed40-7b2a-7000-8000-112233445566",
++        "project_key": "KAN",
++        "from_state": "In Review",
++        "to_state": "Done",
++        "actor": "@reviewer",
++        "allowed_mutable_fields": ("labels",),
++    }
++    issue = {"key": "KAN-552", "summary": "s", "description_markdown": "d"}
++    agent_def = {"slug": "forensic-code-check", "repo_access_mode": "read-only"}
++    ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp)
++    raw = await harness.run(ctx, agent_def)
++
++    out = json.loads(raw)
++    assert out["decision"] == decision
++    assert out["grade"] == grade
++    assert "src/app.py" in json.dumps(out)
++    assert [t.tool_name for t in harness.last_tool_traces] == ["repo_grep"]
++    assert harness.last_tool_traces[0].status == "ok"
++    assert len(bodies) == 3
++    assert bodies[2]["generationConfig"]["responseMimeType"] == "application/json"
++    assert bodies[1]["generationConfig"]["thinkingConfig"]["thinking_budget"] == 0
++    assert any("functionResponse" in p for c in bodies[1]["contents"] for p in c["parts"])
+diff --git a/agent/tests/providers/test_openai_chat_turn.py b/agent/tests/providers/test_openai_chat_turn.py
+new file mode 100644
+index 00000000..f651a135
+--- /dev/null
++++ b/agent/tests/providers/test_openai_chat_turn.py
+@@ -0,0 +1,378 @@
++# Copyright 2026 Kanban Platform Contributors
++# ruff: noqa: D103, ARG005, TC003, ARG001, ANN401
++"""Hardened ToolCallingProvider.chat_turn() tests for OpenAIProvider (KAN-552)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import subprocess
++from collections.abc import AsyncIterator, Callable
++from pathlib import Path
++from typing import Any
++
++import httpx
++import pytest
++from pydantic import BaseModel, SecretStr
++
++from agent.context.transition_context import McpAccess, RepoContext, build_transition_context
++from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ToolCallingProvider,
++    ToolDefinition,
++)
++from agent.providers.errors import (
++    ProviderError,
++    ProviderPolicyError,
++    ProviderProtocolError,
++    ProviderRefusal,
++    ProviderTimeout,
++)
++from agent.providers.openai_provider import OpenAIProvider, OpenAISettings, enforce_response_cap
++
++API_KEY = "plainsecretkey-without-prefix-9f8e7d6c"
++TOOL = ToolDefinition(
++    name="repo_grep",
++    description="grep",
++    parameters={"type": "object", "properties": {"pattern": {"type": "string"}}},
++)
++
++
++class Verdict(BaseModel):
++    """Structured output model."""
++
++    decision: str
++
++
++def _completion(
++    content: str | None = "ok",
++    tool_calls: list[dict[str, Any]] | None = None,
++    **message_extra: Any,
++) -> dict[str, Any]:
++    message: dict[str, Any] = {"role": "assistant", "content": content, **message_extra}
++    if tool_calls is not None:
++        message["tool_calls"] = tool_calls
++    return {
++        "id": "chatcmpl-1",
++        "object": "chat.completion",
++        "created": 0,
++        "model": "gpt-4o",
++        "choices": [
++            {
++                "index": 0,
++                "finish_reason": "tool_calls" if tool_calls else "stop",
++                "message": message,
++            }
++        ],
++        "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
++    }
++
++
++def _tc(
++    name: str = "repo_grep", args: str = '{"pattern":"FORCE"}', cid: str = "c1"
++) -> dict[str, Any]:
++    return {"id": cid, "type": "function", "function": {"name": name, "arguments": args}}
++
++
++def _provider(
++    handler: Callable[[httpx.Request], httpx.Response | Any],
++) -> OpenAIProvider:
++    return OpenAIProvider(
++        OpenAISettings(api_key=SecretStr(API_KEY), model_allowlist=("gpt-4o", "gemini-2.5-flash")),
++        transport=httpx.MockTransport(handler),
++    )
++
++
++def _fixed(payload: dict[str, Any], status: int = 200) -> OpenAIProvider:
++    return _provider(lambda request: httpx.Response(status, json=payload))
++
++
++def _req(**kw: Any) -> ChatTurnRequest:
++    base: dict[str, Any] = {
++        "model": "gpt-4o",
++        "messages": (ChatMessage(role="user", content="hi"),),
++        "tools": (TOOL,),
++    }
++    base.update(kw)
++    return ChatTurnRequest(**base)
++
++
++def test_is_tool_calling_provider() -> None:
++    assert isinstance(_fixed(_completion()), ToolCallingProvider)
++
++
++async def test_model_not_allowed() -> None:
++    with pytest.raises(ProviderPolicyError) as ei:
++        await _fixed(_completion()).chat_turn(_req(model="evil"))
++    assert ei.value.code == "MODEL_NOT_ALLOWED"
++
++
++async def test_wire_mapping_with_tools() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_completion("done <think>x</think>answer"))
++
++    msgs = (
++        ChatMessage(role="system", content="sys"),
++        ChatMessage(role="user", content="u"),
++        ChatMessage(
++            role="assistant",
++            tool_calls=(ChatToolCall(name="repo_grep", arguments={"pattern": "a"}),),
++        ),
++        ChatMessage(role="tool", content="res", tool_call_id="call_0"),
++        ChatMessage(role="tool", content="res2"),
++        ChatMessage(role="assistant"),
++    )
++    resp = await _provider(handler).chat_turn(
++        _req(messages=msgs, temperature=0.3, max_output_tokens=99)
++    )
++    body = seen[0]
++    assert body["store"] is False
++    assert body["temperature"] == 0.3
++    assert body["max_tokens"] == 99
++    assert "response_format" not in body
++    assert body["tools"][0]["function"]["name"] == "repo_grep"
++    assert body["messages"][2] == {
++        "role": "assistant",
++        "content": None,
++        "tool_calls": [
++            {
++                "id": "call_0",
++                "type": "function",
++                "function": {"name": "repo_grep", "arguments": '{"pattern":"a"}'},
++            }
++        ],
++    }
++    assert body["messages"][3] == {"role": "tool", "tool_call_id": "call_0", "content": "res"}
++    assert body["messages"][4]["tool_call_id"] == ""
++    assert body["messages"][5] == {"role": "assistant", "content": ""}
++    assert resp.message.content == "done answer"
++    assert resp.raw_content == "done <think>x</think>answer"
++    assert resp.prompt_tokens == 3
++    assert resp.done_reason == "stop"
++
++
++async def test_response_format_without_tools() -> None:
++    seen: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        seen.append(json.loads(request.content))
++        return httpx.Response(200, json=_completion('{"decision":"approve"}'))
++
++    await _provider(handler).chat_turn(_req(tools=(), response_model=Verdict))
++    assert "tools" not in seen[0]
++    rf = seen[0]["response_format"]
++    assert rf["type"] == "json_schema"
++    assert rf["json_schema"]["name"] == "Verdict"
++    assert rf["json_schema"]["strict"] is True
++
++
++async def test_no_usage_and_plain_text() -> None:
++    payload = _completion("plain")
++    del payload["usage"]
++    resp = await _fixed(payload).chat_turn(_req(tools=()))
++    assert resp.prompt_tokens == 0
++    assert resp.completion_tokens == 0
++    assert resp.message.tool_calls == ()
++
++
++async def test_structured_tool_call_parsed_and_empty_args() -> None:
++    payload = _completion(None, [_tc(), _tc(args="", cid="c2")])
++    resp = await _fixed(payload).chat_turn(_req())
++    assert [c.arguments for c in resp.message.tool_calls] == [{"pattern": "FORCE"}, {}]
++    assert resp.message.tool_calls[0].id == "c1"
++
++
++async def test_fake_tool_call_in_free_text_ignored() -> None:
++    fake = json.dumps({"tool_calls": [{"function": {"name": "repo_grep", "arguments": "{}"}}]})
++    resp = await _fixed(_completion(fake)).chat_turn(_req())
++    assert resp.message.tool_calls == ()
++    assert resp.message.content == fake
++
++
++async def test_disallowed_tool() -> None:
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_completion(None, [_tc(name="rm_rf")])).chat_turn(_req())
++    assert ei.value.code == "TOOL_NOT_ALLOWED"
++
++
++async def test_too_many_tool_calls() -> None:
++    calls = [_tc(cid=f"c{i}") for i in range(9)]
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(_completion(None, calls)).chat_turn(_req())
++    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
++
++
++async def test_eight_tool_calls_allowed() -> None:
++    calls = [_tc(cid=f"c{i}") for i in range(8)]
++    resp = await _fixed(_completion(None, calls)).chat_turn(_req())
++    assert len(resp.message.tool_calls) == 8
++
++
++@pytest.mark.parametrize(
++    "args",
++    [json.dumps({"pattern": "x" * (64 * 1024)}), "{not json", "[1,2]"],
++)
++async def test_bad_tool_arguments(args: str) -> None:
++    with pytest.raises(ProviderProtocolError):
++        await _fixed(_completion(None, [_tc(args=args)])).chat_turn(_req())
++
++
++async def test_empty_choices_and_refusal() -> None:
++    payload = _completion()
++    payload["choices"] = []
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _fixed(payload).chat_turn(_req())
++    assert ei.value.code == "PROTOCOL_ERROR"
++    with pytest.raises(ProviderRefusal):
++        await _fixed(_completion(None, refusal="no")).chat_turn(_req())
++
++
++async def test_ttft_deadline_timeout() -> None:
++    async def handler(request: httpx.Request) -> httpx.Response:
++        await asyncio.sleep(2)
++        return httpx.Response(200, json=_completion())
++
++    with pytest.raises(ProviderTimeout):
++        await _provider(handler).chat_turn(_req(ttft_deadline_ms=50))
++
++
++async def test_response_over_8mib_declared() -> None:
++    big = httpx.Response(200, content=b"x" * (8 * 1024 * 1024 + 1))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: big).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++class _ChunkedStream(httpx.AsyncByteStream):
++    def __init__(self, chunks: int) -> None:
++        self._chunks = chunks
++
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        for _ in range(self._chunks):
++            yield b"x" * (1024 * 1024)
++
++
++async def test_response_over_8mib_chunked() -> None:
++    resp = httpx.Response(200, stream=_ChunkedStream(9))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await _provider(lambda request: resp).chat_turn(_req())
++    assert ei.value.code == "STREAM_TOO_LARGE"
++
++
++async def test_cap_skips_event_stream() -> None:
++    resp = httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b"data: x")
++    await enforce_response_cap(resp)
++
++
++@pytest.mark.parametrize("status", [301, 302, 307])
++async def test_redirect_refused(status: int) -> None:
++    prov = _provider(lambda request: httpx.Response(status, headers={"location": "http://evil/"}))
++    with pytest.raises(ProviderProtocolError) as ei:
++        await prov.chat_turn(_req())
++    assert ei.value.code == "REDIRECT_REFUSED"
++    assert prov.http_client.follow_redirects is False
++
++
++async def test_api_key_and_long_body_scrubbed() -> None:
++    body = {"error": {"message": f"bad key {API_KEY} " + "z" * 2000}}
++    prov = _fixed(body, status=400)
++    with pytest.raises(ProviderError) as ei:
++        await prov.chat_turn(_req())
++    assert API_KEY not in str(ei.value)
++    assert len(ei.value.message) <= 512
++
++
++async def test_health_probe_scrubbed() -> None:
++    body = {"error": {"message": f"nope {API_KEY} " + "q" * 2000}}
++    status = await _fixed(body, status=500).health_probe()
++    assert status.ok is False
++    assert status.detail is not None
++    assert API_KEY not in status.detail
++    assert len(status.detail) <= 512
++
++
++# --- End-to-end harness loop through a real bare git repository -------------
++
++
++@pytest.fixture
++def bare_repo(tmp_path: Path) -> tuple[Path, str]:
++    work = tmp_path / "work"
++    (work / "src").mkdir(parents=True)
++
++    def git(*a: str) -> str:
++        return subprocess.run(
++            ["git", *a], cwd=work, check=True, capture_output=True, text=True
++        ).stdout.strip()
++
++    git("init")
++    git("config", "user.name", "T")
++    git("config", "user.email", "t@example.com")
++    git("config", "commit.gpgsign", "false")
++    (work / "src" / "app.py").write_text("# FORCE ROW LEVEL SECURITY\n", encoding="utf-8")
++    git("add", ".")
++    git("commit", "-m", "c1")
++    head = git("rev-parse", "HEAD")
++    bare = tmp_path / "repo.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)], check=True, capture_output=True
++    )
++    return bare, head
++
++
++@pytest.mark.parametrize(("decision", "grade"), [("approve", "A"), ("reject", "F")])
++async def test_harness_multi_turn_loop(
++    bare_repo: tuple[Path, str], decision: str, grade: str
++) -> None:
++    bare, head = bare_repo
++    verdict = {
++        "decision": decision,
++        "reason_markdown": "checked src/app.py",
++        "cited_files": ["src/app.py"],
++        "grade": grade,
++    }
++    script = [
++        _completion(None, [_tc(args='{"pattern":"FORCE"}')]),
++        _completion("inspection done"),
++        _completion(json.dumps(verdict)),
++    ]
++    bodies: list[dict[str, Any]] = []
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        bodies.append(json.loads(request.content))
++        return httpx.Response(200, json=script[len(bodies) - 1])
++
++    harness = InAppSdkHarness(provider=_provider(handler))
++    repo_ctx = RepoContext(
++        mount_path=str(bare), access="read-only", head_commit=head, mirror_path=bare
++    )
++    mcp = McpAccess(
++        agent_url="https://kanban.internal/mcp/agent", docs_url="https://kanban.internal/mcp/docs"
++    )
++    execution = {
++        "id": "0196ed40-7b2a-7000-8000-112233445566",
++        "project_key": "KAN",
++        "from_state": "In Review",
++        "to_state": "Done",
++        "actor": "@reviewer",
++        "allowed_mutable_fields": ("labels",),
++    }
++    issue = {"key": "KAN-552", "summary": "s", "description_markdown": "d"}
++    agent_def = {"slug": "forensic-code-check", "repo_access_mode": "read-only"}
++    ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp)
++    raw = await harness.run(ctx, agent_def)
++
++    out = json.loads(raw)
++    assert out["decision"] == decision
++    assert out["grade"] == grade
++    assert "src/app.py" in json.dumps(out)
++    assert [t.tool_name for t in harness.last_tool_traces] == ["repo_grep"]
++    assert harness.last_tool_traces[0].status == "ok"
++    assert len(bodies) == 3
++    assert "response_format" in bodies[2]
++    assert any(m["role"] == "tool" and m["tool_call_id"] == "c1" for m in bodies[1]["messages"])
+diff --git a/docs/qa/KAN-552/build-check.txt b/docs/qa/KAN-552/build-check.txt
+new file mode 100644
+index 00000000..ba5cd733
+--- /dev/null
++++ b/docs/qa/KAN-552/build-check.txt
+@@ -0,0 +1,8 @@
++All checks passed!
++ruff check exit=0
++4 files already formatted
++ruff format exit=0
++Success: no issues found in 4 source files
++mypy exit=0
++Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan552-f6b01564/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
++check_no_dashes exit=0
+diff --git a/docs/qa/KAN-552/unit-test-results.txt b/docs/qa/KAN-552/unit-test-results.txt
+new file mode 100644
+index 00000000..1536f298
+--- /dev/null
++++ b/docs/qa/KAN-552/unit-test-results.txt
+@@ -0,0 +1,15 @@
++........................................................................ [ 27%]
++........................................................................ [ 54%]
++........................................................................ [ 82%]
++...............................................                          [100%]
++================================ tests coverage ================================
++_______________ coverage: platform linux, python 3.12.7-final-0 ________________
++
++Name                                 Stmts   Miss Branch BrPart  Cover   Missing
++--------------------------------------------------------------------------------
++agent/providers/gemini.py              353     10    152     11    96%   114->116, 264-265, 267-268, 273-277, 404, 417, 451->450, 454, 462->465, 548->547, 551
++agent/providers/openai_provider.py     294      9     98      6    96%   112-113, 179-180, 182-185, 215-216, 317->319, 327
++--------------------------------------------------------------------------------
++TOTAL                                  647     19    250     17    96%
++263 passed in 10.50s
++pytest exit=0

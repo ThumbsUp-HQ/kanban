@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
+import json
 import time
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
@@ -12,6 +15,10 @@ from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
 
 from agent.providers.base import (
+    ChatMessage,
+    ChatToolCall,
+    ChatTurnRequest,
+    ChatTurnResponse,
     CompletionRequest,
     EmbedBatchRequest,
     HealthStatus,
@@ -19,6 +26,7 @@ from agent.providers.base import (
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    ToolCallingProvider,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -29,7 +37,14 @@ from agent.providers.errors import (
     ProviderSchemaError,
     ProviderTimeout,
 )
+from agent.providers.openai_provider import enforce_response_cap
 from agent.providers.schema_utils import clean_gemini_schema, strip_think_tags
+from kanban.ai_config.net_guard import (
+    is_hard_denied,
+    is_local_or_private_ip,
+    is_private_lan_hostname,
+)
+from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -47,6 +62,98 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 _MAX_BATCH_SIZE: int = 64
 _MAX_INPUT_CHARS: int = 8192
+_MAX_TOOL_CALLS: int = 8
+_MAX_TOOL_ARGS_BYTES: int = 64 * 1024
+_MAX_ERROR_CHARS: int = 512
+_HTTP_REDIRECT_MIN: int = 300
+_HTTP_REDIRECT_MAX: int = 400
+
+
+def _check_custom_base_url(base_url: HttpUrl | None) -> None:
+    """Reject metadata/link-local targets and cleartext non-local custom base URLs."""
+    if base_url is None:
+        return
+    host = (base_url.host or "").strip("[]").lower()
+    try:
+        ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and is_hard_denied(ip):
+        msg = f"base_url targets a denied address '{host}'"
+        raise ProviderPolicyError(msg, code="BASE_URL_DENIED")
+    local = is_local_or_private_ip(ip) if ip is not None else is_private_lan_hostname(host)
+    if base_url.scheme != "https" and not local:
+        msg = "base_url must use HTTPS unless targeting loopback or private LAN"
+        raise ProviderPolicyError(msg, code="BASE_URL_DENIED")
+
+
+def _contents_from_messages(  # noqa: C901
+    messages: tuple[ChatMessage, ...],
+) -> tuple[str | None, list[types.Content]]:
+    """Map ChatMessages to (system_instruction, contents) coalescing consecutive user turns."""
+    system: list[str] = []
+    contents: list[types.Content] = []
+    names: dict[str, str] = {}
+
+    def add(role: str, parts: list[types.Part]) -> None:
+        if contents and contents[-1].role == role == "user":
+            contents[-1].parts = [*(contents[-1].parts or []), *parts]
+        else:
+            contents.append(types.Content(role=role, parts=parts))
+
+    for m in messages:
+        if m.role == "system":
+            system.append(m.content)
+        elif m.role == "user":
+            add("user", [types.Part.from_text(text=m.content)])
+        elif m.role == "assistant":
+            parts: list[types.Part] = []
+            if m.content:
+                parts.append(types.Part.from_text(text=m.content))
+            for tc in m.tool_calls:
+                if tc.id:
+                    names[tc.id] = tc.name
+                parts.append(
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            id=tc.id, name=tc.name, args=dict(tc.arguments)
+                        )
+                    )
+                )
+            if parts:
+                add("model", parts)
+        else:
+            name = m.tool_name or names.get(m.tool_call_id or "", "") or "tool"
+            add(
+                "user",
+                [
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id=m.tool_call_id, name=name, response={"result": m.content}
+                        )
+                    )
+                ],
+            )
+    return ("\n\n".join(system) or None), contents
+
+
+def _extract_function_calls(parts: list[types.Part], allowed: frozenset[str]) -> list[ChatToolCall]:
+    """Extract structured function_call parts only, enforcing count, allowlist and size caps."""
+    found = [p.function_call for p in parts if p.function_call is not None]
+    if len(found) > _MAX_TOOL_CALLS:
+        msg = f"Gemini returned {len(found)} tool calls (max {_MAX_TOOL_CALLS})"
+        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+    calls: list[ChatToolCall] = []
+    for fc in found:
+        if not fc.name or fc.name not in allowed:
+            msg = "Gemini tool call names an undeclared tool"
+            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
+        args = fc.args if fc.args is not None else {}
+        if len(json.dumps(args).encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
+            msg = "Gemini tool call arguments too large"
+            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
+        calls.append(ChatToolCall(id=fc.id, name=fc.name, arguments=args))
+    return calls
 
 
 class SafetySetting(BaseModel):
@@ -174,7 +281,7 @@ class GeminiSettings(BaseModel):
         return self
 
 
-class GeminiProvider(LLMProvider):
+class GeminiProvider(LLMProvider, ToolCallingProvider):
     """Google Gemini LLM provider adapter wrapping google-genai SDK."""
 
     def __init__(
@@ -189,6 +296,8 @@ class GeminiProvider(LLMProvider):
 
         async_client_args: dict[str, object] = {
             "trust_env": False,
+            "follow_redirects": False,
+            "event_hooks": {"response": [enforce_response_cap]},
         }
         if transport is not None:
             async_client_args["transport"] = transport
@@ -284,20 +393,28 @@ class GeminiProvider(LLMProvider):
     def _redact(self, message: str) -> str:
         """Redact configured API key if present in string message."""
         if self._settings.api_key is not None:
-            return message.replace(self._settings.api_key.get_secret_value(), "[REDACTED]")
-        return message
+            message = message.replace(self._settings.api_key.get_secret_value(), "[REDACTED]")
+        return scrub_text(message)[:_MAX_ERROR_CHARS]
 
-    def _translate_error(self, exc: Exception) -> Exception:
+    def _translate_error(self, exc: Exception) -> Exception:  # noqa: PLR0911
         """Map upstream SDK and network exceptions to typed ProviderError instances."""
         if isinstance(exc, ProviderError):
             return exc
+        if isinstance(exc.__cause__, ProviderError):
+            return exc.__cause__
         if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
             return ProviderTimeout(self._redact(str(exc)))
         if isinstance(exc, errors.APIError):
             status = int(exc.code) if exc.code else 500
+            if _HTTP_REDIRECT_MIN <= status < _HTTP_REDIRECT_MAX:
+                return ProviderProtocolError(
+                    f"Redirect refused ({status})", code="REDIRECT_REFUSED"
+                )
             msg = exc.message or str(exc)
             return ProviderHTTPError(self._redact(msg), status=status)
         if isinstance(exc, httpx.HTTPStatusError):
+            if _HTTP_REDIRECT_MIN <= exc.response.status_code < _HTTP_REDIRECT_MAX:
+                return ProviderProtocolError("Redirect refused", code="REDIRECT_REFUSED")
             return ProviderHTTPError(
                 self._redact(str(exc)),
                 status=exc.response.status_code,
@@ -455,6 +572,76 @@ class GeminiProvider(LLMProvider):
             total_latency_ms=total_latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+        )
+
+    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+        """Run one tool-calling chat turn; tool calls come only from structured parts."""
+        if req.model not in self._settings.model_allowlist:
+            msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
+            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+        _check_custom_base_url(self._settings.base_url)
+        system, contents = _contents_from_messages(req.messages)
+        config = types.GenerateContentConfig(
+            temperature=req.temperature,
+            max_output_tokens=req.max_output_tokens,
+            safety_settings=self._build_safety_settings(),
+            system_instruction=system,
+        )
+        if req.think is False:
+            config.thinking_config = types.ThinkingConfig(thinking_budget=0)
+        if req.tools:
+            config.tools = [
+                types.Tool(
+                    function_declarations=[
+                        types.FunctionDeclaration(
+                            name=t.name,
+                            description=t.description,
+                            parameters_json_schema=clean_gemini_schema(t.parameters),
+                        )
+                        for t in req.tools
+                    ]
+                )
+            ]
+        elif req.response_model is not None:
+            config.response_mime_type = "application/json"
+            config.response_schema = clean_gemini_schema(req.response_model)
+        allowed = frozenset(t.name for t in req.tools)
+        t0 = time.monotonic()
+        try:
+            async with asyncio.timeout(
+                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
+            ):
+                resp = await self._client.aio.models.generate_content(
+                    model=req.model,
+                    contents=cast("Any", contents),
+                    config=config,
+                )
+        except Exception as exc:
+            raise self._translate_error(exc) from exc
+        latency_ms = (time.monotonic() - t0) * 1000.0
+        self._check_safety(resp)
+
+        parts: list[types.Part] = []
+        if resp.candidates and resp.candidates[0].content:
+            parts = list(resp.candidates[0].content.parts or [])
+        raw_content = "".join(p.text for p in parts if p.text and not getattr(p, "thought", False))
+        thinking = "".join(p.text for p in parts if p.text and getattr(p, "thought", False))
+        tool_calls = _extract_function_calls(parts, allowed)
+        fr = resp.candidates[0].finish_reason if resp.candidates else None
+        usage = resp.usage_metadata
+        return ChatTurnResponse(
+            message=ChatMessage(
+                role="assistant",
+                content=strip_think_tags(raw_content),
+                thinking=thinking or None,
+                tool_calls=tuple(tool_calls),
+            ),
+            raw_content=raw_content,
+            done_reason=str(getattr(fr, "value", fr)).lower() if fr is not None else None,
+            ttft_ms=latency_ms,
+            total_latency_ms=latency_ms,
+            prompt_tokens=(usage.prompt_token_count or 0) if usage else 0,
+            completion_tokens=(usage.candidates_token_count or 0) if usage else 0,
         )
 
     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
