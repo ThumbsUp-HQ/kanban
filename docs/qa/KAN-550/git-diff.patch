@@ -1,0 +1,587 @@
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index 02625992..95512602 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -391,6 +391,10 @@ class GateWorkerRunner:
+                 "system_instructions_md": (agent_def.system_instructions_md if agent_def else ""),
+                 "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
+             }
++            if repo_ctx is not None:
++                from kanban.repos.mirror import resolve_mirror_base_dir  # noqa: PLC0415
++
++                agent_dict["allowed_mirror_root"] = str(resolve_mirror_base_dir())
+ 
+             live_provider = None
+             if (
+diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
+index c9f05165..8c8f06e7 100644
+--- a/agent/harnesses/in_app_sdk.py
++++ b/agent/harnesses/in_app_sdk.py
+@@ -478,14 +478,12 @@ class InAppSdkHarness:
+         repo_toolkit: BareGitRepoToolkit | None = None
+         repo_ctx = ctx.repo_context
+         if repo_access_mode != "none" and repo_ctx is not None:
+-            mirror_path = repo_ctx.mirror_path or repo_ctx.mount_path
+-            try:
+-                repo_toolkit = BareGitRepoToolkit(
+-                    mirror_path=mirror_path,
+-                    head_commit=repo_ctx.head_commit,
+-                )
+-            except (RepoToolPolicyError, OSError, ValueError):
+-                repo_toolkit = None
++            # Fail closed: invalid/missing mirror raises RepoToolPolicyError/ValueError/OSError.
++            repo_toolkit = BareGitRepoToolkit(
++                mirror_path=repo_ctx.mirror_path or "",
++                head_commit=repo_ctx.head_commit,
++                allowed_mirror_root=agent_dict.get("allowed_mirror_root"),
++            )
+ 
+         mcp_toolkit = EphemeralMcpReadToolkit(
+             mcp_access=ctx.mcp_access,
+diff --git a/agent/tests/tools/test_repo_path_and_mirror_alignment.py b/agent/tests/tools/test_repo_path_and_mirror_alignment.py
+new file mode 100644
+index 00000000..4a9d6d36
+--- /dev/null
++++ b/agent/tests/tools/test_repo_path_and_mirror_alignment.py
+@@ -0,0 +1,209 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: D103, TC003
++"""KAN-550: path prefix normalization, mirror root containment, fail-closed init."""
++
++from __future__ import annotations
++
++import subprocess
++from pathlib import Path
++
++import pytest
++
++from agent.context.transition_context import RenderedContext, RepoContext
++from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.tools.repo_path_guard import (
++    CODE_REPO_PATH_INVALID,
++    CODE_REPO_SECRET_PATH_DENIED,
++    RepoToolPolicyError,
++    normalize_repo_relpath,
++)
++from agent.tools.repo_tools import BareGitRepoToolkit, _filter_diff_blocks, _filter_tree_lines
++
++
++@pytest.fixture
++def repo(tmp_path: Path) -> tuple[Path, str]:
++    """Bare mirror under tmp_path/mirrors with a small tree plus a secret file."""
++    work = tmp_path / "work"
++    (work / "docs" / "qa").mkdir(parents=True)
++    (work / "agent").mkdir()
++
++    def git(*a: str) -> str:
++        return subprocess.run(
++            ["git", *a], cwd=work, check=True, capture_output=True, text=True
++        ).stdout.strip()
++
++    git("init", "-q")
++    git("config", "user.name", "t")
++    git("config", "user.email", "t@example.com")
++    git("config", "commit.gpgsign", "false")
++    (work / "agent" / "a.py").write_text("x = 1\n", encoding="utf-8")
++    (work / "docs" / "qa" / "r.md").write_text("report\n", encoding="utf-8")
++    (work / ".env").write_text("A=1\n", encoding="utf-8")
++    git("add", "-f", ".")
++    git("commit", "-q", "-m", "c")
++    head = git("rev-parse", "HEAD")
++    root = tmp_path / "mirrors"
++    root.mkdir()
++    mirror = root / "m.git"
++    subprocess.run(["git", "clone", "-q", "--bare", str(work), str(mirror)], check=True)
++    return mirror, head
++
++
++@pytest.mark.parametrize(
++    ("raw", "expected"),
++    [
++        ("/", ""),
++        (".", ""),
++        ("./", ""),
++        ("", ""),
++        ("/workspace/repo", ""),
++        ("/workspace/repo/", ""),
++        ("/agent/gates/runner.py", "agent/gates/runner.py"),
++        (
++            "./docs/qa/KAN-545/reality-checker-report.md",
++            "docs/qa/KAN-545/reality-checker-report.md",
++        ),
++        ("/workspace/repo/agent/tools/repo_tools.py", "agent/tools/repo_tools.py"),
++        ("./a//./b", "a/b"),
++        ("database/", "database"),
++    ],
++)
++def test_benign_prefixes_normalize(raw: str, expected: str) -> None:
++    assert normalize_repo_relpath(raw) == expected
++
++
++@pytest.mark.parametrize(
++    "raw",
++    [
++        "..",
++        "a/../b",
++        "/../etc/passwd",
++        "/-rf",
++        "./--help",
++        "///-p",
++        "-x",
++        "a\\b",
++        "a\x00b",
++        "a\nb",
++        "a\x01b",
++        "a\x7fb",
++        "a\ud800b",
++        " a",
++        "a" * 600,
++    ],
++)
++def test_adversarial_paths_rejected(raw: str) -> None:
++    with pytest.raises(RepoToolPolicyError) as ei:
++        normalize_repo_relpath(raw)
++    assert ei.value.code == CODE_REPO_PATH_INVALID
++
++
++def test_non_string_rejected() -> None:
++    with pytest.raises(RepoToolPolicyError):
++        normalize_repo_relpath(5)  # type: ignore[arg-type]
++
++
++async def test_tree_and_read_accept_prefixes(repo: tuple[Path, str]) -> None:
++    mirror, head = repo
++    tk = BareGitRepoToolkit(mirror, head)
++    for p in ("/", ".", "./"):
++        out = await tk.repo_tree(p)
++        assert "agent/a.py" in out
++        assert ".env" not in out
++    assert "x = 1" in await tk.repo_read_file("/workspace/repo/agent/a.py")
++    assert "report" in await tk.repo_read_file("./docs/qa/r.md")
++    with pytest.raises(RepoToolPolicyError) as ei:
++        await tk.repo_read_file("/")
++    assert ei.value.code == CODE_REPO_PATH_INVALID
++
++
++@pytest.mark.parametrize("p", ["/.env", "./.env", "/.git/config", "./.ssh/id_rsa"])
++async def test_secret_paths_denied_after_normalization(repo: tuple[Path, str], p: str) -> None:
++    mirror, head = repo
++    tk = BareGitRepoToolkit(mirror, head)
++    with pytest.raises(RepoToolPolicyError) as ei:
++        await tk.repo_read_file(p)
++    assert ei.value.code == CODE_REPO_SECRET_PATH_DENIED
++
++
++def test_allowed_mirror_root_containment(repo: tuple[Path, str], tmp_path: Path) -> None:
++    mirror, head = repo
++    BareGitRepoToolkit(mirror, head, allowed_mirror_root=mirror.parent)
++    other = tmp_path / "other"
++    other.mkdir()
++    with pytest.raises(RepoToolPolicyError) as ei:
++        BareGitRepoToolkit(mirror, head, allowed_mirror_root=other)
++    assert ei.value.code == CODE_REPO_PATH_INVALID
++    # symlink inside root pointing outside root must be rejected
++    link = mirror.parent / "link.git"
++    link.symlink_to(mirror)
++    root2 = tmp_path / "root2"
++    root2.mkdir()
++    (root2 / "l.git").symlink_to(mirror)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(root2 / "l.git", head, allowed_mirror_root=root2)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(mirror, head, allowed_mirror_root=tmp_path / "missing")
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(mirror / "HEAD", head)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit(tmp_path / "nope", head)
++
++
++def test_from_repo_context_passes_root(repo: tuple[Path, str], tmp_path: Path) -> None:
++    mirror, head = repo
++    ctx = RepoContext(head_commit=head, mirror_path=mirror)
++    BareGitRepoToolkit.from_repo_context(ctx, allowed_mirror_root=mirror.parent)
++    with pytest.raises(RepoToolPolicyError):
++        BareGitRepoToolkit.from_repo_context(ctx, allowed_mirror_root=tmp_path / "work")
++
++
++def test_filter_helpers() -> None:
++    line = b"100644 blob abc\tdocs\n"
++    assert _filter_tree_lines(line, "docs", 3) == ["100644 blob abc\tdocs"]
++    diff = "diff --git a/x/.env b/x/.env\n+S=1\ndiff --git a/ok.py b/ok.py\n+y=2\n"
++    out = _filter_diff_blocks(diff)
++    assert ".env" not in out
++    assert "ok.py" in out
++
++
++@pytest.mark.parametrize("mirror", [None, "/nonexistent/mirror.git"])
++async def test_harness_fails_closed(repo: tuple[Path, str], mirror: str | None) -> None:
++    _, head = repo
++    ctx = RenderedContext(
++        yaml_bytes=b"ticket: demo\n",
++        sha256="0" * 64,
++        delimiter="<<<UNTRUSTED_abc123>>>",
++        verdict_nonce="n0nce" + "f" * 27,
++        ephemeral_token=bytearray(b"secret-token"),
++        allowed_mutable_fields=frozenset(),
++        repo_context=RepoContext(head_commit=head, mirror_path=mirror)
++        if mirror
++        else RepoContext(head_commit=head),
++        mcp_access=None,
++    )
++    harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
++    with pytest.raises((RepoToolPolicyError, ValueError, OSError)):
++        await harness.run(ctx, {"repo_access_mode": "read-only"})
++
++
++async def test_harness_rejects_mirror_outside_allowed_root(
++    repo: tuple[Path, str], tmp_path: Path
++) -> None:
++    mirror, head = repo
++    other = tmp_path / "other"
++    other.mkdir()
++    ctx = RenderedContext(
++        yaml_bytes=b"ticket: demo\n",
++        sha256="0" * 64,
++        delimiter="<<<UNTRUSTED_abc123>>>",
++        verdict_nonce="n0nce" + "f" * 27,
++        ephemeral_token=bytearray(b"secret-token"),
++        allowed_mutable_fields=frozenset(),
++        repo_context=RepoContext(head_commit=head, mirror_path=mirror),
++        mcp_access=None,
++    )
++    harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
++    with pytest.raises(RepoToolPolicyError):
++        await harness.run(ctx, {"repo_access_mode": "read-only", "allowed_mirror_root": str(other)})
+diff --git a/agent/tests/tools/test_repo_path_guard.py b/agent/tests/tools/test_repo_path_guard.py
+index b2874b0d..11d0a02c 100644
+--- a/agent/tests/tools/test_repo_path_guard.py
++++ b/agent/tests/tools/test_repo_path_guard.py
+@@ -17,7 +17,8 @@ from agent.tools.repo_path_guard import (
+ def test_normalize_repo_relpath_valid() -> None:
+     """Valid relative paths normalize cleanly."""
+     assert normalize_repo_relpath("") == ""
+-    assert normalize_repo_relpath("   ") == ""
++    assert normalize_repo_relpath("/") == ""
++    assert normalize_repo_relpath("./foo") == "foo"
+     assert normalize_repo_relpath("foo.py") == "foo.py"
+     assert normalize_repo_relpath("src/app/main.py") == "src/app/main.py"
+     assert normalize_repo_relpath("database/migrations/env.py") == "database/migrations/env.py"
+@@ -30,10 +31,8 @@ def test_normalize_repo_relpath_traversal_rejected() -> None:
+     traversals = [
+         "../etc/passwd",
+         "foo/../bar",
+-        "./foo",
+-        "foo/.",
++        "/../etc/passwd",
+         "..",
+-        ".",
+         "a/b/../../c",
+     ]
+     for path in traversals:
+@@ -52,8 +51,8 @@ def test_normalize_repo_relpath_option_injection_rejected() -> None:
+ 
+ 
+ def test_normalize_repo_relpath_absolute_paths_rejected() -> None:
+-    """Absolute paths starting with slash are rejected."""
+-    absolutes = ["/etc/shadow", "/tmp/pwn", "/"]
++    """Absolute paths that escape or hide options are rejected."""
++    absolutes = ["/-rf", "/../etc/shadow", "///-p"]
+     for path in absolutes:
+         with pytest.raises(RepoToolPolicyError) as exc_info:
+             normalize_repo_relpath(path)
+@@ -67,7 +66,7 @@ def test_normalize_repo_relpath_invalid_characters() -> None:
+         "foo\nbar",
+         "foo\rbar",
+         "foo\\bar",
+-        "foo//bar",
++        "   ",
+     ]
+     for path in invalids:
+         with pytest.raises(RepoToolPolicyError) as exc_info:
+diff --git a/agent/tests/tools/test_repo_tools.py b/agent/tests/tools/test_repo_tools.py
+index 6c0a37c2..8fc9d77c 100644
+--- a/agent/tests/tools/test_repo_tools.py
++++ b/agent/tests/tools/test_repo_tools.py
+@@ -158,7 +158,7 @@ async def test_repo_toolkit_security_traversal_and_injection(
+     assert exc_info.value.code == "REPO_PATH_INVALID"
+ 
+     with pytest.raises(RepoToolPolicyError) as exc_info:
+-        await toolkit.repo_read_file("/etc/shadow")
++        await toolkit.repo_read_file("/../etc/shadow")
+     assert exc_info.value.code == "REPO_PATH_INVALID"
+ 
+     # Option injection in repo_grep
+diff --git a/agent/tools/repo_path_guard.py b/agent/tools/repo_path_guard.py
+index a183404f..ce11e303 100644
+--- a/agent/tools/repo_path_guard.py
++++ b/agent/tools/repo_path_guard.py
+@@ -37,6 +37,7 @@ _ASCII_CTRL_LIMIT: Final[int] = 0x20
+ _ASCII_DEL: Final[int] = 0x7F
+ _SURROGATE_LO: Final[int] = 0xD800
+ _SURROGATE_HI: Final[int] = 0xDFFF
++_MOUNT_ROOT: Final[str] = "/workspace/repo"
+ 
+ SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
+     ".env",
+@@ -82,41 +83,55 @@ class RepoToolPolicyError(Exception):
+         super().__init__(f"[{code}] {self.message}" if message else code)
+ 
+ 
+-def _validate_path_chars_and_prefix(raw: str) -> None:
+-    """Validate forbidden characters and prefixes in raw path."""
++def _validate_raw_path(raw: str) -> None:
++    """Validate raw input BEFORE any prefix stripping (fail-closed, strict order)."""
++    try:
++        raw_len = len(raw.encode("utf-8"))
++    except UnicodeEncodeError as exc:
++        msg = "Path contains UTF-16 lone surrogate characters"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
++    if raw_len > MAX_REPO_PATH_BYTES:
++        msg = f"Path exceeds maximum allowed length of {MAX_REPO_PATH_BYTES} bytes"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if raw != raw.strip():
+         msg = "Path has leading or trailing whitespace"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     for ch in raw:
+         code = ord(ch)
+         if code < _ASCII_CTRL_LIMIT or code == _ASCII_DEL:
+-            msg = "Path contains ASCII control characters"
++            msg = "Path contains NUL, newline, or ASCII control characters"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+         if _SURROGATE_LO <= code <= _SURROGATE_HI:
+             msg = "Path contains UTF-16 lone surrogate characters"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-    if "\0" in raw:
+-        msg = "Path contains NUL byte"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-    if "\r" in raw or "\n" in raw:
+-        msg = "Path contains newline or carriage return characters"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if "\\" in raw:
+         msg = "Backslash path separators are forbidden; use forward slash '/'"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if raw.startswith("-"):
+         msg = "Path begins with '-' which could be interpreted as a command-line option"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++
++
++def _strip_benign_prefix(raw: str) -> str:
++    """Strip the mount root, a leading slash, or a leading './'."""
++    if raw in (_MOUNT_ROOT, "."):
++        return ""
++    if raw.startswith(_MOUNT_ROOT + "/"):
++        return raw[len(_MOUNT_ROOT) + 1 :]
+     if raw.startswith("/"):
+-        msg = "Absolute paths are forbidden; path must be relative to repository root"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        return raw[1:]
++    if raw.startswith("./"):
++        return raw[2:]
++    return raw
+ 
+ 
+ def normalize_repo_relpath(raw: str) -> str:
+     """Normalize and validate a repository-relative path.
+ 
+-    Rejects NUL, CR/LF, leading '-', leading '/', backslashes, '.' and '..' segments,
+-    consecutive slashes, and paths exceeding 512 UTF-8 bytes.
++    Strips benign root prefixes ('/', './', '/workspace/repo'), collapses '.' and
++    empty segments, and strictly rejects '..', control chars, backslashes, leading
++    '-' (before and after stripping), and paths over 512 UTF-8 bytes. Callers must
++    still run is_secret_repo_path() on the result. Returns "" for the repo root.
+ 
+     Raises:
+         RepoToolPolicyError: with code "REPO_PATH_INVALID" on any violation.
+@@ -127,35 +142,24 @@ def normalize_repo_relpath(raw: str) -> str:
+         msg = f"Path must be a string, got {type(raw_val).__name__}"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+ 
+-    stripped = raw.strip()
++    _validate_raw_path(raw)
++    stripped = _strip_benign_prefix(raw)
+     if not stripped:
+         return ""
+ 
+-    _validate_path_chars_and_prefix(raw)
+-
+-    # Normalize trailing slashes (e.g. "database/" -> "database")
+-    norm_text = raw.rstrip("/")
+-
+-    try:
+-        raw_bytes = norm_text.encode("utf-8")
+-    except UnicodeEncodeError as exc:
+-        msg = f"Path cannot be encoded to UTF-8: {exc}"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
+-
+-    if len(raw_bytes) > MAX_REPO_PATH_BYTES:
+-        msg = f"Path exceeds maximum allowed length of {MAX_REPO_PATH_BYTES} bytes"
+-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-
+-    segments = norm_text.split("/")
+-    for segment in segments:
+-        if segment in (".", ".."):
+-            msg = f"Path traversal segment '{segment}' is strictly forbidden"
+-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-        if segment == "":
+-            msg = "Empty path segment (consecutive slashes) is forbidden"
++    kept: list[str] = []
++    for segment in stripped.split("/"):
++        if segment == "..":
++            msg = "Path traversal segment '..' is strictly forbidden"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+-
+-    return "/".join(segments)
++        if segment in ("", "."):
++            continue
++        kept.append(segment)
++    norm = "/".join(kept)
++    if norm.startswith("-"):
++        msg = "Path begins with '-' after normalization"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++    return norm
+ 
+ 
+ def is_secret_repo_path(relpath: str) -> bool:
+diff --git a/agent/tools/repo_tools.py b/agent/tools/repo_tools.py
+index 2bbc560a..ec5a434b 100644
+--- a/agent/tools/repo_tools.py
++++ b/agent/tools/repo_tools.py
+@@ -66,6 +66,9 @@ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
+     ":(exclude)*id_rsa*",
+     ":(exclude)*id_ed25519*",
+     ":(exclude)*id_ecdsa*",
++    ":(exclude)*/.env*",
++    ":(exclude)*/.git/*",
++    ":(exclude)*/secrets.*",
+     ":(exclude).git",
+     ":(exclude).git/*",
+     ":(exclude).netrc",
+@@ -129,7 +132,7 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
+         if path_prefix:
+             if not file_path.startswith(path_prefix) and file_path != norm_path:
+                 continue
+-            rel = file_path[len(path_prefix) :]
++            rel = "" if file_path == norm_path else file_path[len(path_prefix) :]
+         else:
+             rel = file_path
+ 
+@@ -143,6 +146,22 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
+     return filtered_entries
+ 
+ 
++def _filter_diff_blocks(diff_text: str) -> str:
++    """Drop per-file diff blocks whose path matches a secret pattern."""
++    blocks = re.split(r"(?m)^(?=diff --git )", diff_text)
++    kept: list[str] = []
++    for block in blocks:
++        if block.startswith("diff --git "):
++            header = block.split("\n", 1)[0]
++            paths = [
++                p[2:] for p in header[len("diff --git ") :].split(" ") if p[:2] in ("a/", "b/")
++            ]
++            if any(is_secret_repo_path(p) for p in paths):
++                continue
++        kept.append(block)
++    return "".join(kept)
++
++
+ class BareGitRepoToolkit:
+     """Read-only bare Git repository toolkit executing against a pinned commit."""
+ 
+@@ -152,6 +171,7 @@ class BareGitRepoToolkit:
+         head_commit: str,
+         *,
+         timeout_s: float = DEFAULT_GIT_TIMEOUT_S,
++        allowed_mirror_root: Path | str | None = None,
+     ) -> None:
+         """Initialize bare Git repo toolkit with mirror path and head commit.
+ 
+@@ -159,12 +179,29 @@ class BareGitRepoToolkit:
+             mirror_path: Path to bare git repository mirror.
+             head_commit: Pinned 40 or 64-hex commit hash.
+             timeout_s: Per-command timeout in seconds.
++            allowed_mirror_root: When set, the resolved mirror must live beneath this root.
+ 
+         """
+-        self.mirror_path = Path(mirror_path).resolve()
+-        if not self.mirror_path.exists():
+-            msg = f"Bare repository mirror path does not exist: {self.mirror_path}"
++        if not str(mirror_path).strip():
++            msg = "Bare repository mirror path is empty"
++            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        try:
++            self.mirror_path = Path(mirror_path).resolve(strict=True)
++        except (OSError, RuntimeError) as exc:
++            msg = f"Bare repository mirror path does not exist: {mirror_path}"
++            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
++        if not self.mirror_path.is_dir():
++            msg = f"Bare repository mirror path is not a directory: {self.mirror_path}"
+             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        if allowed_mirror_root is not None:
++            try:
++                root = Path(allowed_mirror_root).resolve(strict=True)
++            except (OSError, RuntimeError) as exc:
++                msg = "Allowed mirror root does not exist"
++                raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
++            if not self.mirror_path.is_relative_to(root):
++                msg = f"Mirror path escapes allowed mirror root: {self.mirror_path}"
++                raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+ 
+         cleaned_head = head_commit.strip()
+         if not _RE_SHA.match(cleaned_head):
+@@ -179,10 +216,16 @@ class BareGitRepoToolkit:
+         repo_ctx: RepoContext,
+         *,
+         timeout_s: float = DEFAULT_GIT_TIMEOUT_S,
++        allowed_mirror_root: Path | str | None = None,
+     ) -> BareGitRepoToolkit:
+         """Construct toolkit from a validated RepoContext."""
+         mirror = repo_ctx.mirror_path or repo_ctx.mount_path
+-        return cls(mirror_path=mirror, head_commit=repo_ctx.head_commit, timeout_s=timeout_s)
++        return cls(
++            mirror_path=mirror,
++            head_commit=repo_ctx.head_commit,
++            timeout_s=timeout_s,
++            allowed_mirror_root=allowed_mirror_root,
++        )
+ 
+     async def _exec_git(self, *args: str) -> tuple[int, bytes, bytes]:
+         """Execute a git subcommand inside the bare repository with strict hardening."""
+@@ -193,6 +236,10 @@ class BareGitRepoToolkit:
+             "core.hooksPath=/dev/null",
+             "-c",
+             "protocol.allow=never",
++            "-c",
++            "core.fsmonitor=false",
++            "-c",
++            "diff.external=false",
+             *args,
+         ]
+ 
+@@ -446,4 +493,5 @@ class BareGitRepoToolkit:
+             err_msg = stderr.decode("utf-8", errors="replace").strip()
+             return scrub_text(f"repo_git_diff error (exit {rc}): {err_msg}")
+ 
+-        return _cap_and_scrub(stdout)
++        filtered = _filter_diff_blocks(stdout.decode("utf-8", errors="replace"))
++        return _cap_and_scrub(filtered.encode("utf-8"))
+diff --git a/kanban/repos/mirror.py b/kanban/repos/mirror.py
+index 060eb193..5c87dd24 100644
+--- a/kanban/repos/mirror.py
++++ b/kanban/repos/mirror.py
+@@ -103,14 +103,6 @@ def resolve_mirror_base_dir(override: Path | None = None) -> Path:
+     return fallback
+ 
+ 
+-_DEFAULT_BASE_DIR: Final[Path] = Path(
+-    os.environ.get("KANBAN_REPO_MIRROR_DIR")
+-    or os.environ.get("KANBAN_GIT_MIRRORS_DIR")
+-    or (f"{os.environ['KB_DATA_DIR']}/git-mirrors" if "KB_DATA_DIR" in os.environ else None)
+-    or "/var/lib/kanban/git-mirrors"
+-)
+-
+-
+ _MIRROR_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+ 
+ 

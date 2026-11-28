@@ -158,7 +158,7 @@ async def test_repo_toolkit_security_traversal_and_injection(
     assert exc_info.value.code == "REPO_PATH_INVALID"
 
     with pytest.raises(RepoToolPolicyError) as exc_info:
-        await toolkit.repo_read_file("/etc/shadow")
+        await toolkit.repo_read_file("/../etc/shadow")
     assert exc_info.value.code == "REPO_PATH_INVALID"
 
     # Option injection in repo_grep

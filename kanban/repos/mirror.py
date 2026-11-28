@@ -103,14 +103,6 @@ def resolve_mirror_base_dir(override: Path | None = None) -> Path:
     return fallback
 
 
-_DEFAULT_BASE_DIR: Final[Path] = Path(
-    os.environ.get("KANBAN_REPO_MIRROR_DIR")
-    or os.environ.get("KANBAN_GIT_MIRRORS_DIR")
-    or (f"{os.environ['KB_DATA_DIR']}/git-mirrors" if "KB_DATA_DIR" in os.environ else None)
-    or "/var/lib/kanban/git-mirrors"
-)
-
-
 _MIRROR_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
 
 

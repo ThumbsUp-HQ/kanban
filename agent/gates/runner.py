@@ -391,6 +391,10 @@ class GateWorkerRunner:
                 "system_instructions_md": (agent_def.system_instructions_md if agent_def else ""),
                 "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
             }
+            if repo_ctx is not None:
+                from kanban.repos.mirror import resolve_mirror_base_dir  # noqa: PLC0415
+
+                agent_dict["allowed_mirror_root"] = str(resolve_mirror_base_dir())
 
             live_provider = None
             if (

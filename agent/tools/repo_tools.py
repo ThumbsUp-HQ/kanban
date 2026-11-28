@@ -66,6 +66,9 @@ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
     ":(exclude)*id_rsa*",
     ":(exclude)*id_ed25519*",
     ":(exclude)*id_ecdsa*",
+    ":(exclude)*/.env*",
+    ":(exclude)*/.git/*",
+    ":(exclude)*/secrets.*",
     ":(exclude).git",
     ":(exclude).git/*",
     ":(exclude).netrc",
@@ -129,7 +132,7 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
         if path_prefix:
             if not file_path.startswith(path_prefix) and file_path != norm_path:
                 continue
-            rel = file_path[len(path_prefix) :]
+            rel = "" if file_path == norm_path else file_path[len(path_prefix) :]
         else:
             rel = file_path
 
@@ -143,6 +146,22 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
     return filtered_entries
 
 
+def _filter_diff_blocks(diff_text: str) -> str:
+    """Drop per-file diff blocks whose path matches a secret pattern."""
+    blocks = re.split(r"(?m)^(?=diff --git )", diff_text)
+    kept: list[str] = []
+    for block in blocks:
+        if block.startswith("diff --git "):
+            header = block.split("\n", 1)[0]
+            paths = [
+                p[2:] for p in header[len("diff --git ") :].split(" ") if p[:2] in ("a/", "b/")
+            ]
+            if any(is_secret_repo_path(p) for p in paths):
+                continue
+        kept.append(block)
+    return "".join(kept)
+
+
 class BareGitRepoToolkit:
     """Read-only bare Git repository toolkit executing against a pinned commit."""
 
@@ -152,6 +171,7 @@ class BareGitRepoToolkit:
         head_commit: str,
         *,
         timeout_s: float = DEFAULT_GIT_TIMEOUT_S,
+        allowed_mirror_root: Path | str | None = None,
     ) -> None:
         """Initialize bare Git repo toolkit with mirror path and head commit.
 
@@ -159,12 +179,29 @@ class BareGitRepoToolkit:
             mirror_path: Path to bare git repository mirror.
             head_commit: Pinned 40 or 64-hex commit hash.
             timeout_s: Per-command timeout in seconds.
+            allowed_mirror_root: When set, the resolved mirror must live beneath this root.
 
         """
-        self.mirror_path = Path(mirror_path).resolve()
-        if not self.mirror_path.exists():
-            msg = f"Bare repository mirror path does not exist: {self.mirror_path}"
+        if not str(mirror_path).strip():
+            msg = "Bare repository mirror path is empty"
             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+        try:
+            self.mirror_path = Path(mirror_path).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            msg = f"Bare repository mirror path does not exist: {mirror_path}"
+            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
+        if not self.mirror_path.is_dir():
+            msg = f"Bare repository mirror path is not a directory: {self.mirror_path}"
+            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+        if allowed_mirror_root is not None:
+            try:
+                root = Path(allowed_mirror_root).resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                msg = "Allowed mirror root does not exist"
+                raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
+            if not self.mirror_path.is_relative_to(root):
+                msg = f"Mirror path escapes allowed mirror root: {self.mirror_path}"
+                raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
 
         cleaned_head = head_commit.strip()
         if not _RE_SHA.match(cleaned_head):
@@ -179,10 +216,16 @@ class BareGitRepoToolkit:
         repo_ctx: RepoContext,
         *,
         timeout_s: float = DEFAULT_GIT_TIMEOUT_S,
+        allowed_mirror_root: Path | str | None = None,
     ) -> BareGitRepoToolkit:
         """Construct toolkit from a validated RepoContext."""
         mirror = repo_ctx.mirror_path or repo_ctx.mount_path
-        return cls(mirror_path=mirror, head_commit=repo_ctx.head_commit, timeout_s=timeout_s)
+        return cls(
+            mirror_path=mirror,
+            head_commit=repo_ctx.head_commit,
+            timeout_s=timeout_s,
+            allowed_mirror_root=allowed_mirror_root,
+        )
 
     async def _exec_git(self, *args: str) -> tuple[int, bytes, bytes]:
         """Execute a git subcommand inside the bare repository with strict hardening."""
@@ -193,6 +236,10 @@ class BareGitRepoToolkit:
             "core.hooksPath=/dev/null",
             "-c",
             "protocol.allow=never",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "diff.external=false",
             *args,
         ]
 
@@ -446,4 +493,5 @@ class BareGitRepoToolkit:
             err_msg = stderr.decode("utf-8", errors="replace").strip()
             return scrub_text(f"repo_git_diff error (exit {rc}): {err_msg}")
 
-        return _cap_and_scrub(stdout)
+        filtered = _filter_diff_blocks(stdout.decode("utf-8", errors="replace"))
+        return _cap_and_scrub(filtered.encode("utf-8"))

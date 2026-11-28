@@ -1,0 +1,12 @@
+$ ruff check agent/tools/repo_path_guard.py agent/tools/repo_tools.py kanban/repos/mirror.py agent/harnesses/in_app_sdk.py agent/gates/runner.py agent/tests/tools/test_repo_path_and_mirror_alignment.py agent/tests/tools/test_repo_path_guard.py agent/tests/tools/test_repo_tools.py
+All checks passed!
+exit=0
+$ ruff format --check agent/tools/repo_path_guard.py agent/tools/repo_tools.py kanban/repos/mirror.py agent/harnesses/in_app_sdk.py agent/gates/runner.py agent/tests/tools/test_repo_path_and_mirror_alignment.py agent/tests/tools/test_repo_path_guard.py agent/tests/tools/test_repo_tools.py
+8 files already formatted
+exit=0
+$ mypy agent/tools/repo_path_guard.py agent/tools/repo_tools.py kanban/repos/mirror.py agent/harnesses/in_app_sdk.py agent/gates/runner.py agent/tests/tools/test_repo_path_and_mirror_alignment.py agent/tests/tools/test_repo_path_guard.py agent/tests/tools/test_repo_tools.py
+Success: no issues found in 8 source files
+exit=0
+$ python scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan550-670a46b6/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit=0

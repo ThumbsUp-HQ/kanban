@@ -478,14 +478,12 @@ class InAppSdkHarness:
         repo_toolkit: BareGitRepoToolkit | None = None
         repo_ctx = ctx.repo_context
         if repo_access_mode != "none" and repo_ctx is not None:
-            mirror_path = repo_ctx.mirror_path or repo_ctx.mount_path
-            try:
-                repo_toolkit = BareGitRepoToolkit(
-                    mirror_path=mirror_path,
-                    head_commit=repo_ctx.head_commit,
-                )
-            except (RepoToolPolicyError, OSError, ValueError):
-                repo_toolkit = None
+            # Fail closed: invalid/missing mirror raises RepoToolPolicyError/ValueError/OSError.
+            repo_toolkit = BareGitRepoToolkit(
+                mirror_path=repo_ctx.mirror_path or "",
+                head_commit=repo_ctx.head_commit,
+                allowed_mirror_root=agent_dict.get("allowed_mirror_root"),
+            )
 
         mcp_toolkit = EphemeralMcpReadToolkit(
             mcp_access=ctx.mcp_access,

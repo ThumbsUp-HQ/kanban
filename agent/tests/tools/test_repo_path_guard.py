@@ -17,7 +17,8 @@ from agent.tools.repo_path_guard import (
 def test_normalize_repo_relpath_valid() -> None:
     """Valid relative paths normalize cleanly."""
     assert normalize_repo_relpath("") == ""
-    assert normalize_repo_relpath("   ") == ""
+    assert normalize_repo_relpath("/") == ""
+    assert normalize_repo_relpath("./foo") == "foo"
     assert normalize_repo_relpath("foo.py") == "foo.py"
     assert normalize_repo_relpath("src/app/main.py") == "src/app/main.py"
     assert normalize_repo_relpath("database/migrations/env.py") == "database/migrations/env.py"
@@ -30,10 +31,8 @@ def test_normalize_repo_relpath_traversal_rejected() -> None:
     traversals = [
         "../etc/passwd",
         "foo/../bar",
-        "./foo",
-        "foo/.",
+        "/../etc/passwd",
         "..",
-        ".",
         "a/b/../../c",
     ]
     for path in traversals:
@@ -52,8 +51,8 @@ def test_normalize_repo_relpath_option_injection_rejected() -> None:
 
 
 def test_normalize_repo_relpath_absolute_paths_rejected() -> None:
-    """Absolute paths starting with slash are rejected."""
-    absolutes = ["/etc/shadow", "/tmp/pwn", "/"]
+    """Absolute paths that escape or hide options are rejected."""
+    absolutes = ["/-rf", "/../etc/shadow", "///-p"]
     for path in absolutes:
         with pytest.raises(RepoToolPolicyError) as exc_info:
             normalize_repo_relpath(path)
@@ -67,7 +66,7 @@ def test_normalize_repo_relpath_invalid_characters() -> None:
         "foo\nbar",
         "foo\rbar",
         "foo\\bar",
-        "foo//bar",
+        "   ",
     ]
     for path in invalids:
         with pytest.raises(RepoToolPolicyError) as exc_info:

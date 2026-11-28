@@ -37,6 +37,7 @@ _ASCII_CTRL_LIMIT: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
 _SURROGATE_LO: Final[int] = 0xD800
 _SURROGATE_HI: Final[int] = 0xDFFF
+_MOUNT_ROOT: Final[str] = "/workspace/repo"
 
 SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
     ".env",
@@ -82,41 +83,55 @@ class RepoToolPolicyError(Exception):
         super().__init__(f"[{code}] {self.message}" if message else code)
 
 
-def _validate_path_chars_and_prefix(raw: str) -> None:
-    """Validate forbidden characters and prefixes in raw path."""
+def _validate_raw_path(raw: str) -> None:
+    """Validate raw input BEFORE any prefix stripping (fail-closed, strict order)."""
+    try:
+        raw_len = len(raw.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        msg = "Path contains UTF-16 lone surrogate characters"
+        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
+    if raw_len > MAX_REPO_PATH_BYTES:
+        msg = f"Path exceeds maximum allowed length of {MAX_REPO_PATH_BYTES} bytes"
+        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
     if raw != raw.strip():
         msg = "Path has leading or trailing whitespace"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
     for ch in raw:
         code = ord(ch)
         if code < _ASCII_CTRL_LIMIT or code == _ASCII_DEL:
-            msg = "Path contains ASCII control characters"
+            msg = "Path contains NUL, newline, or ASCII control characters"
             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
         if _SURROGATE_LO <= code <= _SURROGATE_HI:
             msg = "Path contains UTF-16 lone surrogate characters"
             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-    if "\0" in raw:
-        msg = "Path contains NUL byte"
-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-    if "\r" in raw or "\n" in raw:
-        msg = "Path contains newline or carriage return characters"
-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
     if "\\" in raw:
         msg = "Backslash path separators are forbidden; use forward slash '/'"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
     if raw.startswith("-"):
         msg = "Path begins with '-' which could be interpreted as a command-line option"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+
+
+def _strip_benign_prefix(raw: str) -> str:
+    """Strip the mount root, a leading slash, or a leading './'."""
+    if raw in (_MOUNT_ROOT, "."):
+        return ""
+    if raw.startswith(_MOUNT_ROOT + "/"):
+        return raw[len(_MOUNT_ROOT) + 1 :]
     if raw.startswith("/"):
-        msg = "Absolute paths are forbidden; path must be relative to repository root"
-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+        return raw[1:]
+    if raw.startswith("./"):
+        return raw[2:]
+    return raw
 
 
 def normalize_repo_relpath(raw: str) -> str:
     """Normalize and validate a repository-relative path.
 
-    Rejects NUL, CR/LF, leading '-', leading '/', backslashes, '.' and '..' segments,
-    consecutive slashes, and paths exceeding 512 UTF-8 bytes.
+    Strips benign root prefixes ('/', './', '/workspace/repo'), collapses '.' and
+    empty segments, and strictly rejects '..', control chars, backslashes, leading
+    '-' (before and after stripping), and paths over 512 UTF-8 bytes. Callers must
+    still run is_secret_repo_path() on the result. Returns "" for the repo root.
 
     Raises:
         RepoToolPolicyError: with code "REPO_PATH_INVALID" on any violation.
@@ -127,35 +142,24 @@ def normalize_repo_relpath(raw: str) -> str:
         msg = f"Path must be a string, got {type(raw_val).__name__}"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
 
-    stripped = raw.strip()
+    _validate_raw_path(raw)
+    stripped = _strip_benign_prefix(raw)
     if not stripped:
         return ""
 
-    _validate_path_chars_and_prefix(raw)
-
-    # Normalize trailing slashes (e.g. "database/" -> "database")
-    norm_text = raw.rstrip("/")
-
-    try:
-        raw_bytes = norm_text.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        msg = f"Path cannot be encoded to UTF-8: {exc}"
-        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg) from exc
-
-    if len(raw_bytes) > MAX_REPO_PATH_BYTES:
-        msg = f"Path exceeds maximum allowed length of {MAX_REPO_PATH_BYTES} bytes"
+    kept: list[str] = []
+    for segment in stripped.split("/"):
+        if segment == "..":
+            msg = "Path traversal segment '..' is strictly forbidden"
+            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+        if segment in ("", "."):
+            continue
+        kept.append(segment)
+    norm = "/".join(kept)
+    if norm.startswith("-"):
+        msg = "Path begins with '-' after normalization"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-
-    segments = norm_text.split("/")
-    for segment in segments:
-        if segment in (".", ".."):
-            msg = f"Path traversal segment '{segment}' is strictly forbidden"
-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-        if segment == "":
-            msg = "Empty path segment (consecutive slashes) is forbidden"
-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-
-    return "/".join(segments)
+    return norm
 
 
 def is_secret_repo_path(relpath: str) -> bool:
