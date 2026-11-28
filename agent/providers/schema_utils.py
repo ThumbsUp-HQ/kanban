@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "clean_gemini_schema",
+    "clean_ollama_schema",
     "dereference_json_schema",
     "make_strict_json_schema",
     "strip_think_tags",
@@ -85,6 +86,55 @@ def dereference_json_schema(schema: dict[str, Any]) -> dict[str, Any]:  # noqa: 
     return schema_copy
 
 
+_OLLAMA_STRIP: frozenset[str] = frozenset({"$defs", "definitions", "title", "default", "$schema"})
+_GEMINI_STRIP: frozenset[str] = _OLLAMA_STRIP | {"additionalProperties"}
+
+
+def _collapse_nullable(node: dict[str, Any]) -> dict[str, Any]:
+    """Collapse anyOf unions with null branches into the single remaining branch."""
+    branches = node.get("anyOf")
+    if not isinstance(branches, list):
+        return node
+    non_null = [b for b in branches if not (isinstance(b, dict) and b.get("type") == "null")]
+    if len(non_null) == 1 and isinstance(non_null[0], dict):
+        rest = {k: v for k, v in node.items() if k != "anyOf"}
+        return {**non_null[0], **rest}
+    if len(non_null) != len(branches) and non_null:
+        return {**{k: v for k, v in node.items() if k != "anyOf"}, "anyOf": non_null}
+    return node
+
+
+def _strip_node(node: Any, strip: frozenset[str]) -> Any:  # noqa: ANN401
+    if isinstance(node, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in node.items():
+            if k in strip:
+                continue
+            if k == "properties" and isinstance(v, dict):
+                cleaned[k] = {pk: _strip_node(pv, strip) for pk, pv in v.items()}
+            else:
+                cleaned[k] = _strip_node(v, strip)
+        return _collapse_nullable(cleaned)
+    if isinstance(node, list):
+        return [_strip_node(i, strip) for i in node]
+    return node
+
+
+def _clean(raw: dict[str, Any], strip: frozenset[str]) -> dict[str, Any]:
+    res = _strip_node(dereference_json_schema(raw), strip)
+    return res if isinstance(res, dict) else {}
+
+
+def clean_ollama_schema(schema: dict[str, Any] | type[BaseModel]) -> dict[str, Any]:
+    """Produce flat Ollama-safe schema: no $defs/$ref/title/default/$schema/nullable anyOf."""
+    if isinstance(schema, dict):
+        return _clean(schema, _OLLAMA_STRIP)
+    if hasattr(schema, "model_json_schema"):
+        return _clean(schema.model_json_schema(), _OLLAMA_STRIP)
+    msg = "Expected dict or BaseModel class"
+    raise TypeError(msg)
+
+
 def clean_gemini_schema(schema: dict[str, Any] | type[BaseModel]) -> dict[str, Any]:
     """Produce Gemini-compatible OpenAPI subset schema without $defs, $ref, title, or default."""
     if isinstance(schema, dict):
@@ -95,22 +145,7 @@ def clean_gemini_schema(schema: dict[str, Any] | type[BaseModel]) -> dict[str, A
         msg = "Expected dict or BaseModel class"
         raise TypeError(msg)
 
-    derefed = dereference_json_schema(raw_schema)
-
-    def _strip_unsupported(node: Any) -> Any:  # noqa: ANN401
-        if isinstance(node, dict):
-            cleaned: dict[str, Any] = {}
-            for k, v in node.items():
-                if k in ("$defs", "definitions", "title", "default"):
-                    continue
-                cleaned[k] = _strip_unsupported(v)
-            return cleaned
-        if isinstance(node, list):
-            return [_strip_unsupported(item) for item in node]
-        return node
-
-    res = _strip_unsupported(derefed)
-    return res if isinstance(res, dict) else {}
+    return _clean(raw_schema, _GEMINI_STRIP)
 
 
 def _enforce_strict_dict(node: dict[str, Any]) -> None:

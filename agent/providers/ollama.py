@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
+import random
 import time
 import urllib.parse
 from ipaddress import (  # Runtime Pydantic field resolution
@@ -41,7 +43,7 @@ from agent.providers.errors import (
     ProviderUnavailable,
 )
 from agent.providers.net_guard import Resolver, resolve_and_pin
-from agent.providers.schema_utils import dereference_json_schema, strip_think_tags
+from agent.providers.schema_utils import clean_ollama_schema, strip_think_tags
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
@@ -174,6 +176,18 @@ def _parse_embeddings_data(embeddings_raw: object) -> list[list[float]]:
     return embeddings
 
 
+_HTTP_INTERNAL_ERROR = 500
+_RETRYABLE_STATUSES: frozenset[int] = frozenset({502, 503, 504})
+_RETRY_BACKOFFS_S: tuple[float, ...] = (0.2, 0.5)
+_PARSER_ERROR_MARKERS: tuple[str, ...] = (
+    "xml syntax error",
+    "unexpected eof",
+    "error parsing tool call",
+    "unmarshal",
+    "invalid character",
+)
+
+
 def _safe_body(response: httpx.Response) -> str:
     """Return a truncated, secret-scrubbed error body."""
     return scrub_text(response.text[:_MAX_ERROR_BODY_CHARS])
@@ -229,6 +243,7 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
         out["tool_calls"] = [
             {
                 **({"id": c.id} if c.id else {}),
+                "type": "function",
                 "function": {"name": c.name, "arguments": c.arguments},
             }
             for c in m.tool_calls
@@ -326,6 +341,11 @@ class OllamaProvider(LLMProvider):
                     retry_s = None
             msg = f"Ollama rate limit exceeded (HTTP 429): {_safe_body(response)}"
             raise ProviderHTTPError(msg, status=_HTTP_TOO_MANY_REQUESTS, retry_after_s=retry_s)
+        if response.status_code == _HTTP_INTERNAL_ERROR:
+            body = _safe_body(response)
+            if any(m in body.lower() for m in _PARSER_ERROR_MARKERS):
+                msg = f"Ollama produced malformed output (HTTP 500): {body}"
+                raise ProviderProtocolError(msg, code="MALFORMED_PROVIDER_OUTPUT")
         if response.status_code >= _HTTP_BAD_REQUEST:
             msg = f"Ollama returned HTTP {response.status_code}: {_safe_body(response)}"
             raise ProviderHTTPError(msg, status=response.status_code)
@@ -420,6 +440,39 @@ class OllamaProvider(LLMProvider):
                 content=bytes(buf),
             )
 
+    async def _post_with_availability_retry(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+        extensions: dict[str, Any],
+        timeout: float | None,  # noqa: ASYNC109
+    ) -> httpx.Response:
+        """POST with max 3 attempts; retry only 502/503/504, ConnectError, RemoteProtocolError."""
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        attempt = 0
+        while True:
+            remaining = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+            try:
+                response = await self._post_bounded(url, payload, headers, extensions, remaining)
+                if response.status_code in _RETRYABLE_STATUSES:
+                    self._handle_error_response(response)
+            except (ProviderHTTPError, httpx.ConnectError, httpx.RemoteProtocolError) as err:
+                if isinstance(err, ProviderHTTPError) and err.status not in _RETRYABLE_STATUSES:
+                    raise
+                if attempt >= len(_RETRY_BACKOFFS_S):
+                    raise
+                delay = _RETRY_BACKOFFS_S[attempt] * (0.75 + random.random() * 0.5)  # noqa: S311
+                if deadline is not None:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise
+                    delay = min(delay, left)
+                attempt += 1
+                await asyncio.sleep(delay)
+            else:
+                return response
+
     async def chat_turn(  # noqa: C901, PLR0912, PLR0915
         self,
         req: ChatTurnRequest,
@@ -445,13 +498,13 @@ class OllamaProvider(LLMProvider):
                     "function": {
                         "name": t.name,
                         "description": t.description,
-                        "parameters": t.parameters,
+                        "parameters": clean_ollama_schema(t.parameters),
                     },
                 }
                 for t in req.tools
             ]
         elif req.response_model is not None:
-            payload["format"] = dereference_json_schema(req.response_model.model_json_schema())
+            payload["format"] = clean_ollama_schema(req.response_model)
         if req.think is not None:
             payload["think"] = req.think
 
@@ -465,7 +518,9 @@ class OllamaProvider(LLMProvider):
                 timeout = None
                 if deadline_s is not None:
                     timeout = max(deadline_s - (time.perf_counter() - t0), 0.001)
-                response = await self._post_bounded(url, payload, headers, extensions, timeout)
+                response = await self._post_with_availability_retry(
+                    url, payload, headers, extensions, timeout
+                )
                 if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
                     del payload["think"]
                     continue
@@ -587,7 +642,7 @@ class OllamaProvider(LLMProvider):
             messages.append({"role": "system", "content": req.system_prompt})
         messages.append({"role": "user", "content": req.prompt})
 
-        schema = dereference_json_schema(req.response_model.model_json_schema())
+        schema = clean_ollama_schema(req.response_model)
         payload: dict[str, Any] = {
             "model": req.model,
             "messages": messages,
@@ -607,7 +662,9 @@ class OllamaProvider(LLMProvider):
             budget = req.max_output_tokens
             retried_length = False
             while True:
-                response = await self._post_bounded(url, payload, headers, extensions, req_timeout)
+                response = await self._post_with_availability_retry(
+                    url, payload, headers, extensions, req_timeout
+                )
                 if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
                     del payload["think"]
                     continue

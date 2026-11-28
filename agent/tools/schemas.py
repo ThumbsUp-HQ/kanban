@@ -14,6 +14,7 @@ from typing import Annotated, Any, Final
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
 
 from agent.providers.base import ToolDefinition
+from agent.providers.schema_utils import clean_ollama_schema
 from agent.tools.repo_path_guard import CODE_REPO_PATH_INVALID, RepoToolPolicyError
 
 __all__ = [
@@ -90,21 +91,36 @@ _ARG_MODELS: Final[dict[str, type[BaseModel]]] = {
 }
 
 
+_PATH_NOTE: Final[str] = " Paths are repo-relative ('' or '.' for repo root; never use '..')."
+
+
 def _def(name: str, description: str) -> ToolDefinition:
-    schema = _ARG_MODELS[name].model_json_schema()
-    schema.pop("title", None)
-    for prop in schema.get("properties", {}).values():
-        prop.pop("title", None)
+    schema = clean_ollama_schema(_ARG_MODELS[name])
     schema["additionalProperties"] = False
     return ToolDefinition(name=name, description=description, parameters=schema)
 
 
 REPO_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
-    _def("repo_tree", "List files in the commit-pinned repository up to max_depth."),
-    _def("repo_read_file", "Read a 1-indexed line range of a text file at the pinned commit."),
-    _def("repo_grep", "Literal string search across the pinned commit."),
-    _def("repo_git_log", "Show commit history leading to the pinned commit."),
-    _def("repo_git_diff", "Unified diff between base_ref and the pinned commit."),
+    _def(
+        "repo_tree",
+        "List files in the commit-pinned repository up to max_depth. " + _PATH_NOTE,
+    ),
+    _def(
+        "repo_read_file",
+        "Read a 1-indexed line range of a text file at the pinned commit. " + _PATH_NOTE,
+    ),
+    _def(
+        "repo_grep",
+        "Literal string search across the pinned commit. " + _PATH_NOTE,
+    ),
+    _def(
+        "repo_git_log",
+        "Show commit history leading to the pinned commit. " + _PATH_NOTE,
+    ),
+    _def(
+        "repo_git_diff",
+        "Unified diff between base_ref and the pinned commit. " + _PATH_NOTE,
+    ),
 )
 
 MCP_READ_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (

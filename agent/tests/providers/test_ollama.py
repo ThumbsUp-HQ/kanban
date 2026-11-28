@@ -571,6 +571,7 @@ class TestOllamaProviderOperations:
                     "fault": {"kind": "connect_error"},
                 }
             ]
+            * 3  # KAN-549: bounded availability retry makes 3 attempts
         )
         p_conn = OllamaProvider(_make_settings(), transport=t_conn)
         with pytest.raises(ProviderUnavailable):
