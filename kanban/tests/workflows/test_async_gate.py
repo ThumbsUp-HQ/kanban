@@ -1482,7 +1482,7 @@ async def test_completed_state_forces_fail_closed(
 
     assert ex.status == "rejected"
     assert ex.verdict_json is not None
-    assert ex.verdict_json["decision"] == "rejected"
+    assert ex.verdict_json["decision"] == "error"
 
     # Issue must remain in original state (Todo), hold must be cleared
     issue_post = (
@@ -1498,7 +1498,7 @@ async def test_completed_state_forces_fail_closed(
         .all()
     )
     assert len(comments) == 1
-    assert "🛑🤖" in comments[0].body_markdown
+    assert "⚠️🤖" in comments[0].body_markdown
     assert "Gate failed: TRANSIENT_TIMEOUT" in comments[0].body_markdown
 
 
@@ -1719,4 +1719,4 @@ async def test_gate_worker_runner_real_rls_timeout_sweep(
         .all()
     )
     assert len(comment_rows) == 1
-    assert "🛑🤖" in comment_rows[0].body_markdown
+    assert "⚠️🤖" in comment_rows[0].body_markdown

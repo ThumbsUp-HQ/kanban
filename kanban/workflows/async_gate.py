@@ -999,7 +999,9 @@ class GateCoordinator:
             msg = "execution_id and hook_id, or invocation_id must be provided"
             raise ValueError(msg)
 
-        effective_code = error_code or code
+        raw_code = error_code or code
+        effective_code, legacy_detail = _split_failure_code(raw_code)
+        detail = _bound_detail(detail if detail is not None else legacy_detail)
         exec_uuid = uuid.UUID(str(execution_id))
         hook_uuid = uuid.UUID(str(hook_id))
         now = dt.datetime.now(dt.UTC)
@@ -1035,6 +1037,10 @@ class GateCoordinator:
                 detail="Hook invocation not found",
             )
 
+        # Terminal-state idempotency: late or duplicate failures never overwrite a verdict.
+        if execution.status != "pending_async" or invocation.status != "running":
+            return execution
+
         issue_stmt = select(Issue).where(Issue.id == execution.issue_id).with_for_update()
         issue = (await session.execute(issue_stmt)).scalar_one_or_none()
         if issue is None:  # pragma: no cover
@@ -1064,7 +1070,11 @@ class GateCoordinator:
 
         # Check failure_policy: fail_open_warn vs fail_closed (completed state MUST fail closed)
         is_completed_target = to_state is not None and to_state.state_group == "completed"
-        if hook.failure_policy == "fail_open_warn" and not is_completed_target:
+        if (
+            hook.failure_policy == "fail_open_warn"
+            and not is_completed_target
+            and effective_code not in _FAIL_CLOSED_SECURITY_CODES
+        ):
             inv_status = "timed_out" if is_timeout else "error"
             invocation.status = inv_status
             invocation.error_code = effective_code
@@ -1193,17 +1203,21 @@ class GateCoordinator:
         else:
             reason_text = detail or f"Gate failed: {effective_code}"
 
-        invocation.status = final_status
+        invocation.status = "timed_out" if is_timeout else "error"
         invocation.error_code = effective_code
         invocation.completed_at = now
 
-        execution.status = final_status
-        execution.verdict_json = {
-            "decision": final_status,
+        verdict_payload: dict[str, Any] = {
+            "decision": "timed_out" if is_timeout else "error",
+            "system_error": not is_timeout,
+            "outcome_kind": "timeout" if is_timeout else "system_error",
             "hook_name": hook.name,
             "reason": reason_text,
             "code": effective_code,
         }
+        execution.status = final_status
+        execution.verdict_json = verdict_payload
+        invocation.output_json = {**(invocation.output_json or {}), **verdict_payload}
         execution.completed_at = now
 
         # Clear hold
@@ -1220,7 +1234,15 @@ class GateCoordinator:
                 issue_id=issue.id,
                 principal_id=agent_def.principal_id,
             )
-            header = f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
+            if is_timeout:
+                header = (
+                    f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
+                )
+            else:
+                header = (
+                    f"⚠️🤖 Gate `{hook.name}` ({harness_label}) encountered a system error "
+                    f"({effective_code}) during {from_name} -> {to_name} (not a QA content veto)"
+                )
             veto_comment_body = f"{header}\n\n{reason_text}"
             comment = IssueComment(
                 id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
@@ -1470,6 +1492,40 @@ class GateCoordinator:
                 session.add(new_link)
 
 
+_FAIL_CLOSED_SECURITY_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "VERDICT_NONCE_MISMATCH",
+        "VERDICT_AMBIGUOUS",
+        "VERDICT_OUTPUT_TOO_LARGE",
+        "TOOL_NOT_PERMITTED",
+        "TOOL_LOOP_LIMIT_EXCEEDED",
+        "MCP_CALL_CAP_EXCEEDED",
+        "HOOK_MUTATION_NOT_ALLOWED",
+        "EGRESS_DENIED",
+        "POLICY_ERROR",
+        "REDIRECT_REFUSED",
+        "TOO_MANY_TOOL_CALLS",
+        "TOOL_NOT_ALLOWED",
+    }
+)
+_MAX_SHORT_CODE_CHARS: Final[int] = 64
+_MAX_DETAIL_CHARS: Final[int] = 16384
+
+
+def _split_failure_code(raw: str) -> tuple[str, str | None]:
+    """Split a legacy ``"CODE: detail"`` string into a bounded code and scrubbed detail."""
+    code, sep, rest = (raw or "GATE_FAILED").partition(":")
+    code = code.strip()[:_MAX_SHORT_CODE_CHARS] or "GATE_FAILED"
+    return code, (rest.strip() if sep and rest.strip() else None)
+
+
+def _bound_detail(detail: str | None) -> str | None:
+    """Scrub secrets from detail text and bound its length."""
+    if detail is None:
+        return None
+    return scrub_text(detail)[:_MAX_DETAIL_CHARS]
+
+
 _TERMINAL_GATE_STATUSES: Final[frozenset[str]] = frozenset(
     {"approved", "rejected", "timed_out", "cancelled", "error", "failed"}
 )
@@ -1483,6 +1539,18 @@ def _gate_result_from_row(
     comment = str(verdict.get("reason") or verdict.get("reason_preview") or "")
     findings = verdict.get("cited_files") or []
     grade = verdict.get("grade")
+    if verdict.get("system_error") or verdict.get("decision") == "error":
+        return {
+            "grade": None,
+            "passed": False,
+            "status": "failed",
+            "verdict": "error",
+            "system_error": True,
+            "error_code": verdict.get("code") or "GATE_FAILED",
+            "comment": comment,
+            "findings": [],
+            "execution_id": str(execution_id),
+        }
     if status in ("approved", "rejected"):
         return {
             "grade": grade,

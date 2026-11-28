@@ -683,9 +683,9 @@ async def test_negative_inference_failure_rollback(
                 .mappings()
                 .one()
             )
-            assert inv_row["status"] in ("failed", "rejected")
+            assert inv_row["status"] in ("failed", "rejected", "error")
             assert inv_row["error_code"] is not None
-            assert "HARNESS_ERROR:" in inv_row["error_code"]
+            assert inv_row["error_code"] == "HARNESS_ERROR"
     finally:
         await mock_server.stop()
 

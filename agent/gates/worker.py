@@ -15,6 +15,8 @@ from agent.context.transition_context import (
 )
 from agent.context.verdict import VerdictParseError, parse_verdict_output
 from agent.providers.errors import ProviderTimeout
+from kanban.security.scrubber import scrub_text
+from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -51,6 +53,17 @@ class GateCoordinatorProtocol(Protocol):
     ) -> Awaitable[object] | object:
         """Record a gate failure or timeout."""
         ...
+
+
+def _accepts_detail(func: Callable[..., object]) -> bool:
+    """Return True if the callable accepts a ``detail`` keyword argument."""
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    return "detail" in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
 
 
 class HarnessRegistry:
@@ -119,6 +132,47 @@ class GateWorker:
         self._registry = registry
         self._coordinator = coordinator
         self._entity_loader = entity_loader
+
+    async def _record_failure(
+        self,
+        execution_id: str,
+        hook_id: str,
+        code: str,
+        exc: BaseException | None = None,
+        *,
+        legacy_append: bool = True,
+    ) -> None:
+        """Record a failure with a bounded code and scrubbed detail (3-arg mocks supported)."""
+        if self._coordinator is None:
+            return
+        func = getattr(self._coordinator, "record_failure", None)
+        if func is None:
+            return
+        detail = scrub_text(str(exc))[:16384] if exc is not None and str(exc) else None
+        accepts_detail = False
+        if detail is None or (not legacy_append and not _accepts_detail(func)):
+            res = func(
+                execution_id,
+                hook_id,
+                code,
+                **({"detail": detail} if detail and _accepts_detail(func) else {}),
+            )
+            if inspect.isawaitable(res):
+                await res
+            return
+        try:
+            params = inspect.signature(func).parameters
+            accepts_detail = "detail" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts_detail = False
+        if accepts_detail:
+            res = func(execution_id, hook_id, code, detail=detail)
+        else:
+            res = func(execution_id, hook_id, f"{code}: {detail}" if detail else code)
+        if inspect.isawaitable(res):
+            await res
 
     async def _invoke_coordinator(self, method_name: str, *args: object) -> None:
         """Safely invoke synchronous or asynchronous coordinator methods."""
@@ -189,7 +243,7 @@ class GateWorker:
         mcp_urls = getattr(event, "mcp_urls", None) or payload.get("mcp_urls")
         return execution, issue, agent_def, repo_context, mcp_urls
 
-    async def handle_dispatch(self, event: object) -> None:
+    async def handle_dispatch(self, event: object) -> None:  # noqa: C901
         """Handle a single workflow.gate.dispatch event."""
         payload: dict[str, Any] = (
             event
@@ -206,8 +260,7 @@ class GateWorker:
         try:
             execution, issue, agent_def, repo_ctx, mcp_urls = await self._resolve_entities(event)
         except Exception as exc:  # noqa: BLE001
-            fail_code = f"ENTITY_LOAD_FAILED: {exc}"
-            await self._invoke_coordinator("record_failure", execution_id, hook_id, fail_code)
+            await self._record_failure(execution_id, hook_id, "ENTITY_LOAD_FAILED", exc)
             return
 
         if not execution_id and execution:
@@ -225,32 +278,42 @@ class GateWorker:
         )
         harness = self._registry.get(str(harness_kind))
         if harness is None:
-            await self._invoke_coordinator(
-                "record_failure", execution_id, hook_id, "HARNESS_UNAVAILABLE"
-            )
+            await self._record_failure(execution_id, hook_id, "HARNESS_UNAVAILABLE")
             return
 
         event_dict: dict[str, Any] = event if isinstance(event, dict) else {}
-        timeout_ms = (
+        raw_timeout = (
             event_dict.get("timeout_ms")
             or getattr(agent_def, "timeout_ms", None)
             or (agent_def.get("timeout_ms") if isinstance(agent_def, dict) else None)
             or 60_000
         )
-
-        ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp_urls)
         try:
+            timeout_ms = resolve_effective_gate_timeout_ms(
+                hook_timeout_ms=int(raw_timeout),
+                project_default_timeout_ms=None,
+                agent_timeout_ms=None,
+            )
+        except (TypeError, ValueError):
+            timeout_ms = resolve_effective_gate_timeout_ms(
+                hook_timeout_ms=None, project_default_timeout_ms=None, agent_timeout_ms=None
+            )
+
+        ctx: RenderedContext | None = None
+        try:
+            try:
+                ctx = build_transition_context(execution, issue, agent_def, repo_ctx, mcp_urls)
+            except Exception as exc:  # noqa: BLE001
+                await self._record_failure(execution_id, hook_id, "CONTEXT_BUILD_FAILED", exc)
+                return
             try:
                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
                     raw_output = await harness.run(ctx, agent_def)
             except (TimeoutError, ProviderTimeout):
-                await self._invoke_coordinator(
-                    "record_failure", execution_id, hook_id, "GATE_TIMEOUT"
-                )
+                await self._record_failure(execution_id, hook_id, "GATE_TIMEOUT")
                 return
             except Exception as exc:  # noqa: BLE001
-                fail_code = f"HARNESS_ERROR: {exc}"
-                await self._invoke_coordinator("record_failure", execution_id, hook_id, fail_code)
+                await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
                 return
 
             try:
@@ -259,9 +322,11 @@ class GateWorker:
                     "record_decision", execution_id, hook_id, result.decision
                 )
             except VerdictParseError as exc:
-                await self._invoke_coordinator("record_failure", execution_id, hook_id, exc.code)
+                await self._record_failure(
+                    execution_id, hook_id, exc.code, exc, legacy_append=False
+                )
             except Exception as exc:  # noqa: BLE001
-                fail_code = f"VERDICT_MALFORMED: {exc}"
-                await self._invoke_coordinator("record_failure", execution_id, hook_id, fail_code)
+                await self._record_failure(execution_id, hook_id, "VERDICT_MALFORMED", exc)
         finally:
-            ctx.destroy()
+            if ctx is not None:
+                ctx.destroy()

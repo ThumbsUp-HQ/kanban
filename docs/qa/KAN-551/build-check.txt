@@ -1,0 +1,12 @@
+$ uv run ruff check agent/gates/worker.py kanban/workflows/async_gate.py kanban/tests/workflows/test_gate_system_error_semantics.py kanban/tests/workflows/test_async_gate.py agent/tests/gates/test_gate_runner_rls_session.py
+All checks passed!
+exit=0
+$ uv run ruff format --check agent/gates/worker.py kanban/workflows/async_gate.py kanban/tests/workflows/test_gate_system_error_semantics.py kanban/tests/workflows/test_async_gate.py agent/tests/gates/test_gate_runner_rls_session.py
+5 files already formatted
+exit=0
+$ uv run mypy agent/gates/worker.py kanban/workflows/async_gate.py kanban/tests/workflows/test_gate_system_error_semantics.py kanban/tests/workflows/test_async_gate.py agent/tests/gates/test_gate_runner_rls_session.py
+Success: no issues found in 5 source files
+exit=0
+$ uv run python scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan551-24af76bf/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit=0
