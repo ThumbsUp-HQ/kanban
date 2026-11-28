@@ -190,21 +190,80 @@ def mask_fingerprint(secret: str) -> str:
     return f"{secret[:prefix_len]}...{secret[-suffix_len:]}"
 
 
+_SAFE_EXTENSIONS: Final[tuple[str, ...]] = (
+    ".png", ".jpg", ".svg", ".md", ".txt", ".py", ".ts", ".tsx", ".css", ".json",
+    ".yaml", ".yml", ".sql", ".sh", ".patch", ".log", ".html",
+)  # fmt: skip
+_RE_ISSUE_KEY: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,10}-\d{1,6}$")
+_RE_VIEWPORT: Final[re.Pattern[str]] = re.compile(r"^(?:[a-z]+-)?\d{2,5}x\d{2,5}$")
+_MIN_CHUNK_LENGTH: Final[int] = 6
+_MIN_CHUNK_TOTAL: Final[int] = 24
+_MIN_CHUNK_ENTROPY: Final[float] = 4.3
+_MIN_SEGMENTS_CHUNKED: Final[int] = 2
+_MAX_BENIGN_DIGITS: Final[int] = 1
+_MIN_SLASH_SEGMENT_SECRET: Final[int] = 16
+_SLASH_SEGMENT_ENTROPY: Final[float] = 3.5
+
+
+def _is_benign_segment(seg: str) -> bool:
+    """Return True when a path segment is individually exempt or looks like a normal name."""
+    if (
+        not seg
+        or _RE_UUID.match(seg)
+        or _RE_HEX_DIGEST.match(seg)
+        or seg.lower() in _EXEMPT_WORDS
+        or _RE_ISSUE_KEY.match(seg)
+        or _RE_VIEWPORT.match(seg)
+        or seg.lower().endswith(_SAFE_EXTENSIONS)
+        or seg.islower()
+        or seg.isupper()
+    ):
+        return True
+    return (seg.isalpha() or sum(c.isdigit() for c in seg) <= _MAX_BENIGN_DIGITS) and seg.isalnum()
+
+
+def _is_mixed_class(seg: str) -> bool:
+    return (
+        any(c.isupper() for c in seg)
+        and any(c.islower() for c in seg)
+        and any(c.isdigit() for c in seg)
+    )
+
+
+def _is_chunked_slash_secret(parts: list[str], full_token: str) -> bool:
+    """Detect a secret split by slashes into several mixed-class chunks."""
+    del full_token
+    sus = [p for p in parts if not _is_benign_segment(p) and len(p) >= _MIN_CHUNK_LENGTH]
+    sus = [p for p in sus if _is_mixed_class(p)]
+    if len(sus) < _MIN_SEGMENTS_CHUNKED:
+        return False
+    joined = "".join(sus)
+    return len(joined) >= _MIN_CHUNK_TOTAL and (
+        calculate_shannon_entropy(joined) >= _MIN_CHUNK_ENTROPY
+    )
+
+
+def _slash_token_has_secret(token: str) -> bool:
+    """Return True when any slash segment is secret-like or segments form a chunked secret."""
+    parts = [p for p in token.split("/") if p]
+    for seg in parts:
+        if _is_benign_segment(seg) or len(seg) < _MIN_SLASH_SEGMENT_SECRET:
+            continue
+        if _is_mixed_class(seg) and calculate_shannon_entropy(seg) >= _SLASH_SEGMENT_ENTROPY:
+            return True
+    return _is_chunked_slash_secret(parts, token)
+
+
 def is_exempt_token(token: str) -> bool:
     """Determine whether a candidate string is an exempt technical value."""
     if not token or len(token) < _MIN_SECRET_LENGTH:
         return True
-    if (
-        _RE_UUID.match(token)
-        or _RE_HEX_DIGEST.match(token)
-        or _RE_BASE62_RANK.match(token)
-        or (token.startswith(("http://", "https://", "/")) and "@" not in token)
-    ):
+    if _RE_UUID.match(token) or _RE_HEX_DIGEST.match(token) or _RE_BASE62_RANK.match(token):
+        return True
+    if token.startswith(("http://", "https://")) and "@" not in token:
         return True
     if "/" in token and "@" not in token:
-        parts = token.split("/")
-        if any(_RE_UUID.match(p) or _RE_HEX_DIGEST.match(p) for p in parts):
-            return True
+        return not _slash_token_has_secret(token)
     return token.lower() in _EXEMPT_WORDS
 
 
@@ -515,7 +574,9 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
     for match in _RE_CANDIDATE_TOKEN.finditer(text):
         token = match.group(0)
         if _is_relative_path_token(token):
-            hit = any(_is_high_entropy_secret(seg) for seg in token.split("/"))
+            hit = any(_is_high_entropy_secret(seg) for seg in token.split("/")) or (
+                _is_chunked_slash_secret(token.split("/"), token)
+            )
         else:
             hit = _is_high_entropy_secret(token)
         if hit:

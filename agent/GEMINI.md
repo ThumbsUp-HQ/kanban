@@ -312,7 +312,7 @@ The `InAppSdkHarness` implements an in-process, sandboxed SDK execution harness 
 
 ### Core Architecture & Tool Loop
 - Bounded Multi-Turn Execution:
-  - Strict loop caps: maximum 8 turns (`MAX_TURNS_LIMIT = 8`) and maximum 20 tool calls (`MAX_TOOL_CALLS_LIMIT = 20`).
+  - Strict loop caps: maximum 7 turns (`MAX_TURNS_LIMIT = 7`) and maximum 28 tool calls (`MAX_TOOL_CALLS_LIMIT = 28`), with 32 KiB per tool output and 80 KiB cumulative tool output.
   - Breaches fail closed immediately raising `RepoToolPolicyError("TOOL_LOOP_LIMIT_EXCEEDED")`.
 - Hardened System Prompt & Security Nonce:
   - Injects `HARDENED_GATE_PREAMBLE` treating all data inside dynamic delimiter tokens (`<<<UNTRUSTED_CONTEXT_<token>>>>`) as hostile untrusted input.
@@ -328,7 +328,7 @@ The `InAppSdkHarness` implements an in-process, sandboxed SDK execution harness 
   - Per-command timeout strictly capped at 5.0s (`REPO_TIMEOUT`).
   - Output strictly capped at 64 KiB (`MAX_OUTPUT_BYTES = 65_536`) with secret scrubbing via `scrub_text()`.
 - 5 Sandboxed Tools:
-  1. `repo_tree(path="", max_depth=3)`: Lists repository trees up to max depth (1..6) and max entries (500), filtering secret file paths.
+  1. `repo_tree(path="", max_depth=3)`: Lists repository trees up to max depth (1..6) and max entries (1000), filtering secret file paths.
   2. `repo_read_file(path, start_line=1, end_line=200)`: Slices 1-indexed lines from commit-pinned text files up to 400 lines. Rejects binary files containing NUL bytes in the first 8 KiB with `REPO_BINARY_FILE_UNSUPPORTED`.
   3. `repo_grep(pattern, path="")`: Literal fixed-string search up to 200 characters across non-secret files, capped at 50 matches.
   4. `repo_git_log(path="", max_commits=20)`: Retrieves commit log history (up to 50 commits) leading up to `head_commit`.

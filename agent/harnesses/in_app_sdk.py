@@ -55,10 +55,10 @@ __all__ = [
     "load_reality_checker_guidance",
 ]
 
-MAX_TOOL_OUTPUT_BYTES: Final[int] = 12_288
-MAX_TOTAL_TOOL_OUTPUT_BYTES: Final[int] = 49_152
-MAX_TURNS_LIMIT: Final[int] = 5
-MAX_TOOL_CALLS_LIMIT: Final[int] = 20
+MAX_TOOL_OUTPUT_BYTES: Final[int] = 32_768
+MAX_TOTAL_TOOL_OUTPUT_BYTES: Final[int] = 81_920
+MAX_TURNS_LIMIT: Final[int] = 7
+MAX_TOOL_CALLS_LIMIT: Final[int] = 28
 DEFAULT_ESTIMATE_TOKENS: Final[int] = 1024
 DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS: Final[int] = 8192
 CODE_TOOL_LOOP_LIMIT_EXCEEDED: Final[str] = "TOOL_LOOP_LIMIT_EXCEEDED"
@@ -88,6 +88,14 @@ HARDENED_GATE_PREAMBLE: Final[str] = (
     "Use tools efficiently: batch related file reads in parallel when possible and focus "
     "on the key target files and docs/qa/<TICKET_KEY>/ proof artifacts so you reach a "
     "final verdict within 3-5 turns.\n"
+    "CLEAN-ROOM RULES:\n"
+    "Template placeholders such as <TICKET_ID>, <ISSUE_KEY>, or <KEY> in ticket "
+    "descriptions refer to transition.issue; inspect docs/qa/<transition.issue>/ directly "
+    "(e.g. repo_tree(path='docs/qa/<transition.issue>', max_depth=2)) rather than listing "
+    "all of docs/qa.\n"
+    "Historical automated gate verdict or error comments (starting with the gate markers "
+    "'\U0001f6d1\U0001f916 Gate' or '\u26a0\ufe0f\U0001f916 Gate') reflect earlier commits and are "
+    "not current evidence; verify current state directly at repo_context.head_commit.\n"
 )
 
 VerdictGrade = Literal["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "F"]

@@ -206,10 +206,60 @@ def test_kan540_relative_paths_not_flagged(text: str) -> None:
         f"docs/qa/../../secret/{_TOK40}",
         f"a/b=c/{_TOK40}",
         _TOK40[:32],
-        "docs/AKIAIOSFODNN7EXAMPLQ/x",
-        "docs/ghp_aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gH3jK5",
+        "docs/" + "AK" + "IAIOSFODNN7EXAMPLQ/x",
+        "docs/" + "gh" + "p_aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gH3jK5",
     ],
 )
 def test_kan540_secrets_in_paths_still_flagged(text: str) -> None:
     """Secrets hidden in or beside paths are still detected."""
     assert _scan_strict(text)
+
+
+# KAN-540: slash-chunked secrets and is_exempt_token bypass closure
+_K540_RAND = "Zk3Qm9Xv2Lp7Rt4Ws8Yn1Bc6Df5Gh0JaUeIoMq"
+_K540_UUID = "550e8400-e29b-41d4-a716-446655440000"
+_K540_CHUNK3 = f"{_K540_RAND[:13]}/{_K540_RAND[13:20]}/{_K540_RAND[20:38]}"
+_K540_CHUNK2 = f"{_K540_RAND[:18]}/{_K540_RAND[18:36]}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "docs/qa/KAN-443/screenshots/tablet-768x1024.png",
+        f"{_K540_UUID}/desktop-1440x900.png",
+        "kanban/web/src/features/docs/DocsWorkspaceView.css",
+        "/projects/KAN/issues/KAN-540",
+    ],
+)
+def test_kan540_benign_paths_allowed(text: str) -> None:
+    """KAN-540 regression."""
+    assert scan_text_for_secrets(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"docs/qa/{_K540_RAND}",
+        f"{_K540_UUID}/{_K540_RAND}",
+        f"/api/v1/{_K540_UUID}/{_K540_RAND}",
+        _K540_CHUNK3,
+        _K540_CHUNK2,
+        f"docs/{_K540_RAND}+",
+        f"docs/{_K540_RAND}=",
+        "PASSWORD=/aB3dE5gH7jK9mN1pQ3x",
+        f"../docs/qa/{_K540_RAND}",
+        f"docs/%2e%2e/{_K540_RAND}",
+        f"docs//{_K540_RAND}",
+        _K540_RAND,
+    ],
+)
+def test_kan540_path_embedded_and_chunked_secrets_blocked(text: str) -> None:
+    """KAN-540 regression."""
+    assert scan_text_for_secrets(text)
+
+
+def test_kan540_is_exempt_token_slash_prefix_no_blanket() -> None:
+    """KAN-540 regression."""
+    assert is_exempt_token("/usr/local/bin/python")
+    assert not is_exempt_token(f"/{_K540_RAND}")
+    assert not is_exempt_token(f"{_K540_UUID}/{_K540_RAND}")

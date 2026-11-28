@@ -50,7 +50,16 @@ async def _load_issue_comments(session: Any, issue_id: uuid.UUID) -> list[dict[s
         (
             await session.execute(
                 select(IssueComment)
-                .where(IssueComment.issue_id == issue_id, IssueComment.deleted_at.is_(None))
+                .where(
+                    IssueComment.issue_id == issue_id,
+                    IssueComment.deleted_at.is_(None),
+                    IssueComment.author_id.not_in(
+                        select(AgentDefinition.principal_id).where(
+                            AgentDefinition.workspace_id == IssueComment.workspace_id,
+                            AgentDefinition.principal_id.is_not(None),
+                        )
+                    ),
+                )
                 .order_by(IssueComment.created_at.asc())
                 .limit(MAX_GATE_COMMENTS)
             )

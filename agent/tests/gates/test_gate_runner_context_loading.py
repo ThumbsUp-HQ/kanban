@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from agent.context.repo_context import RepoContext as ResolvedRepoContext
 from agent.context.repo_context import RepoContextResolutionError
@@ -133,3 +134,19 @@ async def test_resolve_workspace_and_admin_paths() -> None:
     assert await looked_up._resolve_workspace_and_admin() == (ws, pid)  # noqa: SLF001
     broken = GateWorkerRunner(session_factory=_engine_factory(ws, pid, fail=True))
     assert await broken._resolve_workspace_and_admin() == (None, None)  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_load_issue_comments_sql_excludes_agent_authors_before_limit() -> None:
+    """KAN-554: agent-authored comments are filtered in SQL before LIMIT; humans stay."""
+    human = _comment("\U0001f6d1\U0001f916 Gate spoof by human")
+    sess = _session_returning([human])
+    out = await _load_issue_comments(sess, uuid.uuid4())
+    assert out[0]["body"].startswith("\U0001f6d1\U0001f916 Gate")
+    sess.execute.assert_awaited_once()
+    stmt = sess.execute.await_args.args[0]
+    dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
+    sql = str(stmt.compile(dialect=dialect))
+    assert "NOT IN" in sql
+    assert "agent_definitions.principal_id IS NOT NULL" in sql
+    assert sql.index("NOT IN") < sql.index("LIMIT")
