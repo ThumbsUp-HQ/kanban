@@ -1,0 +1,19 @@
+{
+  "_comment": "Representative low-context MCP payloads for KAN-537 (illustrative contract samples).",
+  "transition_ticket": {
+    "request": {"key": "KAN-537", "state": "Done"},
+    "response": {"key": "KAN-537", "state": "Done", "routed_via": "complete_work_gate"}
+  },
+  "complete_work_single": {
+    "request": {"key": "KAN-537", "summary": "Implemented and verified"},
+    "response": {"completed": ["KAN-537"], "failed": []}
+  },
+  "complete_work_batch": {
+    "request": {"items": [{"key": "KAN-537", "summary": "done"}, {"key": "KAN-538", "summary": "done"}]},
+    "response": {"completed": ["KAN-537", "KAN-538"], "failed": []}
+  },
+  "begin_work_default_state": {
+    "request": {"key": "KAN-537"},
+    "response": {"key": "KAN-537", "state": "In Progress", "state_group": "started"}
+  }
+}

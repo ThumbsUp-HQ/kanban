@@ -116,6 +116,7 @@ def _require_regular_blob(ls_tree_entry: str, norm_path: str) -> None:
 def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
     """Filter raw git ls-tree lines by secret paths and maximum depth."""
     filtered_entries: list[str] = []
+    seen_dirs: set[str] = set()
     path_prefix = f"{norm_path}/" if norm_path else ""
 
     for line in stdout.splitlines():
@@ -137,9 +138,14 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
             rel = file_path
 
         if rel.count("/") + 1 > depth:
-            continue
-
-        filtered_entries.append(f"{metadata}\t{file_path}")
+            dir_rel = "/".join(rel.split("/")[:depth])
+            dir_full = f"{path_prefix}{dir_rel}/"
+            if dir_full in seen_dirs:
+                continue
+            seen_dirs.add(dir_full)
+            filtered_entries.append(f"040000 tree -\t{dir_full}")
+        else:
+            filtered_entries.append(f"{metadata}\t{file_path}")
         if len(filtered_entries) >= MAX_TREE_ENTRIES:
             break
 
@@ -288,7 +294,25 @@ class BareGitRepoToolkit:
 
         filtered_entries = _filter_tree_lines(stdout, norm_path, depth)
         joined = "\n".join(filtered_entries)
+        if len(filtered_entries) >= MAX_TREE_ENTRIES:
+            joined += f"\n[TRUNCATED after {MAX_TREE_ENTRIES} entries - pass a narrower path]"
         return _cap_and_scrub(joined.encode("utf-8"))
+
+    async def _require_blob_size_ok(self, blob_ref: str, norm_path: str) -> None:
+        """Raise if the blob is missing or exceeds MAX_BLOB_READ_BYTES."""
+        rc_sz, out_sz, _err_sz = await self._exec_git(
+            "cat-file", "-s", "--end-of-options", blob_ref
+        )
+        try:
+            blob_size = int(out_sz.decode("ascii", errors="replace").strip())
+        except ValueError:
+            blob_size = -1
+        if rc_sz != 0 or blob_size < 0:
+            msg = f"File '{norm_path}' not found at {self.head_commit}"
+            raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
+        if blob_size > MAX_BLOB_READ_BYTES:
+            msg = f"File too large ({blob_size} bytes > {MAX_BLOB_READ_BYTES}): {norm_path}"
+            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
 
     async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
         """Read a slice of lines from a commit-pinned file in the repository."""
@@ -317,22 +341,13 @@ class BareGitRepoToolkit:
         if rc_ls != 0 or not entry:
             msg = f"File '{norm_path}' not found at {self.head_commit}"
             raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
+        if entry.split("\t", 1)[0].split()[:2] == ["040000", "tree"]:
+            listing = await self.repo_tree(path=norm_path, max_depth=1)
+            return f"Directory '{norm_path}' (pass a file path below to repo_read_file):\n{listing}"
         _require_regular_blob(entry, norm_path)
 
         blob_ref = f"{self.head_commit}:{norm_path}"
-        rc_sz, out_sz, _err_sz = await self._exec_git(
-            "cat-file", "-s", "--end-of-options", blob_ref
-        )
-        try:
-            blob_size = int(out_sz.decode("ascii", errors="replace").strip())
-        except ValueError:
-            blob_size = -1
-        if rc_sz != 0 or blob_size < 0:
-            msg = f"File '{norm_path}' not found at {self.head_commit}"
-            raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
-        if blob_size > MAX_BLOB_READ_BYTES:
-            msg = f"File too large ({blob_size} bytes > {MAX_BLOB_READ_BYTES}): {norm_path}"
-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+        await self._require_blob_size_ok(blob_ref, norm_path)
 
         rc, stdout, stderr = await self._exec_git("cat-file", "-p", "--end-of-options", blob_ref)
         if rc != 0:

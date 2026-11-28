@@ -372,9 +372,9 @@ async def test_read_rejects_symlink(repo: tuple[Path, str]) -> None:
         await kit.repo_read_file("link.py")
 
 
-async def test_read_rejects_directory(repo: tuple[Path, str]) -> None:
-    with pytest.raises(RepoToolPolicyError):
-        await BareGitRepoToolkit(*repo).repo_read_file("src")
+async def test_read_directory_returns_listing(repo: tuple[Path, str]) -> None:
+    out = await BareGitRepoToolkit(*repo).repo_read_file("src")
+    assert out.startswith("Directory 'src'")
 
 
 async def test_read_rejects_oversized_blob(repo: tuple[Path, str]) -> None:

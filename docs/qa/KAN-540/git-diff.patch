@@ -1,3 +1,9 @@
+commit 4b59b00bfe1ae9e8a70ba67d6cc01d29c692ab8f
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Fri Nov 27 09:46:08 2026 -0500
+
+    KAN-540: per-segment path entropy in push protection
+
 diff --git a/kanban/security/push_protection.py b/kanban/security/push_protection.py
 index 60c1eb32..8b2e709e 100644
 --- a/kanban/security/push_protection.py

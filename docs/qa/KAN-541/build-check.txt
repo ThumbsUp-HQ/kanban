@@ -1,0 +1,28 @@
+=== KAN-542 (build-check.txt) ===
+== pytest
+........................................................................ [ 68%]
+.................................................................        [100%]
+209 passed in 2.73s
+Note: agent/tests DB-backed suites (gates, sparkle, budget) error without Postgres, unrelated to providers.
+== ruff
+All checks passed!
+== mypy
+Success: no issues found in 2 source files
+=== KAN-543 (build-check.txt) ===
+All checks passed!
+ruff exit=0
+Success: no issues found in 5 source files
+mypy exit=0
+=== KAN-544 (build-check.txt) ===
+All checks passed!
+Success: no issues found in 9 source files
+=== KAN-545 (build-check.txt) ===
+All checks passed!
+7 files already formatted
+Success: no issues found in 7 source files
+=== KAN-546 (build-check.txt) ===
+ruff check (touched files):
+All checks passed!
+mypy (touched files):
+Success: no issues found in 5 source files
+check_no_dashes --all: exit 0

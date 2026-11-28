@@ -1,0 +1,252 @@
+diff --git a/agent/tests/tools/test_repo_tools_tree_dirs.py b/agent/tests/tools/test_repo_tools_tree_dirs.py
+new file mode 100644
+index 00000000..32ad67f1
+--- /dev/null
++++ b/agent/tests/tools/test_repo_tools_tree_dirs.py
+@@ -0,0 +1,145 @@
++"""KAN-553: repo_tree directory synthesis, truncation marker, directory read healing."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import pytest
++
++from agent.tools.repo_path_guard import RepoToolPolicyError
++from agent.tools.repo_tools import MAX_TREE_ENTRIES, BareGitRepoToolkit
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++SHA = "a" * 40
++
++
++def _toolkit(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: list[str]
++) -> BareGitRepoToolkit:
++    tk = BareGitRepoToolkit(mirror_path=tmp_path, head_commit=SHA)
++    body = "\n".join(f"100644 blob {SHA}\t{f}" for f in files).encode()
++
++    async def fake(*args: str) -> tuple[int, bytes, bytes]:
++        if "-r" in args:
++            return 0, body, b""
++        path = args[-1]
++        if path == "docs/qa":
++            return 0, f"040000 tree {SHA}\tdocs/qa".encode(), b""
++        if path == "link":
++            return 0, f"120000 blob {SHA}\tlink".encode(), b""
++        if path == "sub":
++            return 0, f"160000 commit {SHA}\tsub".encode(), b""
++        return 0, b"", b""
++
++    monkeypatch.setattr(tk, "_exec_git", fake)
++    return tk
++
++
++async def test_root_depth1_lists_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
++    """Depth-1 root listing synthesizes top-level dirs."""
++    tk = _toolkit(monkeypatch, tmp_path, ["README.md", "agent/a.py", "agent/b.py", "docs/x.md"])
++    out = await tk.repo_tree("", max_depth=1)
++    assert "README.md" in out
++    assert out.count("040000 tree -\tagent/") == 1
++    assert "040000 tree -\tdocs/" in out
++
++
++async def test_subpath_lists_subdirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
++    """Subpath depth-1 lists subdirectories."""
++    tk = _toolkit(monkeypatch, tmp_path, ["docs/qa/KAN-1/a.txt", "docs/qa/KAN-2/b.txt"])
++    out = await tk.repo_tree("docs/qa", max_depth=1)
++    assert "docs/qa/KAN-1/" in out
++    assert "docs/qa/KAN-2/" in out
++
++
++async def test_truncation_marker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
++    """Truncation appends explicit marker."""
++    tk = _toolkit(monkeypatch, tmp_path, [f"f{i}.txt" for i in range(MAX_TREE_ENTRIES + 5)])
++    out = await tk.repo_tree("", max_depth=1)
++    assert f"[TRUNCATED after {MAX_TREE_ENTRIES} entries - pass a narrower path]" in out
++
++
++async def test_read_directory_self_heals(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
++    """Reading a directory returns a listing."""
++    tk = _toolkit(monkeypatch, tmp_path, ["docs/qa/KAN-1/a.txt"])
++    out = await tk.repo_read_file("docs/qa")
++    assert out.startswith("Directory 'docs/qa'")
++    assert "docs/qa/KAN-1/" in out
++
++
++@pytest.mark.parametrize("p", ["link", "sub"])
++async def test_read_symlink_submodule_rejected(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, p: str
++) -> None:
++    """Symlinks and submodules stay rejected."""
++    tk = _toolkit(monkeypatch, tmp_path, [])
++    with pytest.raises(RepoToolPolicyError) as ei:
++        await tk.repo_read_file(p)
++    assert ei.value.code == "REPO_PATH_INVALID"
++
++
++@pytest.mark.parametrize("p", [".env", ".ssh/id_rsa"])
++async def test_read_secret_rejected(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, p: str
++) -> None:
++    """Secret paths stay rejected."""
++    tk = _toolkit(monkeypatch, tmp_path, [])
++    with pytest.raises(RepoToolPolicyError):
++        await tk.repo_read_file(p)
++
++
++async def test_tree_filter_skips_junk_secret_and_foreign(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    """Blank, tab-less, secret and out-of-prefix lines are skipped."""
++    tk = BareGitRepoToolkit(mirror_path=tmp_path, head_commit=SHA)
++    body = (
++        f"\nnotab\n100644 blob {SHA}\t.env\n100644 blob {SHA}\tother/x.py\n"
++        f"100644 blob {SHA}\tsrc/ok.py\n"
++    ).encode()
++
++    async def fake(*_args: str) -> tuple[int, bytes, bytes]:
++        return 0, body, b""
++
++    monkeypatch.setattr(tk, "_exec_git", fake)
++    out = await tk.repo_tree("src", max_depth=1)
++    assert "src/ok.py" in out
++    assert "other" not in out
++    assert ".env" not in out
++
++
++@pytest.mark.parametrize(("size_rc", "size_out"), [(0, b"notint"), (1, b"5"), (0, b"99999999999")])
++async def test_read_blob_size_errors(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, size_rc: int, size_out: bytes
++) -> None:
++    """Missing or oversized blobs raise policy errors."""
++    tk = BareGitRepoToolkit(mirror_path=tmp_path, head_commit=SHA)
++
++    async def fake(*args: str) -> tuple[int, bytes, bytes]:
++        if args[0] == "ls-tree":
++            return 0, f"100644 blob {SHA}\tf.py".encode(), b""
++        if args[0] == "cat-file" and args[1] == "-s":
++            return size_rc, size_out, b""
++        return 0, b"", b""
++
++    monkeypatch.setattr(tk, "_exec_git", fake)
++    with pytest.raises(RepoToolPolicyError):
++        await tk.repo_read_file("f.py")
++
++
++async def test_read_cat_file_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
++    """cat-file -p failure maps to a policy error."""
++    tk = BareGitRepoToolkit(mirror_path=tmp_path, head_commit=SHA)
++
++    async def fake(*args: str) -> tuple[int, bytes, bytes]:
++        if args[0] == "ls-tree":
++            return 0, f"100644 blob {SHA}\tf.py".encode(), b""
++        if args[1] == "-s":
++            return 0, b"5", b""
++        return 1, b"", b"boom"
++
++    monkeypatch.setattr(tk, "_exec_git", fake)
++    with pytest.raises(RepoToolPolicyError):
++        await tk.repo_read_file("f.py")
+diff --git a/agent/tools/repo_tools.py b/agent/tools/repo_tools.py
+index ec5a434b..0dba45e5 100644
+--- a/agent/tools/repo_tools.py
++++ b/agent/tools/repo_tools.py
+@@ -116,6 +116,7 @@ def _require_regular_blob(ls_tree_entry: str, norm_path: str) -> None:
+ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
+     """Filter raw git ls-tree lines by secret paths and maximum depth."""
+     filtered_entries: list[str] = []
++    seen_dirs: set[str] = set()
+     path_prefix = f"{norm_path}/" if norm_path else ""
+ 
+     for line in stdout.splitlines():
+@@ -137,9 +138,14 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
+             rel = file_path
+ 
+         if rel.count("/") + 1 > depth:
+-            continue
+-
+-        filtered_entries.append(f"{metadata}\t{file_path}")
++            dir_rel = "/".join(rel.split("/")[:depth])
++            dir_full = f"{path_prefix}{dir_rel}/"
++            if dir_full in seen_dirs:
++                continue
++            seen_dirs.add(dir_full)
++            filtered_entries.append(f"040000 tree -\t{dir_full}")
++        else:
++            filtered_entries.append(f"{metadata}\t{file_path}")
+         if len(filtered_entries) >= MAX_TREE_ENTRIES:
+             break
+ 
+@@ -288,8 +294,26 @@ class BareGitRepoToolkit:
+ 
+         filtered_entries = _filter_tree_lines(stdout, norm_path, depth)
+         joined = "\n".join(filtered_entries)
++        if len(filtered_entries) >= MAX_TREE_ENTRIES:
++            joined += f"\n[TRUNCATED after {MAX_TREE_ENTRIES} entries - pass a narrower path]"
+         return _cap_and_scrub(joined.encode("utf-8"))
+ 
++    async def _require_blob_size_ok(self, blob_ref: str, norm_path: str) -> None:
++        """Raise if the blob is missing or exceeds MAX_BLOB_READ_BYTES."""
++        rc_sz, out_sz, _err_sz = await self._exec_git(
++            "cat-file", "-s", "--end-of-options", blob_ref
++        )
++        try:
++            blob_size = int(out_sz.decode("ascii", errors="replace").strip())
++        except ValueError:
++            blob_size = -1
++        if rc_sz != 0 or blob_size < 0:
++            msg = f"File '{norm_path}' not found at {self.head_commit}"
++            raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
++        if blob_size > MAX_BLOB_READ_BYTES:
++            msg = f"File too large ({blob_size} bytes > {MAX_BLOB_READ_BYTES}): {norm_path}"
++            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++
+     async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
+         """Read a slice of lines from a commit-pinned file in the repository."""
+         norm_path = normalize_repo_relpath(path)
+@@ -317,22 +341,13 @@ class BareGitRepoToolkit:
+         if rc_ls != 0 or not entry:
+             msg = f"File '{norm_path}' not found at {self.head_commit}"
+             raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
++        if entry.split("\t", 1)[0].split()[:2] == ["040000", "tree"]:
++            listing = await self.repo_tree(path=norm_path, max_depth=1)
++            return f"Directory '{norm_path}' (pass a file path below to repo_read_file):\n{listing}"
+         _require_regular_blob(entry, norm_path)
+ 
+         blob_ref = f"{self.head_commit}:{norm_path}"
+-        rc_sz, out_sz, _err_sz = await self._exec_git(
+-            "cat-file", "-s", "--end-of-options", blob_ref
+-        )
+-        try:
+-            blob_size = int(out_sz.decode("ascii", errors="replace").strip())
+-        except ValueError:
+-            blob_size = -1
+-        if rc_sz != 0 or blob_size < 0:
+-            msg = f"File '{norm_path}' not found at {self.head_commit}"
+-            raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
+-        if blob_size > MAX_BLOB_READ_BYTES:
+-            msg = f"File too large ({blob_size} bytes > {MAX_BLOB_READ_BYTES}): {norm_path}"
+-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++        await self._require_blob_size_ok(blob_ref, norm_path)
+ 
+         rc, stdout, stderr = await self._exec_git("cat-file", "-p", "--end-of-options", blob_ref)
+         if rc != 0:
+diff --git a/tests/agent/test_in_app_sdk_multiturn.py b/tests/agent/test_in_app_sdk_multiturn.py
+index 41ca7268..c8749940 100644
+--- a/tests/agent/test_in_app_sdk_multiturn.py
++++ b/tests/agent/test_in_app_sdk_multiturn.py
+@@ -372,9 +372,9 @@ async def test_read_rejects_symlink(repo: tuple[Path, str]) -> None:
+         await kit.repo_read_file("link.py")
+ 
+ 
+-async def test_read_rejects_directory(repo: tuple[Path, str]) -> None:
+-    with pytest.raises(RepoToolPolicyError):
+-        await BareGitRepoToolkit(*repo).repo_read_file("src")
++async def test_read_directory_returns_listing(repo: tuple[Path, str]) -> None:
++    out = await BareGitRepoToolkit(*repo).repo_read_file("src")
++    assert out.startswith("Directory 'src'")
+ 
+ 
+ async def test_read_rejects_oversized_blob(repo: tuple[Path, str]) -> None:
