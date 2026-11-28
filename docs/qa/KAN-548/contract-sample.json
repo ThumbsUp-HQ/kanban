@@ -1,0 +1,5 @@
+{
+  "a_qa_content_veto": {"grade": "D", "passed": false, "status": "rejected", "verdict": "reject", "comment": "Missing tests", "findings": [], "execution_id": "<uuid>"},
+  "b_system_error": {"grade": null, "passed": false, "status": "failed", "verdict": "error", "system_error": true, "error_code": "HARNESS_ERROR", "comment": "provider connection reset", "findings": [], "execution_id": "<uuid>"},
+  "c_timeout": {"grade": null, "passed": false, "status": "failed", "verdict": "timed_out", "comment": "Gate timed out after 60000 ms", "findings": [], "error_code": "GATE_TIMEOUT", "execution_id": "<uuid>"}
+}
