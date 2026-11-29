@@ -1932,6 +1932,15 @@ export function ProjectRouteContainer(): JSX.Element {
         id?: string;
         identifier?: string;
         name?: string;
+        icon_type?: EntityIconType;
+        icon_emoji?: string | null;
+        icon_url?: string | null;
+        workspace_id?: string;
+        workspace_name?: string;
+        workspace_slug?: string;
+        workspace_icon_type?: EntityIconType;
+        workspace_icon_emoji?: string | null;
+        workspace_icon_url?: string | null;
         modules_enabled?: boolean;
         access_manifest?: AccessManifestData;
         capabilities?: string[];
@@ -1973,6 +1982,21 @@ export function ProjectRouteContainer(): JSX.Element {
         projectKey={resolvedKey}
         projectId={projectData?.id}
         projectName={projectName}
+        projectIconType={projectData?.icon_type}
+        projectIconEmoji={projectData?.icon_emoji}
+        projectIconUrl={projectData?.icon_url}
+        activeProjectWorkspace={
+          projectData && !projectData.isNotFound
+            ? {
+                workspace_id: projectData.workspace_id,
+                workspace_name: projectData.workspace_name,
+                workspace_slug: projectData.workspace_slug,
+                workspace_icon_type: projectData.workspace_icon_type,
+                workspace_icon_emoji: projectData.workspace_icon_emoji,
+                workspace_icon_url: projectData.workspace_icon_url,
+              }
+            : null
+        }
         modulesEnabled={modulesEnabled}
         accessManifest={projectData?.access_manifest}
       />

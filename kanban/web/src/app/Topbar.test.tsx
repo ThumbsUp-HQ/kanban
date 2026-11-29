@@ -254,11 +254,17 @@ describe('Topbar', () => {
     const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
     const linkNames = [
       /MCP Keys & OAuth Apps/,
+      /Diagnostics & Link Inspector/,
       /Admin Auth Studio/,
+      /Default Workflows/,
+      /OAuth 2\.1 Clients/,
+      /Migration Import Studio/,
       /System Storage, Backups & Deployment/,
       /AI Providers & Token Caps/,
       /Autonomous Agents/,
       /Remote mTLS Runners/,
+      /Documentation/,
+      /About 👍kanban/,
     ];
 
     for (const name of linkNames) {
@@ -595,6 +601,14 @@ describe('Topbar', () => {
       expect(profileCard).toBeDefined();
       expect(screen.getByTestId('topbar-user-name').textContent).toBe('Paranoiac Architect');
       expect(screen.getByTestId('topbar-user-handle').textContent).toBe('@paranoiac.sec');
+
+      // Image error inside profile card triggers initials fallback
+      const cardImg = profileCard.querySelector('img');
+      expect(cardImg).not.toBeNull();
+      if (cardImg) {
+        fireEvent.error(cardImg);
+      }
+      expect(screen.getByTestId('topbar-avatar-initial').textContent).toBe('P');
     });
 
     it('renders fallback initial when avatar_url is missing', () => {
@@ -833,9 +847,9 @@ describe('Topbar', () => {
       fireEvent.keyDown(menu, { key: 'ArrowUp' });
     });
 
-    it('renders expand sidebar button when isSidebarCollapsed is true and handles click', () => {
+    it('renders contracted [icon] / expand button in Breadcrumb when isSidebarCollapsed is true and omits legacy .kb-topbar-expand-btn', () => {
       const onToggleCollapse = vi.fn();
-      render(
+      const { container } = render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
             <ShellPanelsProvider>
@@ -850,12 +864,52 @@ describe('Topbar', () => {
         </QueryClientProvider>,
       );
 
-      const expandBtn = screen.getByRole('button', { name: 'Expand navigation sidebar' });
-      expect(expandBtn).toBeDefined();
+      expect(container.querySelector('.kb-topbar-expand-btn')).toBeNull();
+      const expandBtn = screen.getByTestId('topbar-expand-sidebar-btn');
+      expect(expandBtn.getAttribute('aria-label')).toBe('Expand navigation sidebar');
+      expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(expandBtn.textContent).toBe('👍');
       act(() => {
         expandBtn.click();
       });
       expect(onToggleCollapse).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports Home and End keys in avatar menu and forwards project switcher props', () => {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                <Topbar
+                  workspaceName="Default Workspace"
+                  workspaceIconType="letters"
+                  projectKey="KAN"
+                  projectName="Kanban Platform"
+                  projects={[
+                    { identifier: 'KAN', name: 'Kanban Platform', icon_type: 'letters' },
+                    { identifier: 'OPS', name: 'Ops Core', icon_type: 'emoji', icon_emoji: '🚀' },
+                  ]}
+                  user={{ is_workspace_admin: true }}
+                />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByTestId('breadcrumb-workspace-link').textContent).toContain('Default Workspace');
+      fireEvent.click(screen.getByTestId('topbar-project-switcher-btn'));
+      expect(screen.getByTestId('topbar-project-switcher-item-OPS')).toBeDefined();
+      expect(screen.getByTestId('topbar-project-switcher-create-btn')).toBeDefined();
+
+      const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+      fireEvent.click(avatarBtn);
+      const menu = screen.getByRole('menu', { name: 'User settings' });
+      fireEvent.keyDown(menu, { key: 'End' });
+      fireEvent.keyDown(menu, { key: 'Home' });
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('menu', { name: 'User settings' })).toBeNull();
     });
 
     it('renders responsive classes topbar, topbar__search, and topbar__right for tablet and mobile', () => {

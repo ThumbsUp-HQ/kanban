@@ -14,6 +14,12 @@ import React, {
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { Sidebar, SIDEBAR_STORAGE_KEY, sanitizeSidebarState } from './Sidebar';
 import { Topbar } from './Topbar';
+import type { BreadcrumbProjectItem } from './Breadcrumb';
+import type { EntityIconType } from '../components/entity/EntityAvatar';
+import {
+  useActiveWorkspace,
+  type ActiveProjectWorkspaceMeta,
+} from './useActiveWorkspace';
 import { CommandPalette, type CachedIssue } from './CommandPalette';
 import { ShortcutsCheatSheetModal } from './ShortcutsCheatSheetModal';
 import { GlobalErrorAlertEnhancer } from '../components/help/ErrorHelpHint';
@@ -51,6 +57,10 @@ export interface AppShellProps {
   projectKey?: string | undefined;
   projectId?: string | undefined;
   projectName?: string | undefined;
+  projectIconType?: EntityIconType | null | undefined;
+  projectIconEmoji?: string | null | undefined;
+  projectIconUrl?: string | null | undefined;
+  activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
   modulesEnabled?: boolean | undefined;
   showLayoutSwitcher?: boolean | undefined;
   issueCount?: number | null | undefined;
@@ -61,6 +71,9 @@ export interface AppShellProps {
 }
 
 export function computeCurrentSection(pathname: string, fallback = 'Work Items'): string {
+  if (pathname === '/' || /^\/w\/[^/]+\/?$/.test(pathname)) {
+    return 'Workspace Home';
+  }
   if (pathname.includes('/admin/imports')) {
     return 'Migration Import Studio';
   }
@@ -81,6 +94,27 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
   }
   if (pathname.includes('/admin/diagnostics') || pathname.includes('/admin/link-auditor')) {
     return 'Diagnostics';
+  }
+  if (pathname.includes('/workspaces/settings/ai')) {
+    return 'AI Providers';
+  }
+  if (pathname.includes('/workspaces/settings/agents')) {
+    return 'Autonomous Agents';
+  }
+  if (pathname.includes('/workspaces/settings')) {
+    return 'Workspace Settings';
+  }
+  if (pathname.includes('/settings/profile')) {
+    return 'Personal Settings';
+  }
+  if (pathname.includes('/settings/mcp')) {
+    return 'MCP Keys & OAuth Apps';
+  }
+  if (pathname === '/drafts' || pathname.startsWith('/drafts/')) {
+    return 'Drafts';
+  }
+  if (pathname === '/your-work' || pathname.startsWith('/your-work/')) {
+    return 'Your Work';
   }
   if (pathname === '/about' || pathname.startsWith('/about') || pathname.includes('/about')) {
     return 'About';
@@ -126,6 +160,10 @@ export function AppShell({
   projectKey,
   projectId,
   projectName,
+  projectIconType,
+  projectIconEmoji,
+  projectIconUrl,
+  activeProjectWorkspace,
   modulesEnabled = true,
   showLayoutSwitcher,
   issueCount,
@@ -142,8 +180,10 @@ export function AppShell({
 
   const location = useLocation();
   const navigate = useNavigate();
-  const match = /\/projects\/([^/]+)/.exec(location.pathname);
-  const activeProjectKey = match?.[1] ?? projectKey;
+  const projectPathMatch =
+    /\/projects\/([^/]+)/.exec(location.pathname) ??
+    /\/w\/[^/]+\/p\/([^/]+)/.exec(location.pathname);
+  const activeProjectKey = projectPathMatch?.[1] ?? projectKey;
   useRealtimeSubscription([
     isAuthReady && activeProjectKey ? `project:${activeProjectKey}` : null,
     isAuthReady && projectId ? `project:${projectId}` : null,
@@ -157,7 +197,11 @@ export function AppShell({
     projectKey: activeProjectKey,
   });
 
-  const isInsideProject = Boolean(match) || (Boolean(activeProjectKey) && location.pathname.startsWith('/projects'));
+  const isInsideProject =
+    Boolean(projectPathMatch) ||
+    (Boolean(activeProjectKey) &&
+      (location.pathname.startsWith('/projects') ||
+        /^\/w\/[^/]+\/p\//.test(location.pathname)));
   const computedSection =
     currentSection && currentSection !== 'Work Items'
       ? currentSection
@@ -197,6 +241,60 @@ export function AppShell({
   });
 
   const currentUser = meQuery.data ?? null;
+
+  const activeWorkspace = useActiveWorkspace({
+    projectKey: isInsideProject ? activeProjectKey : undefined,
+    activeProject: isInsideProject ? activeProjectWorkspace : undefined,
+    enabled: !isPublicRoute && isAuthReady,
+  });
+
+  const projectsQuery = useQuery<BreadcrumbProjectItem[]>({
+    queryKey: qk.projects(),
+    queryFn: async ({ signal }) => {
+      try {
+        const res = await fetch('/api/v1/projects', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+          signal,
+        });
+        if (!res.ok) {
+          return [];
+        }
+        const data = (await res.json()) as
+          | { items?: BreadcrumbProjectItem[] }
+          | BreadcrumbProjectItem[];
+        const items = Array.isArray(data) ? data : (data.items ?? []);
+        return items.filter(
+          (item) =>
+            typeof item.identifier === 'string' &&
+            item.identifier.length > 0 &&
+            typeof item.name === 'string',
+        );
+      } catch {
+        return [];
+      }
+    },
+    enabled: !isPublicRoute && isAuthReady && isInsideProject,
+    staleTime: 60000,
+  });
+
+  useEffect(() => {
+    const handleProjectCreated = (): void => {
+      void queryClient.invalidateQueries({ queryKey: qk.projects() });
+    };
+    window.addEventListener('kb:project-created', handleProjectCreated);
+    return () => {
+      window.removeEventListener('kb:project-created', handleProjectCreated);
+    };
+  }, [queryClient]);
+
+  const activeListedProject = isInsideProject
+    ? projectsQuery.data?.find((p) => p.identifier === activeProjectKey)
+    : undefined;
+  const resolvedProjectIconType = projectIconType ?? activeListedProject?.icon_type;
+  const resolvedProjectIconEmoji = projectIconEmoji ?? activeListedProject?.icon_emoji;
+  const resolvedProjectIconUrl = projectIconUrl ?? activeListedProject?.icon_url;
 
   useEffect(() => {
     function handleManageAccess(e: Event): void {
@@ -385,10 +483,17 @@ export function AppShell({
           onToggleSidebar={toggleMobileSidebar}
           onToggleCollapse={toggleSidebarCollapse}
           onOpenPalette={() => { setPaletteOpen(true); }}
-          workspaceName={isInsideProject ? 'kanban' : undefined}
+          workspaceName={activeWorkspace.name}
+          workspaceIconType={activeWorkspace.iconType}
+          workspaceIconEmoji={activeWorkspace.iconEmoji}
+          workspaceIconUrl={activeWorkspace.iconUrl}
           projectKey={isInsideProject ? activeProjectKey : undefined}
           projectId={isInsideProject ? (projectId ?? activeProjectKey) : undefined}
           projectName={isInsideProject ? projectName : undefined}
+          projectIconType={isInsideProject ? resolvedProjectIconType : undefined}
+          projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
+          projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
+          projects={isInsideProject ? projectsQuery.data : undefined}
           currentSection={computedSection}
           issueCount={issueCount}
           accessManifest={accessManifest}

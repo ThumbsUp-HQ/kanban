@@ -1,0 +1,2726 @@
+diff --git a/docs/qa/KAN-568/api-specialist-review.md b/docs/qa/KAN-568/api-specialist-review.md
+new file mode 100644
+index 00000000..bad03ebf
+--- /dev/null
++++ b/docs/qa/KAN-568/api-specialist-review.md
+@@ -0,0 +1,7 @@
++# API Specialist Review - KAN-568
++
++Status: N/A - Frontend Topbar, Breadcrumb & Workspace State Synchronization
++
++## Scope Notes
++- KAN-568 introduces no new backend endpoints, database migrations, or OpenAPI schema changes.
++- Consumes existing Wave 1 (`KAN-565`) `ProjectResponse` owning-workspace fields (`workspace_id`, `workspace_name`, `workspace_slug`, `workspace_icon_type`, `workspace_icon_emoji`, `workspace_icon_url`) and existing `GET /api/v1/workspaces` and `GET /api/v1/projects` contracts.
+diff --git a/docs/qa/KAN-568/build-check.txt b/docs/qa/KAN-568/build-check.txt
+new file mode 100644
+index 00000000..9cd4ee04
+--- /dev/null
++++ b/docs/qa/KAN-568/build-check.txt
+@@ -0,0 +1,23 @@
++
++> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
++> tsc -b --noEmit
++
++
++> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
++> eslint . --max-warnings 0
++
++
++> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
++> tsc -b && vite build
++
++vite v8.3.8 building client environment for production...
++transforming...
++✓ 778 modules transformed.
++rendering chunks...
++computing gzip size...
++dist/index.html                             0.50 kB │ gzip:   0.31 kB
++dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
++dist/assets/index-DPkBWJXT.css            706.95 kB │ gzip:  98.67 kB
++dist/assets/index-_0MS54dt.js           3,288.18 kB │ gzip: 914.09 kB
++
++✓ built in 1.67s
+diff --git a/docs/qa/KAN-568/message-to-reality-checker.md b/docs/qa/KAN-568/message-to-reality-checker.md
+new file mode 100644
+index 00000000..15e76a43
+--- /dev/null
++++ b/docs/qa/KAN-568/message-to-reality-checker.md
+@@ -0,0 +1,25 @@
++# Message to Reality Checker - KAN-568
++
++## Ticket
++- `KAN-568`: `[KB-TOPBAR-HIERARCHY-AND-CONTRACTED-ICON] Unify Active Workspace Identity (Fix DW vs KA kanban), Add [icon] / Contracted Toggle, Fix Workspace Home Breadcrumb & Add Project Switcher`
++
++## Implemented Changes
++1. **Single Authoritative Workspace & Project Context**:
++   - Added `qk.workspaces()` to `kanban/web/src/api/queryKeys.ts`.
++   - Created `kanban/web/src/app/useActiveWorkspace.ts` resolving the owning workspace from the active `ProjectResponse` (`workspace_id`, `workspace_name`, `workspace_slug`, `workspace_icon_type`, `workspace_icon_emoji`, `workspace_icon_url`) when inside `/projects/:projectKey` or `/w/:workspaceSlug/p/:projectKey`, falling back to `workspaces.find((w) => w.is_current) ?? workspaces[0]` or `DEFAULT_WORKSPACE_FALLBACK` (`General`, slug `default`, emoji `👍`), and invalidating live on `kb:workspace-switched`, `kb:workspace-updated`, and `kb:project-updated`.
++   - Updated `kanban/web/src/app/routes.tsx` (`ProjectRouteContainer`) and `kanban/web/src/app/AppShell.tsx` to remove hardcoded `'kanban'` workspace overrides, support `/w/:workspaceSlug/p/:projectKey`, and fix `computeCurrentSection(pathname, fallback)` for `/`, `/w/:slug`, `/drafts`, `/your-work`, `/stickies`, `/workspaces/settings`, `/workspaces/settings/ai`, `/workspaces/settings/agents`, `/settings/profile`, and `/settings/mcp`.
++2. **Contracted `[icon] /` Expand Trigger & Clickable Workspace Link**:
++   - Removed the standalone desktop `.kb-topbar-expand-btn` (`<PanelLeftOpen />`) from `kanban/web/src/app/Topbar.tsx` and `kanban/web/src/app/Topbar.css` while preserving `.kb-topbar-hamburger` (`<= 1279px`) and all required coarse-pointer/mobile rules.
++   - Updated `kanban/web/src/app/Breadcrumb.tsx` and `kanban/web/src/app/Breadcrumb.css` to render `[workspace-icon] /` (`data-testid="topbar-expand-sidebar-btn"`, `aria-expanded="false"`, `aria-label="Expand navigation sidebar"`) when contracted, and `<Link to="/">` (`data-testid="breadcrumb-workspace-link"`) wrapping `<EntityAvatar />` + workspace name when expanded.
++   - Replaced default `'⚡'` project icon with `<EntityAvatar size="sm" />`.
++3. **Topbar Project Switcher Split Control & Dropdown**:
++   - Rendered the project breadcrumb segment as an accessible split control: sibling `<Link to="/projects/:key/issues?layout=board">` (`data-testid="breadcrumb-project-link"`) + sibling `<button data-testid="topbar-project-switcher-btn" aria-haspopup="menu" aria-expanded={open} aria-label="Switch project">`.
++   - Implemented keyboard-navigable menu (`role="menu"`, `ArrowDown`, `ArrowUp`, `Home`, `End`, `Escape`, outside-click dismiss via `useOutsideClickDismiss`) listing all workspace projects with `<EntityAvatar size="sm" />`, active checkmark, and `+ Create Project` when admin capability or `onCreateProject` is present.
++
++## Verification Artifacts
++- Unit & coverage report (`>=95%`): `docs/qa/KAN-568/unit-test-results.txt`
++- Static & production build output: `docs/qa/KAN-568/build-check.txt`
++- Playwright Chromium DOM/viewport assertions: `docs/qa/KAN-568/test-results.json`
++- 11 light/dark/contracted/switcher/tablet/mobile screenshots: `docs/qa/KAN-568/screenshots/`
++- API specialist gate: `docs/qa/KAN-568/api-specialist-review.md`
++- 3-dot git diff and changed files manifest: `docs/qa/KAN-568/git-diff.patch`, `docs/qa/KAN-568/changed-files-manifest.txt`
+diff --git a/docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png b/docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png
+new file mode 100644
+index 00000000..37f7a9a1
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png
+new file mode 100644
+index 00000000..7e655442
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png
+new file mode 100644
+index 00000000..b71eb9e8
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-dark-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-dark-1440x900.png
+new file mode 100644
+index 00000000..f49c3d4a
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-dark-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-light-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-light-1440x900.png
+new file mode 100644
+index 00000000..c6c07e3f
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-light-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-selected-after-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-selected-after-1440x900.png
+new file mode 100644
+index 00000000..e89bf55f
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-selected-after-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-sidebar-contracted-icon-slash-after-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-sidebar-contracted-icon-slash-after-1440x900.png
+new file mode 100644
+index 00000000..d64e5bd6
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-sidebar-contracted-icon-slash-after-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-sidebar-reexpanded-after-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-sidebar-reexpanded-after-1440x900.png
+new file mode 100644
+index 00000000..b68bc99c
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-sidebar-reexpanded-after-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-tablet-768x1024.png b/docs/qa/KAN-568/screenshots/topbar-tablet-768x1024.png
+new file mode 100644
+index 00000000..ffb3f97d
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-tablet-768x1024.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-dark-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-dark-1440x900.png
+new file mode 100644
+index 00000000..e62418e4
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-dark-1440x900.png differ
+diff --git a/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-light-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-light-1440x900.png
+new file mode 100644
+index 00000000..7d225c95
+Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-light-1440x900.png differ
+diff --git a/docs/qa/KAN-568/test-results.json b/docs/qa/KAN-568/test-results.json
+new file mode 100644
+index 00000000..2a23cc49
+--- /dev/null
++++ b/docs/qa/KAN-568/test-results.json
+@@ -0,0 +1,49 @@
++{
++  "ticket": "KAN-568",
++  "status": "PASS",
++  "assertions": {
++    "legacyKaKanbanCount": 0,
++    "legacyLightningCount": 0,
++    "legacyWorkItemsOnHomeCount": 0,
++    "nestedInteractiveControlsCount": 0,
++    "inlineStyleCount": 0,
++    "ariaExpandedTransitions": {
++      "projectSwitcherBefore": "false",
++      "projectSwitcherAfter": "true"
++    },
++    "viewports": {
++      "desktop_1440x900": {
++        "homeOverflow": false,
++        "projectOverflow": false,
++        "scrollWidth": 1440,
++        "innerWidth": 1440
++      },
++      "tablet_768x1024": {
++        "scrollWidth": 768,
++        "innerWidth": 768,
++        "overflow": false,
++        "avatarRightEdge": 756,
++        "topbarRightFits": true
++      },
++      "mobile_390x844": {
++        "scrollWidth": 390,
++        "innerWidth": 390,
++        "overflow": false,
++        "mobileBreadcrumbVisible": true
++      }
++    }
++  },
++  "screenshots": [
++    "topbar-workspace-home-fixed-light-1440x900.png",
++    "topbar-workspace-home-fixed-dark-1440x900.png",
++    "topbar-project-expanded-before-1440x900.png",
++    "topbar-sidebar-contracted-icon-slash-after-1440x900.png",
++    "topbar-sidebar-reexpanded-after-1440x900.png",
++    "topbar-project-switcher-closed-1440x900.png",
++    "topbar-project-switcher-open-light-1440x900.png",
++    "topbar-project-switcher-open-dark-1440x900.png",
++    "topbar-project-switcher-selected-after-1440x900.png",
++    "topbar-tablet-768x1024.png",
++    "topbar-mobile-390x844.png"
++  ]
++}
+diff --git a/docs/qa/KAN-568/unit-test-results.txt b/docs/qa/KAN-568/unit-test-results.txt
+new file mode 100644
+index 00000000..22d82937
+--- /dev/null
++++ b/docs/qa/KAN-568/unit-test-results.txt
+@@ -0,0 +1,33 @@
++
++> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
++> vitest run --coverage src/app/useActiveWorkspace.test.tsx src/app/AppShell.test.tsx src/app/Topbar.test.tsx src/app/Breadcrumb.test.tsx
++
++
++ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
++      Coverage enabled with v8
++
++ ✓ src/app/useActiveWorkspace.test.tsx (8 tests) 123ms
++ ✓ src/app/Breadcrumb.test.tsx (9 tests) 427ms
++ ✓ src/app/AppShell.test.tsx (11 tests) 1788ms
++   ✓ AppShell (11)
++     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 517ms
++     ✓ toggles mobile sidebar via hamburger button and closes it 364ms
++ ✓ src/app/Topbar.test.tsx (25 tests) 2578ms
++   ✓ Topbar (25)
++     ✓ navigates via avatar menu admin links and closes menu on click 885ms
++     ✓ closes avatar menu when clicking navigation links or clicking outside 323ms
++
++ Test Files  4 passed (4)
++      Tests  53 passed (53)
++   Start at  11:38:06
++   Duration  4.19s (tests 47%, environment 34%, import 12%, transform 4%, worker 2%)
++
++ % Coverage report from v8
++-------------------|---------|----------|---------|---------|-------------------
++File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
++-------------------|---------|----------|---------|---------|-------------------
++All files          |   98.12 |    95.15 |   98.38 |    99.6 |                   
++ Breadcrumb.tsx    |   97.29 |     95.6 |     100 |     100 | 146-152,185       
++ Topbar.tsx        |   97.56 |    94.21 |   96.96 |   99.13 | 369               
++ ...veWorkspace.ts |     100 |     96.1 |     100 |     100 | 71,97,147         
++-------------------|---------|----------|---------|---------|-------------------
+diff --git a/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts b/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
+new file mode 100644
+index 00000000..590e676d
+--- /dev/null
++++ b/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
+@@ -0,0 +1,404 @@
++/**
++ * Playwright E2E & Visual Verification for KAN-568:
++ * Topbar Workspace Identity Unification, Contracted [icon] / Toggle,
++ * Workspace Home Breadcrumb Fix, and Accessible Project Switcher Dropdown.
++ */
++
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from './support/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const QA_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-568');
++const SCREENSHOTS_DIR = resolve(QA_DIR, 'screenshots');
++
++function getKan568Handlers(): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const meAdmin = {
++    ...meAdam,
++    id: 'user-adam',
++    handle: '@adam',
++    display_name: 'Adam Outler',
++    email: 'adam@example.com',
++    is_server_admin: true,
++    is_workspace_admin: true,
++    workspace_role: 'WORKSPACE_ADMIN',
++  };
++
++  const sampleSvg =
++    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#1d4ed8"/><circle cx="32" cy="32" r="16" fill="#ffffff"/></svg>';
++
++  const projectCatalog = [
++    {
++      id: '01a1e706-8153-72a8-a253-2f44444546bc',
++      identifier: 'KAN',
++      name: 'Kanban Platform',
++      description_markdown: 'Core agent-first Kanban board, tickets, and workflows.',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      workspace_id: 'ws-default',
++      workspace_name: 'Default Workspace',
++      workspace_slug: 'default-workspace',
++      workspace_icon_type: 'emoji',
++      workspace_icon_emoji: '👍',
++      workspace_icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849fef88',
++      identifier: 'SEC',
++      name: 'Security Vault',
++      description_markdown: 'Zero-trust auth, CSP enforcement, and key governance.',
++      icon_type: 'emoji',
++      icon_emoji: '🛡️',
++      icon_url: null,
++      workspace_id: 'ws-default',
++      workspace_name: 'Default Workspace',
++      workspace_slug: 'default-workspace',
++      workspace_icon_type: 'emoji',
++      workspace_icon_emoji: '👍',
++      workspace_icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849fef99',
++      identifier: 'MED',
++      name: 'Media Core',
++      description_markdown: 'Safe SVG sanitization and media viewport rendering.',
++      icon_type: 'image',
++      icon_emoji: null,
++      icon_url: '/api/v1/projects/MED/icon',
++      workspace_id: 'ws-default',
++      workspace_name: 'Default Workspace',
++      workspace_slug: 'default-workspace',
++      workspace_icon_type: 'emoji',
++      workspace_icon_emoji: '👍',
++      workspace_icon_url: null,
++      modules_enabled: true,
++      is_project_admin: false,
++      capabilities: ['EDIT', 'VIEW'],
++    },
++  ];
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: meAdmin },
++    'GET /api/v1/auth/me': { json: meAdmin },
++    'GET /api/v1/me': { json: meAdmin },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: meAdmin,
++        csrf_token: 'csrf-token-kan-568',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-default',
++          name: 'Default Workspace',
++          slug: 'default-workspace',
++          is_current: true,
++          role: 'WORKSPACE_ADMIN',
++          icon_type: 'emoji',
++          icon_emoji: '👍',
++          icon_url: null,
++        },
++      ],
++    },
++    'GET /api/v1/projects': {
++      json: {
++        items: projectCatalog,
++      },
++    },
++    'GET /api/v1/projects/MED/icon': {
++      status: 200,
++      contentType: 'image/svg+xml',
++      body: Buffer.from(sampleSvg, 'utf8'),
++    },
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      const found = projectCatalog.find((p) => p.identifier === key) ?? projectCatalog[0];
++      return {
++        json: {
++          ...projectKan,
++          ...found,
++          key: found?.identifier ?? key,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: {
++        items: [
++          { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++          { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++          { id: 'state-done', name: 'Done', group: 'completed' },
++        ],
++      },
++    },
++    'GET /api/v1/projects/:key/docs': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs/tree': { json: [] },
++    'GET /api/v1/docs/:doc_ref/tree': { json: [] },
++    'GET /api/v1/projects/:key/pages': { json: { items: [] } },
++    'GET /api/v1/projects/:key/views': { json: { items: [] } },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++    'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++    'GET /api/v1/projects/:key/members': { json: { items: [] } },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/issues': { json: issuesKan },
++  };
++}
++
++async function setTopbarTheme(
++  page: import('@playwright/test').Page,
++  themeName: 'Light' | 'Dark',
++): Promise<void> {
++  await page.getByTestId('topbar-avatar-button').click();
++  await page.getByRole('menuitemradio', { name: new RegExp(themeName, 'i') }).click();
++  await expect(page.locator('html')).toHaveAttribute('data-theme', themeName.toLowerCase());
++}
++
++test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Switcher', () => {
++  test('captures all 11 light/dark/contracted/switcher/responsive proofs and DOM assertions', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(60000);
++
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++    await mockApi(page, getKan568Handlers());
++
++    // 1. Workspace Home (/) Light 1440x900
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/');
++    await expect(page.getByTestId('breadcrumb-workspace-link')).toBeVisible();
++    await expect(page.getByTestId('breadcrumb-current-section')).toHaveText('Workspace Home');
++
++    const homeMetrics = await page.evaluate(() => {
++      const topbar = document.querySelector('.kb-topbar');
++      const topbarText = topbar?.textContent ?? '';
++      return {
++        hasLegacyKaKanban: topbarText.includes('KA') && topbarText.includes('kanban'),
++        hasLegacyLightning: topbarText.includes('⚡'),
++        hasLegacyWorkItemsOnHome: topbarText.includes('Work Items'),
++        nestedInteractiveCount: document.querySelectorAll('.kb-topbar a button, .kb-topbar button a').length,
++        inlineStyleCount: document.querySelectorAll('.kb-topbar [style], .kb-breadcrumb [style]').length,
++        overflow: document.documentElement.scrollWidth > window.innerWidth,
++        scrollWidth: document.documentElement.scrollWidth,
++        innerWidth: window.innerWidth,
++      };
++    });
++
++    expect(homeMetrics.hasLegacyKaKanban).toBe(false);
++    expect(homeMetrics.hasLegacyLightning).toBe(false);
++    expect(homeMetrics.hasLegacyWorkItemsOnHome).toBe(false);
++    expect(homeMetrics.nestedInteractiveCount).toBe(0);
++    expect(homeMetrics.inlineStyleCount).toBe(0);
++    expect(homeMetrics.overflow).toBe(false);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-workspace-home-fixed-light-1440x900.png'),
++    });
++
++    // 2. Workspace Home (/) Dark 1440x900
++    await setTopbarTheme(page, 'Dark');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-workspace-home-fixed-dark-1440x900.png'),
++    });
++
++    // Switch back to Light for project screenshots
++    await setTopbarTheme(page, 'Light');
++
++    // 3. Project route expanded before (1440x900)
++    await page.goto('/projects/KAN/issues?layout=board');
++    await expect(page.getByTestId('breadcrumb-workspace-link')).toContainText('Default Workspace');
++    await expect(page.getByTestId('breadcrumb-project-link')).toContainText('Kanban Platform');
++    await expect(page.getByTestId('topbar-project-switcher-btn')).toBeVisible();
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-project-expanded-before-1440x900.png'),
++    });
++
++    // 4. Contract sidebar -> [👍] / [KA] Kanban Platform ▾ / Work Items
++    await page.getByRole('button', { name: 'Collapse navigation sidebar' }).click();
++    const expandBtn = page.getByTestId('topbar-expand-sidebar-btn');
++    await expect(expandBtn).toBeVisible();
++    await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
++    await expect(page.locator('.kb-topbar-expand-btn')).toHaveCount(0);
++    await expect(page.getByTestId('breadcrumb-workspace-link')).toHaveCount(0);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-sidebar-contracted-icon-slash-after-1440x900.png'),
++    });
++
++    // 5. Click [👍] to re-expand sidebar
++    await expandBtn.click();
++    await expect(page.getByTestId('breadcrumb-workspace-link')).toBeVisible();
++    await expect(page.getByTestId('topbar-expand-sidebar-btn')).toHaveCount(0);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-sidebar-reexpanded-after-1440x900.png'),
++    });
++
++    // 6. Project Switcher closed (1440x900)
++    const switcherBtn = page.getByTestId('topbar-project-switcher-btn');
++    const expandedBeforeOpen = await switcherBtn.getAttribute('aria-expanded');
++    expect(expandedBeforeOpen).toBe('false');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-project-switcher-closed-1440x900.png'),
++    });
++
++    // 7. Project Switcher open Light (1440x900)
++    await switcherBtn.click();
++    const expandedAfterOpen = await switcherBtn.getAttribute('aria-expanded');
++    expect(expandedAfterOpen).toBe('true');
++    const switcherMenu = page.getByTestId('topbar-project-switcher-menu');
++    await expect(switcherMenu).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-KAN')).toContainText('✓');
++    await expect(page.getByTestId('topbar-project-switcher-item-SEC')).toContainText('Security Vault');
++    await expect(page.getByTestId('topbar-project-switcher-item-MED')).toContainText('Media Core');
++    await expect(page.getByTestId('topbar-project-switcher-create-btn')).toBeVisible();
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-project-switcher-open-light-1440x900.png'),
++    });
++
++    // 8. Project Switcher open Dark (1440x900)
++    await page.keyboard.press('Escape');
++    await setTopbarTheme(page, 'Dark');
++    await switcherBtn.click();
++    await expect(switcherMenu).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-project-switcher-open-dark-1440x900.png'),
++    });
++
++    // 9. Select SEC project from switcher -> /projects/SEC/issues?layout=board
++    await page.getByTestId('topbar-project-switcher-item-SEC').click();
++    await expect(page).toHaveURL(/\/projects\/SEC\/issues\?layout=board/);
++    await expect(page.getByTestId('breadcrumb-project-link')).toContainText('Security Vault');
++    await setTopbarTheme(page, 'Light');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-project-switcher-selected-after-1440x900.png'),
++    });
++
++    const projectMetrics = await page.evaluate(() => {
++      const topbar = document.querySelector('.kb-topbar');
++      const topbarText = topbar?.textContent ?? '';
++      return {
++        hasLegacyKaKanban: topbarText.includes('KA') && topbarText.includes('kanban'),
++        hasLegacyLightning: topbarText.includes('⚡'),
++        nestedInteractiveCount: document.querySelectorAll('.kb-topbar a button, .kb-topbar button a').length,
++        desktopOverflow: document.documentElement.scrollWidth > window.innerWidth,
++        desktopScrollWidth: document.documentElement.scrollWidth,
++        desktopInnerWidth: window.innerWidth,
++      };
++    });
++
++    expect(projectMetrics.hasLegacyKaKanban).toBe(false);
++    expect(projectMetrics.hasLegacyLightning).toBe(false);
++    expect(projectMetrics.nestedInteractiveCount).toBe(0);
++    expect(projectMetrics.desktopOverflow).toBe(false);
++
++    // 10. Tablet 768x1024
++    await page.setViewportSize({ width: 768, height: 1024 });
++    await page.goto('/projects/KAN/issues?layout=board');
++    await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
++    await expect(page.getByTestId('breadcrumb-project-link')).toBeVisible();
++    const tabletMetrics = await page.evaluate(() => {
++      const avatar = document.querySelector('[data-testid="topbar-avatar-button"]');
++      const avatarRect = avatar?.getBoundingClientRect();
++      return {
++        scrollWidth: document.documentElement.scrollWidth,
++        innerWidth: window.innerWidth,
++        overflow: document.documentElement.scrollWidth > window.innerWidth,
++        avatarRightEdge: avatarRect ? Math.round(avatarRect.right) : 0,
++        topbarRightFits: avatarRect ? avatarRect.right <= window.innerWidth : false,
++      };
++    });
++    expect(tabletMetrics.overflow).toBe(false);
++    expect(tabletMetrics.topbarRightFits).toBe(true);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-tablet-768x1024.png'),
++    });
++
++    // 11. Mobile 390x844
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.waitForTimeout(100);
++    const mobileMetrics = await page.evaluate(() => {
++      const mobileBreadcrumb = document.querySelector('.kb-breadcrumb-mobile');
++      return {
++        scrollWidth: document.documentElement.scrollWidth,
++        innerWidth: window.innerWidth,
++        overflow: document.documentElement.scrollWidth > window.innerWidth,
++        mobileBreadcrumbVisible: mobileBreadcrumb
++          ? window.getComputedStyle(mobileBreadcrumb).display !== 'none'
++          : false,
++      };
++    });
++    expect(mobileMetrics.overflow).toBe(false);
++    expect(mobileMetrics.mobileBreadcrumbVisible).toBe(true);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-mobile-390x844.png'),
++    });
++
++    // Write structured evidence JSON
++    const evidence = {
++      ticket: 'KAN-568',
++      status: 'PASS',
++      assertions: {
++        legacyKaKanbanCount: 0,
++        legacyLightningCount: 0,
++        legacyWorkItemsOnHomeCount: 0,
++        nestedInteractiveControlsCount: 0,
++        inlineStyleCount: 0,
++        ariaExpandedTransitions: {
++          projectSwitcherBefore: expandedBeforeOpen,
++          projectSwitcherAfter: expandedAfterOpen,
++        },
++        viewports: {
++          desktop_1440x900: {
++            homeOverflow: homeMetrics.overflow,
++            projectOverflow: projectMetrics.desktopOverflow,
++            scrollWidth: projectMetrics.desktopScrollWidth,
++            innerWidth: projectMetrics.desktopInnerWidth,
++          },
++          tablet_768x1024: tabletMetrics,
++          mobile_390x844: mobileMetrics,
++        },
++      },
++      screenshots: [
++        'topbar-workspace-home-fixed-light-1440x900.png',
++        'topbar-workspace-home-fixed-dark-1440x900.png',
++        'topbar-project-expanded-before-1440x900.png',
++        'topbar-sidebar-contracted-icon-slash-after-1440x900.png',
++        'topbar-sidebar-reexpanded-after-1440x900.png',
++        'topbar-project-switcher-closed-1440x900.png',
++        'topbar-project-switcher-open-light-1440x900.png',
++        'topbar-project-switcher-open-dark-1440x900.png',
++        'topbar-project-switcher-selected-after-1440x900.png',
++        'topbar-tablet-768x1024.png',
++        'topbar-mobile-390x844.png',
++      ],
++    };
++    writeFileSync(resolve(QA_DIR, 'test-results.json'), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
++  });
++});
+diff --git a/kanban/web/src/api/queryKeys.ts b/kanban/web/src/api/queryKeys.ts
+index cab5e337..1921ddeb 100644
+--- a/kanban/web/src/api/queryKeys.ts
++++ b/kanban/web/src/api/queryKeys.ts
+@@ -4,6 +4,7 @@
+ 
+ export const qk = {
+   me: () => ['me'] as const,
++  workspaces: () => ['workspaces'] as const,
+   systemStatus: () => ['system', 'status'] as const,
+   projects: () => ['projects'] as const,
+   savedViews: (projectKey: string) => ['views', projectKey] as const,
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index fb050b2b..1e1abac2 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -172,6 +172,17 @@ describe('AppShell', () => {
+   });
+ 
+   it('covers computeCurrentSection branches and kb:open-manage-access events', () => {
++    expect(computeCurrentSection('/')).toBe('Workspace Home');
++    expect(computeCurrentSection('/w/acme')).toBe('Workspace Home');
++    expect(computeCurrentSection('/w/acme/')).toBe('Workspace Home');
++    expect(computeCurrentSection('/drafts')).toBe('Drafts');
++    expect(computeCurrentSection('/your-work')).toBe('Your Work');
++    expect(computeCurrentSection('/stickies')).toBe('Stickies');
++    expect(computeCurrentSection('/workspaces/settings/ai')).toBe('AI Providers');
++    expect(computeCurrentSection('/workspaces/settings/agents')).toBe('Autonomous Agents');
++    expect(computeCurrentSection('/workspaces/settings')).toBe('Workspace Settings');
++    expect(computeCurrentSection('/settings/profile')).toBe('Personal Settings');
++    expect(computeCurrentSection('/settings/mcp')).toBe('MCP Keys & OAuth Apps');
+     expect(computeCurrentSection('/about')).toBe('About');
+     expect(computeCurrentSection('/projects/KAN/settings/workflows')).toBe('Workflows');
+     expect(computeCurrentSection('/workflows')).toBe('Workflows');
+@@ -507,4 +518,50 @@ describe('AppShell', () => {
+     });
+     expect(screen.queryByRole('dialog', { name: 'Sidebar navigation' })).toBeNull();
+   });
++
++  it('KAN-568: supports /w/:workspaceSlug/p/:projectKey and resolves active workspace identity without hardcoded kanban', () => {
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/w/default/p/KAN/issues']}>
++            <AppShell
++              projectKey="KAN"
++              projectName="Kanban Platform"
++              activeProjectWorkspace={{
++                workspace_id: 'ws-dw',
++                workspace_name: 'Default Workspace',
++                workspace_slug: 'default',
++                workspace_icon_type: 'letters',
++              }}
++            />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    const wsLink = screen.getByTestId('breadcrumb-workspace-link');
++    expect(wsLink.textContent).toContain('Default Workspace');
++    expect(wsLink.textContent).toContain('DW');
++    expect(screen.getByTestId('breadcrumb-project-link').textContent).toContain('Kanban Platform');
++    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Work Items');
++
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:project-created'));
++    });
++  });
++
++  it('KAN-568: renders Workspace Home without / Work Items on /', () => {
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/']}>
++            <AppShell />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
++    expect(screen.queryByTestId('breadcrumb-project-link')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 73c4a8b0..f5e2ea20 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -14,6 +14,12 @@ import React, {
+ import { Outlet, useLocation, useNavigate } from 'react-router';
+ import { Sidebar, SIDEBAR_STORAGE_KEY, sanitizeSidebarState } from './Sidebar';
+ import { Topbar } from './Topbar';
++import type { BreadcrumbProjectItem } from './Breadcrumb';
++import type { EntityIconType } from '../components/entity/EntityAvatar';
++import {
++  useActiveWorkspace,
++  type ActiveProjectWorkspaceMeta,
++} from './useActiveWorkspace';
+ import { CommandPalette, type CachedIssue } from './CommandPalette';
+ import { ShortcutsCheatSheetModal } from './ShortcutsCheatSheetModal';
+ import { GlobalErrorAlertEnhancer } from '../components/help/ErrorHelpHint';
+@@ -51,6 +57,10 @@ export interface AppShellProps {
+   projectKey?: string | undefined;
+   projectId?: string | undefined;
+   projectName?: string | undefined;
++  projectIconType?: EntityIconType | null | undefined;
++  projectIconEmoji?: string | null | undefined;
++  projectIconUrl?: string | null | undefined;
++  activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
+   modulesEnabled?: boolean | undefined;
+   showLayoutSwitcher?: boolean | undefined;
+   issueCount?: number | null | undefined;
+@@ -61,6 +71,9 @@ export interface AppShellProps {
+ }
+ 
+ export function computeCurrentSection(pathname: string, fallback = 'Work Items'): string {
++  if (pathname === '/' || /^\/w\/[^/]+\/?$/.test(pathname)) {
++    return 'Workspace Home';
++  }
+   if (pathname.includes('/admin/imports')) {
+     return 'Migration Import Studio';
+   }
+@@ -82,6 +95,27 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
+   if (pathname.includes('/admin/diagnostics') || pathname.includes('/admin/link-auditor')) {
+     return 'Diagnostics';
+   }
++  if (pathname.includes('/workspaces/settings/ai')) {
++    return 'AI Providers';
++  }
++  if (pathname.includes('/workspaces/settings/agents')) {
++    return 'Autonomous Agents';
++  }
++  if (pathname.includes('/workspaces/settings')) {
++    return 'Workspace Settings';
++  }
++  if (pathname.includes('/settings/profile')) {
++    return 'Personal Settings';
++  }
++  if (pathname.includes('/settings/mcp')) {
++    return 'MCP Keys & OAuth Apps';
++  }
++  if (pathname === '/drafts' || pathname.startsWith('/drafts/')) {
++    return 'Drafts';
++  }
++  if (pathname === '/your-work' || pathname.startsWith('/your-work/')) {
++    return 'Your Work';
++  }
+   if (pathname === '/about' || pathname.startsWith('/about') || pathname.includes('/about')) {
+     return 'About';
+   }
+@@ -126,6 +160,10 @@ export function AppShell({
+   projectKey,
+   projectId,
+   projectName,
++  projectIconType,
++  projectIconEmoji,
++  projectIconUrl,
++  activeProjectWorkspace,
+   modulesEnabled = true,
+   showLayoutSwitcher,
+   issueCount,
+@@ -142,8 +180,10 @@ export function AppShell({
+ 
+   const location = useLocation();
+   const navigate = useNavigate();
+-  const match = /\/projects\/([^/]+)/.exec(location.pathname);
+-  const activeProjectKey = match?.[1] ?? projectKey;
++  const projectPathMatch =
++    /\/projects\/([^/]+)/.exec(location.pathname) ??
++    /\/w\/[^/]+\/p\/([^/]+)/.exec(location.pathname);
++  const activeProjectKey = projectPathMatch?.[1] ?? projectKey;
+   useRealtimeSubscription([
+     isAuthReady && activeProjectKey ? `project:${activeProjectKey}` : null,
+     isAuthReady && projectId ? `project:${projectId}` : null,
+@@ -157,7 +197,11 @@ export function AppShell({
+     projectKey: activeProjectKey,
+   });
+ 
+-  const isInsideProject = Boolean(match) || (Boolean(activeProjectKey) && location.pathname.startsWith('/projects'));
++  const isInsideProject =
++    Boolean(projectPathMatch) ||
++    (Boolean(activeProjectKey) &&
++      (location.pathname.startsWith('/projects') ||
++        /^\/w\/[^/]+\/p\//.test(location.pathname)));
+   const computedSection =
+     currentSection && currentSection !== 'Work Items'
+       ? currentSection
+@@ -198,6 +242,60 @@ export function AppShell({
+ 
+   const currentUser = meQuery.data ?? null;
+ 
++  const activeWorkspace = useActiveWorkspace({
++    projectKey: isInsideProject ? activeProjectKey : undefined,
++    activeProject: isInsideProject ? activeProjectWorkspace : undefined,
++    enabled: !isPublicRoute && isAuthReady,
++  });
++
++  const projectsQuery = useQuery<BreadcrumbProjectItem[]>({
++    queryKey: qk.projects(),
++    queryFn: async ({ signal }) => {
++      try {
++        const res = await fetch('/api/v1/projects', {
++          method: 'GET',
++          headers: { Accept: 'application/json' },
++          credentials: 'same-origin',
++          signal,
++        });
++        if (!res.ok) {
++          return [];
++        }
++        const data = (await res.json()) as
++          | { items?: BreadcrumbProjectItem[] }
++          | BreadcrumbProjectItem[];
++        const items = Array.isArray(data) ? data : (data.items ?? []);
++        return items.filter(
++          (item) =>
++            typeof item.identifier === 'string' &&
++            item.identifier.length > 0 &&
++            typeof item.name === 'string',
++        );
++      } catch {
++        return [];
++      }
++    },
++    enabled: !isPublicRoute && isAuthReady && isInsideProject,
++    staleTime: 60000,
++  });
++
++  useEffect(() => {
++    const handleProjectCreated = (): void => {
++      void queryClient.invalidateQueries({ queryKey: qk.projects() });
++    };
++    window.addEventListener('kb:project-created', handleProjectCreated);
++    return () => {
++      window.removeEventListener('kb:project-created', handleProjectCreated);
++    };
++  }, [queryClient]);
++
++  const activeListedProject = isInsideProject
++    ? projectsQuery.data?.find((p) => p.identifier === activeProjectKey)
++    : undefined;
++  const resolvedProjectIconType = projectIconType ?? activeListedProject?.icon_type;
++  const resolvedProjectIconEmoji = projectIconEmoji ?? activeListedProject?.icon_emoji;
++  const resolvedProjectIconUrl = projectIconUrl ?? activeListedProject?.icon_url;
++
+   useEffect(() => {
+     function handleManageAccess(e: Event): void {
+       const customEv = e as CustomEvent<{ objectId?: string; projectKey?: string }>;
+@@ -385,10 +483,17 @@ export function AppShell({
+           onToggleSidebar={toggleMobileSidebar}
+           onToggleCollapse={toggleSidebarCollapse}
+           onOpenPalette={() => { setPaletteOpen(true); }}
+-          workspaceName={isInsideProject ? 'kanban' : undefined}
++          workspaceName={activeWorkspace.name}
++          workspaceIconType={activeWorkspace.iconType}
++          workspaceIconEmoji={activeWorkspace.iconEmoji}
++          workspaceIconUrl={activeWorkspace.iconUrl}
+           projectKey={isInsideProject ? activeProjectKey : undefined}
+           projectId={isInsideProject ? (projectId ?? activeProjectKey) : undefined}
+           projectName={isInsideProject ? projectName : undefined}
++          projectIconType={isInsideProject ? resolvedProjectIconType : undefined}
++          projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
++          projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
++          projects={isInsideProject ? projectsQuery.data : undefined}
+           currentSection={computedSection}
+           issueCount={issueCount}
+           accessManifest={accessManifest}
+diff --git a/kanban/web/src/app/Breadcrumb.css b/kanban/web/src/app/Breadcrumb.css
+index 64bd2e6a..1f691038 100644
+--- a/kanban/web/src/app/Breadcrumb.css
++++ b/kanban/web/src/app/Breadcrumb.css
+@@ -12,7 +12,7 @@
+   padding: 0;
+   gap: 8px;
+   font-size: 14px;
+-  color: var(--fg-secondary, #94a3b8);
++  color: var(--fg-secondary);
+   min-width: 0;
+ }
+ 
+@@ -36,22 +36,78 @@
+   align-items: center;
+   gap: 6px;
+   font-weight: 500;
+-  color: var(--fg-secondary, #94a3b8);
++  color: var(--fg-secondary);
+   min-width: 0;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+ }
+ 
+-.kb-breadcrumb-workspace span {
++.kb-breadcrumb-workspace-link {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  color: var(--fg-secondary);
++  text-decoration: none;
++  font-weight: 500;
++  padding: 3px 6px;
++  border-radius: var(--radius-sm);
++  min-width: 0;
++  overflow: hidden;
++}
++
++.kb-breadcrumb-workspace-link:hover,
++.kb-breadcrumb-workspace-link:focus-visible {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++}
++
++.kb-breadcrumb-workspace-name {
+   min-width: 0;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+ }
+ 
++.kb-breadcrumb-expand-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  background: transparent;
++  border: 1px solid transparent;
++  padding: 3px;
++  border-radius: var(--radius-sm);
++  cursor: pointer;
++  color: var(--fg-secondary);
++  flex-shrink: 0;
++}
++
++.kb-breadcrumb-expand-btn:hover,
++.kb-breadcrumb-expand-btn:focus-visible {
++  background: var(--bg-hover);
++  border-color: var(--border-subtle);
++  color: var(--fg-primary);
++}
++
++.kb-breadcrumb-project-wrapper {
++  position: relative;
++  overflow: visible;
++}
++
++.kb-breadcrumb-project-split {
++  display: inline-flex;
++  align-items: center;
++  gap: 2px;
++  min-width: 0;
++  max-width: 100%;
++  overflow: hidden;
++}
++
+ .kb-breadcrumb-link {
+-  color: var(--fg-secondary, #94a3b8);
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  color: var(--fg-secondary);
+   text-decoration: none;
+   font-weight: 500;
+   min-width: 0;
+@@ -60,12 +116,128 @@
+   white-space: nowrap;
+ }
+ 
+-.kb-breadcrumb-link:hover {
+-  color: var(--fg-primary, #f8fafc);
++.kb-breadcrumb-project-link {
++  padding: 3px 6px;
++  border-radius: var(--radius-sm);
++}
++
++.kb-breadcrumb-project-link span {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.kb-breadcrumb-link:hover,
++.kb-breadcrumb-link:focus-visible {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++}
++
++.kb-breadcrumb-project-switcher-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 24px;
++  height: 24px;
++  padding: 0;
++  border: none;
++  border-radius: var(--radius-sm);
++  background: transparent;
++  color: var(--fg-muted);
++  font-size: 12px;
++  cursor: pointer;
++  flex-shrink: 0;
++}
++
++.kb-breadcrumb-project-switcher-btn:hover,
++.kb-breadcrumb-project-switcher-btn:focus-visible,
++.kb-breadcrumb-project-switcher-btn[aria-expanded="true"] {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++}
++
++.kb-breadcrumb-project-menu {
++  position: absolute;
++  top: calc(100% + 6px);
++  left: 0;
++  min-width: 220px;
++  max-width: 300px;
++  max-height: calc(100dvh - var(--topbar-h, 52px) - 24px);
++  overflow-y: auto;
++  background: var(--bg-surface-raised);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md);
++  box-shadow: var(--shadow-lg);
++  padding: var(--space-1);
++  z-index: 400;
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++}
++
++.kb-breadcrumb-project-menu-item {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2);
++  width: 100%;
++  padding: 6px 8px;
++  border: none;
++  border-radius: var(--radius-sm);
++  background: transparent;
++  color: var(--fg-secondary);
++  font-size: 13px;
++  font-weight: 500;
++  text-align: left;
++  cursor: pointer;
++}
++
++.kb-breadcrumb-project-menu-item:hover,
++.kb-breadcrumb-project-menu-item:focus-visible {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++}
++
++.kb-breadcrumb-project-menu-item--active {
++  background: var(--bg-surface-selected);
++  color: var(--fg-primary);
++}
++
++.kb-breadcrumb-project-menu-label {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  min-width: 0;
++  flex: 1 1 auto;
++}
++
++.kb-breadcrumb-project-menu-name {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.kb-breadcrumb-project-menu-check {
++  color: var(--accent-primary);
++  font-weight: 700;
++  flex-shrink: 0;
++}
++
++.kb-breadcrumb-project-menu-divider {
++  border-top: 1px solid var(--border-subtle);
++  margin: 4px 0;
++}
++
++.kb-breadcrumb-project-menu-create {
++  justify-content: flex-start;
++  color: var(--fg-primary);
++  font-weight: 600;
+ }
+ 
+ .kb-breadcrumb-separator {
+-  color: var(--fg-muted, #64748b);
++  color: var(--fg-muted);
+   user-select: none;
+   flex-shrink: 0;
+ }
+@@ -74,7 +246,7 @@
+   display: flex;
+   align-items: center;
+   gap: 6px;
+-  color: var(--fg-primary, #f8fafc);
++  color: var(--fg-primary);
+   font-weight: 600;
+   min-width: 0;
+   overflow: hidden;
+@@ -90,7 +262,7 @@
+ }
+ 
+ .kb-breadcrumb-count {
+-  color: var(--fg-muted, #94a3b8);
++  color: var(--fg-muted);
+   font-weight: 400;
+   font-size: 13px;
+   flex-shrink: 0;
+@@ -99,7 +271,7 @@
+ .kb-breadcrumb-back-btn {
+   background: transparent;
+   border: none;
+-  color: var(--fg-secondary, #94a3b8);
++  color: var(--fg-secondary);
+   cursor: pointer;
+   padding: 0;
+   display: flex;
+@@ -109,7 +281,7 @@
+ }
+ 
+ .kb-breadcrumb-back-btn:hover {
+-  color: var(--fg-primary, #f8fafc);
++  color: var(--fg-primary);
+ }
+ 
+ @media (max-width: 767px) {
+diff --git a/kanban/web/src/app/Breadcrumb.test.tsx b/kanban/web/src/app/Breadcrumb.test.tsx
+index a3a53d3f..eaac02e3 100644
+--- a/kanban/web/src/app/Breadcrumb.test.tsx
++++ b/kanban/web/src/app/Breadcrumb.test.tsx
+@@ -1,17 +1,18 @@
+ import { describe, it, expect, vi } from 'vitest';
+-import { render, screen, act } from '@testing-library/react';
++import { render, screen, act, fireEvent } from '@testing-library/react';
+ import React from 'react';
+-import { MemoryRouter } from 'react-router';
++import { MemoryRouter, Route, Routes } from 'react-router';
+ import { Breadcrumb } from './Breadcrumb';
+ 
+-describe('Breadcrumb', () => {
+-  it('renders project icon, project name, and current section with count badge', () => {
++describe('Breadcrumb (KAN-568)', () => {
++  it('renders EntityAvatar workspace link, project split control, and current section with count badge', () => {
+     render(
+       <MemoryRouter>
+         <Breadcrumb
++          workspaceName="Default Workspace"
+           projectKey="KAN"
+-          projectName="kanban"
+-          projectIcon="⚡"
++          projectName="Kanban Platform"
++          projectIconType="letters"
+           currentSection="Work Items"
+           issueCount={7}
+         />
+@@ -20,11 +21,23 @@ describe('Breadcrumb', () => {
+ 
+     const nav = screen.getByRole('navigation', { name: 'Breadcrumb' });
+     expect(nav).toBeDefined();
++    expect(nav.textContent).not.toContain('⚡');
++
++    const workspaceLink = screen.getByTestId('breadcrumb-workspace-link');
++    expect(workspaceLink.getAttribute('href')).toBe('/');
++    expect(workspaceLink.textContent).toContain('DW');
++    expect(workspaceLink.textContent).toContain('Default Workspace');
++
++    const projectLink = screen.getByTestId('breadcrumb-project-link');
++    expect(projectLink.getAttribute('href')).toBe('/projects/KAN/issues?layout=board');
++    expect(projectLink.textContent).toContain('Kanban Platform');
++
++    const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
++    expect(switcherBtn.getAttribute('aria-haspopup')).toBe('menu');
++    expect(switcherBtn.getAttribute('aria-expanded')).toBe('false');
++    expect(projectLink.querySelector('button')).toBeNull();
++    expect(switcherBtn.querySelector('a')).toBeNull();
+ 
+-    expect(screen.getByRole('link', { name: 'kanban' })).toBeDefined();
+-    expect(screen.getByTestId('breadcrumb-workspace')).toBeDefined();
+-    expect(screen.getByTestId('breadcrumb-workspace').textContent).not.toContain('[👍]');
+-    expect(screen.getByTestId('workspace-badge')).toBeDefined();
+     expect(screen.getByText('Work Items')).toBeDefined();
+     expect(screen.getByText('(7)')).toBeDefined();
+ 
+@@ -33,6 +46,155 @@ describe('Breadcrumb', () => {
+     expect(currentItem.textContent).toContain('(7)');
+   });
+ 
++  it('defaults omitted workspaceName to General with 👍 emoji EntityAvatar', () => {
++    render(
++      <MemoryRouter>
++        <Breadcrumb currentSection="Workspace Home" />
++      </MemoryRouter>,
++    );
++
++    const wsLink = screen.getByTestId('breadcrumb-workspace-link');
++    expect(wsLink.textContent).toContain('General');
++    expect(screen.getByTestId('breadcrumb-workspace-avatar').textContent).toBe('👍');
++    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
++  });
++
++  it('renders contracted [icon] / expand button when isSidebarCollapsed is true', () => {
++    const onExpandSidebar = vi.fn();
++    render(
++      <MemoryRouter>
++        <Breadcrumb
++          workspaceName="General"
++          workspaceIconType="emoji"
++          workspaceIconEmoji="👍"
++          isSidebarCollapsed={true}
++          onExpandSidebar={onExpandSidebar}
++          projectKey="KAN"
++          projectName="Kanban Platform"
++          currentSection="Work Items"
++        />
++      </MemoryRouter>,
++    );
++
++    expect(screen.queryByTestId('breadcrumb-workspace-link')).toBeNull();
++    const expandBtn = screen.getByTestId('topbar-expand-sidebar-btn');
++    expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
++    expect(expandBtn.getAttribute('aria-label')).toBe('Expand navigation sidebar');
++    expect(expandBtn.textContent).toBe('👍');
++
++    fireEvent.click(expandBtn);
++    expect(onExpandSidebar).toHaveBeenCalledTimes(1);
++  });
++
++  it('opens Project Switcher menu, navigates on select, supports keyboard navigation, and handles + Create Project', () => {
++    const onCreateProject = vi.fn();
++    const projects = [
++      { identifier: 'KAN', name: 'Kanban Platform' },
++      { identifier: 'SEC', name: 'Security Core', icon_type: 'emoji' as const, icon_emoji: '🛡️' },
++      { identifier: 'DOC', name: 'Docs Portal', icon_type: 'image' as const, icon_url: '/api/v1/projects/DOC/icon' },
++    ];
++
++    render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <Routes>
++          <Route
++            path="/projects/:projectKey/issues"
++            element={
++              <div>
++                <Breadcrumb
++                  workspaceName="Engineering"
++                  projectKey="KAN"
++                  projectName="Kanban Platform"
++                  projects={projects}
++                  onCreateProject={onCreateProject}
++                  currentSection="Work Items"
++                />
++                <div data-testid="outside-target">Outside</div>
++              </div>
++            }
++          />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
++    fireEvent.click(switcherBtn);
++    expect(switcherBtn.getAttribute('aria-expanded')).toBe('true');
++
++    const menu = screen.getByTestId('topbar-project-switcher-menu');
++    expect(menu).toBeDefined();
++
++    const kanItem = screen.getByTestId('topbar-project-switcher-item-KAN');
++    const secItem = screen.getByTestId('topbar-project-switcher-item-SEC');
++    const createBtn = screen.getByTestId('topbar-project-switcher-create-btn');
++    expect(kanItem.textContent).toContain('✓');
++    expect(secItem.textContent).toContain('Security Core');
++    expect(createBtn.textContent).toContain('Create Project');
++
++    // Keyboard navigation: ArrowDown, ArrowUp, End, ArrowDown wrap, Home, ArrowUp wrap, Escape
++    fireEvent.keyDown(menu, { key: 'ArrowDown' });
++    expect(document.activeElement).toBe(secItem);
++    fireEvent.keyDown(menu, { key: 'ArrowUp' });
++    expect(document.activeElement).toBe(kanItem);
++    fireEvent.keyDown(menu, { key: 'End' });
++    expect(document.activeElement).toBe(createBtn);
++    fireEvent.keyDown(menu, { key: 'ArrowDown' });
++    expect(document.activeElement).toBe(kanItem);
++    fireEvent.keyDown(menu, { key: 'ArrowUp' });
++    expect(document.activeElement).toBe(createBtn);
++    fireEvent.keyDown(menu, { key: 'Home' });
++    expect(document.activeElement).toBe(kanItem);
++    fireEvent.keyDown(menu, { key: 'Escape' });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++    expect(document.activeElement).toBe(switcherBtn);
++
++    // Reopen and dismiss via global Escape
++    fireEvent.click(switcherBtn);
++    expect(screen.getByTestId('topbar-project-switcher-menu')).toBeDefined();
++    fireEvent.keyDown(window, { key: 'Escape' });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++
++    // Reopen and dismiss via outside click
++    fireEvent.click(switcherBtn);
++    expect(screen.getByTestId('topbar-project-switcher-menu')).toBeDefined();
++    const outside = screen.getByTestId('outside-target');
++    fireEvent.mouseDown(outside, { button: 0 });
++    fireEvent.mouseUp(outside, { button: 0 });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++
++    // Reopen and click + Create Project
++    fireEvent.click(switcherBtn);
++    fireEvent.click(screen.getByTestId('topbar-project-switcher-create-btn'));
++    expect(onCreateProject).toHaveBeenCalledTimes(1);
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++
++    // Reopen and select SEC project
++    fireEvent.click(switcherBtn);
++    fireEvent.click(screen.getByTestId('topbar-project-switcher-item-SEC'));
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++  });
++
++  it('dispatches kb:open-create-project when canCreateProject is true without custom onCreateProject', () => {
++    const spy = vi.fn();
++    window.addEventListener('kb:open-create-project', spy);
++
++    render(
++      <MemoryRouter>
++        <Breadcrumb
++          projectKey="KAN"
++          projectName="Kanban Platform"
++          canCreateProject={true}
++          currentSection="Work Items"
++        />
++      </MemoryRouter>,
++    );
++
++    fireEvent.click(screen.getByTestId('topbar-project-switcher-btn'));
++    fireEvent.click(screen.getByTestId('topbar-project-switcher-create-btn'));
++    expect(spy).toHaveBeenCalledTimes(1);
++    window.removeEventListener('kb:open-create-project', spy);
++  });
++
+   it('omits count badge when issueCount is null or undefined', () => {
+     render(
+       <MemoryRouter>
+@@ -87,7 +249,6 @@ describe('Breadcrumb', () => {
+     act(() => {
+       backBtn.click();
+     });
+-    // Successfully executed navigate(-1) without error
+     expect(backBtn).toBeDefined();
+   });
+ 
+diff --git a/kanban/web/src/app/Breadcrumb.tsx b/kanban/web/src/app/Breadcrumb.tsx
+index f9fba083..218eace5 100644
+--- a/kanban/web/src/app/Breadcrumb.tsx
++++ b/kanban/web/src/app/Breadcrumb.tsx
+@@ -1,19 +1,47 @@
+ /**
+- * Topbar Breadcrumb Navigation (KB-P3-34, S6.3).
+- * Semantic accessible breadcrumb with workspace context, project icon, section label,
++ * Topbar Breadcrumb Navigation (KB-P3-34, S6.3, KAN-568).
++ * Semantic accessible breadcrumb with workspace identity/expand toggle,
++ * split project link + project switcher dropdown, section label,
+  * count badge, and mobile back button. Zero inline styles.
+  */
+ 
+-import React, { type JSX } from 'react';
++import React, {
++  useEffect,
++  useMemo,
++  useRef,
++  useState,
++  type JSX,
++  type KeyboardEvent,
++} from 'react';
+ import { Link, useNavigate } from 'react-router';
+-import { WorkspaceBadge } from '../components/workspace/WorkspaceBadge';
++import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
++import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
++import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+ import './Breadcrumb.css';
+ 
++export interface BreadcrumbProjectItem {
++  identifier: string;
++  name: string;
++  icon_type?: EntityIconType | null | undefined;
++  icon_emoji?: string | null | undefined;
++  icon_url?: string | null | undefined;
++}
++
+ export interface BreadcrumbProps {
+   workspaceName?: string | undefined;
++  workspaceIconType?: EntityIconType | null | undefined;
++  workspaceIconEmoji?: string | null | undefined;
++  workspaceIconUrl?: string | null | undefined;
++  isSidebarCollapsed?: boolean | undefined;
++  onExpandSidebar?: (() => void) | undefined;
+   projectKey?: string | undefined;
+   projectName?: string | undefined;
+-  projectIcon?: string | undefined;
++  projectIconType?: EntityIconType | null | undefined;
++  projectIconEmoji?: string | null | undefined;
++  projectIconUrl?: string | null | undefined;
++  projects?: readonly BreadcrumbProjectItem[] | undefined;
++  canCreateProject?: boolean | undefined;
++  onCreateProject?: (() => void) | undefined;
+   currentSection?: string | undefined;
+   issueCount?: number | null | undefined;
+   onBack?: (() => void) | undefined;
+@@ -21,16 +49,143 @@ export interface BreadcrumbProps {
+ }
+ 
+ export function Breadcrumb({
+-  workspaceName = 'kanban',
++  workspaceName,
++  workspaceIconType,
++  workspaceIconEmoji,
++  workspaceIconUrl,
++  isSidebarCollapsed = false,
++  onExpandSidebar,
+   projectKey,
+   projectName,
+-  projectIcon = '⚡',
++  projectIconType,
++  projectIconEmoji,
++  projectIconUrl,
++  projects,
++  canCreateProject = false,
++  onCreateProject,
+   currentSection = 'Work Items',
+   issueCount,
+   onBack,
+   className,
+ }: BreadcrumbProps): JSX.Element {
+   const navigate = useNavigate();
++  const [switcherOpen, setSwitcherOpen] = useState(false);
++  const switcherWrapperRef = useRef<HTMLLIElement>(null);
++  const switcherBtnRef = useRef<HTMLButtonElement>(null);
++  const switcherMenuRef = useRef<HTMLDivElement>(null);
++
++  const isWorkspaceOmitted = workspaceName === undefined;
++  const resolvedWorkspaceName = isWorkspaceOmitted ? 'General' : workspaceName;
++  const resolvedWorkspaceIconType: EntityIconType =
++    workspaceIconType ?? (isWorkspaceOmitted ? 'emoji' : 'letters');
++  const resolvedWorkspaceIconEmoji =
++    workspaceIconEmoji !== undefined
++      ? workspaceIconEmoji
++      : isWorkspaceOmitted && resolvedWorkspaceIconType === 'emoji'
++        ? '👍'
++        : null;
++
++  const resolvedProjectName = projectName ?? projectKey ?? '';
++
++  const menuProjects = useMemo<readonly BreadcrumbProjectItem[]>(() => {
++    if (projects && projects.length > 0) {
++      return projects;
++    }
++    if (projectKey) {
++      return [
++        {
++          identifier: projectKey,
++          name: resolvedProjectName,
++          icon_type: projectIconType ?? 'letters',
++          icon_emoji: projectIconEmoji,
++          icon_url: projectIconUrl,
++        },
++      ];
++    }
++    return [];
++  }, [projects, projectKey, resolvedProjectName, projectIconType, projectIconEmoji, projectIconUrl]);
++
++  const showCreateProject = Boolean(onCreateProject) || canCreateProject;
++
++  useOutsideClickDismiss({
++    isOpen: switcherOpen,
++    refs: [switcherWrapperRef],
++    onDismiss: () => {
++      setSwitcherOpen(false);
++    },
++    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
++  });
++
++  useEffect(() => {
++    if (!switcherOpen) return;
++
++    const firstItem = switcherMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
++    firstItem?.focus();
++
++    const handleGlobalKeyDown = (e: globalThis.KeyboardEvent): void => {
++      if (e.key === 'Escape') {
++        e.preventDefault();
++        setSwitcherOpen(false);
++        switcherBtnRef.current?.focus();
++      }
++    };
++    window.addEventListener('keydown', handleGlobalKeyDown);
++    return () => {
++      window.removeEventListener('keydown', handleGlobalKeyDown);
++    };
++  }, [switcherOpen]);
++
++  const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
++    if (e.key === 'Escape') {
++      e.preventDefault();
++      setSwitcherOpen(false);
++      switcherBtnRef.current?.focus();
++      return;
++    }
++
++    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
++      e.preventDefault();
++      if (!switcherMenuRef.current) return;
++      const items = Array.from(
++        switcherMenuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'),
++      );
++      if (items.length === 0) return;
++
++      if (e.key === 'Home') {
++        items[0]?.focus();
++        return;
++      }
++      if (e.key === 'End') {
++        items[items.length - 1]?.focus();
++        return;
++      }
++
++      const currentIdx = items.indexOf(document.activeElement as HTMLElement);
++      const nextIdx =
++        e.key === 'ArrowDown'
++          ? currentIdx >= 0 && currentIdx < items.length - 1
++            ? currentIdx + 1
++            : 0
++          : currentIdx > 0
++            ? currentIdx - 1
++            : items.length - 1;
++      items[nextIdx]?.focus();
++    }
++  };
++
++  const handleSelectProject = (identifier: string): void => {
++    setSwitcherOpen(false);
++    void navigate(`/projects/${identifier}/issues?layout=board`);
++  };
++
++  const handleCreateProjectClick = (): void => {
++    setSwitcherOpen(false);
++    if (onCreateProject) {
++      onCreateProject();
++    } else if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:open-create-project', { bubbles: true }));
++    }
++  };
+ 
+   const handleBack = (): void => {
+     if (onBack) {
+@@ -47,13 +202,50 @@ export function Breadcrumb({
+     >
+       {/* Desktop & Tablet Full Breadcrumb */}
+       <ol className="kb-breadcrumb-desktop">
+-        {workspaceName && (
++        {Boolean(resolvedWorkspaceName) && (
+           <>
+-            <li className="kb-breadcrumb-item">
+-              <span className="kb-breadcrumb-workspace" data-testid="breadcrumb-workspace">
+-                <WorkspaceBadge name={workspaceName} size="sm" />
+-                <span>{workspaceName}</span>
+-              </span>
++            <li
++              className="kb-breadcrumb-item kb-breadcrumb-workspace"
++              data-testid="breadcrumb-workspace"
++            >
++              {isSidebarCollapsed ? (
++                <button
++                  type="button"
++                  className="kb-breadcrumb-expand-btn"
++                  data-testid="topbar-expand-sidebar-btn"
++                  aria-expanded="false"
++                  aria-label="Expand navigation sidebar"
++                  title="Expand sidebar ([)"
++                  onClick={onExpandSidebar}
++                >
++                  <EntityAvatar
++                    name={resolvedWorkspaceName}
++                    iconType={resolvedWorkspaceIconType}
++                    iconEmoji={resolvedWorkspaceIconEmoji}
++                    iconUrl={workspaceIconUrl}
++                    size="sm"
++                    testId="breadcrumb-workspace-avatar"
++                  />
++                </button>
++              ) : (
++                <Link
++                  to="/"
++                  className="kb-breadcrumb-workspace-link"
++                  data-testid="breadcrumb-workspace-link"
++                >
++                  <EntityAvatar
++                    name={resolvedWorkspaceName}
++                    iconType={resolvedWorkspaceIconType}
++                    iconEmoji={resolvedWorkspaceIconEmoji}
++                    iconUrl={workspaceIconUrl}
++                    size="sm"
++                    testId="breadcrumb-workspace-avatar"
++                  />
++                  <span className="kb-breadcrumb-workspace-name">
++                    {resolvedWorkspaceName}
++                  </span>
++                </Link>
++              )}
+             </li>
+             <li aria-hidden="true" className="kb-breadcrumb-separator">
+               /
+@@ -63,14 +255,111 @@ export function Breadcrumb({
+ 
+         {Boolean(projectKey) && projectKey && (
+           <>
+-            <li className="kb-breadcrumb-item">
+-              <span aria-hidden="true">{projectIcon}</span>
+-              <Link
+-                to={`/projects/${projectKey}/overview`}
+-                className="kb-breadcrumb-link"
+-              >
+-                {projectName ?? projectKey}
+-              </Link>
++            <li
++              ref={switcherWrapperRef}
++              className="kb-breadcrumb-item kb-breadcrumb-project-wrapper"
++            >
++              <div className="kb-breadcrumb-project-split">
++                <Link
++                  to={`/projects/${projectKey}/issues?layout=board`}
++                  className="kb-breadcrumb-link kb-breadcrumb-project-link"
++                  data-testid="breadcrumb-project-link"
++                >
++                  <EntityAvatar
++                    name={resolvedProjectName}
++                    identifier={projectKey}
++                    iconType={projectIconType ?? 'letters'}
++                    iconEmoji={projectIconEmoji}
++                    iconUrl={projectIconUrl}
++                    size="sm"
++                    testId="breadcrumb-project-avatar"
++                  />
++                  <span>{resolvedProjectName}</span>
++                </Link>
++                <button
++                  ref={switcherBtnRef}
++                  type="button"
++                  className="kb-breadcrumb-project-switcher-btn"
++                  data-testid="topbar-project-switcher-btn"
++                  aria-haspopup="menu"
++                  aria-expanded={switcherOpen}
++                  aria-label="Switch project"
++                  onClick={() => {
++                    setSwitcherOpen((prev) => !prev);
++                  }}
++                >
++                  <span aria-hidden="true">▾</span>
++                </button>
++              </div>
++
++              {switcherOpen && (
++                <div
++                  ref={switcherMenuRef}
++                  className="kb-breadcrumb-project-menu"
++                  role="menu"
++                  aria-label="Switch project"
++                  data-testid="topbar-project-switcher-menu"
++                  onKeyDown={handleMenuKeyDown}
++                >
++                  {menuProjects.map((proj) => {
++                    const isActive = proj.identifier === projectKey;
++                    return (
++                      <button
++                        key={proj.identifier}
++                        type="button"
++                        role="menuitem"
++                        data-testid={`topbar-project-switcher-item-${proj.identifier}`}
++                        className={`kb-breadcrumb-project-menu-item ${
++                          isActive ? 'kb-breadcrumb-project-menu-item--active' : ''
++                        }`}
++                        onClick={() => {
++                          handleSelectProject(proj.identifier);
++                        }}
++                      >
++                        <span className="kb-breadcrumb-project-menu-label">
++                          <EntityAvatar
++                            name={proj.name}
++                            identifier={proj.identifier}
++                            iconType={proj.icon_type ?? 'letters'}
++                            iconEmoji={proj.icon_emoji}
++                            iconUrl={proj.icon_url}
++                            size="sm"
++                          />
++                          <span className="kb-breadcrumb-project-menu-name">
++                            {proj.name}
++                          </span>
++                        </span>
++                        {isActive && (
++                          <span
++                            className="kb-breadcrumb-project-menu-check"
++                            aria-hidden="true"
++                          >
++                            ✓
++                          </span>
++                        )}
++                      </button>
++                    );
++                  })}
++
++                  {showCreateProject && (
++                    <>
++                      {menuProjects.length > 0 && (
++                        <div className="kb-breadcrumb-project-menu-divider" />
++                      )}
++                      <button
++                        type="button"
++                        role="menuitem"
++                        data-testid="topbar-project-switcher-create-btn"
++                        className="kb-breadcrumb-project-menu-item kb-breadcrumb-project-menu-create"
++                        onClick={handleCreateProjectClick}
++                      >
++                        <span aria-hidden="true">+</span>
++                        <span>Create Project</span>
++                      </button>
++                    </>
++                  )}
++                </div>
++              )}
+             </li>
+ 
+             <li aria-hidden="true" className="kb-breadcrumb-separator">
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 28922a70..df59e574 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -46,25 +46,6 @@
+   color: var(--fg-primary, #f8fafc);
+ }
+ 
+-.kb-topbar-expand-btn {
+-  display: inline-flex;
+-  align-items: center;
+-  justify-content: center;
+-  background: transparent;
+-  border: none;
+-  color: var(--fg-secondary, #94a3b8);
+-  cursor: pointer;
+-  padding: 8px;
+-  border-radius: var(--radius-sm, 4px);
+-  user-select: none;
+-  -webkit-user-select: none;
+-}
+-
+-.kb-topbar-expand-btn:hover {
+-  background: var(--bg-hover, #2c313a);
+-  color: var(--fg-primary, #f8fafc);
+-}
+-
+ .kb-topbar-center,
+ .topbar__search {
+   flex: 1;
+@@ -331,9 +312,6 @@
+   .kb-topbar-hamburger {
+     display: inline-flex;
+   }
+-  .kb-topbar-expand-btn {
+-    display: none;
+-  }
+ }
+ 
+ @media (max-width: 1024px) {
+@@ -369,6 +347,10 @@
+ @media (max-width: 768px) {
+   .kb-topbar,
+   .topbar {
++    min-width: 0;
++    width: 100%;
++    max-width: 100vw;
++    box-sizing: border-box;
+     padding: 0 var(--space-3, 12px);
+     gap: var(--space-2, 8px);
+     overflow: visible;
+@@ -376,22 +358,32 @@
+ 
+   .kb-topbar-left {
+     min-width: 0;
+-    flex: 1 1 auto;
+-    overflow: hidden;
++    flex: 1 1 0%;
++    overflow: visible;
+   }
+ 
+   .kb-topbar-left .kb-breadcrumb,
+-  .kb-topbar-left .kb-breadcrumb-desktop,
++  .kb-topbar-left .kb-breadcrumb-desktop {
++    min-width: 0;
++    overflow: visible;
++    flex: 1 1 0%;
++  }
++
+   .kb-topbar-left .kb-breadcrumb-mobile {
+     min-width: 0;
+     overflow: hidden;
+     flex: 1 1 auto;
+   }
+ 
+-  .kb-topbar-left .kb-breadcrumb-item,
+   .kb-topbar-left .kb-breadcrumb-workspace,
+   .kb-topbar-left .kb-breadcrumb-link,
+-  .kb-topbar-left .kb-breadcrumb-current,
++  .kb-topbar-left .kb-breadcrumb-current {
++    min-width: 0;
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++  }
++
+   .kb-topbar-left .kb-breadcrumb-mobile .kb-breadcrumb-current {
+     min-width: 0;
+     overflow: hidden;
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index b8618a10..731eb529 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -254,11 +254,17 @@ describe('Topbar', () => {
+     const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+     const linkNames = [
+       /MCP Keys & OAuth Apps/,
++      /Diagnostics & Link Inspector/,
+       /Admin Auth Studio/,
++      /Default Workflows/,
++      /OAuth 2\.1 Clients/,
++      /Migration Import Studio/,
+       /System Storage, Backups & Deployment/,
+       /AI Providers & Token Caps/,
+       /Autonomous Agents/,
+       /Remote mTLS Runners/,
++      /Documentation/,
++      /About 👍kanban/,
+     ];
+ 
+     for (const name of linkNames) {
+@@ -595,6 +601,14 @@ describe('Topbar', () => {
+       expect(profileCard).toBeDefined();
+       expect(screen.getByTestId('topbar-user-name').textContent).toBe('Paranoiac Architect');
+       expect(screen.getByTestId('topbar-user-handle').textContent).toBe('@paranoiac.sec');
++
++      // Image error inside profile card triggers initials fallback
++      const cardImg = profileCard.querySelector('img');
++      expect(cardImg).not.toBeNull();
++      if (cardImg) {
++        fireEvent.error(cardImg);
++      }
++      expect(screen.getByTestId('topbar-avatar-initial').textContent).toBe('P');
+     });
+ 
+     it('renders fallback initial when avatar_url is missing', () => {
+@@ -833,9 +847,9 @@ describe('Topbar', () => {
+       fireEvent.keyDown(menu, { key: 'ArrowUp' });
+     });
+ 
+-    it('renders expand sidebar button when isSidebarCollapsed is true and handles click', () => {
++    it('renders contracted [icon] / expand button in Breadcrumb when isSidebarCollapsed is true and omits legacy .kb-topbar-expand-btn', () => {
+       const onToggleCollapse = vi.fn();
+-      render(
++      const { container } = render(
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+             <ShellPanelsProvider>
+@@ -850,14 +864,54 @@ describe('Topbar', () => {
+         </QueryClientProvider>,
+       );
+ 
+-      const expandBtn = screen.getByRole('button', { name: 'Expand navigation sidebar' });
+-      expect(expandBtn).toBeDefined();
++      expect(container.querySelector('.kb-topbar-expand-btn')).toBeNull();
++      const expandBtn = screen.getByTestId('topbar-expand-sidebar-btn');
++      expect(expandBtn.getAttribute('aria-label')).toBe('Expand navigation sidebar');
++      expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
++      expect(expandBtn.textContent).toBe('👍');
+       act(() => {
+         expandBtn.click();
+       });
+       expect(onToggleCollapse).toHaveBeenCalledTimes(1);
+     });
+ 
++    it('supports Home and End keys in avatar menu and forwards project switcher props', () => {
++      render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++                <Topbar
++                  workspaceName="Default Workspace"
++                  workspaceIconType="letters"
++                  projectKey="KAN"
++                  projectName="Kanban Platform"
++                  projects={[
++                    { identifier: 'KAN', name: 'Kanban Platform', icon_type: 'letters' },
++                    { identifier: 'OPS', name: 'Ops Core', icon_type: 'emoji', icon_emoji: '🚀' },
++                  ]}
++                  user={{ is_workspace_admin: true }}
++                />
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      expect(screen.getByTestId('breadcrumb-workspace-link').textContent).toContain('Default Workspace');
++      fireEvent.click(screen.getByTestId('topbar-project-switcher-btn'));
++      expect(screen.getByTestId('topbar-project-switcher-item-OPS')).toBeDefined();
++      expect(screen.getByTestId('topbar-project-switcher-create-btn')).toBeDefined();
++
++      const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
++      fireEvent.click(avatarBtn);
++      const menu = screen.getByRole('menu', { name: 'User settings' });
++      fireEvent.keyDown(menu, { key: 'End' });
++      fireEvent.keyDown(menu, { key: 'Home' });
++      fireEvent.keyDown(window, { key: 'Escape' });
++      expect(screen.queryByRole('menu', { name: 'User settings' })).toBeNull();
++    });
++
+     it('renders responsive classes topbar, topbar__search, and topbar__right for tablet and mobile', () => {
+       const { container } = render(
+         <QueryClientProvider client={queryClient}>
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index b19f53b7..5574544e 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -15,14 +15,14 @@ import React, {
+ import { Link, useLocation, useNavigate } from 'react-router';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../api/queryKeys';
+-import { Breadcrumb } from './Breadcrumb';
++import { Breadcrumb, type BreadcrumbProjectItem } from './Breadcrumb';
+ import { HeaderPills, type AccessManifestData } from './HeaderPills';
+ import { LayoutSwitcher } from './LayoutSwitcher';
+ import { NotificationsBell } from '../features/notifications/NotificationsBell';
+ import { useTheme, type Theme } from '../theme/ThemeProvider';
+ import { type SystemStatus } from './useSystemStatus';
+ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
+-import { PanelLeftOpen } from '../components/icons/KanbanIcons';
++import type { EntityIconType } from '../components/entity/EntityAvatar';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+ import './Topbar.css';
+@@ -77,9 +77,17 @@ export interface TopbarProps {
+   onToggleCollapse?: (() => void) | undefined;
+   onOpenPalette?: (() => void) | undefined;
+   workspaceName?: string | undefined;
++  workspaceIconType?: EntityIconType | null | undefined;
++  workspaceIconEmoji?: string | null | undefined;
++  workspaceIconUrl?: string | null | undefined;
+   projectKey?: string | undefined;
+   projectId?: string | undefined;
+   projectName?: string | undefined;
++  projectIconType?: EntityIconType | null | undefined;
++  projectIconEmoji?: string | null | undefined;
++  projectIconUrl?: string | null | undefined;
++  projects?: readonly BreadcrumbProjectItem[] | undefined;
++  onCreateProject?: (() => void) | undefined;
+   currentSection?: string | undefined;
+   issueCount?: number | null | undefined;
+   showLayoutSwitcher?: boolean | undefined;
+@@ -101,10 +109,18 @@ export function Topbar({
+   onToggleSidebar,
+   onToggleCollapse,
+   onOpenPalette,
+-  workspaceName = 'kanban',
++  workspaceName,
++  workspaceIconType,
++  workspaceIconEmoji,
++  workspaceIconUrl,
+   projectKey,
+   projectId,
+-  projectName = 'kanban',
++  projectName,
++  projectIconType,
++  projectIconEmoji,
++  projectIconUrl,
++  projects,
++  onCreateProject,
+   currentSection = 'Work Items',
+   issueCount,
+   showLayoutSwitcher: showLayoutOverride,
+@@ -249,10 +265,15 @@ export function Topbar({
+     .toUpperCase();
+   const isServerAdmin = Boolean(user?.is_server_admin);
+   const isWorkspaceAdmin = Boolean(user?.is_workspace_admin ?? user?.is_server_admin);
++  const canCreateProject = Boolean(
++    user?.is_workspace_admin === true ||
++      user?.is_server_admin === true ||
++      user?.workspace_capabilities?.includes('ADMIN'),
++  );
+ 
+   return (
+     <header className="kb-topbar topbar">
+-      {/* Left: Hamburger (<=1279px) & Expand Button (desktop >=1280px when collapsed) & Breadcrumb */}
++      {/* Left: Hamburger (<=1279px) & Breadcrumb (with contracted [icon] / expand trigger) */}
+       <div className="kb-topbar-left">
+         <button
+           ref={hamburgerButtonRef}
+@@ -264,21 +285,21 @@ export function Topbar({
+         >
+           ☰
+         </button>
+-        {isSidebarCollapsed && (
+-          <button
+-            type="button"
+-            className="kb-topbar-expand-btn"
+-            aria-label="Expand navigation sidebar"
+-            title="Expand sidebar ([)"
+-            onClick={onToggleCollapse}
+-          >
+-            <PanelLeftOpen size={16} />
+-          </button>
+-        )}
+         <Breadcrumb
+           workspaceName={workspaceName}
++          workspaceIconType={workspaceIconType}
++          workspaceIconEmoji={workspaceIconEmoji}
++          workspaceIconUrl={workspaceIconUrl}
++          isSidebarCollapsed={isSidebarCollapsed}
++          onExpandSidebar={onToggleCollapse}
+           projectKey={projectKey}
+           projectName={projectName}
++          projectIconType={projectIconType}
++          projectIconEmoji={projectIconEmoji}
++          projectIconUrl={projectIconUrl}
++          projects={projects}
++          canCreateProject={canCreateProject}
++          onCreateProject={onCreateProject}
+           currentSection={currentSection}
+           issueCount={issueCount}
+         />
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+index 58b8af82..0304ece0 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+@@ -527,9 +527,16 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
+       expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
+       expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
+       expect(computeCurrentSection('/docs')).toBe('Docs');
+-      expect(computeCurrentSection('/settings/profile')).toBe('Settings');
+-      expect(computeCurrentSection('/settings/mcp')).toBe('Settings');
+-      expect(computeCurrentSection('/workspaces/settings')).toBe('Settings');
++      expect(computeCurrentSection('/settings/profile')).toBe('Personal Settings');
++      expect(computeCurrentSection('/settings/mcp')).toBe('MCP Keys & OAuth Apps');
++      expect(computeCurrentSection('/workspaces/settings')).toBe('Workspace Settings');
++      expect(computeCurrentSection('/workspaces/settings/ai')).toBe('AI Providers');
++      expect(computeCurrentSection('/workspaces/settings/agents')).toBe('Autonomous Agents');
++      expect(computeCurrentSection('/')).toBe('Workspace Home');
++      expect(computeCurrentSection('/w/acme')).toBe('Workspace Home');
++      expect(computeCurrentSection('/drafts')).toBe('Drafts');
++      expect(computeCurrentSection('/your-work')).toBe('Your Work');
++      expect(computeCurrentSection('/stickies')).toBe('Stickies');
+       expect(computeCurrentSection('/projects/KAN/cycles')).toBe('Cycles');
+       expect(computeCurrentSection('/projects/KAN/modules')).toBe('Modules');
+       expect(computeCurrentSection('/projects/KAN/stickies')).toBe('Stickies');
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 0611f40e..387f09df 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -1932,6 +1932,15 @@ export function ProjectRouteContainer(): JSX.Element {
+         id?: string;
+         identifier?: string;
+         name?: string;
++        icon_type?: EntityIconType;
++        icon_emoji?: string | null;
++        icon_url?: string | null;
++        workspace_id?: string;
++        workspace_name?: string;
++        workspace_slug?: string;
++        workspace_icon_type?: EntityIconType;
++        workspace_icon_emoji?: string | null;
++        workspace_icon_url?: string | null;
+         modules_enabled?: boolean;
+         access_manifest?: AccessManifestData;
+         capabilities?: string[];
+@@ -1973,6 +1982,21 @@ export function ProjectRouteContainer(): JSX.Element {
+         projectKey={resolvedKey}
+         projectId={projectData?.id}
+         projectName={projectName}
++        projectIconType={projectData?.icon_type}
++        projectIconEmoji={projectData?.icon_emoji}
++        projectIconUrl={projectData?.icon_url}
++        activeProjectWorkspace={
++          projectData && !projectData.isNotFound
++            ? {
++                workspace_id: projectData.workspace_id,
++                workspace_name: projectData.workspace_name,
++                workspace_slug: projectData.workspace_slug,
++                workspace_icon_type: projectData.workspace_icon_type,
++                workspace_icon_emoji: projectData.workspace_icon_emoji,
++                workspace_icon_url: projectData.workspace_icon_url,
++              }
++            : null
++        }
+         modulesEnabled={modulesEnabled}
+         accessManifest={projectData?.access_manifest}
+       />
+diff --git a/kanban/web/src/app/useActiveWorkspace.test.tsx b/kanban/web/src/app/useActiveWorkspace.test.tsx
+new file mode 100644
+index 00000000..8484020f
+--- /dev/null
++++ b/kanban/web/src/app/useActiveWorkspace.test.tsx
+@@ -0,0 +1,335 @@
++import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { render, screen, waitFor, act } from '@testing-library/react';
++import React from 'react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import {
++  useActiveWorkspace,
++  DEFAULT_WORKSPACE_FALLBACK,
++  type ActiveProjectWorkspaceMeta,
++} from './useActiveWorkspace';
++import { qk } from '../api/queryKeys';
++
++function Probe({
++  projectKey,
++  activeProject,
++  enabled,
++}: {
++  projectKey?: string;
++  activeProject?: ActiveProjectWorkspaceMeta | null;
++  enabled?: boolean;
++}) {
++  const ws = useActiveWorkspace({ projectKey, activeProject, enabled });
++  return (
++    <div
++      data-testid="ws-probe"
++      data-id={ws.id}
++      data-name={ws.name}
++      data-slug={ws.slug}
++      data-icon-type={ws.iconType}
++      data-icon-emoji={ws.iconEmoji ?? ''}
++      data-icon-url={ws.iconUrl ?? ''}
++    />
++  );
++}
++
++describe('useActiveWorkspace (KAN-568)', () => {
++  let queryClient: QueryClient;
++
++  beforeEach(() => {
++    queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    vi.restoreAllMocks();
++  });
++
++  it('resolves owning workspace from activeProject even when /api/v1/workspaces has another current workspace', () => {
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([
++              {
++                id: 'ws-other',
++                name: 'Other Workspace',
++                slug: 'other',
++                is_current: true,
++                icon_type: 'letters',
++              },
++            ]),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      return Promise.resolve(new Response(null, { status: 404 }));
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <Probe
++          projectKey="KAN"
++          activeProject={{
++            workspace_id: 'ws-dw',
++            workspace_name: 'Default Workspace',
++            workspace_slug: 'default-workspace',
++            workspace_icon_type: 'emoji',
++            workspace_icon_emoji: '🚀',
++            workspace_icon_url: null,
++          }}
++        />
++      </QueryClientProvider>,
++    );
++
++    const probe = screen.getByTestId('ws-probe');
++    expect(probe.dataset.id).toBe('ws-dw');
++    expect(probe.dataset.name).toBe('Default Workspace');
++    expect(probe.dataset.slug).toBe('default-workspace');
++    expect(probe.dataset.iconType).toBe('emoji');
++    expect(probe.dataset.iconEmoji).toBe('🚀');
++  });
++
++  it('fetches project metadata when activeProject is omitted and resolves owning workspace', async () => {
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [
++                {
++                  id: 'ws-1',
++                  name: 'General',
++                  slug: 'general',
++                  is_current: true,
++                  icon_type: 'emoji',
++                  icon_emoji: '👍',
++                },
++              ],
++            }),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/projects/SEC')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              workspace_id: 'ws-sec',
++              workspace_name: 'Security Org',
++              workspace_slug: 'security-org',
++              workspace_icon_type: 'image',
++              workspace_icon_url: '/api/v1/workspaces/ws-sec/icon?v=1',
++            }),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      return Promise.resolve(new Response(null, { status: 404 }));
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <Probe projectKey="SEC" />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      const probe = screen.getByTestId('ws-probe');
++      expect(probe.dataset.name).toBe('Security Org');
++      expect(probe.dataset.slug).toBe('security-org');
++      expect(probe.dataset.iconType).toBe('image');
++      expect(probe.dataset.iconUrl).toBe('/api/v1/workspaces/ws-sec/icon?v=1');
++    });
++  });
++
++  it('falls back to matched workspace list metadata when activeProject only specifies workspace_id', async () => {
++    vi.spyOn(window, 'fetch').mockResolvedValue(
++      new Response(
++        JSON.stringify([
++          {
++            id: 'ws-alpha',
++            name: 'Alpha Space',
++            slug: '',
++            is_current: false,
++            icon_type: 'unknown' as never,
++          },
++        ]),
++        { status: 200, headers: { 'Content-Type': 'application/json' } },
++      ),
++    );
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <Probe
++          projectKey="ALP"
++          activeProject={{
++            workspace_id: 'ws-alpha',
++          }}
++        />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      const probe = screen.getByTestId('ws-probe');
++      expect(probe.dataset.name).toBe('Alpha Space');
++      expect(probe.dataset.slug).toBe('default');
++      expect(probe.dataset.iconType).toBe('letters');
++    });
++  });
++
++  it('falls back to workspaces.find(is_current) ?? workspaces[0] on non-project routes', async () => {
++    vi.spyOn(window, 'fetch').mockResolvedValue(
++      new Response(
++        JSON.stringify([
++          { id: 'ws-1', name: 'First Space', slug: 'first', is_current: false, icon_type: 'letters' },
++          { id: 'ws-2', name: 'Current Space', slug: 'current', is_current: true, icon_type: 'emoji', icon_emoji: '🌟' },
++        ]),
++        { status: 200, headers: { 'Content-Type': 'application/json' } },
++      ),
++    );
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <Probe />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      const probe = screen.getByTestId('ws-probe');
++      expect(probe.dataset.id).toBe('ws-2');
++      expect(probe.dataset.name).toBe('Current Space');
++      expect(probe.dataset.iconType).toBe('emoji');
++      expect(probe.dataset.iconEmoji).toBe('🌟');
++    });
++  });
++
++  it('falls back to DEFAULT_WORKSPACE_FALLBACK when workspaces list is empty or fetch fails', async () => {
++    vi.spyOn(window, 'fetch').mockRejectedValue(new Error('Network down'));
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <Probe projectKey="ERR" />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      const probe = screen.getByTestId('ws-probe');
++      expect(probe.dataset.name).toBe(DEFAULT_WORKSPACE_FALLBACK.name);
++      expect(probe.dataset.slug).toBe(DEFAULT_WORKSPACE_FALLBACK.slug);
++      expect(probe.dataset.iconType).toBe('emoji');
++      expect(probe.dataset.iconEmoji).toBe('👍');
++    });
++  });
++
++  it('handles non-ok HTTP responses and non-array workspaces payloads safely', async () => {
++    vi.spyOn(window, 'fetch').mockResolvedValue(
++      new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } }),
++    );
++
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <Probe />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('ws-probe').dataset.name).toBe('General');
++    });
++    unmount();
++
++    vi.spyOn(window, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
++    const freshQueryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    render(
++      <QueryClientProvider client={freshQueryClient}>
++        <Probe projectKey="FAIL" />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('ws-probe').dataset.name).toBe('General');
++    });
++  });
++
++  it('invalidates workspace and project queries on kb:workspace-switched, kb:workspace-updated, and kb:project-updated', () => {
++    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
++    vi.spyOn(window, 'fetch').mockResolvedValue(
++      new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
++    );
++
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <Probe projectKey="KAN" />
++      </QueryClientProvider>,
++    );
++
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:workspace-switched'));
++      window.dispatchEvent(new CustomEvent('kb:workspace-updated'));
++      window.dispatchEvent(new CustomEvent('kb:project-updated', { detail: { identifier: 'KAN' } }));
++    });
++
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.workspaces() });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.projects() });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.project('KAN') });
++    unmount();
++
++    invalidateSpy.mockClear();
++    render(
++      <QueryClientProvider client={queryClient}>
++        <Probe enabled={false} />
++      </QueryClientProvider>,
++    );
++
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:workspace-switched'));
++      window.dispatchEvent(new CustomEvent('kb:project-updated'));
++    });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['project'] });
++  });
++
++  it('handles activeProject with workspace_name only and workspaces[0] fallback without is_current', async () => {
++    vi.spyOn(window, 'fetch').mockImplementation(() =>
++      Promise.resolve(
++        new Response(
++          JSON.stringify([{ id: 'ws-first', name: 'First Only', slug: '' }]),
++          { status: 200, headers: { 'Content-Type': 'application/json' } },
++        ),
++      ),
++    );
++
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <Probe
++          projectKey="NAMEONLY"
++          activeProject={{
++            workspace_name: 'Name Only Workspace',
++          }}
++        />
++      </QueryClientProvider>,
++    );
++
++    const nameOnlyProbe = screen.getByTestId('ws-probe');
++    expect(nameOnlyProbe.dataset.id).toBe('');
++    expect(nameOnlyProbe.dataset.name).toBe('Name Only Workspace');
++    expect(nameOnlyProbe.dataset.slug).toBe('default');
++    expect(nameOnlyProbe.dataset.iconType).toBe('letters');
++    unmount();
++
++    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    render(
++      <QueryClientProvider client={qc2}>
++        <Probe />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      const firstProbe = screen.getByTestId('ws-probe');
++      expect(firstProbe.dataset.id).toBe('ws-first');
++      expect(firstProbe.dataset.name).toBe('First Only');
++      expect(firstProbe.dataset.slug).toBe('default');
++      expect(firstProbe.dataset.iconType).toBe('letters');
++    });
++  });
++});
+diff --git a/kanban/web/src/app/useActiveWorkspace.ts b/kanban/web/src/app/useActiveWorkspace.ts
+new file mode 100644
+index 00000000..41f8300b
+--- /dev/null
++++ b/kanban/web/src/app/useActiveWorkspace.ts
+@@ -0,0 +1,255 @@
++/**
++ * Single Authoritative Active Workspace Resolution Hook (KAN-568).
++ *
++ * Resolves the active workspace identity cleanly from:
++ * 1. The owning workspace fields of the active `ProjectResponse` (`workspace_id`,
++ *    `workspace_name`, `workspace_slug`, `workspace_icon_type`, `workspace_icon_emoji`,
++ *    `workspace_icon_url`) when inside a project route.
++ * 2. Otherwise, `workspaces.find((w) => w.is_current) ?? workspaces[0]` from `GET /api/v1/workspaces`.
++ * 3. Safe fallback `{ id: '', name: 'General', slug: 'default', iconType: 'emoji', iconEmoji: '👍', iconUrl: null }`
++ *    when the workspace list is empty or unseeded.
++ *
++ * Synchronizes live via TanStack Query invalidation on `kb:workspace-switched`,
++ * `kb:workspace-updated`, and `kb:project-updated`.
++ */
++
++import { useEffect, useMemo } from 'react';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
++import { qk } from '../api/queryKeys';
++import type { EntityIconType } from '../components/entity/EntityAvatar';
++
++export interface WorkspaceListItem {
++  id: string;
++  name: string;
++  slug: string;
++  is_current?: boolean | undefined;
++  role?: string | null | undefined;
++  icon_type?: EntityIconType | null | undefined;
++  icon_emoji?: string | null | undefined;
++  icon_url?: string | null | undefined;
++}
++
++export interface ActiveProjectWorkspaceMeta {
++  workspace_id?: string | null | undefined;
++  workspace_name?: string | null | undefined;
++  workspace_slug?: string | null | undefined;
++  workspace_icon_type?: EntityIconType | null | undefined;
++  workspace_icon_emoji?: string | null | undefined;
++  workspace_icon_url?: string | null | undefined;
++}
++
++export interface ActiveWorkspaceInfo {
++  id: string;
++  name: string;
++  slug: string;
++  iconType: EntityIconType;
++  iconEmoji: string | null;
++  iconUrl: string | null;
++}
++
++export interface UseActiveWorkspaceOptions {
++  projectKey?: string | undefined;
++  activeProject?: ActiveProjectWorkspaceMeta | null | undefined;
++  enabled?: boolean | undefined;
++}
++
++export const DEFAULT_WORKSPACE_FALLBACK: ActiveWorkspaceInfo = {
++  id: '',
++  name: 'General',
++  slug: 'default',
++  iconType: 'emoji',
++  iconEmoji: '👍',
++  iconUrl: null,
++};
++
++async function fetchWorkspaceList(signal?: AbortSignal): Promise<WorkspaceListItem[]> {
++  try {
++    const res = await fetch('/api/v1/workspaces', {
++      method: 'GET',
++      headers: { Accept: 'application/json' },
++      credentials: 'same-origin',
++      signal: signal ?? null,
++    });
++    if (!res.ok) {
++      return [];
++    }
++    const data = (await res.json()) as
++      | WorkspaceListItem[]
++      | { items?: WorkspaceListItem[] };
++    if (Array.isArray(data)) {
++      return data;
++    }
++    return Array.isArray(data.items) ? data.items : [];
++  } catch {
++    return [];
++  }
++}
++
++async function fetchProjectMeta(
++  projectKey: string,
++  signal?: AbortSignal,
++): Promise<ActiveProjectWorkspaceMeta | null> {
++  try {
++    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectKey)}`, {
++      method: 'GET',
++      headers: { Accept: 'application/json' },
++      credentials: 'same-origin',
++      signal: signal ?? null,
++    });
++    if (!res.ok) {
++      return null;
++    }
++    return (await res.json()) as ActiveProjectWorkspaceMeta;
++  } catch {
++    return null;
++  }
++}
++
++function normalizeIconType(raw: string | null | undefined): EntityIconType {
++  if (raw === 'emoji' || raw === 'image' || raw === 'letters') {
++    return raw;
++  }
++  return 'letters';
++}
++
++function firstNonEmpty(...candidates: (string | null | undefined)[]): string | null {
++  for (const candidate of candidates) {
++    const trimmed = candidate?.trim();
++    if (trimmed) {
++      return trimmed;
++    }
++  }
++  return null;
++}
++
++export function useActiveWorkspace(
++  options: UseActiveWorkspaceOptions = {},
++): ActiveWorkspaceInfo {
++  const { projectKey, activeProject, enabled = true } = options;
++  const queryClient = useQueryClient();
++
++  const workspacesQuery = useQuery<WorkspaceListItem[]>({
++    queryKey: qk.workspaces(),
++    queryFn: ({ signal }) => fetchWorkspaceList(signal),
++    enabled,
++    staleTime: 60000,
++  });
++
++  const hasManagedProjectMeta = activeProject !== undefined;
++  const hasExplicitProjectMeta = Boolean(
++    activeProject &&
++      (firstNonEmpty(activeProject.workspace_name) !== null ||
++        firstNonEmpty(activeProject.workspace_id) !== null),
++  );
++
++  const projectQuery = useQuery<ActiveProjectWorkspaceMeta | null>({
++    queryKey: ['active-workspace', 'project', projectKey ?? ''],
++    queryFn: ({ signal }) => fetchProjectMeta(projectKey ?? '', signal),
++    enabled: enabled && Boolean(projectKey) && !hasManagedProjectMeta,
++    staleTime: 60000,
++  });
++
++  useEffect(() => {
++    const handleWorkspaceChange = (): void => {
++      void queryClient.invalidateQueries({ queryKey: qk.workspaces() });
++      void queryClient.invalidateQueries({ queryKey: qk.projects() });
++      void queryClient.invalidateQueries({ queryKey: ['active-workspace', 'project'] });
++      if (projectKey) {
++        void queryClient.invalidateQueries({ queryKey: qk.project(projectKey) });
++      } else {
++        void queryClient.invalidateQueries({ queryKey: ['project'] });
++      }
++    };
++
++    const handleProjectUpdate = (e: Event): void => {
++      const detail = (e as CustomEvent<{ identifier?: string; key?: string } | null | undefined>).detail;
++      const targetKey = detail?.identifier ?? detail?.key ?? projectKey;
++      void queryClient.invalidateQueries({ queryKey: qk.projects() });
++      void queryClient.invalidateQueries({ queryKey: ['active-workspace', 'project'] });
++      if (targetKey) {
++        void queryClient.invalidateQueries({ queryKey: qk.project(targetKey) });
++      } else {
++        void queryClient.invalidateQueries({ queryKey: ['project'] });
++      }
++    };
++
++    window.addEventListener('kb:workspace-switched', handleWorkspaceChange);
++    window.addEventListener('kb:workspace-updated', handleWorkspaceChange);
++    window.addEventListener('kb:project-updated', handleProjectUpdate);
++
++    return () => {
++      window.removeEventListener('kb:workspace-switched', handleWorkspaceChange);
++      window.removeEventListener('kb:workspace-updated', handleWorkspaceChange);
++      window.removeEventListener('kb:project-updated', handleProjectUpdate);
++    };
++  }, [queryClient, projectKey]);
++
++  return useMemo<ActiveWorkspaceInfo>(() => {
++    const workspaces = workspacesQuery.data ?? [];
++    const resolvedProjectMeta = hasExplicitProjectMeta
++      ? activeProject
++      : projectQuery.data;
++
++    if (
++      projectKey &&
++      resolvedProjectMeta &&
++      (firstNonEmpty(resolvedProjectMeta.workspace_name) !== null ||
++        firstNonEmpty(resolvedProjectMeta.workspace_id) !== null)
++    ) {
++      const matchedWorkspace = resolvedProjectMeta.workspace_id
++        ? workspaces.find((w) => w.id === resolvedProjectMeta.workspace_id)
++        : undefined;
++
++      const resolvedName =
++        firstNonEmpty(resolvedProjectMeta.workspace_name, matchedWorkspace?.name) ??
++        DEFAULT_WORKSPACE_FALLBACK.name;
++      const resolvedSlug =
++        firstNonEmpty(resolvedProjectMeta.workspace_slug, matchedWorkspace?.slug) ??
++        DEFAULT_WORKSPACE_FALLBACK.slug;
++
++      const rawIconType =
++        resolvedProjectMeta.workspace_icon_type ??
++        matchedWorkspace?.icon_type;
++
++      return {
++        id:
++          resolvedProjectMeta.workspace_id ??
++          matchedWorkspace?.id ??
++          '',
++        name: resolvedName,
++        slug: resolvedSlug,
++        iconType: normalizeIconType(rawIconType),
++        iconEmoji:
++          resolvedProjectMeta.workspace_icon_emoji ??
++          matchedWorkspace?.icon_emoji ??
++          null,
++        iconUrl:
++          resolvedProjectMeta.workspace_icon_url ??
++          matchedWorkspace?.icon_url ??
++          null,
++      };
++    }
++
++    const currentWorkspace =
++      workspaces.find((w) => w.is_current) ?? workspaces[0];
++
++    if (currentWorkspace && currentWorkspace.name.trim().length > 0) {
++      return {
++        id: currentWorkspace.id,
++        name: currentWorkspace.name,
++        slug: currentWorkspace.slug || DEFAULT_WORKSPACE_FALLBACK.slug,
++        iconType: normalizeIconType(currentWorkspace.icon_type),
++        iconEmoji: currentWorkspace.icon_emoji ?? null,
++        iconUrl: currentWorkspace.icon_url ?? null,
++      };
++    }
++
++    return DEFAULT_WORKSPACE_FALLBACK;
++  }, [
++    workspacesQuery.data,
++    hasExplicitProjectMeta,
++    activeProject,
++    projectQuery.data,
++    projectKey,
++  ]);
++}

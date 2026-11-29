@@ -1,0 +1,33 @@
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
+> vitest run --coverage src/app/useActiveWorkspace.test.tsx src/app/AppShell.test.tsx src/app/Topbar.test.tsx src/app/Breadcrumb.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/app/useActiveWorkspace.test.tsx (8 tests) 123ms
+ ✓ src/app/Breadcrumb.test.tsx (9 tests) 427ms
+ ✓ src/app/AppShell.test.tsx (11 tests) 1788ms
+   ✓ AppShell (11)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 517ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 364ms
+ ✓ src/app/Topbar.test.tsx (25 tests) 2578ms
+   ✓ Topbar (25)
+     ✓ navigates via avatar menu admin links and closes menu on click 885ms
+     ✓ closes avatar menu when clicking navigation links or clicking outside 323ms
+
+ Test Files  4 passed (4)
+      Tests  53 passed (53)
+   Start at  11:38:06
+   Duration  4.19s (tests 47%, environment 34%, import 12%, transform 4%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.12 |    95.15 |   98.38 |    99.6 |                   
+ Breadcrumb.tsx    |   97.29 |     95.6 |     100 |     100 | 146-152,185       
+ Topbar.tsx        |   97.56 |    94.21 |   96.96 |   99.13 | 369               
+ ...veWorkspace.ts |     100 |     96.1 |     100 |     100 | 71,97,147         
+-------------------|---------|----------|---------|---------|-------------------

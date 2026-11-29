@@ -1,0 +1,49 @@
+{
+  "ticket": "KAN-568",
+  "status": "PASS",
+  "assertions": {
+    "legacyKaKanbanCount": 0,
+    "legacyLightningCount": 0,
+    "legacyWorkItemsOnHomeCount": 0,
+    "nestedInteractiveControlsCount": 0,
+    "inlineStyleCount": 0,
+    "ariaExpandedTransitions": {
+      "projectSwitcherBefore": "false",
+      "projectSwitcherAfter": "true"
+    },
+    "viewports": {
+      "desktop_1440x900": {
+        "homeOverflow": false,
+        "projectOverflow": false,
+        "scrollWidth": 1440,
+        "innerWidth": 1440
+      },
+      "tablet_768x1024": {
+        "scrollWidth": 768,
+        "innerWidth": 768,
+        "overflow": false,
+        "avatarRightEdge": 756,
+        "topbarRightFits": true
+      },
+      "mobile_390x844": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflow": false,
+        "mobileBreadcrumbVisible": true
+      }
+    }
+  },
+  "screenshots": [
+    "topbar-workspace-home-fixed-light-1440x900.png",
+    "topbar-workspace-home-fixed-dark-1440x900.png",
+    "topbar-project-expanded-before-1440x900.png",
+    "topbar-sidebar-contracted-icon-slash-after-1440x900.png",
+    "topbar-sidebar-reexpanded-after-1440x900.png",
+    "topbar-project-switcher-closed-1440x900.png",
+    "topbar-project-switcher-open-light-1440x900.png",
+    "topbar-project-switcher-open-dark-1440x900.png",
+    "topbar-project-switcher-selected-after-1440x900.png",
+    "topbar-tablet-768x1024.png",
+    "topbar-mobile-390x844.png"
+  ]
+}

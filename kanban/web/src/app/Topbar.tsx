@@ -15,14 +15,14 @@ import React, {
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
-import { Breadcrumb } from './Breadcrumb';
+import { Breadcrumb, type BreadcrumbProjectItem } from './Breadcrumb';
 import { HeaderPills, type AccessManifestData } from './HeaderPills';
 import { LayoutSwitcher } from './LayoutSwitcher';
 import { NotificationsBell } from '../features/notifications/NotificationsBell';
 import { useTheme, type Theme } from '../theme/ThemeProvider';
 import { type SystemStatus } from './useSystemStatus';
 import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
-import { PanelLeftOpen } from '../components/icons/KanbanIcons';
+import type { EntityIconType } from '../components/entity/EntityAvatar';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
 import './Topbar.css';
@@ -77,9 +77,17 @@ export interface TopbarProps {
   onToggleCollapse?: (() => void) | undefined;
   onOpenPalette?: (() => void) | undefined;
   workspaceName?: string | undefined;
+  workspaceIconType?: EntityIconType | null | undefined;
+  workspaceIconEmoji?: string | null | undefined;
+  workspaceIconUrl?: string | null | undefined;
   projectKey?: string | undefined;
   projectId?: string | undefined;
   projectName?: string | undefined;
+  projectIconType?: EntityIconType | null | undefined;
+  projectIconEmoji?: string | null | undefined;
+  projectIconUrl?: string | null | undefined;
+  projects?: readonly BreadcrumbProjectItem[] | undefined;
+  onCreateProject?: (() => void) | undefined;
   currentSection?: string | undefined;
   issueCount?: number | null | undefined;
   showLayoutSwitcher?: boolean | undefined;
@@ -101,10 +109,18 @@ export function Topbar({
   onToggleSidebar,
   onToggleCollapse,
   onOpenPalette,
-  workspaceName = 'kanban',
+  workspaceName,
+  workspaceIconType,
+  workspaceIconEmoji,
+  workspaceIconUrl,
   projectKey,
   projectId,
-  projectName = 'kanban',
+  projectName,
+  projectIconType,
+  projectIconEmoji,
+  projectIconUrl,
+  projects,
+  onCreateProject,
   currentSection = 'Work Items',
   issueCount,
   showLayoutSwitcher: showLayoutOverride,
@@ -249,10 +265,15 @@ export function Topbar({
     .toUpperCase();
   const isServerAdmin = Boolean(user?.is_server_admin);
   const isWorkspaceAdmin = Boolean(user?.is_workspace_admin ?? user?.is_server_admin);
+  const canCreateProject = Boolean(
+    user?.is_workspace_admin === true ||
+      user?.is_server_admin === true ||
+      user?.workspace_capabilities?.includes('ADMIN'),
+  );
 
   return (
     <header className="kb-topbar topbar">
-      {/* Left: Hamburger (<=1279px) & Expand Button (desktop >=1280px when collapsed) & Breadcrumb */}
+      {/* Left: Hamburger (<=1279px) & Breadcrumb (with contracted [icon] / expand trigger) */}
       <div className="kb-topbar-left">
         <button
           ref={hamburgerButtonRef}
@@ -264,21 +285,21 @@ export function Topbar({
         >
           ☰
         </button>
-        {isSidebarCollapsed && (
-          <button
-            type="button"
-            className="kb-topbar-expand-btn"
-            aria-label="Expand navigation sidebar"
-            title="Expand sidebar ([)"
-            onClick={onToggleCollapse}
-          >
-            <PanelLeftOpen size={16} />
-          </button>
-        )}
         <Breadcrumb
           workspaceName={workspaceName}
+          workspaceIconType={workspaceIconType}
+          workspaceIconEmoji={workspaceIconEmoji}
+          workspaceIconUrl={workspaceIconUrl}
+          isSidebarCollapsed={isSidebarCollapsed}
+          onExpandSidebar={onToggleCollapse}
           projectKey={projectKey}
           projectName={projectName}
+          projectIconType={projectIconType}
+          projectIconEmoji={projectIconEmoji}
+          projectIconUrl={projectIconUrl}
+          projects={projects}
+          canCreateProject={canCreateProject}
+          onCreateProject={onCreateProject}
           currentSection={currentSection}
           issueCount={issueCount}
         />

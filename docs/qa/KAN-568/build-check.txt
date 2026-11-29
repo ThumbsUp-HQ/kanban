@@ -1,0 +1,23 @@
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
+> tsc -b --noEmit
+
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
+> eslint . --max-warnings 0
+
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-568-Topbar---Contracted-Icon-self-7d79f1dd/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 778 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.31 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-DPkBWJXT.css            706.95 kB │ gzip:  98.67 kB
+dist/assets/index-_0MS54dt.js           3,288.18 kB │ gzip: 914.09 kB
+
+✓ built in 1.67s

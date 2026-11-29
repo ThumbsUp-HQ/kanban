@@ -4,6 +4,7 @@
 
 export const qk = {
   me: () => ['me'] as const,
+  workspaces: () => ['workspaces'] as const,
   systemStatus: () => ['system', 'status'] as const,
   projects: () => ['projects'] as const,
   savedViews: (projectKey: string) => ['views', projectKey] as const,

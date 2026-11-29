@@ -172,6 +172,17 @@ describe('AppShell', () => {
   });
 
   it('covers computeCurrentSection branches and kb:open-manage-access events', () => {
+    expect(computeCurrentSection('/')).toBe('Workspace Home');
+    expect(computeCurrentSection('/w/acme')).toBe('Workspace Home');
+    expect(computeCurrentSection('/w/acme/')).toBe('Workspace Home');
+    expect(computeCurrentSection('/drafts')).toBe('Drafts');
+    expect(computeCurrentSection('/your-work')).toBe('Your Work');
+    expect(computeCurrentSection('/stickies')).toBe('Stickies');
+    expect(computeCurrentSection('/workspaces/settings/ai')).toBe('AI Providers');
+    expect(computeCurrentSection('/workspaces/settings/agents')).toBe('Autonomous Agents');
+    expect(computeCurrentSection('/workspaces/settings')).toBe('Workspace Settings');
+    expect(computeCurrentSection('/settings/profile')).toBe('Personal Settings');
+    expect(computeCurrentSection('/settings/mcp')).toBe('MCP Keys & OAuth Apps');
     expect(computeCurrentSection('/about')).toBe('About');
     expect(computeCurrentSection('/projects/KAN/settings/workflows')).toBe('Workflows');
     expect(computeCurrentSection('/workflows')).toBe('Workflows');
@@ -506,5 +517,51 @@ describe('AppShell', () => {
       window.dispatchEvent(new Event('resize'));
     });
     expect(screen.queryByRole('dialog', { name: 'Sidebar navigation' })).toBeNull();
+  });
+
+  it('KAN-568: supports /w/:workspaceSlug/p/:projectKey and resolves active workspace identity without hardcoded kanban', () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/w/default/p/KAN/issues']}>
+            <AppShell
+              projectKey="KAN"
+              projectName="Kanban Platform"
+              activeProjectWorkspace={{
+                workspace_id: 'ws-dw',
+                workspace_name: 'Default Workspace',
+                workspace_slug: 'default',
+                workspace_icon_type: 'letters',
+              }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const wsLink = screen.getByTestId('breadcrumb-workspace-link');
+    expect(wsLink.textContent).toContain('Default Workspace');
+    expect(wsLink.textContent).toContain('DW');
+    expect(screen.getByTestId('breadcrumb-project-link').textContent).toContain('Kanban Platform');
+    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Work Items');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:project-created'));
+    });
+  });
+
+  it('KAN-568: renders Workspace Home without / Work Items on /', () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <AppShell />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
+    expect(screen.queryByTestId('breadcrumb-project-link')).toBeNull();
   });
 });
