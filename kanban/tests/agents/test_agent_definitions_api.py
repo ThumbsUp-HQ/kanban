@@ -1469,9 +1469,10 @@ async def test_kan557_dependency_override_modes_and_error_paths(
 
     # 3. Awaitable and synchronous plain override modes using bound RLS session
     async with original_sf.session(override_rls_ctx) as bound_sess:
+        typed_bound_sess: AsyncSession = bound_sess
 
         async def _override_awaitable() -> AsyncSession:
-            return bound_sess
+            return typed_bound_sess
 
         asgi_app.dependency_overrides[get_rls_session] = _override_awaitable
         try:
@@ -1831,12 +1832,12 @@ async def test_kan557_harness_and_sandbox_guards(
     svc_sb = val_svc_mod.AgentValidationService(
         cli_harness_factory=lambda _spec, _t: _SandboxFailHarness()
     )
-    out_sb = await svc_sb.validate(fake_cli, session_opener=_seed_opener)  # type: ignore[arg-type]
+    out_sb = await svc_sb.validate(fake_cli, session_opener=_seed_opener)
     assert out_sb.error_code == "SANDBOX_UNAVAILABLE_IN_STANDALONE"
 
     svc_def = val_svc_mod.AgentValidationService()
     fake_bad_harness = SimpleNamespace(**{**fake_cli.__dict__, "harness_kind": "wasm_unknown"})
-    out_uh = await svc_def.validate(fake_bad_harness, session_opener=_seed_opener)  # type: ignore[arg-type]
+    out_uh = await svc_def.validate(fake_bad_harness, session_opener=_seed_opener)
     assert out_uh.error_code == "UNSUPPORTED_HARNESS"
 
     fake_rr_banned = SimpleNamespace(
@@ -1850,7 +1851,7 @@ async def test_kan557_harness_and_sandbox_guards(
     out_rr = await svc_def.validate(
         fake_rr_banned,
         session_opener=_seed_opener,
-        initial_session=api_env.seed,  # type: ignore[arg-type]
+        initial_session=api_env.seed,
     )
     assert out_rr.error_code == "BANNED_CLI_FLAG"
 

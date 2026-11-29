@@ -981,7 +981,7 @@ async def test_case_13_kan561_upload_edges_meta_download_and_raw_query_params(
         )
         dummy_req = type("DummyReq", (), {"app": app})()
         with pytest.raises(ProblemException) as exc_km:
-            get_attachment_service(dummy_req)  # type: ignore[arg-type]
+            get_attachment_service(dummy_req)
         assert exc_km.value.status == 500
         assert exc_km.value.code == "KEY_MATERIAL_UNAVAILABLE"
     finally:
@@ -1019,7 +1019,7 @@ async def test_case_14_kan561_attachments_acl_and_serving_branches(
         app.state.key_material = None
         app.state.attachment_blob_store = None
         monkeypatch.setattr("kanban.security.keys.load_key_material", lambda: km)
-        svc = get_attachment_service(type("DummyReq", (), {"app": app})())  # type: ignore[arg-type]
+        svc = get_attachment_service(type("DummyReq", (), {"app": app})())
         assert svc.session_hmac_key == km.session_hmac_key
     finally:
         app.state.attachment_service = saved_svc
