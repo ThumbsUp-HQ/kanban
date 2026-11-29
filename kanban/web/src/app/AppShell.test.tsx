@@ -48,9 +48,10 @@ describe('AppShell', () => {
     expect(document.getElementById('kb-surface-host')).toBeDefined();
     expect(document.getElementById('kb-hint-root')).toBeDefined();
 
-    // Topbar and Breadcrumb
-    expect(screen.getAllByText('Work Items').length).toBeGreaterThan(0);
-    expect(screen.getByText('(7)')).toBeDefined();
+    // Topbar and Breadcrumb (KAN-573: Work Items label omitted on project issues route; + New Issue in Topbar)
+    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
   });
 
   it('toggles mobile sidebar via hamburger button and closes it', () => {
@@ -150,7 +151,7 @@ describe('AppShell', () => {
     render(
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
-          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+          <MemoryRouter initialEntries={['/projects/KAN/overview']}>
             <AppShell
               projectKey="KAN"
               projectName="kanban"
@@ -543,7 +544,7 @@ describe('AppShell', () => {
     expect(wsLink.textContent).toContain('Default Workspace');
     expect(wsLink.textContent).toContain('DW');
     expect(screen.getByTestId('breadcrumb-project-link').textContent).toContain('Kanban Platform');
-    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Work Items');
+    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
 
     act(() => {
       window.dispatchEvent(new CustomEvent('kb:project-created'));
@@ -563,5 +564,62 @@ describe('AppShell', () => {
 
     expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
     expect(screen.queryByTestId('breadcrumb-project-link')).toBeNull();
+    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
+    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+  });
+
+  it('KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW', async () => {
+    const { ProjectRouteContext } = await import('./ProjectRouteContext');
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ProjectRouteContext.Provider
+            value={{
+              projectKey: 'KAN',
+              projectName: 'Kanban Platform',
+              modulesEnabled: true,
+              capabilities: ['VIEW'],
+              isProjectAdmin: false,
+            }}
+          >
+            <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+              <AppShell projectKey="KAN" projectName="Kanban Platform" />
+            </MemoryRouter>
+          </ProjectRouteContext.Provider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
+    unmount();
+
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ identifier: 'KAN', name: 'Kanban Platform', capabilities: ['VIEW'] }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+            <AppShell projectKey="KAN" projectName="Kanban Platform" />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await vi.waitFor(() => {
+      expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
+    });
   });
 });

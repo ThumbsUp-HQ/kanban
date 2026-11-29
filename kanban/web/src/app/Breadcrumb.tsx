@@ -43,6 +43,7 @@ export interface BreadcrumbProps {
   canCreateProject?: boolean | undefined;
   onCreateProject?: (() => void) | undefined;
   currentSection?: string | undefined;
+  hideCurrentSection?: boolean | undefined;
   issueCount?: number | null | undefined;
   onBack?: (() => void) | undefined;
   className?: string | undefined;
@@ -64,6 +65,7 @@ export function Breadcrumb({
   canCreateProject = false,
   onCreateProject,
   currentSection = 'Work Items',
+  hideCurrentSection = false,
   issueCount,
   onBack,
   className,
@@ -368,14 +370,16 @@ export function Breadcrumb({
           </>
         )}
 
-        <li aria-current="page" className="kb-breadcrumb-current">
-          <span data-testid="breadcrumb-current-section">{currentSection}</span>
-          {issueCount !== undefined && issueCount !== null && (
-            <span className="kb-breadcrumb-count">
-              {`(${String(issueCount)})`}
-            </span>
-          )}
-        </li>
+        {!hideCurrentSection && (
+          <li aria-current="page" className="kb-breadcrumb-current">
+            <span data-testid="breadcrumb-current-section">{currentSection}</span>
+            {issueCount !== undefined && issueCount !== null && (
+              <span className="kb-breadcrumb-count">
+                {`(${String(issueCount)})`}
+              </span>
+            )}
+          </li>
+        )}
       </ol>
 
       {/* Mobile Compact Breadcrumb with Back Button (<= 767px) */}
@@ -388,10 +392,12 @@ export function Breadcrumb({
         >
           ‹
         </button>
-        <span className="kb-breadcrumb-current">
-          {currentSection}
-          {issueCount !== undefined && issueCount !== null && ` (${String(issueCount)})`}
-        </span>
+        {!hideCurrentSection && (
+          <span className="kb-breadcrumb-current">
+            {currentSection}
+            {issueCount !== undefined && issueCount !== null && ` (${String(issueCount)})`}
+          </span>
+        )}
       </div>
     </nav>
   );

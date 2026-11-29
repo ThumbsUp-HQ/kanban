@@ -92,11 +92,15 @@ export interface TopbarProps {
   currentSection?: string | undefined;
   issueCount?: number | null | undefined;
   showLayoutSwitcher?: boolean | undefined;
+  canCreateIssue?: boolean | undefined;
+  onCreateIssue?: (() => void) | undefined;
   accessManifest?: AccessManifestData | null | undefined;
   systemStatus?: SystemStatus | null | undefined;
   user?: TopbarUser | null | undefined;
   hamburgerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
 }
+
+const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9]{1,9}$/;
 
 const THEME_OPTIONS: readonly { id: Theme; label: string; icon: string }[] = [
   { id: 'light', label: 'Light', icon: '☀️' },
@@ -125,6 +129,8 @@ export function Topbar({
   currentSection = 'Work Items',
   issueCount,
   showLayoutSwitcher: showLayoutOverride,
+  canCreateIssue: canCreateIssueProp,
+  onCreateIssue,
   accessManifest,
   systemStatus,
   user,
@@ -272,6 +278,39 @@ export function Topbar({
       user?.is_server_admin === true ||
       user?.workspace_capabilities?.includes('ADMIN'),
   );
+  const isViewerOrGuest =
+    user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
+  const hasRestrictedWorkspaceCaps =
+    Array.isArray(user?.workspace_capabilities) &&
+    user.workspace_capabilities.length > 0 &&
+    !user.workspace_capabilities.includes('EDIT') &&
+    !user.workspace_capabilities.includes('ADMIN') &&
+    !user.is_workspace_admin &&
+    !user.is_server_admin;
+  const canCreateIssue =
+    canCreateIssueProp !== false && !isViewerOrGuest && !hasRestrictedWorkspaceCaps;
+
+  const handleTopbarCreateIssue = (): void => {
+    onCreateIssue?.();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kb:create-issue', { bubbles: true }));
+    }
+    const targetKey =
+      projectKey && PROJECT_KEY_REGEX.test(projectKey)
+        ? projectKey
+        : projects?.find((p) => PROJECT_KEY_REGEX.test(p.identifier))?.identifier;
+    if (!targetKey) {
+      return;
+    }
+    const issuesPath = `/projects/${targetKey}/issues`;
+    const isOnTargetIssuesRoute =
+      locationPathname === issuesPath ||
+      locationPathname === `${issuesPath}/` ||
+      new RegExp(`^/w/[^/]+/p/${targetKey}/issues/?$`).test(locationPathname);
+    if (!isOnTargetIssuesRoute) {
+      void navigate(`/projects/${encodeURIComponent(targetKey)}/issues?create=1`);
+    }
+  };
 
   return (
     <header className="kb-topbar topbar">
@@ -303,6 +342,7 @@ export function Topbar({
           canCreateProject={canCreateProject}
           onCreateProject={onCreateProject}
           currentSection={currentSection}
+          hideCurrentSection={Boolean(isIssuesRoute && projectKey)}
           issueCount={issueCount}
         />
       </div>
@@ -312,6 +352,22 @@ export function Topbar({
         <div className="kb-topbar-views">
           <LayoutSwitcher />
         </div>
+      )}
+
+      {/* Primary Action: + New Issue */}
+      {canCreateIssue && (
+        <button
+          type="button"
+          className="kb-topbar-new-issue-btn"
+          data-testid="topbar-new-issue-btn"
+          aria-label="New Issue"
+          onClick={handleTopbarCreateIssue}
+        >
+          <span className="kb-topbar-new-issue-plus" aria-hidden="true">
+            +
+          </span>
+          <span className="kb-topbar-new-issue-label">New Issue</span>
+        </button>
       )}
 
       {/* Flexible Spacer */}

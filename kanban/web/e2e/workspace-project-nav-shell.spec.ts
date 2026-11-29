@@ -285,7 +285,8 @@ test.describe('KAN-569: Pinned 52px Workspace & Project Headings + Scroll Isolat
     await expect(page.getByTestId('sidebar-workspace-bar')).toBeVisible();
     await expect(page.getByTestId('sidebar-project-bar')).toBeVisible();
     await expect(page.getByTestId('sidebar-project-link')).toContainText('Kanban Platform');
-    await expect(page.getByTestId('sidebar-new-item-btn')).toBeVisible();
+    await expect(page.getByTestId('sidebar-new-item-btn')).toHaveCount(0);
+    await expect(page.getByTestId('topbar-new-issue-btn')).toBeVisible();
 
     const scrollTop0Metrics = await measureSidebarGeometry(page);
     expect(scrollTop0Metrics.workspaceBar.height).toBe(52);
@@ -391,12 +392,12 @@ test.describe('KAN-569: Pinned 52px Workspace & Project Headings + Scroll Isolat
     // 8. Workspace Home (/) no active project selected (1440x900)
     await page.getByTestId('sidebar-workspace-home-link').click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole('button', { name: 'Select a project' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select a project' })).toHaveCount(0);
+    await expect(page.getByTestId('sidebar-project-bar')).toHaveCount(0);
     const homeSidebarMetrics = await measureSidebarGeometry(page);
     expect(homeSidebarMetrics.workspaceBar.height).toBe(52);
-    expect(homeSidebarMetrics.projectBar.height).toBe(52);
     expect(homeSidebarMetrics.workspaceBar.top).toBe(0);
-    expect(homeSidebarMetrics.projectBar.top).toBe(52);
+    expect(homeSidebarMetrics.projectBar.height).toBe(-1);
     await page.screenshot({
       path: resolve(SCREENSHOTS_DIR, 'sidebar-workspace-home-no-project-1440x900.png'),
     });

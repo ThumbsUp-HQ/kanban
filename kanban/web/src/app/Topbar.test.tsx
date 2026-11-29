@@ -40,10 +40,13 @@ describe('Topbar', () => {
       </QueryClientProvider>,
     );
 
-    // Breadcrumb
+    // Breadcrumb (KAN-573: Work Items omitted on project issues route; / precedes LayoutSwitcher)
     expect(screen.getAllByText('kanban').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('Work Items')).toBeDefined();
-    expect(screen.getByText('(7)')).toBeDefined();
+    expect(screen.queryByText('Work Items')).toBeNull();
+    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+
+    // Topbar + New Issue button
+    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
 
     // Search trigger
     const modLabel = getModKeyLabel();
@@ -936,6 +939,7 @@ describe('Topbar', () => {
       expect(children.map((c) => c.classList[0])).toEqual([
         'kb-topbar-left',
         'kb-topbar-views',
+        'kb-topbar-new-issue-btn',
         'kb-topbar-spacer',
         'kb-topbar-right',
       ]);
@@ -1025,6 +1029,137 @@ describe('Topbar', () => {
       expect(invalidateSpy).toHaveBeenCalledWith(
         expect.objectContaining({ queryKey: ['system', 'status'] }),
       );
+    });
+
+    it('KAN-573: renders + New Issue in Topbar, dispatches kb:create-issue, navigates from non-issues routes, and gates on capability/role', async () => {
+      const { Routes: RouterRoutes, Route: RouterRoute, useLocation: useRouterLocation } = await import('react-router');
+      function LocationEcho() {
+        const loc = useRouterLocation();
+        return <div data-testid="location-echo">{`${loc.pathname}${loc.search}`}</div>;
+      }
+
+      // 1. On issues route -> dispatches kb:create-issue & stays on current route without redirecting
+      const createSpy = vi.fn();
+      const onCreateIssueProp = vi.fn();
+      window.addEventListener('kb:create-issue', createSpy);
+
+      const { unmount: uIssues } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board']}>
+                <Topbar
+                  projectKey="KAN"
+                  projectName="Kanban Platform"
+                  onCreateIssue={onCreateIssueProp}
+                />
+                <LocationEcho />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+      const newIssueBtn = screen.getByTestId('topbar-new-issue-btn');
+      fireEvent.click(newIssueBtn);
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(onCreateIssueProp).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?layout=board');
+      uIssues();
+
+      // 2. On Workspace Home / -> clicking + New Issue navigates to first valid project /projects/KAN/issues?create=1
+      const { unmount: uHome } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/']}>
+                <Topbar
+                  currentSection="Workspace Home"
+                  projects={[
+                    { identifier: 'invalid-key', name: 'Bad' },
+                    { identifier: 'KAN', name: 'Kanban Platform' },
+                  ]}
+                />
+                <RouterRoutes>
+                  <RouterRoute path="/" element={<LocationEcho />} />
+                  <RouterRoute path="/projects/:key/issues" element={<LocationEcho />} />
+                </RouterRoutes>
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
+      fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
+      expect(createSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?create=1');
+      uHome();
+
+      // 3. On project docs route -> clicking + New Issue navigates to /projects/SEC/issues?create=1
+      const { unmount: uDocs } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/SEC/docs']}>
+                <Topbar projectKey="SEC" projectName="Security" currentSection="Docs" />
+                <RouterRoutes>
+                  <RouterRoute path="/projects/:key/docs" element={<LocationEcho />} />
+                  <RouterRoute path="/projects/:key/issues" element={<LocationEcho />} />
+                </RouterRoutes>
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Docs');
+      fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
+      expect(screen.getByTestId('location-echo').textContent).toBe('/projects/SEC/issues?create=1');
+      uDocs();
+
+      // 4. Without any valid target project on / -> dispatches event safely without navigating
+      const { unmount: uNoProj } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/']}>
+                <Topbar currentSection="Workspace Home" />
+                <LocationEcho />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
+      expect(createSpy).toHaveBeenCalledTimes(4);
+      expect(screen.getByTestId('location-echo').textContent).toBe('/');
+      uNoProj();
+      window.removeEventListener('kb:create-issue', createSpy);
+
+      // 5. Capability gating: VIEWER, WORKSPACE_GUEST, workspace_capabilities=['VIEW'], canCreateIssue=false hide button
+      const restrictedUsers = [
+        { user: { workspace_role: 'VIEWER' } },
+        { user: { workspace_role: 'WORKSPACE_GUEST' } },
+        { user: { workspace_role: 'MEMBER', workspace_capabilities: ['VIEW'], is_workspace_admin: false, is_server_admin: false } },
+        { user: { workspace_role: 'MEMBER' }, canCreateIssue: false },
+      ];
+      for (const cfg of restrictedUsers) {
+        const { unmount } = render(
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider>
+              <ShellPanelsProvider>
+                <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                  <Topbar projectKey="KAN" user={cfg.user} canCreateIssue={cfg.canCreateIssue} />
+                </MemoryRouter>
+              </ShellPanelsProvider>
+            </ThemeProvider>
+          </QueryClientProvider>,
+        );
+        expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
+        unmount();
+      }
     });
   });
 });

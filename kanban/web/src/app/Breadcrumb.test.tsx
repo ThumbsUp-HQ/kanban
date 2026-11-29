@@ -264,4 +264,32 @@ describe('Breadcrumb (KAN-568)', () => {
     });
     expect(backBtn).toBeDefined();
   });
+
+  it('KAN-573: omits breadcrumb-current-section and mobile current label while keeping trailing / separator when hideCurrentSection is true', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <Breadcrumb
+          workspaceName="General"
+          projectKey="KAN"
+          projectName="Kanban Platform"
+          currentSection="Work Items"
+          hideCurrentSection={true}
+          issueCount={7}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('breadcrumb-project-link').textContent).toContain('Kanban Platform');
+    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+    expect(screen.queryByText('Work Items')).toBeNull();
+    expect(screen.queryByText('(7)')).toBeNull();
+
+    const separators = container.querySelectorAll('.kb-breadcrumb-separator');
+    expect(separators.length).toBe(2);
+    expect(separators[1]?.textContent).toBe('/');
+
+    const mobileEl = container.querySelector('.kb-breadcrumb-mobile');
+    expect(mobileEl).not.toBeNull();
+    expect(mobileEl?.querySelector('.kb-breadcrumb-current')).toBeNull();
+  });
 });

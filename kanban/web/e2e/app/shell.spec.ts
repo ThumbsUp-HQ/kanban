@@ -21,12 +21,61 @@ import { mockApi, loadFixture } from '../support/mockApi';
 
 test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () => {
   test.beforeEach(async ({ page }) => {
+    const meAdam = loadFixture('me-adam');
+    const issuesKan = loadFixture('issues-kan');
+    const projectKan = {
+      ...loadFixture<Record<string, unknown>>('project-kan'),
+      id: '01a1e706-8153-72a8-a253-2f44444546bc',
+      identifier: 'KAN',
+    };
+    const standaloneStatus = {
+      ...loadFixture<Record<string, unknown>>('system-status-standalone'),
+      persistent_volume: false,
+    };
     await mockApi(page, {
-      'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
-      'GET /api/v1/projects/KAN': { json: loadFixture('project-kan') },
+      'GET /api/v1/auth/session': {
+        json: {
+          authenticated: true,
+          aal_level: 2,
+          csrf_token: 'test-csrf-token',
+          user: meAdam,
+        },
+      },
+      'GET /api/v1/setup/status': {
+        json: { initialized: true, is_initialized: true, requires_setup: false },
+      },
+      'GET /api/v1/system/status': { json: standaloneStatus },
+      'GET /api/v1/workspaces': {
+        json: {
+          items: [{ id: 'ws-default', slug: 'kanban', name: 'General', is_current: true }],
+          active_workspace_id: 'ws-default',
+        },
+      },
+      'GET /api/v1/projects': { json: { items: [projectKan] } },
+      'GET /api/v1/projects/KAN': { json: projectKan },
+      'GET /api/v1/projects/:key/issues': { json: issuesKan },
+      'GET /api/v1/projects/:key/states': {
+        json: {
+          items: [
+            { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
+            { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+            { id: 'state-done', name: 'Done', group: 'completed' },
+          ],
+        },
+      },
+      'GET /api/v1/projects/:key/views': { json: { items: [] } },
+      'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
+      'GET /api/v1/projects/:key/modules': { json: { items: [] } },
+      'GET /api/v1/projects/:key/labels': { json: { items: [] } },
+      'GET /api/v1/projects/:key/members': { json: { items: [] } },
+      'GET /api/v1/search': { json: { issues: [], docs: [], results: [] } },
+      'GET /api/v1/workspaces/:ws/access-manifest': { json: loadFixture('access-project-kan') },
+      'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
       'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
-      'GET /api/v1/issues': { json: loadFixture('issues-kan') },
-      'GET /api/v1/users/me': { json: loadFixture('me-adam') },
+      'GET /api/v1/issues': { json: issuesKan },
+      'GET /api/v1/users/me': { json: meAdam },
+      'GET /api/v1/auth/me': { json: meAdam },
+      'GET /api/v1/me': { json: meAdam },
     });
   });
 
@@ -112,7 +161,7 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () => 
     });
   });
 
-  test('02: sidebar navigation items, workspace branding, and new work item button', async ({
+  test('02: sidebar navigation items, workspace branding, and topbar new issue button', async ({
     page,
   }, testInfo) => {
     await page.goto('/projects/KAN/issues');
@@ -124,10 +173,11 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () => 
     }
 
     const brand = page.locator('.kb-workspace-switcher');
-    const newItemBtn = page.locator('.kb-new-item-btn');
+    const newItemBtn = page.getByTestId('topbar-new-issue-btn');
     const projectSubitems = page.locator('.kb-project-subitems');
 
     await expect(brand).toBeVisible();
+    await expect(page.locator('.kb-new-item-btn')).toHaveCount(0);
     await expect(newItemBtn).toBeVisible();
     await expect(projectSubitems).toBeVisible();
 
@@ -137,17 +187,17 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () => 
         {
           selector: '.kb-workspace-switcher',
           label: 'Workspace Brand',
-          note: 'Literal [👍] 👍kanban branding with switcher menu anchor',
+          note: 'Workspace branding with switcher menu anchor',
         },
         {
-          selector: '.kb-new-item-btn',
-          label: 'New Item Action',
-          note: '+ New work item dispatches kb:create-issue event',
+          selector: '[data-testid="topbar-new-issue-btn"]',
+          label: 'New Issue Action',
+          note: '+ New Issue in Topbar dispatches kb:create-issue event',
         },
         {
           selector: '.kb-project-subitems',
           label: 'Project Subitems',
-          note: 'Work Items, Cycles, Modules, Views, and Docs (Pages)',
+          note: 'Work Items, Cycles, Modules, and Docs',
         },
       ],
     });
@@ -279,29 +329,29 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () => 
     });
   });
 
-  test('06: access transparency pill hover showing user and group counts', async ({
+  test('06: sidebar access inspector opens showing user and group counts', async ({
     page,
   }, testInfo) => {
     await page.goto('/projects/KAN/issues');
     await page.waitForLoadState('networkidle');
 
-    const accessPill = page.locator('.emoji-hint', { hasText: '🛡️' }).first();
-    await expect(accessPill).toBeVisible();
+    if (testInfo.project.name !== 'desktop') {
+      await page.locator('.kb-topbar-hamburger').click();
+      await expect(page.locator('.kb-sidebar-overlay')).toBeVisible();
+    }
 
-    await accessPill.hover();
-    const popover = page.locator('.emoji-hint-popup');
+    const accessBtn = page.getByTestId('sidebar-workspace-access');
+    await expect(accessBtn).toBeVisible();
+    await accessBtn.click();
+
+    const popover = page.locator('div.access-inspector[role="dialog"]');
     await expect(popover).toBeVisible();
 
     await annotatedScreenshot(page, testInfo, {
       name: '06-access-pill-hover',
       annotations: [
         {
-          selector: '.emoji-hint:has-text("🛡️")',
-          label: 'Access Pill',
-          note: 'Shows current permission scope and collaborator count',
-        },
-        {
-          selector: '.emoji-hint-popup',
+          selector: 'div.access-inspector[role="dialog"]',
           label: 'Access Details',
           note: 'Explicit user, group, agent counts and redacted external notice',
         },

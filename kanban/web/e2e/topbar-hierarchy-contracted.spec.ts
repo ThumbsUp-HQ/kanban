@@ -361,7 +361,7 @@ test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Sw
     });
     expect(mobileMetrics.overflow).toBe(false);
     expect(mobileMetrics.mobileBreadcrumbVisible).toBe(true);
-    expect(mobileMetrics.mobileBreadcrumbText).toBe('Work Items');
+    expect(mobileMetrics.mobileBreadcrumbText).toBe('');
 
     await page.screenshot({
       path: resolve(SCREENSHOTS_DIR, 'topbar-mobile-390x844.png'),

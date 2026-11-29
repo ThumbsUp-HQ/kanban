@@ -347,11 +347,12 @@ describe('Topbar & Breadcrumb Integration with LayoutSwitcher (KAN-376)', () => 
     expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeDefined();
     expect(screen.getByRole('button', { name: /Layout:/ })).toBeDefined();
 
-    // Breadcrumb renders workspace, project, section, count
+    // Breadcrumb renders workspace, project, trailing / without "Work Items" (KAN-573)
     expect(screen.getByTestId('breadcrumb-workspace')).toBeDefined();
     expect(screen.getByText('Core Platform')).toBeDefined();
-    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Work Items');
-    expect(screen.getByText('(42)')).toBeDefined();
+    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+    expect(screen.queryByText('Work Items')).toBeNull();
+    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
   });
 
   it('handles extremely long workspace and project names without crashing', () => {
@@ -387,7 +388,7 @@ describe('Topbar & Breadcrumb Integration with LayoutSwitcher (KAN-376)', () => 
 
     expect(screen.getByText(superLongWorkspace)).toBeDefined();
     expect(screen.getByText(superLongProject)).toBeDefined();
-    expect(screen.getByText('Issues Overflow Testing')).toBeDefined();
-    expect(screen.getByText('(999)')).toBeDefined();
+    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
   });
 });

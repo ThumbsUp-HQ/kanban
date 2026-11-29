@@ -38,8 +38,9 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('sidebar-workspace-home-link')).toBeDefined();
     expect(screen.queryByText('[👍]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Collapse navigation sidebar' })).toBeDefined();
-    expect(screen.getByText('+')).toBeDefined();
-    expect(screen.getByText('New work item')).toBeDefined();
+    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
+    expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
+    expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
 
     // Section headings
     expect(screen.getByText('Workspace')).toBeDefined();
@@ -205,23 +206,77 @@ describe('Sidebar', () => {
     expect(screen.getByText('Projects')).toBeDefined();
   });
 
-  it('triggers create issue event on new work item click', () => {
-    const listener = vi.fn();
-    window.addEventListener('kb:create-issue', listener);
-
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <Sidebar projectKey="KAN" projectName="kanban" />
+  it('KAN-573: omits workspace gear and renders Workspace Settings in WORKSPACE nav & dropdown for admins only (including server-only admin)', () => {
+    const { unmount: uServerAdmin } = render(
+      <MemoryRouter initialEntries={['/workspaces/settings']}>
+        <Sidebar
+          user={{ is_workspace_admin: false, is_server_admin: true }}
+        />
       </MemoryRouter>,
     );
 
-    const btn = screen.getByRole('button', { name: /New work item/ });
-    act(() => {
-      btn.click();
-    });
+    expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+    const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
+    expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
+    expect(wsSettingsLink.getAttribute('aria-current')).toBe('page');
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).toContain('Workspace Settings');
+    uServerAdmin();
 
-    expect(listener).toHaveBeenCalled();
-    window.removeEventListener('kb:create-issue', listener);
+    const { unmount: uCapAdmin } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar
+          user={{ is_workspace_admin: false, is_server_admin: false, workspace_capabilities: ['ADMIN'] }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('sidebar-workspace-settings-link')).toBeDefined();
+    uCapAdmin();
+
+    // Sub-route /workspaces/settings/ai also marks Workspace Settings active; /docs/guide marks Docs active
+    const { unmount: uSubRoute } = render(
+      <MemoryRouter initialEntries={['/workspaces/settings/ai']}>
+        <Sidebar user={{ is_workspace_admin: true }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('sidebar-workspace-settings-link').getAttribute('aria-current')).toBe('page');
+    uSubRoute();
+
+    const { unmount: uDocsSub } = render(
+      <MemoryRouter initialEntries={['/docs/guide']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('sidebar-docs-link').getAttribute('aria-current')).toBe('page');
+    uDocsSub();
+
+    // Access button without ShellPanelsProvider dispatches kb:open-access-inspector
+    const accessEventSpy = vi.fn();
+    window.addEventListener('kb:open-access-inspector', accessEventSpy);
+    const { unmount: uNoProvider } = render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <Sidebar
+          projectKey="KAN"
+          projectId="00000000-0000-0000-0000-000000000002"
+          user={{ workspace_role: 'MEMBER' }}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+    expect(accessEventSpy).toHaveBeenCalledTimes(1);
+    window.removeEventListener('kb:open-access-inspector', accessEventSpy);
+    uNoProvider();
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar
+          user={{ is_workspace_admin: false, is_server_admin: false, workspace_role: 'MEMBER' }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).not.toContain('Workspace Settings');
   });
 
   it('sets aria-current on active workspace and project subitem links', () => {
@@ -1326,14 +1381,15 @@ describe('Sidebar', () => {
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined();
     uAdmin1();
 
-    // 5. User permissions: viewer role (canCreateProject false, canCreateWorkItem false)
+    // 5. User permissions: viewer role (canCreateProject false, no sidebar-new-item-btn)
     const { unmount: uViewer } = render(
       <MemoryRouter>
         <Sidebar user={{ is_server_admin: false, is_workspace_admin: false, workspace_role: 'VIEWER' }} />
       </MemoryRouter>,
     );
     expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /New work item/ })).toBeNull();
+    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
+    expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
     uViewer();
 
     // 6. fetchProjects array payload & invalid item handling
@@ -1365,16 +1421,14 @@ describe('Sidebar', () => {
     uArray();
     fetchSpy.mockRestore();
 
-    // 7. handleCreateIssue on existing issues route (skips navigateFn branch)
+    // 7. Sidebar omits action bar on project issues route (moved to Topbar in KAN-573)
     const { unmount: uOnIssues } = render(
       <MemoryRouter initialEntries={['/projects/KAN/issues']}>
         <Sidebar projectKey="KAN" activePath="/projects/KAN/issues" />
       </MemoryRouter>,
     );
-    const newIssueBtn = screen.getByRole('button', { name: /New work item/ });
-    act(() => {
-      newIssueBtn.click();
-    });
+    expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
+    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
     uOnIssues();
 
     // 8. projectList merge with undefined projectName and non-array workspaces
@@ -1583,9 +1637,9 @@ describe('Sidebar', () => {
     const children = Array.from(aside?.children ?? []);
     expect(children[0]?.getAttribute('data-testid')).toBe('sidebar-workspace-bar');
     expect(children[1]?.getAttribute('data-testid')).toBe('sidebar-project-bar');
-    expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-action-bar');
-    expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
-    expect(children[4]?.getAttribute('data-testid')).toBe('sidebar-footer');
+    expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
+    expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-footer');
+    expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
 
     // Zero nested interactives, zero inline styles, zero hardcoded lightning emoji
     expect(aside?.querySelectorAll('a button, button a').length).toBe(0);
@@ -1657,7 +1711,7 @@ describe('Sidebar', () => {
     });
   });
 
-  it('KAN-569: renders calm "Select a project" state on Workspace Home when no active project is selected', async () => {
+  it('KAN-573: omits sidebar-project-bar completely when no active project is selected on Workspace Home', async () => {
     vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.includes('/api/v1/workspaces')) {
@@ -1692,16 +1746,14 @@ describe('Sidebar', () => {
       expect(screen.getByTestId('sidebar-workspace-home-link').textContent).toContain('Unknown Icon WS');
     });
 
-    const selectProjBtn = screen.getByRole('button', { name: 'Select a project' });
-    expect(selectProjBtn).toBeDefined();
+    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Select a project' })).toBeNull();
     expect(screen.queryByTestId('sidebar-project-link')).toBeNull();
-
-    // Open dropdown with 0 projects -> shows + Create Project
-    fireEvent.click(selectProjBtn);
-    expect(screen.getByTestId('sidebar-project-dropdown-create-btn')).toBeDefined();
+    expect(screen.getByTestId('sidebar-no-projects').textContent).toContain('No accessible projects');
+    expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined();
     unmount();
 
-    // Viewer with 0 projects -> shows non-interactive "No accessible projects" in dropdown
+    // Viewer with 0 projects -> omits sidebar-project-bar and Create project button
     render(
       <MemoryRouter initialEntries={['/']}>
         <Sidebar
@@ -1710,9 +1762,9 @@ describe('Sidebar', () => {
         />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
-    const dropdown = screen.getByTestId('sidebar-project-dropdown');
-    expect(dropdown.textContent).toContain('No accessible projects');
+    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull();
+    expect(screen.getByTestId('sidebar-no-projects').textContent).toContain('No accessible projects');
   });
 
   it('KAN-569: covers workspace dropdown keyboard navigation, matchMedia/resize viewport listeners, and direct project icon props', () => {
@@ -1839,7 +1891,7 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('sidebar-project-avatar').getAttribute('data-icon-mode')).toBe('image');
     unmount();
 
-    // Empty menu (0 projects, viewer) ArrowDown guard
+    // No active project on / -> sidebar-project-bar is absent even for viewer
     vi.restoreAllMocks();
     vi.spyOn(window, 'fetch').mockImplementation(() =>
       Promise.resolve(new Response('[]', { status: 200 })),
@@ -1852,9 +1904,7 @@ describe('Sidebar', () => {
         />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
-    const emptyProjMenu = screen.getByTestId('sidebar-project-dropdown');
-    fireEvent.keyDown(emptyProjMenu, { key: 'ArrowDown' });
+    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
   });
 
   it('KAN-570: renders 🛡️ Access as 5th Workspace item, opens access panel for project UUID, falls back to firstProject.id or /workspaces/settings', async () => {

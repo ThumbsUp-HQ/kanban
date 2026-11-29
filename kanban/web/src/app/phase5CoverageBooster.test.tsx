@@ -1206,7 +1206,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
       expect(screen.getByRole('dialog', { name: 'Create New Workspace' })).toBeDefined();
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-      fireEvent.click(screen.getByRole('button', { name: /New work item/i }));
+      expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
 
       const aside = screen.getByLabelText('Sidebar navigation');
       fireEvent.keyDown(aside, { key: 'Tab' });

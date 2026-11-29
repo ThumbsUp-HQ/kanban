@@ -146,11 +146,11 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
         </QueryClientProvider>,
       );
 
-      // 1. Sidebar header provides direct Workspace Settings gear button
-      const gearBtn = screen.getByTestId('sidebar-workspace-settings-gear');
-      expect(gearBtn).toBeDefined();
-      expect(gearBtn.getAttribute('href')).toBe('/workspaces/settings');
-      expect(gearBtn.getAttribute('aria-label')).toBe('Workspace Settings');
+      // 1. Sidebar gear is removed; WORKSPACE nav provides Workspace Settings link for admin
+      expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+      const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
+      expect(wsSettingsLink).toBeDefined();
+      expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
 
       // 2. Topbar avatar menu retains topbar-workspace-settings-link for workspace admin
       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
@@ -194,8 +194,9 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
         </QueryClientProvider>,
       );
 
-      // 1. No gear icon for standard member
+      // 1. No gear icon and no workspace settings nav link for standard member
       expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+      expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
 
       // 2. No topbar workspace settings link for standard member
       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });

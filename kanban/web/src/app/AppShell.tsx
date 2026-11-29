@@ -47,6 +47,7 @@ import {
   useDocumentTitle,
 } from './documentTitle';
 import type { TopbarUser } from './Topbar';
+import { useProjectRouteContext } from './ProjectRouteContext';
 import './AppShell.css';
 
 registerShellPanel('standalone', StandaloneStatusPanel);
@@ -63,6 +64,7 @@ export interface AppShellProps {
   activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
   modulesEnabled?: boolean | undefined;
   showLayoutSwitcher?: boolean | undefined;
+  canCreateIssue?: boolean | undefined;
   issueCount?: number | null | undefined;
   currentSection?: string | undefined;
   accessManifest?: AccessManifestData | null | undefined;
@@ -166,6 +168,7 @@ export function AppShell({
   activeProjectWorkspace,
   modulesEnabled = true,
   showLayoutSwitcher,
+  canCreateIssue: canCreateIssueProp,
   issueCount,
   currentSection = 'Work Items',
   accessManifest,
@@ -248,7 +251,9 @@ export function AppShell({
     enabled: !isPublicRoute && isAuthReady,
   });
 
-  const projectsQuery = useQuery<(BreadcrumbProjectItem & { id?: string | undefined })[]>({
+  const projectsQuery = useQuery<
+    (BreadcrumbProjectItem & { id?: string | undefined; capabilities?: string[] | undefined })[]
+  >({
     queryKey: qk.projects(),
     queryFn: async ({ signal }) => {
       try {
@@ -262,8 +267,16 @@ export function AppShell({
           return [];
         }
         const data = (await res.json()) as
-          | { items?: (BreadcrumbProjectItem & { id?: string | undefined })[] }
-          | (BreadcrumbProjectItem & { id?: string | undefined })[];
+          | {
+              items?: (BreadcrumbProjectItem & {
+                id?: string | undefined;
+                capabilities?: string[] | undefined;
+              })[];
+            }
+          | (BreadcrumbProjectItem & {
+              id?: string | undefined;
+              capabilities?: string[] | undefined;
+            })[];
         const items = Array.isArray(data) ? data : (data.items ?? []);
         return items.filter(
           (item) =>
@@ -275,7 +288,7 @@ export function AppShell({
         return [];
       }
     },
-    enabled: !isPublicRoute && isAuthReady && isInsideProject,
+    enabled: !isPublicRoute && isAuthReady,
     staleTime: 60000,
   });
 
@@ -292,6 +305,21 @@ export function AppShell({
   const activeListedProject = isInsideProject
     ? projectsQuery.data?.find((p) => p.identifier === activeProjectKey)
     : undefined;
+  const projectRouteCtx = useProjectRouteContext();
+  const effectiveProjectCaps =
+    isInsideProject && projectRouteCtx.projectKey && projectRouteCtx.capabilities.length > 0
+      ? projectRouteCtx.capabilities
+      : isInsideProject &&
+          activeListedProject?.capabilities &&
+          activeListedProject.capabilities.length > 0
+        ? activeListedProject.capabilities
+        : undefined;
+  const projectAllowsCreate = effectiveProjectCaps
+    ? effectiveProjectCaps.includes('EDIT') ||
+      effectiveProjectCaps.includes('ADMIN') ||
+      effectiveProjectCaps.includes('PROJECT_ADMIN')
+    : true;
+  const resolvedCanCreateIssue = canCreateIssueProp ?? projectAllowsCreate;
   const resolvedProjectIconType = projectIconType ?? activeListedProject?.icon_type;
   const resolvedProjectIconEmoji = projectIconEmoji ?? activeListedProject?.icon_emoji;
   const resolvedProjectIconUrl = projectIconUrl ?? activeListedProject?.icon_url;
@@ -498,12 +526,13 @@ export function AppShell({
           projectIconType={isInsideProject ? resolvedProjectIconType : undefined}
           projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
-          projects={isInsideProject ? projectsQuery.data : undefined}
+          projects={projectsQuery.data}
           currentSection={computedSection}
           issueCount={issueCount}
           accessManifest={accessManifest}
           systemStatus={systemStatus}
           showLayoutSwitcher={showLayoutSwitcher}
+          canCreateIssue={resolvedCanCreateIssue}
           user={currentUser}
           hamburgerButtonRef={hamburgerButtonRef}
         />

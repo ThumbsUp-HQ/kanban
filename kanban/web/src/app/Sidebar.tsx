@@ -1,7 +1,7 @@
 /**
- * Sidebar Navigation Rail (KB-P3-34, S6.3, KANBA-166, KANBA-167, KAN-569).
- * 256px collapsible navigation rail with pinned 52px Workspace & Project headings,
- * pinned New Work Item action bar, isolated scrollable nav region, and pinned footer.
+ * Sidebar Navigation Rail (KB-P3-34, S6.3, KANBA-166, KANBA-167, KAN-569, KAN-573).
+ * 256px collapsible navigation rail with pinned 52px Workspace & active Project headings,
+ * isolated scrollable nav region, and pinned footer.
  */
 
 import React, {
@@ -664,12 +664,13 @@ export function Sidebar({
   }, [focusedProjectKey, focusProject]);
 
   const isViewer = user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
+  const isWorkspaceOrServerAdmin =
+    user?.is_workspace_admin === true ||
+    user?.is_server_admin === true ||
+    Boolean(user?.workspace_capabilities?.includes('ADMIN'));
   const canCreateProject = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
   const canCreateWorkspace = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
-  const canCreateWorkItem = !isViewer;
   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
-
-  const activeProjectKey = activeProject?.key ?? projectList[0]?.key ?? projectKey;
 
   // Toggle desktop collapsed state
   const handleToggleCollapse = useCallback(() => {
@@ -761,17 +762,6 @@ export function Sidebar({
           first.focus();
         }
       }
-    }
-  };
-
-  const handleCreateIssue = (): void => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('kb:create-issue', { bubbles: true }),
-      );
-    }
-    if (navigateFn && activeProjectKey && !currentPath.startsWith(`/projects/${activeProjectKey}/issues`)) {
-      navigateFn(`/projects/${activeProjectKey}/issues?create=1`);
     }
   };
 
@@ -892,6 +882,26 @@ export function Sidebar({
               <span>Access</span>
             </button>
           </li>
+          {isWorkspaceOrServerAdmin && (
+            <li>
+              <NavLink
+                to="/workspaces/settings"
+                className="kb-sidebar-nav-item"
+                data-testid="sidebar-workspace-settings-link"
+                aria-current={
+                  currentPath === '/workspaces/settings' ||
+                  currentPath.startsWith('/workspaces/settings/')
+                    ? 'page'
+                    : undefined
+                }
+              >
+                <span className="kb-sidebar-icon" aria-hidden="true">
+                  ⚙️
+                </span>
+                <span>Workspace Settings</span>
+              </NavLink>
+            </li>
+          )}
         </ul>
       </nav>
     </div>
@@ -1280,18 +1290,6 @@ export function Sidebar({
             <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
           </Link>
 
-          {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
-            <Link
-              to="/workspaces/settings"
-              className="kb-sidebar-workspace-settings-gear"
-              data-testid="sidebar-workspace-settings-gear"
-              aria-label="Workspace Settings"
-              title="Workspace Settings"
-            >
-              <span aria-hidden="true">⚙️</span>
-            </Link>
-          )}
-
           <button
             ref={workspaceSwitcherBtnRef}
             type="button"
@@ -1356,7 +1354,7 @@ export function Sidebar({
               {deduplicatedWorkspaces.length > 0 && (
                 <div className="kb-workspace-dropdown-divider" />
               )}
-              {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
+              {isWorkspaceOrServerAdmin && (
                 <NavLink
                   to="/workspaces/settings"
                   role="menuitem"
@@ -1391,159 +1389,125 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Row 2: Pinned 52px Project Heading */}
-        <div
-          className="kb-sidebar-project-bar"
-          data-testid="sidebar-project-bar"
-          ref={projectSwitcherRef}
-        >
-          {activeProject ? (
-            <>
-              <Link
-                to={`/projects/${activeProject.key}/issues?layout=board`}
-                className="kb-sidebar-project-link"
-                data-testid="sidebar-project-link"
-                title={activeProject.name}
-              >
-                <EntityAvatar
-                  name={activeProject.name}
-                  identifier={activeProject.key}
-                  iconType={activeProject.icon_type ?? 'letters'}
-                  iconEmoji={activeProject.icon_emoji}
-                  iconUrl={activeProject.icon_url}
-                  size="md"
-                  testId="sidebar-project-avatar"
-                />
-                <span className="kb-sidebar-project-name">{activeProject.name}</span>
-              </Link>
-              <button
-                ref={projectSwitcherBtnRef}
-                type="button"
-                className="kb-sidebar-project-switcher-btn"
-                data-testid="sidebar-project-switcher-btn"
-                aria-haspopup="menu"
-                aria-expanded={projectDropdownOpen}
-                aria-label="Switch project"
-                title="Switch project"
-                onClick={() => {
-                  setWorkspaceDropdownOpen(false);
-                  setProjectDropdownOpen((prev) => !prev);
-                }}
-              >
-                <span aria-hidden="true">▾</span>
-              </button>
-            </>
-          ) : (
+        {/* Row 2: Pinned 52px Project Heading (only when an active project is selected) */}
+        {activeProject && (
+          <div
+            className="kb-sidebar-project-bar"
+            data-testid="sidebar-project-bar"
+            ref={projectSwitcherRef}
+          >
+            <Link
+              to={`/projects/${activeProject.key}/issues?layout=board`}
+              className="kb-sidebar-project-link"
+              data-testid="sidebar-project-link"
+              title={activeProject.name}
+            >
+              <EntityAvatar
+                name={activeProject.name}
+                identifier={activeProject.key}
+                iconType={activeProject.icon_type ?? 'letters'}
+                iconEmoji={activeProject.icon_emoji}
+                iconUrl={activeProject.icon_url}
+                size="md"
+                testId="sidebar-project-avatar"
+              />
+              <span className="kb-sidebar-project-name">{activeProject.name}</span>
+            </Link>
             <button
               ref={projectSwitcherBtnRef}
               type="button"
-              className="kb-sidebar-project-select-btn"
+              className="kb-sidebar-project-switcher-btn"
               data-testid="sidebar-project-switcher-btn"
               aria-haspopup="menu"
               aria-expanded={projectDropdownOpen}
-              aria-label="Select a project"
+              aria-label="Switch project"
+              title="Switch project"
               onClick={() => {
                 setWorkspaceDropdownOpen(false);
                 setProjectDropdownOpen((prev) => !prev);
               }}
             >
-              <span className="kb-sidebar-project-select-label">Select a project</span>
               <span aria-hidden="true">▾</span>
             </button>
-          )}
 
-          {projectDropdownOpen && (
-            <div
-              className="kb-project-dropdown"
-              data-testid="sidebar-project-dropdown"
-              role="menu"
-              aria-label="Switch project"
-              onKeyDown={(e) => {
-                handleMenuKeyboardNavigation(
-                  e,
-                  () => {
-                    setProjectDropdownOpen(false);
-                  },
-                  projectSwitcherBtnRef.current,
-                );
-              }}
-            >
-              {projectList.map((proj) => {
-                const isSelected = activeProject?.key === proj.key;
-                return (
+            {projectDropdownOpen && (
+              <div
+                className="kb-project-dropdown"
+                data-testid="sidebar-project-dropdown"
+                role="menu"
+                aria-label="Switch project"
+                onKeyDown={(e) => {
+                  handleMenuKeyboardNavigation(
+                    e,
+                    () => {
+                      setProjectDropdownOpen(false);
+                    },
+                    projectSwitcherBtnRef.current,
+                  );
+                }}
+              >
+                {projectList.map((proj) => {
+                  const isSelected = activeProject.key === proj.key;
+                  return (
+                    <button
+                      key={proj.key}
+                      type="button"
+                      role="menuitem"
+                      className={`kb-project-dropdown-item ${
+                        isSelected ? 'kb-project-dropdown-item-active' : ''
+                      }`}
+                      data-testid={`sidebar-project-dropdown-item-${proj.key}`}
+                      onClick={() => {
+                        handleSelectProjectFromSwitcher(proj.key);
+                      }}
+                    >
+                      <span className="kb-project-dropdown-name">
+                        <EntityAvatar
+                          name={proj.name}
+                          identifier={proj.key}
+                          iconType={proj.icon_type ?? 'letters'}
+                          iconEmoji={proj.icon_emoji}
+                          iconUrl={proj.icon_url}
+                          size="sm"
+                          testId={`sidebar-project-dropdown-avatar-${proj.key}`}
+                        />
+                        <span>{proj.name}</span>
+                      </span>
+                      {isSelected && (
+                        <span className="kb-project-dropdown-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {projectList.length === 0 && !canCreateProject && (
+                  <div className="kb-project-dropdown-empty">No accessible projects</div>
+                )}
+                {projectList.length > 0 && canCreateProject && (
+                  <div className="kb-workspace-dropdown-divider" />
+                )}
+                {canCreateProject && (
                   <button
-                    key={proj.key}
                     type="button"
                     role="menuitem"
-                    className={`kb-project-dropdown-item ${
-                      isSelected ? 'kb-project-dropdown-item-active' : ''
-                    }`}
-                    data-testid={`sidebar-project-dropdown-item-${proj.key}`}
+                    className="kb-project-dropdown-create-btn"
+                    data-testid="sidebar-project-dropdown-create-btn"
                     onClick={() => {
-                      handleSelectProjectFromSwitcher(proj.key);
+                      setProjectDropdownOpen(false);
+                      setCreateProjectOpen(true);
                     }}
                   >
-                    <span className="kb-project-dropdown-name">
-                      <EntityAvatar
-                        name={proj.name}
-                        identifier={proj.key}
-                        iconType={proj.icon_type ?? 'letters'}
-                        iconEmoji={proj.icon_emoji}
-                        iconUrl={proj.icon_url}
-                        size="sm"
-                        testId={`sidebar-project-dropdown-avatar-${proj.key}`}
-                      />
-                      <span>{proj.name}</span>
-                    </span>
-                    {isSelected && (
-                      <span className="kb-project-dropdown-check" aria-hidden="true">
-                        ✓
-                      </span>
-                    )}
+                    <span aria-hidden="true">+</span>
+                    <span>Create Project</span>
                   </button>
-                );
-              })}
-              {projectList.length === 0 && !canCreateProject && (
-                <div className="kb-project-dropdown-empty">No accessible projects</div>
-              )}
-              {projectList.length > 0 && canCreateProject && (
-                <div className="kb-workspace-dropdown-divider" />
-              )}
-              {canCreateProject && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="kb-project-dropdown-create-btn"
-                  data-testid="sidebar-project-dropdown-create-btn"
-                  onClick={() => {
-                    setProjectDropdownOpen(false);
-                    setCreateProjectOpen(true);
-                  }}
-                >
-                  <span aria-hidden="true">+</span>
-                  <span>Create Project</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Row 3: Pinned New Work Item Action Bar */}
-        {canCreateWorkItem && (
-          <div className="kb-sidebar-action-bar" data-testid="sidebar-action-bar">
-            <button
-              type="button"
-              className="kb-new-item-btn"
-              data-testid="sidebar-new-item-btn"
-              onClick={handleCreateIssue}
-            >
-              <span aria-hidden="true">+</span>
-              <span>New work item</span>
-            </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Row 4: Isolated Scrollable Navigation Region */}
+        {/* Row 3: Isolated Scrollable Navigation Region */}
         <div className="kb-sidebar-scroll-region" data-testid="sidebar-scroll-region">
           {activeProject ? (
             <>

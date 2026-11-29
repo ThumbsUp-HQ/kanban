@@ -54,6 +54,43 @@
   min-width: 0;
 }
 
+.kb-topbar-new-issue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 var(--space-3);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border: none;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 120ms ease, box-shadow 120ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.kb-topbar-new-issue-btn:hover {
+  background: var(--brand-primary-hover);
+}
+
+.kb-topbar-new-issue-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.kb-topbar-new-issue-plus {
+  font-size: 16px;
+  line-height: 1;
+  font-weight: var(--font-semibold);
+}
+
 .kb-topbar-spacer {
   flex: 1 1 0%;
   min-width: 8px;
@@ -481,7 +518,20 @@
   }
 
   .kb-topbar-spacer {
-    min-width: 4px;
+    min-width: 0;
+  }
+
+  .kb-topbar-new-issue-label {
+    display: none;
+  }
+
+  .kb-topbar-new-issue-btn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: var(--radius-full);
   }
 
   .kb-search-trigger {
@@ -548,6 +598,23 @@
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+  .kb-topbar-spacer {
+    min-width: 0;
+  }
+
+  .kb-topbar-new-issue-label {
+    display: none;
+  }
+
+  .kb-topbar-new-issue-btn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: var(--radius-full);
+  }
+
   .kb-avatar-button {
     min-width: 44px;
     min-height: 44px;

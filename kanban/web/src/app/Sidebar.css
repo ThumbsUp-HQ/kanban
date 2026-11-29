@@ -96,31 +96,6 @@
   white-space: nowrap;
 }
 
-.kb-sidebar-workspace-settings-gear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg-secondary, #4b5563);
-  border-radius: var(--radius-sm, 4px);
-  cursor: pointer;
-  flex-shrink: 0;
-  text-decoration: none;
-  font-size: 14px;
-  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
-}
-
-.kb-sidebar-workspace-settings-gear:hover,
-.kb-sidebar-workspace-settings-gear:focus-visible {
-  background: var(--bg-hover, #f1f3f5);
-  color: var(--fg-primary, #111827);
-  border-color: var(--border-subtle, #e5e7eb);
-}
-
 .kb-sidebar-workspace-switcher-btn {
   display: inline-flex;
   align-items: center;
@@ -214,41 +189,6 @@
   background: var(--bg-hover, #f1f3f5);
   color: var(--fg-primary, #111827);
   border-color: var(--border-subtle, #e5e7eb);
-}
-
-.kb-sidebar-project-select-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2, 8px);
-  width: 100%;
-  min-height: 34px;
-  padding: var(--space-1, 4px) var(--space-2, 8px);
-  border: 1px solid var(--border-subtle, #e5e7eb);
-  border-radius: var(--radius-md, 6px);
-  background: var(--bg-surface-raised, #ffffff);
-  color: var(--fg-secondary, #4b5563);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  box-sizing: border-box;
-  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
-}
-
-.kb-sidebar-project-select-btn:hover,
-.kb-sidebar-project-select-btn:focus-visible,
-.kb-sidebar-project-select-btn[aria-expanded="true"] {
-  background: var(--bg-hover, #f1f3f5);
-  color: var(--fg-primary, #111827);
-  border-color: var(--border-strong, #d1d5db);
-}
-
-.kb-sidebar-project-select-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Workspace & Project Dropdown Menus */
@@ -370,37 +310,7 @@
   color: var(--fg-muted, #525866);
 }
 
-/* Row 3: Pinned Action Bar (+ New work item) */
-.kb-sidebar-action-bar {
-  flex-shrink: 0;
-  padding: var(--space-3, 12px) var(--space-4, 16px);
-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
-  background: var(--bg-surface, #ffffff);
-  box-sizing: border-box;
-}
-
-.kb-new-item-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: var(--space-2, 8px) var(--space-3, 12px);
-  background: var(--accent-primary, #1d4ed8);
-  color: var(--accent-primary-fg, #ffffff);
-  border: none;
-  border-radius: var(--radius-md, 6px);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-
-.kb-new-item-btn:hover {
-  background: var(--brand-primary-hover, #1e40af);
-}
-
-/* Row 4: Isolated Scrollable Navigation Region */
+/* Row 3: Isolated Scrollable Navigation Region */
 .kb-sidebar-scroll-region {
   flex: 1 1 auto;
   min-height: 0;
@@ -656,7 +566,6 @@
 
 @media (max-width: 767px), (pointer: coarse) {
   .kb-sidebar-collapse-btn,
-  .kb-sidebar-workspace-settings-gear,
   .kb-sidebar-workspace-switcher-btn,
   .kb-sidebar-project-switcher-btn {
     min-width: var(--tap-min, 44px);
@@ -665,8 +574,6 @@
 
   .kb-sidebar-workspace-home-link,
   .kb-sidebar-project-link,
-  .kb-sidebar-project-select-btn,
-  .kb-new-item-btn,
   .kb-sidebar-nav-item,
   .kb-project-expand-row,
   .kb-sidebar-about-link,

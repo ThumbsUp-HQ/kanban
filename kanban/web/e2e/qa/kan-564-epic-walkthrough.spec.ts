@@ -503,7 +503,8 @@ test.describe('KAN-564: Epic Roll-Up Integrated Walkthrough', () => {
     expect(scroll0.workspaceBar.top).toBe(0);
     expect(scroll0.projectBar.height).toBe(52);
     expect(scroll0.projectBar.top).toBe(52);
-    expect(scroll0.actionBar.top).toBeGreaterThanOrEqual(104);
+    expect(scroll0.actionBar.height).toBe(-1);
+    await expect(page.getByTestId('topbar-new-issue-btn')).toBeVisible();
     await page.screenshot({
       path: resolve(SCREENSHOTS_DIR, 'e2e-04-sidebar-expanded-scroll0-1440x900.png'),
     });
