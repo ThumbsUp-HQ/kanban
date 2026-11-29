@@ -4,6 +4,10 @@
 
 import { useState, type ReactElement } from 'react';
 import type { BoardWorkflowState } from './boardApi.ts';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 
 export interface HardWipOverrideModalProps {
   isOpen: boolean;
@@ -19,6 +23,11 @@ export const MAX_REASON_LENGTH = 500;
 export function HardWipOverrideModal(props: HardWipOverrideModalProps): ReactElement | null {
   const { isOpen, state, count, onCancel, onSubmit } = props;
   const [reason, setReason] = useState('');
+
+  const backdropDismissProps = useBackdropDismiss(onCancel, {
+    enabled: isOpen,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
 
   if (!isOpen) {
     return null;
@@ -37,7 +46,7 @@ export function HardWipOverrideModal(props: HardWipOverrideModalProps): ReactEle
   };
 
   return (
-    <div className="hard-wip-modal-overlay" onClick={onCancel} role="presentation">
+    <div className="hard-wip-modal-overlay" role="presentation" {...backdropDismissProps}>
       <div
         className="hard-wip-modal"
         role="dialog"

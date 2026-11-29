@@ -16,6 +16,8 @@ import type { IssueDetail } from '../drawer/slots';
 import { DeleteBlastRadiusModal } from './DeleteBlastRadiusModal';
 import { MakeCopyDialog } from './MakeCopyDialog';
 import { archiveIssue, unarchiveIssue } from './actionsApi';
+import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 import './drawerActions.css';
 
 export interface IssueOverflowMenuProps {
@@ -50,6 +52,15 @@ export function IssueOverflowMenu({
   const isArchived = Boolean(issue.archived_at);
 
   // Close menu on Escape or click outside
+  useOutsideClickDismiss({
+    isOpen: menuOpen,
+    refs: [containerRef],
+    onDismiss: () => {
+      setMenuOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
   useEffect(() => {
     if (!menuOpen) return;
 
@@ -59,17 +70,9 @@ export function IssueOverflowMenu({
       }
     }
 
-    function handleClickOutside(e: MouseEvent): void {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    }
-
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handleClickOutside);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handleClickOutside);
     };
   }, [menuOpen]);
 

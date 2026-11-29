@@ -1,4 +1,8 @@
 import React, { useEffect, useState, type JSX } from 'react';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 
 export interface WorkflowStateItem {
   id: string;
@@ -67,6 +71,11 @@ export function TouchReorderPopover({
     };
   }, [isOpen, onClose]);
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) {
     return null;
   }
@@ -106,8 +115,8 @@ export function TouchReorderPopover({
       <div
         className="touch-reorder-backdrop"
         data-testid="touch-reorder-backdrop"
-        onClick={onClose}
         aria-hidden="true"
+        {...backdropDismissProps}
       />
       <div
         role="dialog"

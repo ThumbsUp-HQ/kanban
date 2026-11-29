@@ -4,6 +4,10 @@
 import React, { useState, useEffect, type JSX } from 'react';
 import { copyToClipboard } from '../../utils/clipboard';
 import { buildAgentOnboardingPrompt } from './agentOnboardingPrompt';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './McpConfigSnippetModal.css';
 
 export interface McpConfigSnippetModalProps {
@@ -181,15 +185,16 @@ agy mcp add kanban ${endpointUrl} --auth oauth`;
     }
   };
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   return (
     <div
       className="kb-snippet-modal-backdrop"
       data-testid="mcp-snippet-modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         className="kb-snippet-modal-card"

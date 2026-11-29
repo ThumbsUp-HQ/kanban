@@ -17,6 +17,7 @@ import {
   WIKI_CHAPTERS,
   type WikiChapter,
 } from './docsService';
+import { useBackdropDismiss } from '../../hooks/useBackdropDismiss';
 import './HelpDrawer.css';
 
 export interface HelpDrawerArg {
@@ -244,13 +245,20 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
     }
   };
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () =>
+      typeof document === 'undefined' ||
+      document.querySelector('.field-help-hint-popover, .emoji-hint-popup') === null,
+  });
+
   return (
     <>
       <div
         className="kb-help-drawer-backdrop"
-        onClick={onClose}
         aria-hidden="true"
         data-testid="help-drawer-backdrop"
+        {...backdropDismissProps}
       />
       <aside
         ref={drawerRef}

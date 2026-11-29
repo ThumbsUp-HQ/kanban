@@ -3,6 +3,10 @@
 
 import React, { useState, useEffect, useRef, type JSX } from 'react';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './PersonalSettingsPage.css';
 
 export interface AvatarLightboxModalProps {
@@ -243,6 +247,11 @@ export function AvatarLightboxModal({
     }
   };
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   return (
     <div
       className="kb-avatar-lightbox-backdrop"
@@ -250,11 +259,7 @@ export function AvatarLightboxModal({
       aria-modal="true"
       aria-labelledby="avatar-lightbox-title"
       data-testid="avatar-lightbox-modal"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div className="kb-avatar-lightbox-card">
         <div className="kb-avatar-lightbox-header">

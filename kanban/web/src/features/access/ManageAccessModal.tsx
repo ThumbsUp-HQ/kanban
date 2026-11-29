@@ -19,6 +19,10 @@ import { useOptionalShellPanels } from '../../app/shellPanels';
 import { AgentKillSwitchControl } from './AgentKillSwitchControl';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import type { AccessManifest } from './types';
 import './ManageAccessModal.css';
 
@@ -86,13 +90,6 @@ export function ManageAccessModal({
     setSearchQuery('');
     setStatusMessage(null);
     onClose();
-  };
-
-  const handleBackdropClick = (): void => {
-    if (document.querySelector('.kb-help-drawer') || document.querySelector('.field-help-hint-popover')) {
-      return;
-    }
-    handleClose();
   };
 
   // Query eligible workspace principals
@@ -173,6 +170,14 @@ export function ManageAccessModal({
     },
   });
 
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
+    enabled: isOpen,
+    shouldDismiss: () =>
+      !grantMutation.isPending &&
+      !revokeMutation.isPending &&
+      !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) {
     return null;
   }
@@ -249,9 +254,9 @@ export function ManageAccessModal({
     <>
       <div
         className="manage-access-backdrop"
-        onClick={handleBackdropClick}
         aria-hidden="true"
         data-testid="manage-access-backdrop"
+        {...backdropDismissProps}
       />
       <div
         ref={modalRef}

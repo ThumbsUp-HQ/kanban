@@ -770,7 +770,8 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
 
       // Click outside
       act(() => {
-        fireEvent.click(document.body);
+        fireEvent.mouseDown(document.body);
+        fireEvent.mouseUp(document.body);
       });
 
       await waitFor(() => {
@@ -1759,7 +1760,8 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(dropdown).toBeDefined();
 
       // Click outside search container
-      fireEvent.click(document.body);
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseUp(document.body);
       expect(screen.queryByTestId('docs-search-results')).toBeNull();
 
       unmount();

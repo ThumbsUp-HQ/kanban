@@ -11,6 +11,10 @@ import React, { useState, useEffect, useRef, type JSX, type SyntheticEvent } fro
 import { getCsrfToken } from '../../api/client';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import type { ActiveFilters } from './FilterDisplayBar';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './CsvImportExportModal.css';
 
 export interface CsvImportDiffItem {
@@ -115,15 +119,10 @@ export function CsvImportExportModal({
     };
   }, [isOpen, onClose]);
 
-  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>): void => {
-    if (e.target === e.currentTarget) {
-      // Yield backdrop close when HelpDrawer is open above modal (KAN-483)
-      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop')) {
-        return;
-      }
-      onClose();
-    }
-  };
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isExporting && !isImporting && !isTopLevelOverlayOpen(),
+  });
 
   if (!isOpen) return null;
 
@@ -326,7 +325,7 @@ export function CsvImportExportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="csv-modal-title"
-      onClick={handleBackdropClick}
+      {...backdropDismissProps}
     >
       <div className="kb-csv-modal-dialog">
         <div className="kb-csv-modal-header">

@@ -1892,6 +1892,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
       fireEvent.keyDown(window, { key: 'Escape' });
       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
       fireEvent.mouseDown(document.body);
+      fireEvent.mouseUp(document.body);
 
       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
       fireEvent.click(screen.getByRole('menuitem', { name: /Create New Workspace/i }));
@@ -2249,6 +2250,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
       const avatarBtn = screen.getByRole('button', { name: /User menu|Account|Profile|admin/i });
       fireEvent.click(avatarBtn);
       fireEvent.mouseDown(document.body);
+      fireEvent.mouseUp(document.body);
       fireEvent.click(avatarBtn);
       const logoutItem = screen.getByRole('menuitem', { name: /Sign out|Log out/i });
       fireEvent.click(logoutItem);

@@ -19,6 +19,10 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
 import { isAal2StepUpCancelled } from '../../api/client';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './aiStudio.css';
 
 interface CardTestStatus {
@@ -54,6 +58,15 @@ export function AiStudioPage({
   const [editingProvider, setEditingProvider] = useState<ProviderConfigPublic | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const [providerToDelete, setProviderToDelete] = useState<ProviderConfigPublic | null>(null);
+  const deleteBackdropProps = useBackdropDismiss(
+    () => {
+      setProviderToDelete(null);
+    },
+    {
+      enabled: providerToDelete !== null,
+      shouldDismiss: () => !isTopLevelOverlayOpen(),
+    },
+  );
 
   const [reloadCounter, setReloadCounter] = useState<number>(0);
   const recentSavedRef = useRef<Map<string, ProviderConfigPublic>>(new Map());
@@ -565,6 +578,7 @@ export function AiStudioPage({
           aria-labelledby="delete-provider-title"
           className="kb-modal-backdrop"
           data-testid="delete-provider-modal"
+          {...deleteBackdropProps}
         >
           <div className="kb-modal-card">
             <h2 id="delete-provider-title" className="kb-delete-modal-title">

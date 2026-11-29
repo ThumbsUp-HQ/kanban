@@ -10,6 +10,10 @@ import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } fro
 import { useNavigate } from 'react-router';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './CreateProjectModal.css';
 
 export interface CreatedProject {
@@ -113,6 +117,11 @@ export function CreateProjectModal({
     resetForm();
     onClose();
   };
+
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -262,11 +271,7 @@ export function CreateProjectModal({
     <div
       className="kb-create-project-scrim"
       data-testid="create-project-scrim"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          handleClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         role="dialog"

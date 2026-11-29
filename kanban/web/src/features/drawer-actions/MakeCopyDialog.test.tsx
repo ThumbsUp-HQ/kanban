@@ -373,5 +373,29 @@ describe('MakeCopyDialog (KB-P3-43, S7.2 8n)', () => {
       fireEvent.click(backdrop);
       expect(onClose).toHaveBeenCalledTimes(2);
     });
+
+    it('blocks sloppy highlight drag from dialog onto backdrop and allows subsequent clean click (KAN-559)', () => {
+      const onClose = vi.fn();
+      renderComponent({ open: true, onClose });
+
+      const backdrop = screen.getByTestId('make-copy-backdrop');
+      const preview = screen.getByTestId('copy-preview-title');
+
+      fireEvent.pointerDown(preview, { button: 0 });
+      fireEvent.mouseDown(preview, { button: 0 });
+      fireEvent.pointerUp(backdrop, { button: 0 });
+      fireEvent.mouseUp(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { button: 0, detail: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+
+      fireEvent.pointerDown(backdrop, { button: 0 });
+      fireEvent.mouseDown(backdrop, { button: 0 });
+      fireEvent.pointerUp(backdrop, { button: 0 });
+      fireEvent.mouseUp(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { button: 0, detail: 1 });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });

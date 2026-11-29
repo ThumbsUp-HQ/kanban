@@ -21,6 +21,10 @@ import { OutlineAndVersionsRail } from './OutlineAndVersionsRail';
 import { SelectionToIssueToolbar } from './SelectionToIssueToolbar';
 import { useProjectRouteContext } from '../../app/ProjectRouteContext';
 import { useFocusTrap } from '../drawer/useFocusTrap';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './DocsWorkspaceView.css';
 
 export function DocsWorkspaceView(): JSX.Element {
@@ -77,6 +81,7 @@ export function DocsWorkspaceView(): JSX.Element {
       }
     };
     window.addEventListener('keydown', handleKeyDown);
+
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -90,6 +95,7 @@ export function DocsWorkspaceView(): JSX.Element {
       setIsMobile(window.innerWidth <= 1024);
     }
     window.addEventListener('resize', handleResize);
+
     return () => {
       window.removeEventListener('resize', handleResize);
     };
@@ -156,6 +162,17 @@ export function DocsWorkspaceView(): JSX.Element {
     }, 4000);
   }, []);
 
+  const sheetBackdropProps = useBackdropDismiss(
+    () => {
+      setIsTreeSheetOpen(false);
+      setIsRailSheetOpen(false);
+    },
+    {
+      enabled: isMobile && (isTreeSheetOpen || isRailSheetOpen),
+      shouldDismiss: () => !isTopLevelOverlayOpen(),
+    },
+  );
+
   return (
     <div className="docs-workspace-view" data-testid="docs-workspace-view">
       <h1 className="sr-only">Documentation - {pageData?.title ?? 'Workspace Docs'}</h1>
@@ -202,11 +219,8 @@ export function DocsWorkspaceView(): JSX.Element {
         {isMobile && (isTreeSheetOpen || isRailSheetOpen) && (
           <div
             className="docs-sheet-backdrop"
-            onClick={() => {
-              setIsTreeSheetOpen(false);
-              setIsRailSheetOpen(false);
-            }}
             data-testid="docs-sheet-backdrop"
+            {...sheetBackdropProps}
           />
         )}
 

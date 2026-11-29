@@ -355,6 +355,8 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
     expect(screen.getByTestId('link-graph-popover')).toBeDefined();
 
     fireEvent.mouseDown(document.body);
+    expect(screen.getByTestId('link-graph-popover')).toBeDefined();
+    fireEvent.mouseUp(document.body);
     expect(screen.queryByTestId('link-graph-popover')).toBeNull();
   });
 
@@ -659,8 +661,10 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
 
       // Click inside drawer or backdrop - popover must yield and remain open
       fireEvent.mouseDown(drawer);
+      fireEvent.mouseUp(drawer);
       expect(screen.getByTestId('link-graph-popover')).toBeDefined();
       fireEvent.mouseDown(backdrop);
+      fireEvent.mouseUp(backdrop);
       expect(screen.getByTestId('link-graph-popover')).toBeDefined();
 
       // Remove HelpDrawer from DOM

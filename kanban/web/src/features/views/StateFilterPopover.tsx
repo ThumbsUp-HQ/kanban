@@ -32,6 +32,8 @@ import {
   type ProjectStateFilterPreference,
 } from './issueFilterCookie';
 import { normalizeStateKey, type IssueItem, type StateSummary } from './viewsApi';
+import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 
 export const MAX_STATE_SEARCH_LENGTH = 128;
 
@@ -145,20 +147,15 @@ export function StateFilterPopover({
     };
   }, [isOpen]);
 
-  // Close on outside pointerdown
-  useEffect(() => {
-    if (!isOpen) return;
-    const handlePointerDown = (e: PointerEvent | MouseEvent): void => {
-      const target = e.target as Node | null;
-      if (containerRef.current && target && !containerRef.current.contains(target)) {
-        setOpenState(false, false);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-    };
-  }, [isOpen, setOpenState]);
+  // Close on outside press and release
+  useOutsideClickDismiss({
+    isOpen,
+    refs: [containerRef],
+    onDismiss: () => {
+      setOpenState(false, false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
 
   const filteredStates = useMemo(() => {
     const q = stateSearch.trim().toLowerCase();

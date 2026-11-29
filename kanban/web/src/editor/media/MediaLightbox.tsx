@@ -12,6 +12,10 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { MediaViewport, type MediaBackdropKind } from './MediaViewport';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './MediaViewport.css';
 
 export interface MediaLightboxProps {
@@ -69,6 +73,11 @@ export function MediaLightbox({
     };
   }, [isOpen, onClose, triggerRef]);
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) {
     return null;
   }
@@ -79,11 +88,7 @@ export function MediaLightbox({
       role="dialog"
       aria-modal="true"
       aria-label="Media Lightbox"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div className="media-lightbox-content">
         <button

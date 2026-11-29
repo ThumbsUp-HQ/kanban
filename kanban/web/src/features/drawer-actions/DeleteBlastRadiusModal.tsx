@@ -17,6 +17,10 @@ import {
   fetchDeletePreview,
   type BlastRadiusResponse,
 } from './actionsApi';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './drawerActions.css';
 
 export interface DeleteBlastRadiusModalProps {
@@ -129,6 +133,11 @@ export function DeleteBlastRadiusModal({
     },
   });
 
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
+    enabled: open,
+    shouldDismiss: () => !deleteMutation.isPending && !isTopLevelOverlayOpen(),
+  });
+
   if (!open) return null;
 
   const blast = currentBlast ?? previewData;
@@ -147,7 +156,7 @@ export function DeleteBlastRadiusModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={handleClose} data-testid="delete-blast-backdrop">
+    <div className="modal-backdrop" data-testid="delete-blast-backdrop" {...backdropDismissProps}>
       <div
         className="modal-card blast-radius-modal"
         role="dialog"

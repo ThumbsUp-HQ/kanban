@@ -184,6 +184,8 @@ describe('NotificationsBell & Feed Tray', () => {
     expect(await screen.findByTestId('notifications-tray')).toBeDefined();
 
     fireEvent.mouseDown(document.body);
+    expect(screen.getByTestId('notifications-tray')).toBeDefined();
+    fireEvent.mouseUp(document.body);
     expect(screen.queryByTestId('notifications-tray')).toBeNull();
   });
 

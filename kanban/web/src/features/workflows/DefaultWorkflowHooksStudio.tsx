@@ -8,6 +8,10 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
+import {
   fetchDefaultWorkflowHooks,
   createDefaultWorkflowHook,
   updateDefaultWorkflowHook,
@@ -47,6 +51,16 @@ export function DefaultWorkflowHooksStudio({
   const [editingTemplate, setEditingTemplate] = useState<DefaultWorkflowHook | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const backdropDismissProps = useBackdropDismiss(
+    () => {
+      setDialogOpen(false);
+    },
+    {
+      enabled: dialogOpen,
+      shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+    },
+  );
 
   // Form fields
   const [formName, setFormName] = useState('');
@@ -587,7 +601,7 @@ export function DefaultWorkflowHooksStudio({
         <div
           className="workflow-modal-backdrop"
           role="presentation"
-          onClick={() => { setDialogOpen(false); }}
+          {...backdropDismissProps}
         >
           <div
             className="workflow-dialog"

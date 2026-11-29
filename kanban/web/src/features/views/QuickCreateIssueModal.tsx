@@ -5,6 +5,10 @@ import { useFocusTrap } from '../drawer/useFocusTrap';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { useOptionalShellPanels } from '../../app/shellPanels';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './filterBulk.css';
 
 export interface QuickCreateIssueModalProps {
@@ -185,18 +189,33 @@ export function QuickCreateIssueModal({
     };
   }, [isOpen, handleClose]);
 
-  const handleOverlayClick = (
-    e: React.MouseEvent<HTMLDivElement>,
-    onDismiss: () => void,
-  ): void => {
-    if (e.target === e.currentTarget) {
-      // Yield backdrop close when HelpDrawer or its backdrop is open above modal (KAN-480)
-      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop')) {
-        return;
-      }
-      onDismiss();
+  const handleDone = useCallback((): void => {
+    setSummary('');
+    setDescription('');
+    if (summaryInputRef.current) {
+      summaryInputRef.current.value = '';
     }
-  };
+    if (descriptionInputRef.current) {
+      descriptionInputRef.current.value = '';
+    }
+    setDueDate('');
+    setParentKey('');
+    setIsDraft(false);
+    setPostCreateData(null);
+    handleClose();
+  }, [handleClose]);
+
+  const postCreateBackdropProps = useBackdropDismiss(handleDone, {
+    enabled: isOpen && postCreateData !== null,
+    backdropRef: modalContainerRef,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
+  const mainBackdropProps = useBackdropDismiss(handleClose, {
+    enabled: isOpen && postCreateData === null,
+    backdropRef: modalContainerRef,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
 
   // Sync programmatic .value and native input/change events for automation / DevTools fill()
   useEffect(() => {
@@ -227,22 +246,6 @@ export function QuickCreateIssueModal({
   if (!isOpen) {
     return null;
   }
-
-  const handleDone = (): void => {
-    setSummary('');
-    setDescription('');
-    if (summaryInputRef.current) {
-      summaryInputRef.current.value = '';
-    }
-    if (descriptionInputRef.current) {
-      descriptionInputRef.current.value = '';
-    }
-    setDueDate('');
-    setParentKey('');
-    setIsDraft(false);
-    setPostCreateData(null);
-    handleClose();
-  };
 
   const handleCreateAnother = (): void => {
     setSummary('');
@@ -411,15 +414,16 @@ export function QuickCreateIssueModal({
   if (postCreateData) {
     return (
       <div
-        ref={modalContainerRef}
+        {...postCreateBackdropProps}
+        ref={(el) => {
+          modalContainerRef.current = el;
+          postCreateBackdropProps.ref(el);
+        }}
         className="quick-create-modal-overlay"
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-create-post-title"
         data-testid="quick-create-post-dialog"
-        onClick={(e) => {
-          handleOverlayClick(e, handleDone);
-        }}
       >
         <div className="quick-create-modal quick-create-modal--post">
           <div className="quick-create-header">
@@ -484,15 +488,16 @@ export function QuickCreateIssueModal({
   // --------------------------------------------------------------------------
   return (
     <div
-      ref={modalContainerRef}
+      {...mainBackdropProps}
+      ref={(el) => {
+        modalContainerRef.current = el;
+        mainBackdropProps.ref(el);
+      }}
       className="quick-create-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-create-title"
       data-testid="quick-create-modal"
-      onClick={(e) => {
-        handleOverlayClick(e, handleClose);
-      }}
     >
       <div className="quick-create-modal">
         <div className="quick-create-header">

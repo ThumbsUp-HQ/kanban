@@ -230,8 +230,10 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
     fireEvent.keyDown(screen.getByTestId('issue-overflow-menu'), { key: 'Tab' });
     expect(screen.getByTestId('issue-overflow-menu')).toBeDefined();
 
-    // Mousedown outside
+    // Outside press and release
     fireEvent.mouseDown(document.body);
+    expect(screen.getByTestId('issue-overflow-menu')).toBeDefined();
+    fireEvent.mouseUp(document.body);
     expect(screen.queryByTestId('issue-overflow-menu')).toBeNull();
   });
 

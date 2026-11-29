@@ -2443,7 +2443,10 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
       fireEvent.keyDown(menu, { key: 'ArrowUp' });
 
       // Outside click
-      fireEvent.mouseDown(screen.getByTestId('outside-area'));
+      const outsideArea = screen.getByTestId('outside-area');
+      fireEvent.mouseDown(outsideArea);
+      expect(screen.getByRole('menu')).toBeDefined();
+      fireEvent.mouseUp(outsideArea);
       expect(screen.queryByRole('menu')).toBeNull();
 
       // Email fallback for initial

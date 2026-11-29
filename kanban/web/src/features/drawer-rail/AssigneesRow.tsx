@@ -6,6 +6,8 @@ import {
   fetchAssigneeSuggestions,
 } from './railApi';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 
 export interface AssigneesRowProps {
   issue: IssueDetail;
@@ -95,16 +97,15 @@ export function AssigneesRow({
   }, [query, isOpen, projectKey, fetchSuggestions]);
 
   // Click outside listener
-  useEffect(() => {
-    const handleOutsideClick = (e: MouseEvent): void => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-        setSuggestions([]);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => { document.removeEventListener('mousedown', handleOutsideClick); };
-  }, []);
+  useOutsideClickDismiss({
+    isOpen,
+    refs: [containerRef],
+    onDismiss: () => {
+      setIsOpen(false);
+      setSuggestions([]);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
 
   const totalCount = assignees.length;
   const freeTextCount = assignees.filter((a) => a.kind === 'free_text').length;

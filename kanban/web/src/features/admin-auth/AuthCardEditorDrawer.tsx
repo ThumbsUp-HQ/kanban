@@ -6,6 +6,10 @@ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
+import {
   Google,
   GitHub,
   ActiveDirectory,
@@ -335,6 +339,11 @@ export function AuthCardEditorDrawer({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, onClose]);
+
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
 
   if (!isOpen) return null;
 
@@ -767,7 +776,7 @@ export function AuthCardEditorDrawer({
   );
 
   return (
-    <div className="auth-drawer-backdrop" onClick={onClose} role="presentation">
+    <div className="auth-drawer-backdrop" role="presentation" {...backdropDismissProps}>
       <div
         ref={drawerRef}
         className="auth-editor-drawer"

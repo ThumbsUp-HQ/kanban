@@ -1065,6 +1065,8 @@ describe('Sidebar', () => {
     });
     expect(screen.getByRole('menu')).toBeDefined();
     fireEvent.mouseDown(document.body);
+    expect(screen.getByRole('menu')).toBeDefined();
+    fireEvent.mouseUp(document.body);
     expect(screen.queryByRole('menu')).toBeNull();
 
     unmount();

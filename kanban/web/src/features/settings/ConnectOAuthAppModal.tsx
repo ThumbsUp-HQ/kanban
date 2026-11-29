@@ -6,6 +6,10 @@ import { Link } from 'react-router';
 import { copyToClipboard } from '../../utils/clipboard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './ConnectOAuthAppModal.css';
 
 export interface ConnectOAuthAppModalProps {
@@ -217,15 +221,16 @@ ${resourceUrl}
 # Click 'Connect'. When prompted, sign into 👍kanban and click 'Approve' on the consent screen.`;
   }
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   return (
     <div
       className="kb-connect-oauth-backdrop"
       data-testid="connect-oauth-modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         className="kb-connect-oauth-card"
