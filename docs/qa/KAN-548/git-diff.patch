@@ -21,10 +21,18 @@ index 6433c68f..d3d2477f 100644
    3. `repo_grep(pattern, path="")`: Literal fixed-string search up to 200 characters across non-secret files, capped at 50 matches.
    4. `repo_git_log(path="", max_commits=20)`: Retrieves commit log history (up to 50 commits) leading up to `head_commit`.
 diff --git a/agent/gates/runner.py b/agent/gates/runner.py
-index 02625992..ec975d42 100644
+index 02625992..15e4a90f 100644
 --- a/agent/gates/runner.py
 +++ b/agent/gates/runner.py
-@@ -50,7 +50,16 @@ async def _load_issue_comments(session: Any, issue_id: uuid.UUID) -> list[dict[s
+@@ -18,6 +18,7 @@ from agent.gates.worker import GateWorker, HarnessRegistry
+ from database.models.agent_definition import AgentDefinition
+ from database.models.ai import AIProviderConfig
+ from database.models.issues import Issue, IssueComment
++from database.models.principals import Principal
+ from database.models.projects import Project, WorkflowState
+ from database.models.repo_binding import ProjectRepoBinding
+ from database.models.workflow import (
+@@ -50,7 +51,22 @@ async def _load_issue_comments(session: Any, issue_id: uuid.UUID) -> list[dict[s
          (
              await session.execute(
                  select(IssueComment)
@@ -38,11 +46,17 @@ index 02625992..ec975d42 100644
 +                            AgentDefinition.principal_id.is_not(None),
 +                        )
 +                    ),
++                    IssueComment.author_id.not_in(
++                        select(Principal.id).where(
++                            Principal.workspace_id == IssueComment.workspace_id,
++                            Principal.principal_type.in_(("AGENT", "SERVICE_PRINCIPAL")),
++                        )
++                    ),
 +                )
                  .order_by(IssueComment.created_at.asc())
                  .limit(MAX_GATE_COMMENTS)
              )
-@@ -391,6 +400,10 @@ class GateWorkerRunner:
+@@ -391,6 +407,10 @@ class GateWorkerRunner:
                  "system_instructions_md": (agent_def.system_instructions_md if agent_def else ""),
                  "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
              }
@@ -1090,7 +1104,7 @@ index 8250cf70..d42dcf03 100644
  
  def _enforce_strict_dict(node: dict[str, Any]) -> None:
 diff --git a/agent/tests/gates/test_gate_runner_context_loading.py b/agent/tests/gates/test_gate_runner_context_loading.py
-index afa03c6b..65902dd3 100644
+index afa03c6b..143de970 100644
 --- a/agent/tests/gates/test_gate_runner_context_loading.py
 +++ b/agent/tests/gates/test_gate_runner_context_loading.py
 @@ -8,6 +8,7 @@ from typing import Any
@@ -1101,7 +1115,7 @@ index afa03c6b..65902dd3 100644
  
  from agent.context.repo_context import RepoContext as ResolvedRepoContext
  from agent.context.repo_context import RepoContextResolutionError
-@@ -133,3 +134,19 @@ async def test_resolve_workspace_and_admin_paths() -> None:
+@@ -133,3 +134,20 @@ async def test_resolve_workspace_and_admin_paths() -> None:
      assert await looked_up._resolve_workspace_and_admin() == (ws, pid)  # noqa: SLF001
      broken = GateWorkerRunner(session_factory=_engine_factory(ws, pid, fail=True))
      assert await broken._resolve_workspace_and_admin() == (None, None)  # noqa: SLF001
@@ -1120,6 +1134,7 @@ index afa03c6b..65902dd3 100644
 +    sql = str(stmt.compile(dialect=dialect))
 +    assert "NOT IN" in sql
 +    assert "agent_definitions.principal_id IS NOT NULL" in sql
++    assert "principals.principal_type IN" in sql
 +    assert sql.index("NOT IN") < sql.index("LIMIT")
 diff --git a/agent/tests/gates/test_gate_runner_rls_session.py b/agent/tests/gates/test_gate_runner_rls_session.py
 index ce2a9729..366c66f5 100644

@@ -149,4 +149,5 @@ async def test_load_issue_comments_sql_excludes_agent_authors_before_limit() -> 
     sql = str(stmt.compile(dialect=dialect))
     assert "NOT IN" in sql
     assert "agent_definitions.principal_id IS NOT NULL" in sql
+    assert "principals.principal_type IN" in sql
     assert sql.index("NOT IN") < sql.index("LIMIT")

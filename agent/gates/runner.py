@@ -18,6 +18,7 @@ from agent.gates.worker import GateWorker, HarnessRegistry
 from database.models.agent_definition import AgentDefinition
 from database.models.ai import AIProviderConfig
 from database.models.issues import Issue, IssueComment
+from database.models.principals import Principal
 from database.models.projects import Project, WorkflowState
 from database.models.repo_binding import ProjectRepoBinding
 from database.models.workflow import (
@@ -57,6 +58,12 @@ async def _load_issue_comments(session: Any, issue_id: uuid.UUID) -> list[dict[s
                         select(AgentDefinition.principal_id).where(
                             AgentDefinition.workspace_id == IssueComment.workspace_id,
                             AgentDefinition.principal_id.is_not(None),
+                        )
+                    ),
+                    IssueComment.author_id.not_in(
+                        select(Principal.id).where(
+                            Principal.workspace_id == IssueComment.workspace_id,
+                            Principal.principal_type.in_(("AGENT", "SERVICE_PRINCIPAL")),
                         )
                     ),
                 )
