@@ -11,7 +11,9 @@ import React, {
 import { useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
+import { apiClient } from '../../api/client';
 import { qk } from '../../api/queryKeys';
+import type { IssueDetail } from '../drawer/slots';
 import { BoardView, type BoardViewProps } from '../board/BoardView.tsx';
 import type { BoardIssue, BoardWorkflowState, StateGroup } from '../board/boardApi.ts';
 import { ListView, type IssueSortOption, sortIssuesList } from './ListView';
@@ -1273,7 +1275,69 @@ export function IssuesWorkspaceRoute({
     return sortIssuesList(filteredIssues, railSortBy, railSortDir);
   }, [filteredIssues, railSortBy, railSortDir]);
 
-  // Active peek key for 3-pane split list view (auto-selecting first issue if none specified, unless mobile/landscape or explicitly closed)
+  const [resolvedRemotePeekKey, setResolvedRemotePeekKey] = useState<string | null>(null);
+  const [failedRemotePeekKey, setFailedRemotePeekKey] = useState<string | null>(null);
+
+  const isPeekInAllIssues = Boolean(
+    peekParam && peekParam !== 'none' && issues.some((i) => i.key === peekParam),
+  );
+  const cachedPeekIssue =
+    peekParam && peekParam !== 'none'
+      ? queryClient.getQueryData<IssueDetail>(qk.issue(peekParam))
+      : undefined;
+  const isPeekCachedValid = cachedPeekIssue?.key === peekParam;
+  const isPeekPendingRemote = Boolean(
+    isLiveMode &&
+    layout === 'list' &&
+    peekParam &&
+    peekParam !== 'none' &&
+    !isPeekInAllIssues &&
+    !isPeekCachedValid &&
+    resolvedRemotePeekKey !== peekParam &&
+    failedRemotePeekKey !== peekParam,
+  );
+  const isValidPeekOutsideFilter =
+    isPeekInAllIssues || isPeekCachedValid || resolvedRemotePeekKey === peekParam;
+
+  useEffect(() => {
+    if (
+      !isLiveMode ||
+      layout !== 'list' ||
+      !peekParam ||
+      peekParam === 'none' ||
+      isPeekInAllIssues ||
+      isPeekCachedValid
+    ) {
+      return;
+    }
+    let active = true;
+    const targetKey = peekParam;
+    void apiClient
+      .get('/api/v1/issues/{issue_key}', {
+        params: { issue_key: targetKey },
+        query: { lod: 'full' },
+      })
+      .then((res) => {
+        if (!active) return;
+        const detail = res as unknown as IssueDetail | undefined;
+        if (detail?.key) {
+          queryClient.setQueryData<IssueDetail>(qk.issue(targetKey), detail);
+          setResolvedRemotePeekKey(targetKey);
+        } else {
+          setFailedRemotePeekKey(targetKey);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setFailedRemotePeekKey(targetKey);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isLiveMode, layout, peekParam, isPeekInAllIssues, isPeekCachedValid, queryClient]);
+
+  // Active peek key for 3-pane split list view (preserving valid Done items hidden by filter)
   const activePeekKey = useMemo(() => {
     const firstRailIssue = sortedRailIssues[0];
     if (sortedRailIssues.length === 0 || !firstRailIssue) {
@@ -1295,7 +1359,7 @@ export function IssuesWorkspaceRoute({
         return null;
       }
       const existsInList = sortedRailIssues.some((i) => i.key === peekParam);
-      if (existsInList) {
+      if (existsInList || isValidPeekOutsideFilter || isPeekPendingRemote) {
         return peekParam;
       }
       if (isMobileViewport || isExplicitlyClosed) {
@@ -1307,7 +1371,20 @@ export function IssuesWorkspaceRoute({
       return null;
     }
     return firstRailIssue.key;
-  }, [peekParam, isMobileViewport, closedSplitKey, sortedRailIssues]);
+  }, [
+    peekParam,
+    isMobileViewport,
+    closedSplitKey,
+    sortedRailIssues,
+    isValidPeekOutsideFilter,
+    isPeekPendingRemote,
+  ]);
+
+  const isActivePeekHiddenByFilter = Boolean(
+    activePeekKey &&
+    !sortedRailIssues.some((i) => i.key === activePeekKey) &&
+    isValidPeekOutsideFilter,
+  );
 
   useEffect(() => {
     const firstRailIssue = sortedRailIssues[0];
@@ -1317,14 +1394,24 @@ export function IssuesWorkspaceRoute({
       peekParam &&
       peekParam !== 'none' &&
       firstRailIssue &&
-      !sortedRailIssues.some((i) => i.key === peekParam)
+      !sortedRailIssues.some((i) => i.key === peekParam) &&
+      !isValidPeekOutsideFilter &&
+      !isPeekPendingRemote
     ) {
       const firstIssueKey = firstRailIssue.key;
       queueMicrotask(() => {
         handleOpenPeek(firstIssueKey);
       });
     }
-  }, [layout, isMobileViewport, peekParam, sortedRailIssues, handleOpenPeek]);
+  }, [
+    layout,
+    isMobileViewport,
+    peekParam,
+    sortedRailIssues,
+    handleOpenPeek,
+    isValidPeekOutsideFilter,
+    isPeekPendingRemote,
+  ]);
 
   const splitLayoutRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -1547,6 +1634,25 @@ export function IssuesWorkspaceRoute({
             aria-live="polite"
           >
             Loading additional issues...
+          </div>
+        )}
+        {layout === 'list' && isActivePeekHiddenByFilter && (
+          <div
+            className="issues-hidden-peek-banner"
+            data-testid="hidden-peek-filter-banner"
+            role="status"
+          >
+            <span className="issues-hidden-peek-banner__text">
+              Showing Done item hidden by list filter
+            </span>
+            <button
+              type="button"
+              className="issues-hidden-peek-banner__btn"
+              data-testid="hidden-peek-show-all-btn"
+              onClick={handleShowAllStates}
+            >
+              Show all states
+            </button>
           </div>
         )}
         {/* 1. Filter and Display Bar */}

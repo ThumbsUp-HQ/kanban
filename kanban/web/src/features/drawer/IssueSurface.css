@@ -1079,6 +1079,47 @@
   color: var(--fg-primary, #f8fafc);
 }
 
+.surface__description-textarea--drag-over {
+  outline: 2px dashed var(--accent-primary, #3b82f6);
+  outline-offset: -2px;
+  background: var(--bg-hover, rgba(59, 130, 246, 0.08));
+}
+
+.surface__description-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger-fg, #dc2626);
+  font-size: 13px;
+}
+
+.surface__description-error-dismiss {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm, 4px);
+  color: inherit;
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.surface__description-error-dismiss::before {
+  content: "\00d7";
+  font-size: 14px;
+  line-height: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .surface--drawer,
   .surface--full,

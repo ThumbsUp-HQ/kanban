@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import re
 import warnings
 from dataclasses import dataclass
 from typing import Final
@@ -16,7 +17,7 @@ from PIL import Image, ImageSequence
 from kanban.api.problems import ProblemException
 from kanban.attachments.sniff import MAX_ATTACHMENT_BYTES
 from kanban.content.svg_dag import SvgSanitizeError
-from kanban.content.svg_sanitizer import sanitize_svg
+from kanban.content.svg_sanitizer import DEFAULT_MAX_SVG_BYTES, sanitize_svg
 
 MAX_IMAGE_PIXELS: Final[int] = 40_000_000  # 40 MP exact
 MAX_DIMENSION: Final[int] = 16_384  # 16,384 px max width or height
@@ -58,10 +59,35 @@ class ProcessedAttachment:
     blob_sha256: bytes
 
 
+_SVG_PX_DIM_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _parse_svg_px_dimension(raw: str) -> int | None:
+    """Parse numeric or px SVG dimension returning positive integer pixels."""
+    match = _SVG_PX_DIM_RE.match(raw)
+    if match is None:
+        return None
+    val = float(match.group(1))
+    if val <= 0:
+        return None
+    return max(1, round(val))
+
+
 def _process_svg(raw_bytes: bytes) -> ProcessedAttachment:
-    """Sanitize SVG XML, enforce byte size, and extract optional dimensions."""
+    """Sanitize SVG XML, enforce 2 MiB byte size, and extract px/viewBox dimensions."""
+    if len(raw_bytes) > DEFAULT_MAX_SVG_BYTES:
+        raise ProblemException(
+            code="PAYLOAD_TOO_LARGE",
+            status=413,
+            title="Payload Too Large",
+            detail=f"SVG attachment exceeds maximum {DEFAULT_MAX_SVG_BYTES} bytes",
+        )
+
     try:
-        clean_svg_str = sanitize_svg(raw_bytes, max_bytes=MAX_ATTACHMENT_BYTES)
+        clean_svg_str = sanitize_svg(raw_bytes, max_bytes=DEFAULT_MAX_SVG_BYTES)
     except SvgSanitizeError as exc:
         raise ProblemException(
             code="SVG_UNSAFE",
@@ -71,24 +97,30 @@ def _process_svg(raw_bytes: bytes) -> ProcessedAttachment:
         ) from exc
 
     clean_bytes = clean_svg_str.encode("utf-8")
-    if len(clean_bytes) > MAX_ATTACHMENT_BYTES:
+    if len(clean_bytes) > DEFAULT_MAX_SVG_BYTES:
         raise ProblemException(
             code="PAYLOAD_TOO_LARGE",
             status=413,
             title="Payload Too Large",
-            detail="Sanitized SVG exceeds maximum 25 MiB limit",
+            detail=f"Sanitized SVG exceeds maximum {DEFAULT_MAX_SVG_BYTES} bytes",
         )
 
     pixel_w: int | None = None
     pixel_h: int | None = None
     try:
         root = DefusedET.fromstring(clean_svg_str)
-        w_str = root.get("width", "").strip()
-        h_str = root.get("height", "").strip()
-        if w_str.isdigit() and int(w_str) > 0:
-            pixel_w = int(w_str)
-        if h_str.isdigit() and int(h_str) > 0:
-            pixel_h = int(h_str)
+        pixel_w = _parse_svg_px_dimension(root.get("width", ""))
+        pixel_h = _parse_svg_px_dimension(root.get("height", ""))
+        if pixel_w is None or pixel_h is None:
+            vb_parts = [p for p in re.split(r"[\s,]+", root.get("viewBox", "").strip()) if p]
+            viewbox_parts_count = 4
+            if len(vb_parts) == viewbox_parts_count:
+                vb_w = _parse_svg_px_dimension(vb_parts[2])
+                vb_h = _parse_svg_px_dimension(vb_parts[3])
+                if pixel_w is None and vb_w is not None:
+                    pixel_w = vb_w
+                if pixel_h is None and vb_h is not None:
+                    pixel_h = vb_h
     except Exception:  # noqa: BLE001, S110
         pass
 

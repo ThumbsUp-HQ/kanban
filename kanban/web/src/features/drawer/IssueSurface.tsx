@@ -52,6 +52,7 @@ import {
 import { pruneHiddenDom } from '../../editor/clipboard/hiddenDomPruner';
 import { SanitizedPastePill } from '../../editor/clipboard/SanitizedPastePill';
 import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+import { MediaViewport } from '../../editor/media/MediaViewport';
 import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
 import { fetchComments, type CommentResponse, type CommentList } from '../activity/activityApi';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -170,12 +171,14 @@ export function getIssueAttachments(
           .split('?')[0]) ?? '';
       if (!cleanId) continue;
       if (!byId.has(cleanId)) {
-        const isPdf =
-          altOrName.toLowerCase().endsWith('.pdf') || rawUri.toLowerCase().endsWith('.pdf');
+        const lowerName = altOrName.toLowerCase();
+        const lowerUri = rawUri.toLowerCase();
+        const isPdf = lowerName.endsWith('.pdf') || lowerUri.endsWith('.pdf');
+        const isSvg = lowerName.endsWith('.svg') || lowerUri.endsWith('.svg');
         byId.set(cleanId, {
           id: cleanId,
           filename: altOrName,
-          contentType: isPdf ? 'application/pdf' : 'image/png',
+          contentType: isPdf ? 'application/pdf' : isSvg ? 'image/svg+xml' : 'image/png',
           url: `/api/v1/attachments/${cleanId}?download=1`,
         });
       }
@@ -284,6 +287,8 @@ function IssueSurfaceContent({
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [sanitizedPill, setSanitizedPill] = useState<{ prunedHiddenNodes: number } | null>(null);
   const [isPreviewDescription, setIsPreviewDescription] = useState(false);
+  const [descUploadError, setDescUploadError] = useState<string | null>(null);
+  const [isDescDragOver, setIsDescDragOver] = useState(false);
   const descUndoRef = useRef<string | null>(null);
   const descFileInputRef = useRef<HTMLInputElement | null>(null);
   const descTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -443,6 +448,13 @@ function IssueSurfaceContent({
     enabled: Boolean(issueKey),
     staleTime: 30_000,
   });
+
+  const { data: cachedMe } = useQuery<{ id?: string } | null>({
+    queryKey: qk.me(),
+    queryFn: () => Promise.resolve(null),
+    enabled: false,
+  });
+  const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
 
   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
 
@@ -861,25 +873,57 @@ function IssueSurfaceContent({
       }, 0);
     };
 
+    const uploadDescFileAndInsert = async (file: File): Promise<void> => {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setDescUploadError('Attachment exceeds 25 MB limit');
+        return;
+      }
+      setDescUploadError(null);
+      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      const proj = currentIssue.project_key;
+      const targetIssueId = currentIssue.id ?? currentIssue.object_id;
+      try {
+        const result = await defaultUploadAttachment(file, proj, targetIssueId);
+        const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
+        const safeAlt = file.name.replace(/[[\]]/g, '\\$&');
+        if (isPdf) {
+          insertTextInDesc(`[${safeAlt}](${targetUri})`, '', '');
+        } else {
+          insertTextInDesc(`![${safeAlt}](${targetUri})`, '', '');
+        }
+      } catch (err: unknown) {
+        if (err instanceof ApiProblem) {
+          const msg = err.detail ?? err.title ?? err.message;
+          setDescUploadError(msg !== '' ? msg : 'Attachment upload failed');
+        } else {
+          setDescUploadError('Attachment upload failed');
+        }
+      }
+    };
+
     const handleDescFileSelected = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
       const file = e.target.files?.[0];
       if (!file) return;
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        return;
-      }
-      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
       try {
-        const proj = currentIssue.project_key;
-        const result = await defaultUploadAttachment(file, proj);
-        const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
-        if (isPdf) {
-          insertTextInDesc(`[${file.name}](${targetUri})`, '', '');
-        } else {
-          insertTextInDesc(`![${file.name}](${targetUri})`, '', '');
-        }
+        await uploadDescFileAndInsert(file);
       } finally {
         e.target.value = '';
       }
+    };
+
+    const handleDescDrop = (e: React.DragEvent<HTMLTextAreaElement>): void => {
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length === 0) return;
+      const file = files.find(
+        (f) =>
+          ALLOWED_IMAGE_MIME_TYPES.has(f.type) ||
+          f.name.toLowerCase().endsWith('.svg') ||
+          f.type === 'application/pdf' ||
+          f.name.toLowerCase().endsWith('.pdf'),
+      );
+      if (!file) return;
+      void uploadDescFileAndInsert(file);
     };
 
     const handleDescPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
@@ -897,19 +941,26 @@ function IssueSurfaceContent({
         );
         if (file) {
           e.preventDefault();
-          if (file.size > MAX_ATTACHMENT_BYTES) return;
-          const proj = currentIssue.project_key;
-          const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-          void defaultUploadAttachment(file, proj).then((result) => {
-            const targetUri = result.markdownUri || `attachment://${result.id}`;
-            if (isPdf) {
-              insertTextInDesc(`[${file.name}](${targetUri})`, '', '');
-            } else {
-              insertTextInDesc(`![${file.name}](${targetUri})`, '', '');
-            }
-          });
+          void uploadDescFileAndInsert(file);
           return;
         }
+      }
+
+      // Check standalone SVG XML text paste
+      const plainText = clipboardData.getData('text/plain');
+      if (
+        plainText &&
+        plainText.trim().toLowerCase().endsWith('</svg>') &&
+        /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(
+          plainText.trim(),
+        )
+      ) {
+        e.preventDefault();
+        const svgFile = new File([plainText.trim()], 'pasted-diagram.svg', {
+          type: 'image/svg+xml',
+        });
+        void uploadDescFileAndInsert(svgFile);
+        return;
       }
 
       // Check rich HTML paste
@@ -1338,7 +1389,7 @@ function IssueSurfaceContent({
               <textarea
                 ref={descTextareaRef}
                 aria-label="Description"
-                className="surface__description-textarea"
+                className={`surface__description-textarea${isDescDragOver ? ' surface__description-textarea--drag-over' : ''}`}
                 rows={6}
                 value={descriptionDraft}
                 onChange={(e) => {
@@ -1346,8 +1397,37 @@ function IssueSurfaceContent({
                 }}
                 onKeyDown={handleDescKeyDown}
                 onPaste={handleDescPaste}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDescDragOver(true);
+                }}
+                onDragLeave={() => {
+                  setIsDescDragOver(false);
+                }}
+                onDrop={(e) => {
+                  setIsDescDragOver(false);
+                  handleDescDrop(e);
+                }}
                 data-testid="description-editor-raw"
               />
+            )}
+
+            {descUploadError && (
+              <div
+                role="alert"
+                className="surface__description-error"
+                data-testid="desc-upload-error"
+              >
+                <span>{descUploadError}</span>
+                <button
+                  type="button"
+                  className="surface__description-error-dismiss"
+                  aria-label="Dismiss error"
+                  onClick={() => {
+                    setDescUploadError(null);
+                  }}
+                />
+              </div>
             )}
 
             {sanitizedPill && (
@@ -1412,7 +1492,7 @@ function IssueSurfaceContent({
             )}
           </div>
         )}
-        {ActivitySlot && <ActivitySlot issue={currentIssue} />}
+        {ActivitySlot && <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />}
         <details className="surface__section split-section" data-testid="split-section-workpad">
           <summary className="split-section-summary">🤖 Workpad</summary>
           <div className="split-section-body" data-testid="surface-section-workpad">
@@ -1906,7 +1986,7 @@ function IssueSurfaceContent({
                             <textarea
                               ref={descTextareaRef}
                               aria-label="Description"
-                              className="surface__description-textarea"
+                              className={`surface__description-textarea${isDescDragOver ? ' surface__description-textarea--drag-over' : ''}`}
                               rows={6}
                               value={descriptionDraft}
                               onChange={(e) => {
@@ -1914,8 +1994,37 @@ function IssueSurfaceContent({
                               }}
                               onKeyDown={handleDescKeyDown}
                               onPaste={handleDescPaste}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                setIsDescDragOver(true);
+                              }}
+                              onDragLeave={() => {
+                                setIsDescDragOver(false);
+                              }}
+                              onDrop={(e) => {
+                                setIsDescDragOver(false);
+                                handleDescDrop(e);
+                              }}
                               data-testid="description-editor-raw"
                             />
+                          )}
+
+                          {descUploadError && (
+                            <div
+                              role="alert"
+                              className="surface__description-error"
+                              data-testid="desc-upload-error"
+                            >
+                              <span>{descUploadError}</span>
+                              <button
+                                type="button"
+                                className="surface__description-error-dismiss"
+                                aria-label="Dismiss error"
+                                onClick={() => {
+                                  setDescUploadError(null);
+                                }}
+                              />
+                            </div>
                           )}
 
                           {sanitizedPill && (
@@ -2007,14 +2116,14 @@ function IssueSurfaceContent({
                                 className="split-attachment-image-card"
                                 data-testid={`issue-attachment-img-${att.id}`}
                               >
-                                <a
-                                  href={att.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="split-attachment-link"
-                                >
-                                  🖼 {att.filename}
-                                </a>
+                                <MediaViewport
+                                  src={`attachment://att_${att.id}`}
+                                  alt={att.filename}
+                                  kind={att.contentType}
+                                  safeFilename={att.filename}
+                                  downloadFilename={att.filename}
+                                  testId={`issue-attachment-viewport-${att.id}`}
+                                />
                               </div>
                             ),
                           )}
@@ -2061,7 +2170,7 @@ function IssueSurfaceContent({
                         </button>
                       </div>
                       {ActivitySlot ? (
-                        <ActivitySlot issue={currentIssue} />
+                        <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />
                       ) : (
                         <p className="split-empty-hint">No comments or activity yet.</p>
                       )}

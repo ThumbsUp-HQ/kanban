@@ -462,9 +462,9 @@ class TestRasterAndAnimatedProcessing:
 
     @pytest.mark.asyncio
     async def test_svg_without_dimensions(self) -> None:
-        """Verify SVG without explicit pixel width/height parses safely with None dimensions."""
+        """Verify SVG without width/height/viewBox returns None, and viewBox/px dims parse."""
         svg_nodim = (
-            b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
+            b"<svg xmlns='http://www.w3.org/2000/svg'>"
             b"<circle cx='50' cy='50' r='40' fill='red'/>"
             b"</svg>"
         )
@@ -472,6 +472,32 @@ class TestRasterAndAnimatedProcessing:
         assert res.pixel_width is None
         assert res.pixel_height is None
         assert b"<circle" in res.clean_bytes
+
+        svg_viewbox = (
+            b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
+            b"<circle cx='50' cy='50' r='40' fill='red'/>"
+            b"</svg>"
+        )
+        res_vb = await sanitize_and_reencode_raster(svg_viewbox, "image/svg+xml")
+        assert res_vb.pixel_width == 100
+        assert res_vb.pixel_height == 100
+
+        svg_px = (
+            b"<svg xmlns='http://www.w3.org/2000/svg' width='120px' height='80.4px'>"
+            b"<rect width='10' height='10'/></svg>"
+        )
+        res_px = await sanitize_and_reencode_raster(svg_px, "image/svg+xml")
+        assert res_px.pixel_width == 120
+        assert res_px.pixel_height == 80
+
+    @pytest.mark.asyncio
+    async def test_svg_max_2mib_payload_rejected(self) -> None:
+        """Verify SVG exceeding 2 MiB DEFAULT_MAX_SVG_BYTES raises 413 PAYLOAD_TOO_LARGE."""
+        huge_svg = b"<svg xmlns='http://www.w3.org/2000/svg'>" + (b" " * 2_097_200) + b"</svg>"
+        with pytest.raises(ProblemException) as exc_info:
+            await sanitize_and_reencode_raster(huge_svg, "image/svg+xml")
+        assert exc_info.value.code == "PAYLOAD_TOO_LARGE"
+        assert exc_info.value.status == 413
 
     @pytest.mark.asyncio
     async def test_reencoded_payload_too_large(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -644,3 +670,61 @@ class TestAvatarSanitization:
             sanitize_and_reencode_avatar_sync(b"not-an-image", "image/png")
         assert exc_info2.value.code == "MIME_MISMATCH_OR_UNSUPPORTED"
         assert exc_info2.value.status == 415
+
+
+def test_kan561_svg_preamble_and_relaxed_mime_types() -> None:
+    """Verify SVG sniffing skips BOM, XML decl, comments, DOCTYPE and allows relaxed MIMEs."""
+    svg_with_preamble = (
+        b"\xef\xbb\xbf  \n"
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b"<!-- generator comment -->\n"
+        b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+        b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
+    )
+    for mime in (
+        None,
+        "",
+        "text/plain",
+        "application/octet-stream",
+        "text/xml",
+        "application/xml",
+        "image/svg+xml",
+    ):
+        assert sniff_media_type(svg_with_preamble, mime, "diagram.svg") == "image/svg+xml"
+
+    # Conflicting MIME types must be rejected even with .svg extension
+    for bad_mime in ("image/png", "text/html"):
+        with pytest.raises(ProblemException) as exc_info:
+            sniff_media_type(svg_with_preamble, bad_mime, "diagram.svg")
+        assert exc_info.value.code == "MIME_MISMATCH_OR_UNSUPPORTED"
+        assert exc_info.value.status == 415
+
+    # HTML disguised after XML declaration or comment must be rejected
+    html_after_comment = b"<!-- comment --><!DOCTYPE html><html><svg></svg></html>"
+    with pytest.raises(ProblemException) as exc_html:
+        sniff_media_type(html_after_comment, "image/svg+xml", "fake.svg")
+    assert exc_html.value.code == "MIME_MISMATCH_OR_UNSUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_kan561_svg_raster_dimensions_and_size_bounds() -> None:
+    """Verify SVG dimension px/viewBox partial fallback, zero dim, and >2 MiB 413 bound."""
+    svg_partial_vb = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="64px" viewBox="0 0 120 90">'
+        b'<rect width="64" height="90"/></svg>'
+    )
+    res_partial = await sanitize_and_reencode_raster(svg_partial_vb, "image/svg+xml")
+    assert res_partial.pixel_width == 64
+    assert res_partial.pixel_height == 90
+
+    svg_zero_dim = b'<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>'
+    res_zero = await sanitize_and_reencode_raster(svg_zero_dim, "image/svg+xml")
+    assert res_zero.pixel_width is None
+    assert res_zero.pixel_height is None
+
+    oversized_svg = b'<svg xmlns="http://www.w3.org/2000/svg">' + (b" " * 2_097_200) + b"</svg>"
+    with pytest.raises(ProblemException) as exc_over:
+        await sanitize_and_reencode_raster(oversized_svg, "image/svg+xml")
+    assert exc_over.value.status == 413
+    assert exc_over.value.code == "PAYLOAD_TOO_LARGE"

@@ -12,6 +12,8 @@ from PIL import Image
 from PIL.TiffImagePlugin import IFDRational
 from sqlalchemy import text
 
+from kanban.api.problems import ProblemException
+from kanban.api.v1.attachments import get_attachment_service
 from kanban.attachments.service import AttachmentService
 from kanban.attachments.sniff import MAX_ATTACHMENT_BYTES
 from kanban.attachments.storage import LocalFilesystemBlobStore
@@ -26,6 +28,7 @@ from kanban.security.ratelimit.pg import PgRateLimiter
 from kanban.tests.attachments.test_sniff_and_raster import _create_synthetic_png_header
 from kanban.tests.security.helpers import (
     add_acl_entry,
+    add_role_binding,
     rebuild_era,
 )
 
@@ -779,3 +782,421 @@ async def test_case_11_empty_body_and_content_disposition_upload(
         )
     ).scalar_one()
     assert row_fn == "cd_pic.png"
+
+
+async def test_case_12_kan561_done_issue_comment_svg_upload_and_archived_acls(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    tmp_path: Path,
+) -> None:
+    """Case 12: Done-issue COMMENT-only .svg upload, direct issue ACL, and archived 409/404."""
+    _setup_api_app_state(api_env, tmp_path)
+    admin = await make_user("kan561_admin", workspace_role="WORKSPACE_ADMIN")
+    viewer = await make_user("kan561_viewer", workspace_role="WORKSPACE_GUEST")
+    outsider = await make_user("kan561_outsider", workspace_role="WORKSPACE_GUEST")
+    proj_id = await make_project(
+        "SVG561",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
+    )
+
+    # Create a Done (completed) issue
+    done_state_id = await api_env.seed.scalar(
+        text(
+            "SELECT id FROM workflow_states "
+            "WHERE project_id = :p AND state_group = 'completed' LIMIT 1"
+        ),
+        {"p": proj_id},
+    )
+    assert done_state_id is not None
+
+    admin_client = as_principal(admin)
+    iss_resp = await admin_client.post(
+        "/api/v1/projects/SVG561/issues",
+        json={"summary": "Done SVG target", "state_id": str(done_state_id)},
+    )
+    assert iss_resp.status_code == 201, iss_resp.text
+    issue_data = iss_resp.json()
+    issue_id = uuid.UUID(issue_data["id"])
+    issue_key = issue_data["key"]
+
+    # Grant direct issue ACL Capability.COMMENT to viewer (and verify issue_permissions)
+    await add_acl_entry(
+        api_env.seed,
+        api_env.workspace_id,
+        issue_id,
+        viewer.id,
+        effect="ALLOW",
+        capability_mask=2,  # COMMENT
+    )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await api_env.seed.commit()
+
+    viewer_client = as_principal(viewer)
+    get_iss = await viewer_client.get(f"/api/v1/issues/{issue_key}?lod=full")
+    assert get_iss.status_code == 200
+    assert "issue:comment" in get_iss.json()["issue_permissions"]
+
+    # Viewer uploads .svg with BOM + XML decl + comment + benign DOCTYPE + text/plain MIME
+    svg_payload = (
+        b"\xef\xbb\xbf"
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b"<!-- exported diagram -->\n"
+        b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+        b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80">'
+        b'<rect width="120" height="80" fill="#2563eb"/>'
+        b"</svg>"
+    )
+    up_resp = await viewer_client.post(
+        "/api/v1/projects/SVG561/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("arch.svg", svg_payload, "text/plain")},
+    )
+    assert up_resp.status_code == 201, up_resp.text
+    att_json = up_resp.json()
+    assert att_json["content_type"] == "image/svg+xml"
+    assert att_json["pixel_width"] == 120
+    assert att_json["pixel_height"] == 80
+
+    # Verify Vary: Sec-Fetch-Dest + CSP sandbox + nosniff + CORP on direct & signed routes
+    direct_resp = await viewer_client.get(
+        f"/api/v1/attachments/{att_json['id']}",
+        headers={"Sec-Fetch-Dest": "image"},
+    )
+    assert direct_resp.status_code == 200
+    assert direct_resp.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert direct_resp.headers["Vary"] == "Sec-Fetch-Dest"
+    assert direct_resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert direct_resp.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+    assert "inline" in direct_resp.headers["Content-Disposition"]
+
+    signed_doc_resp = await viewer_client.get(
+        att_json["signed_url"],
+        headers={"Sec-Fetch-Dest": "document"},
+    )
+    assert signed_doc_resp.status_code == 200
+    assert signed_doc_resp.headers["Vary"] == "Sec-Fetch-Dest"
+    assert "attachment" in signed_doc_resp.headers["Content-Disposition"]
+
+    # Archive the issue -> outsider gets 404 (anti-enumeration BEFORE archived_at), viewer gets 409
+    admin_client = as_principal(admin)
+    arc_resp = await admin_client.post(f"/api/v1/issues/{issue_key}/archive")
+    assert arc_resp.status_code == 200
+
+    outsider_client = as_principal(outsider)
+    out_arc_up = await outsider_client.post(
+        "/api/v1/projects/SVG561/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("arch.svg", svg_payload, "image/svg+xml")},
+    )
+    assert out_arc_up.status_code == 404
+
+    viewer_client = as_principal(viewer)
+    viewer_arc_up = await viewer_client.post(
+        "/api/v1/projects/SVG561/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("arch.svg", svg_payload, "image/svg+xml")},
+    )
+    assert viewer_arc_up.status_code == 409
+    assert viewer_arc_up.json()["code"] == "ISSUE_ARCHIVED"
+
+
+async def test_case_13_kan561_upload_edges_meta_download_and_raw_query_params(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case 13: Raw query params, /meta, ?download=1, oversize 413, and key fail-closed."""
+    _setup_api_app_state(api_env, tmp_path)
+    admin = await make_user("edge_admin", workspace_role="WORKSPACE_ADMIN")
+    member = await make_user("edge_member")
+    proj_id = await make_project(
+        "EDGE561",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
+    )
+
+    admin_client = as_principal(admin)
+    iss_resp = await admin_client.post(
+        "/api/v1/projects/EDGE561/issues",
+        json={"summary": "Edge test issue"},
+    )
+    assert iss_resp.status_code == 201
+    issue_id = iss_resp.json()["id"]
+
+    # Raw binary upload with filename and issue_id in query_params
+    im = Image.new("RGB", (20, 20), color="green")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    member_client = as_principal(member)
+    raw_up = await member_client.post(
+        f"/api/v1/projects/EDGE561/attachments?filename=raw_q.png&issue_id={issue_id}",
+        content=buf.getvalue(),
+        headers={"Content-Type": "image/png"},
+    )
+    assert raw_up.status_code == 201, raw_up.text
+    att_id = raw_up.json()["id"]
+
+    # GET /meta
+    meta_resp = await member_client.get(f"/api/v1/attachments/{att_id}/meta")
+    assert meta_resp.status_code == 200
+    assert meta_resp.json()["original_filename"] == "raw_q.png"
+    assert len(meta_resp.json()["blob_sha256"]) == 64
+
+    # GET ?download=1 forces attachment Content-Disposition even on raster image
+    dl_resp = await member_client.get(f"/api/v1/attachments/{att_id}?download=1")
+    assert dl_resp.status_code == 200
+    assert "attachment" in dl_resp.headers["Content-Disposition"]
+
+    # Oversize stream > MAX_ATTACHMENT_BYTES returns 413
+    oversized = b"\x89PNG\r\n\x1a\n" + (b"\x00" * MAX_ATTACHMENT_BYTES)
+    over_resp = await member_client.post(
+        "/api/v1/projects/EDGE561/attachments",
+        content=oversized,
+        headers={"Content-Type": "image/png"},
+    )
+    assert over_resp.status_code == 413
+    assert over_resp.json()["code"] == "PAYLOAD_TOO_LARGE"
+
+    # Dev HMAC fallback fails closed when key_material and PYTEST_CURRENT_TEST are absent
+    app = api_env.client._transport.app  # type: ignore[attr-defined]
+    saved_svc = app.state.attachment_service
+    saved_km = app.state.key_material
+    saved_bs = app.state.attachment_blob_store
+    try:
+        app.state.attachment_service = None
+        app.state.key_material = None
+        app.state.attachment_blob_store = None
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        monkeypatch.setenv("KANBAN_ATTACHMENT_DIR", str(tmp_path / "fallback_blobs"))
+        monkeypatch.setattr(
+            "kanban.security.keys.load_key_material",
+            lambda: (_ for _ in ()).throw(RuntimeError("no key material")),
+        )
+        dummy_req = type("DummyReq", (), {"app": app})()
+        with pytest.raises(ProblemException) as exc_km:
+            get_attachment_service(dummy_req)  # type: ignore[arg-type]
+        assert exc_km.value.status == 500
+        assert exc_km.value.code == "KEY_MATERIAL_UNAVAILABLE"
+    finally:
+        app.state.attachment_service = saved_svc
+        app.state.key_material = saved_km
+        app.state.attachment_blob_store = saved_bs
+    assert proj_id is not None
+
+
+async def test_case_14_kan561_attachments_acl_and_serving_branches(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case 14: Cover load_key_material, PDF/PNG/SVG serving, and issue ACL edge 403/404."""
+    km, _bs = _setup_api_app_state(api_env, tmp_path)
+    admin = await make_user("c14_admin", workspace_role="WORKSPACE_ADMIN")
+    viewer = await make_user("c14_viewer", workspace_role="WORKSPACE_GUEST")
+    proj_id = await make_project(
+        "C14P",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
+    )
+
+    # 1. load_key_material branch inside get_attachment_service
+    app = api_env.client._transport.app  # type: ignore[attr-defined]
+    saved_svc = app.state.attachment_service
+    saved_km = app.state.key_material
+    saved_bs = app.state.attachment_blob_store
+    try:
+        app.state.attachment_service = None
+        app.state.key_material = None
+        app.state.attachment_blob_store = None
+        monkeypatch.setattr("kanban.security.keys.load_key_material", lambda: km)
+        svc = get_attachment_service(type("DummyReq", (), {"app": app})())  # type: ignore[arg-type]
+        assert svc.session_hmac_key == km.session_hmac_key
+    finally:
+        app.state.attachment_service = saved_svc
+        app.state.key_material = saved_km
+        app.state.attachment_blob_store = saved_bs
+
+    # 2. PDF + PNG direct/signed serving Content-Disposition branches
+    admin_client = as_principal(admin)
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+    pdf_up = await admin_client.post(
+        "/api/v1/projects/C14P/attachments",
+        files={"file": ("report.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert pdf_up.status_code == 201, pdf_up.text
+    pdf_json = pdf_up.json()
+
+    pdf_direct = await admin_client.get(f"/api/v1/attachments/{pdf_json['id']}")
+    assert pdf_direct.status_code == 200
+    assert pdf_direct.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert "attachment" in pdf_direct.headers["Content-Disposition"]
+
+    pdf_signed = await admin_client.get(pdf_json["signed_url"])
+    assert pdf_signed.status_code == 200
+    assert "attachment" in pdf_signed.headers["Content-Disposition"]
+
+    im = Image.new("RGB", (12, 12), color="red")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    png_up = await admin_client.post(
+        "/api/v1/projects/C14P/attachments",
+        files={"file": ("tile.png", buf.getvalue(), "image/png")},
+    )
+    assert png_up.status_code == 201
+    png_json = png_up.json()
+
+    png_direct_inline = await admin_client.get(f"/api/v1/attachments/{png_json['id']}")
+    assert png_direct_inline.status_code == 200
+    assert "inline" in png_direct_inline.headers["Content-Disposition"]
+
+    png_signed_dl = await admin_client.get(f"{png_json['signed_url']}&download=1")
+    assert png_signed_dl.status_code == 200
+    assert "attachment" in png_signed_dl.headers["Content-Disposition"]
+
+    # 3. SVG direct fetch without Sec-Fetch-Dest: image defaults to attachment
+    svg_up = await admin_client.post(
+        "/api/v1/projects/C14P/attachments",
+        files={
+            "file": (
+                "card.svg",
+                b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect/></svg>',
+                "image/svg+xml",
+            )
+        },
+    )
+    assert svg_up.status_code == 201
+    svg_default = await admin_client.get(f"/api/v1/attachments/{svg_up.json()['id']}")
+    assert svg_default.status_code == 200
+    assert "attachment" in svg_default.headers["Content-Disposition"]
+
+    # 4. Issue ACL DENY VIEW returns 404 anti-enumeration even for project member
+    iss_resp = await admin_client.post(
+        "/api/v1/projects/C14P/issues",
+        json={"summary": "ACL protected issue"},
+    )
+    assert iss_resp.status_code == 201
+    issue_id = uuid.UUID(iss_resp.json()["id"])
+
+    await add_acl_entry(
+        api_env.seed,
+        api_env.workspace_id,
+        issue_id,
+        viewer.id,
+        effect="DENY",
+        capability_mask=15,
+    )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await api_env.seed.commit()
+
+    viewer_client = as_principal(viewer)
+    denied_up = await viewer_client.post(
+        "/api/v1/projects/C14P/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("shot.png", buf.getvalue(), "image/png")},
+    )
+    assert denied_up.status_code == 404
+
+    # 5. Project-level upload with field:attach_files but explicit DENY EDIT -> 403
+    attach_only_user = await make_user("c14_attach_only")
+    await add_role_binding(
+        api_env.seed,
+        api_env.workspace_id,
+        attach_only_user.id,
+        role="MEMBER",
+        scope_type="project",
+        project_id=proj_id,
+    )
+    await add_acl_entry(
+        api_env.seed,
+        api_env.workspace_id,
+        proj_id,
+        attach_only_user.id,
+        effect="DENY",
+        capability_mask=4,  # DENY EDIT, retain VIEW | COMMENT
+    )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await api_env.seed.commit()
+
+    attach_client = as_principal(attach_only_user)
+    proj_403 = await attach_client.post(
+        "/api/v1/projects/C14P/attachments",
+        files={"file": ("shot.png", buf.getvalue(), "image/png")},
+    )
+    assert proj_403.status_code == 403
+    assert proj_403.json()["code"] == "INSUFFICIENT_CAPABILITY"
+
+    # 6. Pre-stream capability + defense-in-depth granular permission checks -> 403
+    scoped_read_client = as_principal(attach_only_user, scopes=("read",))
+    cap_403 = await scoped_read_client.post(
+        "/api/v1/projects/C14P/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("shot.png", buf.getvalue(), "image/png")},
+    )
+    assert cap_403.status_code == 403
+    assert cap_403.json()["code"] == "INSUFFICIENT_CAPABILITY"
+
+    async def _only_view_perms(*_args: object, **_kwargs: object) -> set[str]:
+        return {"issue:view"}
+
+    monkeypatch.setattr("kanban.api.v1.attachments.evaluate_granular_permissions", _only_view_perms)
+    precheck_403 = await as_principal(admin).post(
+        "/api/v1/projects/C14P/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("shot.png", buf.getvalue(), "image/png")},
+    )
+    assert precheck_403.status_code == 403
+    assert precheck_403.json()["code"] == "INSUFFICIENT_PERMISSION"
+
+    async def _project_precheck_only(
+        _session: object,
+        _caller: object,
+        _ws_id: object,
+        *,
+        project_id: object = None,
+        object_id: object = None,
+    ) -> set[str]:
+        assert project_id is not None
+        return {"issue:comment"} if object_id is None else {"issue:view"}
+
+    monkeypatch.setattr(
+        "kanban.api.v1.attachments.evaluate_granular_permissions",
+        _project_precheck_only,
+    )
+    issue_perm_403 = await as_principal(admin).post(
+        "/api/v1/projects/C14P/attachments",
+        data={"issue_id": str(issue_id)},
+        files={"file": ("shot.png", buf.getvalue(), "image/png")},
+    )
+    assert issue_perm_403.status_code == 403
+    assert issue_perm_403.json()["code"] == "INSUFFICIENT_PERMISSION"
+    monkeypatch.undo()
+
+    # 7. Raw stream upload with Content-Disposition filename and query issue_id
+    raw_svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
+        b'<circle cx="4" cy="4" r="3"/></svg>'
+    )
+    raw_up = await as_principal(admin).post(
+        f"/api/v1/projects/C14P/attachments?issue_id={issue_id}",
+        content=raw_svg,
+        headers={
+            "Content-Type": "image/svg+xml",
+            "Content-Disposition": 'attachment; filename="raw_badge.svg"',
+        },
+    )
+    assert raw_up.status_code == 201
+    assert raw_up.json()["content_type"] == "image/svg+xml"
+    raw_meta = await admin_client.get(f"/api/v1/attachments/{raw_up.json()['id']}/meta")
+    assert raw_meta.status_code == 200
+    assert raw_meta.json()["original_filename"] == "raw_badge.svg"
+    assert proj_id is not None

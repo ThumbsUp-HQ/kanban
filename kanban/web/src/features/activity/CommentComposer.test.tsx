@@ -960,5 +960,350 @@ describe('CommentComposer', () => {
 
       uploadSpy.mockRestore();
     });
+
+    it('KAN-561: supports preview-mode upload, in-flight status, drag-over, SVG XML paste, and dismissible ApiProblem detail', async () => {
+      let resolveUpload!: (v: { markdownUri: string; id: string }) => void;
+      const pendingUpload = new Promise<{ markdownUri: string; id: string }>((resolve) => {
+        resolveUpload = resolve;
+      });
+      const uploadSpy = vi
+        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+        .mockReturnValueOnce(pendingUpload)
+        .mockResolvedValueOnce({ markdownUri: 'attachment://att_svg_xml', id: 'att_svg_xml' })
+        .mockRejectedValueOnce(
+          new ApiProblem(422, { code: 'SVG_UNSAFE', detail: 'Unsafe SVG script stripped' }),
+        );
+
+      render(
+        <CommentComposer
+          issueKey="KAN-561"
+          issueId="01932e6b-0000-7000-8000-000000000561"
+          projectKey="KAN"
+        />,
+      );
+
+      // 1. Toggle to preview mode while uploading; submit is disabled and aria-live status shows
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      expect(screen.getByTestId('comment-preview')).toBeDefined();
+
+      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
+      const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'a[1].svg', {
+        type: 'image/svg+xml',
+      });
+      fireEvent.change(fileInput, { target: { files: [svgFile] } });
+
+      expect(screen.getByTestId('comment-upload-status').textContent).toBe('Uploading attachment...');
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Comment' }).disabled).toBe(true);
+      expect(uploadSpy).toHaveBeenCalledWith(
+        svgFile,
+        'KAN',
+        '01932e6b-0000-7000-8000-000000000561',
+      );
+
+      resolveUpload({ markdownUri: 'attachment://att_prev_1', id: 'att_prev_1' });
+
+      // Toggle back to raw textarea and verify escaped alt text was appended even from preview mode
+      await waitFor(() => {
+        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
+      });
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+      expect(textarea.value).toContain('![a\\[1\\].svg](attachment://att_prev_1)');
+
+      // 2. Drag over highlight and drag leave
+      const wrapper = textarea.parentElement;
+      expect(wrapper).not.toBeNull();
+      if (wrapper) {
+        fireEvent.dragOver(wrapper);
+        expect(wrapper.className).toContain('comment-composer__input-wrapper--drag-over');
+        fireEvent.dragLeave(wrapper);
+        expect(wrapper.className).not.toContain('comment-composer__input-wrapper--drag-over');
+      }
+
+      // 3. Paste standalone <svg> XML text uploads as pasted-diagram.svg
+      fireEvent.paste(textarea, {
+        clipboardData: {
+          files: [],
+          types: ['text/plain'],
+          getData: (type: string) =>
+            type === 'text/plain'
+              ? '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
+              : '',
+        },
+      });
+
+      await waitFor(() => {
+        expect(textarea.value).toContain('![pasted-diagram.svg](attachment://att_svg_xml)');
+      });
+
+      // 4. ApiProblem.detail renders in dismissible role="alert" banner
+      fireEvent.change(fileInput, { target: { files: [svgFile] } });
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('Unsafe SVG script stripped');
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      uploadSpy.mockRestore();
+    });
+
+    it('KAN-561: covers mobile overflow menu actions and outside-click close', () => {
+      const origWidth = window.innerWidth;
+      try {
+        window.innerWidth = 390;
+        render(<CommentComposer issueKey="KAN-561" projectKey="KAN" />);
+
+        const overflowBtn = screen.getByTestId('composer-overflow-btn');
+        fireEvent.click(overflowBtn);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Insert code' }));
+
+        fireEvent.click(overflowBtn);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Insert table' }));
+
+        fireEvent.click(overflowBtn);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Attach media, SVG, or PDF' }));
+
+        fireEvent.click(overflowBtn);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Insert Mermaid diagram' }));
+
+        fireEvent.click(overflowBtn);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Raw markdown source view' }));
+        expect(screen.getByTestId('comment-preview')).toBeDefined();
+
+        fireEvent.click(overflowBtn);
+        fireEvent.mouseDown(document.body);
+        expect(screen.queryByRole('menu')).toBeNull();
+
+        window.innerWidth = 1024;
+        fireEvent(window, new Event('resize'));
+      } finally {
+        window.innerWidth = origWidth;
+      }
+    });
+
+    it('KAN-561: covers preview append with existing draft, PDF upload in preview, and submit guard while uploading', async () => {
+      let resolveUpload!: (v: { markdownUri: string; id: string }) => void;
+      const pendingUpload = new Promise<{ markdownUri: string; id: string }>((resolve) => {
+        resolveUpload = resolve;
+      });
+      const uploadSpy = vi
+        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+        .mockReturnValueOnce(pendingUpload)
+        .mockRejectedValueOnce(new ApiProblem(422, {}));
+
+      render(<CommentComposer issueKey="KAN-561" projectKey="KAN" initialValue="Existing line" />);
+      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+
+      // Start PDF upload via file input and attempt Ctrl+Enter submit while uploading
+      const pdfFile = new File(['%PDF-1.4'], 'spec.pdf', { type: 'application/pdf' });
+      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
+
+      // Switch to preview while upload resolves so insertTextAtCursor takes non-textarea branch on non-empty draft
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+      // While uploading, Ctrl+Enter on textarea (switch back first or click disabled button)
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      const ta2 = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+      fireEvent.keyDown(ta2, { key: 'Enter', ctrlKey: true });
+      expect(mockCreateComment).not.toHaveBeenCalled();
+
+      // Switch back to preview before resolving so fallback branch runs on existing draft
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      resolveUpload({ markdownUri: 'attachment://att_pdf_9', id: 'att_pdf_9' });
+      await waitFor(() => {
+        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
+      });
+
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      const ta3 = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+      expect(ta3.value).toContain('Existing line\n\n[spec.pdf](attachment://att_pdf_9)');
+
+      // Empty ApiProblem detail fallback
+      fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBeTruthy();
+
+      uploadSpy.mockRestore();
+      expect(textarea).toBeDefined();
+    });
+
+    it('KAN-561: covers attachment >25MB limit, generic upload error, empty markdownUri fallback, and drop/paste ignore branches', async () => {
+      const uploadSpy = vi
+        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+        .mockResolvedValueOnce({ markdownUri: '', id: 'att_fallback_7' })
+        .mockResolvedValueOnce({ markdownUri: 'attachment://att_pdf_ext', id: 'att_pdf_ext' })
+        .mockRejectedValueOnce(new Error('Network offline'));
+
+      render(<CommentComposer issueKey="KAN-561" projectKey="KAN" issueId="iss-561" />);
+      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
+
+      // 1. Oversized file (>25MB) shows limit alert
+      const oversized = { name: 'huge.png', type: 'image/png', size: 26 * 1024 * 1024 } as File;
+      fireEvent.change(fileInput, { target: { files: [oversized] } });
+      const limitAlert = await screen.findByRole('alert');
+      expect(limitAlert.textContent).toContain('25 MB');
+
+      // 2. Empty file input change is a no-op
+      fireEvent.change(fileInput, { target: { files: [] } });
+
+      // 3. Drop with empty files and unsupported file is a no-op
+      const wrapper = textarea.closest('.comment-composer__input-wrapper');
+      expect(wrapper).not.toBeNull();
+      if (wrapper) {
+        fireEvent.dragOver(wrapper, { dataTransfer: { files: [] } });
+        fireEvent.dragLeave(wrapper);
+        fireEvent.drop(wrapper, { dataTransfer: { files: [] } });
+        fireEvent.drop(wrapper, {
+          dataTransfer: { files: [new File(['abc'], 'notes.txt', { type: 'text/plain' })] },
+        });
+      }
+
+      // 4. Empty markdownUri falls back to attachment://${id}
+      const pngFile = new File(['png'], 'shot.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [pngFile] } });
+      await waitFor(() => {
+        expect(textarea.value).toContain('![shot.png](attachment://att_fallback_7)');
+      });
+
+      // 5. Paste .pdf by filename with empty MIME type
+      const pdfNoMime = new File(['%PDF'], 'report.PDF', { type: '' });
+      fireEvent.paste(textarea, {
+        clipboardData: { files: [pdfNoMime], getData: () => '' },
+      });
+      await waitFor(() => {
+        expect(textarea.value).toContain('[report.PDF](attachment://att_pdf_ext)');
+      });
+
+      // 6. Paste unsupported file falls through without upload
+      fireEvent.paste(textarea, {
+        clipboardData: {
+          files: [new File(['x'], 'ignored.bin', { type: 'application/octet-stream' })],
+          getData: () => '',
+        },
+      });
+
+      // 7. Generic non-ApiProblem error fallback
+      fireEvent.change(fileInput, { target: { files: [pngFile] } });
+      const errAlert = await screen.findByRole('alert');
+      expect(errAlert.textContent).toContain('Attachment upload failed');
+
+      uploadSpy.mockRestore();
+    });
+
+    it('KAN-561: covers empty/newline preview insert branches, reply/edit labels, cancel, and 412/generic submit errors', async () => {
+      const uploadSpy = vi
+        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+        .mockResolvedValueOnce({ markdownUri: 'attachment://att_empty', id: 'att_empty' })
+        .mockResolvedValueOnce({ markdownUri: 'attachment://att_nl', id: 'att_nl' });
+      mockCreateComment
+        .mockRejectedValueOnce(new ApiProblem(412, { detail: 'Conflict' }))
+        .mockRejectedValueOnce(new Error(''));
+
+      const onCancel = vi.fn();
+      render(<CommentComposer issueKey="KAN-561" projectKey="KAN" parentCommentId="c-parent" onCancel={onCancel} />);
+
+      expect(screen.getByRole('button', { name: 'Reply' })).toBeDefined();
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+
+      // Empty draft preview insert
+      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
+      const pngFile = new File(['png'], 'empty.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [pngFile] } });
+      await waitFor(() => {
+        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
+      });
+
+      // Switch to edit mode, append trailing newline, back to preview, upload again (endsWith '\n' branch)
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+      expect(ta.value).toBe('![empty.png](attachment://att_empty)');
+      fireEvent.change(ta, { target: { value: 'line1\n' } });
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      fireEvent.change(fileInput, { target: { files: [pngFile] } });
+      await waitFor(() => {
+        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
+      });
+
+      // Switch back, verify endsWith('\n') join, submit 412 & generic Error('') & Cancel
+      fireEvent.click(screen.getByTestId('comment-tool-raw'));
+      const taAfter = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+      expect(taAfter.value).toBe('line1\n![empty.png](attachment://att_nl)');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+      expect(await screen.findByText(/edited elsewhere/i)).toBeDefined();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+      expect(await screen.findByText('Failed to submit comment.')).toBeDefined();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onCancel).toHaveBeenCalledTimes(1);
+
+      uploadSpy.mockRestore();
+    });
+
+    it('KAN-561: covers visualViewport keyboard inset listener and isEditing ApiProblem error fallback', async () => {
+      const listeners: Record<string, (() => void)[]> = {};
+      const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: {
+          height: 500,
+          addEventListener: (ev: string, fn: () => void) => {
+            listeners[ev] = listeners[ev] ?? [];
+            listeners[ev].push(fn);
+          },
+          removeEventListener: vi.fn(),
+        },
+      });
+      const mockPatchComment = vi.spyOn(
+        await import('./activityApi'),
+        'patchComment',
+      ).mockRejectedValueOnce(new ApiProblem(500, { detail: 'Server error on edit' }));
+
+      try {
+        const { unmount } = render(
+          <CommentComposer
+            issueKey="KAN-561"
+            projectKey="KAN"
+            isEditing={true}
+            commentId="c-edit-1"
+            etag='"etag-1"'
+            initialValue="edited text"
+          />,
+        );
+        for (const fn of listeners.resize ?? []) fn();
+        for (const fn of listeners.scroll ?? []) fn();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+        expect(await screen.findByText('Server error on edit')).toBeDefined();
+
+        // Click desktop Insert table button and paste non-SVG plain text
+        fireEvent.click(screen.getByRole('button', { name: 'Insert table' }));
+        const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
+        fireEvent.paste(ta, { clipboardData: { files: [], getData: () => 'plain text not svg' } });
+        fireEvent.change(ta, { target: { value: 'abc\n\n' } });
+        ta.setSelectionRange(5, 5);
+        fireEvent.click(screen.getByRole('button', { name: 'Insert Mermaid diagram' }));
+        ta.setSelectionRange(0, 3);
+        fireEvent.click(screen.getByRole('button', { name: 'Insert link' }));
+
+        const titleSpy = vi
+          .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+          .mockRejectedValueOnce(new ApiProblem(400, { title: 'Title Only Problem' }));
+        const fi = screen.getByTestId<HTMLInputElement>('comment-file-input');
+        fireEvent.change(fi, { target: { files: [new File(['x'], 't.png', { type: 'image/png' })] } });
+        expect(await screen.findByText('Title Only Problem')).toBeDefined();
+        titleSpy.mockRestore();
+        unmount();
+      } finally {
+        mockPatchComment.mockRestore();
+        if (origVv) {
+          Object.defineProperty(window, 'visualViewport', origVv);
+        } else {
+          delete (window as unknown as { visualViewport?: unknown }).visualViewport;
+        }
+      }
+    });
   });
 });

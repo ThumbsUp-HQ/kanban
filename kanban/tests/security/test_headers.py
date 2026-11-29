@@ -61,7 +61,7 @@ async def test_security_headers_present_and_manifest_src(dummy_dist: Path) -> No
             csp = resp.headers.get("content-security-policy")
             assert csp == CSP_POLICY
             assert "manifest-src 'self';" in (csp or "")
-            assert "img-src 'self' blob: data:;" in (csp or "")
+            assert "img-src 'self' blob: data:image/png data:image/webp;" in (csp or "")
             assert resp.headers.get("x-content-type-options") == "nosniff"
             assert resp.headers.get("referrer-policy") == "no-referrer"
             assert resp.headers.get("x-frame-options") == "DENY"

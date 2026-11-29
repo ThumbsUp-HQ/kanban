@@ -151,6 +151,75 @@ interface MutateInit extends Omit<RequestInit, 'headers'> {
   headers?: Record<string, string>;
 }
 
+async function refreshCsrfTokenFromSession(): Promise<{
+  token: string | null;
+  preflightOk: boolean;
+  preflightStatus: number;
+  preflightBody: unknown;
+  preflightBodyError: Error | undefined;
+}> {
+  let token: string | null = null;
+  let preflightOk = false;
+  let preflightStatus = 500;
+  let preflightBody: unknown;
+  let preflightBodyError: Error | undefined;
+  try {
+    const preflightResponse = await fetch('/api/v1/auth/session', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+    });
+    preflightOk = preflightResponse.ok;
+    preflightStatus = preflightResponse.status;
+    try {
+      preflightBody = await preflightResponse.json();
+    } catch (err) {
+      preflightBodyError = err as Error;
+    }
+    const fetchedToken = (preflightBody as { csrf_token?: string } | undefined)?.csrf_token;
+    if (fetchedToken) {
+      token = fetchedToken;
+      cachedCsrfToken = fetchedToken;
+      if (typeof document !== 'undefined') {
+        const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+        if (!isHttps) {
+          document.cookie = `kb_csrf=${encodeURIComponent(fetchedToken)}; Path=/; SameSite=Strict`;
+        }
+      }
+    } else {
+      token = getActivityCsrfToken();
+    }
+  } catch {
+    // Ignore preflight network failure and proceed with mutation
+  }
+  return { token, preflightOk, preflightStatus, preflightBody, preflightBodyError };
+}
+
+async function isCsrfRejectedResponse(res: Response): Promise<boolean> {
+  if (res.status !== 403 || typeof res.clone !== 'function') {
+    return false;
+  }
+  try {
+    const body = (await res.clone().json()) as {
+      code?: unknown;
+      error?: unknown;
+      detail?: unknown;
+      title?: unknown;
+    } | null;
+    if (!body || typeof body !== 'object') {
+      return false;
+    }
+    return (
+      body.code === 'CSRF_REJECTED' ||
+      body.error === 'CSRF_REJECTED' ||
+      (typeof body.detail === 'string' && body.detail.toLowerCase().includes('csrf')) ||
+      (typeof body.title === 'string' && body.title.includes('CSRF'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function mutateWithCsrf(url: string, init: MutateInit): Promise<Response> {
   let csrfToken = getActivityCsrfToken();
   let preflightOk = false;
@@ -159,32 +228,12 @@ async function mutateWithCsrf(url: string, init: MutateInit): Promise<Response> 
   let preflightBodyError: Error | undefined;
 
   if (!csrfToken) {
-    try {
-      const preflightResponse = await fetch('/api/v1/auth/session', {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        credentials: 'same-origin',
-      });
-      preflightOk = preflightResponse.ok;
-      preflightStatus = preflightResponse.status;
-      try {
-        preflightBody = await preflightResponse.json();
-      } catch (err) {
-        preflightBodyError = err as Error;
-      }
-      const token = (preflightBody as { csrf_token?: string } | undefined)?.csrf_token;
-      if (token) {
-        csrfToken = token;
-        cachedCsrfToken = token;
-        if (typeof document !== 'undefined') {
-          document.cookie = `kb_csrf=${encodeURIComponent(token)}; Path=/; SameSite=Lax`;
-        }
-      } else {
-        csrfToken = getActivityCsrfToken();
-      }
-    } catch {
-      // Ignore preflight network failure and proceed with mutation
-    }
+    const preflight = await refreshCsrfTokenFromSession();
+    csrfToken = preflight.token;
+    preflightOk = preflight.preflightOk;
+    preflightStatus = preflight.preflightStatus;
+    preflightBody = preflight.preflightBody;
+    preflightBodyError = preflight.preflightBodyError;
   }
 
   const baseHeaders = init.headers ?? {};
@@ -192,11 +241,29 @@ async function mutateWithCsrf(url: string, init: MutateInit): Promise<Response> 
     ? { ...baseHeaders, 'X-CSRF-Token': csrfToken }
     : { ...baseHeaders };
 
-  const res = (await fetch(url, {
+  let res = (await fetch(url, {
     ...init,
     headers,
     credentials: 'same-origin',
   })) as Response | undefined;
+
+  if (res !== undefined && (await isCsrfRejectedResponse(res))) {
+    const refreshed = await refreshCsrfTokenFromSession();
+    if (refreshed.token) {
+      const retryHeaders: Record<string, string> = {
+        ...baseHeaders,
+        'X-CSRF-Token': refreshed.token,
+      };
+      const retryRes = (await fetch(url, {
+        ...init,
+        headers: retryHeaders,
+        credentials: 'same-origin',
+      })) as Response | undefined;
+      if (retryRes !== undefined) {
+        res = retryRes;
+      }
+    }
+  }
 
   if (res !== undefined) {
     return res;

@@ -3159,6 +3159,39 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
 
       unmount();
     });
+
+    it('KAN-561: preserves ?peek=<DONE_KEY> when hidden by default filter and reveals via Show all states', async () => {
+      const doneItem: IssueItem = {
+        id: 'iss-done-561',
+        key: 'KAN-561',
+        summary: 'Completed SVG issue',
+        state: { id: 'st-done', name: 'Done', group: 'completed', color_hex: '#10b981' },
+        priority: { slug: 'medium', label: 'Medium', emoji: '🔹' },
+        board_rank: '0|h00099:',
+      };
+      const mixedIssues = [...FIXTURE_12_ISSUES, doneItem];
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-561');
+
+      const { unmount } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="list"
+          initialIssues={mixedIssues}
+        />,
+      );
+
+      // ?peek=KAN-561 must NOT be ejected even though Done is hidden by hc:1
+      const banner = await screen.findByTestId('hidden-peek-filter-banner');
+      expect(banner.textContent).toContain('Showing Done item hidden by list filter');
+      expect(new URLSearchParams(window.location.search).get('peek')).toBe('KAN-561');
+
+      // Clicking "Show all states" reveals KAN-561 in the list and hides the banner
+      fireEvent.click(screen.getByTestId('hidden-peek-show-all-btn'));
+      await waitFor(() => {
+        expect(screen.queryByTestId('hidden-peek-filter-banner')).toBeNull();
+      });
+      unmount();
+    });
   });
 
   describe('KAN-558: Split-Pane Drag Resizer & Synchronized Rail Width Slider', () => {

@@ -143,10 +143,46 @@ ALLOWED_SVG_ATTRS: frozenset[str] = frozenset(
     }
 )
 
-# Pre-parse scanner pattern rejecting DTD, entity declarations, CDATA, and stylesheets
+# Pre-parse scanner patterns rejecting ENTITY declarations, internal DTD subsets, and non-xml PIs
 _FORBIDDEN_PREPARSE_PATTERN: re.Pattern[str] = re.compile(
-    r"<!\s*(?:doctype|entity|\[\s*cdata\s*\[)|\<\?\s*xml-stylesheet",
+    r"<!\s*entity\b|<!\s*doctype\b[^>\[]*\[|<\?(?!xml(?:\s|\?>))",
     re.IGNORECASE,
+)
+_BENIGN_SVG_DOCTYPE_PATTERN: re.Pattern[str] = re.compile(
+    r"<!\s*doctype\s+svg(?:\s+[^>\[]*)?>",
+    re.IGNORECASE,
+)
+_ANY_DOCTYPE_PATTERN: re.Pattern[str] = re.compile(r"<!\s*doctype\b", re.IGNORECASE)
+_CSS_HEX_ESCAPE_PATTERN: re.Pattern[str] = re.compile(r"\\([0-9a-fA-F]{1,6})\s?")
+_CSS_CHAR_ESCAPE_PATTERN: re.Pattern[str] = re.compile(r"\\([^\n\r\f])")
+_PRESENTATION_CSS_ATTRS: frozenset[str] = frozenset(
+    {
+        "fill",
+        "stroke",
+        "clip-path",
+        "marker-start",
+        "marker-mid",
+        "marker-end",
+        "color",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "font-style",
+        "stop-color",
+        "stop-opacity",
+        "fill-opacity",
+        "fill-rule",
+        "stroke-width",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-miterlimit",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "stroke-opacity",
+        "opacity",
+        "text-anchor",
+        "dominant-baseline",
+    }
 )
 
 # Valid XML ID pattern per Section 5.4
@@ -299,14 +335,34 @@ def _decode_and_guard_input(svg_input: str | bytes, max_bytes: int) -> tuple[byt
     return raw_bytes, text
 
 
+_MAX_UNICODE_CODEPOINT = 0x10FFFF
+
+
+def _decode_css_escapes(val: str) -> str:
+    """Decode CSS hex and character backslash escapes for CSS token inspection."""
+
+    def _replace_hex(match: re.Match[str]) -> str:
+        cp = int(match.group(1), 16)
+        if 0 < cp <= _MAX_UNICODE_CODEPOINT:
+            return chr(cp)
+        return ""
+
+    decoded = _CSS_HEX_ESCAPE_PATTERN.sub(_replace_hex, val)
+    return _CSS_CHAR_ESCAPE_PATTERN.sub(r"\1", decoded)
+
+
 def _parse_and_validate_xml_root(text: str) -> ET.Element:
     """Perform pre-parse scan and safe XML parsing with defusedxml."""
     if _FORBIDDEN_PREPARSE_PATTERN.search(text):
         raise SvgSanitizeError(ERR_SVG_DTD_OR_ENTITY_FORBIDDEN)
 
+    cleaned_text = _BENIGN_SVG_DOCTYPE_PATTERN.sub("", text)
+    if _ANY_DOCTYPE_PATTERN.search(cleaned_text):
+        raise SvgSanitizeError(ERR_SVG_DTD_OR_ENTITY_FORBIDDEN)
+
     try:
         root = defusedxml.ElementTree.fromstring(
-            text,
+            cleaned_text,
             forbid_dtd=True,
             forbid_entities=True,
             forbid_external=True,
@@ -332,11 +388,12 @@ def _parse_and_validate_xml_root(text: str) -> ET.Element:
 
 
 def _prune_disallowed_subtrees(parent: ET.Element) -> int:
-    """Recursively remove subtrees of non-allowed elements, preserving tail text."""
+    """Recursively remove non-allowed or foreign-namespace subtrees, preserving tail text."""
     stripped_count = 0
     for child in list(parent):
-        _, local_tag = _get_tag_namespace_and_local(child.tag)
-        if local_tag not in ALLOWED_SVG_ELEMENTS:
+        ns, local_tag = _get_tag_namespace_and_local(child.tag)
+        is_foreign_ns = bool(ns and ns != "http://www.w3.org/2000/svg")
+        if is_foreign_ns or local_tag not in ALLOWED_SVG_ELEMENTS:
             idx = list(parent).index(child)
             if child.tail:
                 if idx > 0:
@@ -398,26 +455,31 @@ def _sanitize_href_attr(elem: ET.Element, id_map: dict[str, ET.Element]) -> int:
 
 
 def _sanitize_paint_attrs(elem: ET.Element, id_map: dict[str, ET.Element]) -> int:
-    """Validate paint and reference attributes on an element."""
+    """Validate paint and presentation attributes on an element, blocking CSS escapes."""
     stripped = 0
-    for paint_attr in _PAINT_REF_ATTRS:
-        if paint_attr in elem.attrib:
-            val = elem.attrib[paint_attr].strip()
-            lower_val = val.lower()
-            if any(tok in lower_val for tok in _FORBIDDEN_CSS_TOKENS):
-                del elem.attrib[paint_attr]
-                stripped += 1
-                continue
-            if "url(" in lower_val:
+    for pres_attr in _PRESENTATION_CSS_ATTRS:
+        if pres_attr not in elem.attrib:
+            continue
+        val = elem.attrib[pres_attr].strip()
+        decoded_lower = _decode_css_escapes(val).lower()
+        if any(tok in decoded_lower for tok in _FORBIDDEN_CSS_TOKENS):
+            del elem.attrib[pres_attr]
+            stripped += 1
+            continue
+        if "url(" in decoded_lower:
+            if pres_attr in _PAINT_REF_ATTRS:
                 match = _URL_REF_PATTERN.match(val)
                 if match:
                     ref_target_id = match.group(1)
                     if ref_target_id not in id_map:
-                        del elem.attrib[paint_attr]
+                        del elem.attrib[pres_attr]
                         stripped += 1
                 else:
-                    del elem.attrib[paint_attr]
+                    del elem.attrib[pres_attr]
                     stripped += 1
+            else:
+                del elem.attrib[pres_attr]
+                stripped += 1
     return stripped
 
 

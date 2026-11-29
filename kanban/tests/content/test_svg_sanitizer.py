@@ -217,9 +217,26 @@ def test_case_4_security_xxe_and_entity_expansion_forbidden() -> None:
         sanitize_svg(quadratic_svg)
     assert exc_info.value.code == ERR_SVG_DTD_OR_ENTITY_FORBIDDEN
 
-    cdata_svg = '<svg xmlns="http://www.w3.org/2000/svg"><![CDATA[test]]></svg>'
+    cdata_svg = '<svg xmlns="http://www.w3.org/2000/svg"><text><![CDATA[<script>alert(1)</script>]]></text></svg>'
+    cleaned_cdata = sanitize_svg(cdata_svg)
+    assert "<![CDATA[" not in cleaned_cdata
+    assert "<script>" not in cleaned_cdata
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in cleaned_cdata
+
+    benign_doctype_svg = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+        '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+        '<rect width="10" height="10"/></svg>'
+    )
+    cleaned_doctype = sanitize_svg(benign_doctype_svg)
+    assert "<rect" in cleaned_doctype
+    assert "<!DOCTYPE" not in cleaned_doctype
+
+    html_doctype_svg = '<!DOCTYPE html><svg xmlns="http://www.w3.org/2000/svg"/>'
     with pytest.raises(SvgSanitizeError) as exc_info:
-        sanitize_svg(cdata_svg)
+        sanitize_svg(html_doctype_svg)
     assert exc_info.value.code == ERR_SVG_DTD_OR_ENTITY_FORBIDDEN
 
     stylesheet_svg = '<?xml-stylesheet type="text/xsl" href="x.xsl"?><svg/>'
@@ -693,3 +710,31 @@ def test_coverage_edge_cases_attributes_and_expansion() -> None:
         with pytest.raises(SvgSanitizeError) as exc_info:
             _parse_and_validate_xml_root("<svg/>")
         assert exc_info.value.code == ERR_SVG_DTD_OR_ENTITY_FORBIDDEN
+
+
+def test_kan561_foreign_ns_and_css_hex_escape_blocking() -> None:
+    """Foreign namespace elements with colliding local names and CSS hex escapes are stripped."""
+    foreign_ns_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:evil="http://evil.example">'
+        '<evil:rect width="10" height="10"/>'
+        '<rect id="safe" width="20" height="20"/>'
+        "</svg>"
+    )
+    out = sanitize_svg(foreign_ns_svg)
+    assert 'id="safe"' in out
+    assert "evil" not in out
+
+    css_escape_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<rect id="r1" width="10" height="10" '
+        'fill="\\75 rl(https://evil.example/a)" '
+        'stroke="\\000075rl(#r1)" '
+        'color="\\40 import url(https://evil.example/b)"/>'
+        "</svg>"
+    )
+    report = sanitize_svg_with_report(css_escape_svg)
+    assert report.stripped_attrs >= 3
+    assert "fill=" not in report.output_svg
+    assert "stroke=" not in report.output_svg
+    assert "color=" not in report.output_svg
+    assert "evil.example" not in report.output_svg

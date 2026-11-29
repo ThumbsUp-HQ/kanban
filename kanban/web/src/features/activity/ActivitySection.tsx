@@ -12,6 +12,7 @@ import React, {
 import { useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { IssueDetail } from '../drawer/slots';
+import { hasIssuePermission } from '../drawer/permissions';
 import { qk } from '../../api/queryKeys';
 import {
   type ActivityTab,
@@ -30,7 +31,7 @@ import './activity.css';
 
 export interface ActivitySectionProps {
   readonly issue: IssueDetail;
-  readonly currentUserId?: string;
+  readonly currentUserId?: string | undefined;
 }
 
 const TABS: readonly {
@@ -332,12 +333,25 @@ export function ActivitySection({
         )}
       </div>
 
-      {/* Comment Composer */}
-      <CommentComposer
-        issueKey={issueKey}
-        projectKey={projectKey}
-        onSuccess={handleRefresh}
-      />
+      {/* Comment Composer or Read-Only Banner */}
+      {!issue.archived_at && hasIssuePermission(issue, 'issue:comment') ? (
+        <CommentComposer
+          issueKey={issueKey}
+          issueId={issue.id ?? issue.object_id}
+          projectKey={projectKey}
+          onSuccess={handleRefresh}
+        />
+      ) : (
+        <div
+          className="activity-section__readonly-banner"
+          role="status"
+          data-testid="activity-readonly-banner"
+        >
+          {issue.archived_at
+            ? 'This work item is archived. Comments and attachments are read-only.'
+            : 'You have read-only access and cannot post comments on this work item.'}
+        </div>
+      )}
     </section>
   );
 }

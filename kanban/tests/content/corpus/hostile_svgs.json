@@ -122,10 +122,10 @@
   {
     "id": "xxe-cdata-block",
     "category": "xxe",
-    "description": "Pre-parse CDATA block attempting parser desynchronization",
-    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><![CDATA[<script>alert(1)</script>]]></svg>",
-    "expected_action": "reject",
-    "expected_error": "SVG_DTD_OR_ENTITY_FORBIDDEN"
+    "description": "CDATA block normalized safely to escaped text without active tags",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><text><![CDATA[<script>alert(1)</script>]]></text></svg>",
+    "expected_action": "strip",
+    "forbidden_output_substrings": ["<![CDATA[", "<script>"]
   },
   {
     "id": "xxe-xml-stylesheet",

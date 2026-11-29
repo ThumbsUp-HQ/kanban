@@ -182,5 +182,66 @@ describe('SafeMarkdownPreview', () => {
       expect(mermaidEl.getAttribute('data-lang')).toBe('mermaid');
       expect(screen.queryByTestId('mermaid-block-toggle-btn')).toBeNull();
     });
+
+    it('renders fenced svg blocks via createSafeSvgBlobUrl and handles invalid svg safely', () => {
+      const md = [
+        '```svg',
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+        '```',
+      ].join('\n');
+      render(<SafeMarkdownPreview markdown={md} />);
+      const img = screen.getByTestId('safe-md-svg-0-img');
+      expect(img.getAttribute('src')).toMatch(/^blob:/);
+      expect(img.getAttribute('src')).not.toContain('data:image/svg+xml');
+
+      const badMd = ['```svg', '<svg><unclosed', '```'].join('\n');
+      const { unmount } = render(<SafeMarkdownPreview markdown={badMd} />);
+      expect(screen.getByTestId('safe-md-svg-0-error')).toBeDefined();
+      unmount();
+    });
+
+    it('renders h1 through h6 headings and unmounts valid svg blob safely', () => {
+      const headingsMd = ['# H1', '## H2', '### H3', '#### H4', '##### H5', '###### H6', '```svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>', '```'].join('\n');
+      const { unmount } = render(<SafeMarkdownPreview markdown={headingsMd} />);
+      for (const h of ['H1', 'H2', 'H3', 'H4', 'H5', '######']) {
+        if (h !== '######') expect(screen.getByText(h)).toBeDefined();
+      }
+      expect(screen.getByText('H6')).toBeDefined();
+      unmount();
+    });
+
+    it('switches between ul, ol, headings, plain paragraphs, and pdf/http/unsafe links cleanly', () => {
+      const md = [
+        '- ul item',
+        'plain line right after ul',
+        '- another ul',
+        '1. ol directly after ul',
+        '- ul directly after ol',
+        '# Heading after list',
+        'Para line',
+        '# Heading after para',
+        '[spec.pdf](attachment://att_1) [site](https://example.com) [xss](javascript:alert(1)) ![bad](javascript:alert(2))',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      expect(container.querySelectorAll('ul')).toHaveLength(3);
+      expect(container.querySelectorAll('ol')).toHaveLength(1);
+      expect(container.querySelectorAll('h1')).toHaveLength(2);
+      expect(container.querySelector('a[href="https://example.com"]')).not.toBeNull();
+      expect(container.textContent).toContain('plain line right after ul');
+      expect(container.textContent).toContain('xss');
+      expect(container.textContent).toContain('bad');
+
+      try {
+        registerCommentBodyRenderer(() => <span data-testid="custom-r">Custom</span>);
+        render(<SafeMarkdownPreview markdown="hello" />);
+        expect(screen.getByTestId('custom-r')).toBeDefined();
+
+        registerCommentBodyRenderer(() => null);
+        const { container: fb } = render(<SafeMarkdownPreview markdown="fallback text" />);
+        expect(fb.textContent).toContain('fallback text');
+      } finally {
+        registerCommentBodyRenderer(null);
+      }
+    });
   });
 });
