@@ -1,5 +1,7 @@
 A	docs/qa/KAN-566/api-specialist-review.md
 A	docs/qa/KAN-566/build-check.txt
+A	docs/qa/KAN-566/changed-files-manifest.txt
+A	docs/qa/KAN-566/git-diff.patch
 A	docs/qa/KAN-566/message-to-reality-checker.md
 A	docs/qa/KAN-566/screenshots/entity-avatar-image-fallback-1440x900.png
 A	docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png
@@ -15,6 +17,7 @@ A	docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png
 A	docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png
 A	docs/qa/KAN-566/screenshots/icon-picker-picture-crop-svg-1440x900.png
 A	docs/qa/KAN-566/test-results.json
+A	docs/qa/KAN-566/ui-specialist-review.md
 A	docs/qa/KAN-566/unit-test-results.txt
 A	kanban/web/e2e/entity-avatar-home-cards.spec.ts
 M	kanban/web/src/app/AppShell.css
