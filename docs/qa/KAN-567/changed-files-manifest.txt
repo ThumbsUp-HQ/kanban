@@ -3,6 +3,7 @@ A	docs/qa/KAN-567/build-check.txt
 A	docs/qa/KAN-567/changed-files-manifest.txt
 A	docs/qa/KAN-567/git-diff.patch
 A	docs/qa/KAN-567/message-to-reality-checker.md
+A	docs/qa/KAN-567/reality-checker-report.md
 A	docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png
 A	docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png
 A	docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png

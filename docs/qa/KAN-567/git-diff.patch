@@ -84,40 +84,42 @@ index 00000000..73968bba
 +✓ built in 1.78s
 diff --git a/docs/qa/KAN-567/changed-files-manifest.txt b/docs/qa/KAN-567/changed-files-manifest.txt
 new file mode 100644
-index 00000000..33187fdd
+index 00000000..9e142fdf
 --- /dev/null
 +++ b/docs/qa/KAN-567/changed-files-manifest.txt
-@@ -0,0 +1,30 @@
-+kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx
-+kanban/web/src/features/workspaces/CreateWorkspaceModal.css
-+kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx
-+kanban/web/src/features/projects/CreateProjectModal.tsx
-+kanban/web/src/features/projects/CreateProjectModal.css
-+kanban/web/src/features/projects/CreateProjectModal.test.tsx
-+kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
-+kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
-+kanban/web/src/features/settings/ProjectSettingsPage.tsx
-+kanban/web/src/features/settings/ProjectSettingsPage.css
-+kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
-+kanban/web/e2e/form-tab-order.spec.ts
-+kanban/web/e2e/entity-icon-modals-settings.spec.ts
-+docs/qa/KAN-567/unit-test-results.txt
-+docs/qa/KAN-567/build-check.txt
-+docs/qa/KAN-567/test-results.json
-+docs/qa/KAN-567/changed-files-manifest.txt
-+docs/qa/KAN-567/message-to-reality-checker.md
-+docs/qa/KAN-567/git-diff.patch
-+docs/qa/KAN-567/screenshots/create-workspace-empty-letters-1440x900.png
-+docs/qa/KAN-567/screenshots/create-workspace-typed-monogram-after-1440x900.png
-+docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png
-+docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png
-+docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png
-+docs/qa/KAN-567/screenshots/workspace-settings-icon-before-1440x900.png
-+docs/qa/KAN-567/screenshots/workspace-settings-icon-updated-live-after-1440x900.png
-+docs/qa/KAN-567/screenshots/workspace-settings-nonadmin-readonly-1440x900.png
-+docs/qa/KAN-567/screenshots/project-settings-icon-reset-to-letters-1440x900.png
-+docs/qa/KAN-567/screenshots/modals-settings-tablet-768x1024.png
-+docs/qa/KAN-567/screenshots/modals-settings-mobile-390x844.png
+@@ -0,0 +1,32 @@
++A	docs/qa/KAN-567/api-specialist-review.md
++A	docs/qa/KAN-567/build-check.txt
++A	docs/qa/KAN-567/changed-files-manifest.txt
++A	docs/qa/KAN-567/git-diff.patch
++A	docs/qa/KAN-567/message-to-reality-checker.md
++A	docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png
++A	docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png
++A	docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png
++A	docs/qa/KAN-567/screenshots/create-workspace-empty-letters-1440x900.png
++A	docs/qa/KAN-567/screenshots/create-workspace-typed-monogram-after-1440x900.png
++A	docs/qa/KAN-567/screenshots/modals-settings-mobile-390x844.png
++A	docs/qa/KAN-567/screenshots/modals-settings-tablet-768x1024.png
++A	docs/qa/KAN-567/screenshots/project-settings-icon-reset-to-letters-1440x900.png
++A	docs/qa/KAN-567/screenshots/workspace-settings-icon-before-1440x900.png
++A	docs/qa/KAN-567/screenshots/workspace-settings-icon-updated-live-after-1440x900.png
++A	docs/qa/KAN-567/screenshots/workspace-settings-nonadmin-readonly-1440x900.png
++A	docs/qa/KAN-567/test-results.json
++A	docs/qa/KAN-567/ui-specialist-review.md
++A	docs/qa/KAN-567/unit-test-results.txt
++A	kanban/web/e2e/entity-icon-modals-settings.spec.ts
++M	kanban/web/e2e/form-tab-order.spec.ts
++M	kanban/web/src/features/projects/CreateProjectModal.css
++M	kanban/web/src/features/projects/CreateProjectModal.test.tsx
++M	kanban/web/src/features/projects/CreateProjectModal.tsx
++M	kanban/web/src/features/settings/ProjectSettingsPage.css
++M	kanban/web/src/features/settings/ProjectSettingsPage.tsx
++M	kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++M	kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++M	kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
++M	kanban/web/src/features/workspaces/CreateWorkspaceModal.css
++M	kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx
++M	kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx
 diff --git a/docs/qa/KAN-567/message-to-reality-checker.md b/docs/qa/KAN-567/message-to-reality-checker.md
 new file mode 100644
 index 00000000..facbdb75
@@ -142,6 +144,83 @@ index 00000000..facbdb75
 +- Static & Build Gate (`docs/qa/KAN-567/build-check.txt`): `scripts.check_no_dashes --all`, `pnpm --dir kanban/web typecheck`, `pnpm --dir kanban/web lint`, and `pnpm --dir kanban/web build` all passed with 0 errors and 0 warnings.
 +- CSS Token Audit & Regression Tests: `tokens.test.ts`, `cssTokensAudit.test.ts` (11/11), and `hubsCoverageBooster.test.tsx`, `phase5CoverageBooster.test.tsx`, `Sidebar.test.tsx`, `routes.test.tsx` (170/170) all passed.
 +- Playwright Chromium E2E (`kanban/web/e2e/entity-icon-modals-settings.spec.ts` + `kanban/web/e2e/form-tab-order.spec.ts`): 3/3 passed; all 11 required screenshots captured in `docs/qa/KAN-567/screenshots/` and network/event assertions logged in `docs/qa/KAN-567/test-results.json`.
+diff --git a/docs/qa/KAN-567/reality-checker-report.md b/docs/qa/KAN-567/reality-checker-report.md
+new file mode 100644
+index 00000000..27fd8f22
+--- /dev/null
++++ b/docs/qa/KAN-567/reality-checker-report.md
+@@ -0,0 +1,71 @@
++# Reality Checker Forensic QA Audit - KAN-567
++
++- **Ticket:** `KAN-567` (`[KB-ICON-PICKER-MODALS-SETTINGS] Wire EntityIconPicker into CreateWorkspaceModal, CreateProjectModal, WorkspaceSettingsPage & ProjectSettingsPage`)
++- **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2`
++- **Audit Mode:** Passive Forensic Clean-Room Audit (zero test executions, zero builds, zero file mutations)
++- **Grade:** A
++- **Verdict:** READY
++
++---
++
++## 1. Reality Check & Evidence Verification
++
++### 1.1 Proof Artifact Inventory (`docs/qa/KAN-567/`)
++All required forensic proof files were read and cross-validated directly:
++- `docs/qa/KAN-567/message-to-reality-checker.md` - Summarizes implementation scope, forbidden-file audit, coverage, static gates, and Playwright E2E runs.
++- `docs/qa/KAN-567/changed-files-manifest.txt` - Lists 32 changed/added files (19 QA proof artifacts under `docs/qa/KAN-567/`, 2 Playwright specs under `kanban/web/e2e/`, and 11 feature/CSS/unit-test files across `workspaces/`, `projects/`, and `settings/`).
++- `docs/qa/KAN-567/git-diff.patch` - Clean 3,595-line patch inspected in full; contains only scoped KAN-567 changes and QA proof artifacts.
++- `docs/qa/KAN-567/build-check.txt` - Confirms `tsc -b --noEmit`, `eslint . --max-warnings 0`, and `tsc -b && vite build` (777 modules transformed, built in 1.78s) exited with 0 errors and 0 warnings.
++- `docs/qa/KAN-567/unit-test-results.txt` - Confirms 4/4 Vitest test files and 137/137 unit tests passed (`CreateWorkspaceModal.test.tsx`: 19, `CreateProjectModal.test.tsx`: 23, `WorkspaceSettingsPage.test.tsx`: 46, `ProjectSettingsPage.test.tsx`: 49). V8 coverage (`All files`): `100%` Stmts / `95.21%` Branch / `100%` Funcs / `100%` Lines (`CreateProjectModal.tsx`: `100%` Stmts / `95.14%` Branch; `CreateWorkspaceModal.tsx`: `100%` Stmts / `95.29%` Branch).
++- `docs/qa/KAN-567/test-results.json` - Confirms `status: "PASS"`, `post_project_icon_type: "letters"`, `post_project_count_across_retry: 1`, `put_project_icon_count: 2`, `put_project_csrf_header: "csrf-token-kan-567"`, `put_workspace_icon_count: 1`, `delete_project_icon_count: 1`, `events_dispatched: ["kb:project-created", "kb:workspace-updated", "kb:project-updated"]`, `tablet_horizontal_overflow: false`, `mobile_horizontal_overflow: false`, and `inline_style_count: 0`.
++- `docs/qa/KAN-567/api-specialist-review.md` - `Status: APPROVED` (Backend Architect).
++- `docs/qa/KAN-567/ui-specialist-review.md` - `Verdict: APPROVED`, `Status: APPROVED` (UI Designer Specialist).
++
++### 1.2 Forbidden-File & Dependency Audit
++- Verified `kanban/web/package.json` is untouched and introduces zero new external runtime or dev dependencies.
++- Verified `kanban/web/src/styles/tokens.css`, `AppShell.tsx`, `Topbar.tsx`, `Breadcrumb.tsx`, `Sidebar.tsx`, and `queryKeys.ts` are absent from `changed-files-manifest.txt` and `git-diff.patch`.
++- Verified zero inline `style={{` props in the modified TSX code and `inline_style_count: 0` in `test-results.json`.
++
++---
++
++## 2. Source Code & Contract Cross-Validation
++
++- **`kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx` & `CreateWorkspaceModal.css`:**
++  - Wires `<EntityIconPicker entityKind="workspace" />` at the top of the form, defaulting to `letters` with live monogram preview derived from `name`.
++  - Single-step `POST /api/v1/workspaces` sends `{ name, slug, icon_type }` (plus `icon_emoji` only when `iconType === 'emoji' && iconEmoji` is set).
++  - Atomic two-step picture flow creates the workspace with `icon_type: 'letters'`, saves `createdWorkspace`, locks `#kb-workspace-name` and `#kb-workspace-slug`, and uploads `FormData` via `apiFetch('PUT', '/api/v1/workspaces/${id}/icon')` with fresh `ensureSessionCsrfToken()`.
++  - Partial failure renders `role="alert"` (`data-testid="create-workspace-icon-error"`) with `Retry Icon Upload` and `Continue with Letters`; both retry paths and `handleSubmit` guard on `if (createdWorkspace)` so duplicate `POST` calls cannot occur.
++  - Preserves `KAN-560` invariants: `useFocusTrap` initial focus on `#kb-workspace-name`, `FieldHelpHint` outside `<label>`, and `Create Workspace` -> `Cancel` footer order.
++- **`kanban/web/src/features/projects/CreateProjectModal.tsx` & `CreateProjectModal.css`:**
++  - Wires `<EntityIconPicker entityKind="project" name={name} identifier={identifier} />` at the top of the form.
++  - Atomic two-step picture flow persists `createdProject`, disables form inputs/checkboxes, and executes `PUT /api/v1/projects/${identifier}/icon` via `apiFetch` (`FormData` + `X-CSRF-Token`).
++  - Partial failure renders `role="alert"` (`data-testid="create-project-icon-error"`) with `Retry Icon Upload` and `Continue with Letters`.
++- **`kanban/web/src/features/settings/WorkspaceSettingsPage.tsx` & `ProjectSettingsPage.tsx`:**
++  - General tabs render `<EntityIconPicker>` for admins and fall back to read-only `.kb-settings-readonly-card` + `<EntityAvatar size="xl" />` with zero mutation controls for non-admin viewers.
++  - Handle `PATCH` (`letters`/`emoji`), `PUT .../icon` (`FormData`), and `DELETE .../icon` (reset to `letters`), plus query invalidation and `kb:workspace-updated` / `kb:project-updated` event dispatch.
++
++---
++
++## 3. Visual Inspection of All 11 Screenshots (`docs/qa/KAN-567/screenshots/`)
++
++1. **`create-workspace-empty-letters-1440x900.png` - PASS:** `Create New Workspace` opens with `Workspace Icon` (`Letters` active, `WO` fallback monogram), focus ring on `Workspace Name`, sibling `?` on `Workspace Slug`, and `Create Workspace` -> `Cancel` footer order.
++2. **`create-workspace-typed-monogram-after-1440x900.png` - PASS:** Typing `General` updates the live monogram preview to `GE`, auto-suggests slug `general`, and enables `Create Workspace`.
++3. **`create-workspace-emoji-and-dark-1440x900.png` - PASS:** Dark theme (`[data-theme="dark"]`) renders high-contrast surfaces/text, `Emoji` tab active, rocket `🚀` selected, and clear footer buttons.
++4. **`create-project-picture-staged-1440x900.png` - PASS:** `Create Project` displays staged SVG picture preview (`Picture` active, `Replace picture` + `Reset to letters`), `Picture Project` / `PIC`, and `Create Project` -> `Cancel`.
++5. **`create-modal-upload-partial-failure-alert-1440x900.png` - PASS:** Form inputs are disabled after `POST` succeeds and `PUT` fails (`413`), and the `role="alert"` banner displays `Retry Icon Upload` and `Continue with Letters`.
++6. **`workspace-settings-icon-before-1440x900.png` - PASS:** `Workspace Settings` `General & Policy` displays `Workspace Icon` (`GE`, `Letters` active) cleanly above form fields.
++7. **`workspace-settings-icon-updated-live-after-1440x900.png` - PASS:** Green confirmation alert (`Workspace icon uploaded successfully.`) and updated blue SVG picture icon preview render cleanly.
++8. **`workspace-settings-nonadmin-readonly-1440x900.png` - PASS:** Non-admin view shows `Not found or no access` alert and `.kb-settings-readonly-card` with `🛡️` `EntityAvatar`, `General`, `Slug: general`, and zero picker or save controls.
++9. **`project-settings-icon-reset-to-letters-1440x900.png` - PASS:** `Project Settings: Kanban Core` shows green confirmation (`Project icon reset to letters.`) and `Project Icon` reset to `KA`.
++10. **`modals-settings-tablet-768x1024.png` - PASS:** Tablet layout wraps cleanly with zero horizontal overflow (`tablet_horizontal_overflow: false`).
++11. **`modals-settings-mobile-390x844.png` - PASS:** Mobile layout stacks cleanly within `390px` with zero horizontal overflow (`mobile_horizontal_overflow: false`).
++
++---
++
++## 4. Quality Certification & Verdict
++
++- **Overall Quality Rating:** `Grade: A`
++- **Design Implementation Level:** Excellent
++- **Specification Completeness:** 100% of `KAN-567` requirements verified against code, tests, and screenshots
++- **Production Readiness:** `Verdict: READY`
++- **Blocking Defects Found:** None
 diff --git a/docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png b/docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png
 new file mode 100644
 index 00000000..9f47fd0b
