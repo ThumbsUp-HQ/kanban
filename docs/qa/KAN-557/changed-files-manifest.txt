@@ -1,0 +1,12 @@
+M	agent/validation/__init__.py
+A	agent/validation/service.py
+M	kanban/api/v1/agent_definitions.py
+M	kanban/tests/agents/test_agent_definitions_api.py
+M	kanban/tests/api/test_workspace_project_ai_agents.py
+M	kanban/web/src/api/client.ts
+M	kanban/web/src/features/admin-agents/AgentValidationModal.tsx
+M	kanban/web/src/features/admin-agents/__tests__/AgentStudioPage.test.tsx
+M	kanban/web/src/features/admin-agents/agentDefinitionsApi.ts
+M	kanban/web/src/features/admin-agents/agentStudio.css
+A	scripts/capture_kan557_screenshots.mjs
+A	scripts/run_kan557_screenshot_flow.py

@@ -71,27 +71,37 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
   const mockValidationPass: agentApi.AgentValidationResponse = {
     valid: true,
     exit_code: 0,
-    status: 'COMPLETED_CLEAN',
-    command: 'kanban-agent validate-echo --agent reality-checker',
+    status: 'ok',
+    command: 'validate-tool-call',
     latency_ms: 142.5,
     tokens_in: 85,
     tokens_out: 42,
-    rendered_context: 'Simulated prompt payload',
-    tool_trace: 'No tools invoked in echo validation',
-    report_text: '=== FORENSIC REPORT ===\n1. Target: @reality-checker\n2. Status: VALID\n3. Proof: Clean echo',
+    rendered_context: 'CANARY VALIDATION PROBE (repo_access_mode=none).',
+    tool_trace: 'Calls: 1; Tools: kanban_validation_ping',
+    report_text: '=== 1. RENDERED CONTEXT ===\nCanary probe\n\n=== 4. SCHEMA & POLICY STATUS ===\nValid: true',
+    tool_calls_count: 1,
+    canary_verified: true,
+    session_killed_cleanly: true,
+    error_code: null,
+    remediation_hint: null,
   };
 
   const mockValidationFail: agentApi.AgentValidationResponse = {
     valid: false,
     exit_code: 1,
     status: 'POLICY_VIOLATION',
-    command: 'kanban-agent validate-echo --agent bad-agent',
+    command: 'validate-tool-call',
     latency_ms: 22.1,
     tokens_in: 0,
     tokens_out: 0,
     rendered_context: '',
-    tool_trace: '',
-    report_text: '=== FORENSIC REPORT ===\n1. Target: @bad-agent\n2. Status: ERROR (Exit 1)',
+    tool_trace: 'Calls: 0; Tools: (none)',
+    report_text: '=== 4. SCHEMA & POLICY STATUS ===\nValid: false | Status: POLICY_VIOLATION',
+    tool_calls_count: 0,
+    canary_verified: false,
+    session_killed_cleanly: true,
+    error_code: 'TOOL_NOT_CALLED',
+    remediation_hint: 'Verify the model supports structured tool calling and retry.',
   };
 
   beforeEach(() => {
@@ -189,8 +199,14 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
       await agentApi.deleteAgentDefinition('agent-1');
 
       fetchSpy.mockResolvedValueOnce(mockValidationPass);
-      const val = await agentApi.validateAgentDefinition('agent-1');
+      const controller = new AbortController();
+      const val = await agentApi.validateAgentDefinition('agent-1', { signal: controller.signal });
       expect(val).toEqual(mockValidationPass);
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        'POST',
+        '/api/v1/agent-definitions/agent-1:validate',
+        { signal: controller.signal, timeoutMs: 25000 },
+      );
     });
   });
 
@@ -315,7 +331,7 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
       expect(container.firstChild).toBeNull();
     });
 
-    it('renders fail verdict badge and exit code when validation fails', async () => {
+    it('renders fail verdict badge, pills, remediation hint, and exit code when validation fails', async () => {
       vi.spyOn(agentApi, 'validateAgentDefinition').mockResolvedValue(mockValidationFail);
       const onClose = vi.fn();
 
@@ -327,13 +343,88 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
         expect(screen.getByTestId('validation-verdict-badge').textContent).toContain('FAIL (Exit 1)');
       });
 
-      expect(screen.getByText(/POLICY_VIOLATION/)).toBeDefined();
+      expect(screen.getAllByText(/POLICY_VIOLATION/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByTestId('validation-pill-tool-calls').textContent).toBe('Tool Calls: 0/1');
+      expect(screen.getByTestId('validation-pill-canary').textContent).toBe('Canary: Failed');
+      expect(screen.getByTestId('validation-pill-termination').textContent).toBe(
+        'Session Termination: Killed Cleanly',
+      );
+      expect(screen.getByTestId('validation-remediation-box').textContent).toContain('TOOL_NOT_CALLED');
+      expect(screen.getByTestId('validation-remediation-box').textContent).toContain(
+        'Verify the model supports structured tool calling',
+      );
       fireEvent.click(screen.getByTestId('close-validation-modal-btn'));
       expect(onClose).toHaveBeenCalled();
     });
 
-    it('renders error message when validation request throws', async () => {
-      vi.spyOn(agentApi, 'validateAgentDefinition').mockRejectedValue(new Error('Process timed out'));
+    it('strictly refuses PASS badge unless valid && canary_verified && tool_calls_count===1 && session_killed_cleanly', async () => {
+      const partialSpy = vi.spyOn(agentApi, 'validateAgentDefinition').mockResolvedValue({
+        ...mockValidationPass,
+        valid: true,
+        canary_verified: true,
+        tool_calls_count: 1,
+        session_killed_cleanly: false,
+      });
+
+      render(
+        <AgentValidationModal isOpen={true} onClose={vi.fn()} agent={mockAgentSdk} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('validation-verdict-badge')).toBeDefined();
+      });
+      const badge = screen.getByTestId('validation-verdict-badge');
+      expect(badge.textContent).toContain('FAIL');
+      expect(badge.className).toContain('kb-verdict-badge--error');
+      expect(screen.getByTestId('validation-pill-termination').textContent).toBe(
+        'Session Termination: Unclean / Timed Out',
+      );
+
+      // Re-run Probe triggers fresh probe with AbortSignal and transitions to PASS when all 4 flags pass
+      partialSpy.mockResolvedValueOnce(mockValidationPass);
+      const rerunBtn = screen.getByTestId('rerun-validation-btn');
+      fireEvent.click(rerunBtn);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('validation-verdict-badge').textContent).toBe(
+          '✓ PASS (Tool Call Verified)',
+        );
+      });
+      expect(screen.getByTestId('validation-verdict-badge').className).toContain(
+        'kb-verdict-badge--success',
+      );
+      expect(screen.getByTestId('validation-pill-tool-calls').textContent).toBe('Tool Calls: 1/1');
+      expect(screen.getByTestId('validation-pill-canary').textContent).toBe('Canary: Verified');
+      expect(screen.getByTestId('validation-pill-termination').textContent).toBe(
+        'Session Termination: Killed Cleanly',
+      );
+      expect(partialSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('aborts in-flight validation request on modal unmount and uses zero inline styles', () => {
+      let capturedSignal: AbortSignal | undefined;
+      vi.spyOn(agentApi, 'validateAgentDefinition').mockImplementation((_id, opts) => {
+        capturedSignal = opts?.signal;
+        return new Promise(() => {
+          // keep pending
+        });
+      });
+
+      const { unmount, container } = render(
+        <AgentValidationModal isOpen={true} onClose={vi.fn()} agent={mockAgentSdk} />,
+      );
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+
+      unmount();
+      expect(capturedSignal?.aborted).toBe(true);
+    });
+
+    it('renders error message when validation request throws (and handles non-Error throws)', async () => {
+      const valSpy = vi
+        .spyOn(agentApi, 'validateAgentDefinition')
+        .mockRejectedValueOnce(new Error('Process timed out'));
 
       render(
         <AgentValidationModal isOpen={true} onClose={vi.fn()} agent={mockAgentSdk} />,
@@ -341,6 +432,13 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('validation-error').textContent).toContain('Process timed out');
+      });
+
+      valSpy.mockRejectedValueOnce('raw string failure');
+      fireEvent.click(screen.getByTestId('rerun-validation-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('validation-error').textContent).toContain('Validation failed');
       });
     });
   });

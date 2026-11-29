@@ -20,11 +20,21 @@ from agent.validation.canary import (
     scrub_canary_secrets,
     validate_canary_tool_calls,
 )
+from agent.validation.service import (
+    MAX_VALIDATION_TIMEOUT_MS,
+    VALIDATION_RESERVATION_TOKENS,
+    AgentValidationOutcome,
+    AgentValidationService,
+)
 
 __all__ = [
     "CANARY_TOOL_DEFINITION",
     "CANARY_TOOL_PARAMETERS_SCHEMA",
+    "MAX_VALIDATION_TIMEOUT_MS",
     "VALIDATION_CANARY_TOOL_NAME",
+    "VALIDATION_RESERVATION_TOKENS",
+    "AgentValidationOutcome",
+    "AgentValidationService",
     "CanaryPingArgs",
     "CanaryProbeOutcome",
     "CanaryValidationResult",

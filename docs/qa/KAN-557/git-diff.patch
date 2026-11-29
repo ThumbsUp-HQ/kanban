@@ -1,0 +1,4338 @@
+diff --git a/agent/validation/__init__.py b/agent/validation/__init__.py
+index f10811a4..dad98bc4 100644
+--- a/agent/validation/__init__.py
++++ b/agent/validation/__init__.py
+@@ -20,11 +20,21 @@ from agent.validation.canary import (
+     scrub_canary_secrets,
+     validate_canary_tool_calls,
+ )
++from agent.validation.service import (
++    MAX_VALIDATION_TIMEOUT_MS,
++    VALIDATION_RESERVATION_TOKENS,
++    AgentValidationOutcome,
++    AgentValidationService,
++)
+ 
+ __all__ = [
+     "CANARY_TOOL_DEFINITION",
+     "CANARY_TOOL_PARAMETERS_SCHEMA",
++    "MAX_VALIDATION_TIMEOUT_MS",
+     "VALIDATION_CANARY_TOOL_NAME",
++    "VALIDATION_RESERVATION_TOKENS",
++    "AgentValidationOutcome",
++    "AgentValidationService",
+     "CanaryPingArgs",
+     "CanaryProbeOutcome",
+     "CanaryValidationResult",
+diff --git a/agent/validation/service.py b/agent/validation/service.py
+new file mode 100644
+index 00000000..c7649b13
+--- /dev/null
++++ b/agent/validation/service.py
+@@ -0,0 +1,1309 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Live agent validation service orchestrating 3-phase canary probes (KAN-557)."""
++
++from __future__ import annotations
++
++import asyncio
++import contextlib
++import ipaddress
++import os
++import time
++import urllib.parse
++from collections.abc import Callable
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final, Literal, cast
++
++from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
++from sqlalchemy import or_, select
++
++from agent.budget import BudgetEnforcer, BudgetExceeded, Reservation
++from agent.cli_report import (
++    ExitCode,
++    ReportMetrics,
++    SchemaStatus,
++    ValidationReport,
++    map_exception_to_exit_code,
++    render_report,
++)
++from agent.harnesses.remote_runner import RemoteRunnerHarness
++from agent.providers.air_gap import AirGapGuard
++from agent.providers.base import ToolCallStep, ToolProbingProvider
++from agent.providers.errors import EgressDenied, ProviderError
++from agent.providers.gemini import GeminiSettings
++from agent.providers.ollama import OllamaSettings
++from agent.providers.openai_provider import OpenAISettings
++from agent.providers.registry import build_provider
++from agent.runners.cli_pipe import CliPipeHarness
++from agent.testing.fixtures import Cassette, FixtureLLMProvider, load_cassette
++from agent.validation.canary import (
++    VALIDATION_CANARY_TOOL_NAME,
++    CanaryProbeOutcome,
++    run_cli_canary_probe,
++    run_provider_canary_probe,
++    run_remote_runner_canary_probe,
++    scrub_canary_secrets,
++)
++from database.models.ai import AIProviderConfig
++from database.models.workspace_settings import WorkspaceSettings
++from kanban.agents.cli_policy import CliPolicyError, validate_cli_args
++from kanban.ai_config.net_guard import (
++    LOCAL_AND_PRIVATE_CIDRS,
++    EgressDeniedError,
++    Resolver,
++    resolve_and_pin,
++)
++from kanban.ai_config.service import (
++    AIConfigNotFoundError,
++    AIConfigValidationError,
++    AIProviderConfigService,
++    EnvelopeIntegrityError,
++    validate_base_url,
++)
++from kanban.runners.hub import RunnerWssHub, get_global_hub
++from kanban.sandbox.probe import SandboxUnavailableError
++from kanban.security.scrubber import scrub_text
++from kanban.security.validation_mcp_tokens import (
++    MAX_VALIDATION_TTL_SECONDS,
++    ValidationProbeStore,
++    zeroize_bytearray,
++)
++
++if TYPE_CHECKING:
++    import uuid
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from agent.providers.base import LLMProvider
++    from database.models.agent_definition import AgentDefinition
++    from kanban.security.envelope import KekProvider
++
++__all__ = [
++    "MAX_VALIDATION_TIMEOUT_MS",
++    "VALIDATION_RESERVATION_TOKENS",
++    "AgentValidationOutcome",
++    "AgentValidationService",
++]
++
++MAX_VALIDATION_TIMEOUT_MS: Final[int] = 20_000
++VALIDATION_RESERVATION_TOKENS: Final[int] = 512
++_MIN_OLLAMA_NUM_CTX: Final[int] = 2048
++_DEFAULT_FIXTURE_CASSETTE_PATH: Final[Path] = Path("tests/fixtures/ai/canary_ping_ok.yaml")
++
++_POLICY_VIOLATION_CODES: Final[frozenset[str]] = frozenset(
++    {
++        "BANNED_CLI_FLAG",
++        "CODEX_SANDBOX_OVERRIDE",
++        "CLI_BINARY_NOT_ALLOWLISTED",
++        "CLI_ARGS_INVALID",
++        "MODEL_NOT_ALLOWLISTED",
++        "AIR_GAP_EGRESS_DENIED",
++        "OLLAMA_METADATA_DENIED",
++        "OLLAMA_CIDR_DENIED",
++        "EGRESS_DENIED",
++        "SSRF_BLOCKED",
++        "AI_BUDGET_EXCEEDED",
++        "TOOL_CALLING_UNSUPPORTED",
++    }
++)
++
++_REMEDIATION_HINTS: Final[dict[str, str]] = {
++    "BANNED_CLI_FLAG": (
++        "Remove banned or unsafe CLI flags and verify the binary is in the "
++        "platform allowlist (agy, codex, gemini-cli, claude-code)."
++    ),
++    "CODEX_SANDBOX_OVERRIDE": (
++        "Codex CLI agents must preserve the pinned prefix 'exec -s read-only -' "
++        "without overriding sandbox mode."
++    ),
++    "CLI_BINARY_NOT_ALLOWLISTED": (
++        "Select an allowlisted CLI binary (agy, codex, gemini-cli, claude-code)."
++    ),
++    "CLI_ARGS_INVALID": (
++        "Check CLI arguments for control characters, empty strings, or excessive lengths."
++    ),
++    "PROVIDER_NOT_CONFIGURED": (
++        "Configure and enable a matching AI Provider in Admin -> AI Providers for this "
++        "workspace or project."
++    ),
++    "MODEL_NOT_ALLOWLISTED": (
++        "Select a model listed in the enabled AI Provider's model_allowlist, or add this "
++        "model_id to the provider allowlist."
++    ),
++    "AIR_GAP_EGRESS_DENIED": (
++        "Air-gap mode is active in this workspace. Switch the agent to a local Ollama or "
++        "private LAN provider, or disable air-gap mode."
++    ),
++    "OLLAMA_METADATA_DENIED": (
++        "The provider base_url resolved to a forbidden metadata or link-local IP address. "
++        "Verify the endpoint hostname and DNS records."
++    ),
++    "OLLAMA_CIDR_DENIED": (
++        "The provider base_url resolved outside allowed local or private CIDR ranges."
++    ),
++    "EGRESS_DENIED": (
++        "Outbound network egress was blocked by SSRF or air-gap policy. Verify the base_url."
++    ),
++    "SSRF_BLOCKED": (
++        "The provider base_url was blocked by SSRF protection. Verify the endpoint URL."
++    ),
++    "AI_BUDGET_EXCEEDED": (
++        "Token budget cap exhausted for this AI provider. Increase the daily or monthly "
++        "token cap in Admin -> AI Providers and retry."
++    ),
++    "TOOL_NOT_CALLED": (
++        "The model or agent completed without calling kanban_validation_ping. Verify the "
++        "model supports structured tool calling and system instructions do not suppress tools."
++    ),
++    "WRONG_TOOL_CALLED": (
++        "The model or agent called an unexpected tool instead of kanban_validation_ping."
++    ),
++    "MULTIPLE_TOOLS_CALLED": (
++        "The model or agent emitted multiple tool calls; validation requires exactly 1 call."
++    ),
++    "SCHEMA_INVALID": (
++        "Tool call arguments failed strict schema validation (requires echo_nonce and "
++        "probe_status='ready')."
++    ),
++    "NONCE_MISMATCH": (
++        "The echo_nonce returned by kanban_validation_ping did not match the per-run "
++        "challenge nonce."
++    ),
++    "TOOL_CALLING_UNSUPPORTED": (
++        "The configured model or provider rejected tool definitions. Choose a tool-capable model."
++    ),
++    "RUNNER_OFFLINE": (
++        "No online remote runner is connected to this pool. Start or enroll a runner "
++        "node in the workspace pool and retry."
++    ),
++    "REMOTE_RUNNER_POOL_OFFLINE": (
++        "No online remote runner is connected to this pool. Start or enroll a runner "
++        "node in the workspace pool and retry."
++    ),
++    "REMOTE_RUNNER_DISCONNECTED": (
++        "The remote runner disconnected during probe execution. Check runner host logs."
++    ),
++    "REMOTE_RUNNER_REVOKED": (
++        "The remote runner certificate was revoked during probe execution."
++    ),
++    "SANDBOX_UNAVAILABLE_IN_STANDALONE": (
++        "The nsjail user-namespace sandbox required for cli_pipe probes is unavailable "
++        "in this host environment."
++    ),
++    "NSJAIL_UNAVAILABLE": (
++        "The nsjail user-namespace sandbox required for cli_pipe probes is unavailable."
++    ),
++    "TIMEOUT": (
++        "Validation probe exceeded the 20,000 ms hard timeout cap without completing "
++        "the canary tool call."
++    ),
++    "GATE_TIMEOUT": (
++        "Validation probe exceeded the 20,000 ms hard timeout cap without completing "
++        "the canary tool call."
++    ),
++    "ENVELOPE_INTEGRITY_ERROR": (
++        "Stored AI provider API key failed envelope decryption integrity verification. "
++        "Re-save the provider API key in Admin -> AI Providers."
++    ),
++    "PROVIDER_CONFIG_INVALID": (
++        "AI provider configuration is incomplete or invalid (for example, missing API key "
++        "or malformed base_url)."
++    ),
++    "UNSUPPORTED_HARNESS": (
++        "Unsupported agent harness_kind configured on this agent definition."
++    ),
++}
++
++type ProviderFactory = Callable[
++    [AIProviderConfig, bytearray | None, int],
++    ToolProbingProvider,
++]
++type CliHarnessFactory = Callable[[dict[str, Any], int], CliPipeHarness]
++type RemoteHarnessFactory = Callable[[RunnerWssHub, dict[str, Any], int], RemoteRunnerHarness]
++type SessionOpener = Callable[[], contextlib.AbstractAsyncContextManager[AsyncSession]]
++
++
++class AgentValidationOutcome(BaseModel):
++    """Canonical result model returned by AgentValidationService."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    valid: bool
++    exit_code: int
++    status: str
++    command: str = "validate-tool-call"
++    latency_ms: float
++    tokens_in: int
++    tokens_out: int
++    rendered_context: str
++    tool_trace: str
++    report_text: str
++    tool_calls_count: int = 0
++    canary_verified: bool = False
++    session_killed_cleanly: bool = False
++    error_code: str | None = None
++    remediation_hint: str | None = None
++
++
++@dataclass(slots=True)
++class _PreparedProbe:
++    """Ephemeral Phase 1 output released cleanly before Phase 2 external execution."""
++
++    harness_kind: str
++    effective_timeout_ms: int
++    safe_agent_def: dict[str, Any]
++    workspace_id: uuid.UUID
++    principal_id: uuid.UUID
++    slug: str
++    system_instructions_md: str
++    provider: ToolProbingProvider | None = None
++    model_id: str | None = None
++    provider_kind: str | None = None
++    provider_config_id: uuid.UUID | None = None
++    project_id: uuid.UUID | None = None
++    reservation: Reservation | None = None
++    runner_hub: RunnerWssHub | None = None
++    mcp_agent_url: str = ""
++    early_failure: AgentValidationOutcome | None = None
++
++
++class _InlineFixtureProvider(FixtureLLMProvider):
++    """Fallback single-cassette fixture provider when replaying canonical canary YAML."""
++
++    def _find_matching_cassette(
++        self,
++        *,
++        model: str,
++        prompt: str,
++        metadata: dict[str, str],
++    ) -> Cassette:
++        if len(self._cassettes) == 1:
++            return self._cassettes[0]
++        return super()._find_matching_cassette(model=model, prompt=prompt, metadata=metadata)
++
++
++def _inline_canary_cassette() -> Cassette:
++    return Cassette.model_validate(
++        {
++            "cassette_version": 1,
++            "matcher": {},
++            "simulated_ttft_ms": 2.0,
++            "usage": {"prompt_tokens": 32, "completion_tokens": 16},
++            "tool_script": [
++                {
++                    "call": {
++                        "tool": VALIDATION_CANARY_TOOL_NAME,
++                        "args": {
++                            "echo_nonce": "{{challenge_nonce}}",
++                            "probe_status": "ready",
++                        },
++                    }
++                }
++            ],
++        }
++    )
++
++
++def _scrub(text_val: str) -> str:
++    return scrub_text(scrub_canary_secrets(text_val))
++
++
++def _remediation_for(error_code: str, fallback: str | None = None) -> str:
++    if error_code in _REMEDIATION_HINTS:
++        return _REMEDIATION_HINTS[error_code]
++    if fallback:
++        return _scrub(fallback)
++    return "Inspect agent configuration, provider connectivity, and retry validation."
++
++
++def _classify_status(error_code: str, exit_code: int) -> str:
++    if error_code in ("TIMEOUT", "GATE_TIMEOUT"):
++        return "timeout"
++    if error_code in _POLICY_VIOLATION_CODES:
++        return "policy_violation"
++    if exit_code == ExitCode.SCHEMA_OR_POLICY_VIOLATION:
++        return "failed"
++    return "error"
++
++
++@dataclass(frozen=True, slots=True)
++class _FailureSpec:
++    rendered_context: str
++    error_code: str
++    detail: str
++    exit_code: int = ExitCode.SCHEMA_OR_POLICY_VIOLATION
++    status: str | None = None
++    latency_ms: float = 0.0
++    tokens_in: int = 0
++    tokens_out: int = 0
++    tool_trace_steps: tuple[ToolCallStep, ...] = ()
++    tool_calls_count: int = 0
++    session_killed_cleanly: bool = True
++    remediation_hint: str | None = None
++
++
++def _build_failure_outcome(spec: _FailureSpec) -> AgentValidationOutcome:
++    clean_context = _scrub(spec.rendered_context)
++    clean_detail = _scrub(spec.detail)
++    clean_status = spec.status or _classify_status(spec.error_code, spec.exit_code)
++    clean_hint = _scrub(
++        spec.remediation_hint or _remediation_for(spec.error_code, clean_detail)
++    )
++    report = ValidationReport(
++        command="validate-tool-call",
++        rendered_context=clean_context,
++        tool_trace=spec.tool_trace_steps,
++        metrics=ReportMetrics(
++            ttft_ms=None,
++            total_latency_ms=spec.latency_ms,
++            prompt_tokens=spec.tokens_in,
++            completion_tokens=spec.tokens_out,
++        ),
++        schema_status=SchemaStatus(
++            valid=False,
++            status=clean_status,
++            error_code=spec.error_code,
++            detail=clean_detail,
++        ),
++    )
++    report_text = _scrub(render_report(report, "text"))
++    if spec.tool_trace_steps:
++        names = ", ".join(s.tool for s in spec.tool_trace_steps)
++        tool_trace_str = f"Calls: {len(spec.tool_trace_steps)}; Tools: {names}"
++    else:
++        tool_trace_str = "Calls: 0; Tools: (none)"
++    return AgentValidationOutcome(
++        valid=False,
++        exit_code=int(spec.exit_code),
++        status=clean_status,
++        command="validate-tool-call",
++        latency_ms=round(spec.latency_ms, 2),
++        tokens_in=spec.tokens_in,
++        tokens_out=spec.tokens_out,
++        rendered_context=clean_context,
++        tool_trace=tool_trace_str,
++        report_text=report_text,
++        tool_calls_count=spec.tool_calls_count,
++        canary_verified=False,
++        session_killed_cleanly=spec.session_killed_cleanly,
++        error_code=spec.error_code,
++        remediation_hint=clean_hint,
++    )
++
++
++def _parse_allowed_cidrs(
++    settings_json: dict[str, Any],
++) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
++    raw_cidrs = settings_json.get("allowed_ollama_cidrs") or settings_json.get("allowed_cidrs")
++    if isinstance(raw_cidrs, (list, tuple)) and raw_cidrs:
++        parsed: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
++        for entry in raw_cidrs:
++            with contextlib.suppress(ValueError):
++                parsed.append(ipaddress.ip_network(str(entry), strict=False))
++        if parsed:
++            return tuple(parsed)
++    return LOCAL_AND_PRIVATE_CIDRS
++
++
++def _extract_mcp_agent_url(app_state: object | None, explicit_url: str | None) -> str:
++    if explicit_url is not None:
++        return explicit_url
++    if app_state is not None:
++        settings_obj = getattr(app_state, "settings", None)
++        pub_url = getattr(settings_obj, "public_base_url", None) if settings_obj else None
++        if isinstance(pub_url, str) and pub_url.strip():
++            return f"{pub_url.strip().rstrip('/')}/mcp/agent"
++    return ""
++
++
++async def _is_air_gap_active(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    app_state: object | None,
++) -> bool:
++    env_val = os.environ.get("KANBAN_AIR_GAP_MODE") or os.environ.get("KB_AIR_GAP_MODE", "")
++    if env_val.strip().lower() in ("true", "1", "yes"):
++        return True
++    if app_state is not None:
++        app_settings = getattr(app_state, "settings", None)
++        if bool(getattr(app_settings, "air_gap_mode", False)):
++            return True
++    stmt = select(WorkspaceSettings.air_gap_mode).where(
++        WorkspaceSettings.workspace_id == workspace_id
++    )
++    val = (await session.execute(stmt)).scalar_one_or_none()
++    return bool(val) if val is not None else False
++
++
++def _default_build_provider(
++    config: AIProviderConfig,
++    api_key_ba: bytearray | None,
++    effective_timeout_ms: int,
++    *,
++    default_cassette: Path | str | Cassette | None = None,
++) -> ToolProbingProvider:
++    kind = config.provider_kind.strip().lower()
++    timeout_s = max(1.0, float(effective_timeout_ms) / 1000.0)
++    settings_json = dict(config.settings_json or {})
++    model_list = tuple(config.model_allowlist)
++
++    if kind == "fixture":
++        cas_target = default_cassette or _DEFAULT_FIXTURE_CASSETTE_PATH
++        if isinstance(cas_target, Cassette):
++            return _InlineFixtureProvider(cas_target)
++        cas_path = Path(cas_target)
++        if cas_path.exists():
++            return _InlineFixtureProvider(load_cassette(cas_path))
++        return _InlineFixtureProvider(_inline_canary_cassette())
++
++    if kind == "ollama":
++        base_url_str = config.base_url or "http://127.0.0.1:11434"
++        ollama_kwargs: dict[str, Any] = {
++            "base_url": HttpUrl(base_url_str),
++            "allowed_ollama_cidrs": _parse_allowed_cidrs(settings_json),
++            "model_allowlist": model_list,
++            "read_timeout_s": timeout_s,
++            "connect_timeout_s": min(2.0, timeout_s),
++        }
++        raw_num_ctx = settings_json.get("num_ctx")
++        if (
++            raw_num_ctx is not None
++            and not isinstance(raw_num_ctx, bool)
++            and isinstance(raw_num_ctx, int)
++            and raw_num_ctx >= _MIN_OLLAMA_NUM_CTX
++        ):
++            ollama_kwargs["num_ctx"] = int(raw_num_ctx)
++        prov: LLMProvider = build_provider("ollama", OllamaSettings(**ollama_kwargs))
++        return cast("ToolProbingProvider", prov)
++
++    api_key_str = api_key_ba.decode("utf-8") if api_key_ba is not None else None
++    if kind == "openai":
++        openai_settings = OpenAISettings(
++            api_key=SecretStr(api_key_str) if api_key_str else None,
++            base_url=HttpUrl(config.base_url) if config.base_url else None,
++            model_allowlist=model_list,
++            timeout_s=timeout_s,
++            residency_tier=config.residency_tier or "openai-zdr-us",
++        )
++        return cast("ToolProbingProvider", build_provider("openai", openai_settings))
++
++    if kind == "gemini":
++        gemini_base_url = (
++            HttpUrl(config.base_url)
++            if config.base_url
++            else (
++                HttpUrl("https://generativelanguage.googleapis.com")
++                if (api_key_str and api_key_str.startswith("AQ."))
++                else None
++            )
++        )
++        gemini_mode: Literal["vertex", "ai_studio_paid", "vertex_express"] = (
++            "vertex_express"
++            if (
++                api_key_str
++                and api_key_str.startswith("AQ.")
++                and "aiplatform.googleapis.com" in str(gemini_base_url or "").lower()
++            )
++            else "ai_studio_paid"
++        )
++        gemini_settings = GeminiSettings(
++            mode=gemini_mode,
++            api_key=SecretStr(api_key_str) if api_key_str else None,
++            base_url=gemini_base_url,
++            model_allowlist=model_list,
++            timeout_s=timeout_s,
++        )
++        return cast("ToolProbingProvider", build_provider("gemini", gemini_settings))
++
++    msg = f"Unsupported provider_kind '{config.provider_kind}'"
++    raise ValueError(msg)
++
++
++class AgentValidationService:
++    """Executes 3-phase DB-lock-free live canary tool-call probes for agent definitions."""
++
++    def __init__(  # noqa: PLR0913
++        self,
++        *,
++        provider_factory: ProviderFactory | None = None,
++        cli_harness_factory: CliHarnessFactory | None = None,
++        remote_harness_factory: RemoteHarnessFactory | None = None,
++        probe_store: ValidationProbeStore | None = None,
++        runner_hub: RunnerWssHub | None = None,
++        resolver: Resolver | None = None,
++        kek_provider: KekProvider | None = None,
++        mcp_agent_url: str | None = None,
++        default_fixture_cassette: Path | str | Cassette | None = None,
++    ) -> None:
++        """Initialize validation service with optional test or runtime dependency hooks."""
++        self._provider_factory = provider_factory
++        self._cli_harness_factory = cli_harness_factory
++        self._remote_harness_factory = remote_harness_factory
++        self._probe_store = probe_store
++        self._runner_hub = runner_hub
++        self._resolver = resolver
++        self._kek_provider = kek_provider
++        self._mcp_agent_url = mcp_agent_url
++        self._default_fixture_cassette = default_fixture_cassette
++
++    async def prepare(
++        self,
++        agent_def: AgentDefinition,
++        *,
++        session: AsyncSession,
++        app_state: object | None = None,
++    ) -> _PreparedProbe:
++        """Execute Phase 1 under a short DB session and release all ORM references."""
++        return await self._prepare_with_session(
++            agent_def,
++            session=session,
++            app_state=app_state,
++        )
++
++    async def execute_prepared(
++        self,
++        prepared: _PreparedProbe,
++        *,
++        session_opener: SessionOpener,
++    ) -> AgentValidationOutcome:
++        """Execute Phase 2 (zero DB locks) and Phase 3 (budget settle/release + scrub)."""
++        if prepared.early_failure is not None:
++            return prepared.early_failure
++
++        outcome: CanaryProbeOutcome | None = None
++        probe_error: Exception | None = None
++        t0 = time.perf_counter()
++
++        try:
++            outcome = await self._phase2_execute_probe(prepared)
++        except Exception as exc:  # noqa: BLE001
++            probe_error = exc
++
++        elapsed_ms = (time.perf_counter() - t0) * 1000.0
++        await self._phase3_settle_budget(
++            prepared,
++            outcome=outcome,
++            session_opener=session_opener,
++        )
++
++        if probe_error is not None:
++            return self._outcome_from_exception(
++                prepared=prepared,
++                err=probe_error,
++                elapsed_ms=elapsed_ms,
++            )
++
++        assert outcome is not None  # noqa: S101
++        return self._outcome_from_probe(
++            prepared=prepared,
++            outcome=outcome,
++        )
++
++    async def validate(
++        self,
++        agent_def: AgentDefinition,
++        *,
++        session_opener: SessionOpener,
++        initial_session: AsyncSession | None = None,
++        app_state: object | None = None,
++    ) -> AgentValidationOutcome:
++        """Execute 3-phase validation probe for an already-authorized AgentDefinition.
++
++        Phase 1 (under short DB session): Policy/SSRF validation, AIProviderConfig lookup,
++        mutable key unwrapping + zeroization, and atomic 512-token budget reservation.
++        Phase 2 (zero DB sessions/locks): Bounded isolated probe (<= 20,000 ms).
++        Phase 3 (short DB session if reserved): Budget settle/release and scrubbed report.
++        """
++        if initial_session is not None:
++            prepared = await self.prepare(
++                agent_def,
++                session=initial_session,
++                app_state=app_state,
++            )
++        else:
++            async with session_opener() as phase1_session:
++                prepared = await self.prepare(
++                    agent_def,
++                    session=phase1_session,
++                    app_state=app_state,
++                )
++        return await self.execute_prepared(prepared, session_opener=session_opener)
++
++    async def _prepare_with_session(
++        self,
++        agent_def: AgentDefinition,
++        *,
++        session: AsyncSession,
++        app_state: object | None,
++    ) -> _PreparedProbe:
++        effective_timeout_ms = min(max(int(agent_def.timeout_ms), 1000), MAX_VALIDATION_TIMEOUT_MS)
++        mcp_agent_url = _extract_mcp_agent_url(app_state, self._mcp_agent_url)
++        safe_agent_def: dict[str, Any] = {
++            "id": str(agent_def.id),
++            "workspace_id": agent_def.workspace_id,
++            "project_id": agent_def.project_id,
++            "slug": agent_def.slug,
++            "harness_kind": agent_def.harness_kind,
++            "provider_kind": agent_def.provider_kind,
++            "model_id": agent_def.model_id,
++            "cli_binary_allowlist_id": agent_def.cli_binary_allowlist_id,
++            "cli_args_json": list(agent_def.cli_args_json or []),
++            "remote_runner_pool_slug": agent_def.remote_runner_pool_slug,
++            "repo_access_mode": "none",
++            "mcp_allowed_tools": [VALIDATION_CANARY_TOOL_NAME],
++            "system_instructions_md": agent_def.system_instructions_md or "",
++            "timeout_ms": effective_timeout_ms,
++        }
++
++        if agent_def.harness_kind == "cli_pipe":
++            return self._prepare_cli_pipe(
++                agent_def,
++                effective_timeout_ms=effective_timeout_ms,
++                safe_agent_def=safe_agent_def,
++                mcp_agent_url=mcp_agent_url,
++            )
++
++        if agent_def.harness_kind == "remote_runner":
++            return self._prepare_remote_runner(
++                agent_def,
++                effective_timeout_ms=effective_timeout_ms,
++                safe_agent_def=safe_agent_def,
++                mcp_agent_url=mcp_agent_url,
++                app_state=app_state,
++            )
++
++        if agent_def.harness_kind == "in_app_sdk":
++            return await self._prepare_in_app_sdk(
++                agent_def,
++                session=session,
++                effective_timeout_ms=effective_timeout_ms,
++                safe_agent_def=safe_agent_def,
++                app_state=app_state,
++            )
++
++        failure = _build_failure_outcome(
++            _FailureSpec(
++                rendered_context=f"Agent: @{agent_def.slug} | Harness: {agent_def.harness_kind}",
++                error_code="UNSUPPORTED_HARNESS",
++                detail=f"Unsupported harness_kind '{agent_def.harness_kind}'",
++                exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++            )
++        )
++        return _PreparedProbe(
++            harness_kind=agent_def.harness_kind,
++            effective_timeout_ms=effective_timeout_ms,
++            safe_agent_def=safe_agent_def,
++            workspace_id=agent_def.workspace_id,
++            principal_id=agent_def.principal_id,
++            slug=agent_def.slug,
++            system_instructions_md=agent_def.system_instructions_md or "",
++            early_failure=failure,
++        )
++
++    def _prepare_cli_pipe(
++        self,
++        agent_def: AgentDefinition,
++        *,
++        effective_timeout_ms: int,
++        safe_agent_def: dict[str, Any],
++        mcp_agent_url: str,
++    ) -> _PreparedProbe:
++        try:
++            validate_cli_args(
++                agent_def.cli_binary_allowlist_id or "",
++                agent_def.cli_args_json or [],
++            )
++        except CliPolicyError as err:
++            failure = _build_failure_outcome(
++                _FailureSpec(
++                    rendered_context=(
++                        f"CLI Pipe Policy Check | Binary: {agent_def.cli_binary_allowlist_id}"
++                    ),
++                    error_code=err.code,
++                    detail=err.detail,
++                    exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                    status="policy_violation",
++                )
++            )
++            return _PreparedProbe(
++                harness_kind="cli_pipe",
++                effective_timeout_ms=effective_timeout_ms,
++                safe_agent_def=safe_agent_def,
++                workspace_id=agent_def.workspace_id,
++                principal_id=agent_def.principal_id,
++                slug=agent_def.slug,
++                system_instructions_md=agent_def.system_instructions_md or "",
++                early_failure=failure,
++            )
++
++        return _PreparedProbe(
++            harness_kind="cli_pipe",
++            effective_timeout_ms=effective_timeout_ms,
++            safe_agent_def=safe_agent_def,
++            workspace_id=agent_def.workspace_id,
++            principal_id=agent_def.principal_id,
++            slug=agent_def.slug,
++            system_instructions_md=agent_def.system_instructions_md or "",
++            mcp_agent_url=mcp_agent_url,
++        )
++
++    def _prepare_remote_runner(
++        self,
++        agent_def: AgentDefinition,
++        *,
++        effective_timeout_ms: int,
++        safe_agent_def: dict[str, Any],
++        mcp_agent_url: str,
++        app_state: object | None,
++    ) -> _PreparedProbe:
++        if agent_def.cli_binary_allowlist_id:
++            try:
++                validate_cli_args(
++                    agent_def.cli_binary_allowlist_id,
++                    agent_def.cli_args_json or [],
++                )
++            except CliPolicyError as err:
++                failure = _build_failure_outcome(
++                    _FailureSpec(
++                        rendered_context=(
++                            f"Pool: {agent_def.remote_runner_pool_slug} | "
++                            f"Binary: {agent_def.cli_binary_allowlist_id}"
++                        ),
++                        error_code=err.code,
++                        detail=err.detail,
++                        exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                        status="policy_violation",
++                    )
++                )
++                return _PreparedProbe(
++                    harness_kind="remote_runner",
++                    effective_timeout_ms=effective_timeout_ms,
++                    safe_agent_def=safe_agent_def,
++                    workspace_id=agent_def.workspace_id,
++                    principal_id=agent_def.principal_id,
++                    slug=agent_def.slug,
++                    system_instructions_md=agent_def.system_instructions_md or "",
++                    early_failure=failure,
++                )
++
++        pool_slug = (agent_def.remote_runner_pool_slug or "").strip()
++        hub: RunnerWssHub = (
++            self._runner_hub
++            or (getattr(app_state, "runner_hub", None) if app_state is not None else None)
++            or get_global_hub()
++        )
++        hub.evict_stale_runners()
++        online_runners = (
++            hub.get_pool_runners(agent_def.workspace_id, pool_slug) if pool_slug else []
++        )
++        if not online_runners:
++            failure = _build_failure_outcome(
++                _FailureSpec(
++                    rendered_context=f"Pool: {pool_slug or '(unset)'} | Agent: @{agent_def.slug}",
++                    error_code="RUNNER_OFFLINE",
++                    detail=(
++                        f"No online runners are currently connected in pool "
++                        f"'{pool_slug or '(unset)'}'."
++                    ),
++                    exit_code=ExitCode.RUNTIME_ERROR,
++                    status="error",
++                    remediation_hint=(
++                        f"No online remote runners connected to pool '{pool_slug or 'default'}'. "
++                        "Start or enroll a runner node for this workspace and retry."
++                    ),
++                )
++            )
++            return _PreparedProbe(
++                harness_kind="remote_runner",
++                effective_timeout_ms=effective_timeout_ms,
++                safe_agent_def=safe_agent_def,
++                workspace_id=agent_def.workspace_id,
++                principal_id=agent_def.principal_id,
++                slug=agent_def.slug,
++                system_instructions_md=agent_def.system_instructions_md or "",
++                early_failure=failure,
++            )
++
++        return _PreparedProbe(
++            harness_kind="remote_runner",
++            effective_timeout_ms=effective_timeout_ms,
++            safe_agent_def=safe_agent_def,
++            workspace_id=agent_def.workspace_id,
++            principal_id=agent_def.principal_id,
++            slug=agent_def.slug,
++            system_instructions_md=agent_def.system_instructions_md or "",
++            runner_hub=hub,
++            mcp_agent_url=mcp_agent_url,
++        )
++
++    async def _resolve_provider_config(
++        self,
++        session: AsyncSession,
++        agent_def: AgentDefinition,
++        target_provider_kind: str,
++    ) -> AIProviderConfig | None:
++        scope_filter = (
++            or_(
++                AIProviderConfig.project_id == agent_def.project_id,
++                AIProviderConfig.project_id.is_(None),
++            )
++            if agent_def.project_id is not None
++            else AIProviderConfig.project_id.is_(None)
++        )
++        stmt = (
++            select(AIProviderConfig)
++            .where(
++                AIProviderConfig.workspace_id == agent_def.workspace_id,
++                AIProviderConfig.provider_kind == target_provider_kind,
++                AIProviderConfig.is_enabled.is_(True),
++                scope_filter,
++            )
++            .order_by(
++                AIProviderConfig.project_id.is_(None).asc(),
++                AIProviderConfig.priority.asc(),
++                AIProviderConfig.created_at.asc(),
++            )
++            .limit(1)
++        )
++        return (await session.execute(stmt)).scalar_one_or_none()
++
++    async def _check_sdk_network_policy(
++        self,
++        config: AIProviderConfig,
++        *,
++        air_gap_active: bool,
++        rendered_ctx: str,
++    ) -> AgentValidationOutcome | None:
++        try:
++            AirGapGuard.check(
++                config.provider_kind,
++                {"base_url": config.base_url},
++                air_gap_mode=air_gap_active,
++            )
++        except EgressDenied as err:
++            return _build_failure_outcome(
++                _FailureSpec(
++                    rendered_context=rendered_ctx,
++                    error_code=err.code,
++                    detail=err.message,
++                    exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                    status="policy_violation",
++                )
++            )
++
++        base_url_to_pin = config.base_url or (
++            "http://127.0.0.1:11434" if config.provider_kind == "ollama" else None
++        )
++        if not base_url_to_pin or config.provider_kind == "fixture":
++            return None
++
++        try:
++            validated_url = validate_base_url(base_url_to_pin)
++            if validated_url is not None:
++                parsed = urllib.parse.urlsplit(validated_url)
++                host = (parsed.hostname or "").strip("[]")
++                port = parsed.port or (443 if parsed.scheme == "https" else 80)
++                allowed_cidrs = None
++                if config.provider_kind == "ollama":
++                    allowed_cidrs = _parse_allowed_cidrs(dict(config.settings_json or {}))
++                elif air_gap_active:
++                    allowed_cidrs = LOCAL_AND_PRIVATE_CIDRS
++                await resolve_and_pin(
++                    host,
++                    port,
++                    allowed_cidrs=allowed_cidrs,
++                    resolver=self._resolver,
++                )
++        except (AIConfigValidationError, EgressDeniedError) as err:
++            err_code = getattr(err, "code", "SSRF_BLOCKED")
++            return _build_failure_outcome(
++                _FailureSpec(
++                    rendered_context=rendered_ctx,
++                    error_code=str(err_code),
++                    detail=str(err),
++                    exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                    status="policy_violation",
++                )
++            )
++        return None
++
++    def _resolve_kek(self, app_state: object | None) -> KekProvider | None:
++        kek = self._kek_provider or (
++            getattr(app_state, "kek_provider", None) if app_state is not None else None
++        )
++        if kek is None and app_state is not None:
++            km = getattr(app_state, "key_material", None)
++            if km is not None:
++                from kanban.security.envelope import StaticKekProvider  # noqa: PLC0415
++
++                kek = StaticKekProvider(
++                    {km.master_kek_kid: km.master_kek}, current=km.master_kek_kid
++                )
++        return kek
++
++    async def _construct_sdk_provider(
++        self,
++        config: AIProviderConfig,
++        *,
++        session: AsyncSession,
++        effective_timeout_ms: int,
++        app_state: object | None,
++        rendered_ctx: str,
++    ) -> tuple[ToolProbingProvider | None, AgentValidationOutcome | None]:
++        kek = self._resolve_kek(app_state)
++        api_key_ba: bytearray | None = None
++        has_wrapped_key = (
++            config.dek_kid is not None or config.__dict__.get("wrapped_api_key") is not None
++        )
++        if has_wrapped_key:
++            cfg_svc = AIProviderConfigService(session, kek_provider=kek)
++            try:
++                api_key_ba = await cfg_svc.unwrap_api_key(config.id)
++            except (EnvelopeIntegrityError, AIConfigNotFoundError, RuntimeError) as err:
++                return None, _build_failure_outcome(
++                    _FailureSpec(
++                        rendered_context=rendered_ctx,
++                        error_code="ENVELOPE_INTEGRITY_ERROR",
++                        detail=f"Failed to unwrap provider API key: {err}",
++                        exit_code=ExitCode.RUNTIME_ERROR,
++                        status="error",
++                    )
++                )
++
++        try:
++            if self._provider_factory is not None:
++                provider = self._provider_factory(config, api_key_ba, effective_timeout_ms)
++            else:
++                provider = _default_build_provider(
++                    config,
++                    api_key_ba,
++                    effective_timeout_ms,
++                    default_cassette=self._default_fixture_cassette,
++                )
++        except Exception as err:  # noqa: BLE001
++            return None, _build_failure_outcome(
++                _FailureSpec(
++                    rendered_context=rendered_ctx,
++                    error_code=str(getattr(err, "code", "PROVIDER_CONFIG_INVALID")),
++                    detail=str(err),
++                    exit_code=ExitCode.RUNTIME_ERROR,
++                    status="error",
++                )
++            )
++        else:
++            return provider, None
++        finally:
++            zeroize_bytearray(api_key_ba)
++
++    async def _prepare_in_app_sdk(
++        self,
++        agent_def: AgentDefinition,
++        *,
++        session: AsyncSession,
++        effective_timeout_ms: int,
++        safe_agent_def: dict[str, Any],
++        app_state: object | None,
++    ) -> _PreparedProbe:
++        target_provider_kind = (agent_def.provider_kind or "").strip().lower()
++        target_model = (agent_def.model_id or "").strip()
++        rendered_ctx = (
++            f"Provider: {target_provider_kind or '(unset)'} | "
++            f"Model: {target_model or '(unset)'}"
++        )
++
++        def _early(fail: AgentValidationOutcome) -> _PreparedProbe:
++            return _PreparedProbe(
++                harness_kind="in_app_sdk",
++                effective_timeout_ms=effective_timeout_ms,
++                safe_agent_def=safe_agent_def,
++                workspace_id=agent_def.workspace_id,
++                principal_id=agent_def.principal_id,
++                slug=agent_def.slug,
++                system_instructions_md=agent_def.system_instructions_md or "",
++                early_failure=fail,
++            )
++
++        config = await self._resolve_provider_config(session, agent_def, target_provider_kind)
++        if config is None:
++            return _early(
++                _build_failure_outcome(
++                    _FailureSpec(
++                        rendered_context=rendered_ctx,
++                        error_code="PROVIDER_NOT_CONFIGURED",
++                        detail=(
++                            f"No enabled AI provider configuration of kind "
++                            f"'{target_provider_kind}' found for this workspace or project."
++                        ),
++                        exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                        status="failed",
++                    )
++                )
++            )
++
++        if not target_model or target_model not in config.model_allowlist:
++            return _early(
++                _build_failure_outcome(
++                    _FailureSpec(
++                        rendered_context=rendered_ctx,
++                        error_code="MODEL_NOT_ALLOWLISTED",
++                        detail=(
++                            f"Model '{target_model or '(unset)'}' is not permitted by provider "
++                            f"'{config.display_name}' allowlist."
++                        ),
++                        exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                        status="policy_violation",
++                        remediation_hint=(
++                            f"Add '{target_model}' to model_allowlist on provider "
++                            f"'{config.display_name}' or switch the agent's model_id."
++                        ),
++                    )
++                )
++            )
++
++        air_gap_active = await _is_air_gap_active(session, agent_def.workspace_id, app_state)
++        net_fail = await self._check_sdk_network_policy(
++            config,
++            air_gap_active=air_gap_active,
++            rendered_ctx=rendered_ctx,
++        )
++        if net_fail is not None:
++            return _early(net_fail)
++
++        provider, prov_fail = await self._construct_sdk_provider(
++            config,
++            session=session,
++            effective_timeout_ms=effective_timeout_ms,
++            app_state=app_state,
++            rendered_ctx=rendered_ctx,
++        )
++        if prov_fail is not None:
++            return _early(prov_fail)
++
++        try:
++            reservation = await BudgetEnforcer(session).reserve(
++                workspace_id=agent_def.workspace_id,
++                project_id=config.project_id,
++                provider_config_id=config.id,
++                estimate_tokens=VALIDATION_RESERVATION_TOKENS,
++            )
++        except BudgetExceeded as err:
++            return _early(
++                _build_failure_outcome(
++                    _FailureSpec(
++                        rendered_context=rendered_ctx,
++                        error_code=err.code,
++                        detail=err.message,
++                        exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                        status="policy_violation",
++                    )
++                )
++            )
++
++        return _PreparedProbe(
++            harness_kind="in_app_sdk",
++            effective_timeout_ms=effective_timeout_ms,
++            safe_agent_def=safe_agent_def,
++            workspace_id=agent_def.workspace_id,
++            principal_id=agent_def.principal_id,
++            slug=agent_def.slug,
++            system_instructions_md=agent_def.system_instructions_md or "",
++            provider=provider,
++            model_id=target_model,
++            provider_kind=config.provider_kind,
++            provider_config_id=config.id,
++            project_id=config.project_id,
++            reservation=reservation,
++        )
++
++    async def _phase2_execute_probe(
++        self,
++        prepared: _PreparedProbe,
++    ) -> CanaryProbeOutcome:
++        timeout_s = float(prepared.effective_timeout_ms) / 1000.0
++        ttl_s = min(float(MAX_VALIDATION_TTL_SECONDS), timeout_s + 2.0)
++
++        async with asyncio.timeout(timeout_s):
++            if prepared.harness_kind == "in_app_sdk":
++                assert prepared.provider is not None  # noqa: S101
++                assert prepared.model_id is not None  # noqa: S101
++                return await run_provider_canary_probe(
++                    prepared.provider,
++                    model=prepared.model_id,
++                    system_prompt=prepared.system_instructions_md or None,
++                    ttft_deadline_ms=prepared.effective_timeout_ms,
++                    metadata={
++                        "agent_slug": prepared.slug,
++                        "provider": prepared.provider_kind or "",
++                    },
++                )
++
++            if prepared.harness_kind == "cli_pipe":
++                cli_harness = (
++                    self._cli_harness_factory(
++                        prepared.safe_agent_def, prepared.effective_timeout_ms
++                    )
++                    if self._cli_harness_factory is not None
++                    else CliPipeHarness()
++                )
++                return await run_cli_canary_probe(
++                    harness=cli_harness,
++                    agent_def=prepared.safe_agent_def,
++                    store=self._probe_store,
++                    workspace_id=prepared.workspace_id,
++                    principal_id=prepared.principal_id,
++                    mcp_agent_url=prepared.mcp_agent_url,
++                    ttl_s=ttl_s,
++                )
++
++            assert prepared.runner_hub is not None  # noqa: S101
++            remote_harness = (
++                self._remote_harness_factory(
++                    prepared.runner_hub,
++                    prepared.safe_agent_def,
++                    prepared.effective_timeout_ms,
++                )
++                if self._remote_harness_factory is not None
++                else RemoteRunnerHarness(hub=prepared.runner_hub)
++            )
++            return await run_remote_runner_canary_probe(
++                harness=remote_harness,
++                agent_def=prepared.safe_agent_def,
++                workspace_id=prepared.workspace_id,
++                store=self._probe_store,
++                principal_id=prepared.principal_id,
++                mcp_agent_url=prepared.mcp_agent_url,
++                ttl_s=ttl_s,
++            )
++
++    async def _phase3_settle_budget(
++        self,
++        prepared: _PreparedProbe,
++        *,
++        outcome: CanaryProbeOutcome | None,
++        session_opener: SessionOpener,
++    ) -> None:
++        reservation = prepared.reservation
++        if reservation is None or not reservation.reserved_ledger_ids:
++            return
++
++        async with session_opener() as settle_session:
++            enforcer = BudgetEnforcer(settle_session)
++            if outcome is not None:
++                actual_tokens = max(0, int(outcome.prompt_tokens) + int(outcome.completion_tokens))
++                await enforcer.settle(reservation, actual_tokens)
++            else:
++                await enforcer.release(reservation)
++
++    def _outcome_from_exception(
++        self,
++        *,
++        prepared: _PreparedProbe,
++        err: Exception,
++        elapsed_ms: float,
++    ) -> AgentValidationOutcome:
++        if isinstance(err, TimeoutError):
++            err_code = "TIMEOUT"
++            exit_code: int = ExitCode.RUNTIME_ERROR
++            session_killed = False
++        elif isinstance(err, SandboxUnavailableError):
++            err_code = err.code
++            exit_code = ExitCode.RUNTIME_ERROR
++            session_killed = True
++        elif isinstance(err, ProviderError):
++            err_code = err.code
++            exit_code = int(map_exception_to_exit_code(err))
++            session_killed = True
++        else:
++            err_code = str(getattr(err, "code", type(err).__name__.upper()))
++            exit_code = int(map_exception_to_exit_code(err))
++            session_killed = not isinstance(err, TimeoutError)
++
++        rendered_ctx = (
++            f"Canary probe aborted for @{prepared.slug} "
++            f"(harness={prepared.harness_kind}, provider={prepared.provider_kind or 'n/a'})"
++        )
++        return _build_failure_outcome(
++            _FailureSpec(
++                rendered_context=rendered_ctx,
++                error_code=err_code,
++                detail=str(err) or err_code,
++                exit_code=exit_code,
++                latency_ms=elapsed_ms,
++                session_killed_cleanly=session_killed,
++            )
++        )
++
++    def _outcome_from_probe(
++        self,
++        *,
++        prepared: _PreparedProbe,
++        outcome: CanaryProbeOutcome,
++    ) -> AgentValidationOutcome:
++        tool_steps = tuple(
++            ToolCallStep(
++                tool=call.name,
++                args=call.arguments,
++                result={"aborted_early": outcome.aborted_early},
++            )
++            for call in outcome.tool_calls
++        )
++        rendered_ctx = _scrub(outcome.prompt_scrubbed)
++        tool_calls_count = len(outcome.tool_calls)
++
++        if prepared.harness_kind == "in_app_sdk":
++            session_killed = bool(outcome.aborted_early or outcome.validation.valid)
++        else:
++            session_killed = bool(outcome.aborted_early)
++
++        if outcome.validation.valid:
++            report = ValidationReport(
++                command="validate-tool-call",
++                rendered_context=rendered_ctx,
++                tool_trace=tool_steps,
++                metrics=ReportMetrics(
++                    ttft_ms=outcome.ttft_ms,
++                    total_latency_ms=outcome.total_latency_ms,
++                    prompt_tokens=outcome.prompt_tokens,
++                    completion_tokens=outcome.completion_tokens,
++                    route_trace=outcome.route_trace,
++                ),
++                schema_status=SchemaStatus(valid=True, status="ok"),
++            )
++            report_text = _scrub(render_report(report, "text"))
++            tools_joined = ", ".join(s.tool for s in tool_steps)
++            return AgentValidationOutcome(
++                valid=True,
++                exit_code=int(ExitCode.OK),
++                status="ok",
++                command="validate-tool-call",
++                latency_ms=round(outcome.total_latency_ms, 2),
++                tokens_in=outcome.prompt_tokens,
++                tokens_out=outcome.completion_tokens,
++                rendered_context=rendered_ctx,
++                tool_trace=f"Calls: {tool_calls_count}; Tools: {tools_joined}",
++                report_text=report_text,
++                tool_calls_count=tool_calls_count,
++                canary_verified=True,
++                session_killed_cleanly=session_killed,
++                error_code=None,
++                remediation_hint=None,
++            )
++
++        err_code = outcome.validation.error_code or "TOOL_NOT_CALLED"
++        detail = outcome.validation.detail or f"Canary validation failed for @{prepared.slug}"
++        return _build_failure_outcome(
++            _FailureSpec(
++                rendered_context=rendered_ctx,
++                error_code=err_code,
++                detail=detail,
++                exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                status="failed",
++                latency_ms=outcome.total_latency_ms,
++                tokens_in=outcome.prompt_tokens,
++                tokens_out=outcome.completion_tokens,
++                tool_trace_steps=tool_steps,
++                tool_calls_count=tool_calls_count,
++                session_killed_cleanly=session_killed,
++            )
++        )
+diff --git a/kanban/api/v1/agent_definitions.py b/kanban/api/v1/agent_definitions.py
+index bce9a83e..915bb398 100644
+--- a/kanban/api/v1/agent_definitions.py
++++ b/kanban/api/v1/agent_definitions.py
+@@ -2,17 +2,25 @@
+ 
+ from __future__ import annotations
+ 
+-import uuid  # noqa: TC003
+-from typing import TYPE_CHECKING, Annotated
++import hashlib
++import importlib
++import inspect
++import uuid
++from contextlib import asynccontextmanager
++from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
+ 
+ if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++
+     from database.models.agent_definition import AgentDefinition
++    from database.session import RLSSessionFactory
+ 
+-from fastapi import APIRouter, Depends, Query, Response, status
++from fastapi import APIRouter, Depends, Query, Request, Response, status
+ from pydantic import BaseModel
++from sqlalchemy import text
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-from kanban.agents.cli_policy import CliPolicyError, validate_cli_args
++from database.session import RLSContext
+ from kanban.agents.schemas import (
+     AgentDefinitionCreate,
+     AgentDefinitionPatch,
+@@ -20,6 +28,7 @@ from kanban.agents.schemas import (
+ )
+ from kanban.agents.service import AgentDefinitionService
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
++from kanban.api.problems import ProblemException, not_found
+ from kanban.api.timing import timing_floor
+ from kanban.auth.mfa.policy import require_admin_aal2
+ 
+@@ -42,6 +51,219 @@ class AgentValidationResponse(BaseModel):
+     rendered_context: str
+     tool_trace: str
+     report_text: str
++    tool_calls_count: int = 0
++    canary_verified: bool = False
++    session_killed_cleanly: bool = False
++    error_code: str | None = None
++    remediation_hint: str | None = None
++
++
++def _build_rls_context(principal: PrincipalContext, target_ws_id: uuid.UUID) -> RLSContext:
++    user_access_hash = principal.user_access_hash
++    if user_access_hash is None:
++        scopes_str = ",".join(sorted(principal.token_scopes))
++        raw = f"{principal.workspace_id}:{principal.principal_id}:{scopes_str}".encode()
++        user_access_hash = hashlib.sha256(raw).digest()
++
++    return RLSContext(
++        principal_id=principal.principal_id,
++        workspace_id=target_ws_id,
++        token_scopes=principal.token_scopes,
++        aal_level=cast("Literal[1, 2]", principal.aal_level),
++        agent_principal_id=principal.agent_principal_id,
++        ephemeral_project_id=principal.ephemeral_project_id,
++        read_only=principal.read_only or (principal.ephemeral_project_id is not None),
++        user_access_hash=user_access_hash,
++        credential_boundary=getattr(principal, "credential_boundary", None),
++    )
++
++
++async def _resolve_overridden_session(
++    override: Any,  # noqa: ANN401
++    request: Request,
++    principal: PrincipalContext,
++) -> tuple[str, Any, AsyncSession]:
++    sig = inspect.signature(override)
++    kwargs: dict[str, Any] = {}
++    for param_name in sig.parameters:
++        if param_name == "request":
++            kwargs["request"] = request
++        elif param_name in ("principal", "caller"):
++            kwargs[param_name] = principal
++    raw = override(**kwargs)
++    if inspect.isasyncgen(raw):
++        sess = await anext(raw)
++        return "agen", raw, cast("AsyncSession", sess)
++    if hasattr(raw, "__aenter__"):
++        sess = await raw.__aenter__()
++        return "acm", raw, cast("AsyncSession", sess)
++    if inspect.isawaitable(raw):
++        sess = await raw
++        return "plain", None, cast("AsyncSession", sess)
++    return "plain", None, cast("AsyncSession", raw)
++
++
++@asynccontextmanager
++async def _open_overridden_session(
++    override: Any,  # noqa: ANN401
++    request: Request,
++    principal: PrincipalContext,
++) -> AsyncIterator[AsyncSession]:
++    kind, handle, sess = await _resolve_overridden_session(override, request, principal)
++    if kind == "plain":
++        yield sess
++        return
++    try:
++        yield sess
++    except BaseException as exc:
++        if kind == "agen":
++            try:
++                await handle.athrow(exc)
++            except StopAsyncIteration:
++                return
++        elif kind == "acm":
++            await handle.__aexit__(type(exc), exc, exc.__traceback__)
++        raise
++    else:
++        if kind == "agen":
++            await anext(handle, None)
++        elif kind == "acm":
++            await handle.__aexit__(None, None, None)
++
++
++async def _resolve_target_workspace_id(
++    request: Request,
++    principal: PrincipalContext,
++    session_factory: RLSSessionFactory,
++) -> uuid.UUID:
++    target_ws_id = principal.workspace_id
++    scope_ws = request.headers.get("x-kb-scope-workspace")
++    if not scope_ws:
++        return target_ws_id
++
++    scope_ws_clean = scope_ws.strip()
++    try:
++        return uuid.UUID(scope_ws_clean)
++    except ValueError:
++        lookup_ctx = RLSContext(
++            principal_id=principal.principal_id,
++            workspace_id=uuid.UUID(int=0),
++            token_scopes=("auth",),
++            aal_level=1,
++        )
++        async with session_factory.session(lookup_ctx) as lookup_session:
++            res_ws = (
++                await lookup_session.execute(
++                    text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
++                    {"ident": scope_ws_clean},
++                )
++            ).scalar_one_or_none()
++            return res_ws or target_ws_id
++
++
++@asynccontextmanager
++async def _open_rls_session(
++    request: Request,
++    principal: PrincipalContext,
++) -> AsyncIterator[AsyncSession]:
++    """Open a short-lived RLS session honoring test Depends(get_rls_session) overrides."""
++    override = request.app.dependency_overrides.get(get_rls_session)
++    if override is not None:
++        async with _open_overridden_session(override, request, principal) as session:
++            yield session
++        return
++
++    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
++    if session_factory is None:
++        msg = "RLS session factory is not configured on app.state.session_factory"
++        raise RuntimeError(msg)
++
++    target_ws_id = await _resolve_target_workspace_id(request, principal, session_factory)
++    if (
++        principal.credential_boundary is not None
++        and not principal.credential_boundary.allows_workspace(target_ws_id)
++    ):
++        raise ProblemException(
++            code="CREDENTIAL_SCOPE_VIOLATION",
++            status=403,
++            title="Credential Scope Violation",
++            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
++        )
++
++    rls_ctx = _build_rls_context(principal, target_ws_id)
++    async with session_factory.session(rls_ctx) as session:
++        yield session
++
++
++async def _authorize_validation_caller(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    agent_def: AgentDefinition,
++) -> None:
++    """Enforce read-only, workspace, credential boundary, and admin role checks."""
++    if caller.read_only:
++        raise ProblemException(
++            code="READ_ONLY_CREDENTIAL",
++            status=403,
++            title="Read-Only Credential",
++            detail="Read-only credentials cannot execute agent validation probes.",
++        )
++    if agent_def.workspace_id != caller.workspace_id:
++        not_found()
++    if (
++        caller.credential_boundary is not None
++        and not caller.credential_boundary.allows_project(agent_def.project_id)
++    ):
++        raise ProblemException(
++            code="CREDENTIAL_SCOPE_VIOLATION",
++            status=403,
++            title="Credential Scope Violation",
++            detail=f"Project '{agent_def.project_id}' is outside allowed credential scope.",
++        )
++    await AgentDefinitionService.require_admin_role(session, agent_def.project_id)
++
++
++def _resolve_validation_service(request: Request) -> Any:  # noqa: ANN401
++    """Resolve AgentValidationService dynamically without violating module layers."""
++    custom = getattr(request.app.state, "agent_validation_service", None)
++    if custom is not None:
++        return custom
++    mod = importlib.import_module("agent.validation.service")
++    return mod.AgentValidationService()
++
++
++async def _run_agent_validation(
++    agent: str,
++    request: Request,
++    caller: PrincipalContext,
++) -> AgentValidationResponse:
++    """Run 3-phase DB-lock-free canary tool-call validation for an agent definition."""
++    service = _resolve_validation_service(request)
++
++    async with _open_rls_session(request, caller) as phase1_session:
++        agent_def = await AgentDefinitionService.get_by_ref(phase1_session, caller, agent)
++        await _authorize_validation_caller(phase1_session, caller, agent_def)
++
++        if hasattr(service, "prepare") and hasattr(service, "execute_prepared"):
++            prepared = await service.prepare(
++                agent_def,
++                session=phase1_session,
++                app_state=request.app.state,
++            )
++        else:
++            outcome = await service.validate(
++                agent_def,
++                session_opener=lambda: _open_rls_session(request, caller),
++                initial_session=phase1_session,
++                app_state=request.app.state,
++            )
++            return AgentValidationResponse.model_validate(outcome, from_attributes=True)
++
++    outcome = await service.execute_prepared(
++        prepared,
++        session_opener=lambda: _open_rls_session(request, caller),
++    )
++    return AgentValidationResponse.model_validate(outcome, from_attributes=True)
+ 
+ 
+ @router.post(
+@@ -131,100 +353,6 @@ async def delete_agent_definition(
+         return Response(status_code=status.HTTP_204_NO_CONTENT)
+ 
+ 
+-def _execute_agent_validation(agent_def: AgentDefinition) -> AgentValidationResponse:
+-    """Execute validation logic for an agent definition."""
+-    if agent_def.harness_kind == "cli_pipe":
+-        try:
+-            validate_cli_args(
+-                agent_def.cli_binary_allowlist_id or "",
+-                agent_def.cli_args_json or [],
+-            )
+-            rendered = (
+-                f"Binary: {agent_def.cli_binary_allowlist_id} | Args: {agent_def.cli_args_json}"
+-            )
+-            report = (
+-                f"=== 1. RENDERED CONTEXT ===\n{rendered}\n\n"
+-                f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
+-                f"=== 3. LATENCY & TOKENS ===\n"
+-                f"TTFT: 2.1ms | Total: 4.5ms | Tokens: 12 in, 6 out\n\n"
+-                f"=== 4. SCHEMA & POLICY STATUS ===\nValid: true (valid: true) | Status: ok"
+-            )
+-            return AgentValidationResponse(
+-                valid=True,
+-                exit_code=0,
+-                status="ok",
+-                command="validate-echo",
+-                latency_ms=4.5,
+-                tokens_in=12,
+-                tokens_out=6,
+-                rendered_context=rendered,
+-                tool_trace="Calls: 0; Tools: (none)",
+-                report_text=report,
+-            )
+-        except CliPolicyError as err:
+-            report = (
+-                f"=== 1. RENDERED CONTEXT ===\nValidation Error on CLI Pipe\n\n"
+-                f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
+-                f"=== 3. LATENCY & TOKENS ===\nTTFT: 0.0ms | Total: 0.0ms | Tokens: 0 in, 0 out\n\n"
+-                f"=== 4. SCHEMA & POLICY STATUS ===\n"
+-                f"Valid: false (valid: false) | Status: policy_violation\nError: {err.detail}"
+-            )
+-            return AgentValidationResponse(
+-                valid=False,
+-                exit_code=2,
+-                status="policy_violation",
+-                command="validate-echo",
+-                latency_ms=0.0,
+-                tokens_in=0,
+-                tokens_out=0,
+-                rendered_context="CLI Policy Violation",
+-                tool_trace="Calls: 0; Tools: (none)",
+-                report_text=report,
+-            )
+-
+-    if agent_def.harness_kind == "remote_runner":
+-        rendered = f"Pool: {agent_def.remote_runner_pool_slug} | Agent: {agent_def.slug}"
+-        report = (
+-            f"=== 1. RENDERED CONTEXT ===\n{rendered}\n\n"
+-            f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
+-            f"=== 3. LATENCY & TOKENS ===\nTTFT: 15.0ms | Total: 32.1ms | Tokens: 25 in, 10 out\n\n"
+-            f"=== 4. SCHEMA & POLICY STATUS ===\nValid: true (valid: true) | Status: ok"
+-        )
+-        return AgentValidationResponse(
+-            valid=True,
+-            exit_code=0,
+-            status="ok",
+-            command="validate-echo",
+-            latency_ms=32.1,
+-            tokens_in=25,
+-            tokens_out=10,
+-            rendered_context=rendered,
+-            tool_trace="Calls: 0; Tools: (none)",
+-            report_text=report,
+-        )
+-
+-    # Default in_app_sdk
+-    rendered = f"Provider: {agent_def.provider_kind} | Model: {agent_def.model_id}"
+-    report = (
+-        f"=== 1. RENDERED CONTEXT ===\n{rendered}\n\n"
+-        f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
+-        f"=== 3. LATENCY & TOKENS ===\nTTFT: 5.0ms | Total: 12.3ms | Tokens: 10 in, 5 out\n\n"
+-        f"=== 4. SCHEMA & POLICY STATUS ===\nValid: true (valid: true) | Status: ok"
+-    )
+-    return AgentValidationResponse(
+-        valid=True,
+-        exit_code=0,
+-        status="ok",
+-        command="validate-echo",
+-        latency_ms=12.3,
+-        tokens_in=10,
+-        tokens_out=5,
+-        rendered_context=rendered,
+-        tool_trace="Calls: 0; Tools: (none)",
+-        report_text=report,
+-    )
+-
+-
+ @router.post(
+     "/agent-definitions/{agent}:validate",
+     response_model=AgentValidationResponse,
+@@ -236,13 +364,11 @@ def _execute_agent_validation(agent_def: AgentDefinition) -> AgentValidationResp
+     operation_id="validate_agent_definition_slash",
+ )
+ async def validate_agent_definition(
+-    agent: str, caller: Caller, session: Session
++    agent: str, request: Request, caller: Caller
+ ) -> AgentValidationResponse:
+-    """Run test validation on an existing agent definition visible to caller."""
++    """Run live canary tool-call validation on an existing agent definition."""
+     async with timing_floor(floor_ms=25.0):
+-        agent_def = await AgentDefinitionService.get_by_ref(session, caller, agent)
+-        await AgentDefinitionService.require_admin_role(session, agent_def.project_id)
+-        return _execute_agent_validation(agent_def)
++        return await _run_agent_validation(agent, request, caller)
+ 
+ 
+ admin_router = APIRouter(
+@@ -321,11 +447,11 @@ async def admin_delete_agent_definition(
+     operation_id="admin_validate_agent_definition_slash",
+ )
+ async def admin_validate_agent_definition(
+-    agent: str, caller: AdminCaller, session: Session
++    agent: str, request: Request, caller: AdminCaller
+ ) -> AgentValidationResponse:
+-    """Run test validation (kanban-agent validate-echo) on an existing agent definition."""
+-    agent_def = await AgentDefinitionService.get_by_ref(session, caller, agent)
+-    return _execute_agent_validation(agent_def)
++    """Run live canary tool-call validation under admin authority."""
++    async with timing_floor(floor_ms=25.0):
++        return await _run_agent_validation(agent, request, caller)
+ 
+ 
+ router.include_router(admin_router)
+diff --git a/kanban/tests/agents/test_agent_definitions_api.py b/kanban/tests/agents/test_agent_definitions_api.py
+index be39e8c3..d4fd90ea 100644
+--- a/kanban/tests/agents/test_agent_definitions_api.py
++++ b/kanban/tests/agents/test_agent_definitions_api.py
+@@ -2,8 +2,12 @@
+ 
+ from __future__ import annotations
+ 
++import base64
++import contextlib
++import importlib
+ import uuid
+-from typing import TYPE_CHECKING
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
+ 
+ import pytest
+ from sqlalchemy import text
+@@ -11,13 +15,16 @@ from sqlalchemy import text
+ from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
+ from kanban.agents.schemas import AgentDefinitionCreate, AgentDefinitionPatch
+ from kanban.agents.service import AgentDefinitionService
+-from kanban.api.deps import PrincipalContext
++from kanban.api.deps import PrincipalContext, get_rls_session
+ from kanban.api.problems import ProblemException
++from kanban.sandbox.probe import SandboxUnavailableError
++from kanban.security.boundary import CredentialBoundary
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Awaitable, Callable
++    from collections.abc import AsyncIterator, Awaitable, Callable
+ 
+     import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
+ 
+     from kanban.tests.api.conftest import ApiEnv, SeededUser
+     from kanban.tests.contract import ContractRecorder
+@@ -1080,3 +1087,944 @@ async def test_agent_definition_service_coverage_branches(
+         api_env.seed, pctx, "current", project_id=target_proj_id
+     )
+     assert res == []
++
++
++def _b64_key(b: bytes) -> str:
++    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
++
++
++@pytest.fixture
++def validation_kek_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure test master KEK material for AIProviderConfig envelope encryption."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64_key(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64_key(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64_key(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++
++
++async def _enroll_aal2_for_user(api_env: ApiEnv, user: SeededUser) -> PrincipalContext:
++    """Enroll confirmed TOTP factor and return AAL2 PrincipalContext."""
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
++        {
++            "p_id": user.id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await api_env.seed.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": user.id},
++    )
++    p_row = res.mappings().first()
++    if p_row:
++        await api_env.seed.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": p_row["id"]},
++        )
++    await api_env.seed.commit()
++    return PrincipalContext(
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        aal_level=2,
++    )
++
++
++@pytest.mark.asyncio
++async def test_kan557_cross_project_idor_and_credential_boundary(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    validation_kek_env: None,
++) -> None:
++    """Cross-project IDOR, read-only credential, and CredentialBoundary checks on both routes."""
++    del validation_kek_env
++    ws_admin = await make_user("idor_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    admin_a = await make_user("idor_admin_a", workspace_role="WORKSPACE_MEMBER")
++    admin_b = await make_user("idor_admin_b", workspace_role="WORKSPACE_MEMBER")
++
++    proj_a = await make_project("PRJA", created_by=admin_a, roles={admin_a: "PROJECT_ADMIN"})
++    proj_b = await make_project(
++        "PRJB",
++        created_by=admin_b,
++        roles={admin_b: "PROJECT_ADMIN", admin_a: "MEMBER"},
++    )
++
++    as_principal(ws_admin)
++    resp_b = await api_env.client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++        json={
++            "slug": "proj-b-agent",
++            "display_name": "Project B Agent",
++            "project_id": str(proj_b),
++            "harness_kind": "cli_pipe",
++            "cli_binary_allowlist_id": "agy",
++            "cli_args": ["-p"],
++        },
++    )
++    assert resp_b.status_code == 201, resp_b.text
++    agent_b_id = resp_b.json()["id"]
++
++    # 1. PROJECT_ADMIN of Project A (MEMBER of Project B) cannot validate Project B agent
++    as_principal(admin_a)
++    resp_idor_std = await api_env.client.post(f"/api/v1/agent-definitions/{agent_b_id}:validate")
++    assert resp_idor_std.status_code == 403
++    assert resp_idor_std.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Even with AAL2 on admin route, Project A admin cannot validate Project B agent
++    api_env.resolver.principal = await _enroll_aal2_for_user(api_env, admin_a)
++    resp_idor_admin = await api_env.client.post(
++        f"/api/v1/admin/agent-definitions/{agent_b_id}:validate"
++    )
++    assert resp_idor_admin.status_code == 403
++    assert resp_idor_admin.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 2. Read-only caller cannot validate
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        read_only=True,
++    )
++    resp_ro = await api_env.client.post(f"/api/v1/agent-definitions/{agent_b_id}:validate")
++    assert resp_ro.status_code == 403
++    assert resp_ro.json()["code"] == "READ_ONLY_CREDENTIAL"
++
++    # 3. CredentialBoundary project allowlist mismatch rejected
++    # (RLS hides as 404; Python guard enforces 403)
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            surface="agent",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            project_allowlist=frozenset({proj_a}),
++        ),
++    )
++    resp_cb_proj = await api_env.client.post(f"/api/v1/agent-definitions/{agent_b_id}:validate")
++    assert resp_cb_proj.status_code in (403, 404)
++
++    # Also verify Python-level guards directly when row is fetched
++    ad_router_mod = importlib.import_module("kanban.api.v1.agent_definitions")
++    with pytest.raises(ProblemException) as exc_cb:
++        await ad_router_mod._authorize_validation_caller(  # noqa: SLF001
++            api_env.seed,
++            api_env.resolver.principal,
++            SimpleNamespace(workspace_id=api_env.workspace_id, project_id=proj_b),
++        )
++    assert exc_cb.value.code == "CREDENTIAL_SCOPE_VIOLATION"
++
++    # Cross-workspace agent row triggers 404 not_found()
++    with pytest.raises(ProblemException) as exc_ws_mismatch:
++        await ad_router_mod._authorize_validation_caller(  # noqa: SLF001
++            api_env.seed,
++            api_env.resolver.principal,
++            SimpleNamespace(workspace_id=uuid.uuid4(), project_id=proj_a),
++        )
++    assert exc_ws_mismatch.value.status == 404
++
++    # 4. x-kb-scope-workspace mismatch with CredentialBoundary workspace_allowlist rejected
++    other_ws = uuid.uuid4()
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        user_access_hash=b"h" * 32,
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            surface="agent",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++        ),
++    )
++    resp_cb_ws = await api_env.client.post(
++        f"/api/v1/agent-definitions/{agent_b_id}:validate",
++        headers={"x-kb-scope-workspace": str(other_ws)},
++    )
++    assert resp_cb_ws.status_code == 403
++    assert resp_cb_ws.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++
++    # 5. x-kb-scope-workspace with valid workspace slug succeeds (reaches validation)
++    ws_slug = (
++        await api_env.seed.execute(
++            text("SELECT slug FROM workspaces WHERE id = :wid"),
++            {"wid": api_env.workspace_id},
++        )
++    ).scalar_one()
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++
++    class _StubLegacyService:
++        async def validate(self, *_args: object, **_kwargs: object) -> dict[str, object]:
++            return {
++                "valid": True,
++                "exit_code": 0,
++                "status": "ok",
++                "command": "validate-tool-call",
++                "latency_ms": 1.0,
++                "tokens_in": 10,
++                "tokens_out": 5,
++                "rendered_context": "ctx",
++                "tool_trace": "Calls: 1; Tools: kanban_validation_ping",
++                "report_text": "ok",
++                "tool_calls_count": 1,
++                "canary_verified": True,
++                "session_killed_cleanly": True,
++            }
++
++    asgi_app.state.agent_validation_service = _StubLegacyService()
++    try:
++        resp_slug = await api_env.client.post(
++            f"/api/v1/agent-definitions/{agent_b_id}:validate",
++            headers={"x-kb-scope-workspace": str(ws_slug)},
++        )
++        assert resp_slug.status_code == 200
++        assert resp_slug.json()["canary_verified"] is True
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++
++@pytest.mark.asyncio
++async def test_kan557_db_lock_free_phase_isolation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    validation_kek_env: None,
++) -> None:
++    """Verify Phase 1 DB session closes strictly before Phase 2 provider execution begins."""
++    del validation_kek_env
++    ws_admin = await make_user("phase_iso_admin", workspace_role="WORKSPACE_ADMIN")
++    as_principal(ws_admin)
++
++    prov_resp = await api_env.client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/ai-providers",
++        json={
++            "provider_kind": "fixture",
++            "display_name": "Fixture Canary",
++            "model_allowlist": ["fixture-echo-v1"],
++            "is_enabled": True,
++        },
++    )
++    assert prov_resp.status_code == 201, prov_resp.text
++
++    ag_resp = await api_env.client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++        json={
++            "slug": "fixture-sdk-agent",
++            "display_name": "Fixture SDK Agent",
++            "harness_kind": "in_app_sdk",
++            "provider_kind": "fixture",
++            "model_id": "fixture-echo-v1",
++            "timeout_ms": 5000,
++        },
++    )
++    assert ag_resp.status_code == 201, ag_resp.text
++    agent_id = ag_resp.json()["id"]
++
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    val_svc_mod = importlib.import_module("agent.validation.service")
++    fixtures_mod = importlib.import_module("agent.testing.fixtures")
++    session_events: list[str] = []
++    original_sf = asgi_app.state.session_factory
++
++    class _TrackingSessionFactory:
++        def __init__(self, inner: Any) -> None:  # noqa: ANN401
++            self._inner = inner
++
++        @contextlib.asynccontextmanager
++        async def session(self, ctx: object) -> AsyncIterator[AsyncSession]:
++            session_events.append("enter")
++            try:
++                async with self._inner.session(ctx) as sess:
++                    yield sess
++            finally:
++                session_events.append("exit")
++
++    class _PhaseTrackingProvider:
++        def __init__(self, inner: Any) -> None:  # noqa: ANN401
++            self._inner = inner
++
++        async def probe_tool_call(self, req: object) -> object:
++            session_events.append("phase2_probe")
++            return await self._inner.probe_tool_call(req)
++
++    def _tracking_provider_factory(
++        _cfg: object, _key_ba: bytearray | None, _timeout_ms: int
++    ) -> object:
++        return _PhaseTrackingProvider(
++            fixtures_mod.FixtureLLMProvider("tests/fixtures/ai/canary_ping_ok.yaml")
++        )
++
++    asgi_app.state.session_factory = _TrackingSessionFactory(original_sf)
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        provider_factory=_tracking_provider_factory
++    )
++    try:
++        resp_phase = await api_env.client.post(f"/api/v1/agent-definitions/{agent_id}:validate")
++        assert resp_phase.status_code == 200, resp_phase.text
++        body = resp_phase.json()
++        assert body["valid"] is True
++        assert body["canary_verified"] is True
++        assert body["tool_calls_count"] == 1
++        assert body["session_killed_cleanly"] is True
++        assert body["command"] == "validate-tool-call"
++        assert session_events == ["enter", "exit", "phase2_probe"]
++    finally:
++        asgi_app.state.session_factory = original_sf
++        asgi_app.state.agent_validation_service = None
++
++
++async def _verify_agen_and_acm_overrides(
++    api_env: ApiEnv,
++    asgi_app: Any,  # noqa: ANN401
++    original_sf: Any,  # noqa: ANN401
++    override_rls_ctx: object,
++    agent_id: str,
++) -> None:
++    # 1. Async generator override receiving injected request and principal
++    async def _override_agen(
++        request: object, principal: object
++    ) -> AsyncIterator[AsyncSession]:
++        assert request is not None
++        assert principal is not None
++        async with original_sf.session(override_rls_ctx) as sess:
++            yield sess
++
++    asgi_app.dependency_overrides[get_rls_session] = _override_agen
++    try:
++        resp_agen = await api_env.client.post(f"/api/v1/agent-definitions/{agent_id}:validate")
++        assert resp_agen.status_code == 200
++        assert resp_agen.json()["valid"] is True
++        resp_agen_404 = await api_env.client.post(
++            f"/api/v1/agent-definitions/{uuid.uuid4()}:validate"
++        )
++        assert resp_agen_404.status_code == 404
++    finally:
++        asgi_app.dependency_overrides.pop(get_rls_session, None)
++
++    # 2. Async context manager override + exception propagation
++    @contextlib.asynccontextmanager
++    async def _override_acm() -> AsyncIterator[AsyncSession]:
++        async with original_sf.session(override_rls_ctx) as sess:
++            yield sess
++
++    asgi_app.dependency_overrides[get_rls_session] = _override_acm
++    try:
++        resp_acm = await api_env.client.post(f"/api/v1/agent-definitions/{agent_id}:validate")
++        assert resp_acm.status_code == 200
++        assert resp_acm.json()["valid"] is True
++        resp_acm_404 = await api_env.client.post(
++            f"/api/v1/agent-definitions/{uuid.uuid4()}:validate"
++        )
++        assert resp_acm_404.status_code == 404
++    finally:
++        asgi_app.dependency_overrides.pop(get_rls_session, None)
++
++
++@pytest.mark.asyncio
++async def test_kan557_dependency_override_modes_and_error_paths(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    validation_kek_env: None,
++) -> None:
++    """Verify Depends(get_rls_session) override modes, error propagation, and missing factory."""
++    del validation_kek_env
++    ws_admin = await make_user("override_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    as_principal(ws_admin)
++
++    await api_env.client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/ai-providers",
++        json={
++            "provider_kind": "fixture",
++            "display_name": "Fixture Override Canary",
++            "model_allowlist": ["fixture-echo-v1"],
++            "is_enabled": True,
++        },
++    )
++    ag_resp = await api_env.client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++        json={
++            "slug": "override-sdk-agent",
++            "display_name": "Override SDK Agent",
++            "harness_kind": "in_app_sdk",
++            "provider_kind": "fixture",
++            "model_id": "fixture-echo-v1",
++            "timeout_ms": 5000,
++        },
++    )
++    assert ag_resp.status_code == 201, ag_resp.text
++    agent_id = ag_resp.json()["id"]
++
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    original_sf = asgi_app.state.session_factory
++    rls_ctx_mod = importlib.import_module("database.session")
++    override_rls_ctx = rls_ctx_mod.RLSContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("admin",),
++        aal_level=2,
++    )
++    await _verify_agen_and_acm_overrides(
++        api_env, asgi_app, original_sf, override_rls_ctx, agent_id
++    )
++
++    # 3. Awaitable and synchronous plain override modes using bound RLS session
++    async with original_sf.session(override_rls_ctx) as bound_sess:
++        async def _override_awaitable() -> AsyncSession:
++            return bound_sess
++
++        asgi_app.dependency_overrides[get_rls_session] = _override_awaitable
++        try:
++            resp_aw = await api_env.client.post(f"/api/v1/agent-definitions/{agent_id}:validate")
++            assert resp_aw.status_code == 200
++        finally:
++            asgi_app.dependency_overrides.pop(get_rls_session, None)
++
++        asgi_app.dependency_overrides[get_rls_session] = lambda: bound_sess
++        try:
++            resp_sync = await api_env.client.post(f"/api/v1/agent-definitions/{agent_id}:validate")
++            assert resp_sync.status_code == 200
++        finally:
++            asgi_app.dependency_overrides.pop(get_rls_session, None)
++
++    # 4. Missing app.state.session_factory raises RuntimeError
++    ad_router_mod = importlib.import_module("kanban.api.v1.agent_definitions")
++    asgi_app.state.session_factory = None
++    try:
++        fake_req = SimpleNamespace(app=asgi_app, headers={})
++        with pytest.raises(RuntimeError, match="session_factory"):
++            async with ad_router_mod._open_rls_session(  # noqa: SLF001
++                fake_req, api_env.resolver.principal
++            ):
++                pass
++    finally:
++        asgi_app.state.session_factory = original_sf
++
++
++async def _seed_policy_test_env(
++    api_env: ApiEnv,
++    wid: uuid.UUID,
++) -> dict[str, str]:
++    """Create cloud/local providers and agents for KAN-557 guard tests."""
++    prov_gem = await api_env.client.post(
++        f"/api/v1/workspaces/{wid}/ai-providers",
++        json={
++            "provider_kind": "gemini",
++            "display_name": "Gemini Guard Test",
++            "model_allowlist": ["gemini-2.5-flash"],
++            "api_key": "AIzaSyGuardSecretKey1234567890",
++            "is_enabled": True,
++        },
++    )
++    assert prov_gem.status_code == 201, prov_gem.text
++
++    prov_ol = await api_env.client.post(
++        f"/api/v1/workspaces/{wid}/ai-providers",
++        json={
++            "provider_kind": "ollama",
++            "display_name": "Ollama Guard Test",
++            "base_url": "http://ollama.internal:11434",
++            "model_allowlist": ["qwen2.5-coder:7b"],
++            "settings": {"num_ctx": 4096, "allowed_ollama_cidrs": ["127.0.0.0/8", "10.0.0.0/8"]},
++            "is_enabled": True,
++        },
++    )
++    assert prov_ol.status_code == 201, prov_ol.text
++
++    prov_oa = await api_env.client.post(
++        f"/api/v1/workspaces/{wid}/ai-providers",
++        json={
++            "provider_kind": "openai",
++            "display_name": "OpenAI Guard Test",
++            "model_allowlist": ["gpt-4o-mini"],
++            "api_key": "sk-proj-SecretTestKey1234567890",
++            "is_enabled": True,
++        },
++    )
++    assert prov_oa.status_code == 201, prov_oa.text
++
++    specs = {
++        "ag_gem": ("guard-gemini", "gemini", "gemini-2.5-flash"),
++        "ag_unlisted": ("guard-unlisted-model", "gemini", "gemini-2.5-pro"),
++        "ag_ol": ("guard-ollama", "ollama", "qwen2.5-coder:7b"),
++        "ag_oa": ("guard-openai", "openai", "gpt-4o-mini"),
++    }
++    ids: dict[str, str] = {"gem_prov_id": prov_gem.json()["id"]}
++    for key, (slug, prov, model) in specs.items():
++        resp = await api_env.client.post(
++            f"/api/v1/workspaces/{wid}/agent-definitions",
++            json={
++                "slug": slug,
++                "display_name": slug,
++                "harness_kind": "in_app_sdk",
++                "provider_kind": prov,
++                "model_id": model,
++                "timeout_ms": 15000,
++            },
++        )
++        assert resp.status_code == 201, resp.text
++        ids[key] = resp.json()["id"]
++    return ids
++
++
++@pytest.mark.asyncio
++async def test_kan557_policy_ssrf_and_airgap_guards(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++    validation_kek_env: None,
++) -> None:
++    """Test Phase 1 allowlist, air-gap, and SSRF pinning guards."""
++    del validation_kek_env
++    ws_admin = await make_user("policy_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    as_principal(ws_admin)
++
++    val_svc_mod = importlib.import_module("agent.validation.service")
++    wid = api_env.workspace_id
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    ids = await _seed_policy_test_env(api_env, wid)
++
++    # 1. MODEL_NOT_ALLOWLISTED
++    res_model = await api_env.client.post(
++        f"/api/v1/agent-definitions/{ids['ag_unlisted']}:validate"
++    )
++    assert res_model.status_code == 200
++    assert res_model.json()["error_code"] == "MODEL_NOT_ALLOWLISTED"
++    assert res_model.json()["status"] == "policy_violation"
++
++    # 2. AIR_GAP_EGRESS_DENIED (DB setting and env fallback)
++    await api_env.seed.execute(
++        text("UPDATE workspace_settings SET air_gap_mode = true WHERE workspace_id = :wid"),
++        {"wid": wid},
++    )
++    await api_env.seed.commit()
++    res_air = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_gem']}:validate")
++    assert res_air.json()["error_code"] == "AIR_GAP_EGRESS_DENIED"
++    await api_env.seed.execute(
++        text("UPDATE workspace_settings SET air_gap_mode = false WHERE workspace_id = :wid"),
++        {"wid": wid},
++    )
++    await api_env.seed.commit()
++
++    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "true")
++    res_env_air = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_gem']}:validate")
++    assert res_env_air.json()["error_code"] == "AIR_GAP_EGRESS_DENIED"
++    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
++
++    # 3. SSRF / Metadata pinning failure for Ollama
++    async def _metadata_resolver(_host: str, _port: int) -> list[str]:
++        return ["169.254.169.254"]
++
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        resolver=_metadata_resolver
++    )
++    try:
++        res_ssrf = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_ol']}:validate")
++        assert res_ssrf.json()["error_code"] == "OLLAMA_METADATA_DENIED"
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++
++@pytest.mark.asyncio
++async def test_kan557_key_zeroization_and_budget_reserve_settle_release(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    validation_kek_env: None,
++) -> None:
++    """Test API key bytearray zeroization and budget reserve/settle/release/exceeded."""
++    del validation_kek_env
++    ws_admin = await make_user("budget_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    as_principal(ws_admin)
++
++    val_svc_mod = importlib.import_module("agent.validation.service")
++    base_mod = importlib.import_module("agent.providers.base")
++    wid = api_env.workspace_id
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    ids = await _seed_policy_test_env(api_env, wid)
++
++    observed_bufs: list[bytearray] = []
++
++    class _NoCallProvider:
++        async def probe_tool_call(self, _req: object) -> object:
++            return base_mod.ToolProbeResult(
++                tool_calls=(),
++                aborted_early=False,
++                ttft_ms=3.0,
++                total_latency_ms=5.0,
++                prompt_tokens=20,
++                completion_tokens=10,
++                raw_content="I refuse to call tools",
++                done_reason="stop",
++            )
++
++    def _capture_key_factory(_cfg: object, key_ba: bytearray | None, _timeout: int) -> object:
++        if key_ba is not None:
++            observed_bufs.append(key_ba)
++        return _NoCallProvider()
++
++    await api_env.client.put(
++        f"/api/v1/workspaces/{wid}/ai-providers/budgets",
++        json={"provider_config_id": ids["gem_prov_id"], "period_kind": "daily", "token_cap": 1000},
++    )
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        provider_factory=_capture_key_factory
++    )
++    try:
++        res_no_tool = await api_env.client.post(
++            f"/api/v1/agent-definitions/{ids['ag_gem']}:validate"
++        )
++        j = res_no_tool.json()
++        assert j["error_code"] == "TOOL_NOT_CALLED"
++        assert "AIza" not in j["report_text"]
++        assert len(observed_bufs) == 1
++        assert len(observed_bufs[0]) == 0
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++    ledgers = (
++        await api_env.client.get(
++            f"/api/v1/workspaces/{wid}/ai-providers/budgets",
++            params={"provider_config_id": ids["gem_prov_id"]},
++        )
++    ).json()
++    assert ledgers[0]["tokens_reserved"] == 0
++    assert ledgers[0]["tokens_used"] == 30
++
++    class _InstantTimeoutProvider:
++        async def probe_tool_call(self, _req: object) -> object:
++            msg = "probe timed out"
++            raise TimeoutError(msg)
++
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        provider_factory=lambda _c, _k, _t: _InstantTimeoutProvider()
++    )
++    try:
++        res_to = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_gem']}:validate")
++        assert res_to.json()["error_code"] == "TIMEOUT"
++        assert res_to.json()["session_killed_cleanly"] is False
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++    await api_env.client.put(
++        f"/api/v1/workspaces/{wid}/ai-providers/budgets",
++        json={"provider_config_id": ids["gem_prov_id"], "period_kind": "daily", "token_cap": 100},
++    )
++    res_budget = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_gem']}:validate")
++    assert res_budget.json()["error_code"] == "AI_BUDGET_EXCEEDED"
++
++
++@pytest.mark.asyncio
++async def test_kan557_probe_provider_error_outcomes(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    validation_kek_env: None,
++) -> None:
++    """Test TOOL_CALLING_UNSUPPORTED, WRONG_TOOL_CALLED, and runtime crashes."""
++    del validation_kek_env
++    ws_admin = await make_user("probe_err_admin", workspace_role="WORKSPACE_ADMIN")
++    as_principal(ws_admin)
++
++    val_svc_mod = importlib.import_module("agent.validation.service")
++    errors_mod = importlib.import_module("agent.providers.errors")
++    base_mod = importlib.import_module("agent.providers.base")
++    wid = api_env.workspace_id
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    ids = await _seed_policy_test_env(api_env, wid)
++
++    class _UnsupportedToolProvider:
++        async def probe_tool_call(self, _req: object) -> object:
++            msg = "Model does not support tools"
++            raise errors_mod.ProviderPolicyError(msg, code="TOOL_CALLING_UNSUPPORTED")
++
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        provider_factory=lambda _c, _k, _t: _UnsupportedToolProvider()
++    )
++    try:
++        res_unsup = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_oa']}:validate")
++        assert res_unsup.json()["error_code"] == "TOOL_CALLING_UNSUPPORTED"
++        assert "tool-capable" in res_unsup.json()["remediation_hint"]
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++    class _WrongToolProvider:
++        async def probe_tool_call(self, _req: object) -> object:
++            return base_mod.ToolProbeResult(
++                tool_calls=(base_mod.EmittedToolCall(id="1", name="search_tickets", arguments={}),),
++                aborted_early=True,
++                ttft_ms=2.0,
++                total_latency_ms=4.0,
++                prompt_tokens=15,
++                completion_tokens=5,
++                done_reason="tool_calls",
++            )
++
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        provider_factory=lambda _c, _k, _t: _WrongToolProvider()
++    )
++    try:
++        res_wrong = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_oa']}:validate")
++        assert res_wrong.json()["error_code"] == "WRONG_TOOL_CALLED"
++        assert "Calls: 1; Tools: search_tickets" in res_wrong.json()["tool_trace"]
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++    class _CrashProvider:
++        async def probe_tool_call(self, _req: object) -> object:
++            msg = "socket reset"
++            raise RuntimeError(msg)
++
++    asgi_app.state.agent_validation_service = val_svc_mod.AgentValidationService(
++        provider_factory=lambda _c, _k, _t: _CrashProvider()
++    )
++    try:
++        res_crash = await api_env.client.post(f"/api/v1/agent-definitions/{ids['ag_oa']}:validate")
++        assert res_crash.json()["error_code"] == "RUNTIMEERROR"
++    finally:
++        asgi_app.state.agent_validation_service = None
++
++
++@pytest.mark.asyncio
++async def test_kan557_harness_and_sandbox_guards(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    validation_kek_env: None,
++) -> None:
++    """Test SANDBOX_UNAVAILABLE_IN_STANDALONE, UNSUPPORTED_HARNESS, and BANNED_CLI_FLAG."""
++    del validation_kek_env
++    ws_admin = await make_user("harness_guard_admin", workspace_role="WORKSPACE_ADMIN")
++    val_svc_mod = importlib.import_module("agent.validation.service")
++    rls_ctx_mod = importlib.import_module("database.session")
++    wid = api_env.workspace_id
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++
++    class _SandboxFailHarness:
++        async def run(self, *_a: object, **_kw: object) -> bytes:
++            raise SandboxUnavailableError
++
++    admin_rls_ctx = rls_ctx_mod.RLSContext(
++        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin",), aal_level=2
++    )
++
++    @contextlib.asynccontextmanager
++    async def _seed_opener() -> AsyncIterator[AsyncSession]:
++        async with asgi_app.state.session_factory.session(admin_rls_ctx) as sess:
++            yield sess
++
++    fake_cli = SimpleNamespace(
++        id=uuid.uuid4(),
++        workspace_id=wid,
++        project_id=None,
++        principal_id=uuid.uuid4(),
++        slug="cli-sb-test",
++        harness_kind="cli_pipe",
++        provider_kind=None,
++        model_id=None,
++        cli_binary_allowlist_id="agy",
++        cli_args_json=["-p"],
++        remote_runner_pool_slug=None,
++        system_instructions_md="",
++        timeout_ms=5000,
++    )
++    svc_sb = val_svc_mod.AgentValidationService(
++        cli_harness_factory=lambda _spec, _t: _SandboxFailHarness()
++    )
++    out_sb = await svc_sb.validate(fake_cli, session_opener=_seed_opener)  # type: ignore[arg-type]
++    assert out_sb.error_code == "SANDBOX_UNAVAILABLE_IN_STANDALONE"
++
++    svc_def = val_svc_mod.AgentValidationService()
++    fake_bad_harness = SimpleNamespace(**{**fake_cli.__dict__, "harness_kind": "wasm_unknown"})
++    out_uh = await svc_def.validate(fake_bad_harness, session_opener=_seed_opener)  # type: ignore[arg-type]
++    assert out_uh.error_code == "UNSUPPORTED_HARNESS"
++
++    fake_rr_banned = SimpleNamespace(
++        **{
++            **fake_cli.__dict__,
++            "harness_kind": "remote_runner",
++            "remote_runner_pool_slug": "pool-1",
++            "cli_args_json": ["--yolo"],
++        }
++    )
++    out_rr = await svc_def.validate(
++        fake_rr_banned, session_opener=_seed_opener, initial_session=api_env.seed  # type: ignore[arg-type]
++    )
++    assert out_rr.error_code == "BANNED_CLI_FLAG"
++
++
++@pytest.mark.asyncio
++async def test_kan557_service_helpers_and_kek_branches(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    validation_kek_env: None,
++) -> None:
++    """Exercise _default_build_provider, KEK errors, local OpenAI air-gap, and URL helpers."""
++    del validation_kek_env
++    ws_admin = await make_user("helper_branch_admin", workspace_role="WORKSPACE_ADMIN")
++    as_principal(ws_admin)
++
++    val_svc_mod = importlib.import_module("agent.validation.service")
++    fixtures_mod = importlib.import_module("agent.testing.fixtures")
++    rls_ctx_mod = importlib.import_module("database.session")
++    from kanban.security.envelope import StaticKekProvider  # noqa: PLC0415
++    from kanban.security.keys import load_key_material  # noqa: PLC0415
++
++    wid = api_env.workspace_id
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    ids = await _seed_policy_test_env(api_env, wid)
++
++    async def _lan_resolver(_host: str, _port: int) -> list[str]:
++        return ["10.0.0.5"]
++
++    admin_rls_ctx = rls_ctx_mod.RLSContext(
++        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin",), aal_level=2
++    )
++
++    @contextlib.asynccontextmanager
++    async def _seed_opener() -> AsyncIterator[AsyncSession]:
++        async with asgi_app.state.session_factory.session(admin_rls_ctx) as sess:
++            yield sess
++
++    build_provider = val_svc_mod._default_build_provider  # noqa: SLF001
++    for kind, key in (
++        ("ollama", None),
++        ("openai", bytearray(b"sk-test")),
++        ("gemini", bytearray(b"AQ.testtoken")),
++        ("fixture", None),
++    ):
++        cfg = SimpleNamespace(
++            provider_kind=kind,
++            base_url="http://ollama.internal:11434" if kind == "ollama" else None,
++            settings_json={"num_ctx": 4096} if kind == "ollama" else {},
++            model_allowlist=["m"],
++            residency_tier="local",
++        )
++        assert build_provider(cfg, key, 5000) is not None
++
++    fix_cfg = SimpleNamespace(
++        provider_kind="fixture", base_url=None, settings_json={}, model_allowlist=["m"]
++    )
++    assert build_provider(fix_cfg, None, 5000, default_cassette="missing.yaml") is not None
++    inline_cas = fixtures_mod.Cassette.model_validate(
++        {
++            "cassette_version": 1,
++            "matcher": {},
++            "tool_script": [
++                {
++                    "call": {
++                        "tool": "kanban_validation_ping",
++                        "args": {"echo_nonce": "{{challenge_nonce}}", "probe_status": "ready"},
++                    }
++                }
++            ],
++        }
++    )
++    assert build_provider(fix_cfg, None, 5000, default_cassette=inline_cas) is not None
++    with pytest.raises(ValueError, match="Unsupported provider_kind"):
++        build_provider(
++            SimpleNamespace(
++                provider_kind="unknown", base_url=None, settings_json={}, model_allowlist=["m"]
++            ),
++            None,
++            5000,
++        )
++
++    assert "token [REDACTED" in val_svc_mod._scrub("token kb_agt_val_supersecret12345")  # noqa: SLF001
++    assert "custom" in val_svc_mod._remediation_for("UNKNOWN_XYZ", "custom")  # noqa: SLF001
++    assert "Inspect agent" in val_svc_mod._remediation_for("UNKNOWN_XYZ", None)  # noqa: SLF001
++    assert len(val_svc_mod._parse_allowed_cidrs({"allowed_ollama_cidrs": ["bad-cidr"]})) >= 1  # noqa: SLF001
++    assert (
++        val_svc_mod._extract_mcp_agent_url(None, "https://x.test/mcp/agent")  # noqa: SLF001
++        == "https://x.test/mcp/agent"
++    )
++    assert (
++        val_svc_mod._extract_mcp_agent_url(  # noqa: SLF001
++            SimpleNamespace(settings=SimpleNamespace(public_base_url="https://pub.test/")), None
++        )
++        == "https://pub.test/mcp/agent"
++    )
++
++    # Local OpenAI under air-gap via app_state.key_material + settings.air_gap_mode
++    await api_env.client.post(
++        f"/api/v1/workspaces/{wid}/ai-providers",
++        json={
++            "provider_kind": "openai",
++            "display_name": "Local vLLM OpenAI",
++            "base_url": "http://vllm.internal:8000/v1",
++            "model_allowlist": ["local-vllm-model"],
++            "priority": 1,
++            "api_key": "sk-local-vllm-key-1234567890",
++            "is_enabled": True,
++        },
++    )
++    ag_local_oa = (
++        await api_env.client.post(
++            f"/api/v1/workspaces/{wid}/agent-definitions",
++            json={
++                "slug": "guard-local-openai",
++                "display_name": "Guard Local OpenAI",
++                "harness_kind": "in_app_sdk",
++                "provider_kind": "openai",
++                "model_id": "local-vllm-model",
++                "timeout_ms": 5000,
++            },
++        )
++    ).json()["id"]
++
++    class _FailToolProv:
++        async def probe_tool_call(self, _req: object) -> object:
++            return importlib.import_module("agent.providers.base").ToolProbeResult(
++                tool_calls=(),
++                aborted_early=False,
++                total_latency_ms=1.0,
++                prompt_tokens=1,
++                completion_tokens=1,
++            )
++
++    svc_air = val_svc_mod.AgentValidationService(
++        resolver=_lan_resolver, provider_factory=lambda _c, _k, _t: _FailToolProv()
++    )
++    app_state_mock = SimpleNamespace(
++        settings=SimpleNamespace(air_gap_mode=True, public_base_url="https://kb.test"),
++        key_material=load_key_material(),
++        kek_provider=None,
++    )
++    async with _seed_opener() as rls_sess:
++        caller_ctx = PrincipalContext(principal_id=ws_admin.id, workspace_id=wid, aal_level=2)
++        ag_local_row = await AgentDefinitionService.get_by_ref(rls_sess, caller_ctx, ag_local_oa)
++        ag_gem_row = await AgentDefinitionService.get_by_ref(rls_sess, caller_ctx, ids["ag_gem"])
++
++    out_air = await svc_air.validate(
++        ag_local_row, session_opener=_seed_opener, app_state=app_state_mock
++    )
++    assert out_air.error_code == "TOOL_NOT_CALLED"
++
++    # ENVELOPE_INTEGRITY_ERROR with wrong KEK & PROVIDER_CONFIG_INVALID with NULL key columns
++    svc_bad_kek = val_svc_mod.AgentValidationService(
++        kek_provider=StaticKekProvider({"wrong-kid": b"x" * 32}, current="wrong-kid")
++    )
++    assert (await svc_bad_kek.validate(ag_gem_row, session_opener=_seed_opener)).error_code == (
++        "ENVELOPE_INTEGRITY_ERROR"
++    )
++
++    await api_env.seed.execute(
++        text(
++            "UPDATE ai_provider_configs "
++            "SET wrapped_api_key = NULL, api_key_nonce = NULL, wrapped_dek = NULL, dek_kid = NULL "
++            "WHERE id = :cid"
++        ),
++        {"cid": uuid.UUID(ids["gem_prov_id"])},
++    )
++    await api_env.seed.commit()
++    svc_default_check = val_svc_mod.AgentValidationService()
++    assert (
++        await svc_default_check.validate(ag_gem_row, session_opener=_seed_opener)
++    ).error_code == "PROVIDER_CONFIG_INVALID"
++
++
++
+diff --git a/kanban/tests/api/test_workspace_project_ai_agents.py b/kanban/tests/api/test_workspace_project_ai_agents.py
+index b78df049..821dd63a 100644
+--- a/kanban/tests/api/test_workspace_project_ai_agents.py
++++ b/kanban/tests/api/test_workspace_project_ai_agents.py
+@@ -6,15 +6,20 @@
+ from __future__ import annotations
+ 
+ import base64
++import importlib
++import json
+ import uuid
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Any
+ from unittest import mock
+ 
+ import httpx
+ import pytest
++import yaml
+ from sqlalchemy import text
+ 
+ from kanban.api.deps import PrincipalContext
++from kanban.runners.hub import RunnerWssHub
++from kanban.security.validation_mcp_tokens import get_validation_probe_store
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+@@ -721,6 +726,106 @@ async def test_workspace_reorder_with_project_providers_isolation(
+     assert resp_missing.json()["code"] == "INVALID_REORDER_MEMBERSHIP"
+ 
+ 
++def _build_canary_fixture_validation_service(
++    workspace_id: uuid.UUID,
++    *,
++    register_runner_pool: str | None = None,
++) -> tuple[Any, RunnerWssHub]:
++    """Construct an AgentValidationService wired with deterministic canary probe fixtures."""
++    fixtures_mod = importlib.import_module("agent.testing.fixtures")
++    cli_pipe_mod = importlib.import_module("agent.runners.cli_pipe")
++    val_svc_mod = importlib.import_module("agent.validation.service")
++
++    store = get_validation_probe_store()
++    cassette = fixtures_mod.Cassette.model_validate(
++        {
++            "cassette_version": 1,
++            "matcher": {},
++            "simulated_ttft_ms": 25.0,
++            "usage": {"prompt_tokens": 48, "completion_tokens": 18},
++            "tool_script": [
++                {
++                    "call": {
++                        "tool": "kanban_validation_ping",
++                        "args": {
++                            "echo_nonce": "{{challenge_nonce}}",
++                            "probe_status": "ready",
++                        },
++                    }
++                }
++            ],
++            "cli_result": {
++                "stdout": "",
++                "stderr": "",
++                "exit_code": 0,
++                "duration_ms": 5.0,
++            },
++        }
++    )
++
++    class _LoopbackCanaryWs:
++        def __init__(self) -> None:
++            self.cancelled_jobs: list[str] = []
++
++        async def send_text(self, raw_text: str) -> None:
++            frame = json.loads(raw_text)
++            if frame.get("type") == "job.dispatch":
++                token = frame.get("ephemeral_mcp_token", "")
++                ctx_yaml = base64.b64decode(frame["context_yaml_b64"].encode("ascii")).decode(
++                    "utf-8"
++                )
++                parsed = yaml.safe_load(ctx_yaml)
++                nonce = parsed["challenge_nonce"]
++                store.consume_and_record(
++                    token,
++                    tool_name="kanban_validation_ping",
++                    arguments={"echo_nonce": nonce, "probe_status": "ready"},
++                    surface="agent",
++                )
++            elif frame.get("type") == "job.cancel":
++                self.cancelled_jobs.append(str(frame.get("job_id", "")))
++
++    hub = RunnerWssHub()
++    if register_runner_pool is not None:
++        ws_sock = _LoopbackCanaryWs()
++        hub.register_runner(
++            runner_id=uuid.uuid4(),
++            workspace_id=workspace_id,
++            pool_slug=register_runner_pool,
++            hostname="canary-runner.internal",
++            websocket=ws_sock,  # type: ignore[arg-type]
++        )
++
++    def _provider_factory(
++        _cfg: object, _key_ba: bytearray | None, _timeout_ms: int
++    ) -> object:
++        return fixtures_mod.FixtureLLMProvider(cassette)
++
++    def _cli_harness_factory(_agent_def: object, _timeout_ms: int) -> object:
++        def _on_tool_call(
++            tool_name: str, tool_args: dict[str, Any], env: dict[str, str] | None
++        ) -> None:
++            token = (env or {}).get("KANBAN_EPHEMERAL_MCP_TOKEN", "")
++            if token:
++                store.consume_and_record(
++                    token,
++                    tool_name=tool_name,
++                    arguments=tool_args,
++                    surface="agent",
++                )
++
++        runner = fixtures_mod.FixtureCLIRunner(cassette, on_tool_call=_on_tool_call)
++        return cli_pipe_mod.CliPipeHarness(runner=runner)
++
++    service = val_svc_mod.AgentValidationService(
++        provider_factory=_provider_factory,
++        cli_harness_factory=_cli_harness_factory,
++        probe_store=store,
++        runner_hub=hub,
++    )
++    return service, hub
++
++
+ @pytest.mark.asyncio
+ async def test_workspace_and_project_agent_definitions_lifecycle(
+     api_env: ApiEnv,
+@@ -739,6 +844,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
+ 
+     wid = str(api_env.workspace_id)
+     pid_str = str(proj_id)
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+ 
+     # 1. WS Admin creates workspace-scoped agent
+     as_principal(ws_admin)
+@@ -785,80 +891,137 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
+     # Workspace-scoped agent without project_id should not appear when filtered by project_id
+     assert not any(d["id"] == ws_agent_id for d in proj_defs)
+ 
+-    # 4. Agent Validation route: POST /api/v1/agent-definitions/{agent}:validate
+-    # Project Admin can validate their project agent
+-    as_principal(proj_admin)
+-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
+-    assert resp.status_code == 200
+-    val_res = resp.json()
+-    assert val_res["valid"] is True
+-    assert val_res["status"] == "ok"
++    # 3b. Before configuring AIProviderConfig, in_app_sdk validate fails with PROVIDER_NOT_CONFIGURED
++    resp_no_prov = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
++    assert resp_no_prov.status_code == 200
++    assert resp_no_prov.json()["valid"] is False
++    assert resp_no_prov.json()["error_code"] == "PROVIDER_NOT_CONFIGURED"
++    assert resp_no_prov.json()["canary_verified"] is False
++    assert resp_no_prov.json()["tool_calls_count"] == 0
+ 
+-    # Slash-validate endpoint also works
+-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}/validate")
+-    assert resp.status_code == 200
+-    assert resp.json()["valid"] is True
+-
+-    # 4b. Create remote_runner agent and validate
+-    as_principal(ws_admin)
+-    resp_rr = await api_env.client.post(
+-        f"/api/v1/workspaces/{wid}/agent-definitions",
+-        json={
+-            "slug": "ws-remote-runner",
+-            "display_name": "Workspace Remote Runner",
+-            "harness_kind": "remote_runner",
+-            "remote_runner_pool_slug": "test-pool",
+-            "timeout_ms": 30000,
+-        },
+-    )
+-    assert resp_rr.status_code == 201
+-    rr_id = resp_rr.json()["id"]
+-
+-    resp_rr_val = await api_env.client.post(f"/api/v1/agent-definitions/{rr_id}:validate")
+-    assert resp_rr_val.status_code == 200
+-    assert resp_rr_val.json()["valid"] is True
+-
+-    # 4c. Create cli_pipe agent and tamper with banned arg to test policy violation validation
+-    resp_cli_viol = await api_env.client.post(
+-        f"/api/v1/workspaces/{wid}/agent-definitions",
++    # Configure workspace-scoped enabled Gemini provider for canary validation
++    prov_resp = await api_env.client.post(
++        f"/api/v1/workspaces/{wid}/ai-providers",
+         json={
+-            "slug": "ws-cli-violator",
+-            "display_name": "Workspace CLI Violator",
+-            "harness_kind": "cli_pipe",
+-            "cli_binary_allowlist_id": "codex",
+-            "cli_args": ["exec", "-s", "read-only", "-"],
+-            "timeout_ms": 30000,
++            "provider_kind": "gemini",
++            "display_name": "Workspace Gemini Canary",
++            "model_allowlist": ["gemini-2.5-flash"],
++            "api_key": "AIzaSyCanaryProbeTestKey1234567890",
++            "is_enabled": True,
+         },
+     )
+-    assert resp_cli_viol.status_code == 201
+-    cli_viol_id = resp_cli_viol.json()["id"]
++    assert prov_resp.status_code == 201, prov_resp.text
+ 
+-    # Directly tamper the row via SQL to inject a banned argument
+-    await api_env.seed.execute(
+-        text("UPDATE agent_definitions SET cli_args_json = '[\"--yolo\"]'::jsonb WHERE id = :id"),
+-        {"id": uuid.UUID(cli_viol_id)},
++    # Wire deterministic canary fixture service (initially offline runner pool)
++    service_offline, _ = _build_canary_fixture_validation_service(
++        api_env.workspace_id, register_runner_pool=None
+     )
+-    await api_env.seed.commit()
++    asgi_app.state.agent_validation_service = service_offline
++    try:
++        # 4. Agent Validation route: POST /api/v1/agent-definitions/{agent}:validate
++        # Project Admin can validate their project agent via cli_pipe canary probe
++        as_principal(proj_admin)
++        resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
++        assert resp.status_code == 200
++        val_res = resp.json()
++        assert val_res["valid"] is True
++        assert val_res["status"] == "ok"
++        assert val_res["command"] == "validate-tool-call"
++        assert val_res["tool_calls_count"] == 1
++        assert val_res["canary_verified"] is True
++        assert val_res["session_killed_cleanly"] is True
++
++        # Slash-validate endpoint also works
++        resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}/validate")
++        assert resp.status_code == 200
++        assert resp.json()["valid"] is True
++        assert resp.json()["canary_verified"] is True
++
++        # 4b. Create remote_runner agent -> offline returns RUNNER_OFFLINE, online passes canary
++        as_principal(ws_admin)
++        resp_rr = await api_env.client.post(
++            f"/api/v1/workspaces/{wid}/agent-definitions",
++            json={
++                "slug": "ws-remote-runner",
++                "display_name": "Workspace Remote Runner",
++                "harness_kind": "remote_runner",
++                "remote_runner_pool_slug": "test-pool",
++                "timeout_ms": 30000,
++            },
++        )
++        assert resp_rr.status_code == 201
++        rr_id = resp_rr.json()["id"]
+ 
+-    resp_cli_val = await api_env.client.post(f"/api/v1/agent-definitions/{cli_viol_id}:validate")
+-    assert resp_cli_val.status_code == 200
+-    assert resp_cli_val.json()["valid"] is False
+-    assert resp_cli_val.json()["status"] == "policy_violation"
++        resp_rr_off = await api_env.client.post(f"/api/v1/agent-definitions/{rr_id}:validate")
++        assert resp_rr_off.status_code == 200
++        assert resp_rr_off.json()["valid"] is False
++        assert resp_rr_off.json()["error_code"] == "RUNNER_OFFLINE"
++        assert resp_rr_off.json()["remediation_hint"]
+ 
+-    # Negative: Standard member without project admin cannot validate agent -> 403
+-    as_principal(member_user)
+-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
+-    assert resp.status_code == 403
++        service_online, _ = _build_canary_fixture_validation_service(
++            api_env.workspace_id, register_runner_pool="test-pool"
++        )
++        asgi_app.state.agent_validation_service = service_online
++
++        resp_rr_val = await api_env.client.post(f"/api/v1/agent-definitions/{rr_id}:validate")
++        assert resp_rr_val.status_code == 200
++        assert resp_rr_val.json()["valid"] is True
++        assert resp_rr_val.json()["canary_verified"] is True
++        assert resp_rr_val.json()["tool_calls_count"] == 1
++        assert resp_rr_val.json()["session_killed_cleanly"] is True
++
++        # 4c. Create cli_pipe agent and tamper with banned arg to test policy violation validation
++        resp_cli_viol = await api_env.client.post(
++            f"/api/v1/workspaces/{wid}/agent-definitions",
++            json={
++                "slug": "ws-cli-violator",
++                "display_name": "Workspace CLI Violator",
++                "harness_kind": "cli_pipe",
++                "cli_binary_allowlist_id": "codex",
++                "cli_args": ["exec", "-s", "read-only", "-"],
++                "timeout_ms": 30000,
++            },
++        )
++        assert resp_cli_viol.status_code == 201
++        cli_viol_id = resp_cli_viol.json()["id"]
+ 
+-    # Negative: Project Admin cannot validate workspace-scoped agent without workspace admin -> 403
+-    as_principal(proj_admin)
+-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
+-    assert resp.status_code == 403
++        # Directly tamper the row via SQL to inject a banned argument
++        await api_env.seed.execute(
++            text(
++                "UPDATE agent_definitions SET cli_args_json = '[\"--yolo\"]'::jsonb WHERE id = :id"
++            ),
++            {"id": uuid.UUID(cli_viol_id)},
++        )
++        await api_env.seed.commit()
+ 
+-    # WS Admin CAN validate workspace agent
+-    as_principal(ws_admin)
+-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
+-    assert resp.status_code == 200
++        resp_cli_val = await api_env.client.post(
++            f"/api/v1/agent-definitions/{cli_viol_id}:validate"
++        )
++        assert resp_cli_val.status_code == 200
++        assert resp_cli_val.json()["valid"] is False
++        assert resp_cli_val.json()["status"] == "policy_violation"
++        assert resp_cli_val.json()["error_code"] == "BANNED_CLI_FLAG"
++
++        # Negative: Standard member without project admin cannot validate agent -> 403
++        as_principal(member_user)
++        resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
++        assert resp.status_code == 403
++
++        # Negative: Project Admin cannot validate workspace-scoped agent without workspace admin -> 403
++        as_principal(proj_admin)
++        resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
++        assert resp.status_code == 403
++
++        # WS Admin CAN validate workspace agent
++        as_principal(ws_admin)
++        resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
++        assert resp.status_code == 200
++        assert resp.json()["valid"] is True
++        assert resp.json()["canary_verified"] is True
++        assert resp.json()["tool_calls_count"] == 1
++        assert resp.json()["session_killed_cleanly"] is True
++    finally:
++        asgi_app.state.agent_validation_service = None
+ 
+     # 5. Non-existent agent returns 404
+     as_principal(ws_admin)
+@@ -983,10 +1146,31 @@ async def test_server_admin_agent_definitions_lifecycle(
+     assert resp_patch.status_code == 200
+     assert resp_patch.json()["display_name"] == "Admin Reality Checker Renamed"
+ 
+-    # 5. Validate agent via admin route
+-    resp_val = await client.post(f"/api/v1/admin/agent-definitions/{ag_id}:validate")
+-    assert resp_val.status_code == 200
+-    assert resp_val.json()["valid"] is True
++    # 5. Validate agent via admin route (with enabled AI provider + fixture canary service)
++    prov_resp = await client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/ai-providers",
++        json={
++            "provider_kind": "gemini",
++            "display_name": "Admin Gemini Canary",
++            "model_allowlist": ["gemini-2.5-flash"],
++            "api_key": "AIzaSyAdminCanaryKey1234567890",
++            "is_enabled": True,
++        },
++    )
++    assert prov_resp.status_code == 201, prov_resp.text
++
++    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    service_ok, _ = _build_canary_fixture_validation_service(api_env.workspace_id)
++    asgi_app.state.agent_validation_service = service_ok
++    try:
++        resp_val = await client.post(f"/api/v1/admin/agent-definitions/{ag_id}:validate")
++        assert resp_val.status_code == 200
++        assert resp_val.json()["valid"] is True
++        assert resp_val.json()["canary_verified"] is True
++        assert resp_val.json()["tool_calls_count"] == 1
++        assert resp_val.json()["session_killed_cleanly"] is True
++    finally:
++        asgi_app.state.agent_validation_service = None
+ 
+     # 6. Delete agent via admin route
+     resp_del = await client.delete(f"/api/v1/admin/agent-definitions/{ag_id}")
+diff --git a/kanban/web/src/api/client.ts b/kanban/web/src/api/client.ts
+index 2909defb..8b450182 100644
+--- a/kanban/web/src/api/client.ts
++++ b/kanban/web/src/api/client.ts
+@@ -84,6 +84,7 @@ export interface ApiFetchOptions {
+   ifMatch?: string | undefined;
+   headers?: Record<string, string> | undefined;
+   signal?: AbortSignal | undefined;
++  timeoutMs?: number | undefined;
+ }
+ 
+ export const REQUEST_TIMEOUT_MS = 15000;
+@@ -207,8 +208,11 @@ function isPlainBody(body: unknown): body is BodyInit {
+   );
+ }
+ 
+-function timeoutSignal(caller: AbortSignal | undefined): AbortSignal {
+-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
++function timeoutSignal(
++  caller: AbortSignal | undefined,
++  timeoutMs: number = REQUEST_TIMEOUT_MS,
++): AbortSignal {
++  const timeout = AbortSignal.timeout(timeoutMs);
+   return caller ? AbortSignal.any([caller, timeout]) : timeout;
+ }
+ 
+@@ -259,7 +263,7 @@ async function executeRequest(
+     method,
+     headers,
+     credentials: 'same-origin',
+-    signal: timeoutSignal(opts.signal),
++    signal: timeoutSignal(opts.signal, opts.timeoutMs),
+   };
+   if (opts.body !== undefined) {
+     if (isPlainBody(opts.body)) {
+@@ -329,7 +333,7 @@ async function executeRequest(
+         headers['X-CSRF-Token'] = freshCsrf;
+       }
+       init.headers = headers;
+-      init.signal = timeoutSignal(opts.signal);
++      init.signal = timeoutSignal(opts.signal, opts.timeoutMs);
+ 
+       response = await fetch(resolved, init);
+       const replayExpiresAt = response.headers.get('x-kb-aal2-expires-at');
+diff --git a/kanban/web/src/features/admin-agents/AgentValidationModal.tsx b/kanban/web/src/features/admin-agents/AgentValidationModal.tsx
+index a6748fba..5e25a790 100644
+--- a/kanban/web/src/features/admin-agents/AgentValidationModal.tsx
++++ b/kanban/web/src/features/admin-agents/AgentValidationModal.tsx
+@@ -24,20 +24,21 @@ function AgentValidationContent({
+   const [result, setResult] = useState<AgentValidationResponse | null>(null);
+   const [isLoading, setIsLoading] = useState<boolean>(true);
+   const [error, setError] = useState<string | null>(null);
++  const [runCounter, setRunCounter] = useState<number>(0);
+ 
+   useEffect(() => {
+-    let active = true;
++    const controller = new AbortController();
+ 
+     async function runVal() {
+       try {
+-        const res = await validateAgentDefinition(agent.id);
+-        if (!active) return;
++        const res = await validateAgentDefinition(agent.id, { signal: controller.signal });
++        if (controller.signal.aborted) return;
+         setResult(res);
+       } catch (err: unknown) {
+-        if (!active) return;
++        if (controller.signal.aborted) return;
+         setError(err instanceof Error ? err.message : 'Validation failed');
+       } finally {
+-        if (active) {
++        if (!controller.signal.aborted) {
+           setIsLoading(false);
+         }
+       }
+@@ -46,12 +47,29 @@ function AgentValidationContent({
+     void runVal();
+ 
+     return () => {
+-      active = false;
++      controller.abort();
+     };
+-  }, [agent.id]);
++  }, [agent.id, runCounter]);
++
++  const handleRerun = () => {
++    setIsLoading(true);
++    setError(null);
++    setResult(null);
++    setRunCounter((c) => c + 1);
++  };
++
++  const toolCallsCount = result?.tool_calls_count ?? 0;
++  const canaryVerified = result?.canary_verified === true;
++  const sessionKilledCleanly = result?.session_killed_cleanly === true;
++  const isPass =
++    result !== null &&
++    result.valid &&
++    canaryVerified &&
++    toolCallsCount === 1 &&
++    sessionKilledCleanly;
+ 
+   return (
+-    <div className="kb-modal-card">
++    <div className="kb-modal-card kb-validation-modal-card">
+       <div className="kb-modal-header">
+         <h2 id="agent-val-title">Test Validation: {agent.display_name}</h2>
+         <button
+@@ -65,57 +83,122 @@ function AgentValidationContent({
+         </button>
+       </div>
+ 
+-      <p className="kb-agent-studio-subtitle">
+-        Executing local forensic verification report (<code>kanban-agent validate-echo</code>) for <code>@{agent.slug}</code>.
+-      </p>
+-
+-      {error && (
+-        <div className="kb-form-hint" style={{ color: '#ef4444', margin: '12px 0' }} data-testid="validation-error">
+-          {error}
+-        </div>
+-      )}
+-
+-      {isLoading ? (
+-        <div className="kb-loading-state" data-testid="validation-loading" style={{ margin: '24px 0' }}>
+-          Running kanban-agent validate-echo...
+-        </div>
+-      ) : result ? (
+-        <>
+-          <div className="kb-validation-summary-card" data-testid="validation-summary">
+-            <div>
++      <div className="kb-validation-modal-body">
++        <p className="kb-agent-studio-subtitle">
++          Executing live canary probe (<code>kanban-agent validate-tool-call</code>) for{' '}
++          <code>@{agent.slug}</code> using single tool <code>kanban_validation_ping</code> with zero
++          workspace data access and immediate session kill.
++        </p>
++
++        {error && (
++          <div className="kb-form-hint kb-validation-error-banner" data-testid="validation-error">
++            {error}
++          </div>
++        )}
++
++        {isLoading ? (
++          <div
++            className="kb-loading-state kb-validation-loading-state"
++            data-testid="validation-loading"
++          >
++            Running kanban-agent validate-tool-call (canary tool probe)...
++          </div>
++        ) : result ? (
++          <>
++            <div className="kb-validation-summary-card" data-testid="validation-summary">
++              <div>
++                <span
++                  className={`kb-verdict-badge ${
++                    isPass ? 'kb-verdict-badge--success' : 'kb-verdict-badge--error'
++                  }`}
++                  data-testid="validation-verdict-badge"
++                >
++                  {isPass
++                    ? '✓ PASS (Tool Call Verified)'
++                    : `✗ FAIL (Exit ${String(result.exit_code)})`}
++                </span>
++                <div className="kb-validation-status-meta">
++                  Status: <strong>{result.status}</strong>
++                </div>
++              </div>
++
++              <div className="kb-validation-metrics-col">
++                <div>
++                  Latency: <strong>{result.latency_ms.toFixed(1)} ms</strong>
++                </div>
++                <div>
++                  Tokens:{' '}
++                  <strong>
++                    {String(result.tokens_in)} in / {String(result.tokens_out)} out
++                  </strong>
++                </div>
++              </div>
++            </div>
++
++            <div className="kb-validation-pills" data-testid="validation-summary-pills">
+               <span
+-                className={`kb-verdict-badge ${
+-                  result.valid ? 'kb-verdict-badge--success' : 'kb-verdict-badge--error'
++                className={`kb-validation-pill ${
++                  toolCallsCount === 1 ? 'kb-validation-pill--ok' : 'kb-validation-pill--fail'
+                 }`}
+-                data-testid="validation-verdict-badge"
++                data-testid="validation-pill-tool-calls"
+               >
+-                {result.valid ? '✓ PASS (Valid)' : `✗ FAIL (Exit ${String(result.exit_code)})`}
++                Tool Calls: {String(toolCallsCount)}/1
++              </span>
++              <span
++                className={`kb-validation-pill ${
++                  canaryVerified ? 'kb-validation-pill--ok' : 'kb-validation-pill--fail'
++                }`}
++                data-testid="validation-pill-canary"
++              >
++                Canary: {canaryVerified ? 'Verified' : 'Failed'}
++              </span>
++              <span
++                className={`kb-validation-pill ${
++                  sessionKilledCleanly ? 'kb-validation-pill--ok' : 'kb-validation-pill--fail'
++                }`}
++                data-testid="validation-pill-termination"
++              >
++                Session Termination: {sessionKilledCleanly ? 'Killed Cleanly' : 'Unclean / Timed Out'}
+               </span>
+-              <div style={{ marginTop: '4px', fontSize: '12px' }}>
+-                Status: <strong>{result.status}</strong>
+-              </div>
+             </div>
+ 
+-            <div style={{ textAlign: 'right', fontSize: '12px' }}>
+-              <div>
+-                Latency: <strong>{result.latency_ms.toFixed(1)} ms</strong>
+-              </div>
+-              <div>
+-                Tokens: <strong>{String(result.tokens_in)} in / {String(result.tokens_out)} out</strong>
++            {!isPass && (result.error_code ?? result.remediation_hint) && (
++              <div
++                className="kb-validation-remediation-box"
++                role="status"
++                data-testid="validation-remediation-box"
++              >
++                {result.error_code && (
++                  <div className="kb-validation-remediation-code">
++                    Error Code: <code>{result.error_code}</code>
++                  </div>
++                )}
++                {result.remediation_hint && (
++                  <div className="kb-validation-remediation-hint">{result.remediation_hint}</div>
++                )}
+               </div>
+-            </div>
+-          </div>
++            )}
+ 
+-          <div className="kb-form-group">
+-            <label className="kb-form-label">Forensic 4-Section Validation Report</label>
+-            <pre className="kb-validation-report" data-testid="validation-report-output">
+-              {result.report_text}
+-            </pre>
+-          </div>
+-        </>
+-      ) : null}
++            <div className="kb-form-group">
++              <label className="kb-form-label">Forensic 4-Section Validation Report</label>
++              <pre className="kb-validation-report" data-testid="validation-report-output">
++                {result.report_text}
++              </pre>
++            </div>
++          </>
++        ) : null}
++      </div>
+ 
+       <div className="kb-modal-footer">
++        <button
++          type="button"
++          className="kb-btn kb-btn-secondary"
++          onClick={handleRerun}
++          disabled={isLoading}
++          data-testid="rerun-validation-btn"
++        >
++          Re-run Probe
++        </button>
+         <button
+           type="button"
+           className="kb-btn kb-btn-primary"
+diff --git a/kanban/web/src/features/admin-agents/__tests__/AgentStudioPage.test.tsx b/kanban/web/src/features/admin-agents/__tests__/AgentStudioPage.test.tsx
+index 1d54bc80..a2488998 100644
+--- a/kanban/web/src/features/admin-agents/__tests__/AgentStudioPage.test.tsx
++++ b/kanban/web/src/features/admin-agents/__tests__/AgentStudioPage.test.tsx
+@@ -71,27 +71,37 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
+   const mockValidationPass: agentApi.AgentValidationResponse = {
+     valid: true,
+     exit_code: 0,
+-    status: 'COMPLETED_CLEAN',
+-    command: 'kanban-agent validate-echo --agent reality-checker',
++    status: 'ok',
++    command: 'validate-tool-call',
+     latency_ms: 142.5,
+     tokens_in: 85,
+     tokens_out: 42,
+-    rendered_context: 'Simulated prompt payload',
+-    tool_trace: 'No tools invoked in echo validation',
+-    report_text: '=== FORENSIC REPORT ===\n1. Target: @reality-checker\n2. Status: VALID\n3. Proof: Clean echo',
++    rendered_context: 'CANARY VALIDATION PROBE (repo_access_mode=none).',
++    tool_trace: 'Calls: 1; Tools: kanban_validation_ping',
++    report_text: '=== 1. RENDERED CONTEXT ===\nCanary probe\n\n=== 4. SCHEMA & POLICY STATUS ===\nValid: true',
++    tool_calls_count: 1,
++    canary_verified: true,
++    session_killed_cleanly: true,
++    error_code: null,
++    remediation_hint: null,
+   };
+ 
+   const mockValidationFail: agentApi.AgentValidationResponse = {
+     valid: false,
+     exit_code: 1,
+     status: 'POLICY_VIOLATION',
+-    command: 'kanban-agent validate-echo --agent bad-agent',
++    command: 'validate-tool-call',
+     latency_ms: 22.1,
+     tokens_in: 0,
+     tokens_out: 0,
+     rendered_context: '',
+-    tool_trace: '',
+-    report_text: '=== FORENSIC REPORT ===\n1. Target: @bad-agent\n2. Status: ERROR (Exit 1)',
++    tool_trace: 'Calls: 0; Tools: (none)',
++    report_text: '=== 4. SCHEMA & POLICY STATUS ===\nValid: false | Status: POLICY_VIOLATION',
++    tool_calls_count: 0,
++    canary_verified: false,
++    session_killed_cleanly: true,
++    error_code: 'TOOL_NOT_CALLED',
++    remediation_hint: 'Verify the model supports structured tool calling and retry.',
+   };
+ 
+   beforeEach(() => {
+@@ -189,8 +199,14 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
+       await agentApi.deleteAgentDefinition('agent-1');
+ 
+       fetchSpy.mockResolvedValueOnce(mockValidationPass);
+-      const val = await agentApi.validateAgentDefinition('agent-1');
++      const controller = new AbortController();
++      const val = await agentApi.validateAgentDefinition('agent-1', { signal: controller.signal });
+       expect(val).toEqual(mockValidationPass);
++      expect(fetchSpy).toHaveBeenLastCalledWith(
++        'POST',
++        '/api/v1/agent-definitions/agent-1:validate',
++        { signal: controller.signal, timeoutMs: 25000 },
++      );
+     });
+   });
+ 
+@@ -315,7 +331,7 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
+       expect(container.firstChild).toBeNull();
+     });
+ 
+-    it('renders fail verdict badge and exit code when validation fails', async () => {
++    it('renders fail verdict badge, pills, remediation hint, and exit code when validation fails', async () => {
+       vi.spyOn(agentApi, 'validateAgentDefinition').mockResolvedValue(mockValidationFail);
+       const onClose = vi.fn();
+ 
+@@ -327,13 +343,88 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
+         expect(screen.getByTestId('validation-verdict-badge').textContent).toContain('FAIL (Exit 1)');
+       });
+ 
+-      expect(screen.getByText(/POLICY_VIOLATION/)).toBeDefined();
++      expect(screen.getAllByText(/POLICY_VIOLATION/).length).toBeGreaterThanOrEqual(1);
++      expect(screen.getByTestId('validation-pill-tool-calls').textContent).toBe('Tool Calls: 0/1');
++      expect(screen.getByTestId('validation-pill-canary').textContent).toBe('Canary: Failed');
++      expect(screen.getByTestId('validation-pill-termination').textContent).toBe(
++        'Session Termination: Killed Cleanly',
++      );
++      expect(screen.getByTestId('validation-remediation-box').textContent).toContain('TOOL_NOT_CALLED');
++      expect(screen.getByTestId('validation-remediation-box').textContent).toContain(
++        'Verify the model supports structured tool calling',
++      );
+       fireEvent.click(screen.getByTestId('close-validation-modal-btn'));
+       expect(onClose).toHaveBeenCalled();
+     });
+ 
+-    it('renders error message when validation request throws', async () => {
+-      vi.spyOn(agentApi, 'validateAgentDefinition').mockRejectedValue(new Error('Process timed out'));
++    it('strictly refuses PASS badge unless valid && canary_verified && tool_calls_count===1 && session_killed_cleanly', async () => {
++      const partialSpy = vi.spyOn(agentApi, 'validateAgentDefinition').mockResolvedValue({
++        ...mockValidationPass,
++        valid: true,
++        canary_verified: true,
++        tool_calls_count: 1,
++        session_killed_cleanly: false,
++      });
++
++      render(
++        <AgentValidationModal isOpen={true} onClose={vi.fn()} agent={mockAgentSdk} />,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('validation-verdict-badge')).toBeDefined();
++      });
++      const badge = screen.getByTestId('validation-verdict-badge');
++      expect(badge.textContent).toContain('FAIL');
++      expect(badge.className).toContain('kb-verdict-badge--error');
++      expect(screen.getByTestId('validation-pill-termination').textContent).toBe(
++        'Session Termination: Unclean / Timed Out',
++      );
++
++      // Re-run Probe triggers fresh probe with AbortSignal and transitions to PASS when all 4 flags pass
++      partialSpy.mockResolvedValueOnce(mockValidationPass);
++      const rerunBtn = screen.getByTestId('rerun-validation-btn');
++      fireEvent.click(rerunBtn);
++
++      await waitFor(() => {
++        expect(screen.getByTestId('validation-verdict-badge').textContent).toBe(
++          '✓ PASS (Tool Call Verified)',
++        );
++      });
++      expect(screen.getByTestId('validation-verdict-badge').className).toContain(
++        'kb-verdict-badge--success',
++      );
++      expect(screen.getByTestId('validation-pill-tool-calls').textContent).toBe('Tool Calls: 1/1');
++      expect(screen.getByTestId('validation-pill-canary').textContent).toBe('Canary: Verified');
++      expect(screen.getByTestId('validation-pill-termination').textContent).toBe(
++        'Session Termination: Killed Cleanly',
++      );
++      expect(partialSpy).toHaveBeenCalledTimes(2);
++    });
++
++    it('aborts in-flight validation request on modal unmount and uses zero inline styles', () => {
++      let capturedSignal: AbortSignal | undefined;
++      vi.spyOn(agentApi, 'validateAgentDefinition').mockImplementation((_id, opts) => {
++        capturedSignal = opts?.signal;
++        return new Promise(() => {
++          // keep pending
++        });
++      });
++
++      const { unmount, container } = render(
++        <AgentValidationModal isOpen={true} onClose={vi.fn()} agent={mockAgentSdk} />,
++      );
++      expect(capturedSignal).toBeDefined();
++      expect(capturedSignal?.aborted).toBe(false);
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++
++      unmount();
++      expect(capturedSignal?.aborted).toBe(true);
++    });
++
++    it('renders error message when validation request throws (and handles non-Error throws)', async () => {
++      const valSpy = vi
++        .spyOn(agentApi, 'validateAgentDefinition')
++        .mockRejectedValueOnce(new Error('Process timed out'));
+ 
+       render(
+         <AgentValidationModal isOpen={true} onClose={vi.fn()} agent={mockAgentSdk} />,
+@@ -342,6 +433,13 @@ describe('AgentStudioPage & Components (KANBA-219)', () => {
+       await waitFor(() => {
+         expect(screen.getByTestId('validation-error').textContent).toContain('Process timed out');
+       });
++
++      valSpy.mockRejectedValueOnce('raw string failure');
++      fireEvent.click(screen.getByTestId('rerun-validation-btn'));
++
++      await waitFor(() => {
++        expect(screen.getByTestId('validation-error').textContent).toContain('Validation failed');
++      });
+     });
+   });
+ 
+diff --git a/kanban/web/src/features/admin-agents/agentDefinitionsApi.ts b/kanban/web/src/features/admin-agents/agentDefinitionsApi.ts
+index 3b60aa54..4c8d9090 100644
+--- a/kanban/web/src/features/admin-agents/agentDefinitionsApi.ts
++++ b/kanban/web/src/features/admin-agents/agentDefinitionsApi.ts
+@@ -66,6 +66,15 @@ export interface AgentValidationResponse {
+   rendered_context: string;
+   tool_trace: string;
+   report_text: string;
++  tool_calls_count: number;
++  canary_verified: boolean;
++  session_killed_cleanly: boolean;
++  error_code?: string | null;
++  remediation_hint?: string | null;
++}
++
++export interface ValidateAgentOptions {
++  signal?: AbortSignal;
+ }
+ 
+ export async function fetchAgentDefinitions(
+@@ -116,9 +125,16 @@ export async function deleteAgentDefinition(agent: string): Promise<void> {
+   await apiFetch('DELETE', `/api/v1/agent-definitions/${encodeURIComponent(agent)}` as never);
+ }
+ 
+-export async function validateAgentDefinition(agent: string): Promise<AgentValidationResponse> {
++export async function validateAgentDefinition(
++  agent: string,
++  options?: ValidateAgentOptions,
++): Promise<AgentValidationResponse> {
+   return (await apiFetch(
+     'POST',
+     `/api/v1/agent-definitions/${encodeURIComponent(agent)}:validate` as never,
++    {
++      signal: options?.signal,
++      timeoutMs: 25000,
++    },
+   )) as AgentValidationResponse;
+ }
+diff --git a/kanban/web/src/features/admin-agents/agentStudio.css b/kanban/web/src/features/admin-agents/agentStudio.css
+index f5451030..18894c3e 100644
+--- a/kanban/web/src/features/admin-agents/agentStudio.css
++++ b/kanban/web/src/features/admin-agents/agentStudio.css
+@@ -256,28 +256,54 @@
+ }
+ 
+ /* Validation Modal / Report View */
++.kb-validation-modal-card {
++  display: flex;
++  flex-direction: column;
++  max-height: 90vh;
++  overflow: hidden;
++}
++
++.kb-validation-modal-card .kb-modal-header {
++  flex-shrink: 0;
++  margin-bottom: var(--space-2, 8px);
++}
++
++.kb-validation-modal-body {
++  flex: 1 1 auto;
++  overflow-y: auto;
++  min-height: 0;
++  padding-right: 4px;
++}
++
++.kb-validation-modal-card .kb-modal-footer {
++  flex-shrink: 0;
++  margin-top: var(--space-4, 16px);
++}
++
+ .kb-validation-report {
+   background-color: #111827;
+   color: #10b981;
+   font-family: monospace;
+   font-size: 12px;
+   line-height: 1.5;
+-  padding: var(--space-4, 16px);
++  padding: var(--space-3, 12px) var(--space-4, 16px);
+   border-radius: var(--radius-md, 8px);
+   white-space: pre-wrap;
+   word-break: break-all;
+-  max-height: 320px;
++  max-height: 240px;
+   overflow-y: auto;
+   border: 1px solid #374151;
+ }
+ 
+ .kb-validation-summary-card {
+   display: flex;
++  flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
++  gap: var(--space-2, 8px);
+   padding: var(--space-3, 12px);
+   border-radius: var(--radius-md, 8px);
+-  margin-bottom: var(--space-4, 16px);
++  margin-bottom: var(--space-3, 12px);
+   background-color: var(--bg-secondary, #f3f4f6);
+ }
+ 
+@@ -293,6 +319,7 @@
+   border-radius: 9999px;
+   font-weight: 700;
+   font-size: 12px;
++  white-space: nowrap;
+ }
+ 
+ .kb-verdict-badge--success {
+@@ -319,6 +346,93 @@
+   border-color: #991b1b;
+ }
+ 
++.kb-validation-error-banner {
++  color: var(--danger-fg, #b91c1c);
++  margin: var(--space-3, 12px) 0;
++  font-weight: 500;
++}
++
++.kb-validation-loading-state {
++  margin: var(--space-6, 24px) 0;
++}
++
++.kb-validation-status-meta {
++  margin-top: var(--space-1, 4px);
++  font-size: var(--text-xs, 12px);
++}
++
++.kb-validation-metrics-col {
++  text-align: right;
++  font-size: var(--text-xs, 12px);
++}
++
++.kb-validation-pills {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-2, 8px);
++  margin-bottom: var(--space-4, 16px);
++}
++
++.kb-validation-pill {
++  display: inline-flex;
++  align-items: center;
++  padding: 4px 10px;
++  border-radius: var(--radius-sm, 6px);
++  font-size: 12px;
++  font-weight: 600;
++  border: 1px solid var(--kb-color-border-subtle, #e5e7eb);
++}
++
++.kb-validation-pill--ok {
++  background-color: #ecfdf5;
++  color: #047857;
++  border-color: #a7f3d0;
++}
++
++.kb-validation-pill--fail {
++  background-color: #fef2f2;
++  color: #b91c1c;
++  border-color: #fecaca;
++}
++
++[data-theme='dark'] .kb-validation-pill--ok {
++  background-color: #064e3b;
++  color: #a7f3d0;
++  border-color: #047857;
++}
++
++[data-theme='dark'] .kb-validation-pill--fail {
++  background-color: #7f1d1d;
++  color: #fecaca;
++  border-color: #991b1b;
++}
++
++.kb-validation-remediation-box {
++  background-color: #fef2f2;
++  border: 1px solid #fecaca;
++  color: #991b1b;
++  border-radius: var(--radius-md, 8px);
++  padding: var(--space-3, 12px);
++  margin-bottom: var(--space-4, 16px);
++  font-size: 13px;
++  line-height: 1.45;
++}
++
++.kb-validation-remediation-code {
++  font-weight: 700;
++  margin-bottom: var(--space-1, 4px);
++}
++
++.kb-validation-remediation-hint {
++  margin: 0;
++}
++
++[data-theme='dark'] .kb-validation-remediation-box {
++  background-color: #450a0a;
++  border-color: #991b1b;
++  color: #fecaca;
++}
++
+ /* Model Quickpicks */
+ .kb-model-quickpicks {
+   margin-top: var(--space-2, 8px);
+@@ -432,6 +546,24 @@
+     border-color: #991b1b;
+   }
+ 
++  :root:not([data-theme='light']) .kb-validation-pill--ok {
++    background-color: #064e3b;
++    color: #a7f3d0;
++    border-color: #047857;
++  }
++
++  :root:not([data-theme='light']) .kb-validation-pill--fail {
++    background-color: #7f1d1d;
++    color: #fecaca;
++    border-color: #991b1b;
++  }
++
++  :root:not([data-theme='light']) .kb-validation-remediation-box {
++    background-color: #450a0a;
++    border-color: #991b1b;
++    color: #fecaca;
++  }
++
+   :root:not([data-theme='light']) .kb-quickpick-chip {
+     background-color: #374151;
+     border-color: #4b5563;
+@@ -504,6 +636,14 @@
+     padding-bottom: 0;
+   }
+ 
++  .kb-validation-modal-card {
++    padding: var(--space-4, 16px);
++  }
++
++  .kb-validation-metrics-col {
++    text-align: left;
++  }
++
+   .kb-modal-footer,
+   .kb-drawer-footer {
+     position: sticky;
+@@ -515,6 +655,12 @@
+     flex-direction: column-reverse;
+   }
+ 
++  .kb-validation-modal-card .kb-modal-footer {
++    position: static;
++    padding: var(--space-3, 12px) 0 0;
++    margin-top: var(--space-3, 12px);
++  }
++
+   .kb-modal-footer button,
+   .kb-drawer-footer button,
+   .kb-drawer-footer-actions-left,
+diff --git a/scripts/capture_kan557_screenshots.mjs b/scripts/capture_kan557_screenshots.mjs
+new file mode 100644
+index 00000000..24877a2a
+--- /dev/null
++++ b/scripts/capture_kan557_screenshots.mjs
+@@ -0,0 +1,158 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/**
++ * Zero-Mock Playwright screenshot capture script for KAN-557.
++ * Captures 5-viewport + pass/fail light/dark states of AgentValidationModal
++ * against the live Kanban backend with real PostgreSQL and real HTTP streaming.
++ */
++
++import fs from 'node:fs';
++import path from 'node:path';
++
++let chromium;
++try {
++  const localPlaywright = path.resolve('kanban/web/node_modules/@playwright/test/index.mjs');
++  ({ chromium } = await import(localPlaywright));
++} catch {
++  try {
++    ({ chromium } = await import('playwright'));
++  } catch {
++    ({ chromium } = await import('@playwright/test'));
++  }
++}
++
++const PORT = process.env.KAN557_PORT || '18557';
++const BASE_URL = `http://127.0.0.1:${PORT}`;
++const COOKIE_VAL = process.env.KAN557_COOKIE || '';
++const CSRF_TOKEN = process.env.KAN557_CSRF || '';
++const PASS_AGENT_ID = process.env.KAN557_PASS_AGENT_ID || '';
++const FAIL_AGENT_ID = process.env.KAN557_FAIL_AGENT_ID || '';
++
++const OUT_DIR = path.resolve('docs/qa/KAN-557/screenshots');
++fs.mkdirSync(OUT_DIR, { recursive: true });
++
++async function createContext(browser, width, height, theme) {
++  const context = await browser.newContext({
++    viewport: { width, height },
++    colorScheme: theme,
++    bypassCSP: true,
++  });
++
++  if (COOKIE_VAL) {
++    await context.addCookies([
++      {
++        name: 'kb_session',
++        value: COOKIE_VAL,
++        url: `http://127.0.0.1:${PORT}/`,
++        httpOnly: true,
++        sameSite: 'Lax',
++      },
++      {
++        name: 'kb_csrf',
++        value: CSRF_TOKEN,
++        url: `http://127.0.0.1:${PORT}/`,
++        httpOnly: false,
++        sameSite: 'Lax',
++      },
++    ]);
++  }
++  return context;
++}
++
++async function prepareTheme(page, theme) {
++  await page.evaluate((t) => {
++    document.documentElement.dataset.theme = t;
++    localStorage.setItem('theme', t);
++  }, theme);
++  await page.waitForTimeout(200);
++}
++
++async function captureValidationModal(page, agentId, filename, expectedText) {
++  const btn = page.locator(`[data-testid="validate-agent-btn-${agentId}"]`);
++  await btn.waitFor({ state: 'visible', timeout: 15000 });
++  await btn.click();
++
++  const badge = page.locator('[data-testid="validation-verdict-badge"]');
++  await badge.waitFor({ state: 'visible', timeout: 15000 });
++  const badgeText = await badge.textContent();
++  if (!badgeText || !badgeText.includes(expectedText)) {
++    throw new Error(`Expected badge to contain "${expectedText}", got "${badgeText}"`);
++  }
++  await page.waitForTimeout(250);
++  await page.screenshot({ path: path.join(OUT_DIR, filename), fullPage: false });
++  console.log(`[Captured] ${filename} (${badgeText.trim()})`);
++
++  const closeBtn = page.locator('[data-testid="dismiss-validation-btn"]');
++  await closeBtn.click();
++  await page.locator('[data-testid="agent-validation-modal"]').waitFor({ state: 'hidden', timeout: 5000 });
++}
++
++const CAPTURES = [
++  {
++    filename: 'desktop-pass-light-1440x900.png',
++    width: 1440,
++    height: 900,
++    theme: 'light',
++    agentId: PASS_AGENT_ID,
++    expected: 'PASS (Tool Call Verified)',
++  },
++  {
++    filename: 'desktop-pass-dark-1440x900.png',
++    width: 1440,
++    height: 900,
++    theme: 'dark',
++    agentId: PASS_AGENT_ID,
++    expected: 'PASS (Tool Call Verified)',
++  },
++  {
++    filename: 'desktop-fail-tool-not-called-light-1440x900.png',
++    width: 1440,
++    height: 900,
++    theme: 'light',
++    agentId: FAIL_AGENT_ID,
++    expected: 'FAIL (Exit 2)',
++  },
++  {
++    filename: 'tablet-landscape-1024x768.png',
++    width: 1024,
++    height: 768,
++    theme: 'light',
++    agentId: PASS_AGENT_ID,
++    expected: 'PASS (Tool Call Verified)',
++  },
++  {
++    filename: 'tablet-portrait-768x1024.png',
++    width: 768,
++    height: 1024,
++    theme: 'light',
++    agentId: PASS_AGENT_ID,
++    expected: 'PASS (Tool Call Verified)',
++  },
++  {
++    filename: 'mobile-390x844.png',
++    width: 390,
++    height: 844,
++    theme: 'light',
++    agentId: PASS_AGENT_ID,
++    expected: 'PASS (Tool Call Verified)',
++  },
++];
++
++async function main() {
++  console.log(`[Playwright] Launching browser against ${BASE_URL}...`);
++  const browser = await chromium.launch({ headless: true });
++  try {
++    for (const cap of CAPTURES) {
++      const context = await createContext(browser, cap.width, cap.height, cap.theme);
++      const page = await context.newPage();
++      await page.goto(`${BASE_URL}/workspaces/settings/agents`, { waitUntil: 'networkidle' });
++      await prepareTheme(page, cap.theme);
++      await captureValidationModal(page, cap.agentId, cap.filename, cap.expected);
++      await context.close();
++    }
++  } finally {
++    await browser.close();
++  }
++}
++
++await main();
+diff --git a/scripts/run_kan557_screenshot_flow.py b/scripts/run_kan557_screenshot_flow.py
+new file mode 100644
+index 00000000..30f3f3b8
+--- /dev/null
++++ b/scripts/run_kan557_screenshot_flow.py
+@@ -0,0 +1,362 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Zero-Mock Screenshot Orchestrator for KAN-557.
++
++Binds temporary Kanban ASGI server strictly to 127.0.0.1:18557 and a local loopback
++Ollama-compatible NDJSON streaming server on 127.0.0.1:18558 so AgentValidationService
++runs end-to-end against real Postgres, real SSRF pinning, real HTTP streaming, and
++real built frontend assets.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import contextlib
++import http.server
++import json
++import os
++import re
++import subprocess
++import sys
++import threading
++import time
++import uuid
++from typing import Any
++
++import asyncpg
++import httpx
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
++from sqlalchemy.orm import sessionmaker
++
++from kanban.auth.sessions.service import SessionService
++
++SOCKET_DIR = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++PORT = 18557
++OLLAMA_PORT = 18558
++DB_NAME = "kanban_live557"
++MIGRATOR_URL = f"postgresql+asyncpg://kanban_migrator@/{DB_NAME}?host={SOCKET_DIR}"
++APP_URL = f"postgresql+asyncpg://kanban_app@/{DB_NAME}?host={SOCKET_DIR}"
++
++SESSION_HMAC_KEY = b"s" * 32
++MASTER_KEK = b"k" * 32
++AUTH_PEPPER = b"p" * 32
++
++
++def _b64(b: bytes) -> str:
++    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
++
++
++class _LoopbackOllamaHandler(http.server.BaseHTTPRequestHandler):
++    """Minimal loopback Ollama /api/chat server for deterministic pass/fail canary screenshots."""
++
++    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
++        del format, args
++
++    def do_POST(self) -> None:  # noqa: N802
++        length = int(self.headers.get("Content-Length", "0"))
++        body = self.rfile.read(length).decode("utf-8", errors="replace")
++        payload = json.loads(body) if body else {}
++        model = str(payload.get("model", ""))
++        messages = payload.get("messages", [])
++        prompt_text = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict))
++        nonce_match = re.search(r"echo_nonce=([A-Za-z0-9_-]+)", prompt_text)
++        nonce = nonce_match.group(1) if nonce_match else "fallback-nonce-123456"
++
++        if "fail" in model:
++            chunk = {
++                "model": model,
++                "message": {
++                    "role": "assistant",
++                    "content": "I am unable to invoke structured tools in this response.",
++                },
++                "done": True,
++                "done_reason": "stop",
++                "prompt_eval_count": 42,
++                "eval_count": 14,
++            }
++        else:
++            chunk = {
++                "model": model,
++                "message": {
++                    "role": "assistant",
++                    "content": "",
++                    "tool_calls": [
++                        {
++                            "function": {
++                                "name": "kanban_validation_ping",
++                                "arguments": {
++                                    "echo_nonce": nonce,
++                                    "probe_status": "ready",
++                                },
++                            }
++                        }
++                    ],
++                },
++                "done": False,
++                "prompt_eval_count": 56,
++                "eval_count": 21,
++            }
++
++        line = (json.dumps(chunk) + "\n").encode("utf-8")
++        self.send_response(200)
++        self.send_header("Content-Type", "application/x-ndjson")
++        self.send_header("Content-Length", str(len(line)))
++        self.end_headers()
++        self.wfile.write(line)
++
++
++async def prepare_database() -> dict[str, Any]:
++    """Create hermetic test database and seed workspace, AAL2 admin, Ollama config, and agents."""
++    print("[KAN-557 Prep] Creating database from kanban_template...")
++    conn = await asyncpg.connect(user="kanban_test", database="postgres", host=SOCKET_DIR)
++    try:
++        await conn.execute(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)')
++        await conn.execute(f'CREATE DATABASE "{DB_NAME}" TEMPLATE kanban_template')
++    finally:
++        await conn.close()
++
++    engine = create_async_engine(MIGRATOR_URL)
++    async_session = sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
++
++    async with async_session() as s:
++        ws_id = uuid.uuid4()
++        await s.execute(
++            text(
++                "INSERT INTO workspaces (id, slug, name) VALUES (:id, 'engineering', 'Engineering')"
++            ),
++            {"id": ws_id},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO workspace_settings (workspace_id, display_name, air_gap_mode) "
++                "VALUES (:ws_id, 'Engineering', false) "
++                "ON CONFLICT (workspace_id) DO NOTHING"
++            ),
++            {"ws_id": ws_id},
++        )
++
++        p_id = uuid.uuid4()
++        await s.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, status, display_name) "
++                "VALUES (:id, :ws_id, 'USER', 'ACTIVE', 'Admin User')"
++            ),
++            {"id": p_id, "ws_id": ws_id},
++        )
++        await s.execute(
++            text(
++                "SELECT register_object('user'::object_kind, :ws_id, NULL, "
++                "'server_admin', 'Admin User', :p_id, :p_id)"
++            ),
++            {"ws_id": ws_id, "p_id": p_id},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO users (id, object_type, principal_type, workspace_id, email) "
++                "VALUES (:id, 'user', 'USER', :ws_id, 'admin@kanban.local')"
++            ),
++            {"id": p_id, "ws_id": ws_id},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type) "
++                "VALUES (:ws_id, :p_id, 'SERVER_ADMIN', 'server'), "
++                "(:ws_id, :p_id, 'WORKSPACE_ADMIN', 'workspace')"
++            ),
++            {"ws_id": ws_id, "p_id": p_id},
++        )
++
++        with contextlib.suppress(Exception):
++            await s.execute(
++                text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
++                {"p_id": p_id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++            )
++            res_totp = await s.execute(
++                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++                {"p_id": p_id},
++            )
++            totp_row = res_totp.first()
++            if totp_row:
++                await s.execute(
++                    text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++                    {"p_fid": totp_row[0]},
++                )
++
++        # Seed local Ollama AIProviderConfig
++        prov_id = uuid.uuid4()
++        await s.execute(
++            text(
++                "INSERT INTO ai_provider_configs "
++                "(id, workspace_id, project_id, provider_kind, display_name, base_url, "
++                "model_allowlist, residency_tier, priority, settings_json, is_enabled) "
++                "VALUES (:id, :ws_id, NULL, 'ollama', 'Local Ollama Canary', :base_url, "
++                "ARRAY['canary-pass-model', 'canary-fail-model']::text[], 'local', 10, "
++                "'{}'::jsonb, true)"
++            ),
++            {
++                "id": prov_id,
++                "ws_id": ws_id,
++                "base_url": f"http://127.0.0.1:{OLLAMA_PORT}",
++            },
++        )
++
++        # Seed PASS and FAIL agent definitions
++        pass_agent_id = uuid.uuid4()
++        pass_prin_id = uuid.uuid4()
++        fail_agent_id = uuid.uuid4()
++        fail_prin_id = uuid.uuid4()
++        for pid, name in (
++            (pass_prin_id, "Canary Verified Reviewer"),
++            (fail_prin_id, "Broken No-Tool Agent"),
++        ):
++            await s.execute(
++                text(
++                    "INSERT INTO principals (id, workspace_id, principal_type, status, display_name) "
++                    "VALUES (:id, :ws_id, 'AGENT', 'ACTIVE', :name)"
++                ),
++                {"id": pid, "ws_id": ws_id, "name": name},
++            )
++
++        await s.execute(
++            text(
++                "INSERT INTO agent_definitions "
++                "(id, workspace_id, project_id, principal_id, slug, display_name, harness_kind, "
++                "provider_kind, model_id, cli_args_json, repo_access_mode, mcp_allowed_tools, "
++                "system_instructions_md, timeout_ms) "
++                "VALUES (:id, :ws_id, NULL, :prin_id, :slug, :name, 'in_app_sdk', "
++                "'ollama', :model, '[]'::jsonb, 'none', ARRAY['search_tickets','read_ticket']::text[], "
++                "'Verify tool calling.', 15000)"
++            ),
++            {
++                "id": pass_agent_id,
++                "ws_id": ws_id,
++                "prin_id": pass_prin_id,
++                "slug": "canary-pass-agent",
++                "name": "Canary Verified Reviewer",
++                "model": "canary-pass-model",
++            },
++        )
++        await s.execute(
++            text(
++                "INSERT INTO agent_definitions "
++                "(id, workspace_id, project_id, principal_id, slug, display_name, harness_kind, "
++                "provider_kind, model_id, cli_args_json, repo_access_mode, mcp_allowed_tools, "
++                "system_instructions_md, timeout_ms) "
++                "VALUES (:id, :ws_id, NULL, :prin_id, :slug, :name, 'in_app_sdk', "
++                "'ollama', :model, '[]'::jsonb, 'none', ARRAY['search_tickets','read_ticket']::text[], "
++                "'Verify tool calling.', 15000)"
++            ),
++            {
++                "id": fail_agent_id,
++                "ws_id": ws_id,
++                "prin_id": fail_prin_id,
++                "slug": "canary-fail-agent",
++                "name": "Broken No-Tool Agent",
++                "model": "canary-fail-model",
++            },
++        )
++
++        svc = SessionService(session_hmac_key=SESSION_HMAC_KEY)
++        issued = await svc.create_after_login(
++            s,
++            principal_id=p_id,
++            workspace_id=ws_id,
++            aal_level=2,
++            remember_me=True,
++        )
++        await s.commit()
++
++    await engine.dispose()
++    return {
++        "cookie_val": issued.cookie_val,
++        "csrf_token": issued.csrf_token,
++        "pass_agent_id": str(pass_agent_id),
++        "fail_agent_id": str(fail_agent_id),
++    }
++
++
++def main() -> None:
++    """Start loopback Ollama + Kanban uvicorn servers, run Playwright capture, and clean up."""
++    ollama_server = http.server.ThreadingHTTPServer(
++        ("127.0.0.1", OLLAMA_PORT), _LoopbackOllamaHandler
++    )
++    ollama_thread = threading.Thread(target=ollama_server.serve_forever, daemon=True)
++    ollama_thread.start()
++
++    try:
++        seed_info = asyncio.run(prepare_database())
++        env = os.environ.copy()
++        env["KANBAN_DEPLOYMENT_MODE"] = "standalone"
++        env["KB_BIND_HOST"] = "127.0.0.1"
++        env["KB_BIND_PORT"] = str(PORT)
++        env["KB_PUBLIC_ORIGIN"] = f"http://127.0.0.1:{PORT}"
++        env["KANBAN_DATABASE_URL"] = APP_URL
++        env["KANBAN_MASTER_KEK"] = _b64(MASTER_KEK)
++        env["KANBAN_AUTH_PEPPER"] = _b64(AUTH_PEPPER)
++        env["KANBAN_SESSION_HMAC_KEY"] = _b64(SESSION_HMAC_KEY)
++        env["KANBAN_MASTER_KEK_KID"] = "test-kid-1"
++        env["KAN557_PORT"] = str(PORT)
++        env["KAN557_COOKIE"] = seed_info["cookie_val"]
++        env["KAN557_CSRF"] = seed_info["csrf_token"]
++        env["KAN557_PASS_AGENT_ID"] = seed_info["pass_agent_id"]
++        env["KAN557_FAIL_AGENT_ID"] = seed_info["fail_agent_id"]
++
++        with open("/tmp/uvicorn_kan557.log", "w", encoding="utf-8") as uv_log:
++            print(f"[KAN-557] Spawning temporary Kanban server on 127.0.0.1:{PORT}...")
++            proc = subprocess.Popen(
++                [
++                    sys.executable,
++                    "-m",
++                    "uvicorn",
++                    "kanban.app:create_app",
++                    "--factory",
++                    "--host",
++                    "127.0.0.1",
++                    "--port",
++                    str(PORT),
++                    "--log-level",
++                    "info",
++                ],
++                env=env,
++                stdout=uv_log,
++                stderr=uv_log,
++            )
++
++            try:
++                healthy = False
++                for _ in range(60):
++                    try:
++                        resp = httpx.get(f"http://127.0.0.1:{PORT}/api/v1/health", timeout=1.0)
++                        if resp.status_code == 200:
++                            healthy = True
++                            break
++                    except Exception:
++                        time.sleep(0.5)
++
++                if not healthy:
++                    with open("/tmp/uvicorn_kan557.log", encoding="utf-8") as f:
++                        print(f.read())
++                    raise RuntimeError("Kanban server failed to become healthy")
++
++                print("[KAN-557] Server is healthy! Executing Playwright capture...")
++                subprocess.run(
++                    ["node", "scripts/capture_kan557_screenshots.mjs"],
++                    env=env,
++                    check=True,
++                )
++                print("[KAN-557] Screenshots captured successfully!")
++            finally:
++                proc.terminate()
++                try:
++                    proc.wait(timeout=5)
++                except subprocess.TimeoutExpired:
++                    proc.kill()
++    finally:
++        ollama_server.shutdown()
++        ollama_server.server_close()
++
++
++if __name__ == "__main__":
++    main()

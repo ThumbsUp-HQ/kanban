@@ -66,6 +66,15 @@ export interface AgentValidationResponse {
   rendered_context: string;
   tool_trace: string;
   report_text: string;
+  tool_calls_count: number;
+  canary_verified: boolean;
+  session_killed_cleanly: boolean;
+  error_code?: string | null;
+  remediation_hint?: string | null;
+}
+
+export interface ValidateAgentOptions {
+  signal?: AbortSignal;
 }
 
 export async function fetchAgentDefinitions(
@@ -116,9 +125,16 @@ export async function deleteAgentDefinition(agent: string): Promise<void> {
   await apiFetch('DELETE', `/api/v1/agent-definitions/${encodeURIComponent(agent)}` as never);
 }
 
-export async function validateAgentDefinition(agent: string): Promise<AgentValidationResponse> {
+export async function validateAgentDefinition(
+  agent: string,
+  options?: ValidateAgentOptions,
+): Promise<AgentValidationResponse> {
   return (await apiFetch(
     'POST',
     `/api/v1/agent-definitions/${encodeURIComponent(agent)}:validate` as never,
+    {
+      signal: options?.signal,
+      timeoutMs: 25000,
+    },
   )) as AgentValidationResponse;
 }

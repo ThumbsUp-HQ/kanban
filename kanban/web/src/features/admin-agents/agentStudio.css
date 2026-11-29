@@ -256,28 +256,54 @@
 }
 
 /* Validation Modal / Report View */
+.kb-validation-modal-card {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  overflow: hidden;
+}
+
+.kb-validation-modal-card .kb-modal-header {
+  flex-shrink: 0;
+  margin-bottom: var(--space-2, 8px);
+}
+
+.kb-validation-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
+}
+
+.kb-validation-modal-card .kb-modal-footer {
+  flex-shrink: 0;
+  margin-top: var(--space-4, 16px);
+}
+
 .kb-validation-report {
   background-color: #111827;
   color: #10b981;
   font-family: monospace;
   font-size: 12px;
   line-height: 1.5;
-  padding: var(--space-4, 16px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
   border-radius: var(--radius-md, 8px);
   white-space: pre-wrap;
   word-break: break-all;
-  max-height: 320px;
+  max-height: 240px;
   overflow-y: auto;
   border: 1px solid #374151;
 }
 
 .kb-validation-summary-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2, 8px);
   padding: var(--space-3, 12px);
   border-radius: var(--radius-md, 8px);
-  margin-bottom: var(--space-4, 16px);
+  margin-bottom: var(--space-3, 12px);
   background-color: var(--bg-secondary, #f3f4f6);
 }
 
@@ -293,6 +319,7 @@
   border-radius: 9999px;
   font-weight: 700;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .kb-verdict-badge--success {
@@ -317,6 +344,93 @@
   background-color: #7f1d1d;
   color: #fecaca;
   border-color: #991b1b;
+}
+
+.kb-validation-error-banner {
+  color: var(--danger-fg, #b91c1c);
+  margin: var(--space-3, 12px) 0;
+  font-weight: 500;
+}
+
+.kb-validation-loading-state {
+  margin: var(--space-6, 24px) 0;
+}
+
+.kb-validation-status-meta {
+  margin-top: var(--space-1, 4px);
+  font-size: var(--text-xs, 12px);
+}
+
+.kb-validation-metrics-col {
+  text-align: right;
+  font-size: var(--text-xs, 12px);
+}
+
+.kb-validation-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  margin-bottom: var(--space-4, 16px);
+}
+
+.kb-validation-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--kb-color-border-subtle, #e5e7eb);
+}
+
+.kb-validation-pill--ok {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.kb-validation-pill--fail {
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+[data-theme='dark'] .kb-validation-pill--ok {
+  background-color: #064e3b;
+  color: #a7f3d0;
+  border-color: #047857;
+}
+
+[data-theme='dark'] .kb-validation-pill--fail {
+  background-color: #7f1d1d;
+  color: #fecaca;
+  border-color: #991b1b;
+}
+
+.kb-validation-remediation-box {
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  border-radius: var(--radius-md, 8px);
+  padding: var(--space-3, 12px);
+  margin-bottom: var(--space-4, 16px);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.kb-validation-remediation-code {
+  font-weight: 700;
+  margin-bottom: var(--space-1, 4px);
+}
+
+.kb-validation-remediation-hint {
+  margin: 0;
+}
+
+[data-theme='dark'] .kb-validation-remediation-box {
+  background-color: #450a0a;
+  border-color: #991b1b;
+  color: #fecaca;
 }
 
 /* Model Quickpicks */
@@ -432,6 +546,24 @@
     border-color: #991b1b;
   }
 
+  :root:not([data-theme='light']) .kb-validation-pill--ok {
+    background-color: #064e3b;
+    color: #a7f3d0;
+    border-color: #047857;
+  }
+
+  :root:not([data-theme='light']) .kb-validation-pill--fail {
+    background-color: #7f1d1d;
+    color: #fecaca;
+    border-color: #991b1b;
+  }
+
+  :root:not([data-theme='light']) .kb-validation-remediation-box {
+    background-color: #450a0a;
+    border-color: #991b1b;
+    color: #fecaca;
+  }
+
   :root:not([data-theme='light']) .kb-quickpick-chip {
     background-color: #374151;
     border-color: #4b5563;
@@ -504,6 +636,14 @@
     padding-bottom: 0;
   }
 
+  .kb-validation-modal-card {
+    padding: var(--space-4, 16px);
+  }
+
+  .kb-validation-metrics-col {
+    text-align: left;
+  }
+
   .kb-modal-footer,
   .kb-drawer-footer {
     position: sticky;
@@ -513,6 +653,12 @@
     padding: var(--space-3, 12px) 0 calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px));
     z-index: 5;
     flex-direction: column-reverse;
+  }
+
+  .kb-validation-modal-card .kb-modal-footer {
+    position: static;
+    padding: var(--space-3, 12px) 0 0;
+    margin-top: var(--space-3, 12px);
   }
 
   .kb-modal-footer button,

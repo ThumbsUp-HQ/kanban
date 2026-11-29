@@ -84,6 +84,7 @@ export interface ApiFetchOptions {
   ifMatch?: string | undefined;
   headers?: Record<string, string> | undefined;
   signal?: AbortSignal | undefined;
+  timeoutMs?: number | undefined;
 }
 
 export const REQUEST_TIMEOUT_MS = 15000;
@@ -207,8 +208,11 @@ function isPlainBody(body: unknown): body is BodyInit {
   );
 }
 
-function timeoutSignal(caller: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+function timeoutSignal(
+  caller: AbortSignal | undefined,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return caller ? AbortSignal.any([caller, timeout]) : timeout;
 }
 
@@ -259,7 +263,7 @@ async function executeRequest(
     method,
     headers,
     credentials: 'same-origin',
-    signal: timeoutSignal(opts.signal),
+    signal: timeoutSignal(opts.signal, opts.timeoutMs),
   };
   if (opts.body !== undefined) {
     if (isPlainBody(opts.body)) {
@@ -329,7 +333,7 @@ async function executeRequest(
         headers['X-CSRF-Token'] = freshCsrf;
       }
       init.headers = headers;
-      init.signal = timeoutSignal(opts.signal);
+      init.signal = timeoutSignal(opts.signal, opts.timeoutMs);
 
       response = await fetch(resolved, init);
       const replayExpiresAt = response.headers.get('x-kb-aal2-expires-at');

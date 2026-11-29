@@ -6,15 +6,20 @@
 from __future__ import annotations
 
 import base64
+import importlib
+import json
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import httpx
 import pytest
+import yaml
 from sqlalchemy import text
 
 from kanban.api.deps import PrincipalContext
+from kanban.runners.hub import RunnerWssHub
+from kanban.security.validation_mcp_tokens import get_validation_probe_store
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -721,6 +726,106 @@ async def test_workspace_reorder_with_project_providers_isolation(
     assert resp_missing.json()["code"] == "INVALID_REORDER_MEMBERSHIP"
 
 
+def _build_canary_fixture_validation_service(
+    workspace_id: uuid.UUID,
+    *,
+    register_runner_pool: str | None = None,
+) -> tuple[Any, RunnerWssHub]:
+    """Construct an AgentValidationService wired with deterministic canary probe fixtures."""
+    fixtures_mod = importlib.import_module("agent.testing.fixtures")
+    cli_pipe_mod = importlib.import_module("agent.runners.cli_pipe")
+    val_svc_mod = importlib.import_module("agent.validation.service")
+
+    store = get_validation_probe_store()
+    cassette = fixtures_mod.Cassette.model_validate(
+        {
+            "cassette_version": 1,
+            "matcher": {},
+            "simulated_ttft_ms": 25.0,
+            "usage": {"prompt_tokens": 48, "completion_tokens": 18},
+            "tool_script": [
+                {
+                    "call": {
+                        "tool": "kanban_validation_ping",
+                        "args": {
+                            "echo_nonce": "{{challenge_nonce}}",
+                            "probe_status": "ready",
+                        },
+                    }
+                }
+            ],
+            "cli_result": {
+                "stdout": "",
+                "stderr": "",
+                "exit_code": 0,
+                "duration_ms": 5.0,
+            },
+        }
+    )
+
+    class _LoopbackCanaryWs:
+        def __init__(self) -> None:
+            self.cancelled_jobs: list[str] = []
+
+        async def send_text(self, raw_text: str) -> None:
+            frame = json.loads(raw_text)
+            if frame.get("type") == "job.dispatch":
+                token = frame.get("ephemeral_mcp_token", "")
+                ctx_yaml = base64.b64decode(frame["context_yaml_b64"].encode("ascii")).decode(
+                    "utf-8"
+                )
+                parsed = yaml.safe_load(ctx_yaml)
+                nonce = parsed["challenge_nonce"]
+                store.consume_and_record(
+                    token,
+                    tool_name="kanban_validation_ping",
+                    arguments={"echo_nonce": nonce, "probe_status": "ready"},
+                    surface="agent",
+                )
+            elif frame.get("type") == "job.cancel":
+                self.cancelled_jobs.append(str(frame.get("job_id", "")))
+
+    hub = RunnerWssHub()
+    if register_runner_pool is not None:
+        ws_sock = _LoopbackCanaryWs()
+        hub.register_runner(
+            runner_id=uuid.uuid4(),
+            workspace_id=workspace_id,
+            pool_slug=register_runner_pool,
+            hostname="canary-runner.internal",
+            websocket=ws_sock,  # type: ignore[arg-type]
+        )
+
+    def _provider_factory(
+        _cfg: object, _key_ba: bytearray | None, _timeout_ms: int
+    ) -> object:
+        return fixtures_mod.FixtureLLMProvider(cassette)
+
+    def _cli_harness_factory(_agent_def: object, _timeout_ms: int) -> object:
+        def _on_tool_call(
+            tool_name: str, tool_args: dict[str, Any], env: dict[str, str] | None
+        ) -> None:
+            token = (env or {}).get("KANBAN_EPHEMERAL_MCP_TOKEN", "")
+            if token:
+                store.consume_and_record(
+                    token,
+                    tool_name=tool_name,
+                    arguments=tool_args,
+                    surface="agent",
+                )
+
+        runner = fixtures_mod.FixtureCLIRunner(cassette, on_tool_call=_on_tool_call)
+        return cli_pipe_mod.CliPipeHarness(runner=runner)
+
+    service = val_svc_mod.AgentValidationService(
+        provider_factory=_provider_factory,
+        cli_harness_factory=_cli_harness_factory,
+        probe_store=store,
+        runner_hub=hub,
+    )
+    return service, hub
+
+
 @pytest.mark.asyncio
 async def test_workspace_and_project_agent_definitions_lifecycle(
     api_env: ApiEnv,
@@ -739,6 +844,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
 
     wid = str(api_env.workspace_id)
     pid_str = str(proj_id)
+    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
 
     # 1. WS Admin creates workspace-scoped agent
     as_principal(ws_admin)
@@ -785,80 +891,137 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     # Workspace-scoped agent without project_id should not appear when filtered by project_id
     assert not any(d["id"] == ws_agent_id for d in proj_defs)
 
-    # 4. Agent Validation route: POST /api/v1/agent-definitions/{agent}:validate
-    # Project Admin can validate their project agent
-    as_principal(proj_admin)
-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
-    assert resp.status_code == 200
-    val_res = resp.json()
-    assert val_res["valid"] is True
-    assert val_res["status"] == "ok"
+    # 3b. Before configuring AIProviderConfig, in_app_sdk validate fails with PROVIDER_NOT_CONFIGURED
+    resp_no_prov = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
+    assert resp_no_prov.status_code == 200
+    assert resp_no_prov.json()["valid"] is False
+    assert resp_no_prov.json()["error_code"] == "PROVIDER_NOT_CONFIGURED"
+    assert resp_no_prov.json()["canary_verified"] is False
+    assert resp_no_prov.json()["tool_calls_count"] == 0
 
-    # Slash-validate endpoint also works
-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}/validate")
-    assert resp.status_code == 200
-    assert resp.json()["valid"] is True
-
-    # 4b. Create remote_runner agent and validate
-    as_principal(ws_admin)
-    resp_rr = await api_env.client.post(
-        f"/api/v1/workspaces/{wid}/agent-definitions",
+    # Configure workspace-scoped enabled Gemini provider for canary validation
+    prov_resp = await api_env.client.post(
+        f"/api/v1/workspaces/{wid}/ai-providers",
         json={
-            "slug": "ws-remote-runner",
-            "display_name": "Workspace Remote Runner",
-            "harness_kind": "remote_runner",
-            "remote_runner_pool_slug": "test-pool",
-            "timeout_ms": 30000,
+            "provider_kind": "gemini",
+            "display_name": "Workspace Gemini Canary",
+            "model_allowlist": ["gemini-2.5-flash"],
+            "api_key": "AIzaSyCanaryProbeTestKey1234567890",
+            "is_enabled": True,
         },
     )
-    assert resp_rr.status_code == 201
-    rr_id = resp_rr.json()["id"]
+    assert prov_resp.status_code == 201, prov_resp.text
 
-    resp_rr_val = await api_env.client.post(f"/api/v1/agent-definitions/{rr_id}:validate")
-    assert resp_rr_val.status_code == 200
-    assert resp_rr_val.json()["valid"] is True
-
-    # 4c. Create cli_pipe agent and tamper with banned arg to test policy violation validation
-    resp_cli_viol = await api_env.client.post(
-        f"/api/v1/workspaces/{wid}/agent-definitions",
-        json={
-            "slug": "ws-cli-violator",
-            "display_name": "Workspace CLI Violator",
-            "harness_kind": "cli_pipe",
-            "cli_binary_allowlist_id": "codex",
-            "cli_args": ["exec", "-s", "read-only", "-"],
-            "timeout_ms": 30000,
-        },
+    # Wire deterministic canary fixture service (initially offline runner pool)
+    service_offline, _ = _build_canary_fixture_validation_service(
+        api_env.workspace_id, register_runner_pool=None
     )
-    assert resp_cli_viol.status_code == 201
-    cli_viol_id = resp_cli_viol.json()["id"]
+    asgi_app.state.agent_validation_service = service_offline
+    try:
+        # 4. Agent Validation route: POST /api/v1/agent-definitions/{agent}:validate
+        # Project Admin can validate their project agent via cli_pipe canary probe
+        as_principal(proj_admin)
+        resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
+        assert resp.status_code == 200
+        val_res = resp.json()
+        assert val_res["valid"] is True
+        assert val_res["status"] == "ok"
+        assert val_res["command"] == "validate-tool-call"
+        assert val_res["tool_calls_count"] == 1
+        assert val_res["canary_verified"] is True
+        assert val_res["session_killed_cleanly"] is True
 
-    # Directly tamper the row via SQL to inject a banned argument
-    await api_env.seed.execute(
-        text("UPDATE agent_definitions SET cli_args_json = '[\"--yolo\"]'::jsonb WHERE id = :id"),
-        {"id": uuid.UUID(cli_viol_id)},
-    )
-    await api_env.seed.commit()
+        # Slash-validate endpoint also works
+        resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}/validate")
+        assert resp.status_code == 200
+        assert resp.json()["valid"] is True
+        assert resp.json()["canary_verified"] is True
 
-    resp_cli_val = await api_env.client.post(f"/api/v1/agent-definitions/{cli_viol_id}:validate")
-    assert resp_cli_val.status_code == 200
-    assert resp_cli_val.json()["valid"] is False
-    assert resp_cli_val.json()["status"] == "policy_violation"
+        # 4b. Create remote_runner agent -> offline returns RUNNER_OFFLINE, online passes canary
+        as_principal(ws_admin)
+        resp_rr = await api_env.client.post(
+            f"/api/v1/workspaces/{wid}/agent-definitions",
+            json={
+                "slug": "ws-remote-runner",
+                "display_name": "Workspace Remote Runner",
+                "harness_kind": "remote_runner",
+                "remote_runner_pool_slug": "test-pool",
+                "timeout_ms": 30000,
+            },
+        )
+        assert resp_rr.status_code == 201
+        rr_id = resp_rr.json()["id"]
 
-    # Negative: Standard member without project admin cannot validate agent -> 403
-    as_principal(member_user)
-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
-    assert resp.status_code == 403
+        resp_rr_off = await api_env.client.post(f"/api/v1/agent-definitions/{rr_id}:validate")
+        assert resp_rr_off.status_code == 200
+        assert resp_rr_off.json()["valid"] is False
+        assert resp_rr_off.json()["error_code"] == "RUNNER_OFFLINE"
+        assert resp_rr_off.json()["remediation_hint"]
 
-    # Negative: Project Admin cannot validate workspace-scoped agent without workspace admin -> 403
-    as_principal(proj_admin)
-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
-    assert resp.status_code == 403
+        service_online, _ = _build_canary_fixture_validation_service(
+            api_env.workspace_id, register_runner_pool="test-pool"
+        )
+        asgi_app.state.agent_validation_service = service_online
 
-    # WS Admin CAN validate workspace agent
-    as_principal(ws_admin)
-    resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
-    assert resp.status_code == 200
+        resp_rr_val = await api_env.client.post(f"/api/v1/agent-definitions/{rr_id}:validate")
+        assert resp_rr_val.status_code == 200
+        assert resp_rr_val.json()["valid"] is True
+        assert resp_rr_val.json()["canary_verified"] is True
+        assert resp_rr_val.json()["tool_calls_count"] == 1
+        assert resp_rr_val.json()["session_killed_cleanly"] is True
+
+        # 4c. Create cli_pipe agent and tamper with banned arg to test policy violation validation
+        resp_cli_viol = await api_env.client.post(
+            f"/api/v1/workspaces/{wid}/agent-definitions",
+            json={
+                "slug": "ws-cli-violator",
+                "display_name": "Workspace CLI Violator",
+                "harness_kind": "cli_pipe",
+                "cli_binary_allowlist_id": "codex",
+                "cli_args": ["exec", "-s", "read-only", "-"],
+                "timeout_ms": 30000,
+            },
+        )
+        assert resp_cli_viol.status_code == 201
+        cli_viol_id = resp_cli_viol.json()["id"]
+
+        # Directly tamper the row via SQL to inject a banned argument
+        await api_env.seed.execute(
+            text(
+                "UPDATE agent_definitions SET cli_args_json = '[\"--yolo\"]'::jsonb WHERE id = :id"
+            ),
+            {"id": uuid.UUID(cli_viol_id)},
+        )
+        await api_env.seed.commit()
+
+        resp_cli_val = await api_env.client.post(
+            f"/api/v1/agent-definitions/{cli_viol_id}:validate"
+        )
+        assert resp_cli_val.status_code == 200
+        assert resp_cli_val.json()["valid"] is False
+        assert resp_cli_val.json()["status"] == "policy_violation"
+        assert resp_cli_val.json()["error_code"] == "BANNED_CLI_FLAG"
+
+        # Negative: Standard member without project admin cannot validate agent -> 403
+        as_principal(member_user)
+        resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
+        assert resp.status_code == 403
+
+        # Negative: Project Admin cannot validate workspace-scoped agent without workspace admin -> 403
+        as_principal(proj_admin)
+        resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
+        assert resp.status_code == 403
+
+        # WS Admin CAN validate workspace agent
+        as_principal(ws_admin)
+        resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
+        assert resp.status_code == 200
+        assert resp.json()["valid"] is True
+        assert resp.json()["canary_verified"] is True
+        assert resp.json()["tool_calls_count"] == 1
+        assert resp.json()["session_killed_cleanly"] is True
+    finally:
+        asgi_app.state.agent_validation_service = None
 
     # 5. Non-existent agent returns 404
     as_principal(ws_admin)
@@ -983,10 +1146,31 @@ async def test_server_admin_agent_definitions_lifecycle(
     assert resp_patch.status_code == 200
     assert resp_patch.json()["display_name"] == "Admin Reality Checker Renamed"
 
-    # 5. Validate agent via admin route
-    resp_val = await client.post(f"/api/v1/admin/agent-definitions/{ag_id}:validate")
-    assert resp_val.status_code == 200
-    assert resp_val.json()["valid"] is True
+    # 5. Validate agent via admin route (with enabled AI provider + fixture canary service)
+    prov_resp = await client.post(
+        f"/api/v1/workspaces/{api_env.workspace_id}/ai-providers",
+        json={
+            "provider_kind": "gemini",
+            "display_name": "Admin Gemini Canary",
+            "model_allowlist": ["gemini-2.5-flash"],
+            "api_key": "AIzaSyAdminCanaryKey1234567890",
+            "is_enabled": True,
+        },
+    )
+    assert prov_resp.status_code == 201, prov_resp.text
+
+    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    service_ok, _ = _build_canary_fixture_validation_service(api_env.workspace_id)
+    asgi_app.state.agent_validation_service = service_ok
+    try:
+        resp_val = await client.post(f"/api/v1/admin/agent-definitions/{ag_id}:validate")
+        assert resp_val.status_code == 200
+        assert resp_val.json()["valid"] is True
+        assert resp_val.json()["canary_verified"] is True
+        assert resp_val.json()["tool_calls_count"] == 1
+        assert resp_val.json()["session_killed_cleanly"] is True
+    finally:
+        asgi_app.state.agent_validation_service = None
 
     # 6. Delete agent via admin route
     resp_del = await client.delete(f"/api/v1/admin/agent-definitions/{ag_id}")

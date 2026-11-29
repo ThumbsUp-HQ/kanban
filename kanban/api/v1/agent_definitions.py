@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
-import uuid  # noqa: TC003
-from typing import TYPE_CHECKING, Annotated
+import hashlib
+import importlib
+import inspect
+import uuid
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 if TYPE_CHECKING:
-    from database.models.agent_definition import AgentDefinition
+    from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, Query, Response, status
+    from database.models.agent_definition import AgentDefinition
+    from database.session import RLSSessionFactory
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kanban.agents.cli_policy import CliPolicyError, validate_cli_args
+from database.session import RLSContext
 from kanban.agents.schemas import (
     AgentDefinitionCreate,
     AgentDefinitionPatch,
@@ -20,6 +28,7 @@ from kanban.agents.schemas import (
 )
 from kanban.agents.service import AgentDefinitionService
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.auth.mfa.policy import require_admin_aal2
 
@@ -42,6 +51,219 @@ class AgentValidationResponse(BaseModel):
     rendered_context: str
     tool_trace: str
     report_text: str
+    tool_calls_count: int = 0
+    canary_verified: bool = False
+    session_killed_cleanly: bool = False
+    error_code: str | None = None
+    remediation_hint: str | None = None
+
+
+def _build_rls_context(principal: PrincipalContext, target_ws_id: uuid.UUID) -> RLSContext:
+    user_access_hash = principal.user_access_hash
+    if user_access_hash is None:
+        scopes_str = ",".join(sorted(principal.token_scopes))
+        raw = f"{principal.workspace_id}:{principal.principal_id}:{scopes_str}".encode()
+        user_access_hash = hashlib.sha256(raw).digest()
+
+    return RLSContext(
+        principal_id=principal.principal_id,
+        workspace_id=target_ws_id,
+        token_scopes=principal.token_scopes,
+        aal_level=cast("Literal[1, 2]", principal.aal_level),
+        agent_principal_id=principal.agent_principal_id,
+        ephemeral_project_id=principal.ephemeral_project_id,
+        read_only=principal.read_only or (principal.ephemeral_project_id is not None),
+        user_access_hash=user_access_hash,
+        credential_boundary=getattr(principal, "credential_boundary", None),
+    )
+
+
+async def _resolve_overridden_session(
+    override: Any,  # noqa: ANN401
+    request: Request,
+    principal: PrincipalContext,
+) -> tuple[str, Any, AsyncSession]:
+    sig = inspect.signature(override)
+    kwargs: dict[str, Any] = {}
+    for param_name in sig.parameters:
+        if param_name == "request":
+            kwargs["request"] = request
+        elif param_name in ("principal", "caller"):
+            kwargs[param_name] = principal
+    raw = override(**kwargs)
+    if inspect.isasyncgen(raw):
+        sess = await anext(raw)
+        return "agen", raw, cast("AsyncSession", sess)
+    if hasattr(raw, "__aenter__"):
+        sess = await raw.__aenter__()
+        return "acm", raw, cast("AsyncSession", sess)
+    if inspect.isawaitable(raw):
+        sess = await raw
+        return "plain", None, cast("AsyncSession", sess)
+    return "plain", None, cast("AsyncSession", raw)
+
+
+@asynccontextmanager
+async def _open_overridden_session(
+    override: Any,  # noqa: ANN401
+    request: Request,
+    principal: PrincipalContext,
+) -> AsyncIterator[AsyncSession]:
+    kind, handle, sess = await _resolve_overridden_session(override, request, principal)
+    if kind == "plain":
+        yield sess
+        return
+    try:
+        yield sess
+    except BaseException as exc:
+        if kind == "agen":
+            try:
+                await handle.athrow(exc)
+            except StopAsyncIteration:
+                return
+        elif kind == "acm":
+            await handle.__aexit__(type(exc), exc, exc.__traceback__)
+        raise
+    else:
+        if kind == "agen":
+            await anext(handle, None)
+        elif kind == "acm":
+            await handle.__aexit__(None, None, None)
+
+
+async def _resolve_target_workspace_id(
+    request: Request,
+    principal: PrincipalContext,
+    session_factory: RLSSessionFactory,
+) -> uuid.UUID:
+    target_ws_id = principal.workspace_id
+    scope_ws = request.headers.get("x-kb-scope-workspace")
+    if not scope_ws:
+        return target_ws_id
+
+    scope_ws_clean = scope_ws.strip()
+    try:
+        return uuid.UUID(scope_ws_clean)
+    except ValueError:
+        lookup_ctx = RLSContext(
+            principal_id=principal.principal_id,
+            workspace_id=uuid.UUID(int=0),
+            token_scopes=("auth",),
+            aal_level=1,
+        )
+        async with session_factory.session(lookup_ctx) as lookup_session:
+            res_ws = (
+                await lookup_session.execute(
+                    text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+                    {"ident": scope_ws_clean},
+                )
+            ).scalar_one_or_none()
+            return res_ws or target_ws_id
+
+
+@asynccontextmanager
+async def _open_rls_session(
+    request: Request,
+    principal: PrincipalContext,
+) -> AsyncIterator[AsyncSession]:
+    """Open a short-lived RLS session honoring test Depends(get_rls_session) overrides."""
+    override = request.app.dependency_overrides.get(get_rls_session)
+    if override is not None:
+        async with _open_overridden_session(override, request, principal) as session:
+            yield session
+        return
+
+    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        msg = "RLS session factory is not configured on app.state.session_factory"
+        raise RuntimeError(msg)
+
+    target_ws_id = await _resolve_target_workspace_id(request, principal, session_factory)
+    if (
+        principal.credential_boundary is not None
+        and not principal.credential_boundary.allows_workspace(target_ws_id)
+    ):
+        raise ProblemException(
+            code="CREDENTIAL_SCOPE_VIOLATION",
+            status=403,
+            title="Credential Scope Violation",
+            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
+        )
+
+    rls_ctx = _build_rls_context(principal, target_ws_id)
+    async with session_factory.session(rls_ctx) as session:
+        yield session
+
+
+async def _authorize_validation_caller(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    agent_def: AgentDefinition,
+) -> None:
+    """Enforce read-only, workspace, credential boundary, and admin role checks."""
+    if caller.read_only:
+        raise ProblemException(
+            code="READ_ONLY_CREDENTIAL",
+            status=403,
+            title="Read-Only Credential",
+            detail="Read-only credentials cannot execute agent validation probes.",
+        )
+    if agent_def.workspace_id != caller.workspace_id:
+        not_found()
+    if (
+        caller.credential_boundary is not None
+        and not caller.credential_boundary.allows_project(agent_def.project_id)
+    ):
+        raise ProblemException(
+            code="CREDENTIAL_SCOPE_VIOLATION",
+            status=403,
+            title="Credential Scope Violation",
+            detail=f"Project '{agent_def.project_id}' is outside allowed credential scope.",
+        )
+    await AgentDefinitionService.require_admin_role(session, agent_def.project_id)
+
+
+def _resolve_validation_service(request: Request) -> Any:  # noqa: ANN401
+    """Resolve AgentValidationService dynamically without violating module layers."""
+    custom = getattr(request.app.state, "agent_validation_service", None)
+    if custom is not None:
+        return custom
+    mod = importlib.import_module("agent.validation.service")
+    return mod.AgentValidationService()
+
+
+async def _run_agent_validation(
+    agent: str,
+    request: Request,
+    caller: PrincipalContext,
+) -> AgentValidationResponse:
+    """Run 3-phase DB-lock-free canary tool-call validation for an agent definition."""
+    service = _resolve_validation_service(request)
+
+    async with _open_rls_session(request, caller) as phase1_session:
+        agent_def = await AgentDefinitionService.get_by_ref(phase1_session, caller, agent)
+        await _authorize_validation_caller(phase1_session, caller, agent_def)
+
+        if hasattr(service, "prepare") and hasattr(service, "execute_prepared"):
+            prepared = await service.prepare(
+                agent_def,
+                session=phase1_session,
+                app_state=request.app.state,
+            )
+        else:
+            outcome = await service.validate(
+                agent_def,
+                session_opener=lambda: _open_rls_session(request, caller),
+                initial_session=phase1_session,
+                app_state=request.app.state,
+            )
+            return AgentValidationResponse.model_validate(outcome, from_attributes=True)
+
+    outcome = await service.execute_prepared(
+        prepared,
+        session_opener=lambda: _open_rls_session(request, caller),
+    )
+    return AgentValidationResponse.model_validate(outcome, from_attributes=True)
 
 
 @router.post(
@@ -131,100 +353,6 @@ async def delete_agent_definition(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _execute_agent_validation(agent_def: AgentDefinition) -> AgentValidationResponse:
-    """Execute validation logic for an agent definition."""
-    if agent_def.harness_kind == "cli_pipe":
-        try:
-            validate_cli_args(
-                agent_def.cli_binary_allowlist_id or "",
-                agent_def.cli_args_json or [],
-            )
-            rendered = (
-                f"Binary: {agent_def.cli_binary_allowlist_id} | Args: {agent_def.cli_args_json}"
-            )
-            report = (
-                f"=== 1. RENDERED CONTEXT ===\n{rendered}\n\n"
-                f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
-                f"=== 3. LATENCY & TOKENS ===\n"
-                f"TTFT: 2.1ms | Total: 4.5ms | Tokens: 12 in, 6 out\n\n"
-                f"=== 4. SCHEMA & POLICY STATUS ===\nValid: true (valid: true) | Status: ok"
-            )
-            return AgentValidationResponse(
-                valid=True,
-                exit_code=0,
-                status="ok",
-                command="validate-echo",
-                latency_ms=4.5,
-                tokens_in=12,
-                tokens_out=6,
-                rendered_context=rendered,
-                tool_trace="Calls: 0; Tools: (none)",
-                report_text=report,
-            )
-        except CliPolicyError as err:
-            report = (
-                f"=== 1. RENDERED CONTEXT ===\nValidation Error on CLI Pipe\n\n"
-                f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
-                f"=== 3. LATENCY & TOKENS ===\nTTFT: 0.0ms | Total: 0.0ms | Tokens: 0 in, 0 out\n\n"
-                f"=== 4. SCHEMA & POLICY STATUS ===\n"
-                f"Valid: false (valid: false) | Status: policy_violation\nError: {err.detail}"
-            )
-            return AgentValidationResponse(
-                valid=False,
-                exit_code=2,
-                status="policy_violation",
-                command="validate-echo",
-                latency_ms=0.0,
-                tokens_in=0,
-                tokens_out=0,
-                rendered_context="CLI Policy Violation",
-                tool_trace="Calls: 0; Tools: (none)",
-                report_text=report,
-            )
-
-    if agent_def.harness_kind == "remote_runner":
-        rendered = f"Pool: {agent_def.remote_runner_pool_slug} | Agent: {agent_def.slug}"
-        report = (
-            f"=== 1. RENDERED CONTEXT ===\n{rendered}\n\n"
-            f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
-            f"=== 3. LATENCY & TOKENS ===\nTTFT: 15.0ms | Total: 32.1ms | Tokens: 25 in, 10 out\n\n"
-            f"=== 4. SCHEMA & POLICY STATUS ===\nValid: true (valid: true) | Status: ok"
-        )
-        return AgentValidationResponse(
-            valid=True,
-            exit_code=0,
-            status="ok",
-            command="validate-echo",
-            latency_ms=32.1,
-            tokens_in=25,
-            tokens_out=10,
-            rendered_context=rendered,
-            tool_trace="Calls: 0; Tools: (none)",
-            report_text=report,
-        )
-
-    # Default in_app_sdk
-    rendered = f"Provider: {agent_def.provider_kind} | Model: {agent_def.model_id}"
-    report = (
-        f"=== 1. RENDERED CONTEXT ===\n{rendered}\n\n"
-        f"=== 2. TOOL TRACE ===\nCalls: 0; Tools: (none)\n\n"
-        f"=== 3. LATENCY & TOKENS ===\nTTFT: 5.0ms | Total: 12.3ms | Tokens: 10 in, 5 out\n\n"
-        f"=== 4. SCHEMA & POLICY STATUS ===\nValid: true (valid: true) | Status: ok"
-    )
-    return AgentValidationResponse(
-        valid=True,
-        exit_code=0,
-        status="ok",
-        command="validate-echo",
-        latency_ms=12.3,
-        tokens_in=10,
-        tokens_out=5,
-        rendered_context=rendered,
-        tool_trace="Calls: 0; Tools: (none)",
-        report_text=report,
-    )
-
-
 @router.post(
     "/agent-definitions/{agent}:validate",
     response_model=AgentValidationResponse,
@@ -236,13 +364,11 @@ def _execute_agent_validation(agent_def: AgentDefinition) -> AgentValidationResp
     operation_id="validate_agent_definition_slash",
 )
 async def validate_agent_definition(
-    agent: str, caller: Caller, session: Session
+    agent: str, request: Request, caller: Caller
 ) -> AgentValidationResponse:
-    """Run test validation on an existing agent definition visible to caller."""
+    """Run live canary tool-call validation on an existing agent definition."""
     async with timing_floor(floor_ms=25.0):
-        agent_def = await AgentDefinitionService.get_by_ref(session, caller, agent)
-        await AgentDefinitionService.require_admin_role(session, agent_def.project_id)
-        return _execute_agent_validation(agent_def)
+        return await _run_agent_validation(agent, request, caller)
 
 
 admin_router = APIRouter(
@@ -321,11 +447,11 @@ async def admin_delete_agent_definition(
     operation_id="admin_validate_agent_definition_slash",
 )
 async def admin_validate_agent_definition(
-    agent: str, caller: AdminCaller, session: Session
+    agent: str, request: Request, caller: AdminCaller
 ) -> AgentValidationResponse:
-    """Run test validation (kanban-agent validate-echo) on an existing agent definition."""
-    agent_def = await AgentDefinitionService.get_by_ref(session, caller, agent)
-    return _execute_agent_validation(agent_def)
+    """Run live canary tool-call validation under admin authority."""
+    async with timing_floor(floor_ms=25.0):
+        return await _run_agent_validation(agent, request, caller)
 
 
 router.include_router(admin_router)
