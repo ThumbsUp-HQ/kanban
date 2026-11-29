@@ -184,9 +184,7 @@ _REMEDIATION_HINTS: Final[dict[str, str]] = {
     "REMOTE_RUNNER_DISCONNECTED": (
         "The remote runner disconnected during probe execution. Check runner host logs."
     ),
-    "REMOTE_RUNNER_REVOKED": (
-        "The remote runner certificate was revoked during probe execution."
-    ),
+    "REMOTE_RUNNER_REVOKED": ("The remote runner certificate was revoked during probe execution."),
     "SANDBOX_UNAVAILABLE_IN_STANDALONE": (
         "The nsjail user-namespace sandbox required for cli_pipe probes is unavailable "
         "in this host environment."
@@ -210,9 +208,7 @@ _REMEDIATION_HINTS: Final[dict[str, str]] = {
         "AI provider configuration is incomplete or invalid (for example, missing API key "
         "or malformed base_url)."
     ),
-    "UNSUPPORTED_HARNESS": (
-        "Unsupported agent harness_kind configured on this agent definition."
-    ),
+    "UNSUPPORTED_HARNESS": ("Unsupported agent harness_kind configured on this agent definition."),
 }
 
 type ProviderFactory = Callable[
@@ -347,9 +343,7 @@ def _build_failure_outcome(spec: _FailureSpec) -> AgentValidationOutcome:
     clean_context = _scrub(spec.rendered_context)
     clean_detail = _scrub(spec.detail)
     clean_status = spec.status or _classify_status(spec.error_code, spec.exit_code)
-    clean_hint = _scrub(
-        spec.remediation_hint or _remediation_for(spec.error_code, clean_detail)
-    )
+    clean_hint = _scrub(spec.remediation_hint or _remediation_for(spec.error_code, clean_detail))
     report = ValidationReport(
         command="validate-tool-call",
         rendered_context=clean_context,
@@ -1008,8 +1002,7 @@ class AgentValidationService:
         target_provider_kind = (agent_def.provider_kind or "").strip().lower()
         target_model = (agent_def.model_id or "").strip()
         rendered_ctx = (
-            f"Provider: {target_provider_kind or '(unset)'} | "
-            f"Model: {target_model or '(unset)'}"
+            f"Provider: {target_provider_kind or '(unset)'} | Model: {target_model or '(unset)'}"
         )
 
         def _early(fail: AgentValidationOutcome) -> _PreparedProbe:

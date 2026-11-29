@@ -796,9 +796,7 @@ def _build_canary_fixture_validation_service(
             websocket=ws_sock,  # type: ignore[arg-type]
         )
 
-    def _provider_factory(
-        _cfg: object, _key_ba: bytearray | None, _timeout_ms: int
-    ) -> object:
+    def _provider_factory(_cfg: object, _key_ba: bytearray | None, _timeout_ms: int) -> object:
         return fixtures_mod.FixtureLLMProvider(cassette)
 
     def _cli_harness_factory(_agent_def: object, _timeout_ms: int) -> object:

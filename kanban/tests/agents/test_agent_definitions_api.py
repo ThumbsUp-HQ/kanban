@@ -1384,9 +1384,7 @@ async def _verify_agen_and_acm_overrides(
     agent_id: str,
 ) -> None:
     # 1. Async generator override receiving injected request and principal
-    async def _override_agen(
-        request: object, principal: object
-    ) -> AsyncIterator[AsyncSession]:
+    async def _override_agen(request: object, principal: object) -> AsyncIterator[AsyncSession]:
         assert request is not None
         assert principal is not None
         async with original_sf.session(override_rls_ctx) as sess:
@@ -1467,12 +1465,11 @@ async def test_kan557_dependency_override_modes_and_error_paths(
         token_scopes=("admin",),
         aal_level=2,
     )
-    await _verify_agen_and_acm_overrides(
-        api_env, asgi_app, original_sf, override_rls_ctx, agent_id
-    )
+    await _verify_agen_and_acm_overrides(api_env, asgi_app, original_sf, override_rls_ctx, agent_id)
 
     # 3. Awaitable and synchronous plain override modes using bound RLS session
     async with original_sf.session(override_rls_ctx) as bound_sess:
+
         async def _override_awaitable() -> AsyncSession:
             return bound_sess
 
@@ -1851,7 +1848,9 @@ async def test_kan557_harness_and_sandbox_guards(
         }
     )
     out_rr = await svc_def.validate(
-        fake_rr_banned, session_opener=_seed_opener, initial_session=api_env.seed  # type: ignore[arg-type]
+        fake_rr_banned,
+        session_opener=_seed_opener,
+        initial_session=api_env.seed,  # type: ignore[arg-type]
     )
     assert out_rr.error_code == "BANNED_CLI_FLAG"
 
@@ -2025,6 +2024,3 @@ async def test_kan557_service_helpers_and_kek_branches(
     assert (
         await svc_default_check.validate(ag_gem_row, session_opener=_seed_opener)
     ).error_code == "PROVIDER_CONFIG_INVALID"
-
-
-

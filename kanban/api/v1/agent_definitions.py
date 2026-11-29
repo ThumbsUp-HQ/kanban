@@ -210,9 +210,8 @@ async def _authorize_validation_caller(
         )
     if agent_def.workspace_id != caller.workspace_id:
         not_found()
-    if (
-        caller.credential_boundary is not None
-        and not caller.credential_boundary.allows_project(agent_def.project_id)
+    if caller.credential_boundary is not None and not caller.credential_boundary.allows_project(
+        agent_def.project_id
     ):
         raise ProblemException(
             code="CREDENTIAL_SCOPE_VIOLATION",
