@@ -1,62 +1,52 @@
-KAN-561 ([KB-DONE-COMMENT-AND-SVG-UPLOAD]) Changed Files Manifest
-================================================================
-
-Backend Production Modules:
-- kanban/api/v1/attachments.py : Pre-stream project upload precheck (COMMENT | EDIT), anti-enumeration VIEW check before 409 ISSUE_ARCHIVED, COMMENT + issue:comment permission path for Done/commentable issues without EDIT or IssueLease, test-scoped dev HMAC fallback, SVG CSP sandbox + Vary: Sec-Fetch-Dest serving headers.
-- kanban/attachments/sniff.py : Extract _strip_svg_preamble() to allow UTF-8 BOM, whitespace, XML declaration, XML comments, and external-less <!DOCTYPE svg ...> while rejecting HTML doctypes/roots and conflicting MIME declarations.
-- kanban/attachments/raster.py : Enforce DEFAULT_MAX_SVG_BYTES (2 MiB -> 413 PAYLOAD_TOO_LARGE) in _process_svg() and parse SVG px / viewBox dimensions.
-- kanban/content/svg_sanitizer.py : Strip benign external-less <!DOCTYPE svg ...>, reject <!ENTITY, internal DTD subsets, and non-xml PIs (422 SVG_UNSAFE), decode CSS hex escapes before blocking url()/@import across style and presentation attributes, sanitize CDATA safely via defusedxml.
-- kanban/security/headers.py : Tighten global img-src CSP directive to "'self' blob: data:image/png data:image/webp;".
-- kanban/services/comments.py : Enforce 409 ISSUE_ARCHIVED before adding comments while keeping non-archived Done/completed issues commentable.
-- kanban/services/issues.py : Pass object_id=issue.id to evaluate_granular_permissions() so direct issue ACL Capability.COMMENT grants issue:comment in issue_permissions.
-- kanban/workflows/async_gate.py : Call release_issue_lease() before assigning issue.state_id when advancing into a completed (Done) state so PostgreSQL LEASE_HELD trigger does not fire during autoflush.
-- deploy/caddy/Caddyfile : Use conditional ?Content-Security-Policy so upstream SVG sandbox CSP is never overwritten, and align img-src to "'self' blob: data:image/png data:image/webp;".
-
-Backend Test Suites & Corpus:
-- kanban/tests/attachments/test_attachments_api.py : Added test_case_12_kan561_done_issue_comment_svg_upload_and_archived_acls, test_case_13_kan561_upload_edges_meta_download_and_raw_query_params, test_case_14_kan561_attachments_acl_and_serving_branches.
-- kanban/tests/attachments/test_sniff_and_raster.py : Added SVG preamble, relaxed MIME type, raster dimension extraction, and 2 MiB SVG cap tests.
-- kanban/tests/content/test_svg_sanitizer.py : Added benign DOCTYPE, CDATA normalization, CSS hex-escape url()/@import rejection, entity/DTD/PI rejection tests.
-- kanban/tests/content/corpus/hostile_svgs.json : Expanded hostile SVG test vectors.
-- kanban/tests/api/test_comments.py : Added Done comment allowed vs archived 409 ISSUE_ARCHIVED tests.
-- kanban/tests/security/test_headers.py : Updated img-src CSP assertions.
-- kanban/tests/workflows/test_async_gate.py : Added test_kan561_done_gate_releases_issue_lease.
-
-Frontend Production Modules:
-- kanban/web/src/features/drawer/slots.tsx : Added archived_at and issue_permissions on IssueDetail and currentUserId prop on IssueSurfaceSlots['activity'].
-- kanban/web/src/app/AppShell.tsx : Wrapped <main id="main"> / <Outlet /> with IssueSurfaceSlotsContext.Provider so split, drawer, and full modes all receive full issue slots.
-- kanban/web/src/features/views/viewRegistry.tsx : Preserved ?peek=<KEY> for Done issues hidden by active list filter (via issues or qk.issue fallback) and added non-blocking Done filter hint pill + "Show all states" button (lines 1259-1438 only; lines 1441-1533 untouched).
-- kanban/web/src/features/views/filterBulk.css : Styles for Done peek filter hint banner.
-- kanban/web/src/features/activity/ActivitySection.tsx : Gated CommentComposer on !issue.archived_at && hasIssuePermission(issue, 'issue:comment') with explicit archived/read-only notice, passing issueId to CommentComposer.
-- kanban/web/src/features/activity/CommentComposer.tsx : Upload support in preview mode, submit disabled with aria-live status during active uploads, drag-over styling, standalone <svg ...>...</svg> paste upload, and dismissible role="alert" error banner showing ApiProblem.detail.
-- kanban/web/src/features/activity/activity.css : Drag-over highlight, status, and alert banner styles (zero inline JSX styles).
-- kanban/web/src/features/activity/activityApi.ts : 403 CSRF_REJECTED session bootstrap + single retry parity with apiFetch.
-- kanban/web/src/features/activity/SafeMarkdownPreview.tsx : Safe fenced ```svg block rendering via createSafeSvgBlobUrl().
-- kanban/web/src/editor/clipboard/autoConvertPaste.ts : Unified multipart upload transport on apiFetch (FormData without JSON header, CSRF handling, optional issueId field, normalized attachment://att_<id> URI).
-- kanban/web/src/editor/MarkdownEditor.tsx : Updated upload helper wiring for issueId propagation and SVG paste/drop handling.
-- kanban/web/src/editor/media/MediaViewport.tsx : Inline SVG classification, error fallback card on failed media load, and safe ?download=1 link.
-- kanban/web/src/editor/media/MediaViewport.css : Fallback card styles.
-- kanban/web/src/features/drawer/IssueSurface.tsx : Passed currentUserId to ActivitySlot, classified .svg attachments as image/svg+xml for MediaViewport, added drag-and-drop upload + role="alert" banner on description editor.
-- kanban/web/src/features/drawer/IssueSurface.css : Drag-over and alert styles for IssueSurface description editor.
-
-Frontend Unit & E2E Suites:
-- kanban/web/src/editor/clipboard/autoConvertPaste.test.tsx
-- kanban/web/src/editor/media/MediaViewport.test.tsx
-- kanban/web/src/features/activity/ActivitySection.test.tsx
-- kanban/web/src/features/activity/CommentComposer.test.tsx
-- kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
-- kanban/web/src/features/activity/activityApi.test.ts
-- kanban/web/src/features/drawer/IssueSurface.test.tsx
-- kanban/web/src/features/views/viewRegistry.test.tsx
-- kanban/web/e2e/done-ticket-comment-svg.spec.ts : Playwright E2E covering Done ticket ?peek= persistence, split-pane light/dark, drawer, tablet, mobile, SVG upload, and comment submission.
-
-QA Evidence Packet (docs/qa/KAN-561/):
-- docs/qa/KAN-561/unit-test-results.txt
-- docs/qa/KAN-561/build-check.txt
-- docs/qa/KAN-561/git-diff.patch
-- docs/qa/KAN-561/changed-files-manifest.txt
-- docs/qa/KAN-561/message-to-reality-checker.md
-- docs/qa/KAN-561/screenshots/desktop-split-done-svg-light-1440x900.png
-- docs/qa/KAN-561/screenshots/desktop-split-done-svg-dark-1440x900.png
-- docs/qa/KAN-561/screenshots/desktop-drawer-done-svg-light-1440x900.png
-- docs/qa/KAN-561/screenshots/tablet-768x1024.png
-- docs/qa/KAN-561/screenshots/mobile-390x844.png
+M	deploy/caddy/Caddyfile
+A	docs/qa/KAN-561/api-specialist-review.md
+A	docs/qa/KAN-561/build-check.txt
+A	docs/qa/KAN-561/changed-files-manifest.txt
+A	docs/qa/KAN-561/git-diff.patch
+A	docs/qa/KAN-561/message-to-reality-checker.md
+A	docs/qa/KAN-561/screenshots/desktop-drawer-done-svg-light-1440x900.png
+A	docs/qa/KAN-561/screenshots/desktop-split-done-svg-dark-1440x900.png
+A	docs/qa/KAN-561/screenshots/desktop-split-done-svg-light-1440x900.png
+A	docs/qa/KAN-561/screenshots/mobile-390x844.png
+A	docs/qa/KAN-561/screenshots/tablet-768x1024.png
+A	docs/qa/KAN-561/unit-test-results.txt
+M	kanban/api/v1/attachments.py
+M	kanban/attachments/raster.py
+M	kanban/attachments/sniff.py
+M	kanban/content/svg_sanitizer.py
+M	kanban/security/headers.py
+M	kanban/services/comments.py
+M	kanban/services/issues.py
+M	kanban/tests/api/test_comments.py
+M	kanban/tests/attachments/test_attachments_api.py
+M	kanban/tests/attachments/test_sniff_and_raster.py
+M	kanban/tests/content/corpus/hostile_svgs.json
+M	kanban/tests/content/test_svg_sanitizer.py
+M	kanban/tests/security/test_headers.py
+M	kanban/tests/workflows/test_async_gate.py
+A	kanban/web/e2e/done-ticket-comment-svg.spec.ts
+M	kanban/web/src/app/AppShell.tsx
+M	kanban/web/src/editor/MarkdownEditor.tsx
+M	kanban/web/src/editor/clipboard/autoConvertPaste.test.tsx
+M	kanban/web/src/editor/clipboard/autoConvertPaste.ts
+M	kanban/web/src/editor/media/MediaViewport.css
+M	kanban/web/src/editor/media/MediaViewport.test.tsx
+M	kanban/web/src/editor/media/MediaViewport.tsx
+M	kanban/web/src/features/activity/ActivitySection.test.tsx
+M	kanban/web/src/features/activity/ActivitySection.tsx
+M	kanban/web/src/features/activity/CommentComposer.test.tsx
+M	kanban/web/src/features/activity/CommentComposer.tsx
+M	kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+M	kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+M	kanban/web/src/features/activity/activity.css
+M	kanban/web/src/features/activity/activityApi.test.ts
+M	kanban/web/src/features/activity/activityApi.ts
+M	kanban/web/src/features/drawer/IssueSurface.css
+M	kanban/web/src/features/drawer/IssueSurface.test.tsx
+M	kanban/web/src/features/drawer/IssueSurface.tsx
+M	kanban/web/src/features/drawer/slots.tsx
+M	kanban/web/src/features/views/filterBulk.css
+M	kanban/web/src/features/views/listTable.css
+M	kanban/web/src/features/views/viewRegistry.test.tsx
+M	kanban/web/src/features/views/viewRegistry.tsx
+M	kanban/workflows/async_gate.py
