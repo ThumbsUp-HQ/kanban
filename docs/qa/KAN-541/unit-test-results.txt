@@ -4,35 +4,114 @@ rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 131 items
+collected 906 items
 
-tests/agent/test_gate_harness_registration.py .......................... [ 19%]
-..                                                                       [ 21%]
-tests/agent/test_in_app_sdk_multiturn.py ............................... [ 45%]
-..................                                                       [ 58%]
-tests/agent/test_ollama_chat_tools.py ..................                 [ 72%]
-tests/agent/test_repo_context_sync.py ...............                    [ 83%]
-tests/mcp/test_gate_sync_delivery.py ...........                         [ 92%]
-tests/integration/test_ollama_transition_gate_replay.py ........../home/adamoutler/kanban/.venv/lib/python3.12/site-packages/coverage/inorout.py:560: CoverageWarning: Module agent.cli_commands.validate_transition was never imported. (module-not-imported); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-module-not-imported
-  self.warn(f"Module {pkg} was never imported.", slug="module-not-imported")
-       [100%]
+agent/tests/cli/test_cli_skeleton.py ...........                         [  1%]
+agent/tests/cli/test_validate_qa_packet.py ............                  [  2%]
+agent/tests/cli/test_validate_sparkle.py ..................              [  4%]
+agent/tests/cli/test_validate_sticky_promo.py .............              [  5%]
+agent/tests/cli/test_validate_transition.py .........                    [  6%]
+agent/tests/cli/test_validate_verdict.py ..............                  [  8%]
+agent/tests/context/test_repo_context.py .....                           [  9%]
+agent/tests/context/test_transition_context.py ........                  [  9%]
+agent/tests/context/test_transition_context_spotlighting.py ...          [ 10%]
+agent/tests/context/test_verdict.py ...............                      [ 11%]
+agent/tests/embeddings/test_base.py .....                                [ 12%]
+agent/tests/embeddings/test_indexer.py ............                      [ 13%]
+agent/tests/embeddings/test_matryoshka_quantizer.py ...................  [ 15%]
+agent/tests/embeddings/test_onnx_embedder.py ...........                 [ 17%]
+agent/tests/gates/test_gate_runner.py .................                  [ 18%]
+agent/tests/gates/test_gate_runner_context_loading.py .......            [ 19%]
+agent/tests/gates/test_gate_runner_lease_heartbeat.py ...                [ 20%]
+agent/tests/gates/test_gate_runner_rls_session.py ......                 [ 20%]
+agent/tests/gates/test_runner_record_failure_regression.py .             [ 20%]
+agent/tests/gates/test_runner_skip_locked.py .                           [ 20%]
+agent/tests/gates/test_worker.py ...........                             [ 22%]
+agent/tests/harnesses/test_in_app_sdk.py ..........                      [ 23%]
+agent/tests/harnesses/test_in_app_sdk_clean_room_budgets.py ....         [ 23%]
+agent/tests/harnesses/test_remote_runner_harness.py .......              [ 24%]
+agent/tests/integration/test_async_gate_fixture.py ....                  [ 24%]
+agent/tests/providers/test_air_gap.py .....                              [ 25%]
+agent/tests/providers/test_base_protocol.py ..........                   [ 26%]
+agent/tests/providers/test_circuit_breaker.py .......                    [ 27%]
+agent/tests/providers/test_gemini.py ..............................      [ 30%]
+agent/tests/providers/test_gemini_chat_turn.py ......................... [ 33%]
+                                                                         [ 33%]
+agent/tests/providers/test_net_guard.py ................................ [ 36%]
+.......                                                                  [ 37%]
+agent/tests/providers/test_ollama.py ................................... [ 41%]
+..........                                                               [ 42%]
+agent/tests/providers/test_ollama_schema_and_retry.py .................. [ 44%]
+....                                                                     [ 45%]
+agent/tests/providers/test_ollama_think.py .....                         [ 45%]
+agent/tests/providers/test_openai_chat_turn.py ......................... [ 48%]
+                                                                         [ 48%]
+agent/tests/providers/test_openai_provider.py ......................     [ 50%]
+agent/tests/providers/test_router.py .....................               [ 53%]
+agent/tests/providers/test_schema_utils.py .......                       [ 53%]
+agent/tests/qa_validator/test_auditor.py .....                           [ 54%]
+agent/tests/qa_validator/test_bundle_inspector.py ...................... [ 56%]
+...                                                                      [ 57%]
+agent/tests/remote_runner/test_config_and_enroll.py ..........           [ 58%]
+agent/tests/remote_runner/test_daemon_e2e.py ........                    [ 59%]
+agent/tests/remote_runner/test_executor.py .....                         [ 59%]
+agent/tests/runners/test_cli_pipe.py .............                       [ 61%]
+agent/tests/runners/test_repo_snapshot.py ........                       [ 62%]
+agent/tests/sparkle/test_latency_budget.py .                             [ 62%]
+agent/tests/sparkle/test_output_filter.py ..............                 [ 63%]
+agent/tests/sparkle/test_pipeline.py ...........                         [ 65%]
+agent/tests/sparkle/test_retrieval.py ......                             [ 65%]
+agent/tests/sparkle/test_router_endpoint.py ...........                  [ 66%]
+agent/tests/sticky_promo/test_structurer.py ................             [ 68%]
+agent/tests/test_budget.py ......                                        [ 69%]
+agent/tests/test_budget_real_wiring.py ..                                [ 69%]
+agent/tests/test_remote_runner.py .............                          [ 70%]
+agent/tests/test_smoke.py .                                              [ 71%]
+agent/tests/test_sparkle_pipeline.py ..................                  [ 73%]
+agent/tests/testing/test_fixtures.py ....................                [ 75%]
+agent/tests/testing/test_http_cassette.py ...................            [ 77%]
+agent/tests/tools/test_mcp_read_tools.py ......                          [ 78%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py ............... [ 79%]
+.......................                                                  [ 82%]
+agent/tests/tools/test_repo_path_guard.py .........                      [ 83%]
+agent/tests/tools/test_repo_tools.py ......                              [ 83%]
+agent/tests/tools/test_repo_tools_signatures.py ..                       [ 84%]
+agent/tests/tools/test_repo_tools_tree_dirs.py .............             [ 85%]
+tests/agent/test_gate_harness_registration.py .......................... [ 88%]
+..                                                                       [ 88%]
+tests/agent/test_in_app_sdk_multiturn.py ............................... [ 92%]
+..................                                                       [ 94%]
+tests/agent/test_ollama_chat_tools.py ..................                 [ 96%]
+tests/agent/test_repo_context_sync.py ...............                    [ 97%]
+tests/mcp/test_gate_sync_delivery.py ...........                         [ 98%]
+tests/integration/test_ollama_transition_gate_replay.py ..........       [100%]
 
 =============================== warnings summary ===============================
-.venv/lib/python3.12/site-packages/pgvector/sqlalchemy/functions.py:7
-  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pgvector/sqlalchemy/functions.py:7: SAWarning: The GenericFunction 'avg' is already registered and is going to be overridden.
-    class avg(ReturnTypeFromArgs[Any]):
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/websockets/exceptions.py:139: DeprecationWarning: ConnectionClosed.code is deprecated; use Protocol.close_code or ConnectionClosed.rcvd.code
+    warnings.warn(  # deprecated in 13.1 - 2024-09-21
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
-Name                             Stmts   Miss Branch BrPart  Cover   Missing
-----------------------------------------------------------------------------
-agent/context/repo_context.py       51      7     14      4    83%   89, 101, 138-140, 144-145
-agent/providers/ollama.py          480    228    146     22    51%   101->117, 103->117, 107->117, 115-116, 124-125, 127-128, 130-131, 133-134, 139-140, 146-153, 159-176, 252->254, 254->256, 275, 279, 301, 326-328, 332-333, 335-343, 347-348, 359-404, 431-432, 459, 461-472, 531-533, 535-536, 539-540, 554-555, 557-558, 560-561, 588-630, 642, 668-718, 728-729, 731-732, 734-735, 742-788, 792-809
-agent/testing/fixtures.py          326    169    100     13    42%   87, 197-202, 211-213, 216-220, 224-226, 230-232, 235-236, 242-246, 250-252, 276, 281, 292, 294-296, 298-300, 302-304, 315->314, 317-321, 325, 334-365, 370-374, 378-409, 422-463, 533-564, 568, 584-600, 609-613, 621-625, 635-683
-agent/testing/http_cassette.py     179     54     76     20    64%   45-46, 51, 68-69, 73-74, 80-82, 84->91, 88-89, 91->exit, 99-101, 103-104, 111->exit, 122-160, 171-178, 186-190, 199, 207-208, 218-222, 234, 245, 248, 278->280, 281->283, 287->289
-agent/tools/schemas.py              67      0      4      0   100%
-----------------------------------------------------------------------------
-TOTAL                             1103    458    340     59    54%
-======================= 131 passed, 1 warning in 13.71s ========================
+Name                                        Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------
+agent/cli_commands/validate_transition.py     379     27    104     10    91%   84-108, 331->335, 463, 481-482, 484->exit, 493->496, 506->511, 527, 546->551, 558-560, 816, 835, 859->901
+agent/context/repo_context.py                  51      1     14      1    97%   89
+agent/providers/ollama.py                     480     25    146     10    94%   103->117, 107->117, 124-125, 252->254, 254->256, 337->342, 370-371, 431-432, 531-533, 535-536, 539-540, 554-555, 557-558, 560-561, 629-630, 734-735, 787-788
+agent/testing/fixtures.py                     326      4    100      3    98%   200-202, 296, 363->367, 656->664
+agent/testing/http_cassette.py                179      7     76      9    94%   45->exit, 84->91, 99-101, 103-104, 111->exit, 245, 248, 278->280, 281->283, 287->289
+agent/tools/schemas.py                         67      0      4      0   100%
+---------------------------------------------------------------------------------------
+TOTAL                                        1482     64    444     33    95%
+======================= 906 passed, 4 warnings in 50.84s =======================
