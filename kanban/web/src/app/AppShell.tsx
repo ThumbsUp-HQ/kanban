@@ -248,7 +248,7 @@ export function AppShell({
     enabled: !isPublicRoute && isAuthReady,
   });
 
-  const projectsQuery = useQuery<BreadcrumbProjectItem[]>({
+  const projectsQuery = useQuery<(BreadcrumbProjectItem & { id?: string | undefined })[]>({
     queryKey: qk.projects(),
     queryFn: async ({ signal }) => {
       try {
@@ -262,8 +262,8 @@ export function AppShell({
           return [];
         }
         const data = (await res.json()) as
-          | { items?: BreadcrumbProjectItem[] }
-          | BreadcrumbProjectItem[];
+          | { items?: (BreadcrumbProjectItem & { id?: string | undefined })[] }
+          | (BreadcrumbProjectItem & { id?: string | undefined })[];
         const items = Array.isArray(data) ? data : (data.items ?? []);
         return items.filter(
           (item) =>
@@ -470,6 +470,7 @@ export function AppShell({
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={toggleSidebarCollapse}
           projectKey={isInsideProject ? activeProjectKey : undefined}
+          projectId={isInsideProject ? (projectId ?? activeListedProject?.id) : undefined}
           projectName={isInsideProject ? projectName : undefined}
           projectIconType={isInsideProject ? resolvedProjectIconType : undefined}
           projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}

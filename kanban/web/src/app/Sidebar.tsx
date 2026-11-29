@@ -39,6 +39,8 @@ import {
   useBackdropDismiss,
 } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+import { useOptionalShellPanels } from './shellPanels';
+import { UUID_REGEX } from '../features/access/useAccessInspector';
 import './Sidebar.css';
 
 export interface WorkspaceNavData {
@@ -53,6 +55,7 @@ export interface WorkspaceNavData {
 }
 
 export interface ProjectNavData {
+  id?: string | undefined;
   key: string;
   name: string;
   icon_type?: EntityIconType | null | undefined;
@@ -69,6 +72,7 @@ export interface SidebarProps {
   isCollapsed?: boolean | undefined;
   onToggleCollapse?: (() => void) | undefined;
   projectKey?: string | undefined;
+  projectId?: string | undefined;
   projectName?: string | undefined;
   projectIconType?: EntityIconType | null | undefined;
   projectIconEmoji?: string | null | undefined;
@@ -144,6 +148,7 @@ async function fetchWorkspaces(): Promise<WorkspaceNavData[]> {
 }
 
 interface RawProjectItem {
+  id?: string;
   identifier?: string;
   key?: string;
   name?: string;
@@ -174,6 +179,7 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
       const key = item.identifier ?? item.key;
       if (typeof key === 'string' && key.length > 0 && typeof item.name === 'string') {
         parsed.push({
+          id: typeof item.id === 'string' ? item.id : undefined,
           key,
           name: item.name,
           icon_type: item.icon_type,
@@ -235,6 +241,7 @@ export function Sidebar({
   isCollapsed: isCollapsedProp,
   onToggleCollapse,
   projectKey,
+  projectId,
   projectName,
   projectIconType,
   projectIconEmoji,
@@ -245,6 +252,7 @@ export function Sidebar({
   triggerButtonRef,
   user,
 }: SidebarProps): JSX.Element {
+  const shellPanels = useOptionalShellPanels();
   const { data: systemStatus } = useSystemStatus();
   const systemVersion = systemStatus?.version ?? systemStatus?.openapi_version ?? '0.2.0';
 
@@ -780,6 +788,41 @@ export function Sidebar({
     /* v8 ignore stop */
   };
 
+  const handleOpenWorkspaceAccess = (): void => {
+    const activeTargetKey = focusedProjectKey ?? projectKey;
+    const matchedProj = activeTargetKey
+      ? fetchedProjects.find((p) => p.key === activeTargetKey && p.id && UUID_REGEX.test(p.id))
+      : undefined;
+    const firstProjWithUuid = fetchedProjects.find((p) => p.id && UUID_REGEX.test(p.id));
+    const targetObjectId =
+      (projectId && UUID_REGEX.test(projectId) ? projectId : undefined) ??
+      matchedProj?.id ??
+      firstProjWithUuid?.id;
+
+    if (isOpen && onClose) {
+      onClose();
+    }
+
+    if (targetObjectId) {
+      if (shellPanels) {
+        shellPanels.openPanel('access', targetObjectId);
+      } else if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('kb:open-access-inspector', {
+            detail: { objectId: targetObjectId },
+          }),
+        );
+      }
+      return;
+    }
+
+    if (navigateFn) {
+      navigateFn('/workspaces/settings');
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/workspaces/settings');
+    }
+  };
+
   const workspaceSection = (
     <div className="kb-sidebar-section" key="workspace-section">
       <div className="kb-sidebar-heading">Workspace</div>
@@ -834,6 +877,20 @@ export function Sidebar({
               </span>
               <span>Stickies</span>
             </NavLink>
+          </li>
+          <li>
+            <button
+              type="button"
+              className="kb-sidebar-nav-item kb-sidebar-access-btn"
+              data-testid="sidebar-workspace-access"
+              aria-label="Access"
+              onClick={handleOpenWorkspaceAccess}
+            >
+              <span className="kb-sidebar-icon" aria-hidden="true">
+                🛡️
+              </span>
+              <span>Access</span>
+            </button>
           </li>
         </ul>
       </nav>

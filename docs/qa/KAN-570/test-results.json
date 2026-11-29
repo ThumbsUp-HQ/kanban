@@ -1,0 +1,129 @@
+{
+  "ticket": "KAN-570",
+  "status": "PASS",
+  "assertions": {
+    "topbarShieldCount": 0,
+    "topbarDocsLinkCount": 0,
+    "inlineStyleCount": 0,
+    "linuxModKeyLabel": "Ctrl+K",
+    "macosModKeyLabel": "Cmd+K",
+    "meMenuDocsLabel": "Documentation Center",
+    "sidebarAccessTestId": "sidebar-workspace-access",
+    "viewports": {
+      "desktop_1440x900": {
+        "coords": {
+          "breadcrumbLeft": 280,
+          "layoutSwitcherLeft": 691,
+          "systemSearchLeft": 1111,
+          "bellLeft": 1334,
+          "meMenuLeft": 1384
+        },
+        "monotonicOrder": true,
+        "topbarShieldCount": 0,
+        "topbarDocsLinkCount": 0,
+        "inlineStyleCount": 0,
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "overflow": false,
+        "searchTriggerBox": {
+          "width": 211,
+          "height": 32
+        }
+      },
+      "macos_1440x900": {
+        "coords": {
+          "breadcrumbLeft": 280,
+          "layoutSwitcherLeft": 691,
+          "systemSearchLeft": 1118,
+          "bellLeft": 1334,
+          "meMenuLeft": 1384
+        },
+        "monotonicOrder": true,
+        "topbarShieldCount": 0,
+        "topbarDocsLinkCount": 0,
+        "inlineStyleCount": 0,
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "overflow": false,
+        "searchTriggerBox": {
+          "width": 204,
+          "height": 32
+        }
+      },
+      "compact_1024x768": {
+        "coords": {
+          "breadcrumbLeft": 62,
+          "layoutSwitcherLeft": 465,
+          "systemSearchLeft": 711,
+          "bellLeft": 930,
+          "meMenuLeft": 976
+        },
+        "monotonicOrder": true,
+        "topbarShieldCount": 0,
+        "topbarDocsLinkCount": 0,
+        "inlineStyleCount": 0,
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "overflow": false,
+        "searchTriggerBox": {
+          "width": 211,
+          "height": 32
+        }
+      },
+      "tablet_768x1024": {
+        "coords": {
+          "breadcrumbLeft": 58,
+          "layoutSwitcherLeft": 381,
+          "systemSearchLeft": 530,
+          "bellLeft": 678,
+          "meMenuLeft": 724
+        },
+        "monotonicOrder": true,
+        "topbarShieldCount": 0,
+        "topbarDocsLinkCount": 0,
+        "inlineStyleCount": 0,
+        "scrollWidth": 768,
+        "innerWidth": 768,
+        "overflow": false,
+        "searchTriggerBox": {
+          "width": 140,
+          "height": 32
+        }
+      },
+      "mobile_390x844": {
+        "coords": {
+          "breadcrumbLeft": 52,
+          "layoutSwitcherLeft": 155,
+          "systemSearchLeft": 250,
+          "bellLeft": 298,
+          "meMenuLeft": 340
+        },
+        "monotonicOrder": true,
+        "topbarShieldCount": 0,
+        "topbarDocsLinkCount": 0,
+        "inlineStyleCount": 0,
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflow": false,
+        "searchTriggerBox": {
+          "width": 44,
+          "height": 44
+        }
+      }
+    }
+  },
+  "screenshots": [
+    "topbar-order-linux-ctrlk-light-1440x900.png",
+    "topbar-order-linux-ctrlk-dark-1440x900.png",
+    "topbar-order-macos-cmdk-light-1440x900.png",
+    "shortcuts-modal-linux-vs-macos-1440x900.png",
+    "system-search-ctrlk-before-1440x900.png",
+    "system-search-command-palette-open-after-1440x900.png",
+    "sidebar-shield-access-before-1440x900.png",
+    "sidebar-shield-access-popover-open-after-1440x900.png",
+    "memenu-closed-1440x900.png",
+    "memenu-open-docs-center-after-1440x900.png",
+    "topbar-tablet-768x1024.png",
+    "topbar-mobile-compact-search-390x844.png"
+  ]
+}

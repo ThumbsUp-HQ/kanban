@@ -54,11 +54,14 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
         </QueryClientProvider>,
       );
 
-      // 1. Topbar Header Right Pill provides 1-click global docs access
-      const topbarDocsPill = screen.getByTestId('topbar-docs-link');
-      expect(topbarDocsPill).toBeDefined();
-      expect(topbarDocsPill.getAttribute('href')).toBe('/docs');
-      expect(topbarDocsPill.getAttribute('title')).toBe('Documentation Center');
+      // 1. Standalone Topbar docs button is removed; Documentation Center lives inside Me-Menu (KAN-570)
+      expect(screen.queryByTestId('topbar-docs-link')).toBeNull();
+      const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+      fireEvent.click(avatarBtn);
+      const meMenuDocs = screen.getByTestId('topbar-avatar-docs-link');
+      expect(meMenuDocs).toBeDefined();
+      expect(meMenuDocs.getAttribute('href')).toBe('/docs');
+      expect(meMenuDocs.textContent).toContain('Documentation Center');
 
       // 2. Sidebar Footer provides canonical sidebar docs access with active state
       const sidebarFooterDocs = screen.getByTestId('sidebar-docs-link');

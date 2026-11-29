@@ -3,6 +3,8 @@ import {
   registerShortcut,
   isEditableElement,
   matchesCombo,
+  isApplePlatform,
+  getModKeyLabel,
 } from './shortcuts';
 
 describe('shortcuts', () => {
@@ -247,6 +249,44 @@ describe('shortcuts', () => {
         value: originalUserAgent,
         configurable: true,
       });
+    }
+  });
+
+  it('KAN-570: isApplePlatform and getModKeyLabel detect Apple vs Linux/Windows/ChromeOS/Android/SSR accurately', () => {
+    // Apple platforms
+    expect(isApplePlatform({ userAgentData: { platform: 'macOS' } })).toBe(true);
+    expect(getModKeyLabel({ userAgentData: { platform: 'macOS' } })).toBe('Cmd+K');
+    expect(isApplePlatform({ platform: 'MacIntel' })).toBe(true);
+    expect(getModKeyLabel({ platform: 'MacIntel' })).toBe('Cmd+K');
+    expect(isApplePlatform({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' })).toBe(true);
+    expect(getModKeyLabel({ platform: 'iPad' })).toBe('Cmd+K');
+    expect(getModKeyLabel({ platform: 'iPod' })).toBe('Cmd+K');
+
+    // Non-Apple platforms (Linux, Windows, ChromeOS, Android)
+    expect(isApplePlatform({ userAgentData: { platform: 'Linux' }, platform: 'Linux x86_64' })).toBe(false);
+    expect(getModKeyLabel({ userAgentData: { platform: 'Linux' }, platform: 'Linux x86_64' })).toBe('Ctrl+K');
+    expect(isApplePlatform({ userAgentData: { platform: 'Windows' }, platform: 'Win32' })).toBe(false);
+    expect(getModKeyLabel({ userAgentData: { platform: 'Windows' }, platform: 'Win32' })).toBe('Ctrl+K');
+    expect(getModKeyLabel({ userAgentData: { platform: 'Chrome OS' }, userAgent: 'CrOS x86_64' })).toBe('Ctrl+K');
+    expect(getModKeyLabel({ userAgentData: { platform: 'Android' }, userAgent: 'Mozilla/5.0 (Linux; Android 14)' })).toBe('Ctrl+K');
+
+    // Empty userAgentData.platform falls back to platform / userAgent
+    expect(getModKeyLabel({ userAgentData: { platform: '' }, platform: 'MacIntel' })).toBe('Cmd+K');
+    expect(getModKeyLabel({ userAgentData: { platform: '' }, platform: '', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' })).toBe('Ctrl+K');
+    expect(getModKeyLabel({})).toBe('Ctrl+K');
+
+    // SSR / null navigator
+    expect(isApplePlatform(null)).toBe(false);
+    expect(getModKeyLabel(null)).toBe('Ctrl+K');
+
+    // When navigator is undefined (SSR simulation)
+    const origNav = globalThis.navigator;
+    try {
+      vi.stubGlobal('navigator', undefined);
+      expect(isApplePlatform()).toBe(false);
+      expect(getModKeyLabel()).toBe('Ctrl+K');
+    } finally {
+      vi.stubGlobal('navigator', origNav);
     }
   });
 });

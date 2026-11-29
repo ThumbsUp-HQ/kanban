@@ -348,12 +348,12 @@ test.describe('KANBA-226 A11y & WCAG 2.2 AA Focus Traps, ARIA Hierarchy & Label 
     await page.goto('/projects/KAN/issues?layout=board');
     await page.waitForSelector('[data-testid="issues-workspace"]', { state: 'visible' });
 
-    // 1. Topbar Global Search trigger
+    // 1. Topbar System Search trigger
     const searchBtn = page.locator('.kb-search-trigger');
     await expect(searchBtn).toBeVisible();
-    await expect(searchBtn).toHaveAttribute('aria-label', 'Search... (Cmd+K)');
+    await expect(searchBtn).toHaveAttribute('aria-label', /^System Search \((Ctrl|Cmd)\+K\)$/);
     const searchText = await searchBtn.textContent();
-    expect(searchText).toContain('Search...');
+    expect(searchText).toContain('System Search');
 
     // 2. Board Card label parity
     const card = page.locator('[data-issue-key="KAN-142"]');
@@ -379,7 +379,7 @@ test.describe('KANBA-226 A11y & WCAG 2.2 AA Focus Traps, ARIA Hierarchy & Label 
         annotations: [
           {
             selector: '.kb-search-trigger',
-            label: 'Topbar search button with aria-label="Search... (Cmd+K)"',
+            label: 'Topbar System Search button with host-OS shortcut aria-label',
           },
         ],
       });

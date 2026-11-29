@@ -9,6 +9,7 @@ import {
   extractProjectKeyFromPath,
   SIDEBAR_STORAGE_KEY,
 } from './Sidebar';
+import { ShellPanelsProvider, registerShellPanel } from './shellPanels';
 
 describe('Sidebar', () => {
   beforeEach(() => {
@@ -1854,5 +1855,95 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
     const emptyProjMenu = screen.getByTestId('sidebar-project-dropdown');
     fireEvent.keyDown(emptyProjMenu, { key: 'ArrowDown' });
+  });
+
+  it('KAN-570: renders 🛡️ Access as 5th Workspace item, opens access panel for project UUID, falls back to firstProject.id or /workspaces/settings', async () => {
+    const ACTIVE_UUID = '00000000-0000-0000-0000-000000000002';
+    const FIRST_UUID = '00000000-0000-0000-0000-000000000003';
+    const openedArgs: unknown[] = [];
+    const unregister = registerShellPanel('access', ({ arg, onClose }) => {
+      openedArgs.push(arg);
+      return (
+        <div role="dialog" data-testid="mock-access-panel">
+          <span>Access for {String(arg)}</span>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      );
+    });
+
+    try {
+      // 1. Inside project with valid projectId UUID -> opens access panel for projectId (even for VIEWER)
+      const onCloseMobile = vi.fn();
+      const { unmount: u1 } = render(
+        <ShellPanelsProvider>
+          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+            <Sidebar
+              isOpen={true}
+              onClose={onCloseMobile}
+              projectKey="KAN"
+              projectId={ACTIVE_UUID}
+              projectName="Platform Core"
+              user={{ workspace_role: 'VIEWER', is_workspace_admin: false, is_server_admin: false }}
+            />
+          </MemoryRouter>
+        </ShellPanelsProvider>,
+      );
+
+      const accessBtn = screen.getByTestId('sidebar-workspace-access');
+      expect(accessBtn).toBeDefined();
+      expect(accessBtn.textContent).toContain('Access');
+      fireEvent.click(accessBtn);
+      expect(onCloseMobile).toHaveBeenCalledTimes(1);
+      expect(openedArgs).toEqual([ACTIVE_UUID]);
+      expect(screen.getByTestId('mock-access-panel')).toBeDefined();
+      u1();
+
+      // 2. Outside project with fetched projects having UUID -> opens access panel for firstProject.id
+      openedArgs.length = 0;
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/projects')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ items: [{ id: FIRST_UUID, identifier: 'OPS', name: 'Ops Core' }] }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      });
+
+      const { unmount: u2 } = render(
+        <ShellPanelsProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <Sidebar />
+          </MemoryRouter>
+        </ShellPanelsProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Project: Ops Core' })).toBeDefined();
+      });
+      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+      expect(openedArgs).toEqual([FIRST_UUID]);
+      u2();
+
+      // 3. No project UUID exists -> navigates to /workspaces/settings instead of invalid object access call
+      vi.restoreAllMocks();
+      const { Routes: RouterRoutes, Route: RouterRoute } = await import('react-router');
+      render(
+        <ShellPanelsProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <RouterRoutes>
+              <RouterRoute path="/" element={<Sidebar />} />
+              <RouterRoute path="/workspaces/settings" element={<div data-testid="ws-settings-dest">WS Settings</div>} />
+            </RouterRoutes>
+          </MemoryRouter>
+        </ShellPanelsProvider>,
+      );
+      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+      expect(screen.getByTestId('ws-settings-dest')).toBeDefined();
+    } finally {
+      unregister();
+    }
   });
 });

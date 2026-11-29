@@ -12,6 +12,7 @@ import { QuickCreateIssueModal } from '../views/QuickCreateIssueModal';
 import { AccessInspectorPopover } from '../access/AccessInspectorPopover';
 import { IssueSurfaceRoot } from '../drawer/IssueSurface';
 import { Topbar } from '../../app/Topbar';
+import { getModKeyLabel } from '../../app/shortcuts';
 import { DocsTreeNav } from '../docs/DocsTreeNav';
 import { setOpenerElement, getOpenerElement } from '../drawer/IssueKeyLink';
 import { useFocusTrap } from '../drawer/useFocusTrap';
@@ -472,7 +473,7 @@ describe('KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite', () => {
   });
 
   describe('4. WCAG 2.5.3 Label in Name Parity', () => {
-    it('Topbar Global Search trigger aria-label starts with visible text "Search..."', () => {
+    it('Topbar System Search trigger aria-label starts with visible text "System Search"', () => {
       render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
@@ -491,13 +492,14 @@ describe('KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite', () => {
         </QueryClientProvider>
       );
 
-      const searchBtn = screen.getByRole('button', { name: 'Search... (Cmd+K)' });
+      const expectedLabel = `System Search (${getModKeyLabel()})`;
+      const searchBtn = screen.getByRole('button', { name: expectedLabel });
       expect(searchBtn).toBeDefined();
 
-      // Accessible name starts with visible text "Search..."
+      // Accessible name starts with visible text "System Search"
       const visibleText = searchBtn.querySelector('.kb-search-trigger-text')?.textContent;
-      expect(visibleText).toBe('Search...');
-      expect(searchBtn.getAttribute('aria-label')).toMatch(/^Search\.\.\./);
+      expect(visibleText).toBe('System Search');
+      expect(searchBtn.getAttribute('aria-label')).toMatch(/^System Search/);
     });
 
     it('Docs + New Doc button aria-label includes visible text "New Doc"', async () => {

@@ -61,16 +61,20 @@ describe('KAN-376: LayoutSwitcher & Topbar CSS Architecture Specifications', () 
 
   it('Problem 2 spec: verifies Topbar search trigger maintains min-width: 140px and left breadcrumb has min-width: 0 and flex-shrink: 1', () => {
     // Base .kb-topbar-left has min-width: 0 and flex-shrink: 1
-    expect(topbarCss).toMatch(/\.kb-topbar-left\s*\{[^}]*min-width:\s*0;[^}]*flex-shrink:\s*1;/);
+    expect(topbarCss).toMatch(/\.kb-topbar-left\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*0 1 auto;[^}]*flex-shrink:\s*1;/);
 
-    // .kb-topbar-center has min-width: 140px across base, 1024px, and 768px
-    expect(topbarCss).toMatch(/\.kb-topbar-center,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
+    // .kb-topbar-views and .kb-topbar-spacer maintain non-overlapping left-adjacent layout order
+    expect(topbarCss).toMatch(/\.kb-topbar-views\s*\{[^}]*flex:\s*0 0 auto;/);
+    expect(topbarCss).toMatch(/\.kb-topbar-spacer\s*\{[^}]*flex:\s*1 1 0%;/);
+
+    // .kb-topbar-search has min-width: 140px across base, 1024px, and 768px
+    expect(topbarCss).toMatch(/\.kb-topbar-search,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
 
     const media1024 = /@media\s*\(max-width:\s*1024px\)\s*\{([\s\S]*?)(?=\n@media|\n\/\*|$)/.exec(topbarCss);
-    expect(media1024?.[1]).toMatch(/\.kb-topbar-center,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
+    expect(media1024?.[1]).toMatch(/\.kb-topbar-search,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
 
     const media768 = /@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)(?=\n@media|\n\/\*|$)/.exec(topbarCss);
-    expect(media768?.[1]).toMatch(/\.kb-topbar-center,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
+    expect(media768?.[1]).toMatch(/\.kb-topbar-search,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
   });
 
   it('Problem 2 spec: verifies Breadcrumb styles enforce min-width: 0 and text-overflow: ellipsis for truncation', () => {
@@ -336,8 +340,8 @@ describe('Topbar & Breadcrumb Integration with LayoutSwitcher (KAN-376)', () => 
       </QueryClientProvider>,
     );
 
-    // Search trigger is present with Search... text
-    expect(screen.getByText('Search...')).toBeDefined();
+    // System Search trigger is present with System Search text
+    expect(screen.getByText('System Search')).toBeDefined();
 
     // Layout switcher radiogroup and mobile button are present
     expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeDefined();

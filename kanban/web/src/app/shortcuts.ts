@@ -43,14 +43,53 @@ export function isEditableElement(element: Element | null): boolean {
   );
 }
 
+export interface NavigatorWithUAData {
+  readonly userAgentData?: { readonly platform?: string | undefined } | undefined;
+  readonly platform?: string | undefined;
+  readonly userAgent?: string | undefined;
+}
+
+const APPLE_PLATFORM_PATTERN = /Mac|iPhone|iPad|iPod/i;
+
+/**
+ * Detects whether the host platform uses Apple Cmd modifier conventions.
+ * Checks `userAgentData.platform`, then `platform`, then `userAgent`.
+ * Defaults to global `navigator` when available; returns `false` on SSR.
+ */
+export function isApplePlatform(nav?: NavigatorWithUAData | null): boolean {
+  const targetNav: NavigatorWithUAData | undefined =
+    nav !== undefined
+      ? (nav ?? undefined)
+      : typeof navigator !== 'undefined'
+        ? navigator
+        : undefined;
+  if (!targetNav) {
+    return false;
+  }
+
+  const uaDataPlatform = targetNav.userAgentData?.platform;
+  const rawPlatform =
+    (uaDataPlatform && uaDataPlatform.length > 0 ? uaDataPlatform : undefined) ??
+    (targetNav.platform && targetNav.platform.length > 0 ? targetNav.platform : undefined) ??
+    targetNav.userAgent ??
+    '';
+
+  return APPLE_PLATFORM_PATTERN.test(rawPlatform);
+}
+
+/**
+ * Returns the host-appropriate primary search hotkey badge (`Cmd+K` on Apple, `Ctrl+K` otherwise).
+ */
+export function getModKeyLabel(nav?: NavigatorWithUAData | null): 'Cmd+K' | 'Ctrl+K' {
+  return isApplePlatform(nav) ? 'Cmd+K' : 'Ctrl+K';
+}
+
 /**
  * Normalizes keyboard event to compare against combo string.
  */
 export function matchesCombo(event: KeyboardEvent, combo: string): boolean {
   if (typeof event.key !== 'string' || event.key.length === 0) return false;
-  const isMac =
-    typeof navigator !== 'undefined' &&
-    /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isMac = isApplePlatform();
 
   const parts = combo
     .split('+')

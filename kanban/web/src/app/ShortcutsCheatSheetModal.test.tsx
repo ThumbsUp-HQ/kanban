@@ -60,4 +60,30 @@ describe('ShortcutsCheatSheetModal', () => {
     expect(document.activeElement).toBe(trigger);
     document.body.removeChild(trigger);
   });
+
+  it('KAN-570: displays Ctrl+K on Linux/Windows and Cmd+K on macOS', () => {
+    const origNav = globalThis.navigator;
+    try {
+      vi.stubGlobal('navigator', {
+        userAgentData: { platform: 'Linux' },
+        platform: 'Linux x86_64',
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+      });
+      const { unmount } = render(<ShortcutsCheatSheetModal isOpen={true} onClose={vi.fn()} />);
+      expect(screen.getByText('Ctrl+K')).toBeDefined();
+      expect(screen.queryByText('Cmd+K')).toBeNull();
+      unmount();
+
+      vi.stubGlobal('navigator', {
+        userAgentData: { platform: 'macOS' },
+        platform: 'MacIntel',
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+      });
+      render(<ShortcutsCheatSheetModal isOpen={true} onClose={vi.fn()} />);
+      expect(screen.getByText('Cmd+K')).toBeDefined();
+      expect(screen.queryByText('Ctrl+K')).toBeNull();
+    } finally {
+      vi.stubGlobal('navigator', origNav);
+    }
+  });
 });

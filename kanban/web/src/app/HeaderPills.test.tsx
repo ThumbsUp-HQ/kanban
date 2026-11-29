@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { HeaderPills, isNonAddressableAccessRoute } from './HeaderPills';
+import { HeaderPills } from './HeaderPills';
 import { ShellPanelsProvider } from './shellPanels';
 import * as ShellPanelsModule from './shellPanels';
 import type { SystemStatus } from './useSystemStatus';
@@ -145,7 +145,7 @@ describe('HeaderPills', () => {
     expect(screen.getByText(/http:\/\/127\.0\.0\.1:11434/)).toBeDefined();
   });
 
-  it('renders 🛡️ access pill with counts and zero redacted names', () => {
+  it('omits 🛡️ access pill from Topbar and returns null when no runtime alerts are active (KAN-570)', () => {
     const manifest = {
       pill_label: 'Project + 2',
       explicit_grant_count: 2,
@@ -155,40 +155,37 @@ describe('HeaderPills', () => {
         workspace_name: 'Engineering',
         project_name: 'Platform Core',
       },
-      users: [{}, {}, {}, {}], // 4 users
-      groups: [{}, {}], // 2 groups
-      agents: [{}], // 1 agent
-      deny_overrides: [{}], // 1 deny override
+      users: [{}, {}, {}, {}],
+      groups: [{}, {}],
+      agents: [{}],
+      deny_overrides: [{}],
       redacted_count: 1,
     };
 
-    render(
+    const prodStatus: SystemStatus = {
+      deployment_mode: 'multi_container',
+      persistent_volume: true,
+      air_gap_mode: false,
+      local_llm_endpoint_host: null,
+    };
+
+    const { container } = render(
       <QueryClientProvider client={queryClient}>
         <ShellPanelsProvider>
-          <HeaderPills accessManifest={manifest} />
+          <HeaderPills
+            systemStatus={prodStatus}
+            accessManifest={manifest}
+            projectId="00000000-0000-0000-0000-000000000002"
+          />
         </ShellPanelsProvider>
       </QueryClientProvider>,
     );
 
-    const accessPill = screen.getByRole('button', { name: 'Access: Project + 2' });
-    expect(accessPill).toBeDefined();
-
-    act(() => {
-      accessPill.focus();
-    });
-
-    expect(screen.getByText('Project: Platform Core')).toBeDefined();
-    expect(
-      screen.getByText('4 users, 2 groups, 1 🤖 agents, 1 🔒 deny rules'),
-    ).toBeDefined();
-    expect(screen.getByText('1 external collaborator(s)')).toBeDefined();
-
-    // Confirm zero secret/redacted names leaked
-    expect(screen.queryByText(/Restricted Principal/)).toBeNull();
-    expect(screen.queryByText(/External Collaborator Name/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Access:/ })).toBeNull();
+    expect(container.querySelector('.kb-header-pills')).toBeNull();
   });
 
-  it('triggers onActivate callbacks opening standalone and access panels', () => {
+  it('triggers onAction callback opening standalone panel without rendering access pill', () => {
     let panelIdCalled = '';
     function DummyPanel({ arg }: { arg?: unknown }): React.JSX.Element {
       panelIdCalled = String(arg);
@@ -196,7 +193,6 @@ describe('HeaderPills', () => {
     }
 
     ShellPanelsModule.registerShellPanel('standalone', DummyPanel);
-    ShellPanelsModule.registerShellPanel('access', DummyPanel);
 
     const status: SystemStatus = {
       deployment_mode: 'standalone',
@@ -226,34 +222,13 @@ describe('HeaderPills', () => {
       warnBtn.click();
     });
     expect(screen.getByTestId('active-panel')).toBeDefined();
-
-    const accessBtn = screen.getByRole('button', { name: 'Access: Project + 2' });
-    act(() => {
-      accessBtn.click();
-    });
-    expect(screen.getByTestId('active-panel')).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Access:/ })).toBeNull();
   });
 
-  it('fetches access manifest from API when accessManifest prop is omitted', async () => {
-    const mockManifest = {
-      pill_label: 'Project + 1',
-      inherited_scope: { project_name: 'Fetched Core' },
-      users: [{}],
-    };
-
-    const getRequestUrl = (input: RequestInfo | URL): string => {
-      if (typeof input === 'string') return input;
-      if (input instanceof URL) return input.href;
-      return input.url;
-    };
-
-    vi.spyOn(window, 'fetch').mockImplementation((url) => {
-      const urlStr = getRequestUrl(url);
-      if (urlStr.includes('/access')) {
-        return Promise.resolve(new Response(JSON.stringify(mockManifest), { status: 200 }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({ deployment_mode: 'prod' }), { status: 200 }));
-    });
+  it('does not fetch /api/v1/objects/*/access when rendered in Topbar', () => {
+    const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), { status: 200 })),
+    );
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -263,36 +238,12 @@ describe('HeaderPills', () => {
       </QueryClientProvider>,
     );
 
-    const accessPill = await screen.findByRole('button', { name: 'Access: Project + 1' });
-    expect(accessPill).toBeDefined();
-  });
-
-  it('handles non-ok access fetch response gracefully', () => {
-    const getRequestUrl = (input: RequestInfo | URL): string => {
-      if (typeof input === 'string') return input;
-      if (input instanceof URL) return input.href;
-      return input.url;
-    };
-
-    vi.spyOn(window, 'fetch').mockImplementation((url) => {
-      const urlStr = getRequestUrl(url);
-      if (urlStr.includes('/access')) {
-        return Promise.resolve(new Response(null, { status: 500 }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({ deployment_mode: 'prod' }), { status: 200 }));
+    const accessCalls = fetchSpy.mock.calls.filter(([input]) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      return urlStr.includes('/access');
     });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ShellPanelsProvider>
-          <HeaderPills projectId="KAN" />
-        </ShellPanelsProvider>
-      </QueryClientProvider>,
-    );
-
-    // Pill is omitted when access fetch fails
-    const accessPill = screen.queryByRole('button', { name: /Access:/ });
-    expect(accessPill).toBeNull();
+    expect(accessCalls).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /Access:/ })).toBeNull();
   });
 
   it('allows dismissing the standalone warning pill in the current session', () => {
@@ -388,18 +339,5 @@ describe('HeaderPills', () => {
 
     getItemSpy.mockRestore();
     setItemSpy.mockRestore();
-  });
-
-  it('covers isNonAddressableAccessRoute helper with all branches', () => {
-    expect(isNonAddressableAccessRoute('')).toBe(false);
-    expect(isNonAddressableAccessRoute('/your-work')).toBe(true);
-    expect(isNonAddressableAccessRoute('/admin/link-auditor')).toBe(true);
-    expect(isNonAddressableAccessRoute('/settings/profile')).toBe(true);
-    expect(isNonAddressableAccessRoute('/drafts')).toBe(true);
-    expect(isNonAddressableAccessRoute('/login')).toBe(true);
-    expect(isNonAddressableAccessRoute('/setup')).toBe(true);
-    expect(isNonAddressableAccessRoute('/activate')).toBe(true);
-    expect(isNonAddressableAccessRoute('/workspaces/settings')).toBe(true);
-    expect(isNonAddressableAccessRoute('/projects/KAN')).toBe(false);
   });
 });

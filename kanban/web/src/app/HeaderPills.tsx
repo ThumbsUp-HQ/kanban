@@ -1,12 +1,11 @@
 /**
- * Topbar Semantic Header Emoji Pills (KB-P3-34, S6.2).
- * Renders Warning, Air-Gap, and Access EmojiHints with full hover elaboration.
+ * Topbar Semantic Header Emoji Pills (KB-P3-34, S6.2, KAN-570).
+ * Renders conditional Warning and Air-Gap EmojiHints with full hover elaboration,
+ * returning null when neither runtime alert is active.
  */
 
 import React, { useState, type JSX } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { EmojiHint } from '../components/emoji/EmojiHint';
-import { qk } from '../api/queryKeys';
 import { useSystemStatus, type SystemStatus } from './useSystemStatus';
 import { useShellPanels } from './shellPanels';
 
@@ -37,26 +36,9 @@ export interface HeaderPillsProps {
 
 export const STANDALONE_DISMISS_KEY = 'kb_dismiss_standalone_warning';
 
-export function isNonAddressableAccessRoute(pathname: string): boolean {
-  if (!pathname) return false;
-  return (
-    pathname === '/your-work' ||
-    pathname.startsWith('/admin') ||
-    pathname.startsWith('/settings') ||
-    pathname.startsWith('/drafts') ||
-    pathname.startsWith('/login') ||
-    pathname.startsWith('/setup') ||
-    pathname.startsWith('/activate') ||
-    pathname.startsWith('/workspaces')
-  );
-}
-
 export function HeaderPills({
   systemStatus: statusOverride,
-  accessManifest: accessOverride,
-  projectId,
-  projectName,
-}: HeaderPillsProps): JSX.Element {
+}: HeaderPillsProps): JSX.Element | null {
   const { openPanel } = useShellPanels();
   const queryStatus = useSystemStatus();
   const status = statusOverride !== undefined ? statusOverride : queryStatus.data;
@@ -81,59 +63,16 @@ export function HeaderPills({
     }
   };
 
-  const currentPathname = typeof window !== 'undefined' ? window.location.pathname : '';
-
-  const accessQuery = useQuery({
-    queryKey: qk.access(projectId ?? 'current'),
-    queryFn: async ({ signal }) => {
-      const res = await fetch(`/api/v1/objects/${encodeURIComponent(projectId ?? '')}/access`, {
-        headers: { Accept: 'application/json' },
-        credentials: 'same-origin',
-        signal,
-      });
-      if (!res.ok) {
-        return null;
-      }
-      return (await res.json()) as AccessManifestData;
-    },
-    enabled:
-      accessOverride === undefined &&
-      Boolean(projectId) &&
-      !isNonAddressableAccessRoute(currentPathname),
-    staleTime: 60000,
-  });
-
-  const manifest = accessOverride !== undefined ? accessOverride : accessQuery.data;
-
   const isStandalone =
     status?.deployment_mode === 'standalone_embedded_pg' ||
     status?.deployment_mode === 'standalone';
 
   const showStorageWarning = isStandalone && !status.persistent_volume && !isDismissed;
-
   const isAirGap = status?.air_gap_mode === true;
 
-  const usersCount = manifest?.users?.length ?? 0;
-  const groupsCount = manifest?.groups?.length ?? 0;
-  const agentsCount = manifest?.agents?.length ?? 0;
-  const denyCount = manifest?.deny_overrides?.length ?? 0;
-  const redactedCount = manifest?.redacted_count ?? 0;
-
-  const usersStr = String(usersCount);
-  const groupsStr = String(groupsCount);
-  const agentsStr = String(agentsCount);
-  const denyStr = String(denyCount);
-  const redactedStr = String(redactedCount);
-
-  const resolvedProjectName =
-    projectName ??
-    manifest?.inherited_scope?.project_name ??
-    'Platform Core';
-
-  const scopeLabel =
-    manifest?.pill_label ??
-    manifest?.inherited_scope?.scope_label ??
-    'Project';
+  if (!showStorageWarning && !isAirGap) {
+    return null;
+  }
 
   return (
     <div className="kb-header-pills">
@@ -184,28 +123,6 @@ export function HeaderPills({
                 Local model endpoint:{' '}
                 {status.local_llm_endpoint_host ?? 'visible to server admins only'}
               </div>
-            </div>
-          }
-        />
-      )}
-
-      {/* 3. Access transparency pill */}
-      {manifest && (
-        <EmojiHint
-          kind="access"
-          variant="interactive"
-          label={`Access: ${scopeLabel}`}
-          activateLabel="Open Access Inspector"
-          onActivate={() => { openPanel('access', projectId); }}
-          content={
-            <div className="kb-pill-content">
-              <div>Project: {resolvedProjectName}</div>
-              <div>
-                {`${usersStr} users, ${groupsStr} groups, ${agentsStr} 🤖 agents, ${denyStr} 🔒 deny rules`}
-              </div>
-              {redactedCount > 0 && (
-                <div>{`${redactedStr} external collaborator(s)`}</div>
-              )}
             </div>
           }
         />

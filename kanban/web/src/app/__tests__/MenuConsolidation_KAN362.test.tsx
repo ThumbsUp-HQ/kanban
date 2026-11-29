@@ -375,7 +375,7 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
       { testId: 'topbar-admin-oauth-link', label: 'OAuth 2.1 Clients', path: '/admin/oauth' },
       { testId: 'topbar-admin-standalone-link', label: 'System Storage, Backups & Deployment', path: '/admin/standalone' },
       { testId: 'topbar-link-auditor-link', label: 'Diagnostics & Link Inspector', path: '/admin/diagnostics' },
-      { testId: 'topbar-avatar-docs-link', label: 'Documentation', path: '/docs' },
+      { testId: 'topbar-avatar-docs-link', label: 'Documentation Center', path: '/docs' },
       { testId: 'topbar-about-link', label: 'About 👍kanban', path: '/about' },
       { testId: 'topbar-personal-settings-link', label: 'Personal Profile & Security', path: '/settings/profile' },
       { testId: 'topbar-mcp-studio-link', label: 'Bot Keys & MCP Tools', path: '/settings/mcp' },

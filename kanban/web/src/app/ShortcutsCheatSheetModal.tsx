@@ -8,6 +8,7 @@ import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
 } from '../hooks/useBackdropDismiss';
+import { getModKeyLabel } from './shortcuts';
 import './ShortcutsCheatSheetModal.css';
 
 export interface ShortcutsCheatSheetModalProps {
@@ -21,19 +22,21 @@ interface ShortcutEntry {
   category: 'Navigation' | 'Board & Work Items' | 'Actions';
 }
 
-const SHORTCUTS_LIST: readonly ShortcutEntry[] = [
-  { combo: 'Cmd/Ctrl + K', description: 'Open command palette & hybrid search', category: 'Navigation' },
-  { combo: '[', description: 'Toggle sidebar navigation rail', category: 'Navigation' },
-  { combo: '?', description: 'Open keyboard shortcuts cheat sheet', category: 'Navigation' },
-  { combo: 'Esc', description: 'Close open dialog, drawer, or palette', category: 'Navigation' },
-  { combo: 'J', description: 'Move focus down to next work item', category: 'Board & Work Items' },
-  { combo: 'K', description: 'Move focus up to previous work item', category: 'Board & Work Items' },
-  { combo: 'H', description: 'Move focus left across board columns', category: 'Board & Work Items' },
-  { combo: 'L', description: 'Move focus right across board columns', category: 'Board & Work Items' },
-  { combo: 'X', description: 'Toggle work item selection (Shift+X for range)', category: 'Board & Work Items' },
-  { combo: 'C', description: 'Quick create new work item', category: 'Actions' },
-  { combo: '/', description: 'Focus work items filter search bar', category: 'Actions' },
-];
+function getShortcutsList(modKeyLabel: 'Cmd+K' | 'Ctrl+K'): readonly ShortcutEntry[] {
+  return [
+    { combo: modKeyLabel, description: 'Open command palette & hybrid search', category: 'Navigation' },
+    { combo: '[', description: 'Toggle sidebar navigation rail', category: 'Navigation' },
+    { combo: '?', description: 'Open keyboard shortcuts cheat sheet', category: 'Navigation' },
+    { combo: 'Esc', description: 'Close open dialog, drawer, or palette', category: 'Navigation' },
+    { combo: 'J', description: 'Move focus down to next work item', category: 'Board & Work Items' },
+    { combo: 'K', description: 'Move focus up to previous work item', category: 'Board & Work Items' },
+    { combo: 'H', description: 'Move focus left across board columns', category: 'Board & Work Items' },
+    { combo: 'L', description: 'Move focus right across board columns', category: 'Board & Work Items' },
+    { combo: 'X', description: 'Toggle work item selection (Shift+X for range)', category: 'Board & Work Items' },
+    { combo: 'C', description: 'Quick create new work item', category: 'Actions' },
+    { combo: '/', description: 'Focus work items filter search bar', category: 'Actions' },
+  ];
+}
 
 export function ShortcutsCheatSheetModal({
   isOpen,
@@ -76,6 +79,7 @@ export function ShortcutsCheatSheetModal({
   if (!isOpen) return null;
 
   const categories = ['Navigation', 'Board & Work Items', 'Actions'] as const;
+  const shortcutsList = getShortcutsList(getModKeyLabel());
 
   return (
     <div
@@ -112,7 +116,7 @@ export function ShortcutsCheatSheetModal({
 
         <div className="kb-shortcuts-body">
           {categories.map((cat) => {
-            const items = SHORTCUTS_LIST.filter((s) => s.category === cat);
+            const items = shortcutsList.filter((s) => s.category === cat);
             return (
               <section key={cat} className="kb-shortcuts-section">
                 <h3 className="kb-shortcuts-section-heading">{cat}</h3>

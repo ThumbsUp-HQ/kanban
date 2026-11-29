@@ -4,6 +4,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Topbar, resolveDisplayHandle } from './Topbar';
+import { getModKeyLabel } from './shortcuts';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import { ShellPanelsProvider } from './shellPanels';
 
@@ -45,8 +46,10 @@ describe('Topbar', () => {
     expect(screen.getByText('(7)')).toBeDefined();
 
     // Search trigger
-    const searchBtn = screen.getByRole('button', { name: 'Search... (Cmd+K)' });
+    const modLabel = getModKeyLabel();
+    const searchBtn = screen.getByRole('button', { name: `System Search (${modLabel})` });
     expect(searchBtn).toBeDefined();
+    expect(searchBtn.getAttribute('aria-keyshortcuts')).toBe('Control+K Meta+K');
     act(() => {
       searchBtn.click();
     });
@@ -917,7 +920,7 @@ describe('Topbar', () => {
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
             <ShellPanelsProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
                 <Topbar />
               </MemoryRouter>
             </ShellPanelsProvider>
@@ -929,13 +932,76 @@ describe('Topbar', () => {
       expect(header?.classList.contains('kb-topbar')).toBe(true);
       expect(header?.classList.contains('topbar')).toBe(true);
 
-      const searchCenter = container.querySelector('.topbar__search');
-      expect(searchCenter).not.toBeNull();
-      expect(searchCenter?.classList.contains('kb-topbar-center')).toBe(true);
+      const children = Array.from(header?.children ?? []);
+      expect(children.map((c) => c.classList[0])).toEqual([
+        'kb-topbar-left',
+        'kb-topbar-views',
+        'kb-topbar-spacer',
+        'kb-topbar-right',
+      ]);
+
+      const searchWrap = container.querySelector('.topbar__search');
+      expect(searchWrap).not.toBeNull();
+      expect(searchWrap?.classList.contains('kb-topbar-search')).toBe(true);
 
       const rightSection = container.querySelector('.topbar__right');
       expect(rightSection).not.toBeNull();
       expect(rightSection?.classList.contains('kb-topbar-right')).toBe(true);
+      expect(screen.queryByTestId('topbar-docs-link')).toBeNull();
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+    });
+
+    it('KAN-570: renders host-OS hotkey label (Ctrl+K on Linux/Windows, Cmd+K on macOS) and Documentation Center in Me-Menu', () => {
+      const origNav = globalThis.navigator;
+      try {
+        vi.stubGlobal('navigator', {
+          userAgentData: { platform: 'Linux' },
+          platform: 'Linux x86_64',
+          userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        });
+        const { unmount } = render(
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider>
+              <ShellPanelsProvider>
+                <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                  <Topbar />
+                </MemoryRouter>
+              </ShellPanelsProvider>
+            </ThemeProvider>
+          </QueryClientProvider>,
+        );
+        expect(screen.getByRole('button', { name: 'System Search (Ctrl+K)' })).toBeDefined();
+        expect(screen.getByText('Ctrl+K')).toBeDefined();
+        unmount();
+
+        vi.stubGlobal('navigator', {
+          userAgentData: { platform: 'macOS' },
+          platform: 'MacIntel',
+          userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        });
+        render(
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider>
+              <ShellPanelsProvider>
+                <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                  <Topbar />
+                </MemoryRouter>
+              </ShellPanelsProvider>
+            </ThemeProvider>
+          </QueryClientProvider>,
+        );
+        expect(screen.getByRole('button', { name: 'System Search (Cmd+K)' })).toBeDefined();
+        expect(screen.getByText('Cmd+K')).toBeDefined();
+
+        const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+        act(() => {
+          avatarBtn.click();
+        });
+        const docsMenuItem = screen.getByTestId('topbar-avatar-docs-link');
+        expect(docsMenuItem.textContent).toContain('Documentation Center');
+      } finally {
+        vi.stubGlobal('navigator', origNav);
+      }
     });
 
     it('invalidates system status queries upon receiving kb:system-status-changed event', () => {

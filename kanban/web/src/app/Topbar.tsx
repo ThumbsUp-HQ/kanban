@@ -25,6 +25,7 @@ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
 import type { EntityIconType } from '../components/entity/EntityAvatar';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+import { getModKeyLabel } from './shortcuts';
 import './Topbar.css';
 
 export interface TopbarUser {
@@ -138,6 +139,7 @@ export function Topbar({
     showLayoutOverride ??
     (locationPathname.includes('/issues') &&
       !/\/issues\/[A-Z0-9]+-[0-9]+/.exec(locationPathname));
+  const modKeyLabel = getModKeyLabel();
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
@@ -305,24 +307,17 @@ export function Topbar({
         />
       </div>
 
-      {/* Center: Search Trigger Styled as Input */}
-      <div className="kb-topbar-center topbar__search">
-        <button
-          type="button"
-          className="kb-search-trigger"
-          aria-label="Search... (Cmd+K)"
-          aria-keyshortcuts="Meta+K Control+K"
-          onClick={onOpenPalette}
-        >
-          <div className="kb-search-trigger-content">
-            <span aria-hidden="true">🔍</span>
-            <span className="kb-search-trigger-text">Search...</span>
-          </div>
-          <kbd className="kb-search-kbd">Cmd+K</kbd>
-        </button>
-      </div>
+      {/* Left-adjacent: Layout Switcher Views */}
+      {isIssuesRoute && (
+        <div className="kb-topbar-views">
+          <LayoutSwitcher />
+        </div>
+      )}
 
-      {/* Right: Header Pills, Layout Switcher & Avatar Menu */}
+      {/* Flexible Spacer */}
+      <div className="kb-topbar-spacer" aria-hidden="true" />
+
+      {/* Right: Runtime Alerts, System Search, Notifications Bell & Me-Menu */}
       <div className="kb-topbar-right topbar__right">
         <HeaderPills
           projectId={projectId ?? projectKey}
@@ -331,17 +326,22 @@ export function Topbar({
           systemStatus={systemStatus}
         />
 
-        {isIssuesRoute && <LayoutSwitcher />}
-
-        <Link
-          to="/docs"
-          className="kb-topbar-docs-btn"
-          data-testid="topbar-docs-link"
-          title="Documentation Center"
-          aria-label="Documentation Center"
-        >
-          <span aria-hidden="true">&#128214;</span>
-        </Link>
+        <div className="kb-topbar-search topbar__search">
+          <button
+            type="button"
+            className="kb-search-trigger"
+            data-testid="topbar-system-search-trigger"
+            aria-label={`System Search (${modKeyLabel})`}
+            aria-keyshortcuts="Control+K Meta+K"
+            onClick={onOpenPalette}
+          >
+            <span className="kb-search-trigger-content">
+              <span aria-hidden="true">🔍</span>
+              <span className="kb-search-trigger-text">System Search</span>
+            </span>
+            <kbd className="kb-search-kbd">{modKeyLabel}</kbd>
+          </button>
+        </div>
 
         <NotificationsBell />
 
@@ -679,7 +679,7 @@ export function Topbar({
                   <span aria-hidden="true" className="kb-avatar-menu-icon">
                     📖
                   </span>
-                  Documentation
+                  Documentation Center
                 </span>
               </Link>
 

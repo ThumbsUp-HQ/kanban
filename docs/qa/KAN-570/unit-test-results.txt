@@ -1,0 +1,78 @@
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
+> vitest run --coverage src/app/shortcuts.test.ts src/app/Topbar.test.tsx src/app/HeaderPills.test.tsx src/app/Sidebar.test.tsx src/app/__tests__/LayoutSwitcherOverflow.test.tsx src/app/__tests__/MenuConsolidation_KAN363.test.tsx src/features/a11y/kanba226A11y.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/app/shortcuts.test.ts (11 tests) 73ms
+ ✓ src/app/HeaderPills.test.tsx (11 tests) 402ms
+ ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 595ms
+ ✓ src/features/a11y/kanba226A11y.test.tsx (19 tests) 1119ms
+   ✓ KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite (19)
+     ✓ 1. Cyclic Focus Traps and aria-modal="true" on Modals & Drawers (3)
+       ✓ QuickCreateIssueModal enforces role="dialog", aria-modal="true", and cyclic Tab / Shift+Tab focus trap 394ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 1101ms
+   ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
+     ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
+       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 533ms
+ ✓ src/app/Topbar.test.tsx (26 tests) 3220ms
+   ✓ Topbar (26)
+     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 371ms
+     ✓ navigates via avatar menu admin links and closes menu on click 1249ms
+ ✓ src/app/Sidebar.test.tsx (33 tests) 5623ms
+   ✓ Sidebar (33)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 668ms
+     ✓ sets aria-current on active workspace and project subitem links 1059ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 361ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 357ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 366ms
+
+ Test Files  7 passed (7)
+      Tests  123 passed (123)
+   Start at  12:12:30
+   Duration  7.52s (tests 51%, environment 30%, import 13%, transform 4%, worker 2%)
+
+ % Coverage report from v8
+-----------------|---------|----------|---------|---------|-------------------
+File             | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-----------------|---------|----------|---------|---------|-------------------
+All files        |   98.66 |    96.32 |   97.87 |   99.52 |                   
+ HeaderPills.tsx |     100 |    95.23 |     100 |     100 | 58                
+ Topbar.tsx      |   97.58 |    94.21 |   96.96 |   99.14 | 369               
+ shortcuts.ts    |     100 |    99.02 |     100 |     100 | 148               
+-----------------|---------|----------|---------|---------|-------------------
+
+> @kanban/web@0.1.0 test /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
+> vitest run src/styles/tokens.test.ts src/styles/__tests__/cssTokensAudit.test.ts src/app/ShortcutsCheatSheetModal.test.tsx src/app/__tests__/MenuConsolidation_KAN362.test.tsx src/app/__tests__/MenuConsolidation.test.tsx src/app/AppShell.test.tsx src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 21ms
+ ✓ src/styles/tokens.test.ts (4 tests) 15ms
+ ✓ src/app/ShortcutsCheatSheetModal.test.tsx (5 tests) 273ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 435ms
+ ✓ src/app/AppShell.test.tsx (11 tests) 1422ms
+   ✓ AppShell (11)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 432ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 1316ms
+ ✓ src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx (54 tests) 3889ms
+   ✓ StandaloneStatusPanel (24)
+     ✓ Case 4: renders exact ephemeral warning and copies docker run command when persistent_volume is false 367ms
+     ✓ KANBA-208: covers edge branches including non-admin backup tab, verify/restore errors, run-now success, and malformed json error 470ms
+
+ Test Files  7 passed (7)
+      Tests  133 passed (133)
+   Start at  12:12:38
+   Duration  5.42s (environment 39%, tests 39%, import 16%, transform 5%)
+
+
+Running 3 tests using 3 workers
+
+  ✓  3 [desktop] › e2e/app/backdrop-press-release.spec.ts:199:3 › KAN-559 Press-and-Release Backdrop Dismissal › 02: CommandPalette retains on sloppy drag from search input to scrim and closes on clean scrim click (2.1s)
+  ✓  2 [desktop] › e2e/app/backdrop-press-release.spec.ts:81:3 › KAN-559 Press-and-Release Backdrop Dismissal › 01: sloppy highlight drag onto scrim retains CreateProjectModal (light + dark) and clean outside click dismisses (2.4s)
+  ✓  1 [desktop] › e2e/topbar-rearrange-search-shield-docs.spec.ts:215:3 › KAN-570: Topbar Rearrange, OS-Hotkey System Search, Shield in Sidebar, Docs in Me-Menu › captures all 12 verification screenshots and records DOM/coordinate parity (3.6s)
+
+  3 passed (37.5s)
