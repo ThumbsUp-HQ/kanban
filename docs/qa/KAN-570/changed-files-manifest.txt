@@ -3,6 +3,7 @@ A	docs/qa/KAN-570/build-check.txt
 A	docs/qa/KAN-570/changed-files-manifest.txt
 A	docs/qa/KAN-570/git-diff.patch
 A	docs/qa/KAN-570/message-to-reality-checker.md
+A	docs/qa/KAN-570/reality-checker-report.md
 A	docs/qa/KAN-570/screenshots/memenu-closed-1440x900.png
 A	docs/qa/KAN-570/screenshots/memenu-open-docs-center-after-1440x900.png
 A	docs/qa/KAN-570/screenshots/shortcuts-modal-linux-vs-macos-1440x900.png
