@@ -1,5 +1,5 @@
 diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
-index d56c6bf1..ea6aaf5b 100644
+index d56c6bf1..e00fc00f 100644
 --- a/deploy/caddy/Caddyfile
 +++ b/deploy/caddy/Caddyfile
 @@ -10,7 +10,7 @@
@@ -7,13 +7,13 @@ index d56c6bf1..ea6aaf5b 100644
  
  	header {
 -		Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
-+		?Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
++		?Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
  		Strict-Transport-Security "max-age=63072000; includeSubDomains"
  		X-Content-Type-Options "nosniff"
  		Referrer-Policy "no-referrer"
 diff --git a/docs/qa/KAN-561/api-specialist-review.md b/docs/qa/KAN-561/api-specialist-review.md
 new file mode 100644
-index 00000000..21f89526
+index 00000000..b8d08c1e
 --- /dev/null
 +++ b/docs/qa/KAN-561/api-specialist-review.md
 @@ -0,0 +1,62 @@
@@ -57,7 +57,7 @@ index 00000000..21f89526
 +  - `_process_svg` extracts positive integer pixel dimensions from `width`/`height` or falls back to `viewBox` (`_parse_svg_px_dimension`).
 +- **SVG Serving & CSP Narrowing (`attachments.py`, `headers.py`, `deploy/caddy/Caddyfile`):**
 +  - Both `/attachments/{id}` and `/attachments/{id}/content` return `Content-Security-Policy: default-src 'none'; sandbox`, `Vary: Sec-Fetch-Dest`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private, max-age=300`, and serve `Content-Disposition: inline` ONLY when `Sec-Fetch-Dest: image` and `download != "1"` (defaulting to `attachment` otherwise).
-+  - Global CSP in both `kanban/security/headers.py` (line 35) and `deploy/caddy/Caddyfile` (line 13) narrows `img-src` from `data:` to `img-src 'self' blob: data:image/png data:image/webp;`, blocking `data:image/svg+xml` image URI vectors.
++  - Global CSP in `kanban/security/headers.py` (line 35) and `deploy/caddy/Caddyfile` (line 13) preserves valid W3C CSP3 `img-src 'self' blob: data:;` (preventing Chrome QR/data-URI rejection per `KANBA-164..170`) while switching Caddy to `?Content-Security-Policy` and `SecurityHeadersMiddleware` route-CSP passthrough so served SVGs carry `Content-Security-Policy: default-src 'none'; sandbox` and `SafeMarkdownPreview`/`mediaUrlResolver` block `data:image/svg+xml` in user Markdown.
 +
 +### C. Done-State Comments, Archived Read-Only Guard, and Gate Lease Release (`comments.py`, `issues.py`, `async_gate.py`)
 +- **Issue-Scoped ACLs & Archived Issue Protection (`kanban/services/comments.py` & `kanban/services/issues.py`):**
@@ -144,10 +144,10 @@ index 00000000..d98a1682
 +✓ built in 1.48s
 diff --git a/docs/qa/KAN-561/changed-files-manifest.txt b/docs/qa/KAN-561/changed-files-manifest.txt
 new file mode 100644
-index 00000000..609221a3
+index 00000000..ad5efe31
 --- /dev/null
 +++ b/docs/qa/KAN-561/changed-files-manifest.txt
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +M	deploy/caddy/Caddyfile
 +A	docs/qa/KAN-561/api-specialist-review.md
 +A	docs/qa/KAN-561/build-check.txt
@@ -159,6 +159,7 @@ index 00000000..609221a3
 +A	docs/qa/KAN-561/screenshots/desktop-split-done-svg-light-1440x900.png
 +A	docs/qa/KAN-561/screenshots/mobile-390x844.png
 +A	docs/qa/KAN-561/screenshots/tablet-768x1024.png
++A	docs/qa/KAN-561/ui-specialist-review.md
 +A	docs/qa/KAN-561/unit-test-results.txt
 +M	kanban/api/v1/attachments.py
 +M	kanban/attachments/raster.py
@@ -202,7 +203,7 @@ index 00000000..609221a3
 +M	kanban/workflows/async_gate.py
 diff --git a/docs/qa/KAN-561/message-to-reality-checker.md b/docs/qa/KAN-561/message-to-reality-checker.md
 new file mode 100644
-index 00000000..db9ddfc2
+index 00000000..af4e2882
 --- /dev/null
 +++ b/docs/qa/KAN-561/message-to-reality-checker.md
 @@ -0,0 +1,52 @@
@@ -226,7 +227,7 @@ index 00000000..db9ddfc2
 +   - `kanban/api/v1/attachments.py`: Pre-stream project check allows `Capability.COMMENT | Capability.EDIT` (`issue:comment | field:attach_files`), issue-targeted uploads enforce `VIEW` anti-enumeration `404` -> `archived_at` `409 ISSUE_ARCHIVED` -> `COMMENT + issue:comment` (no `EDIT` or `IssueLease` required on `Done`), non-issue uploads still enforce `EDIT + field:attach_files`, dev HMAC fallback restricted to `PYTEST_CURRENT_TEST`, and SVG responses emit `Content-Security-Policy: default-src 'none'; sandbox` + `Vary: Sec-Fetch-Dest`.
 +   - `kanban/attachments/sniff.py`, `raster.py`, `content/svg_sanitizer.py`: Safe XML preamble parsing (`_strip_svg_preamble`), `DEFAULT_MAX_SVG_BYTES` (`2 MiB`) enforcement -> `413 PAYLOAD_TOO_LARGE`, benign external-less DOCTYPE handling with strict entity/DTD/PI rejection (`422 SVG_UNSAFE`), and CSS hex-escape decoding before `url()`/`@import` checks.
 +   - `kanban/services/issues.py`, `services/comments.py`, `workflows/async_gate.py`: Object-scoped `evaluate_granular_permissions(..., object_id=issue.id)`, `409 ISSUE_ARCHIVED` guard on comments, and `release_issue_lease()` invoked before mutating `issue.state_id` into `completed` states.
-+   - `kanban/security/headers.py` & `deploy/caddy/Caddyfile`: Tightened `img-src` to `'self' blob: data:image/png data:image/webp;` and switched Caddy `Content-Security-Policy` to `?Content-Security-Policy` so upstream SVG sandbox CSP is preserved.
++   - `kanban/security/headers.py` & `deploy/caddy/Caddyfile`: Preserved valid W3C CSP3 `img-src 'self' blob: data:;` (per `KANBA-164..170` browser scheme-source grammar) while switching Caddy `Content-Security-Policy` to `?Content-Security-Policy` and `SecurityHeadersMiddleware` route-CSP passthrough so upstream SVG `Content-Security-Policy: default-src 'none'; sandbox` is preserved.
 +
 +## Observed Verification Results (Post-Final-Edit)
 +
@@ -2953,19 +2954,6 @@ index 3531ceb5..849856a2 100644
      return stripped
  
  
-diff --git a/kanban/security/headers.py b/kanban/security/headers.py
-index cfd963a1..aad113b7 100644
---- a/kanban/security/headers.py
-+++ b/kanban/security/headers.py
-@@ -32,7 +32,7 @@ CSP_POLICY: Final[str] = (
-     "script-src 'self'; "
-     "worker-src 'self'; "
-     "style-src 'self'; "
--    "img-src 'self' blob: data:; "
-+    "img-src 'self' blob: data:image/png data:image/webp; "
-     "font-src 'self'; "
-     "connect-src 'self' wss:; "
-     "media-src 'self'; "
 diff --git a/kanban/services/comments.py b/kanban/services/comments.py
 index 79744d55..8cf2b45b 100644
 --- a/kanban/services/comments.py
@@ -3145,7 +3133,7 @@ index cd8ad279..7f9531f7 100644
 +    assert r_del.status_code == 409
 +    assert r_del.json()["code"] == "ISSUE_ARCHIVED"
 diff --git a/kanban/tests/attachments/test_attachments_api.py b/kanban/tests/attachments/test_attachments_api.py
-index b72c1196..5aa73d43 100644
+index b72c1196..361ffed0 100644
 --- a/kanban/tests/attachments/test_attachments_api.py
 +++ b/kanban/tests/attachments/test_attachments_api.py
 @@ -12,6 +12,8 @@ from PIL import Image
@@ -3368,7 +3356,7 @@ index b72c1196..5aa73d43 100644
 +        )
 +        dummy_req = type("DummyReq", (), {"app": app})()
 +        with pytest.raises(ProblemException) as exc_km:
-+            get_attachment_service(dummy_req)  # type: ignore[arg-type]
++            get_attachment_service(dummy_req)
 +        assert exc_km.value.status == 500
 +        assert exc_km.value.code == "KEY_MATERIAL_UNAVAILABLE"
 +    finally:
@@ -3406,7 +3394,7 @@ index b72c1196..5aa73d43 100644
 +        app.state.key_material = None
 +        app.state.attachment_blob_store = None
 +        monkeypatch.setattr("kanban.security.keys.load_key_material", lambda: km)
-+        svc = get_attachment_service(type("DummyReq", (), {"app": app})())  # type: ignore[arg-type]
++        svc = get_attachment_service(type("DummyReq", (), {"app": app})())
 +        assert svc.session_hmac_key == km.session_hmac_key
 +    finally:
 +        app.state.attachment_service = saved_svc
@@ -3783,15 +3771,14 @@ index 40a11ae8..1483a0d9 100644
 +    assert "color=" not in report.output_svg
 +    assert "evil.example" not in report.output_svg
 diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
-index 36d86a9f..9e10d2e0 100644
+index 36d86a9f..25466a2a 100644
 --- a/kanban/tests/security/test_headers.py
 +++ b/kanban/tests/security/test_headers.py
-@@ -61,7 +61,7 @@ async def test_security_headers_present_and_manifest_src(dummy_dist: Path) -> No
-             csp = resp.headers.get("content-security-policy")
+@@ -62,6 +62,7 @@ async def test_security_headers_present_and_manifest_src(dummy_dist: Path) -> No
              assert csp == CSP_POLICY
              assert "manifest-src 'self';" in (csp or "")
--            assert "img-src 'self' blob: data:;" in (csp or "")
-+            assert "img-src 'self' blob: data:image/png data:image/webp;" in (csp or "")
+             assert "img-src 'self' blob: data:;" in (csp or "")
++            assert "data:image/" not in (csp or "")
              assert resp.headers.get("x-content-type-options") == "nosniff"
              assert resp.headers.get("referrer-policy") == "no-referrer"
              assert resp.headers.get("x-frame-options") == "DENY"

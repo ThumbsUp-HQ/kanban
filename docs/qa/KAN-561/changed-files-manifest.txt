@@ -15,7 +15,6 @@ M	kanban/api/v1/attachments.py
 M	kanban/attachments/raster.py
 M	kanban/attachments/sniff.py
 M	kanban/content/svg_sanitizer.py
-M	kanban/security/headers.py
 M	kanban/services/comments.py
 M	kanban/services/issues.py
 M	kanban/tests/api/test_comments.py

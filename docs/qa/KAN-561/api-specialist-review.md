@@ -38,7 +38,7 @@
   - `_process_svg` extracts positive integer pixel dimensions from `width`/`height` or falls back to `viewBox` (`_parse_svg_px_dimension`).
 - **SVG Serving & CSP Narrowing (`attachments.py`, `headers.py`, `deploy/caddy/Caddyfile`):**
   - Both `/attachments/{id}` and `/attachments/{id}/content` return `Content-Security-Policy: default-src 'none'; sandbox`, `Vary: Sec-Fetch-Dest`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private, max-age=300`, and serve `Content-Disposition: inline` ONLY when `Sec-Fetch-Dest: image` and `download != "1"` (defaulting to `attachment` otherwise).
-  - Global CSP in both `kanban/security/headers.py` (line 35) and `deploy/caddy/Caddyfile` (line 13) narrows `img-src` from `data:` to `img-src 'self' blob: data:image/png data:image/webp;`, blocking `data:image/svg+xml` image URI vectors.
+  - Global CSP in `kanban/security/headers.py` (line 35) and `deploy/caddy/Caddyfile` (line 13) preserves valid W3C CSP3 `img-src 'self' blob: data:;` (preventing Chrome QR/data-URI rejection per `KANBA-164..170`) while switching Caddy to `?Content-Security-Policy` and `SecurityHeadersMiddleware` route-CSP passthrough so served SVGs carry `Content-Security-Policy: default-src 'none'; sandbox` and `SafeMarkdownPreview`/`mediaUrlResolver` block `data:image/svg+xml` in user Markdown.
 
 ### C. Done-State Comments, Archived Read-Only Guard, and Gate Lease Release (`comments.py`, `issues.py`, `async_gate.py`)
 - **Issue-Scoped ACLs & Archived Issue Protection (`kanban/services/comments.py` & `kanban/services/issues.py`):**
