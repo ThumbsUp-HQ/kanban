@@ -1,0 +1,48 @@
+=== alembic -c database/alembic.ini heads ===
+p6_26_entity_icons_and_general_ws (head)
+
+=== kanban-ctl db check-migrations --static-only ===
+OK: All 88 migrations valid. Single head: p6_26_entity_icons_and_general_ws
+
+=== Alembic upgrade p6_25 -> head succeeded ===
+=== Post-upgrade workspaces backfill check ===
+{'slug': 'default', 'name': 'General', 'icon_type': 'emoji', 'icon_emoji': '👍', 'icon_storage_key': None, 'icon_content_type': None, 'sha_len': None}
+{'slug': 'eng-core', 'name': 'Engineering Core', 'icon_type': 'letters', 'icon_emoji': None, 'icon_storage_key': None, 'icon_content_type': None, 'sha_len': None}
+=== Post-upgrade workspace_settings display_name sync check ===
+{'slug': 'default', 'display_name': 'General'}
+{'slug': 'eng-core', 'display_name': 'Engineering Core'}
+=== Table workspaces: icon_* columns ===
+  icon_type: text nullable=NO default='letters'::text
+  icon_emoji: text nullable=YES default=None
+  icon_storage_key: text nullable=YES default=None
+  icon_content_type: text nullable=YES default=None
+  icon_sha256: bytea nullable=YES default=None
+=== Table workspaces: icon CHECK constraints ===
+  chk_workspaces_icon_content_type: CHECK (((icon_content_type IS NULL) OR (icon_content_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text, 'image/svg+xml'::text]))))
+  chk_workspaces_icon_emoji_len: CHECK (((icon_emoji IS NULL) OR ((octet_length(icon_emoji) >= 1) AND (octet_length(icon_emoji) <= 32))))
+  chk_workspaces_icon_invariants: CHECK ((((icon_type = 'letters'::text) AND (icon_emoji IS NULL) AND (icon_storage_key IS NULL) AND (icon_content_type IS NULL) AND (icon_sha256 IS NULL)) OR ((icon_type = 'emoji'::text) AND (icon_emoji IS NOT NULL) AND (icon_storage_key IS NULL) AND (icon_content_type IS NULL) AND (icon_sha256 IS NULL)) OR ((icon_type = 'image'::text) AND (icon_emoji IS NULL) AND (icon_storage_key IS NOT NULL) AND (icon_content_type IS NOT NULL) AND (icon_sha256 IS NOT NULL))))
+  chk_workspaces_icon_sha256_len: CHECK (((icon_sha256 IS NULL) OR (octet_length(icon_sha256) = 32)))
+  chk_workspaces_icon_storage_key: CHECK (((icon_storage_key IS NULL) OR (icon_storage_key ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'::text)))
+  chk_workspaces_icon_type: CHECK ((icon_type = ANY (ARRAY['letters'::text, 'emoji'::text, 'image'::text])))
+=== Table projects: icon_* columns ===
+  icon_type: text nullable=NO default='letters'::text
+  icon_emoji: text nullable=YES default=None
+  icon_storage_key: text nullable=YES default=None
+  icon_content_type: text nullable=YES default=None
+  icon_sha256: bytea nullable=YES default=None
+=== Table projects: icon CHECK constraints ===
+  chk_projects_icon_content_type: CHECK (((icon_content_type IS NULL) OR (icon_content_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text, 'image/svg+xml'::text]))))
+  chk_projects_icon_emoji_len: CHECK (((icon_emoji IS NULL) OR ((octet_length(icon_emoji) >= 1) AND (octet_length(icon_emoji) <= 32))))
+  chk_projects_icon_invariants: CHECK ((((icon_type = 'letters'::text) AND (icon_emoji IS NULL) AND (icon_storage_key IS NULL) AND (icon_content_type IS NULL) AND (icon_sha256 IS NULL)) OR ((icon_type = 'emoji'::text) AND (icon_emoji IS NOT NULL) AND (icon_storage_key IS NULL) AND (icon_content_type IS NULL) AND (icon_sha256 IS NULL)) OR ((icon_type = 'image'::text) AND (icon_emoji IS NULL) AND (icon_storage_key IS NOT NULL) AND (icon_content_type IS NOT NULL) AND (icon_sha256 IS NOT NULL))))
+  chk_projects_icon_sha256_len: CHECK (((icon_sha256 IS NULL) OR (octet_length(icon_sha256) = 32)))
+  chk_projects_icon_storage_key: CHECK (((icon_storage_key IS NULL) OR (icon_storage_key ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'::text)))
+  chk_projects_icon_type: CHECK ((icon_type = ANY (ARRAY['letters'::text, 'emoji'::text, 'image'::text])))
+=== PostgreSQL SECURITY DEFINER RPCs ===
+  kb_auth.setup_consume_and_create_admin(p_token_hmac bytea, p_username text, p_display_name text, p_email text, p_password_hash text) owner=kb_auth_owner secdef=True
+  kb_auth.workspace_get_icon(p_workspace_id uuid, p_principal_id uuid) owner=kb_auth_owner secdef=True
+  kb_auth.workspace_is_admin(p_workspace_id uuid, p_principal_id uuid) owner=kb_auth_owner secdef=True
+  kb_auth.workspace_set_icon(p_workspace_id uuid, p_principal_id uuid, p_icon_type text, p_icon_emoji text, p_icon_storage_key text, p_icon_content_type text, p_icon_sha256 bytea) owner=kb_auth_owner secdef=True
+  public.kb_auth_create_workspace(p_name text, p_slug text, p_creator_principal_id uuid, p_icon_type text, p_icon_emoji text) owner=kanban_migrator secdef=True
+  public.kb_auth_list_user_workspaces(p_principal_id uuid) owner=kb_auth_owner secdef=True
+=== Downgrade head -> p6_25_drop_mcp_read_taint succeeded; remaining icon_* cols: 0 ===
+=== Re-upgrade p6_25_drop_mcp_read_taint -> head succeeded (100% reversible) ===

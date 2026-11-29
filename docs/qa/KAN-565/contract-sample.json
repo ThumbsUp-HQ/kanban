@@ -1,0 +1,147 @@
+{
+  "WorkspaceResponse_image": {
+    "id": "01a2280b-a3ee-72ea-b7b3-b505dead37be",
+    "name": "General",
+    "slug": "default",
+    "is_current": true,
+    "role": "WORKSPACE_ADMIN",
+    "icon_type": "image",
+    "icon_emoji": null,
+    "icon_url": "/api/v1/workspaces/01a2280b-a3ee-72ea-b7b3-b505dead37be/icon?v=91cea0f77b41"
+  },
+  "ProjectResponse_image_with_workspace_meta": {
+    "id": "01a2280b-a407-71a0-8fc2-7b3e894a3ce8",
+    "identifier": "KANBA",
+    "name": "Core Kanban",
+    "description_markdown": "",
+    "modules_enabled": false,
+    "skip_loaded_sequence_numbers": false,
+    "default_module_ids": [],
+    "auto_archive_days": null,
+    "default_gate_timeout_ms": null,
+    "access_manifest": {
+      "pill_label": "Workspace",
+      "explicit_grant_count": 0,
+      "inherited_scope": {
+        "kind": "workspace",
+        "scope_label": "Workspace: General",
+        "workspace_id": "01a2280b-a3ee-72ea-b7b3-b505dead37be",
+        "workspace_name": "General",
+        "project_id": null,
+        "project_key": null,
+        "project_name": null
+      },
+      "users": [
+        {
+          "principal_id": "01a2280b-a3f3-7810-81b6-68bd34408e11",
+          "handle": "@admin",
+          "display_name": "Admin",
+          "capabilities": [
+            "VIEW",
+            "COMMENT",
+            "EDIT",
+            "TRANSITION",
+            "LINK",
+            "SHARE",
+            "ADMIN",
+            "DELETE"
+          ],
+          "grant_source": "project_owner"
+        }
+      ],
+      "groups": [],
+      "agents": [],
+      "deny_overrides": [],
+      "redacted_entries": [],
+      "redacted_count": 0,
+      "caller_capabilities": [
+        "VIEW",
+        "COMMENT",
+        "EDIT",
+        "TRANSITION",
+        "LINK",
+        "SHARE",
+        "ADMIN",
+        "DELETE"
+      ],
+      "canonical_key": "KANBA",
+      "object_type": "project"
+    },
+    "capabilities": [
+      "VIEW",
+      "COMMENT",
+      "EDIT",
+      "TRANSITION",
+      "LINK",
+      "SHARE",
+      "ADMIN",
+      "DELETE"
+    ],
+    "is_project_admin": true,
+    "project_role": "PROJECT_ADMIN",
+    "icon_type": "image",
+    "icon_emoji": null,
+    "icon_url": "/api/v1/projects/01a2280b-a407-71a0-8fc2-7b3e894a3ce8/icon?v=8062b56e720a",
+    "workspace_id": "01a2280b-a3ee-72ea-b7b3-b505dead37be",
+    "workspace_slug": "default",
+    "workspace_name": "General",
+    "workspace_icon_type": "image",
+    "workspace_icon_emoji": null,
+    "workspace_icon_url": "/api/v1/workspaces/01a2280b-a3ee-72ea-b7b3-b505dead37be/icon?v=91cea0f77b41"
+  },
+  "WorkspaceSettingsResponse": {
+    "workspace_id": "01a2280b-a3ee-72ea-b7b3-b505dead37be",
+    "name": "General",
+    "slug": "default",
+    "display_name": "General",
+    "default_project_visibility": "private",
+    "session_idle_timeout_min": 60,
+    "session_absolute_timeout_min": 720,
+    "trash_retention_days": 30,
+    "mcp_key_max_ttl_days": 90,
+    "air_gap_mode": false,
+    "default_skip_loaded_sequence_numbers": false,
+    "issue_export_enabled": true,
+    "issue_import_enabled": true,
+    "issue_export_allowed_roles": [
+      "workspace_admin",
+      "project_admin",
+      "member"
+    ],
+    "report_export_enabled": true,
+    "report_export_allowed_roles": [
+      "ADMIN",
+      "MEMBER"
+    ],
+    "icon_type": "image",
+    "icon_emoji": null,
+    "icon_url": "/api/v1/workspaces/01a2280b-a3ee-72ea-b7b3-b505dead37be/icon?v=91cea0f77b41",
+    "updated_at": "2026-11-29T16:03:01.233505Z"
+  },
+  "RFC7807_INVALID_ICON_EMOJI": {
+    "type": "urn:kanban:problem:INVALID_ICON_EMOJI",
+    "title": "Invalid Icon Emoji",
+    "status": 422,
+    "code": "INVALID_ICON_EMOJI",
+    "detail": "Icon emoji must be a single valid emoji grapheme cluster.",
+    "request_id": "2c53c66247454b21aa2d71553e0133d1",
+    "doc_href": "/docs/admin-diagnostics-and-link-inspector-studio",
+    "help_summary": "Review the error details and open the platform documentation for troubleshooting steps."
+  },
+  "RFC7807_INVALID_UTF8_SURROGATE": {
+    "type": "urn:kanban:problem:INVALID_UTF8_SURROGATE",
+    "title": "Invalid UTF-8 Surrogate",
+    "status": 422,
+    "code": "INVALID_UTF8_SURROGATE",
+    "detail": "JSON value contains forbidden UTF-16 lone surrogate character"
+  },
+  "RFC7807_CROSS_WORKSPACE_NOT_FOUND": {
+    "type": "urn:kanban:problem:NOT_FOUND",
+    "title": "Not Found",
+    "status": 404,
+    "code": "NOT_FOUND",
+    "request_id": "d8c653d5e7ab438da2917937e316e1e3",
+    "doc_href": "/docs/zero-trust-security-and-access-visibility",
+    "help_summary": "The requested resource was not found or you do not have access to view it."
+  }
+}

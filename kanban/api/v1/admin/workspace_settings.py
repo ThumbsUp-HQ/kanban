@@ -21,6 +21,7 @@ from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException
 from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.entity_icons import build_entity_icon_url, resolve_icon_fields
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ class WorkspaceSettingsResponse(BaseModel):
     )
     report_export_enabled: bool = True
     report_export_allowed_roles: list[str] = Field(default_factory=lambda: ["ADMIN", "MEMBER"])
+    icon_type: Literal["letters", "emoji", "image"] = "letters"
+    icon_emoji: str | None = None
+    icon_url: str | None = None
     updated_at: datetime
 
 
@@ -62,6 +66,8 @@ class WorkspaceSettingsUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     slug: str | None = Field(default=None, min_length=2, max_length=63)
     display_name: str | None = Field(default=None, min_length=1, max_length=80)
+    icon_type: Literal["letters", "emoji"] | None = None
+    icon_emoji: str | None = None
     default_project_visibility: Literal["private", "workspace"] | None = None
     session_idle_timeout_min: int | None = Field(default=None, ge=5, le=720)
     session_absolute_timeout_min: int | None = Field(default=None, ge=60, le=10080)
@@ -146,19 +152,18 @@ async def _get_or_create_settings(
     return settings
 
 
-@router.get(
-    "",
-    response_model=WorkspaceSettingsResponse,
-    summary="Get workspace settings",
-)
-async def get_workspace_settings(
-    caller: Caller,
-    session: Session,
+def build_workspace_settings_response(
+    settings: WorkspaceSettings,
+    ws: Workspace | None,
 ) -> WorkspaceSettingsResponse:
-    """Retrieve security defaults, timeouts, and air-gap mode for active workspace."""
-    settings = await _get_or_create_settings(session, caller.workspace_id)
-    ws_stmt = select(Workspace).where(Workspace.id == caller.workspace_id)
-    ws = (await session.execute(ws_stmt)).scalar_one_or_none()
+    """Assemble ``WorkspaceSettingsResponse`` including workspace icon metadata."""
+    icon_type = ws.icon_type if ws is not None else "letters"
+    icon_emoji = ws.icon_emoji if ws is not None else None
+    icon_url = (
+        build_entity_icon_url("workspaces", ws.id, ws.icon_type, ws.icon_sha256)
+        if ws is not None
+        else None
+    )
     return WorkspaceSettingsResponse(
         workspace_id=settings.workspace_id,
         name=ws.name if ws else settings.display_name,
@@ -180,8 +185,27 @@ async def get_workspace_settings(
         report_export_allowed_roles=list(
             settings.report_export_allowed_roles or ["ADMIN", "MEMBER"]
         ),
+        icon_type=icon_type,  # type: ignore[arg-type]
+        icon_emoji=icon_emoji,
+        icon_url=icon_url,
         updated_at=settings.updated_at,
     )
+
+
+@router.get(
+    "",
+    response_model=WorkspaceSettingsResponse,
+    summary="Get workspace settings",
+)
+async def get_workspace_settings(
+    caller: Caller,
+    session: Session,
+) -> WorkspaceSettingsResponse:
+    """Retrieve security defaults, timeouts, and air-gap mode for active workspace."""
+    settings = await _get_or_create_settings(session, caller.workspace_id)
+    ws_stmt = select(Workspace).where(Workspace.id == caller.workspace_id)
+    ws = (await session.execute(ws_stmt)).scalar_one_or_none()
+    return build_workspace_settings_response(settings, ws)
 
 
 @router.patch(
@@ -278,6 +302,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         "name": ws.name if ws else settings.display_name,
         "slug": ws.slug if ws else "default",
         "display_name": settings.display_name,
+        "icon_type": ws.icon_type if ws else "letters",
+        "icon_emoji": ws.icon_emoji if ws else None,
         "default_project_visibility": settings.default_project_visibility,
         "session_idle_timeout_min": settings.session_idle_timeout_min,
         "session_absolute_timeout_min": settings.session_absolute_timeout_min,
@@ -295,6 +321,24 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
     }
 
     diff: dict[str, Any] = {}
+    icon_changed = False
+
+    if ws is not None:
+        new_icon_type, new_icon_emoji, icon_changed = resolve_icon_fields(
+            body.icon_type,
+            body.icon_emoji,
+            current_icon_type=ws.icon_type,
+            current_icon_emoji=ws.icon_emoji,
+            fields_set=body.model_fields_set,
+        )
+        if icon_changed:
+            ws.icon_type = new_icon_type
+            ws.icon_emoji = new_icon_emoji
+            ws.icon_storage_key = None
+            ws.icon_content_type = None
+            ws.icon_sha256 = None
+            diff["icon_type"] = new_icon_type
+            diff["icon_emoji"] = new_icon_emoji
 
     if body.name is not None and ws is not None:
         cleaned_name = body.name.strip()
@@ -426,6 +470,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
             "name": ws.name if ws else settings.display_name,
             "slug": ws.slug if ws else "default",
             "display_name": settings.display_name,
+            "icon_type": ws.icon_type if ws else "letters",
+            "icon_emoji": ws.icon_emoji if ws else None,
             "default_project_visibility": settings.default_project_visibility,
             "session_idle_timeout_min": settings.session_idle_timeout_min,
             "session_absolute_timeout_min": settings.session_absolute_timeout_min,
@@ -450,6 +496,20 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
             event_type=ActivityEventType.WORKSPACE_SETTINGS_CHANGED,
             payload={"diff": diff, "before": before, "after": after},
         )
+
+        if icon_changed and ws is not None:
+            icon_event = (
+                ActivityEventType.WORKSPACE_ICON_REMOVED
+                if ws.icon_type == "letters"
+                else ActivityEventType.WORKSPACE_ICON_UPDATED
+            )
+            await record_activity(
+                session,
+                workspace_id=caller.workspace_id,
+                actor_principal_id=caller.principal_id,
+                event_type=icon_event,
+                payload={"icon_type": ws.icon_type, "icon_emoji": ws.icon_emoji},
+            )
 
         if air_gap_toggled:
             await record_activity(
@@ -487,26 +547,4 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
 
     await session.commit()
 
-    return WorkspaceSettingsResponse(
-        workspace_id=settings.workspace_id,
-        name=ws.name if ws else settings.display_name,
-        slug=ws.slug if ws else "default",
-        display_name=settings.display_name,
-        default_project_visibility=settings.default_project_visibility,  # type: ignore[arg-type]
-        session_idle_timeout_min=settings.session_idle_timeout_min,
-        session_absolute_timeout_min=settings.session_absolute_timeout_min,
-        trash_retention_days=settings.trash_retention_days,
-        mcp_key_max_ttl_days=settings.mcp_key_max_ttl_days,
-        air_gap_mode=settings.air_gap_mode,
-        default_skip_loaded_sequence_numbers=settings.default_skip_loaded_sequence_numbers,
-        issue_export_enabled=settings.issue_export_enabled,
-        issue_import_enabled=settings.issue_import_enabled,
-        issue_export_allowed_roles=list(
-            settings.issue_export_allowed_roles or ["workspace_admin", "project_admin", "member"]
-        ),
-        report_export_enabled=settings.report_export_enabled,
-        report_export_allowed_roles=list(
-            settings.report_export_allowed_roles or ["ADMIN", "MEMBER"]
-        ),
-        updated_at=settings.updated_at,
-    )
+    return build_workspace_settings_response(settings, ws)

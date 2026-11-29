@@ -45,6 +45,37 @@ class Project(Base):
             "default_gate_timeout_ms IS NULL OR default_gate_timeout_ms BETWEEN 1000 AND 600000",
             name="chk_projects_default_gate_timeout_ms",
         ),
+        CheckConstraint(
+            "icon_type IN ('letters', 'emoji', 'image')",
+            name="chk_projects_icon_type",
+        ),
+        CheckConstraint(
+            "icon_emoji IS NULL OR octet_length(icon_emoji) BETWEEN 1 AND 32",
+            name="chk_projects_icon_emoji_len",
+        ),
+        CheckConstraint(
+            "icon_storage_key IS NULL "
+            "OR icon_storage_key ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'",
+            name="chk_projects_icon_storage_key",
+        ),
+        CheckConstraint(
+            "icon_content_type IS NULL "
+            "OR icon_content_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/svg+xml')",
+            name="chk_projects_icon_content_type",
+        ),
+        CheckConstraint(
+            "icon_sha256 IS NULL OR octet_length(icon_sha256) = 32",
+            name="chk_projects_icon_sha256_len",
+        ),
+        CheckConstraint(
+            "(icon_type = 'letters' AND icon_emoji IS NULL AND icon_storage_key IS NULL "
+            "AND icon_content_type IS NULL AND icon_sha256 IS NULL) "
+            "OR (icon_type = 'emoji' AND icon_emoji IS NOT NULL AND icon_storage_key IS NULL "
+            "AND icon_content_type IS NULL AND icon_sha256 IS NULL) "
+            "OR (icon_type = 'image' AND icon_emoji IS NULL AND icon_storage_key IS NOT NULL "
+            "AND icon_content_type IS NOT NULL AND icon_sha256 IS NOT NULL)",
+            name="chk_projects_icon_invariants",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -70,6 +101,11 @@ class Project(Base):
     )
     auto_archive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     default_gate_timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    icon_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'letters'"))
+    icon_emoji: Mapped[str | None] = mapped_column(String, nullable=True)
+    icon_storage_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    icon_content_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    icon_sha256: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
 
     @property
     def cycles_enabled(self) -> bool:

@@ -152,7 +152,7 @@ export interface paths {
         put?: never;
         /**
          * Admin Validate Agent Definition
-         * @description Run test validation (kanban-agent validate-echo) on an existing agent definition.
+         * @description Run live canary tool-call validation under admin authority.
          */
         post: operations["admin_validate_agent_definition_slash"];
         delete?: never;
@@ -172,7 +172,7 @@ export interface paths {
         put?: never;
         /**
          * Admin Validate Agent Definition
-         * @description Run test validation (kanban-agent validate-echo) on an existing agent definition.
+         * @description Run live canary tool-call validation under admin authority.
          */
         post: operations["admin_validate_agent_definition_colon"];
         delete?: never;
@@ -1895,7 +1895,7 @@ export interface paths {
         put?: never;
         /**
          * Validate Agent Definition
-         * @description Run test validation on an existing agent definition visible to caller.
+         * @description Run live canary tool-call validation on an existing agent definition.
          */
         post: operations["validate_agent_definition_slash"];
         delete?: never;
@@ -1915,7 +1915,7 @@ export interface paths {
         put?: never;
         /**
          * Validate Agent Definition
-         * @description Run test validation on an existing agent definition visible to caller.
+         * @description Run live canary tool-call validation on an existing agent definition.
          */
         post: operations["validate_agent_definition_colon"];
         delete?: never;
@@ -4335,6 +4335,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_ref}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve project icon image bytes
+         * @description Serve sanitized project icon bytes enforcing project VIEW capability.
+         */
+        get: operations["get_project_icon_api_v1_projects__project_ref__icon_get"];
+        /**
+         * Upload and set project icon image
+         * @description Upload, sanitize/re-encode (PNG/JPEG/WebP <=512px or SVG), and set project icon.
+         */
+        put: operations["put_project_icon_api_v1_projects__project_ref__icon_put"];
+        post?: never;
+        /**
+         * Remove project icon and reset to letters
+         * @description Clear project icon and reset ``icon_type`` to ``'letters'``.
+         */
+        delete: operations["delete_project_icon_api_v1_projects__project_ref__icon_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_ref}/issue-trees": {
         parameters: {
             query?: never;
@@ -5833,6 +5861,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_ref}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve workspace icon image bytes
+         * @description Serve sanitized workspace icon bytes enforcing active workspace membership.
+         */
+        get: operations["get_workspace_icon_api_v1_workspaces__workspace_ref__icon_get"];
+        /**
+         * Upload and set workspace icon image
+         * @description Upload, sanitize/re-encode (PNG/JPEG/WebP <=512px or SVG), and set workspace icon.
+         */
+        put: operations["put_workspace_icon_api_v1_workspaces__workspace_ref__icon_put"];
+        post?: never;
+        /**
+         * Remove workspace icon and reset to letters
+         * @description Clear workspace icon and reset ``icon_type`` to ``'letters'``.
+         */
+        delete: operations["delete_workspace_icon_api_v1_workspaces__workspace_ref__icon_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_ref}/issues/export": {
         parameters: {
             query?: never;
@@ -7126,22 +7182,41 @@ export interface components {
          * @description Validation report response for an autonomous agent definition.
          */
         AgentValidationResponse: {
+            /**
+             * Canary Verified
+             * @default false
+             */
+            canary_verified: boolean;
             /** Command */
             command: string;
+            /** Error Code */
+            error_code?: string | null;
             /** Exit Code */
             exit_code: number;
             /** Latency Ms */
             latency_ms: number;
+            /** Remediation Hint */
+            remediation_hint?: string | null;
             /** Rendered Context */
             rendered_context: string;
             /** Report Text */
             report_text: string;
+            /**
+             * Session Killed Cleanly
+             * @default false
+             */
+            session_killed_cleanly: boolean;
             /** Status */
             status: string;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+            /**
+             * Tool Calls Count
+             * @default 0
+             */
+            tool_calls_count: number;
             /** Tool Trace */
             tool_trace: string;
             /** Valid */
@@ -8368,14 +8443,17 @@ export interface components {
             fencing_token?: number | null;
             /** Lease Action */
             lease_action?: string | null;
-            /** Summary Markdown */
+            /**
+             * Summary Markdown
+             * @default Completed via MCP
+             */
             summary_markdown: string;
             /** To State */
             to_state?: string | null;
             /** Verification Proof */
-            verification_proof: {
+            verification_proof?: {
                 [key: string]: unknown;
-            };
+            } | null;
         };
         /**
          * ComposeExportResponse
@@ -8473,6 +8551,16 @@ export interface components {
          * @description Payload for creating a new tenant workspace.
          */
         CreateWorkspaceRequest: {
+            /**
+             * Icon Emoji
+             * @description Single grapheme emoji when icon_type is 'emoji'
+             */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @description Optional icon mode ('letters' or 'emoji')
+             */
+            icon_type?: ("letters" | "emoji") | null;
             /**
              * Name
              * @description Workspace display name
@@ -13176,6 +13264,16 @@ export interface components {
              */
             description_markdown: string;
             /**
+             * Icon Emoji
+             * @description Single grapheme emoji when icon_type is 'emoji'
+             */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @description Optional icon mode ('letters' or 'emoji')
+             */
+            icon_type?: ("letters" | "emoji") | null;
+            /**
              * Identifier
              * @description Unique uppercase project identifier slug (2 to 10 chars, e.g. KAN)
              */
@@ -13322,6 +13420,16 @@ export interface components {
              */
             description_markdown?: string | null;
             /**
+             * Icon Emoji
+             * @description Updated single grapheme emoji when icon_type is 'emoji'
+             */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @description Updated icon mode ('letters' or 'emoji')
+             */
+            icon_type?: ("letters" | "emoji") | null;
+            /**
              * Identifier
              * @description Immutable identifier (rejects with 422 if client attempts mutation)
              */
@@ -13375,6 +13483,23 @@ export interface components {
              */
             description_markdown: string;
             /**
+             * Icon Emoji
+             * @description Single grapheme emoji when icon_type is 'emoji'
+             */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @description Project icon mode ('letters', 'emoji', or 'image')
+             * @default letters
+             * @enum {string}
+             */
+            icon_type: "letters" | "emoji" | "image";
+            /**
+             * Icon Url
+             * @description Cache-busted icon endpoint URL when icon_type is 'image'
+             */
+            icon_url?: string | null;
+            /**
              * Id
              * Format: uuid
              * @description Unique project UUID identifier
@@ -13411,6 +13536,39 @@ export interface components {
              * @description Whether culturally loaded sequence numbers are skipped
              */
             skip_loaded_sequence_numbers: boolean;
+            /**
+             * Workspace Icon Emoji
+             * @description Owning workspace emoji icon when workspace_icon_type is 'emoji'
+             */
+            workspace_icon_emoji?: string | null;
+            /**
+             * Workspace Icon Type
+             * @description Owning workspace icon mode ('letters', 'emoji', or 'image')
+             * @default letters
+             * @enum {string}
+             */
+            workspace_icon_type: "letters" | "emoji" | "image";
+            /**
+             * Workspace Icon Url
+             * @description Cache-busted icon endpoint URL when workspace_icon_type is 'image'
+             */
+            workspace_icon_url?: string | null;
+            /**
+             * Workspace Id
+             * Format: uuid
+             * @description Owning workspace UUID
+             */
+            workspace_id: string;
+            /**
+             * Workspace Name
+             * @description Owning workspace display name
+             */
+            workspace_name: string;
+            /**
+             * Workspace Slug
+             * @description Owning workspace URL slug
+             */
+            workspace_slug: string;
         };
         /**
          * PromotedDocSummary
@@ -14764,7 +14922,7 @@ export interface components {
             /**
              * Workspace Name
              * @description Name of initial workspace
-             * @default Default Workspace
+             * @default General
              */
             workspace_name: string;
             /**
@@ -16055,9 +16213,19 @@ export interface components {
         };
         /**
          * UpdateWorkspaceRequest
-         * @description Payload for updating workspace name or slug.
+         * @description Payload for updating workspace name, slug, or icon.
          */
         UpdateWorkspaceRequest: {
+            /**
+             * Icon Emoji
+             * @description Updated single grapheme emoji when icon_type is 'emoji'
+             */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @description Updated icon mode ('letters' or 'emoji')
+             */
+            icon_type?: ("letters" | "emoji") | null;
             /**
              * Name
              * @description Updated workspace display name
@@ -16860,6 +17028,16 @@ export interface components {
          * @description Workspace metadata descriptor.
          */
         WorkspaceResponse: {
+            /** Icon Emoji */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @default letters
+             * @enum {string}
+             */
+            icon_type: "letters" | "emoji" | "image";
+            /** Icon Url */
+            icon_url?: string | null;
             /**
              * Id
              * Format: uuid
@@ -16920,6 +17098,16 @@ export interface components {
             default_skip_loaded_sequence_numbers: boolean;
             /** Display Name */
             display_name: string;
+            /** Icon Emoji */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @default letters
+             * @enum {string}
+             */
+            icon_type: "letters" | "emoji" | "image";
+            /** Icon Url */
+            icon_url?: string | null;
             /** Issue Export Allowed Roles */
             issue_export_allowed_roles?: string[];
             /**
@@ -16981,6 +17169,10 @@ export interface components {
             default_skip_loaded_sequence_numbers?: boolean | null;
             /** Display Name */
             display_name?: string | null;
+            /** Icon Emoji */
+            icon_emoji?: string | null;
+            /** Icon Type */
+            icon_type?: ("letters" | "emoji") | null;
             /** Issue Export Allowed Roles */
             issue_export_allowed_roles?: string[] | null;
             /** Issue Export Enabled */
@@ -24909,7 +25101,10 @@ export interface operations {
     };
     api_complete_work_api_v1_issues__issue_key__complete_work_post: {
         parameters: {
-            query?: never;
+            query?: {
+                wait?: boolean;
+                wait_timeout_ms?: number;
+            };
             header?: {
                 "if-match"?: string | null;
             };
@@ -25173,7 +25368,10 @@ export interface operations {
     };
     api_transition_ticket_api_v1_issues__issue_key__transition_post: {
         parameters: {
-            query?: never;
+            query?: {
+                wait?: boolean;
+                wait_timeout_ms?: number;
+            };
             header?: {
                 "if-match"?: string | null;
             };
@@ -28016,6 +28214,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageTreeNode"][];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_icon_api_v1_projects__project_ref__icon_get: {
+        parameters: {
+            query?: {
+                v?: string | null;
+            };
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_icon_api_v1_projects__project_ref__icon_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_icon_api_v1_projects__project_ref__icon_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */
@@ -31881,6 +32201,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SwitchWorkspaceResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_icon_api_v1_workspaces__workspace_ref__icon_get: {
+        parameters: {
+            query?: {
+                v?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workspace_icon_api_v1_workspaces__workspace_ref__icon_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_workspace_icon_api_v1_workspaces__workspace_ref__icon_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */

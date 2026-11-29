@@ -19,12 +19,15 @@ from database.models.spine import Workspace
 from database.models.workspace_settings import WorkspaceSettings
 from kanban.admin import principal_service
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
-from kanban.api.problems import FieldError, ProblemException
+from kanban.api.problems import FieldError, ProblemException, not_found
+from kanban.api.timing import timing_floor
 from kanban.api.v1.admin.workspace_settings import (
     WorkspaceSettingsResponse,
     WorkspaceSettingsUpdate,
     _get_or_create_settings,
+    build_workspace_settings_response,
 )
+from kanban.attachments.storage import BlobStorageError
 from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.auth.sessions.cookies import (
     FALLBACK_SESSION_COOKIE_NAME,
@@ -39,6 +42,19 @@ from kanban.auth.sessions.csrf import (
     build_clear_fallback_csrf_cookie_header,
 )
 from kanban.security.granular_permissions import GranularPermission, require_permissions
+from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
+from kanban.security.ratelimit.decorator import rate_limited
+from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.entity_icons import (
+    build_entity_icon_url,
+    build_icon_response,
+    coerce_icon_type,
+    get_blob_store,
+    parse_icon_upload,
+    process_and_store_icon,
+    read_icon_stream,
+    resolve_icon_fields,
+)
 
 if TYPE_CHECKING:
     from kanban.auth.sessions.service import SessionService
@@ -61,6 +77,9 @@ class WorkspaceResponse(BaseModel):
     slug: str
     is_current: bool = False
     role: str | None = None
+    icon_type: Literal["letters", "emoji", "image"] = "letters"
+    icon_emoji: str | None = None
+    icon_url: str | None = None
 
 
 class CreateWorkspaceRequest(BaseModel):
@@ -79,6 +98,14 @@ class CreateWorkspaceRequest(BaseModel):
         min_length=2,
         max_length=63,
         description="Lowercase URL-safe slug (^[a-z0-9][a-z0-9-]{1,62}$)",
+    )
+    icon_type: Literal["letters", "emoji"] | None = Field(
+        default=None,
+        description="Optional icon mode ('letters' or 'emoji')",
+    )
+    icon_emoji: str | None = Field(
+        default=None,
+        description="Single grapheme emoji when icon_type is 'emoji'",
     )
 
     @field_validator("name")
@@ -126,23 +153,35 @@ async def list_workspaces_endpoint(
     session_factory = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         res = await session.execute(
-            text("SELECT id, name, slug FROM workspaces WHERE id = :ws_id"),
+            text(
+                "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
+                "FROM workspaces WHERE id = :ws_id"
+            ),
             {"ws_id": caller.workspace_id},
         )
         row = res.first()
         if row:
+            icon_type = coerce_icon_type(getattr(row, "icon_type", "letters"))
+            icon_emoji = getattr(row, "icon_emoji", None)
+            icon_sha256 = getattr(row, "icon_sha256", None)
             return [
                 WorkspaceResponse(
                     id=row.id,
                     name=row.name,
                     slug=row.slug,
                     is_current=True,
+                    icon_type=icon_type,
+                    icon_emoji=icon_emoji,
+                    icon_url=build_entity_icon_url("workspaces", row.id, icon_type, icon_sha256),
                 )
             ]
         return []
 
     res = await session.execute(
-        text("SELECT id, name, slug, role FROM kb_auth_list_user_workspaces(:p_id)"),
+        text(
+            "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256 "
+            "FROM kb_auth_list_user_workspaces(:p_id)"
+        ),
         {"p_id": caller.principal_id},
     )
     workspaces = [
@@ -152,6 +191,14 @@ async def list_workspaces_endpoint(
             slug=row.slug,
             is_current=(row.id == caller.workspace_id),
             role=row.role,
+            icon_type=coerce_icon_type(getattr(row, "icon_type", "letters")),
+            icon_emoji=getattr(row, "icon_emoji", None),
+            icon_url=build_entity_icon_url(
+                "workspaces",
+                row.id,
+                coerce_icon_type(getattr(row, "icon_type", "letters")),
+                getattr(row, "icon_sha256", None),
+            ),
         )
         for row in res.fetchall()
     ]
@@ -160,11 +207,17 @@ async def list_workspaces_endpoint(
     if caller.workspace_id not in found_ids:
         curr_row = (
             await session.execute(
-                text("SELECT id, name, slug FROM workspaces WHERE id = :ws_id"),
+                text(
+                    "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
+                    "FROM workspaces WHERE id = :ws_id"
+                ),
                 {"ws_id": caller.workspace_id},
             )
         ).first()
         if curr_row:
+            icon_type = coerce_icon_type(getattr(curr_row, "icon_type", "letters"))
+            icon_emoji = getattr(curr_row, "icon_emoji", None)
+            icon_sha256 = getattr(curr_row, "icon_sha256", None)
             workspaces.insert(
                 0,
                 WorkspaceResponse(
@@ -173,6 +226,11 @@ async def list_workspaces_endpoint(
                     slug=curr_row.slug,
                     is_current=True,
                     role=None,
+                    icon_type=icon_type,
+                    icon_emoji=icon_emoji,
+                    icon_url=build_entity_icon_url(
+                        "workspaces", curr_row.id, icon_type, icon_sha256
+                    ),
                 ),
             )
 
@@ -203,14 +261,25 @@ async def create_workspace_endpoint(
             title="Internal Server Error",
             detail="Session factory is not available.",
         )
+    icon_type, icon_emoji, _ = resolve_icon_fields(
+        body.icon_type,
+        body.icon_emoji,
+        fields_set=body.model_fields_set,
+    )
     try:
         res = (
             await session.execute(
                 text(
                     "SELECT workspace_id, principal_id "
-                    "FROM kb_auth_create_workspace(:name, :slug, :p_id)"
+                    "FROM kb_auth_create_workspace(:name, :slug, :p_id, :icon_type, :icon_emoji)"
                 ),
-                {"name": body.name, "slug": body.slug, "p_id": caller.principal_id},
+                {
+                    "name": body.name,
+                    "slug": body.slug,
+                    "p_id": caller.principal_id,
+                    "icon_type": icon_type,
+                    "icon_emoji": icon_emoji,
+                },
             )
         ).first()
         await session.commit()
@@ -232,6 +301,9 @@ async def create_workspace_endpoint(
         slug=body.slug,
         is_current=False,
         role="WORKSPACE_ADMIN",
+        icon_type=icon_type,  # type: ignore[arg-type]
+        icon_emoji=icon_emoji,
+        icon_url=None,
     )
 
 
@@ -389,7 +461,7 @@ async def _require_workspace_admin_aal2(
 
 
 class UpdateWorkspaceRequest(BaseModel):
-    """Payload for updating workspace name or slug."""
+    """Payload for updating workspace name, slug, or icon."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -404,6 +476,14 @@ class UpdateWorkspaceRequest(BaseModel):
         min_length=2,
         max_length=63,
         description="Updated lowercase URL-safe slug",
+    )
+    icon_type: Literal["letters", "emoji"] | None = Field(
+        default=None,
+        description="Updated icon mode ('letters' or 'emoji')",
+    )
+    icon_emoji: str | None = Field(
+        default=None,
+        description="Updated single grapheme emoji when icon_type is 'emoji'",
     )
 
 
@@ -473,7 +553,34 @@ async def update_workspace_endpoint(
                 )
             ws.slug = cleaned_slug
 
+    new_icon_type, new_icon_emoji, icon_changed = resolve_icon_fields(
+        body.icon_type,
+        body.icon_emoji,
+        current_icon_type=ws.icon_type,
+        current_icon_emoji=ws.icon_emoji,
+        fields_set=body.model_fields_set,
+    )
+    if icon_changed:
+        ws.icon_type = new_icon_type
+        ws.icon_emoji = new_icon_emoji
+        ws.icon_storage_key = None
+        ws.icon_content_type = None
+        ws.icon_sha256 = None
+
     await session.flush()
+    if icon_changed:
+        icon_event = (
+            ActivityEventType.WORKSPACE_ICON_REMOVED
+            if ws.icon_type == "letters"
+            else ActivityEventType.WORKSPACE_ICON_UPDATED
+        )
+        await record_activity(
+            session,
+            workspace_id=ws.id,
+            actor_principal_id=caller.principal_id,
+            event_type=icon_event,
+            payload={"icon_type": ws.icon_type, "icon_emoji": ws.icon_emoji},
+        )
     await session.commit()
     return WorkspaceResponse(
         id=ws.id,
@@ -481,6 +588,9 @@ async def update_workspace_endpoint(
         slug=ws.slug,
         is_current=(ws.id == caller.workspace_id),
         role="WORKSPACE_ADMIN",
+        icon_type=ws.icon_type,  # type: ignore[arg-type]
+        icon_emoji=ws.icon_emoji,
+        icon_url=build_entity_icon_url("workspaces", ws.id, ws.icon_type, ws.icon_sha256),
     )
 
 
@@ -605,25 +715,7 @@ async def get_workspace_settings_by_ref(
     settings = await _get_or_create_settings(session, ws_id)
     ws_stmt = select(Workspace).where(Workspace.id == ws_id)
     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
-    return WorkspaceSettingsResponse(
-        workspace_id=settings.workspace_id,
-        name=ws.name if ws else settings.display_name,
-        slug=ws.slug if ws else "default",
-        display_name=settings.display_name,
-        default_project_visibility=settings.default_project_visibility,  # type: ignore[arg-type]
-        session_idle_timeout_min=settings.session_idle_timeout_min,
-        session_absolute_timeout_min=settings.session_absolute_timeout_min,
-        trash_retention_days=settings.trash_retention_days,
-        mcp_key_max_ttl_days=settings.mcp_key_max_ttl_days,
-        air_gap_mode=settings.air_gap_mode,
-        default_skip_loaded_sequence_numbers=settings.default_skip_loaded_sequence_numbers,
-        issue_export_enabled=settings.issue_export_enabled,
-        issue_import_enabled=settings.issue_import_enabled,
-        issue_export_allowed_roles=list(
-            settings.issue_export_allowed_roles or ["workspace_admin", "project_admin", "member"]
-        ),
-        updated_at=settings.updated_at,
-    )
+    return build_workspace_settings_response(settings, ws)
 
 
 @router.patch(
@@ -634,7 +726,7 @@ async def get_workspace_settings_by_ref(
 async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
     workspace_ref: str,
     body: WorkspaceSettingsUpdate,
-    _caller: Annotated[PrincipalContext, Depends(get_principal)],
+    caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> WorkspaceSettingsResponse:
     """Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
@@ -666,6 +758,22 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
     ws_stmt = select(Workspace).where(Workspace.id == ws_id)
     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
 
+    icon_changed = False
+    if ws is not None:
+        new_icon_type, new_icon_emoji, icon_changed = resolve_icon_fields(
+            body.icon_type,
+            body.icon_emoji,
+            current_icon_type=ws.icon_type,
+            current_icon_emoji=ws.icon_emoji,
+            fields_set=body.model_fields_set,
+        )
+        if icon_changed:
+            ws.icon_type = new_icon_type
+            ws.icon_emoji = new_icon_emoji
+            ws.icon_storage_key = None
+            ws.icon_content_type = None
+            ws.icon_sha256 = None
+
     if body.issue_export_enabled is not None:
         settings.issue_export_enabled = body.issue_export_enabled
     if body.issue_import_enabled is not None:
@@ -689,23 +797,266 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
     if body.default_skip_loaded_sequence_numbers is not None:
         settings.default_skip_loaded_sequence_numbers = body.default_skip_loaded_sequence_numbers
 
+    if icon_changed and ws is not None:
+        icon_event = (
+            ActivityEventType.WORKSPACE_ICON_REMOVED
+            if ws.icon_type == "letters"
+            else ActivityEventType.WORKSPACE_ICON_UPDATED
+        )
+        await record_activity(
+            session,
+            workspace_id=ws.id,
+            actor_principal_id=caller.principal_id,
+            event_type=icon_event,
+            payload={"icon_type": ws.icon_type, "icon_emoji": ws.icon_emoji},
+        )
+
     await session.commit()
-    return WorkspaceSettingsResponse(
-        workspace_id=settings.workspace_id,
-        name=ws.name if ws else settings.display_name,
-        slug=ws.slug if ws else "default",
-        display_name=settings.display_name,
-        default_project_visibility=settings.default_project_visibility,  # type: ignore[arg-type]
-        session_idle_timeout_min=settings.session_idle_timeout_min,
-        session_absolute_timeout_min=settings.session_absolute_timeout_min,
-        trash_retention_days=settings.trash_retention_days,
-        mcp_key_max_ttl_days=settings.mcp_key_max_ttl_days,
-        air_gap_mode=settings.air_gap_mode,
-        default_skip_loaded_sequence_numbers=settings.default_skip_loaded_sequence_numbers,
-        issue_export_enabled=settings.issue_export_enabled,
-        issue_import_enabled=settings.issue_import_enabled,
-        issue_export_allowed_roles=list(
-            settings.issue_export_allowed_roles or ["workspace_admin", "project_admin", "member"]
-        ),
-        updated_at=settings.updated_at,
+    return build_workspace_settings_response(settings, ws)
+
+
+async def _principal_icon_rate_key(request: Request) -> list[str]:
+    """Extract authenticated principal ID for icon upload/delete rate limiting."""
+    caller = await get_principal(request)
+    return [str(caller.principal_id)]
+
+
+async def _resolve_workspace_icon_target(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    workspace_ref: str,
+) -> tuple[uuid.UUID, dict[str, object]]:
+    """Resolve workspace ref and verify active caller membership; raise 404 otherwise."""
+    ws_id = (
+        await session.execute(
+            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+            {"ident": workspace_ref},
+        )
+    ).scalar_one_or_none()
+    if ws_id is None:
+        not_found()
+
+    target_ws_id = ws_id if isinstance(ws_id, uuid.UUID) else uuid.UUID(str(ws_id))
+    row = (
+        (
+            await session.execute(
+                text(
+                    "SELECT workspace_id, icon_type, icon_emoji, icon_storage_key, "
+                    "icon_content_type, icon_sha256 "
+                    "FROM kb_auth.workspace_get_icon(:ws_id, :p_id)"
+                ),
+                {"ws_id": target_ws_id, "p_id": caller.principal_id},
+            )
+        )
+        .mappings()
+        .first()
     )
+    if row is None:
+        not_found()
+    return target_ws_id, dict(row)
+
+
+async def _authorize_workspace_icon_write(
+    request: Request,
+    session: AsyncSession,
+    caller: PrincipalContext,
+    ws_id: uuid.UUID,
+) -> None:
+    """Enforce admin AAL2 + edit settings permission BEFORE streaming body."""
+    if ws_id == caller.workspace_id:
+        admin_check = await session.execute(
+            text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+        )
+        if bool(admin_check.scalar_one()):
+            await require_admin_aal2(request, caller)
+        await require_permissions(
+            session,
+            caller,
+            ws_id,
+            {GranularPermission.WORKSPACE_EDIT_SETTINGS.value},
+            error_code="INSUFFICIENT_CAPABILITY",
+        )
+        return
+
+    is_admin = bool(
+        (
+            await session.execute(
+                text("SELECT kb_auth.workspace_is_admin(:ws_id, :p_id)"),
+                {"ws_id": ws_id, "p_id": caller.principal_id},
+            )
+        ).scalar_one()
+    )
+    if not is_admin:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=status.HTTP_403_FORBIDDEN,
+            title="Insufficient Capability",
+            detail="Missing required permission(s): workspace:edit_settings",
+        )
+    await require_admin_aal2(request, caller)
+
+
+@router.put(
+    "/{workspace_ref}/icon",
+    response_model=WorkspaceResponse,
+    summary="Upload and set workspace icon image",
+    dependencies=[
+        Depends(rate_limited(ATTACHMENT_UPLOAD_PRINCIPAL, key_func=_principal_icon_rate_key))
+    ],
+)
+async def put_workspace_icon(
+    workspace_ref: str,
+    request: Request,
+    caller: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> WorkspaceResponse:
+    """Upload, sanitize/re-encode (PNG/JPEG/WebP <=512px or SVG), and set workspace icon."""
+    async with timing_floor(floor_ms=25.0):
+        ws_id, _ = await _resolve_workspace_icon_target(session, caller, workspace_ref)
+        await _authorize_workspace_icon_write(request, session, caller, ws_id)
+
+        body_bytes = await read_icon_stream(request)
+        filename, declared_ct, raw_bytes = parse_icon_upload(request, body_bytes)
+        storage_key, content_type, sha_bytes = await process_and_store_icon(
+            request,
+            filename=filename,
+            declared_ct=declared_ct,
+            raw_bytes=raw_bytes,
+        )
+
+        row = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT workspace_id, name, slug, icon_type, icon_emoji, icon_sha256 "
+                        "FROM kb_auth.workspace_set_icon("
+                        "  :ws_id, :p_id, 'image', NULL, :s_key, :c_type, :sha"
+                        ")"
+                    ),
+                    {
+                        "ws_id": ws_id,
+                        "p_id": caller.principal_id,
+                        "s_key": storage_key,
+                        "c_type": content_type,
+                        "sha": sha_bytes,
+                    },
+                )
+            )
+            .mappings()
+            .one()
+        )
+        await record_activity(
+            session,
+            workspace_id=ws_id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.WORKSPACE_ICON_UPDATED,
+            payload={
+                "icon_type": "image",
+                "content_type": content_type,
+                "sha256": sha_bytes.hex(),
+            },
+        )
+        await session.commit()
+        return WorkspaceResponse(
+            id=row["workspace_id"],
+            name=row["name"],
+            slug=row["slug"],
+            is_current=(row["workspace_id"] == caller.workspace_id),
+            role="WORKSPACE_ADMIN",
+            icon_type=row["icon_type"],
+            icon_emoji=row["icon_emoji"],
+            icon_url=build_entity_icon_url(
+                "workspaces", row["workspace_id"], row["icon_type"], row["icon_sha256"]
+            ),
+        )
+
+
+@router.delete(
+    "/{workspace_ref}/icon",
+    response_model=WorkspaceResponse,
+    summary="Remove workspace icon and reset to letters",
+    dependencies=[
+        Depends(rate_limited(ATTACHMENT_UPLOAD_PRINCIPAL, key_func=_principal_icon_rate_key))
+    ],
+)
+async def delete_workspace_icon(
+    workspace_ref: str,
+    request: Request,
+    caller: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> WorkspaceResponse:
+    """Clear workspace icon and reset ``icon_type`` to ``'letters'``."""
+    async with timing_floor(floor_ms=25.0):
+        ws_id, _ = await _resolve_workspace_icon_target(session, caller, workspace_ref)
+        await _authorize_workspace_icon_write(request, session, caller, ws_id)
+
+        row = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT workspace_id, name, slug, icon_type, icon_emoji, icon_sha256 "
+                        "FROM kb_auth.workspace_set_icon("
+                        "  :ws_id, :p_id, 'letters', NULL, NULL, NULL, NULL"
+                        ")"
+                    ),
+                    {"ws_id": ws_id, "p_id": caller.principal_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+        await record_activity(
+            session,
+            workspace_id=ws_id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.WORKSPACE_ICON_REMOVED,
+            payload={"icon_type": "letters"},
+        )
+        await session.commit()
+        return WorkspaceResponse(
+            id=row["workspace_id"],
+            name=row["name"],
+            slug=row["slug"],
+            is_current=(row["workspace_id"] == caller.workspace_id),
+            role="WORKSPACE_ADMIN",
+            icon_type=row["icon_type"],
+            icon_emoji=row["icon_emoji"],
+            icon_url=None,
+        )
+
+
+@router.get(
+    "/{workspace_ref}/icon",
+    summary="Retrieve workspace icon image bytes",
+)
+async def get_workspace_icon(
+    workspace_ref: str,
+    request: Request,
+    caller: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession, Depends(get_rls_session)],
+    v: str | None = None,  # noqa: ARG001
+) -> Response:
+    """Serve sanitized workspace icon bytes enforcing active workspace membership."""
+    async with timing_floor(floor_ms=25.0):
+        _, row = await _resolve_workspace_icon_target(session, caller, workspace_ref)
+        storage_key = row.get("icon_storage_key")
+        content_type = row.get("icon_content_type")
+        if row.get("icon_type") != "image" or not isinstance(storage_key, str) or not storage_key:
+            not_found()
+        if not isinstance(content_type, str) or not content_type:
+            content_type = "image/png"
+
+        blob_store = get_blob_store(request)
+        try:
+            data = blob_store.read(storage_key)
+        except BlobStorageError:
+            not_found()
+
+        sha_val = row.get("icon_sha256")
+        sha_bytes = sha_val if isinstance(sha_val, (bytes, memoryview)) else None
+        return build_icon_response(
+            request,
+            data=data,
+            content_type=content_type,
+            sha256_bytes=sha_bytes,
+        )

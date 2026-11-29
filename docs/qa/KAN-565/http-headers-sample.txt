@@ -1,0 +1,100 @@
+=== PUT /api/v1/workspaces/{id}/icon (multipart JPEG with EXIF) ===
+HTTP/1.1 200 OK
+content-length: 249
+content-type: application/json
+x-request-id: e84e97940d1943e692e0cfeb57279d2e
+content-security-policy: default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+x-frame-options: DENY
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+strict-transport-security: max-age=63072000; includeSubDomains
+EXIF marker stripped from stored bytes: True
+
+=== GET /api/v1/workspaces/{id}/icon?v=... (Sec-Fetch-Dest: image) ===
+HTTP/1.1 200 OK
+cache-control: private, max-age=3600
+vary: Sec-Fetch-Dest
+etag: "91cea0f77b4193dfc45a46bf4feb533fe7e2afa2d3b4a5f73e80a84885c2cbf3"
+content-disposition: inline; filename="icon.jpg"
+content-length: 1440
+content-type: image/jpeg
+x-request-id: 83131deeae2d43b0b9f026f09f1de853
+content-security-policy: default-src 'none'; sandbox
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+x-frame-options: DENY
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+strict-transport-security: max-age=63072000; includeSubDomains
+Served dimensions <= 512px, byte length=1440
+
+=== GET /api/v1/workspaces/{id}/icon (If-None-Match ETag) ===
+HTTP/1.1 304 Not Modified
+cache-control: private, max-age=3600
+vary: Sec-Fetch-Dest
+etag: "91cea0f77b4193dfc45a46bf4feb533fe7e2afa2d3b4a5f73e80a84885c2cbf3"
+content-disposition: inline; filename="icon.jpg"
+x-request-id: 06159a87d0074caaa8ddadd9672c8777
+content-security-policy: default-src 'none'; sandbox
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+x-frame-options: DENY
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+strict-transport-security: max-age=63072000; includeSubDomains
+
+=== GET /api/v1/projects/{id}/icon?v=... (SVG, Sec-Fetch-Dest: image) ===
+HTTP/1.1 200 OK
+cache-control: private, max-age=3600
+vary: Sec-Fetch-Dest
+etag: "8062b56e720a39e5cfbf4dbe7a322211ec9bc924a96c7505f1b3a9737c84f535"
+content-disposition: inline; filename="icon.svg"
+content-length: 99
+content-type: image/svg+xml
+x-request-id: 9a1c389e92cb48d0bd972183a3720c13
+content-security-policy: default-src 'none'; sandbox
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+x-frame-options: DENY
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+strict-transport-security: max-age=63072000; includeSubDomains
+Sanitized SVG body: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /></svg>
+
+=== GET /api/v1/projects/{id}/icon?v=... (SVG, Sec-Fetch-Dest: document) ===
+HTTP/1.1 200 OK
+cache-control: private, max-age=3600
+vary: Sec-Fetch-Dest
+etag: "8062b56e720a39e5cfbf4dbe7a322211ec9bc924a96c7505f1b3a9737c84f535"
+content-disposition: attachment; filename="icon.svg"
+content-length: 99
+content-type: image/svg+xml
+x-request-id: b36bf0608c2d4cba8f3e3b12029e34c3
+content-security-policy: default-src 'none'; sandbox
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+x-frame-options: DENY
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+strict-transport-security: max-age=63072000; includeSubDomains
+
+=== GET /api/v1/workspaces/{id}/icon (Cross-workspace outsider -> 404) ===
+HTTP/1.1 404 Not Found
+x-request-id: d8c653d5e7ab438da2917937e316e1e3
+content-length: 292
+content-type: application/problem+json
+content-security-policy: default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+x-frame-options: DENY
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+strict-transport-security: max-age=63072000; includeSubDomains

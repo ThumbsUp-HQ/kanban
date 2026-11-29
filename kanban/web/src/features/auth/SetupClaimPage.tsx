@@ -60,8 +60,8 @@ export function SetupClaimPage({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [workspaceName, setWorkspaceName] = useState('Kanban Workspace');
-  const [workspaceSlug, setWorkspaceSlug] = useState('kanban-workspace');
+  const [workspaceName, setWorkspaceName] = useState('General');
+  const [workspaceSlug, setWorkspaceSlug] = useState('general');
   const [slugTouched, setSlugTouched] = useState(false);
   const [projectName, setProjectName] = useState('Default Project');
   const [projectKey, setProjectKey] = useState('KANBA');
@@ -101,7 +101,7 @@ export function SetupClaimPage({
   const handleWorkspaceNameChange = (val: string) => {
     setWorkspaceName(val);
     if (!slugTouched) {
-      setWorkspaceSlug(slugify(val) || 'kanban-workspace');
+      setWorkspaceSlug(slugify(val) || 'general');
     }
   };
 

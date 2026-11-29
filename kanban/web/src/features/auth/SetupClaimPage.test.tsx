@@ -888,7 +888,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     const wsNameInput = screen.getByLabelText(/Workspace Name/i);
     fireEvent.change(wsNameInput, { target: { value: '$$$###' } });
     const slugInput = screen.getByLabelText<HTMLInputElement>(/Workspace Slug/i);
-    expect(slugInput.value).toBe('kanban-workspace');
+    expect(slugInput.value).toBe('general');
 
     // Touch slug then change name (slugTouched branch)
     fireEvent.change(slugInput, { target: { value: 'custom-slug' } });

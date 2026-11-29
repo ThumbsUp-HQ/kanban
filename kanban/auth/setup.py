@@ -247,12 +247,20 @@ class SetupBootstrapService:
             RLSContext(principal_id=admin_principal_id, workspace_id=admin_workspace_id),
         )
 
-        # Update initial workspace name & slug if provided
-        ws_name = (workspace_name or "Default Workspace").strip()
+        # Update initial workspace name & slug while preserving General (👍) icon seed
+        ws_name = (workspace_name or "General").strip()
         ws_slug = (workspace_slug or "default").strip()
         await session.execute(
             text("UPDATE workspaces SET name = :name, slug = :slug WHERE id = :ws_id"),
             {"name": ws_name, "slug": ws_slug, "ws_id": workspace_id},
+        )
+        await session.execute(
+            text(
+                "UPDATE workspace_settings "
+                "SET display_name = substring(CAST(:name AS text) from 1 for 80) "
+                "WHERE workspace_id = :ws_id"
+            ),
+            {"name": ws_name, "ws_id": workspace_id},
         )
 
         # Provision initial project if provided

@@ -222,6 +222,10 @@ class ActivityEventType(StrEnum):
     REPORT_TEMPLATE_CREATED = "REPORT_TEMPLATE_CREATED"
     REPORT_TEMPLATE_UPDATED = "REPORT_TEMPLATE_UPDATED"
     REPORT_TEMPLATE_DELETED = "REPORT_TEMPLATE_DELETED"
+    WORKSPACE_ICON_UPDATED = "WORKSPACE_ICON_UPDATED"
+    WORKSPACE_ICON_REMOVED = "WORKSPACE_ICON_REMOVED"
+    PROJECT_ICON_UPDATED = "PROJECT_ICON_UPDATED"
+    PROJECT_ICON_REMOVED = "PROJECT_ICON_REMOVED"
 
 
 EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingProxyType(
@@ -385,6 +389,10 @@ EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingPro
         ActivityEventType.REPORT_TEMPLATE_CREATED: ActivityCategory.SYSTEM,
         ActivityEventType.REPORT_TEMPLATE_UPDATED: ActivityCategory.SYSTEM,
         ActivityEventType.REPORT_TEMPLATE_DELETED: ActivityCategory.SYSTEM,
+        ActivityEventType.WORKSPACE_ICON_UPDATED: ActivityCategory.SYSTEM,
+        ActivityEventType.WORKSPACE_ICON_REMOVED: ActivityCategory.SYSTEM,
+        ActivityEventType.PROJECT_ICON_UPDATED: ActivityCategory.HISTORY,
+        ActivityEventType.PROJECT_ICON_REMOVED: ActivityCategory.HISTORY,
     }
 )
 

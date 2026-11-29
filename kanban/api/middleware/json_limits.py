@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any, Final
 
 from starlette.responses import Response
@@ -13,9 +14,14 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 DEFAULT_MAX_BODY_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB
+ICON_MAX_BODY_BYTES: Final[int] = 2 * 1024 * 1024 + 65_536  # 2 MiB + 64 KiB multipart overhead
 LARGE_UPLOAD_MAX_BODY_BYTES: Final[int] = 25 * 1024 * 1024  # 25 MiB
 MAX_JSON_DEPTH: Final[int] = 32
 MAX_JSON_KEYS: Final[int] = 5000
+
+_ICON_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"^/api/v1/(?:(?:workspaces|projects)/[^/]+/icon|auth/me/avatar)$"
+)
 
 SURROGATE_MIN: Final[int] = 0xD800
 SURROGATE_MAX: Final[int] = 0xDFFF
@@ -105,6 +111,20 @@ def is_large_upload_path(path: str) -> bool:
         or "/imports" in path
         or path.startswith(("/api/v1/attachments", "/api/v1/admin/imports"))
     )
+
+
+def is_icon_upload_path(path: str) -> bool:
+    """Check if request path matches workspace/project icon or user avatar upload routes."""
+    return _ICON_UPLOAD_PATH_RE.match(path) is not None
+
+
+def max_body_bytes_for_path(path: str) -> int:
+    """Return the streaming request body byte ceiling for ``path``."""
+    if is_large_upload_path(path):
+        return LARGE_UPLOAD_MAX_BODY_BYTES
+    if is_icon_upload_path(path):
+        return ICON_MAX_BODY_BYTES
+    return DEFAULT_MAX_BODY_BYTES
 
 
 def _scan_json_depth_iterative(text: str) -> bool:
@@ -222,9 +242,7 @@ class JsonLimitsMiddleware:
             return
 
         path = scope.get("path", "")
-        max_bytes = (
-            LARGE_UPLOAD_MAX_BODY_BYTES if is_large_upload_path(path) else DEFAULT_MAX_BODY_BYTES
-        )
+        max_bytes = max_body_bytes_for_path(path)
 
         content_type = ""
         content_length: int | None = None

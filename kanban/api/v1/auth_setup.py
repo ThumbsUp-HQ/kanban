@@ -77,7 +77,7 @@ class SetupClaimRequest(BaseModel):
         description="Optional administrator email (defaults to username@local.kanban)",
     )
     workspace_name: str = Field(
-        default="Default Workspace",
+        default="General",
         min_length=1,
         max_length=120,
         description="Name of initial workspace",

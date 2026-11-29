@@ -1394,9 +1394,25 @@
       "AgentValidationResponse": {
         "description": "Validation report response for an autonomous agent definition.",
         "properties": {
+          "canary_verified": {
+            "default": false,
+            "title": "Canary Verified",
+            "type": "boolean"
+          },
           "command": {
             "title": "Command",
             "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
           },
           "exit_code": {
             "title": "Exit Code",
@@ -1406,6 +1422,17 @@
             "title": "Latency Ms",
             "type": "number"
           },
+          "remediation_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation Hint"
+          },
           "rendered_context": {
             "title": "Rendered Context",
             "type": "string"
@@ -1413,6 +1440,11 @@
           "report_text": {
             "title": "Report Text",
             "type": "string"
+          },
+          "session_killed_cleanly": {
+            "default": false,
+            "title": "Session Killed Cleanly",
+            "type": "boolean"
           },
           "status": {
             "title": "Status",
@@ -1424,6 +1456,11 @@
           },
           "tokens_out": {
             "title": "Tokens Out",
+            "type": "integer"
+          },
+          "tool_calls_count": {
+            "default": 0,
+            "title": "Tool Calls Count",
             "type": "integer"
           },
           "tool_trace": {
@@ -3981,6 +4018,7 @@
             "title": "Lease Action"
           },
           "summary_markdown": {
+            "default": "Completed via MCP",
             "maxLength": 65536,
             "minLength": 1,
             "title": "Summary Markdown",
@@ -3999,15 +4037,18 @@
             "title": "To State"
           },
           "verification_proof": {
-            "additionalProperties": true,
-            "title": "Verification Proof",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Proof"
           }
         },
-        "required": [
-          "summary_markdown",
-          "verification_proof"
-        ],
         "title": "CompleteWorkRequest",
         "type": "object"
       },
@@ -4206,6 +4247,34 @@
         "additionalProperties": false,
         "description": "Payload for creating a new tenant workspace.",
         "properties": {
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Single grapheme emoji when icon_type is 'emoji'",
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "letters",
+                  "emoji"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional icon mode ('letters' or 'emoji')",
+            "title": "Icon Type"
+          },
           "name": {
             "description": "Workspace display name",
             "maxLength": 200,
@@ -14703,6 +14772,34 @@
             "title": "Description Markdown",
             "type": "string"
           },
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Single grapheme emoji when icon_type is 'emoji'",
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "letters",
+                  "emoji"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional icon mode ('letters' or 'emoji')",
+            "title": "Icon Type"
+          },
           "identifier": {
             "description": "Unique uppercase project identifier slug (2 to 10 chars, e.g. KAN)",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$",
@@ -14967,6 +15064,34 @@
             "description": "Updated project description in canonical Markdown",
             "title": "Description Markdown"
           },
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Updated single grapheme emoji when icon_type is 'emoji'",
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "letters",
+                  "emoji"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Updated icon mode ('letters' or 'emoji')",
+            "title": "Icon Type"
+          },
           "identifier": {
             "anyOf": [
               {
@@ -15075,6 +15200,41 @@
             "title": "Description Markdown",
             "type": "string"
           },
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Single grapheme emoji when icon_type is 'emoji'",
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "default": "letters",
+            "description": "Project icon mode ('letters', 'emoji', or 'image')",
+            "enum": [
+              "letters",
+              "emoji",
+              "image"
+            ],
+            "title": "Icon Type",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cache-busted icon endpoint URL when icon_type is 'image'",
+            "title": "Icon Url"
+          },
           "id": {
             "description": "Unique project UUID identifier",
             "format": "uuid",
@@ -15118,6 +15278,57 @@
             "description": "Whether culturally loaded sequence numbers are skipped",
             "title": "Skip Loaded Sequence Numbers",
             "type": "boolean"
+          },
+          "workspace_icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owning workspace emoji icon when workspace_icon_type is 'emoji'",
+            "title": "Workspace Icon Emoji"
+          },
+          "workspace_icon_type": {
+            "default": "letters",
+            "description": "Owning workspace icon mode ('letters', 'emoji', or 'image')",
+            "enum": [
+              "letters",
+              "emoji",
+              "image"
+            ],
+            "title": "Workspace Icon Type",
+            "type": "string"
+          },
+          "workspace_icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cache-busted icon endpoint URL when workspace_icon_type is 'image'",
+            "title": "Workspace Icon Url"
+          },
+          "workspace_id": {
+            "description": "Owning workspace UUID",
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          },
+          "workspace_name": {
+            "description": "Owning workspace display name",
+            "title": "Workspace Name",
+            "type": "string"
+          },
+          "workspace_slug": {
+            "description": "Owning workspace URL slug",
+            "title": "Workspace Slug",
+            "type": "string"
           }
         },
         "required": [
@@ -15130,7 +15341,10 @@
           "default_module_ids",
           "auto_archive_days",
           "access_manifest",
-          "capabilities"
+          "capabilities",
+          "workspace_id",
+          "workspace_slug",
+          "workspace_name"
         ],
         "title": "ProjectResponse",
         "type": "object"
@@ -17904,7 +18118,7 @@
             "type": "string"
           },
           "workspace_name": {
-            "default": "Default Workspace",
+            "default": "General",
             "description": "Name of initial workspace",
             "maxLength": 120,
             "minLength": 1,
@@ -20868,8 +21082,36 @@
       },
       "UpdateWorkspaceRequest": {
         "additionalProperties": false,
-        "description": "Payload for updating workspace name or slug.",
+        "description": "Payload for updating workspace name, slug, or icon.",
         "properties": {
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Updated single grapheme emoji when icon_type is 'emoji'",
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "letters",
+                  "emoji"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Updated icon mode ('letters' or 'emoji')",
+            "title": "Icon Type"
+          },
           "name": {
             "anyOf": [
               {
@@ -22948,6 +23190,38 @@
         "additionalProperties": false,
         "description": "Workspace metadata descriptor.",
         "properties": {
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "default": "letters",
+            "enum": [
+              "letters",
+              "emoji",
+              "image"
+            ],
+            "title": "Icon Type",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -23070,6 +23344,38 @@
           "display_name": {
             "title": "Display Name",
             "type": "string"
+          },
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "default": "letters",
+            "enum": [
+              "letters",
+              "emoji",
+              "image"
+            ],
+            "title": "Icon Type",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "issue_export_allowed_roles": {
             "items": {
@@ -23204,6 +23510,32 @@
               }
             ],
             "title": "Display Name"
+          },
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "letters",
+                  "emoji"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Type"
           },
           "issue_export_allowed_roles": {
             "anyOf": [
@@ -23371,9 +23703,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.1876",
-    "x-build-commit": "01c4f4577242",
-    "x-openapi-bundle-hash": "101bfc04022fd610bd4f023811fd036eb0ee2a586306af1fc2e554d3e376927b"
+    "version": "0.2.2359",
+    "x-build-commit": "41495d218114",
+    "x-openapi-bundle-hash": "3ef70dbf852f2e54c3cfbbae70da39c826e6883a59f2763d99a0155f1fd1f5c5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -23954,7 +24286,7 @@
     },
     "/api/v1/admin/agent-definitions/{agent}/validate": {
       "post": {
-        "description": "Run test validation (kanban-agent validate-echo) on an existing agent definition.",
+        "description": "Run live canary tool-call validation under admin authority.",
         "operationId": "admin_validate_agent_definition_slash",
         "parameters": [
           {
@@ -24017,7 +24349,7 @@
     },
     "/api/v1/admin/agent-definitions/{agent}:validate": {
       "post": {
-        "description": "Run test validation (kanban-agent validate-echo) on an existing agent definition.",
+        "description": "Run live canary tool-call validation under admin authority.",
         "operationId": "admin_validate_agent_definition_colon",
         "parameters": [
           {
@@ -31219,7 +31551,7 @@
     },
     "/api/v1/agent-definitions/{agent}/validate": {
       "post": {
-        "description": "Run test validation on an existing agent definition visible to caller.",
+        "description": "Run live canary tool-call validation on an existing agent definition.",
         "operationId": "validate_agent_definition_slash",
         "parameters": [
           {
@@ -31281,7 +31613,7 @@
     },
     "/api/v1/agent-definitions/{agent}:validate": {
       "post": {
-        "description": "Run test validation on an existing agent definition visible to caller.",
+        "description": "Run live canary tool-call validation on an existing agent definition.",
         "operationId": "validate_agent_definition_colon",
         "parameters": [
           {
@@ -35744,6 +36076,28 @@
             }
           },
           {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Wait",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait_timeout_ms",
+            "required": false,
+            "schema": {
+              "default": 60000,
+              "maximum": 120000,
+              "minimum": 0,
+              "title": "Wait Timeout Ms",
+              "type": "integer"
+            }
+          },
+          {
             "in": "header",
             "name": "if-match",
             "required": false,
@@ -36189,6 +36543,28 @@
             "schema": {
               "title": "Issue Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Wait",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait_timeout_ms",
+            "required": false,
+            "schema": {
+              "default": 60000,
+              "maximum": 120000,
+              "minimum": 0,
+              "title": "Wait Timeout Ms",
+              "type": "integer"
             }
           },
           {
@@ -41100,6 +41476,201 @@
         "summary": "Get project page tree",
         "tags": [
           "docs"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_ref}/icon": {
+      "delete": {
+        "description": "Clear project icon and reset ``icon_type`` to ``'letters'``.",
+        "operationId": "delete_project_icon_api_v1_projects__project_ref__icon_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Remove project icon and reset to letters",
+        "tags": [
+          "projects"
+        ]
+      },
+      "get": {
+        "description": "Serve sanitized project icon bytes enforcing project VIEW capability.",
+        "operationId": "get_project_icon_api_v1_projects__project_ref__icon_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Retrieve project icon image bytes",
+        "tags": [
+          "projects"
+        ]
+      },
+      "put": {
+        "description": "Upload, sanitize/re-encode (PNG/JPEG/WebP <=512px or SVG), and set project icon.",
+        "operationId": "put_project_icon_api_v1_projects__project_ref__icon_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Upload and set project icon image",
+        "tags": [
+          "projects"
         ]
       }
     },
@@ -47596,6 +48167,201 @@
           }
         ],
         "summary": "Switch active workspace session",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_ref}/icon": {
+      "delete": {
+        "description": "Clear workspace icon and reset ``icon_type`` to ``'letters'``.",
+        "operationId": "delete_workspace_icon_api_v1_workspaces__workspace_ref__icon_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_ref",
+            "required": true,
+            "schema": {
+              "title": "Workspace Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Remove workspace icon and reset to letters",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "get": {
+        "description": "Serve sanitized workspace icon bytes enforcing active workspace membership.",
+        "operationId": "get_workspace_icon_api_v1_workspaces__workspace_ref__icon_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_ref",
+            "required": true,
+            "schema": {
+              "title": "Workspace Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Retrieve workspace icon image bytes",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "description": "Upload, sanitize/re-encode (PNG/JPEG/WebP <=512px or SVG), and set workspace icon.",
+        "operationId": "put_workspace_icon_api_v1_workspaces__workspace_ref__icon_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_ref",
+            "required": true,
+            "schema": {
+              "title": "Workspace Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Upload and set workspace icon image",
         "tags": [
           "workspaces"
         ]

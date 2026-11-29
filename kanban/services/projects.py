@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from database.models import Module, Project, ProjectModuleDefault, WorkspaceSettings
+from database.models import Module, Project, ProjectModuleDefault, Workspace, WorkspaceSettings
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.projects import (
     ProjectList,
@@ -43,6 +43,7 @@ from kanban.security.permissions import (
     require_capability,
 )
 from kanban.services.activity import ActivityEventType, JSONValue, record_activity
+from kanban.services.entity_icons import build_entity_icon_url, resolve_icon_fields
 from kanban.workflows.default_hooks import materialize_default_workflow_hooks
 
 if TYPE_CHECKING:
@@ -137,9 +138,18 @@ async def _default_module_ids(session: AsyncSession, project_id: uuid.UUID) -> l
 
 
 async def serialize_project(
-    session: AsyncSession, caller: PrincipalContext, project: Project
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project: Project,
+    *,
+    workspace: Workspace | None = None,
 ) -> ProjectResponse:
     """Assemble the canonical response including access manifest and caller capabilities."""
+    if workspace is None:
+        workspace = (
+            await session.execute(select(Workspace).where(Workspace.id == project.workspace_id))
+        ).scalar_one_or_none()
+
     manifest = await build_access_manifest(session, caller, project.id)
     caps = await evaluate_capabilities(session, caller, project.id)
     cap_names = capabilities_to_names(caps)
@@ -165,6 +175,17 @@ async def serialize_project(
     else:
         project_role = None
 
+    ws_id = workspace.id if workspace is not None else project.workspace_id
+    ws_slug = workspace.slug if workspace is not None else ""
+    ws_name = workspace.name if workspace is not None else ""
+    ws_icon_type = workspace.icon_type if workspace is not None else "letters"
+    ws_icon_emoji = workspace.icon_emoji if workspace is not None else None
+    ws_icon_url = (
+        build_entity_icon_url("workspaces", ws_id, ws_icon_type, workspace.icon_sha256)
+        if workspace is not None
+        else None
+    )
+
     return ProjectResponse(
         id=project.id,
         identifier=project.identifier,
@@ -179,6 +200,17 @@ async def serialize_project(
         capabilities=cap_names,
         is_project_admin=is_project_admin,
         project_role=project_role,
+        icon_type=project.icon_type,  # type: ignore[arg-type]
+        icon_emoji=project.icon_emoji,
+        icon_url=build_entity_icon_url(
+            "projects", project.id, project.icon_type, project.icon_sha256
+        ),
+        workspace_id=ws_id,
+        workspace_slug=ws_slug,
+        workspace_name=ws_name,
+        workspace_icon_type=ws_icon_type,  # type: ignore[arg-type]
+        workspace_icon_emoji=ws_icon_emoji,
+        workspace_icon_url=ws_icon_url,
     )
 
 
@@ -206,6 +238,11 @@ async def create_project(
     """Create a project, seeded defaults, creator ADMIN binding and PROJECT_CREATED activity."""
     await _require_project_creator(session, caller)
     description = _normalize_description(body.description_markdown)
+    icon_type, icon_emoji, _ = resolve_icon_fields(
+        body.icon_type,
+        body.icon_emoji,
+        fields_set=body.model_fields_set,
+    )
     skip_seq = body.skip_loaded_sequence_numbers
     if skip_seq is None:
         ws_settings_stmt = select(WorkspaceSettings.default_skip_loaded_sequence_numbers).where(
@@ -243,6 +280,8 @@ async def create_project(
                     skip_loaded_sequence_numbers=skip_seq,
                     auto_archive_days=body.auto_archive_days,
                     default_gate_timeout_ms=body.default_gate_timeout_ms,
+                    icon_type=icon_type,
+                    icon_emoji=icon_emoji,
                 )
             )
             await session.flush()
@@ -290,9 +329,12 @@ async def list_projects(
         (await session.execute(stmt.order_by(Project.identifier).limit(limit + 1))).scalars().all()
     )
     page = list(rows[:limit])
+    workspace = (
+        await session.execute(select(Workspace).where(Workspace.id == caller.workspace_id))
+    ).scalar_one_or_none()
     next_cursor = encode_cursor(page[-1].identifier) if len(rows) > limit else None
     return ProjectList(
-        items=[await serialize_project(session, caller, p) for p in page],
+        items=[await serialize_project(session, caller, p, workspace=workspace) for p in page],
         next_cursor=next_cursor,
     )
 
@@ -374,6 +416,22 @@ async def update_project(  # noqa: C901
         }
         project.default_gate_timeout_ms = body.default_gate_timeout_ms
 
+    new_icon_type, new_icon_emoji, icon_changed = resolve_icon_fields(
+        body.icon_type,
+        body.icon_emoji,
+        current_icon_type=project.icon_type,
+        current_icon_emoji=project.icon_emoji,
+        fields_set=fields,
+    )
+    if icon_changed:
+        changes["icon_type"] = {"old": project.icon_type, "new": new_icon_type}
+        changes["icon_emoji"] = {"old": project.icon_emoji, "new": new_icon_emoji}
+        project.icon_type = new_icon_type
+        project.icon_emoji = new_icon_emoji
+        project.icon_storage_key = None
+        project.icon_content_type = None
+        project.icon_sha256 = None
+
     if changes:
         await session.flush()
         await record_activity(
@@ -384,6 +442,20 @@ async def update_project(  # noqa: C901
             event_type=ActivityEventType.PROJECT_UPDATED,
             payload={"changes": changes},
         )
+        if icon_changed:
+            icon_event = (
+                ActivityEventType.PROJECT_ICON_REMOVED
+                if project.icon_type == "letters"
+                else ActivityEventType.PROJECT_ICON_UPDATED
+            )
+            await record_activity(
+                session,
+                workspace_id=caller.workspace_id,
+                object_id=project.id,
+                actor_principal_id=caller.principal_id,
+                event_type=icon_event,
+                payload={"icon_type": project.icon_type, "icon_emoji": project.icon_emoji},
+            )
     return await serialize_project(session, caller, project)
 
 

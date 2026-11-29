@@ -52,6 +52,14 @@ class ProjectCreate(BaseModel):
         le=600000,
         description="Default workflow transition gate timeout in milliseconds (1000..600000)",
     )
+    icon_type: Literal["letters", "emoji"] | None = Field(
+        default=None,
+        description="Optional icon mode ('letters' or 'emoji')",
+    )
+    icon_emoji: str | None = Field(
+        default=None,
+        description="Single grapheme emoji when icon_type is 'emoji'",
+    )
 
 
 class ProjectPatch(BaseModel):
@@ -83,6 +91,14 @@ class ProjectPatch(BaseModel):
         ge=1000,
         le=600000,
         description="Updated default workflow gate timeout in milliseconds (1000..600000, or null)",
+    )
+    icon_type: Literal["letters", "emoji"] | None = Field(
+        default=None,
+        description="Updated icon mode ('letters' or 'emoji')",
+    )
+    icon_emoji: str | None = Field(
+        default=None,
+        description="Updated single grapheme emoji when icon_type is 'emoji'",
     )
 
 
@@ -142,6 +158,33 @@ class ProjectResponse(BaseModel):
     project_role: str | None = Field(
         default=None,
         description="Role held by caller on this project (PROJECT_ADMIN, MEMBER, VIEWER)",
+    )
+    icon_type: Literal["letters", "emoji", "image"] = Field(
+        default="letters",
+        description="Project icon mode ('letters', 'emoji', or 'image')",
+    )
+    icon_emoji: str | None = Field(
+        default=None,
+        description="Single grapheme emoji when icon_type is 'emoji'",
+    )
+    icon_url: str | None = Field(
+        default=None,
+        description="Cache-busted icon endpoint URL when icon_type is 'image'",
+    )
+    workspace_id: uuid.UUID = Field(description="Owning workspace UUID")
+    workspace_slug: str = Field(description="Owning workspace URL slug")
+    workspace_name: str = Field(description="Owning workspace display name")
+    workspace_icon_type: Literal["letters", "emoji", "image"] = Field(
+        default="letters",
+        description="Owning workspace icon mode ('letters', 'emoji', or 'image')",
+    )
+    workspace_icon_emoji: str | None = Field(
+        default=None,
+        description="Owning workspace emoji icon when workspace_icon_type is 'emoji'",
+    )
+    workspace_icon_url: str | None = Field(
+        default=None,
+        description="Cache-busted icon endpoint URL when workspace_icon_type is 'image'",
     )
 
 
