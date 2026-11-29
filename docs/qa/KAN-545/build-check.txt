@@ -1,3 +1,9 @@
+$ uv run ruff check database kanban agent tests/agent
 All checks passed!
-7 files already formatted
-Success: no issues found in 7 source files
+exit=0
+$ uv run mypy database kanban agent
+Success: no issues found in 1099 source files
+exit=0
+$ uv run python scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit=0

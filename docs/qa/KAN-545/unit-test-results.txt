@@ -1,3 +1,49 @@
-........................................................................ [ 66%]
-.....................................                                    [100%]
-109 passed in 14.02s
+$ uv run pytest tests/agent/test_repo_context_sync.py tests/agent/test_in_app_sdk_multiturn.py agent/tests/context/ agent/tests/gates/ agent/tests/harnesses/ kanban/tests/repos/ kanban/tests/workflows/test_async_gate.py --cov=database.models.repo_binding --cov=kanban.repos.mirror --cov=agent.context.repo_context --cov=agent.gates.runner --cov=agent.harnesses.in_app_sdk --cov-report=term-missing
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 256 items
+
+tests/agent/test_repo_context_sync.py ...............                    [  5%]
+tests/agent/test_in_app_sdk_multiturn.py ............................... [ 17%]
+..................                                                       [ 25%]
+agent/tests/context/test_repo_context.py .....                           [ 26%]
+agent/tests/context/test_transition_context.py ........                  [ 30%]
+agent/tests/context/test_transition_context_spotlighting.py ...          [ 31%]
+agent/tests/context/test_verdict.py ...............                      [ 37%]
+agent/tests/gates/test_gate_runner.py .................                  [ 43%]
+agent/tests/gates/test_gate_runner_context_loading.py .......            [ 46%]
+agent/tests/gates/test_gate_runner_lease_heartbeat.py ...                [ 47%]
+agent/tests/gates/test_gate_runner_rls_session.py ......                 [ 50%]
+agent/tests/gates/test_runner_record_failure_regression.py .             [ 50%]
+agent/tests/gates/test_runner_skip_locked.py .                           [ 50%]
+agent/tests/gates/test_worker.py ...........                             [ 55%]
+agent/tests/harnesses/test_in_app_sdk.py ..........                      [ 58%]
+agent/tests/harnesses/test_in_app_sdk_clean_room_budgets.py ....         [ 60%]
+agent/tests/harnesses/test_remote_runner_harness.py .......              [ 63%]
+kanban/tests/repos/test_commit_signature_verifier.py ........            [ 66%]
+kanban/tests/repos/test_mirror.py .........                              [ 69%]
+kanban/tests/repos/test_mirror_manager.py ........                       [ 73%]
+kanban/tests/repos/test_mirror_ssh_known_hosts.py ..                     [ 73%]
+kanban/tests/repos/test_repo_bindings_api.py ............                [ 78%]
+kanban/tests/repos/test_url_policy.py .................................. [ 91%]
+...                                                                      [ 92%]
+kanban/tests/workflows/test_async_gate.py ..................             [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+agent/context/repo_context.py        51      1     14      1    97%   89
+agent/gates/runner.py               360     11    108     21    93%   187->190, 190->200, 195->200, 411-413, 441->560, 444->446, 523->546, 557->560, 609->612, 619->654, 623->625, 625->654, 630->654, 632->654, 651-652, 689->612, 758->762, 763-764, 772, 785-786, 790->794, 821->807, 844->807, 846-847
+agent/harnesses/in_app_sdk.py       289      3     76      4    98%   369-379, 567->616, 593->605, 676->678, 678->680
+database/models/repo_binding.py      45      0      0      0   100%
+kanban/repos/mirror.py              230      9     58      6    95%   84->87, 90->93, 95, 99, 157-160, 356-358, 469->474, 471->474
+-----------------------------------------------------------------------------
+TOTAL                               975     24    256     32    95%
+============================= 256 passed in 38.61s =============================
+exit=0

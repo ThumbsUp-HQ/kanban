@@ -1,2 +1,30 @@
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-236 passed, 1 warning in 8.24s
+$ uv run pytest tests/integration/test_ollama_transition_gate_replay.py agent/tests/testing/ agent/tests/cli/test_validate_transition.py agent/tests/providers/test_ollama.py agent/tests/providers/test_openai_provider.py agent/tests/providers/test_gemini.py --cov=agent.testing --cov-report=term-missing
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 155 items
+
+tests/integration/test_ollama_transition_gate_replay.py ..........       [  6%]
+agent/tests/testing/test_fixtures.py ....................                [ 19%]
+agent/tests/testing/test_http_cassette.py ...................            [ 31%]
+agent/tests/cli/test_validate_transition.py .........                    [ 37%]
+agent/tests/providers/test_ollama.py ................................... [ 60%]
+..........                                                               [ 66%]
+agent/tests/providers/test_openai_provider.py ......................     [ 80%]
+agent/tests/providers/test_gemini.py ..............................      [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+agent/testing/__init__.py            2      0      0      0   100%
+agent/testing/fixtures.py          326      4    100      5    98%   200-202, 296, 363->367, 609->613, 656->664, 668->675
+agent/testing/http_cassette.py     179      7     76      9    94%   45->exit, 84->91, 99-101, 103-104, 111->exit, 245, 248, 278->280, 281->283, 287->289
+----------------------------------------------------------------------------
+TOTAL                              507     11    176     14    96%
+============================= 155 passed in 13.23s =============================
+exit=0

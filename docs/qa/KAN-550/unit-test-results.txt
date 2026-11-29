@@ -1,15 +1,36 @@
-........................................................................ [ 36%]
-........................................................................ [ 72%]
-.......................................................                  [100%]
+$ uv run pytest agent/tests/tools/ kanban/tests/repos/ --cov=agent.tools.repo_path_guard --cov=agent.tools.repo_tools --cov=kanban.repos.mirror --cov-report=term-missing
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 150 items
+
+agent/tests/tools/test_mcp_read_tools.py ......                          [  4%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py ............... [ 14%]
+.......................                                                  [ 29%]
+agent/tests/tools/test_repo_path_guard.py .........                      [ 35%]
+agent/tests/tools/test_repo_tools.py ......                              [ 39%]
+agent/tests/tools/test_repo_tools_signatures.py ..                       [ 40%]
+agent/tests/tools/test_repo_tools_tree_dirs.py .............             [ 49%]
+kanban/tests/repos/test_commit_signature_verifier.py ........            [ 54%]
+kanban/tests/repos/test_mirror.py .........                              [ 60%]
+kanban/tests/repos/test_mirror_manager.py ........                       [ 66%]
+kanban/tests/repos/test_mirror_ssh_known_hosts.py ..                     [ 67%]
+kanban/tests/repos/test_repo_bindings_api.py ............                [ 75%]
+kanban/tests/repos/test_url_policy.py .................................. [ 98%]
+...                                                                      [100%]
+
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
-agent/tools/repo_path_guard.py     100      2     48      1    98%   105-106
-agent/tools/repo_tools.py          260     21     92     13    90%   124, 134, 140, 144, 260-263, 265, 328-329, 331-332, 339-341, 371-372, 402, 408->413, 411, 485
+agent/tools/repo_path_guard.py     100      3     48      2    97%   105-106, 192
+agent/tools/repo_tools.py          273     10     98      7    95%   266-269, 271, 386-387, 417, 423->428, 426, 500
 kanban/repos/mirror.py             230      9     58      6    95%   84->87, 90->93, 95, 99, 157-160, 356-358, 469->474, 471->474
 ----------------------------------------------------------------------------
-TOTAL                              590     32    198     20    93%
-199 passed, 12 deselected in 5.43s
+TOTAL                              603     22    204     15    95%
+============================= 150 passed in 17.75s =============================
 exit=0

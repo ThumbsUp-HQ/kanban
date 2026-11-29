@@ -178,16 +178,26 @@ $ npx vitest run src/features/workflows src/__tests__/cssTokensAudit.test.ts --r
 EXIT_CODE: 0
 
 === KAN-540 (unit-test-results.txt) ===
-Using CPython 3.12.7
-Creating virtual environment at: .venv
-Installed 121 packages in 33ms
-..............................                                           [100%]
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 58 items
+
+kanban/tests/security/test_push_protection.py .......................... [ 44%]
+.............                                                            [ 67%]
+kanban/tests/security/test_secret_push_protection.py ............        [ 87%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py .......            [100%]
+
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
-kanban/security/push_protection.py     217      8    124      6    95%   132, 147, 207, 262-264, 495->493, 616-621
+kanban/security/push_protection.py     249      2    134      3    99%   132, 147, 252->249
 --------------------------------------------------------------------------------
-TOTAL                                  217      8    124      6    95%
-30 passed in 1.07s
+TOTAL                                  249      2    134      3    99%
+============================== 58 passed in 1.11s ==============================
+exit=0

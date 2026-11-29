@@ -1,5 +1,9 @@
-ruff check (touched files):
+$ uv run ruff check agent tests
 All checks passed!
-mypy (touched files):
-Success: no issues found in 5 source files
-check_no_dashes --all: exit 0
+exit=0
+$ uv run mypy agent
+Success: no issues found in 148 source files
+exit=0
+$ uv run python scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit=0

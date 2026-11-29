@@ -10,4 +10,4 @@ Verified against commit dc1715b1 (clean-room):
 - Tests: 199 passed, coverage guard 98%, mirror 95%, repo_tools 90%.
 - git-diff.patch includes the new test file.
 
-Note: test_repo_bindings_api.py was deselected by the author (Postgres FK fixture failure); it is outside the changed code paths and is not a blocker, but should be confirmed as pre-existing.
+Note: Post-KAN-553 and with testdb-up active, full re-run in unit-test-results.txt passes 150/150 (0 deselected) with 97% on repo_path_guard.py, 95% on repo_tools.py, 95% on mirror.py, and 95% TOTAL.
