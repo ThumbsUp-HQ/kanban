@@ -12,6 +12,7 @@ export interface BoardColumnProps {
   workspaceSlug?: string | undefined;
   projectKey?: string | undefined;
   draggingKey?: string | null | undefined;
+  activeKey?: string | null | undefined;
   dropTargetKey?: string | null | undefined;
   dropEdge?: 'top' | 'bottom' | null | undefined;
   canCancelGate?: boolean | undefined;
@@ -88,6 +89,7 @@ export function BoardColumn({
   workspaceSlug,
   projectKey: propProjectKey,
   draggingKey,
+  activeKey = null,
   dropTargetKey,
   dropEdge,
   canCancelGate,
@@ -276,6 +278,7 @@ export function BoardColumn({
                   onOpenPeek={onOpenPeek}
                   onKeyboardMove={onKeyboardMove}
                   isDragging={draggingKey === issue.key}
+                  isActive={Boolean(activeKey && activeKey === issue.key)}
                   dropEdge={dropTargetKey === issue.key ? dropEdge : null}
                   canCancelGate={canCancelGate}
                   onCancelGate={onCancelGate}

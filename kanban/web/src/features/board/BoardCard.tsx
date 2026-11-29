@@ -21,6 +21,7 @@ export interface BoardCardProps {
   onOpenPeek?: ((issueKey: string) => void) | undefined;
   onKeyboardMove?: ((issue: BoardIssue, direction: 'up' | 'down' | 'left' | 'right') => void) | undefined;
   isDragging?: boolean | undefined;
+  isActive?: boolean | undefined;
   dropEdge?: 'top' | 'bottom' | null | undefined;
   canCancelGate?: boolean | undefined;
   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
@@ -102,6 +103,7 @@ export function BoardCard({
   onOpenPeek,
   onKeyboardMove,
   isDragging = false,
+  isActive = false,
   dropEdge = null,
   canCancelGate = true,
   onCancelGate,
@@ -120,6 +122,7 @@ export function BoardCard({
   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
+  const [isFlipping, setIsFlipping] = useState(false);
   const { isTouchLifted, touchHandlers, isScrollingRef } = useTouchDragSensor({
     delay: 200,
     tolerance: 8,
@@ -169,11 +172,25 @@ export function BoardCard({
       'default');
   const canonicalHref = `/w/${encodeURIComponent(resolvedWorkspaceSlug)}/p/${encodeURIComponent(resolvedProjectKey)}/issues/${encodeURIComponent(issue.key)}`;
 
+  const triggerFlip = (): void => {
+    if (isDragging) {
+      return;
+    }
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reducedMotion) {
+      setIsFlipping(true);
+    }
+  };
+
   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
     // Normal left-click without modifier keys opens peek drawer in-page
     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
+      triggerFlip();
       handleOpenPeek(e.currentTarget);
     }
   };
@@ -215,7 +232,15 @@ export function BoardCard({
       getData: ({ input, element }) => getCardDropData(element as HTMLElement, input.clientY, issue),
     });
 
+    const onNativeAnimationEnd = (e: Event): void => {
+      if (e.target === e.currentTarget) {
+        setIsFlipping(false);
+      }
+    };
+    el.addEventListener('animationend', onNativeAnimationEnd);
+
     return () => {
+      el.removeEventListener('animationend', onNativeAnimationEnd);
       cleanupDraggable();
       cleanupDropTarget();
     };
@@ -243,12 +268,14 @@ export function BoardCard({
     ) {
       return;
     }
+    triggerFlip();
     handleOpenPeek(cardRef.current);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (e.key === 'Enter') {
       e.preventDefault();
+      triggerFlip();
       handleOpenPeek(cardRef.current);
       return;
     }
@@ -276,12 +303,21 @@ export function BoardCard({
   const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
   const showOverdueStyle = isOverdue && stateGroup !== 'completed' && stateGroup !== 'cancelled';
 
+  const handleAnimationEnd = (
+    e: React.AnimationEvent<HTMLDivElement>,
+  ): void => {
+    /* v8 ignore next 3 */
+    if (e.target === e.currentTarget) {
+      setIsFlipping(false);
+    }
+  };
+
   return (
     <div
       ref={cardRef}
       role="button"
       tabIndex={0}
-      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''}`}
+      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${isFlipping && !isDragging ? 'board-card--flipping' : ''}`}
       data-testid={`board-card-${issue.key}`}
       data-issue-key={issue.key}
       data-state-group={stateGroup}
@@ -290,10 +326,13 @@ export function BoardCard({
       aria-disabled={isGatePending ? 'true' : undefined}
       title={isGatePending ? 'Transition gate in progress' : undefined}
       data-dragging={isDragging ? 'true' : undefined}
+      data-active={isActive ? 'true' : undefined}
+      aria-current={isActive ? 'true' : undefined}
       data-drop-target={dropEdge ?? undefined}
       data-touch-lifted={isTouchLifted ? 'true' : undefined}
       onKeyDown={handleKeyDown}
       onClick={handleCardClick}
+      onAnimationEnd={handleAnimationEnd}
       aria-label={`${issue.key} ${issue.summary}`.trim()}
       {...touchHandlers}
     >

@@ -668,5 +668,42 @@ describe('SwimlaneBoardGrid (KB-P3-40, S6.4 item 2)', () => {
       });
       patchSpy.mockRestore();
     });
+
+    it('highlights active swimlane card matching activeKey and clears when null (KAN-572)', () => {
+      const { rerender } = render(
+        <SwimlaneBoardGrid
+          issues={FIXTURE_12_ISSUES}
+          projectKey="KAN"
+          groupBy="state"
+          subGroupBy="priority"
+          modulesEnabled={true}
+          activeKey="KAN-142"
+        />,
+      );
+
+      const activeCard = document.querySelector('[data-issue-key="KAN-142"]');
+      expect(activeCard).not.toBeNull();
+      expect(activeCard?.classList.contains('swimlane-card--active')).toBe(true);
+      expect(activeCard?.getAttribute('data-active')).toBe('true');
+      expect(activeCard?.getAttribute('aria-current')).toBe('true');
+
+      const otherCards = document.querySelectorAll('.swimlane-card--active');
+      expect(otherCards.length).toBe(1);
+
+      rerender(
+        <SwimlaneBoardGrid
+          issues={FIXTURE_12_ISSUES}
+          projectKey="KAN"
+          groupBy="state"
+          subGroupBy="priority"
+          modulesEnabled={true}
+          activeKey={null}
+        />,
+      );
+
+      expect(document.querySelectorAll('.swimlane-card--active').length).toBe(0);
+      expect(activeCard?.getAttribute('data-active')).toBeNull();
+      expect(activeCard?.getAttribute('aria-current')).toBeNull();
+    });
   });
 });

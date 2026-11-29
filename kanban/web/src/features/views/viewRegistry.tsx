@@ -8,7 +8,7 @@ import React, {
   type ComponentType,
   type JSX,
 } from 'react';
-import { useParams } from 'react-router';
+import { useInRouterContext, useLocation, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
 import { apiClient } from '../../api/client';
@@ -255,6 +255,32 @@ export function computeStateSummary(
   return { id: sId, name: 'Backlog', group: 'backlog' };
 }
 
+function RouterPeekSync({
+  onSync,
+}: {
+  onSync: (peek: string | null) => void;
+}): null {
+  const location = useLocation();
+  const prevSearchRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const nextPeek = new URLSearchParams(location.search).get('peek');
+    if (prevSearchRef.current === null) {
+      prevSearchRef.current = location.search;
+      if (nextPeek !== null) {
+        onSync(nextPeek);
+      }
+      return;
+    }
+    if (prevSearchRef.current !== location.search) {
+      prevSearchRef.current = location.search;
+      onSync(nextPeek);
+    }
+  }, [location.search, onSync]);
+
+  return null;
+}
+
 export function IssuesWorkspaceRoute({
   projectKey,
   modulesEnabled: propModulesEnabled,
@@ -414,9 +440,11 @@ export function IssuesWorkspaceRoute({
     }
   }, []);
 
+  const inRouter = useInRouterContext();
   const [peekParam, setPeekParam] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get('peek')
   );
+  const boardActiveKey = peekParam && peekParam !== 'none' ? peekParam : null;
 
   useEffect(() => {
     const handlePopState = (): void => {
@@ -1621,6 +1649,7 @@ export function IssuesWorkspaceRoute({
 
   return (
     <QueryClientProvider client={queryClient}>
+      {inRouter && <RouterPeekSync onSync={setPeekParam} />}
       <div
         className="issues-workspace issues-workspace-route"
         data-testid="issues-workspace"
@@ -1744,6 +1773,7 @@ export function IssuesWorkspaceRoute({
           selectedIds={selectedIds}
           onToggleSelect={canEdit ? handleToggleSelect : undefined}
           focusedKey={focusedKey}
+          activeKey={boardActiveKey}
           onCardClick={handleRowClick}
           currentUserCapabilities={effectiveCaps}
           onStateTransition={(issueKey, targetStateId) => {
@@ -1764,6 +1794,7 @@ export function IssuesWorkspaceRoute({
           issues={boardIssues}
           currentUserCapabilities={effectiveCaps}
           onOpenPeek={handleOpenPeek}
+          activeKey={boardActiveKey}
           onNewItem={canEdit ? handleOpenCreateModal : undefined}
         />
       ) : layout === 'list' ? (

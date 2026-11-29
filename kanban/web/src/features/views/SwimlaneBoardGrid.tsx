@@ -22,6 +22,7 @@ export interface SwimlaneBoardGridProps {
   selectedIds?: string[] | undefined;
   onToggleSelect?: ((key: string, selected: boolean) => void) | undefined;
   focusedKey?: string | null | undefined;
+  activeKey?: string | null | undefined;
   onCardClick?: ((key: string, isShift: boolean) => void) | undefined;
   onCardMove?: ((issueKey: string, targetColId: string, targetLaneId: string) => void) | undefined;
   onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
@@ -123,6 +124,7 @@ export function SwimlaneBoardGrid({
   selectedIds = [],
   onToggleSelect,
   focusedKey = null,
+  activeKey = null,
   onCardClick,
   onCardMove,
   onStateTransition,
@@ -439,6 +441,7 @@ export function SwimlaneBoardGrid({
                         {cellIssues.map((issue) => {
                           const isSelected = selectedIds.includes(issue.key);
                           const isFocused = activeFocusedKey === issue.key;
+                          const isActive = Boolean(activeKey && activeKey === issue.key);
 
                           let pKind: 'priorityUrgent' | 'priorityHigh' | 'priorityMedium' | 'priorityLow' =
                             'priorityMedium';
@@ -457,9 +460,11 @@ export function SwimlaneBoardGrid({
                           return (
                             <div
                               key={issue.key}
-                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''}`}
+                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''} ${isActive ? 'swimlane-card--active' : ''}`}
                               data-issue-key={issue.key}
                               data-focused={isFocused ? 'true' : 'false'}
+                              data-active={isActive ? 'true' : undefined}
+                              aria-current={isActive ? 'true' : undefined}
                               tabIndex={isFocused ? 0 : -1}
                               onClick={(e) => {
                                 setRovingKey(issue.key);

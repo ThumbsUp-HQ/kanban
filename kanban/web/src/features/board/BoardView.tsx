@@ -31,6 +31,7 @@ export interface BoardViewProps {
   currentUserCapabilities?: string[] | undefined;
   realtimeClient?: RealtimeClient | undefined;
   onOpenPeek?: ((issueKey: string) => void) | undefined;
+  activeKey?: string | null | undefined;
   onNewItem?: ((stateId: string) => void) | undefined;
   onMoveSuccess?: ((res: IssueMoveResponse) => void) | undefined;
   monitorFactory?: typeof monitorForElements | undefined;
@@ -62,6 +63,7 @@ export function BoardView({
   currentUserCapabilities: propCapabilities,
   realtimeClient,
   onOpenPeek,
+  activeKey = null,
   onNewItem,
   onMoveSuccess,
   monitorFactory = monitorForElements,
@@ -607,6 +609,7 @@ export function BoardView({
               workspaceSlug={workspaceSlug}
               projectKey={projectKey}
               draggingKey={draggingKey}
+              activeKey={activeKey}
               dropTargetKey={dropTargetKey}
               dropEdge={dropEdge}
               canCancelGate={isAdmin}
