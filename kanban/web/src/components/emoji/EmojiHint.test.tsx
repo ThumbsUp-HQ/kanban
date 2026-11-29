@@ -198,38 +198,54 @@ describe('EmojiHint Component', () => {
     expect(popup.getAttribute('role')).toBe('dialog');
     expect(trigger.getAttribute('aria-controls')).toBe(popup.id);
 
-    // Tab key from trigger moves focus into the first focusable button inside popup
+    // Pressing Tab on trigger closes popup cleanly without trapping focus
     const secondBtn = screen.getByTestId('second-action');
     const actionBtn = screen.getByTestId('interactive-hint-action-btn');
+    expect(secondBtn).toBeDefined();
+    expect(actionBtn).toBeDefined();
 
-    act(() => {
-      fireEvent.keyDown(trigger, { key: 'Tab' });
-    });
-    expect(document.activeElement).toBe(secondBtn);
-
-    // Moving focus inside popup does not close interactive dialog
+    // Moving focus inside popup keeps interactive dialog open
     act(() => {
       fireEvent.blur(trigger, { relatedTarget: secondBtn });
     });
     expect(screen.getByTestId('interactive-hint-popup')).toBeDefined();
 
-    // Tab forward from last button wraps back to trigger
-    actionBtn.focus();
     act(() => {
-      fireEvent.keyDown(popup, { key: 'Tab' });
+      actionBtn.focus();
+      const tabInPopup = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      expect(!popup.dispatchEvent(tabInPopup)).toBe(false);
+      expect(document.activeElement).toBe(actionBtn);
     });
-    expect(document.activeElement).toBe(trigger);
 
-    // Shift+Tab from first button returns focus to trigger
-    secondBtn.focus();
     act(() => {
-      fireEvent.keyDown(popup, { key: 'Tab', shiftKey: true });
+      secondBtn.focus();
+      const shiftTabInPopup = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      expect(!popup.dispatchEvent(shiftTabInPopup)).toBe(false);
+      expect(document.activeElement).toBe(secondBtn);
     });
-    expect(document.activeElement).toBe(trigger);
 
-    // Blur from popup to outside closes dialog
+    // Tab on trigger closes popup cleanly without preventing default
     act(() => {
-      fireEvent.blur(popup, { relatedTarget: document.body });
+      trigger.focus();
+      const tabOnTrigger = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      const prevented = !trigger.dispatchEvent(tabOnTrigger);
+      expect(prevented).toBe(false);
+    });
+    expect(screen.queryByTestId('interactive-hint-popup')).toBeNull();
+
+    // Re-open and verify blur from popup to outside closes dialog
+    act(() => {
+      trigger.blur();
+      trigger.focus();
+    });
+    const reopenedPopup = screen.getByTestId('interactive-hint-popup');
+    act(() => {
+      fireEvent.blur(reopenedPopup, { relatedTarget: document.body });
     });
     expect(screen.queryByTestId('interactive-hint-popup')).toBeNull();
   });

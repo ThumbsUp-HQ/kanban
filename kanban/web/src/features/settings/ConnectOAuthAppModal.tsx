@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import { copyToClipboard } from '../../utils/clipboard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -64,6 +65,7 @@ export function ConnectOAuthAppModal({
   const [activeTab, setActiveTab] = useState<ToolTab>('claude');
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
@@ -71,6 +73,8 @@ export function ConnectOAuthAppModal({
       isMountedRef.current = false;
     };
   }, []);
+
+  useFocusTrap(true, cardRef, { autoFocus: true, onEscape: onClose });
 
   useEffect(() => {
     void (async () => {
@@ -112,18 +116,6 @@ export function ConnectOAuthAppModal({
       }
     })();
   }, [projectKey]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [onClose]);
 
   const handleSurfaceChange = (newSurface: SurfaceType): void => {
     setSurface(newSurface);
@@ -233,6 +225,7 @@ ${resourceUrl}
       {...backdropDismissProps}
     >
       <div
+        ref={cardRef}
         className="kb-connect-oauth-card"
         role="dialog"
         aria-modal="true"

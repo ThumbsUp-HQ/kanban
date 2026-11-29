@@ -602,8 +602,10 @@ export function PlaneImportStudio(): JSX.Element {
           )}
 
           <div className="kb-plane-field">
-            <label htmlFor="target-ws-slug" className="kb-plane-field-label">
-              <span>Target Workspace Slug (Optional, defaults to active workspace):</span>
+            <div className="kb-form-label-row">
+              <label htmlFor="target-ws-slug" className="kb-plane-field-label">
+                <span>Target Workspace Slug (Optional, defaults to active workspace):</span>
+              </label>
               <FieldHelpHint
                 title="Target Workspace Slug"
                 summary="Target workspace identifier where imported entities and work items are placed. Resolves caller active workspace by default, or validates that the specified slug exists."
@@ -615,8 +617,9 @@ export function PlaneImportStudio(): JSX.Element {
                 caution="Target workspace must exist prior to executing live import."
                 docHref="/docs/multi-source-migration-and-key-alias-redirects"
                 testId="target-ws-slug-help"
+                forControlId="target-ws-slug"
               />
-            </label>
+            </div>
             <input
               id="target-ws-slug"
               type="text"
@@ -636,11 +639,13 @@ export function PlaneImportStudio(): JSX.Element {
 
           {source !== 'plane' && (
             <div className="kb-plane-field">
-              <label htmlFor="target-proj-key" className="kb-plane-field-label">
-                <span>
-                  Target Project Key (Optional, default{' '}
-                  {source === 'jira' ? 'JIRA' : source === 'github' ? 'GH' : 'LIN'}):
-                </span>
+              <div className="kb-form-label-row">
+                <label htmlFor="target-proj-key" className="kb-plane-field-label">
+                  <span>
+                    Target Project Key (Optional, default{' '}
+                    {source === 'jira' ? 'JIRA' : source === 'github' ? 'GH' : 'LIN'}):
+                  </span>
+                </label>
                 <FieldHelpHint
                   title="Target Project Key"
                   summary="Project key prefix for imported work items. Automatically creates the target project if absent and registers permanent legacy issue key alias redirects in the Universal Object Graph."
@@ -649,8 +654,9 @@ export function PlaneImportStudio(): JSX.Element {
                   example={source === 'jira' ? 'JIRA' : source === 'github' ? 'GH' : 'LIN'}
                   docHref="/docs/multi-source-migration-and-key-alias-redirects"
                   testId="target-project-key-help"
+                  forControlId="target-proj-key"
                 />
-              </label>
+              </div>
               <input
                 id="target-proj-key"
                 type="text"
@@ -677,8 +683,10 @@ export function PlaneImportStudio(): JSX.Element {
               activeOverridesCount={userMappingJson.trim() ? 1 : 0}
             >
               <div className="kb-plane-field">
-                <label htmlFor="import-user-mapping" className="kb-plane-field-label">
-                  <span>Custom User Mapping JSON (Optional):</span>
+                <div className="kb-form-label-row">
+                  <label htmlFor="import-user-mapping" className="kb-plane-field-label">
+                    <span>Custom User Mapping JSON (Optional):</span>
+                  </label>
                   <FieldHelpHint
                     title="User Identity Mapping"
                     summary="Optional JSON object mapping legacy source user IDs or emails to local usernames or handles."
@@ -686,8 +694,9 @@ export function PlaneImportStudio(): JSX.Element {
                     example='{"legacy-uuid-or-email": "@current_user"}'
                     docHref="/docs/multi-source-migration-and-key-alias-redirects"
                     testId="import-user-mapping-help"
+                    forControlId="import-user-mapping"
                   />
-                </label>
+                </div>
                 <textarea
                   id="import-user-mapping"
                   className="kb-plane-textarea kb-plane-user-mapping-textarea"
@@ -933,8 +942,10 @@ export function PlaneImportStudio(): JSX.Element {
 
         <div className="kb-plane-export-form">
           <div className="kb-plane-field">
-            <label htmlFor="export-workspace-slug" className="kb-plane-field-label">
-              <span>Export Workspace Slug (Optional, defaults to active workspace):</span>
+            <div className="kb-form-label-row">
+              <label htmlFor="export-workspace-slug" className="kb-plane-field-label">
+                <span>Export Workspace Slug (Optional, defaults to active workspace):</span>
+              </label>
               <FieldHelpHint
                 title="Export Workspace Slug"
                 summary="Organization workspace slug identifier to export into a portable tar.gz archive. Resolves active caller workspace if omitted."
@@ -942,8 +953,9 @@ export function PlaneImportStudio(): JSX.Element {
                 validValues={['URL-safe lowercase slug (e.g. current-workspace)']}
                 docHref="/docs/multi-source-migration-and-key-alias-redirects"
                 testId="export-workspace-slug-help"
+                forControlId="export-workspace-slug"
               />
-            </label>
+            </div>
             <input
               id="export-workspace-slug"
               type="text"

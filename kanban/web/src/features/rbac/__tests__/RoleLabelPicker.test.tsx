@@ -210,7 +210,7 @@ describe('RoleLabelPicker Component (KAN-83, KAN-502)', () => {
 
     const helpTrigger = screen.getByTestId('role-label-help');
     act(() => {
-      helpTrigger.focus();
+      fireEvent.click(helpTrigger);
     });
 
     const popover = screen.getByTestId('role-label-help-popover');
@@ -234,7 +234,7 @@ describe('RoleLabelPicker Component (KAN-83, KAN-502)', () => {
 
     const helpTrigger = screen.getByTestId('role-label-help');
     act(() => {
-      helpTrigger.focus();
+      fireEvent.click(helpTrigger);
     });
 
     const popover = screen.getByTestId('role-label-help-popover');
@@ -275,7 +275,7 @@ describe('RoleLabelPicker Component (KAN-83, KAN-502)', () => {
     const helpTrigger = screen.getByTestId('role-label-help');
 
     act(() => {
-      helpTrigger.focus();
+      fireEvent.click(helpTrigger);
     });
 
     const popover = screen.getByTestId('role-label-help-popover');

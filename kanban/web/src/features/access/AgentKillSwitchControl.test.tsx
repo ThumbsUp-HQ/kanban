@@ -220,7 +220,7 @@ describe('AgentKillSwitchControl', () => {
       );
 
       const hintTrigger = screen.getByTestId('hint-agent-kill-switch');
-      fireEvent.focus(hintTrigger);
+      fireEvent.click(hintTrigger);
 
       const popover = screen.getByTestId('hint-agent-kill-switch-popover');
       expect(popover).toBeDefined();
@@ -262,7 +262,7 @@ describe('AgentKillSwitchControl', () => {
       expect(confirmHintTrigger.closest('label')).toBeNull();
 
       // Open popover from confirmation banner
-      fireEvent.focus(confirmHintTrigger);
+      fireEvent.click(confirmHintTrigger);
       const popover = screen.getByTestId('hint-agent-kill-switch-confirm-popover');
       expect(popover).toBeDefined();
       expect(popover.textContent).toContain('Immediately revokes all active agent tokens and session grants on this object.');

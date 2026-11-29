@@ -5,6 +5,7 @@ import { QuickCreateIssueModal } from './QuickCreateIssueModal';
 import { getDrafts } from '../drafts/draftsStore';
 import type { IssueItem } from './viewsApi';
 import { ShellPanelsProvider, registerShellPanel } from '../../app/shellPanels';
+import { pressTab } from '../../test/keyboardTabHelper';
 
 describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
   beforeEach(() => {
@@ -1190,6 +1191,42 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       fireEvent.click(overlay, { button: 0, detail: 1 });
 
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('cycles Tab starting at #quick-create-summary through Primary Create -> Cancel -> Header controls -> Summary (KAN-560)', () => {
+      render(
+        <QuickCreateIssueModal
+          isOpen={true}
+          onClose={vi.fn()}
+          onCreate={vi.fn()}
+          projectKey="KAN"
+        />,
+      );
+
+      const modal = screen.getByTestId('quick-create-modal');
+      const summaryInput = document.getElementById('quick-create-summary') as HTMLInputElement;
+      expect(document.activeElement).toBe(summaryInput);
+      fireEvent.change(summaryInput, { target: { value: 'Tab order check item' } });
+
+      const visited: string[] = [];
+      for (let i = 0; i < 12; i += 1) {
+        const next = pressTab(modal);
+        const label = next
+          ? (next.id || null) ?? next.getAttribute('data-testid') ?? next.textContent.trim()
+          : '';
+        visited.push(label);
+        if (next === summaryInput) {
+          break;
+        }
+      }
+
+      const submitIdx = visited.indexOf('quick-create-submit-btn');
+      const cancelIdx = visited.indexOf('Cancel');
+      const closeIdx = visited.indexOf('quick-create-close-btn');
+      expect(submitIdx).toBeGreaterThan(-1);
+      expect(cancelIdx).toBe(submitIdx + 1);
+      expect(closeIdx).toBeGreaterThan(cancelIdx);
+      expect(visited[visited.length - 1]).toBe('quick-create-summary');
     });
   });
 });

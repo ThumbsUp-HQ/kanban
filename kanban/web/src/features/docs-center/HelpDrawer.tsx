@@ -69,6 +69,7 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
     return () => {
       if (
         previousActiveElementRef.current &&
+        previousActiveElementRef.current !== document.body &&
         typeof previousActiveElementRef.current.focus === 'function'
       ) {
         previousActiveElementRef.current.setAttribute('data-kb-suppress-focus', 'true');

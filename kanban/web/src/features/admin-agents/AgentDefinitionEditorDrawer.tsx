@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef, type JSX } from 'react';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
   createAgentDefinition,
@@ -52,6 +53,8 @@ function AgentDefinitionEditorContent({
   workspaceSlug?: string | undefined;
 }): JSX.Element {
   const isEditing = agent !== null;
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, cardRef, { autoFocus: true, onEscape: onClose });
 
   const [slug, setSlug] = useState<string>(agent?.slug ?? '');
   const [displayName, setDisplayName] = useState<string>(agent?.display_name ?? '');
@@ -305,7 +308,7 @@ function AgentDefinitionEditorContent({
   };
 
   return (
-    <div className="kb-modal-card">
+    <div ref={cardRef} className="kb-modal-card">
       <div className="kb-modal-header">
         <h2 id="agent-drawer-title">
           {isEditing ? `Edit @${agent.slug}` : 'Register Autonomous Agent'}
@@ -681,20 +684,20 @@ function AgentDefinitionEditorContent({
         <div className="kb-modal-footer kb-drawer-footer">
           <div className="kb-drawer-footer-actions-right">
             <button
-              type="button"
-              className="kb-btn kb-btn-secondary"
-              onClick={onClose}
-              data-testid="cancel-agent-drawer-btn"
-            >
-              Cancel
-            </button>
-            <button
               type="submit"
               className="kb-btn kb-btn-primary"
               disabled={isSaving || (harnessKind === 'cli_pipe' && !cliValidation.valid)}
               data-testid="save-agent-btn"
             >
               {isSaving ? 'Saving...' : isEditing ? 'Save Agent' : 'Register Agent'}
+            </button>
+            <button
+              type="button"
+              className="kb-btn kb-btn-secondary"
+              onClick={onClose}
+              data-testid="cancel-agent-drawer-btn"
+            >
+              Cancel
             </button>
           </div>
         </div>

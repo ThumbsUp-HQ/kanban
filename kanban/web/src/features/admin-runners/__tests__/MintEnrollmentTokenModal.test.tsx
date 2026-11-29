@@ -50,9 +50,9 @@ describe('MintEnrollmentTokenModal (KAN-458)', () => {
     expect(helpBtn).toBeDefined();
     expect(helpBtn.getAttribute('aria-label')).toContain('Token Expiration (TTL)');
 
-    // Focus triggers popover display
+    // Click triggers popover display
     act(() => {
-      helpBtn.focus();
+      fireEvent.click(helpBtn);
     });
 
     const popover = screen.getByTestId('mint-token-ttl-help-popover');

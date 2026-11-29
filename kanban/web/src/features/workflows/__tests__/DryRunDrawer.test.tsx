@@ -428,9 +428,9 @@ describe('DryRunDrawer (KB-P5-24)', () => {
       expect(labelRow?.contains(label)).toBe(true);
       expect(labelRow?.contains(trigger)).toBe(true);
 
-      // Focus opens the popover
+      // Click opens the popover
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       const popover = screen.getByTestId('dry-run-issue-key-help-popover');
@@ -465,7 +465,7 @@ describe('DryRunDrawer (KB-P5-24)', () => {
 
       const trigger = screen.getByTestId('dry-run-issue-key-help');
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       expect(screen.getByTestId('dry-run-issue-key-help-popover')).toBeDefined();

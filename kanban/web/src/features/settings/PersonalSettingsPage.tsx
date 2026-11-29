@@ -740,15 +740,18 @@ export function PersonalSettingsPage(): JSX.Element {
 
         <form onSubmit={handleProfileSubmit} className="kb-personal-settings-form">
           <div className="kb-personal-settings-field">
-            <label htmlFor="display-name" className="kb-personal-settings-label">
-              Display Name
+            <div className="kb-form-label-row">
+              <label htmlFor="display-name" className="kb-personal-settings-label">
+                Display Name
+              </label>
               <FieldHelpHint
                 title="Display Name"
                 summary="Public name rendered on assigned cards, audit trails, and mentions."
                 defaultValue="Defaults to account username"
                 testId="personal-display-name-help"
+                forControlId="display-name"
               />
-            </label>
+            </div>
             <input
               id="display-name"
               data-testid="display-name-input"
@@ -761,8 +764,10 @@ export function PersonalSettingsPage(): JSX.Element {
           </div>
 
           <div className="kb-personal-settings-field">
-            <label htmlFor="timezone-select" className="kb-personal-settings-label">
-              Timezone
+            <div className="kb-form-label-row">
+              <label htmlFor="timezone-select" className="kb-personal-settings-label">
+                Timezone
+              </label>
               <FieldHelpHint
                 title="Timezone"
                 summary="IANA timezone identifier governing all localized timestamps across the interface."
@@ -770,8 +775,9 @@ export function PersonalSettingsPage(): JSX.Element {
                 validValues={['IANA Timezone database identifier']}
                 docHref="/docs/studio-configuration-reference#workspace-studio"
                 testId="personal-timezone-help"
+                forControlId="timezone-select"
               />
-            </label>
+            </div>
             <div className="kb-timezone-controls">
               <div className="kb-timezone-search-row">
                 <input
@@ -859,8 +865,10 @@ export function PersonalSettingsPage(): JSX.Element {
           </div>
 
           <div className="kb-personal-settings-field">
-            <label htmlFor="new-password" className="kb-personal-settings-label">
-              New Password
+            <div className="kb-form-label-row">
+              <label htmlFor="new-password" className="kb-personal-settings-label">
+                New Password
+              </label>
               <FieldHelpHint
                 title="New Password"
                 summary="Account password conforming to minimum entropy length requirements."
@@ -868,8 +876,9 @@ export function PersonalSettingsPage(): JSX.Element {
                 validValues={['Minimum 12 characters (14 for Server Admins)']}
                 docHref="/docs/multi-card-authentication-studio#password-security"
                 testId="personal-new-password-help"
+                forControlId="new-password"
               />
-            </label>
+            </div>
             <div className="kb-personal-settings-password-wrapper">
               <input
                 id="new-password"

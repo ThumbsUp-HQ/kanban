@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, useRef, useEffect, useCallback, type JSX, type SyntheticEvent } from 'react';
+import React, { useState, useRef, useCallback, type JSX, type SyntheticEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
 import { ApiProblem } from '../../api/problem';
@@ -14,7 +14,7 @@ import {
   verifyWebauthnRegistration,
 } from './personalSettingsApi';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
-import { defaultHintController } from '../../components/emoji/hintTiming';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import './PasskeyEnrollModal.css';
 
 export type AuthenticatorAttachmentChoice = 'platform' | 'cross-platform' | 'any';
@@ -55,66 +55,16 @@ export function PasskeyEnrollModal({
     onClose();
   }, [onClose]);
 
-  useEffect(() => {
-    if (!isOpen) {
-      return;
+  const handleEscapeClose = useCallback((): void => {
+    if (!isSubmitting) {
+      handleClose();
     }
+  }, [isSubmitting, handleClose]);
 
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (defaultHintController.getState().openId) {
-          return;
-        }
-        if (!isSubmitting) {
-          e.preventDefault();
-          handleClose();
-        }
-        return;
-      }
-
-      if (e.key === 'Tab') {
-        const modal = modalRef.current;
-        /* v8 ignore next 3 */
-        if (!modal) {
-          return;
-        }
-
-        const focusables = Array.from(
-          modal.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        ).filter(
-          (el) =>
-            !el.hasAttribute('disabled') &&
-            el.getAttribute('aria-hidden') !== 'true' &&
-            (el.offsetParent !== null || el.getClientRects().length > 0 || el.tabIndex >= 0),
-        );
-
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-
-        if (!first || !last) {
-          e.preventDefault();
-          return;
-        }
-
-        if (e.shiftKey) {
-          if (document.activeElement === first || !modal.contains(document.activeElement)) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else if (document.activeElement === last || !modal.contains(document.activeElement)) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, isSubmitting, handleClose]);
+  useFocusTrap(isOpen, modalRef, {
+    autoFocus: true,
+    onEscape: handleEscapeClose,
+  });
 
   if (!isOpen) {
     return null;
@@ -376,6 +326,14 @@ export function PasskeyEnrollModal({
 
           <div className="kb-passkey-enroll-footer">
             <button
+              type="submit"
+              className="kb-personal-settings-btn kb-personal-settings-btn-primary"
+              data-testid="passkey-enroll-submit-btn"
+              disabled={isSubmitting || !nickname.trim()}
+            >
+              {isSubmitting ? 'Registering...' : 'Continue'}
+            </button>
+            <button
               type="button"
               className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
               data-testid="passkey-enroll-cancel-btn"
@@ -383,14 +341,6 @@ export function PasskeyEnrollModal({
               onClick={handleClose}
             >
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="kb-personal-settings-btn kb-personal-settings-btn-primary"
-              data-testid="passkey-enroll-submit-btn"
-              disabled={isSubmitting || !nickname.trim()}
-            >
-              {isSubmitting ? 'Registering...' : 'Continue'}
             </button>
           </div>
         </form>

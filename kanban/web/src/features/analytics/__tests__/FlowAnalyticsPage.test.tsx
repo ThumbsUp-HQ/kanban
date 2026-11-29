@@ -701,7 +701,7 @@ describe('FlowAnalyticsPage & Flow Telemetry Studio (KAN-79)', () => {
     fireEvent.click(horizonHelpBtn);
 
     await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeDefined();
+      expect(screen.getByRole('region', { name: 'Forecast Horizon' })).toBeDefined();
       expect(screen.getByText('Forecast Horizon')).toBeDefined();
       expect(screen.getByText('14 days')).toBeDefined();
     });
@@ -715,7 +715,7 @@ describe('FlowAnalyticsPage & Flow Telemetry Studio (KAN-79)', () => {
     fireEvent.click(targetHelpBtn);
 
     await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeDefined();
+      expect(screen.getByRole('region', { name: 'Target Batch Size' })).toBeDefined();
       expect(screen.getByText('Target Batch Size')).toBeDefined();
       expect(screen.getByText('20 items')).toBeDefined();
     });

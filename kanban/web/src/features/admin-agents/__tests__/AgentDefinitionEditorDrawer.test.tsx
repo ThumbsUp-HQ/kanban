@@ -582,7 +582,7 @@ describe('AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-
       );
 
       const slugHelp = screen.getByTestId('agent-slug-help');
-      fireEvent.focus(slugHelp);
+      fireEvent.click(slugHelp);
 
       const popover = screen.getByTestId('agent-slug-help-popover');
       expect(popover).toBeDefined();
@@ -613,7 +613,7 @@ describe('AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-
       );
 
       const mcpHelp = screen.getByTestId('agent-mcp-tools-help');
-      fireEvent.focus(mcpHelp);
+      fireEvent.click(mcpHelp);
 
       const popover = screen.getByTestId('agent-mcp-tools-help-popover');
       expect(popover).toBeDefined();
@@ -702,11 +702,11 @@ describe('AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-
       expect(rightActions?.contains(cancelBtn)).toBe(true);
       expect(rightActions?.contains(saveBtn)).toBe(true);
 
-      // Verify DOM order: Cancel is before Save Agent
+      // Verify DOM order: Primary Save Agent is before Cancel (KAN-560)
       const buttons: HTMLElement[] = Array.from(footer.querySelectorAll('button'));
       const cancelIdx = buttons.indexOf(cancelBtn);
       const saveIdx = buttons.indexOf(saveBtn);
-      expect(cancelIdx).toBeLessThan(saveIdx);
+      expect(saveIdx).toBeLessThan(cancelIdx);
       expect(cancelBtn.textContent.trim()).toBe('Cancel');
       expect(saveBtn.textContent.trim()).toBe('Register Agent');
     });

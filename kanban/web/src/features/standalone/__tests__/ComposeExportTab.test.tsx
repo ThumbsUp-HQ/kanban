@@ -98,8 +98,8 @@ describe('ComposeExportTab', () => {
     expect(helpBtn).toBeDefined();
     expect(helpBtn.getAttribute('aria-label')).toContain('5-Network Architecture Summary');
 
-    // Focus to open popover
-    fireEvent.focus(helpBtn);
+    // Click to open popover
+    fireEvent.click(helpBtn);
     const popover = screen.getByTestId('compose-network-help-popover');
     expect(popover).toBeDefined();
     expect(popover.textContent).toContain('edge_net');

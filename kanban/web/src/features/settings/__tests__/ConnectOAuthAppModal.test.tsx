@@ -689,7 +689,7 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(scopeHelpBtn.getAttribute('aria-label')).toBe('Help for Target Scope');
 
       act(() => {
-        scopeHelpBtn.focus();
+        fireEvent.click(scopeHelpBtn);
       });
 
       const popover = screen.getByTestId('target-scope-help-popover');
@@ -724,7 +724,7 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(surfaceHelpBtn.getAttribute('aria-label')).toBe('Help for Target MCP Surface');
 
       act(() => {
-        surfaceHelpBtn.focus();
+        fireEvent.click(surfaceHelpBtn);
       });
 
       const popover = screen.getByTestId('target-surface-help-popover');
@@ -888,7 +888,7 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(scopeLabel.contains(scopeHelpBtn)).toBe(false);
 
       act(() => {
-        scopeHelpBtn.focus();
+        fireEvent.click(scopeHelpBtn);
       });
 
       expect(scopeHelpBtn.getAttribute('aria-expanded')).toBe('true');
@@ -928,7 +928,7 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
 
       // Open popover via focus
       act(() => {
-        scopeHelpBtn.focus();
+        fireEvent.click(scopeHelpBtn);
       });
       expect(screen.getByTestId('target-scope-help-popover')).toBeDefined();
 

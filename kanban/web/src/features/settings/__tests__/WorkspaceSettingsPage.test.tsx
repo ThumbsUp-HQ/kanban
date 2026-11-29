@@ -2782,34 +2782,36 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
     const nameHint = await screen.findByTestId('ws-name-help');
     delete document.body.dataset.kbSuppressFocus;
     fireEvent.click(nameHint);
-    expect(screen.getByTestId('ws-name-help-popover').textContent).toContain('Default:');
-    expect(screen.getByTestId('ws-name-help-popover').textContent).toContain('kanban');
+    await waitFor(() => {
+      expect(screen.getByTestId('ws-name-help-popover').textContent).toContain('Default:');
+      expect(screen.getByTestId('ws-name-help-popover').textContent).toContain('kanban');
+    });
 
-    fireEvent.blur(nameHint);
+    fireEvent.click(nameHint);
 
     const slugHint = screen.getByTestId('ws-slug-help');
-    fireEvent.focus(slugHint);
+    fireEvent.click(slugHint);
     expect(screen.getByTestId('ws-slug-help-popover').textContent).toContain('kanban');
 
-    fireEvent.blur(slugHint);
+    fireEvent.click(slugHint);
 
     const advToggle = screen.getByTestId('workspace-advanced-security-section-toggle');
     fireEvent.click(advToggle);
 
     const idleHint = screen.getByTestId('ws-idle-timeout-help');
-    fireEvent.focus(idleHint);
+    fireEvent.click(idleHint);
     expect(screen.getByTestId('ws-idle-timeout-help-popover').textContent).toContain('30 minutes');
 
-    fireEvent.blur(idleHint);
+    fireEvent.click(idleHint);
 
     const absHint = screen.getByTestId('ws-abs-timeout-help');
-    fireEvent.focus(absHint);
+    fireEvent.click(absHint);
     expect(screen.getByTestId('ws-abs-timeout-help-popover').textContent).toContain('480 minutes (8 hours)');
 
-    fireEvent.blur(absHint);
+    fireEvent.click(absHint);
 
     const skipHint = screen.getByTestId('ws-skip-seq-help');
-    fireEvent.focus(skipHint);
+    fireEvent.click(skipHint);
     expect(screen.getByTestId('ws-skip-seq-help-popover').textContent).toContain('Enabled (true)');
   });
 

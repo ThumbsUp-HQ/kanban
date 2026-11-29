@@ -112,9 +112,6 @@ export function QuickCreateIssueModal({
   const shellPanels = useOptionalShellPanels();
   const isHelpDrawerOpen = shellPanels?.activePanel?.id === 'help';
 
-  // Enforce cyclic focus trap while open, yielding when HelpDrawer is active above modal
-  useFocusTrap(isOpen && !isHelpDrawerOpen, modalContainerRef);
-
   const handleClose = useCallback((): void => {
     const opener = openerRef.current;
     onClose();
@@ -122,6 +119,18 @@ export function QuickCreateIssueModal({
       opener.focus();
     }
   }, [onClose]);
+
+  const handleEscapeClose = useCallback((): void => {
+    setPostCreateData(null);
+    handleClose();
+  }, [handleClose]);
+
+  // Enforce cyclic focus trap while open, yielding when HelpDrawer is active above modal
+  useFocusTrap(isOpen && !isHelpDrawerOpen, modalContainerRef, {
+    autoFocus: true,
+    initialFocusRef: postCreateData ? undefined : summaryInputRef,
+    onEscape: handleEscapeClose,
+  });
 
   // Restore focus if unmounted while open
   useEffect(() => {
@@ -165,29 +174,6 @@ export function QuickCreateIssueModal({
       window.removeEventListener('kb:create-issue', handleCustomCreate);
     };
   }, []);
-
-  // Escape key handler
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        // Yield keyboard escape when HelpDrawer or its backdrop is open above modal (KAN-480)
-        if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop')) {
-          return;
-        }
-        e.stopPropagation();
-        e.preventDefault();
-        setPostCreateData(null);
-        handleClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, handleClose]);
 
   const handleDone = useCallback((): void => {
     setSummary('');
@@ -742,14 +728,6 @@ export function QuickCreateIssueModal({
 
           <div className="quick-create-footer">
             <button
-              type="button"
-              className="quick-create-btn-cancel"
-              onClick={handleClose}
-              disabled={isSubmitting}
-            >
-              Cancel
-            </button>
-            <button
               type="submit"
               className="quick-create-btn-submit"
               data-testid="quick-create-submit-btn"
@@ -757,6 +735,14 @@ export function QuickCreateIssueModal({
               aria-busy={isSubmitting}
             >
               {isSubmitting ? 'Creating...' : isDraft ? 'Save Draft' : 'Create'}
+            </button>
+            <button
+              type="button"
+              className="quick-create-btn-cancel"
+              onClick={handleClose}
+              disabled={isSubmitting}
+            >
+              Cancel
             </button>
           </div>
         </form>

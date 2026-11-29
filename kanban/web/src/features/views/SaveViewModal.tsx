@@ -11,6 +11,7 @@ import type { ViewLayout } from './viewRegistry';
 import type { ActiveFilters } from './FilterDisplayBar';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -58,6 +59,7 @@ export function SaveViewModal({
   const [isShared, setIsShared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
 
   if (isOpen !== prevIsOpen) {
@@ -70,6 +72,12 @@ export function SaveViewModal({
     }
   }
 
+  useFocusTrap(isOpen, dialogRef, {
+    autoFocus: true,
+    initialFocusRef: inputRef,
+    onEscape: onClose,
+  });
+
   useEffect(() => {
     if (isOpen) {
       const timer = setTimeout(() => {
@@ -80,28 +88,6 @@ export function SaveViewModal({
       };
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (
-          document.querySelector('.kb-help-drawer') ||
-          document.querySelector('.field-help-hint-popover')
-        ) {
-          return;
-        }
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -162,6 +148,7 @@ export function SaveViewModal({
       {...backdropDismissProps}
     >
       <div
+        ref={dialogRef}
         className="kb-save-view-dialog"
         role="dialog"
         aria-modal="true"
@@ -276,19 +263,19 @@ export function SaveViewModal({
 
           <footer className="kb-save-view-footer">
             <button
-              type="button"
-              className="kb-save-view-cancel-btn"
-              onClick={onClose}
-            >
-              Cancel
-            </button>
-            <button
               type="submit"
               className="kb-save-view-submit-btn"
               disabled={saveMutation.isPending}
               data-testid="save-view-submit-btn"
             >
               {saveMutation.isPending ? 'Saving...' : 'Save view'}
+            </button>
+            <button
+              type="button"
+              className="kb-save-view-cancel-btn"
+              onClick={onClose}
+            >
+              Cancel
             </button>
           </footer>
         </form>

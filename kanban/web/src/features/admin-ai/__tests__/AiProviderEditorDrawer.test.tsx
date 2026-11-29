@@ -13,6 +13,7 @@ import * as aiApi from '../aiAdminApi';
 import type { ProviderConfigPublic } from '../aiAdminApi';
 import { Aal2StepUpCancelledError } from '../../../api/client';
 import * as webSudoModule from '../../../components/help/WebSudoModalHost';
+import { pressTab } from '../../../test/keyboardTabHelper';
 
 describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
   const mockExistingProvider: ProviderConfigPublic = {
@@ -2013,7 +2014,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
             expect(screen.getByText(/Default OpenAI: https:\/\/api\.openai\.com\/v1/)).toBeDefined();
 
             act(() => {
-              helpBtn.focus();
+              fireEvent.click(helpBtn);
             });
             expect(screen.getByTestId('provider-base-url-help-popover')).toBeDefined();
             expect(screen.getByTestId('provider-base-url-help-default').textContent).toContain('https://api.openai.com/v1');
@@ -2022,7 +2023,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
             expect(screen.getByTestId('provider-base-url-help-popover').textContent).toContain('Gemini (Default: https://generativelanguage.googleapis.com)');
 
             act(() => {
-              helpBtn.blur();
+              fireEvent.click(helpBtn);
             });
             expect(screen.queryByTestId('provider-base-url-help-popover')).toBeNull();
 
@@ -2032,12 +2033,12 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
             expect(screen.getByText(/Default Ollama: http:\/\/127\.0\.0\.1:11434/)).toBeDefined();
 
             act(() => {
-              helpBtn.focus();
+              fireEvent.click(helpBtn);
             });
             expect(screen.getByTestId('provider-base-url-help-default').textContent).toContain('http://127.0.0.1:11434');
 
             act(() => {
-              helpBtn.blur();
+              fireEvent.click(helpBtn);
             });
 
             // 3. Switch to Gemini
@@ -2046,12 +2047,12 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
             expect(screen.getByText(/Default Google Gemini endpoint: https:\/\/generativelanguage\.googleapis\.com/)).toBeDefined();
 
             act(() => {
-              helpBtn.focus();
+              fireEvent.click(helpBtn);
             });
             expect(screen.getByTestId('provider-base-url-help-default').textContent).toContain('https://generativelanguage.googleapis.com');
 
             act(() => {
-              helpBtn.blur();
+              fireEvent.click(helpBtn);
             });
 
             // 4. Fill required fields and submit to verify form submission non-regression
@@ -2095,7 +2096,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
 
         const helpBtn = screen.getByTestId('provider-base-url-help');
         act(() => {
-          helpBtn.focus();
+          fireEvent.click(helpBtn);
         });
         expect(screen.getByTestId('provider-base-url-help-default').textContent).toContain('http://127.0.0.1:11434');
       });
@@ -2116,7 +2117,8 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         // Name & Key hints
         const nameHelp = screen.getByTestId('provider-name-help');
         expect(nameHelp.getAttribute('aria-label')).toBe('Help for Display Name');
-        expect(nameHelp.getAttribute('aria-haspopup')).toBe('dialog');
+        expect(nameHelp.getAttribute('aria-haspopup')).toBeNull();
+        expect(nameHelp.getAttribute('tabindex')).toBe('-1');
 
         const keyHelp = screen.getByTestId('provider-key-help');
         expect(keyHelp.getAttribute('aria-label')).toBe('Help for API Secret Key');
@@ -2137,7 +2139,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
 
         // Verify popover interaction on provider-name-help
         act(() => {
-          nameHelp.focus();
+          fireEvent.click(nameHelp);
         });
         expect(screen.getByTestId('provider-name-help-popover')).toBeDefined();
         expect(screen.getByTestId('provider-name-help-popover').textContent).toContain(
@@ -2237,11 +2239,11 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         expect(rightGroup?.contains(cancelBtn)).toBe(true);
         expect(rightGroup?.contains(saveBtn)).toBe(true);
 
-        // Verify order in right group: Cancel before Save
+        // Verify order in right group: Save Provider before Cancel (KAN-560)
         if (!rightGroup) throw new Error('rightGroup not found');
         const rightButtons = Array.from(rightGroup.querySelectorAll('button'));
-        expect(rightButtons[0]).toBe(cancelBtn);
-        expect(rightButtons[1]).toBe(saveBtn);
+        expect(rightButtons[0]).toBe(saveBtn);
+        expect(rightButtons[1]).toBe(cancelBtn);
 
         // Overall DOM order
         if (!footer) throw new Error('footer not found');
@@ -2249,8 +2251,8 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         const testIdx = allButtons.indexOf(testBtn);
         const cancelIdx = allButtons.indexOf(cancelBtn);
         const saveIdx = allButtons.indexOf(saveBtn);
-        expect(testIdx).toBeLessThan(cancelIdx);
-        expect(cancelIdx).toBeLessThan(saveIdx);
+        expect(testIdx).toBeLessThan(saveIdx);
+        expect(saveIdx).toBeLessThan(cancelIdx);
       });
 
       it('verifies action button clicks and onClose callbacks', () => {
@@ -2270,6 +2272,34 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
 
         fireEvent.click(screen.getByTestId('close-provider-drawer-btn'));
         expect(onClose).toHaveBeenCalledTimes(2);
+      });
+
+      it('skips (?) triggers and cycles Save Provider -> Cancel -> header controls -> first body input (KAN-560)', () => {
+        const { container } = render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={null}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        const drawer = container.querySelector<HTMLElement>('.kb-modal-card');
+        if (!drawer) throw new Error('drawer not found');
+        expect(document.activeElement?.getAttribute('data-testid')).toBe('provider-kind-select');
+
+        const saveBtn = screen.getByTestId('save-provider-btn');
+        saveBtn.focus();
+        expect(pressTab(drawer)).toBe(screen.getByTestId('cancel-provider-drawer-btn'));
+
+        // Tabbing past Cancel moves to header controls and wraps back to provider-kind-select
+        let current = pressTab(drawer);
+        for (let i = 0; i < 4 && current?.getAttribute('data-testid') !== 'provider-kind-select'; i += 1) {
+          expect(current?.classList.contains('field-help-hint')).toBe(false);
+          current = pressTab(drawer);
+        }
+        expect(current?.getAttribute('data-testid')).toBe('provider-kind-select');
       });
     });
 

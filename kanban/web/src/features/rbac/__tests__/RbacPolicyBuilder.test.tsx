@@ -524,11 +524,12 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
       expect(controlGroup?.contains(tierSelect)).toBe(true);
 
       expect(hintTrigger.getAttribute('aria-label')).toBe('Help for Administrative Scope Tier');
-      expect(hintTrigger.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(hintTrigger.getAttribute('aria-haspopup')).toBeNull();
+      expect(hintTrigger.getAttribute('tabindex')).toBe('-1');
       expect(hintTrigger.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('opens FieldHelpHint popover on focus, displays title, summary, default, and values, and closes on Escape', async () => {
+    it('opens FieldHelpHint popover on click, displays title, summary, default, and values, and closes on Escape', async () => {
       render(<RbacPolicyBuilder isServerAdmin={true} />);
 
       await waitFor(() => {
@@ -537,7 +538,7 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
 
       const hintTrigger = screen.getByTestId('rbac-tier-help');
       act(() => {
-        hintTrigger.focus();
+        fireEvent.click(hintTrigger);
       });
 
       expect(screen.getByTestId('rbac-tier-help-popover')).toBeDefined();
@@ -567,7 +568,7 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
       expect(screen.queryByTestId('rbac-tier-help-popover')).toBeNull();
     });
 
-    it('supports clicking trigger to toggle popover and Tab forward navigation', async () => {
+    it('supports clicking trigger to toggle popover and closes cleanly on Tab without trapping', async () => {
       render(<RbacPolicyBuilder isServerAdmin={true} />);
 
       await waitFor(() => {
@@ -576,21 +577,25 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
 
       const hintTrigger = screen.getByTestId('rbac-tier-help');
       act(() => {
-        hintTrigger.focus();
+        fireEvent.click(hintTrigger);
       });
 
       expect(screen.getByTestId('rbac-tier-help-popover')).toBeDefined();
-
-      // Tab navigation from trigger to doc link inside popover
-      act(() => {
-        fireEvent.keyDown(hintTrigger, { key: 'Tab' });
-      });
-      const docLink = screen.getByTestId('rbac-tier-help-doc-link');
-      expect(document.activeElement).toBe(docLink);
+      expect(screen.getByTestId('rbac-tier-help-doc-link')).toBeDefined();
 
       // Clicking trigger closes popover
       act(() => {
         fireEvent.click(hintTrigger);
+      });
+      expect(screen.queryByTestId('rbac-tier-help-popover')).toBeNull();
+
+      // Reopen and verify Tab closes popover cleanly without preventing default
+      act(() => {
+        fireEvent.click(hintTrigger);
+      });
+      expect(screen.getByTestId('rbac-tier-help-popover')).toBeDefined();
+      act(() => {
+        fireEvent.keyDown(hintTrigger, { key: 'Tab' });
       });
       expect(screen.queryByTestId('rbac-tier-help-popover')).toBeNull();
     });

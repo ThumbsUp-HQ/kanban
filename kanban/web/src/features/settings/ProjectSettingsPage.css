@@ -273,6 +273,12 @@
   white-space: normal;
 }
 
+.kb-form-group .kb-form-label-row > label,
+.kb-form-group .kb-form-label-row > .kb-label,
+.kb-form-group .kb-form-label-row > .kb-toggle-label {
+  width: auto;
+}
+
 .kb-form-group-spaced {
   margin-top: 1rem;
 }

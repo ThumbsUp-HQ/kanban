@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef, type JSX } from 'react';
+import React, { useState, useRef, type JSX } from 'react';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
   isTopLevelOverlayOpen,
@@ -290,55 +291,11 @@ export function AuthCardEditorDrawer({
   useAal2DirtyKeepalive(isDirty);
 
 
-  // Accessibility: focus trap & initial focus (KB-AUTH-JSON)
-  useEffect(() => {
-    if (!isOpen) return;
-    const titleEl = document.getElementById("drawer-title");
-    titleEl?.focus();
-
-    const handleTabKey = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || !drawerRef.current) return;
-      const focusable = drawerRef.current.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (e.shiftKey) {
-        if (document.activeElement === first) {
-          last?.focus();
-          e.preventDefault();
-        }
-      } else {
-        if (document.activeElement === last) {
-          first?.focus();
-          e.preventDefault();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleTabKey);
-    return () => {
-      window.removeEventListener("keydown", handleTabKey);
-    };
-  }, [isOpen]);
-
-  // Trap Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  // Accessibility: unified focus trap, initial primary input focus, & layered Escape (KAN-560)
+  useFocusTrap(isOpen, drawerRef, {
+    autoFocus: true,
+    onEscape: onClose,
+  });
 
   const backdropDismissProps = useBackdropDismiss(onClose, {
     enabled: isOpen,
@@ -2046,20 +2003,20 @@ export function AuthCardEditorDrawer({
             </div>
             <div className="auth-editor-actions-right">
               <button
-                type="button"
-                className="auth-btn-secondary"
-                onClick={onClose}
-                disabled={isSubmitting}
-              >
-                Cancel
-              </button>
-              <button
                 type="submit"
                 className="auth-studio-add-btn"
                 disabled={isSubmitting}
                 data-testid="drawer-save-btn"
               >
                 {isSubmitting ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Card'}
+              </button>
+              <button
+                type="button"
+                className="auth-btn-secondary"
+                onClick={onClose}
+                disabled={isSubmitting}
+              >
+                Cancel
               </button>
             </div>
           </div>

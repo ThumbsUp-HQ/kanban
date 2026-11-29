@@ -502,9 +502,11 @@ describe('GitRepoBindingsSection', () => {
 
     // 3. ARIA attributes
     expect(refHelpBtn.getAttribute('aria-label')).toBe('Help for Default Branch / Ref');
-    expect(refHelpBtn.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(refHelpBtn.getAttribute('aria-haspopup')).toBeNull();
+    expect(refHelpBtn.getAttribute('tabindex')).toBe('-1');
     expect(accessHelpBtn.getAttribute('aria-label')).toBe('Help for Access Mode');
-    expect(accessHelpBtn.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(accessHelpBtn.getAttribute('aria-haspopup')).toBeNull();
+    expect(accessHelpBtn.getAttribute('tabindex')).toBe('-1');
 
     // 4. Open Default Branch / Ref popover
     fireEvent.click(refHelpBtn);

@@ -734,19 +734,21 @@ describe('PlaneImportStudio & extractEntityCounts', () => {
 
       // 1. Target Workspace Slug FieldHelpHint and helper
       const wsSlugInput = screen.getByTestId('target-ws-slug-input');
-      expect(wsSlugInput.getAttribute('aria-describedby')).toBe('target-ws-slug-helper');
+      expect(wsSlugInput.getAttribute('aria-describedby')).toContain('target-ws-slug-helper');
+      expect(wsSlugInput.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
       expect(document.getElementById('target-ws-slug-helper')?.textContent).toContain(
         'Defaults to active workspace if omitted',
       );
 
       const wsSlugHint = screen.getByTestId('target-ws-slug-help');
       expect(wsSlugHint).toBeDefined();
-      expect(wsSlugHint.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(wsSlugHint.getAttribute('aria-haspopup')).toBeNull();
+      expect(wsSlugHint.getAttribute('tabindex')).toBe('-1');
       expect(wsSlugHint.getAttribute('aria-expanded')).toBe('false');
 
       // 2. Export Workspace Slug FieldHelpHint and helper
       const exportWsInput = screen.getByTestId('export-workspace-slug-input');
-      expect(exportWsInput.getAttribute('aria-describedby')).toBe('export-workspace-slug-helper');
+      expect(exportWsInput.getAttribute('aria-describedby')).toContain('export-workspace-slug-helper');
       expect(document.getElementById('export-workspace-slug-helper')?.textContent).toContain(
         'Defaults to active workspace if omitted',
       );
@@ -755,7 +757,7 @@ describe('PlaneImportStudio & extractEntityCounts', () => {
 
       // 3. User Identity Mapping FieldHelpHint and helper
       const userMapInput = screen.getByTestId('import-user-mapping-json');
-      expect(userMapInput.getAttribute('aria-describedby')).toBe('import-user-mapping-helper');
+      expect(userMapInput.getAttribute('aria-describedby')).toContain('import-user-mapping-helper');
       const userMapHint = screen.getByTestId('import-user-mapping-help');
       expect(userMapHint).toBeDefined();
 
@@ -766,7 +768,7 @@ describe('PlaneImportStudio & extractEntityCounts', () => {
       // 5. In Jira source, Target Project Key is rendered with JIRA default
       fireEvent.click(screen.getByTestId('source-jira-btn'));
       const jiraProjInput = screen.getByTestId('target-project-key-input');
-      expect(jiraProjInput.getAttribute('aria-describedby')).toBe('target-proj-key-helper');
+      expect(jiraProjInput.getAttribute('aria-describedby')).toContain('target-proj-key-helper');
       expect(screen.getByText(/Defaults to JIRA if omitted/i)).toBeDefined();
       const projHint = screen.getByTestId('target-project-key-help');
       expect(projHint).toBeDefined();
@@ -780,7 +782,7 @@ describe('PlaneImportStudio & extractEntityCounts', () => {
       expect(screen.getByText(/Defaults to LIN if omitted/i)).toBeDefined();
     });
 
-    it('opens FieldHelpHint popover on trigger focus and dismisses on Escape restoring focus', async () => {
+    it('opens FieldHelpHint popover on trigger click and dismisses on Escape restoring focus', async () => {
       render(
         <MemoryRouter initialEntries={['/admin/imports']}>
           <PlaneImportStudio />
@@ -790,29 +792,29 @@ describe('PlaneImportStudio & extractEntityCounts', () => {
       const wsSlugHint = screen.getByTestId('target-ws-slug-help');
       expect(wsSlugHint.getAttribute('aria-expanded')).toBe('false');
 
-      // Focus opens popover
+      // Click opens popover
       act(() => {
-        wsSlugHint.focus();
+        fireEvent.click(wsSlugHint);
       });
       await waitFor(() => {
         expect(wsSlugHint.getAttribute('aria-expanded')).toBe('true');
       });
 
-      const dialog = screen.getByRole('dialog');
+      const dialog = screen.getByRole('region', { name: 'Target Workspace Slug' });
       expect(dialog).toBeDefined();
       expect(dialog.textContent).toContain('Target Workspace Slug');
       expect(dialog.textContent).toContain('Caller active workspace');
       expect(dialog.textContent).toContain('validates that the specified slug exists');
 
-      // Escape key on trigger dismisses popover
+      // Escape key dismisses popover and focuses associated input control
       act(() => {
         fireEvent.keyDown(wsSlugHint, { key: 'Escape' });
       });
       await waitFor(() => {
         expect(wsSlugHint.getAttribute('aria-expanded')).toBe('false');
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Target Workspace Slug' })).toBeNull();
       });
-      expect(document.activeElement).toBe(wsSlugHint);
+      expect(document.activeElement).toBe(screen.getByTestId('target-ws-slug-input'));
     });
 
     it('displays auto-creating absent projects and key alias details in Target Project Key popover', async () => {
@@ -826,13 +828,13 @@ describe('PlaneImportStudio & extractEntityCounts', () => {
       const projHint = screen.getByTestId('target-project-key-help');
 
       act(() => {
-        projHint.focus();
+        fireEvent.click(projHint);
       });
       await waitFor(() => {
         expect(projHint.getAttribute('aria-expanded')).toBe('true');
       });
 
-      const dialog = screen.getByRole('dialog');
+      const dialog = screen.getByRole('region', { name: 'Target Project Key' });
       expect(dialog.textContent).toContain('Target Project Key');
       expect(dialog.textContent).toContain('JIRA');
       expect(dialog.textContent).toContain('Automatically creates the target project if absent');

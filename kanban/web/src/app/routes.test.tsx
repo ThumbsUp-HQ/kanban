@@ -601,7 +601,7 @@ describe('IssuesWorkspaceRoute', () => {
     expect(endHint.closest('.kb-form-label-row')).not.toBeNull();
 
     act(() => {
-      startHint.focus();
+      fireEvent.click(startHint);
     });
     const popover = screen.getByTestId('cycle-start-date-help-hint-popover');
     expect(popover).toBeDefined();
@@ -1193,9 +1193,9 @@ describe('IssuesWorkspaceRoute', () => {
 
     const draftsHintBtn = screen.getByRole('button', { name: /Local Browser Drafts/i });
     act(() => {
-      draftsHintBtn.focus();
+      fireEvent.click(draftsHintBtn);
     });
-    const popover = screen.getByRole('dialog', { name: 'Local Browser Drafts' });
+    const popover = screen.getByRole('region', { name: 'Local Browser Drafts' });
     expect(popover).toBeDefined();
     expect(popover.textContent).toContain('Saved locally');
     const moreInfoLink = popover.querySelector('a[href="/docs/ticket-screen-and-work-item-features"]');
@@ -1205,7 +1205,7 @@ describe('IssuesWorkspaceRoute', () => {
     act(() => {
       fireEvent.keyDown(draftsHintBtn, { key: 'Escape' });
     });
-    expect(screen.queryByRole('dialog', { name: 'Local Browser Drafts' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Local Browser Drafts' })).toBeNull();
 
     uDrafts();
   });

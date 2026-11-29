@@ -740,7 +740,8 @@ describe('IssueNavigatorBar (KAN-52 & KAN-308 Problems 2 & 3)', () => {
 
       // 3. ARIA attributes and link properties
       expect(searchHelp.getAttribute('aria-label')).toBe('Help for Search Mode');
-      expect(searchHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(searchHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(searchHelp.getAttribute('tabindex')).toBe('-1');
       expect(docLink.getAttribute('href')).toBe(
         '/docs/ticket-screen-and-work-item-features#search-and-filtering',
       );

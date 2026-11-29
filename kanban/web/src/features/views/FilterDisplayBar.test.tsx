@@ -576,9 +576,11 @@ describe('FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f)', () => {
 
       // 3. ARIA attributes
       expect(groupHelp.getAttribute('aria-label')).toBe('Help for Group Axis');
-      expect(groupHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(groupHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(groupHelp.getAttribute('tabindex')).toBe('-1');
       expect(subGroupHelp.getAttribute('aria-label')).toBe('Help for Sub-group Axis');
-      expect(subGroupHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(subGroupHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(subGroupHelp.getAttribute('tabindex')).toBe('-1');
     });
 
     it('opens Group Axis FieldHelpHint popover and verifies summary, defaultValue, validValues, and docHref wiki link (KAN-479)', async () => {

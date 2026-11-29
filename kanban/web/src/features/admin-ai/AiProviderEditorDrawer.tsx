@@ -1,10 +1,11 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, type JSX } from 'react';
+import React, { useRef, useState, type JSX } from 'react';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
   isTopLevelOverlayOpen,
@@ -110,6 +111,8 @@ function AiProviderEditorContent({
   workspaceSlug?: string | undefined;
 }): JSX.Element {
   const isEditing = provider !== null;
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, cardRef, { autoFocus: true, onEscape: onClose });
 
   const defaultKind = airGapMode ? 'ollama' : 'openai';
   const defaultDisplayName = airGapMode ? 'Local Ollama Runtime' : 'OpenAI / OpenAI-Compatible';
@@ -578,7 +581,7 @@ function AiProviderEditorContent({
   const selectedModels = getSelectedModelsList();
 
   return (
-    <div className="kb-modal-card">
+    <div ref={cardRef} className="kb-modal-card">
       <div className="kb-modal-header">
         <h2 id="provider-drawer-title">
           {isEditing ? `Edit ${provider.display_name}` : 'Register AI Provider'}
@@ -1244,20 +1247,20 @@ function AiProviderEditorContent({
           </div>
           <div className="kb-drawer-footer-actions-right">
             <button
-              type="button"
-              className="kb-btn kb-btn-secondary"
-              onClick={onClose}
-              data-testid="cancel-provider-drawer-btn"
-            >
-              Cancel
-            </button>
-            <button
               type="submit"
               className="kb-btn kb-btn-primary"
               disabled={isSaving}
               data-testid="save-provider-btn"
             >
               {isSaving ? 'Saving...' : isEditing ? 'Save Provider' : 'Register Provider'}
+            </button>
+            <button
+              type="button"
+              className="kb-btn kb-btn-secondary"
+              onClick={onClose}
+              data-testid="cancel-provider-drawer-btn"
+            >
+              Cancel
             </button>
           </div>
         </div>

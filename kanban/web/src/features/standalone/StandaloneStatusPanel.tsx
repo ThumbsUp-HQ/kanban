@@ -747,16 +747,19 @@ export function StandaloneStatusPanel({
                   }}
                   className="standalone-panel__backup-form"
                 >
-                  <label htmlFor="backup-passphrase" className="standalone-panel__label">
-                    Backup Passphrase
+                  <div className="kb-form-label-row">
+                    <label htmlFor="backup-passphrase" className="standalone-panel__label">
+                      Backup Passphrase
+                    </label>
                     <FieldHelpHint
                       title="Backup Passphrase"
                       summary="Client-side passphrase used to encrypt database exports with AES-256-GCM authenticated encryption and Argon2id/PBKDF2 key derivation. The passphrase is never stored on the server."
                       caution="Losing this passphrase makes backup snapshots unrecoverable. Store it securely in a password manager."
                       docHref="/docs/production-promotion-and-backup-runbook"
                       testId="backup-passphrase-help"
+                      forControlId="backup-passphrase"
                     />
-                  </label>
+                  </div>
                   <input
                     id="backup-passphrase"
                     type="password"
@@ -808,8 +811,10 @@ export function StandaloneStatusPanel({
                   </label>
 
                   <div className="standalone-panel__field-group">
-                    <label htmlFor="schedule-interval" className="standalone-panel__label">
-                      Backup Interval (hours)
+                    <div className="kb-form-label-row">
+                      <label htmlFor="schedule-interval" className="standalone-panel__label">
+                        Backup Interval (hours)
+                      </label>
                       <FieldHelpHint
                         title="Backup Interval (hours)"
                         summary="Interval in hours between automated background database backups."
@@ -817,8 +822,9 @@ export function StandaloneStatusPanel({
                         validValues={['1 to 168 hours (1 hour to 7 days)']}
                         docHref="/docs/production-promotion-and-backup-runbook"
                         testId="schedule-interval-help"
+                        forControlId="schedule-interval"
                       />
-                    </label>
+                    </div>
                     <input
                       id="schedule-interval"
                       type="number"
@@ -836,8 +842,10 @@ export function StandaloneStatusPanel({
                   </div>
 
                   <div className="standalone-panel__field-group">
-                    <label htmlFor="schedule-retention" className="standalone-panel__label">
-                      Keep Latest Snapshots
+                    <div className="kb-form-label-row">
+                      <label htmlFor="schedule-retention" className="standalone-panel__label">
+                        Keep Latest Snapshots
+                      </label>
                       <FieldHelpHint
                         title="Keep Latest Snapshots"
                         summary="Number of automated backup snapshots to retain on disk before older archives are pruned."
@@ -845,8 +853,9 @@ export function StandaloneStatusPanel({
                         validValues={['1 to 90 snapshots']}
                         docHref="/docs/production-promotion-and-backup-runbook"
                         testId="schedule-retention-help"
+                        forControlId="schedule-retention"
                       />
-                    </label>
+                    </div>
                     <input
                       id="schedule-retention"
                       type="number"

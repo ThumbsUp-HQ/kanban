@@ -10,6 +10,7 @@ import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } fro
 import { useNavigate } from 'react-router';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -86,6 +87,7 @@ export function CreateProjectModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -123,6 +125,15 @@ export function CreateProjectModal({
     shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
   });
 
+  useFocusTrap(isOpen, dialogRef, {
+    autoFocus: true,
+    initialFocusRef: nameInputRef,
+    onEscape: () => {
+      resetForm();
+      onCloseRef.current();
+    },
+  });
+
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -150,19 +161,9 @@ export function CreateProjectModal({
       nameInputRef.current?.focus();
     }, 0);
 
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        resetForm();
-        onCloseRef.current();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
     return () => {
       isMounted.current = false;
       clearTimeout(timer);
-      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -274,6 +275,7 @@ export function CreateProjectModal({
       {...backdropDismissProps}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Create project"
@@ -334,6 +336,7 @@ export function CreateProjectModal({
                 validValues={['2 to 10 uppercase characters starting with a letter']}
                 docHref="/docs/studio-configuration-reference#projects"
                 testId="create-project-key-help"
+                forControlId="create-project-identifier"
               />
             </div>
             <input
@@ -400,14 +403,15 @@ export function CreateProjectModal({
                 }}
               />
               <span>Agent-Safe Sequence Numbering (skip 13, 69, 88, 404, 420, 666, 1337, 1488)</span>
-              <FieldHelpHint
-                title="Agent-Safe Sequence Numbering"
-                summary="Skips culturally or technically ambiguous sequence numbers (13, 69, 88, 404, 420, 666, 1337, 1488) when creating new tickets."
-                defaultValue="Enabled (true)"
-                docHref="/docs/ticket-screen-and-work-item-features"
-                testId="create-proj-skip-seq-help"
-              />
             </label>
+            <FieldHelpHint
+              title="Agent-Safe Sequence Numbering"
+              summary="Skips culturally or technically ambiguous sequence numbers (13, 69, 88, 404, 420, 666, 1337, 1488) when creating new tickets."
+              defaultValue="Enabled (true)"
+              docHref="/docs/ticket-screen-and-work-item-features"
+              testId="create-proj-skip-seq-help"
+              forControlId="create-project-skip-loaded-seq"
+            />
           </div>
 
           {errorMessage && (
@@ -422,19 +426,19 @@ export function CreateProjectModal({
 
           <div className="kb-create-project-actions">
             <button
-              type="button"
-              className="kb-create-project-cancel-btn"
-              onClick={handleClose}
-            >
-              Cancel
-            </button>
-            <button
               type="submit"
               disabled={isSubmitting}
               data-testid="create-project-submit"
               className="kb-create-project-submit-btn"
             >
               {isSubmitting ? 'Creating...' : 'Create Project'}
+            </button>
+            <button
+              type="button"
+              className="kb-create-project-cancel-btn"
+              onClick={handleClose}
+            >
+              Cancel
             </button>
           </div>
         </form>

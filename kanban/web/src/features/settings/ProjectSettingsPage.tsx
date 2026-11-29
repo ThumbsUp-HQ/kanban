@@ -31,6 +31,7 @@ import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
 import { AiStudioPage } from '../admin-ai/AiStudioPage';
 import { AgentStudioPage } from '../admin-agents/AgentStudioPage';
 import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
+import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
 import './ProjectSettingsPage.css';
 
 export interface ProjectDetail {
@@ -1415,9 +1416,17 @@ export function ProjectSettingsPage(): JSX.Element {
         />
       </header>
 
-      <nav className="kb-settings-tabs" aria-label="Project Settings Tabs">
+      <nav
+        className="kb-settings-tabs"
+        role="tablist"
+        aria-label="Project Settings Tabs"
+        onKeyDown={handleRovingTablistKeyDown}
+      >
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'general' ? 0 : -1}
+          aria-selected={activeTab === 'general'}
           data-testid="tab-general"
           className={`kb-settings-tab ${activeTab === 'general' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('general'); }}
@@ -1426,6 +1435,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'states' ? 0 : -1}
+          aria-selected={activeTab === 'states'}
           data-testid="tab-states"
           className={`kb-settings-tab ${activeTab === 'states' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('states'); }}
@@ -1434,6 +1446,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <Link
           to={`/projects/${projectKey}/settings/workflows`}
+          role="tab"
+          tabIndex={-1}
+          aria-selected={false}
           data-testid="tab-workflows"
           className="kb-settings-tab"
         >
@@ -1441,6 +1456,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </Link>
         <Link
           to={`/projects/${projectKey}/settings/custom-fields`}
+          role="tab"
+          tabIndex={-1}
+          aria-selected={false}
           data-testid="tab-custom-fields"
           className="kb-settings-tab"
         >
@@ -1448,6 +1466,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </Link>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'priorities' ? 0 : -1}
+          aria-selected={activeTab === 'priorities'}
           data-testid="tab-priorities"
           className={`kb-settings-tab ${activeTab === 'priorities' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('priorities'); }}
@@ -1456,6 +1477,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'labels' ? 0 : -1}
+          aria-selected={activeTab === 'labels'}
           data-testid="tab-labels"
           className={`kb-settings-tab ${activeTab === 'labels' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('labels'); }}
@@ -1464,6 +1488,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'members' ? 0 : -1}
+          aria-selected={activeTab === 'members'}
           data-testid="tab-members"
           className={`kb-settings-tab ${activeTab === 'members' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('members'); }}
@@ -1472,6 +1499,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'roles' ? 0 : -1}
+          aria-selected={activeTab === 'roles'}
           data-testid="tab-roles"
           className={`kb-settings-tab ${activeTab === 'roles' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('roles'); }}
@@ -1480,6 +1510,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'integrations' ? 0 : -1}
+          aria-selected={activeTab === 'integrations'}
           data-testid="tab-integrations"
           className={`kb-settings-tab ${activeTab === 'integrations' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('integrations'); }}
@@ -1488,6 +1521,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'ai-agents' ? 0 : -1}
+          aria-selected={activeTab === 'ai-agents'}
           data-testid="tab-ai-agents"
           className={`kb-settings-tab ${activeTab === 'ai-agents' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('ai-agents'); }}
@@ -1496,6 +1532,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'trash' ? 0 : -1}
+          aria-selected={activeTab === 'trash'}
           data-testid="tab-trash"
           className={`kb-settings-tab ${activeTab === 'trash' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('trash'); }}
@@ -1504,6 +1543,9 @@ export function ProjectSettingsPage(): JSX.Element {
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={activeTab === 'danger' ? 0 : -1}
+          aria-selected={activeTab === 'danger'}
           data-testid="tab-danger"
           className={`kb-settings-tab ${activeTab === 'danger' ? 'kb-settings-tab-active' : ''}`}
           onClick={() => { handleTabSwitch('danger'); }}

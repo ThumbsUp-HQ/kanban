@@ -769,7 +769,7 @@ describe('ManageAccessModal', () => {
     });
   });
 
-  it('yields Tab / Shift+Tab keyboard focus trap when focus or active panel is inside HelpDrawer or field-help-hint-popover', () => {
+  it('yields Tab / Shift+Tab keyboard focus trap when HelpDrawer is active, without yielding to field-help-hint-popover', () => {
     const { unmount } = render(
       <QueryClientProvider client={queryClient}>
         <ManageAccessModal
@@ -800,7 +800,7 @@ describe('ManageAccessModal', () => {
 
     document.body.removeChild(helpDrawer);
 
-    // 2. Simulate focus inside .field-help-hint-popover
+    // 2. .field-help-hint-popover does NOT bypass modal Tab trap (KAN-560)
     const popover = document.createElement('div');
     popover.className = 'field-help-hint-popover';
     const popoverBtn = document.createElement('button');
@@ -815,8 +815,7 @@ describe('ManageAccessModal', () => {
       cancelable: true,
     });
     document.dispatchEvent(shiftTabEvent);
-    expect(shiftTabEvent.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(popoverBtn);
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
 
     document.body.removeChild(popover);
     unmount();

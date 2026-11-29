@@ -1508,7 +1508,8 @@ describe('OAuthClientGovernanceStudio', () => {
       const clientTypeHelp = screen.getByTestId('reg-client-type-help');
       expect(clientTypeHelp).toBeDefined();
       expect(clientTypeHelp.getAttribute('aria-label')).toBe('Help for Client Type');
-      expect(clientTypeHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(clientTypeHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(clientTypeHelp.getAttribute('tabindex')).toBe('-1');
       expect(clientTypeHelp.getAttribute('aria-expanded')).toBe('false');
 
       const clientTypeIndicator = screen.getByTestId('reg-client-type-default-indicator');
@@ -1528,7 +1529,8 @@ describe('OAuthClientGovernanceStudio', () => {
       expect(authMethodHelp.getAttribute('aria-label')).toBe(
         'Help for Token Endpoint Authentication Method',
       );
-      expect(authMethodHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(authMethodHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(authMethodHelp.getAttribute('tabindex')).toBe('-1');
       expect(authMethodHelp.getAttribute('aria-expanded')).toBe('false');
 
       const authMethodIndicator = screen.getByTestId('reg-auth-method-default-indicator');
@@ -1543,7 +1545,7 @@ describe('OAuthClientGovernanceStudio', () => {
       expect(authMethodHint?.textContent).toContain('Default: none');
     });
 
-    it('opens Client Type popover on focus, verifies ARIA dialog and content, closes on Escape', async () => {
+    it('opens Client Type popover on click, verifies ARIA region and content, closes on Escape', async () => {
       vi.spyOn(oauthApi, 'fetchAdminOAuthClients').mockResolvedValue(mockClients);
 
       render(
@@ -1560,16 +1562,16 @@ describe('OAuthClientGovernanceStudio', () => {
 
       const clientTypeHelp = screen.getByTestId('reg-client-type-help');
 
-      // Focus opens popover
+      // Click opens popover
       act(() => {
-        clientTypeHelp.focus();
+        fireEvent.click(clientTypeHelp);
       });
 
       expect(clientTypeHelp.getAttribute('aria-expanded')).toBe('true');
 
       const popover = screen.getByTestId('reg-client-type-help-popover');
       expect(popover).toBeDefined();
-      expect(popover.getAttribute('role')).toBe('dialog');
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.getAttribute('aria-label')).toBe('Client Type');
 
       // Verify explanation of RFC 9700 Public vs Confidential
@@ -1598,7 +1600,7 @@ describe('OAuthClientGovernanceStudio', () => {
       expect(screen.queryByTestId('reg-client-type-help-popover')).toBeNull();
     });
 
-    it('opens Auth Method popover on focus, verifies ARIA dialog and content, closes on Escape', async () => {
+    it('opens Auth Method popover on click, verifies ARIA region and content, closes on Escape', async () => {
       vi.spyOn(oauthApi, 'fetchAdminOAuthClients').mockResolvedValue(mockClients);
 
       render(
@@ -1615,16 +1617,16 @@ describe('OAuthClientGovernanceStudio', () => {
 
       const authMethodHelp = screen.getByTestId('reg-auth-method-help');
 
-      // Focus opens popover
+      // Click opens popover
       act(() => {
-        authMethodHelp.focus();
+        fireEvent.click(authMethodHelp);
       });
 
       expect(authMethodHelp.getAttribute('aria-expanded')).toBe('true');
 
       const popover = screen.getByTestId('reg-auth-method-help-popover');
       expect(popover).toBeDefined();
-      expect(popover.getAttribute('role')).toBe('dialog');
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.getAttribute('aria-label')).toBe('Token Endpoint Authentication Method');
 
       // Verify explanation of RFC 9700 and OAuth 2.1
@@ -1682,7 +1684,7 @@ describe('OAuthClientGovernanceStudio', () => {
 
         // Open popovers in Light theme without crash
         act(() => {
-          clientTypeHelp.focus();
+          fireEvent.click(clientTypeHelp);
         });
         const clientPopover = screen.getByTestId('reg-client-type-help-popover');
         expect(clientPopover).toBeDefined();
@@ -1695,7 +1697,7 @@ describe('OAuthClientGovernanceStudio', () => {
         });
 
         act(() => {
-          authMethodHelp.focus();
+          fireEvent.click(authMethodHelp);
         });
         const authPopover = screen.getByTestId('reg-auth-method-help-popover');
         expect(authPopover).toBeDefined();
@@ -1736,7 +1738,7 @@ describe('OAuthClientGovernanceStudio', () => {
 
         // Open popovers in Dark theme without crash
         act(() => {
-          clientTypeHelp.focus();
+          fireEvent.click(clientTypeHelp);
         });
         const clientPopover = screen.getByTestId('reg-client-type-help-popover');
         expect(clientPopover).toBeDefined();
@@ -1749,7 +1751,7 @@ describe('OAuthClientGovernanceStudio', () => {
         });
 
         act(() => {
-          authMethodHelp.focus();
+          fireEvent.click(authMethodHelp);
         });
         const authPopover = screen.getByTestId('reg-auth-method-help-popover');
         expect(authPopover).toBeDefined();

@@ -1416,9 +1416,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       const triggerBtn = screen.getByTestId('wasm-field-hint');
       expect(triggerBtn.getAttribute('aria-expanded')).toBe('false');
 
-      // Focus trigger to open popover
+      // Click trigger to open popover
       act(() => {
-        triggerBtn.focus();
+        fireEvent.click(triggerBtn);
       });
       expect(triggerBtn.getAttribute('aria-expanded')).toBe('true');
 

@@ -32,6 +32,7 @@ import { CustomFieldValue } from './CustomFieldValue';
 import { EscalationApprovalPanel } from './EscalationApprovalPanel';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { safeJsonParse } from '../../utils/safeJson';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import './custom-fields.css';
 
 export interface CustomFieldDefinitionEditorProps {
@@ -336,6 +337,14 @@ export function CustomFieldDefinitionEditor({
   ]);
 
   useAal2DirtyKeepalive(isDirty);
+
+  const tamperModalRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(isTamperConfirmOpen, tamperModalRef, {
+    autoFocus: true,
+    onEscape: () => {
+      setIsTamperConfirmOpen(false);
+    },
+  });
 
   const [showRawMetadata, setShowRawMetadata] = useState(false);
 
@@ -1750,7 +1759,7 @@ export function CustomFieldDefinitionEditor({
           aria-modal="true"
           data-testid="tamper-confirm-dialog"
         >
-          <div className="custom-field-modal">
+          <div ref={tamperModalRef} className="custom-field-modal">
             <h4 className="custom-field-modal-title">Confirm Manifest Modification</h4>
             <p
               className="custom-field-modal-warning-text"
@@ -1775,15 +1784,6 @@ export function CustomFieldDefinitionEditor({
             <div className="custom-field-modal-actions">
               <button
                 type="button"
-                className="custom-field-btn custom-field-btn--secondary"
-                onClick={() => {
-                  setIsTamperConfirmOpen(false);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
                 className="custom-field-btn custom-field-btn--danger"
                 onClick={() => {
                   handleSubmit();
@@ -1791,6 +1791,15 @@ export function CustomFieldDefinitionEditor({
                 data-testid="confirm-tamper-save-btn"
               >
                 Confirm & Revoke
+              </button>
+              <button
+                type="button"
+                className="custom-field-btn custom-field-btn--secondary"
+                onClick={() => {
+                  setIsTamperConfirmOpen(false);
+                }}
+              >
+                Cancel
               </button>
             </div>
           </div>

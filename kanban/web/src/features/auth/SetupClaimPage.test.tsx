@@ -982,7 +982,8 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       expect(passwordHelp.getAttribute('aria-label')).toBe('Help for Master Password');
 
       const passwordInput = screen.getByLabelText(/^Master Password/i, { selector: 'input' });
-      expect(passwordInput.getAttribute('aria-describedby')).toBe('setup-password-helper');
+      expect(passwordInput.getAttribute('aria-describedby')).toContain('setup-password-helper');
+      expect(passwordInput.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
 
       const passwordHelper = document.getElementById('setup-password-helper');
       expect(passwordHelper).not.toBeNull();
@@ -997,7 +998,8 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       expect(projectKeyHelp.getAttribute('aria-label')).toBe('Help for Initial Project Key');
 
       const projectKeyInput = screen.getByTestId('setup-project-key');
-      expect(projectKeyInput.getAttribute('aria-describedby')).toBe('setup-project-key-helper');
+      expect(projectKeyInput.getAttribute('aria-describedby')).toContain('setup-project-key-helper');
+      expect(projectKeyInput.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
       expect(projectKeyInput.getAttribute('value')).toBe('KANBA');
 
       const projectKeyHelper = document.getElementById('setup-project-key-helper');
@@ -1007,9 +1009,9 @@ describe('SetupClaimPage (KB-P3-35)', () => {
         '2 to 10 uppercase alphanumeric characters (Default: KANBA).',
       );
 
-      // Focus help hints to ensure popover triggers without crash
+      // Click help hints to ensure popover triggers without crash
       act(() => {
-        passwordHelp.focus();
+        fireEvent.click(passwordHelp);
       });
       expect(screen.getByTestId('setup-password-help-popover')).toBeDefined();
       expect(screen.getByTestId('setup-password-help-popover').textContent).toContain(
@@ -1017,7 +1019,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       );
 
       act(() => {
-        projectKeyHelp.focus();
+        fireEvent.click(projectKeyHelp);
       });
       expect(screen.getByTestId('setup-project-key-help-popover')).toBeDefined();
       expect(screen.getByTestId('setup-project-key-help-popover').textContent).toContain(

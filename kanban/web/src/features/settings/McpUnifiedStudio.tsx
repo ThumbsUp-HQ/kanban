@@ -488,8 +488,10 @@ export function WorkloadFederationSection({
               {!editingPolicy && (
                 <>
                   <div className="kb-mcp-form-row">
-                    <label className="kb-mcp-form-label" htmlFor="wl-policy-issuer">
-                      <span>Issuer URL *</span>
+                    <div className="kb-form-label-row">
+                      <label className="kb-mcp-form-label" htmlFor="wl-policy-issuer">
+                        <span>Issuer URL *</span>
+                      </label>
                       <FieldHelpHint
                         title="Issuer URL"
                         summary="OpenID Connect issuer URL validating incoming JWT iss claims under RFC 8693 token exchange. Must use HTTPS."
@@ -498,8 +500,9 @@ export function WorkloadFederationSection({
                         example="https://token.actions.githubusercontent.com"
                         docHref="/docs/studio-configuration-reference#workload-identity-federation-settings"
                         testId="policy-issuer-help"
+                        forControlId="wl-policy-issuer"
                       />
-                    </label>
+                    </div>
                     <input
                       id="wl-policy-issuer"
                       type="url"
@@ -513,8 +516,10 @@ export function WorkloadFederationSection({
                   </div>
 
                   <div className="kb-mcp-form-row">
-                    <label className="kb-mcp-form-label" htmlFor="wl-policy-client-id">
-                      <span>Client ID / Audience *</span>
+                    <div className="kb-form-label-row">
+                      <label className="kb-mcp-form-label" htmlFor="wl-policy-client-id">
+                        <span>Client ID / Audience *</span>
+                      </label>
                       <FieldHelpHint
                         title="Client ID / Audience"
                         summary="Expected audience claim matching the aud field in incoming OIDC tokens under RFC 8693 token exchange."
@@ -523,8 +528,9 @@ export function WorkloadFederationSection({
                         example="https://kanban.example.com"
                         docHref="/docs/studio-configuration-reference#workload-identity-federation-settings"
                         testId="policy-client-id-help"
+                        forControlId="wl-policy-client-id"
                       />
-                    </label>
+                    </div>
                     <input
                       id="wl-policy-client-id"
                       type="text"
@@ -556,8 +562,10 @@ export function WorkloadFederationSection({
               )}
 
               <div className="kb-mcp-form-row">
-                <label className="kb-mcp-form-label" htmlFor="wl-policy-subject-pattern">
-                  <span>Subject Pattern *</span>
+                <div className="kb-form-label-row">
+                  <label className="kb-mcp-form-label" htmlFor="wl-policy-subject-pattern">
+                    <span>Subject Pattern *</span>
+                  </label>
                   <FieldHelpHint
                     title="Subject Pattern"
                     summary="Glob or regex pattern matched against incoming OIDC JWT sub claims under RFC 8693 token exchange."
@@ -566,8 +574,9 @@ export function WorkloadFederationSection({
                     example="repo:org/repo:ref:refs/heads/*"
                     docHref="/docs/studio-configuration-reference#workload-identity-federation-settings"
                     testId="policy-subject-pattern-help"
+                    forControlId="wl-policy-subject-pattern"
                   />
-                </label>
+                </div>
                 <input
                   id="wl-policy-subject-pattern"
                   type="text"
@@ -592,8 +601,10 @@ export function WorkloadFederationSection({
                 }
               >
                 <div className="kb-mcp-form-row">
-                  <label className="kb-mcp-form-label" htmlFor="wl-policy-cap-mask">
-                    <span>Capability Mask (0-255)</span>
+                  <div className="kb-form-label-row">
+                    <label className="kb-mcp-form-label" htmlFor="wl-policy-cap-mask">
+                      <span>Capability Mask (0-255)</span>
+                    </label>
                     <FieldHelpHint
                       title="Capability Mask"
                       summary="Bitmask ceiling governing allowed Model Context Protocol operations."
@@ -601,8 +612,9 @@ export function WorkloadFederationSection({
                       validValues={['0 to 255']}
                       docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
                       testId="policy-cap-mask-help"
+                      forControlId="wl-policy-cap-mask"
                     />
-                  </label>
+                  </div>
                   <input
                     id="wl-policy-cap-mask"
                     type="number"
@@ -631,8 +643,10 @@ export function WorkloadFederationSection({
                 </div>
 
                 <div className="kb-mcp-form-row">
-                  <label className="kb-mcp-form-label" htmlFor="wl-policy-ttl">
-                    <span>Max TTL Seconds</span>
+                  <div className="kb-form-label-row">
+                    <label className="kb-mcp-form-label" htmlFor="wl-policy-ttl">
+                      <span>Max TTL Seconds</span>
+                    </label>
                     <FieldHelpHint
                       title="Max TTL Seconds"
                       summary="Maximum allowed token lifetime in seconds for exchanged workload identity tokens."
@@ -640,8 +654,9 @@ export function WorkloadFederationSection({
                       validValues={['60 to 86400 seconds']}
                       docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
                       testId="policy-ttl-help"
+                      forControlId="wl-policy-ttl"
                     />
-                  </label>
+                  </div>
                   <input
                     id="wl-policy-ttl"
                     type="number"

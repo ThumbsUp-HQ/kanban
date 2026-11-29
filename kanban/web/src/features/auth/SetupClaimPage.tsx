@@ -488,8 +488,10 @@ export function SetupClaimPage({
             </div>
 
             <div className="auth-field">
-              <label className="auth-label" htmlFor="setup-password">
-                Master Password
+              <div className="kb-form-label-row">
+                <label className="auth-label" htmlFor="setup-password">
+                  Master Password
+                </label>
                 <FieldHelpHint
                   title="Master Password"
                   summary="Primary break-glass local administrator password."
@@ -497,8 +499,9 @@ export function SetupClaimPage({
                   validValues={['Minimum 14 characters', 'Maximum 1024 characters']}
                   docHref="/docs/multi-card-authentication-studio#local-admin-break-glass"
                   testId="setup-password-help"
+                  forControlId="setup-password"
                 />
-              </label>
+              </div>
               <input
                 id="setup-password"
                 aria-describedby="setup-password-helper"
@@ -590,8 +593,10 @@ export function SetupClaimPage({
             </div>
 
             <div className="auth-field">
-              <label className="auth-label" htmlFor="setup-project-key">
-                Initial Project Key
+              <div className="kb-form-label-row">
+                <label className="auth-label" htmlFor="setup-project-key">
+                  Initial Project Key
+                </label>
                 <FieldHelpHint
                   title="Initial Project Key"
                   summary="Short uppercase prefix used for issue identifiers in your starter project."
@@ -600,8 +605,9 @@ export function SetupClaimPage({
                   example="KANBA"
                   docHref="/docs/multi-card-authentication-studio#initial-setup"
                   testId="setup-project-key-help"
+                  forControlId="setup-project-key"
                 />
-              </label>
+              </div>
               <input
                 id="setup-project-key"
                 data-testid="setup-project-key"

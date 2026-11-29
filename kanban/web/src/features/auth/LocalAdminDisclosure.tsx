@@ -108,33 +108,32 @@ export function LocalAdminDisclosure({
             </div>
 
             <div className="auth-field">
-              <div className="auth-label-row">
-                <label className="auth-label" htmlFor="local-admin-password">
-                  Password
-                </label>
+              <label className="auth-label" htmlFor="local-admin-password">
+                Password
+              </label>
+              <div className="auth-password-input-wrap">
+                <input
+                  id="local-admin-password"
+                  ref={passwordInputRef}
+                  className="auth-input"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => { setPassword(e.target.value); }}
+                  aria-label="Password"
+                  autoComplete="current-password"
+                  maxLength={1024}
+                  required
+                  disabled={isSubmitting}
+                />
                 <button
                   type="button"
                   className="auth-toggle-visibility-btn"
                   onClick={() => { setShowPassword((prev) => !prev); }}
                   aria-label={showPassword ? 'Hide' : 'Show'}
-                  tabIndex={0}
                 >
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
               </div>
-              <input
-                id="local-admin-password"
-                ref={passwordInputRef}
-                className="auth-input"
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => { setPassword(e.target.value); }}
-                aria-label="Password"
-                autoComplete="current-password"
-                maxLength={1024}
-                required
-                disabled={isSubmitting}
-              />
             </div>
 
             <button

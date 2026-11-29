@@ -155,6 +155,10 @@
   gap: 8px;
 }
 
+.kb-create-project-checkbox-row-wrap > .kb-create-project-checkbox-row {
+  width: auto;
+}
+
 .kb-create-project-error {
   padding: 8px 12px;
   border-radius: 6px;

@@ -215,18 +215,8 @@ export function EmojiHint({
       return;
     }
 
-    if (e.key === 'Tab' && isInteractive && isOpen && !e.shiftKey) {
-      const popupEl = popupRef.current;
-      if (popupEl) {
-        const focusable = popupEl.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        );
-        const first = focusable[0];
-        if (first) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
+    if (e.key === 'Tab' && isOpen) {
+      ctrl.close(popupId);
     }
   };
 
@@ -264,30 +254,6 @@ export function EmojiHint({
     if (e.key === 'Escape') {
       e.preventDefault();
       ctrl.escape();
-      return;
-    }
-
-    if (isInteractive && e.key === 'Tab') {
-      const popupEl = popupRef.current ?? e.currentTarget;
-      const focusable = Array.from(
-        popupEl.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) {
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        triggerRef.current?.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        triggerRef.current?.focus();
-      }
     }
   };
 

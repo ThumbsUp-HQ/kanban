@@ -163,21 +163,21 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
     fireEvent.change(input, { target: { value: 'My Key' } });
 
     const closeBtn = screen.getByTestId('passkey-enroll-close-btn');
-    const submitBtn = screen.getByTestId('passkey-enroll-submit-btn');
+    const cancelBtn = screen.getByTestId('passkey-enroll-cancel-btn');
 
-    // Focus last element (submit button) and press Tab -> cycles to first element (closeBtn)
-    submitBtn.focus();
-    expect(document.activeElement).toBe(submitBtn);
+    // Focus last element (Cancel button) and press Tab -> cycles to first element (closeBtn)
+    cancelBtn.focus();
+    expect(document.activeElement).toBe(cancelBtn);
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: false });
     expect(document.activeElement).toBe(closeBtn);
 
-    // Focus first element (close button) and press Shift+Tab -> cycles to last element (submitBtn)
+    // Focus first element (close button) and press Shift+Tab -> cycles to last element (Cancel)
     closeBtn.focus();
     expect(document.activeElement).toBe(closeBtn);
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(submitBtn);
+    expect(document.activeElement).toBe(cancelBtn);
 
     // If activeElement is outside modal, Tab focuses first element
     document.body.focus();
@@ -187,7 +187,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
     // If activeElement is outside modal, Shift+Tab focuses last element
     document.body.focus();
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(submitBtn);
+    expect(document.activeElement).toBe(cancelBtn);
   });
 
   it('updates attachment choice when initialAttachment prop changes', () => {
@@ -470,11 +470,13 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
       expect(nicknameHelp).toBeDefined();
       expect(attachmentHelp).toBeDefined();
 
-      expect(nicknameHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(nicknameHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(nicknameHelp.getAttribute('tabindex')).toBe('-1');
       expect(nicknameHelp.getAttribute('aria-expanded')).toBe('false');
       expect(nicknameHelp.getAttribute('aria-label')).toContain('Passkey Nickname');
 
-      expect(attachmentHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(attachmentHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(attachmentHelp.getAttribute('tabindex')).toBe('-1');
       expect(attachmentHelp.getAttribute('aria-expanded')).toBe('false');
       expect(attachmentHelp.getAttribute('aria-label')).toContain('Authenticator Attachment');
 
@@ -496,12 +498,12 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
 
       const nicknameHelp = screen.getByTestId('passkey-nickname-help');
       act(() => {
-        nicknameHelp.focus();
+        fireEvent.click(nicknameHelp);
       });
 
       const popover = screen.getByTestId('passkey-nickname-help-popover');
       expect(popover).toBeDefined();
-      expect(popover.getAttribute('role')).toBe('dialog');
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.textContent).toContain('Passkey Nickname');
       expect(popover.textContent).toContain('friendly label');
       expect(popover.textContent).toContain('MacBook Touch ID');
@@ -521,12 +523,12 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
 
       const attachmentHelp = screen.getByTestId('passkey-attachment-help');
       act(() => {
-        attachmentHelp.focus();
+        fireEvent.click(attachmentHelp);
       });
 
       const popover = screen.getByTestId('passkey-attachment-help-popover');
       expect(popover).toBeDefined();
-      expect(popover.getAttribute('role')).toBe('dialog');
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.textContent).toContain('Authenticator Attachment');
       expect(popover.textContent).toContain('Passkey (Platform)');
       expect(popover.textContent).toContain('Touch ID, Face ID, Windows Hello');
@@ -549,7 +551,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
 
       const nicknameHelp = screen.getByTestId('passkey-nickname-help');
       act(() => {
-        nicknameHelp.focus();
+        fireEvent.click(nicknameHelp);
       });
 
       expect(screen.getByTestId('passkey-nickname-help-popover')).toBeDefined();
@@ -567,8 +569,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
 
       // Document keydown Escape while a hint is actively open in controller
       act(() => {
-        nicknameHelp.blur();
-        nicknameHelp.focus();
+        fireEvent.click(nicknameHelp);
       });
       expect(screen.getByTestId('passkey-nickname-help-popover')).toBeDefined();
       const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
@@ -577,10 +578,9 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
       });
       expect(onClose).not.toHaveBeenCalled();
 
-      // Focus inside popover, press Escape, popover closes
+      // Click to open, focus inside popover, press Escape, popover closes
       act(() => {
-        nicknameHelp.blur();
-        nicknameHelp.focus();
+        fireEvent.click(nicknameHelp);
       });
       const popover = screen.getByTestId('passkey-nickname-help-popover');
       act(() => {
@@ -604,7 +604,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
       expect(nicknameHelpLight.style.length).toBe(0);
 
       act(() => {
-        nicknameHelpLight.focus();
+        fireEvent.click(nicknameHelpLight);
       });
       const popoverLight = screen.getByTestId('passkey-nickname-help-popover');
       expect(popoverLight).toBeDefined();
@@ -624,7 +624,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
       expect(nicknameHelpDark.style.length).toBe(0);
 
       act(() => {
-        nicknameHelpDark.focus();
+        fireEvent.click(nicknameHelpDark);
       });
       const popoverDark = screen.getByTestId('passkey-nickname-help-popover');
       expect(popoverDark).toBeDefined();

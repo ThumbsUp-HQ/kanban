@@ -5,6 +5,7 @@ import { AuthCardEditorDrawer, type AuthCardEditorDrawerProps } from './AuthCard
 import type { AdminAuthCard, CreateAuthCardPayload } from './adminAuthApi';
 import * as adminAuthApi from './adminAuthApi';
 import { registerShellPanel, ShellPanelsProvider } from '../../app/shellPanels';
+import { pressTab } from '../../test/keyboardTabHelper';
 
 describe('AuthCardEditorDrawer (KB-P3-36)', () => {
   beforeEach(() => {
@@ -1400,8 +1401,18 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
         />,
       );
 
-      const focusable = container.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      const drawerEl = container.querySelector<HTMLElement>('.auth-editor-drawer');
+      expect(drawerEl).not.toBeNull();
+      if (!drawerEl) throw new Error('drawerEl not found');
+      const focusable = Array.from(
+        drawerEl.querySelectorAll<HTMLElement>(
+          'a[href], button, textarea, input, select, details > summary, [tabindex]',
+        ),
+      ).filter(
+        (el) =>
+          !el.hasAttribute('disabled') &&
+          el.getAttribute('tabindex') !== '-1' &&
+          !el.closest('details:not([open])'),
       );
       expect(focusable.length).toBeGreaterThan(1);
 
@@ -2779,7 +2790,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
         const displayNameHelp = screen.getByTestId('card-display-name-help');
         expect(displayNameHelp).toBeDefined();
         expect(displayNameHelp.getAttribute('aria-label')).toBe('Help for Display Name');
-        expect(displayNameHelp.getAttribute('aria-haspopup')).toBe('dialog');
+        expect(displayNameHelp.getAttribute('aria-haspopup')).toBeNull();
+        expect(displayNameHelp.getAttribute('tabindex')).toBe('-1');
         expect(displayNameHelp.getAttribute('aria-expanded')).toBe('false');
 
         const providerKindHelp = screen.getByTestId('card-provider-kind-help');
@@ -2844,7 +2856,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       const localAdminHelp = screen.getByTestId('card-local-admin-security-help');
       expect(localAdminHelp).toBeDefined();
       expect(localAdminHelp.getAttribute('aria-label')).toBe('Help for Local Administrator Security Profile');
-      expect(localAdminHelp.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(localAdminHelp.getAttribute('aria-haspopup')).toBeNull();
+      expect(localAdminHelp.getAttribute('tabindex')).toBe('-1');
     });
 
     it('renders advanced FieldHelpHints across AdvancedSection in both OIDC and LDAP modes', () => {
@@ -2909,15 +2922,15 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       expect(helpBtn.getAttribute('aria-expanded')).toBe('false');
       expect(screen.queryByTestId('card-display-name-help-popover')).toBeNull();
 
-      // Focus opens popover
+      // Click opens non-modal region popover
       act(() => {
-        helpBtn.focus();
+        fireEvent.click(helpBtn);
       });
 
       expect(helpBtn.getAttribute('aria-expanded')).toBe('true');
       const popover = screen.getByTestId('card-display-name-help-popover');
       expect(popover).toBeDefined();
-      expect(popover.getAttribute('role')).toBe('dialog');
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.getAttribute('aria-label')).toBe('Display Name');
       expect(popover.textContent).toContain('User-facing title shown on the login button and admin cards.');
 
@@ -2983,8 +2996,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
       const rightButtons = rightActions?.querySelectorAll('button') ?? [];
       expect(rightButtons.length).toBe(2);
-      expect(rightButtons[0]?.textContent).toContain('Cancel');
-      expect(rightButtons[1]?.textContent).toContain('Save Changes');
+      expect(rightButtons[0]?.textContent).toContain('Save Changes');
+      expect(rightButtons[1]?.textContent).toContain('Cancel');
 
       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
     });
@@ -3013,8 +3026,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
       const rightButtons = rightActions?.querySelectorAll('button') ?? [];
       expect(rightButtons.length).toBe(2);
-      expect(rightButtons[0]?.textContent).toContain('Cancel');
-      expect(rightButtons[1]?.textContent).toContain('Create Card');
+      expect(rightButtons[0]?.textContent).toContain('Create Card');
+      expect(rightButtons[1]?.textContent).toContain('Cancel');
 
       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
     });
@@ -3055,6 +3068,34 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       fireEvent.click(backdrop, { button: 0, detail: 1 });
 
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('cycles Tab from last footer Cancel button -> header controls -> first primary input skipping (?) triggers (KAN-560)', () => {
+      const { container } = render(
+        <AuthCardEditorDrawer
+          isOpen={true}
+          card={null}
+          onClose={vi.fn()}
+          onSave={vi.fn()}
+        />,
+      );
+
+      const drawer = container.querySelector<HTMLElement>('.auth-editor-drawer');
+      if (!drawer) throw new Error('drawer not found');
+      expect(document.activeElement?.id).toBe('card-provider-kind');
+
+      const cancelBtn = screen.getByRole('button', { name: /^Cancel$/i });
+      cancelBtn.focus();
+      const firstHeader = pressTab(drawer);
+      expect(Boolean(firstHeader?.classList.contains('kb-studio-doc-link')) || firstHeader?.textContent === '✕').toBe(true);
+
+      // Keep tabbing through header controls and preset pills until back to #card-provider-kind (skipping FieldHelpHint buttons)
+      let current: HTMLElement | null = firstHeader;
+      for (let i = 0; i < 12 && current?.id !== 'card-provider-kind'; i += 1) {
+        current = pressTab(drawer);
+        expect(current?.classList.contains('field-help-hint')).toBe(false);
+      }
+      expect(current?.id).toBe('card-provider-kind');
     });
   });
 });

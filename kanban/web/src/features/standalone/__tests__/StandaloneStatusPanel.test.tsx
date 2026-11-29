@@ -3021,7 +3021,7 @@ describe('ComposeExportTab', () => {
       expect(passphraseHelpBtn.getAttribute('aria-label')).toContain('Backup Passphrase');
 
       act(() => {
-        passphraseHelpBtn.focus();
+        fireEvent.click(passphraseHelpBtn);
       });
 
       const passphrasePopover = screen.getByTestId('backup-passphrase-help-popover');
@@ -3038,7 +3038,7 @@ describe('ComposeExportTab', () => {
       expect(intervalHelpBtn.getAttribute('aria-label')).toContain('Backup Interval');
 
       act(() => {
-        intervalHelpBtn.focus();
+        fireEvent.click(intervalHelpBtn);
       });
 
       const intervalPopover = screen.getByTestId('schedule-interval-help-popover');
@@ -3055,7 +3055,7 @@ describe('ComposeExportTab', () => {
       expect(retentionHelpBtn.getAttribute('aria-label')).toContain('Keep Latest Snapshots');
 
       act(() => {
-        retentionHelpBtn.focus();
+        fireEvent.click(retentionHelpBtn);
       });
 
       const retentionPopover = screen.getByTestId('schedule-retention-help-popover');
@@ -3193,7 +3193,7 @@ describe('ComposeExportTab', () => {
 
       const passphraseHelpBtn = screen.getByTestId('backup-passphrase-help');
       act(() => {
-        passphraseHelpBtn.focus();
+        fireEvent.click(passphraseHelpBtn);
       });
 
       // Verify popover is open
@@ -3298,11 +3298,12 @@ describe('ComposeExportTab', () => {
         const hintTrigger = screen.getByTestId('restore-confirm-help');
         expect(hintTrigger).toBeDefined();
         expect(hintTrigger.getAttribute('aria-label')).toBe('Help for Pre-Restore Safety Snapshot');
-        expect(hintTrigger.getAttribute('aria-haspopup')).toBe('dialog');
+        expect(hintTrigger.getAttribute('aria-haspopup')).toBeNull();
+        expect(hintTrigger.getAttribute('tabindex')).toBe('-1');
 
-        // Open popover by focusing trigger
+        // Open popover by clicking trigger
         act(() => {
-          hintTrigger.focus();
+          fireEvent.click(hintTrigger);
         });
 
         const popover = screen.getByTestId('restore-confirm-help-popover');
@@ -3389,7 +3390,7 @@ describe('ComposeExportTab', () => {
 
         const hintTrigger = screen.getByTestId('restore-confirm-help');
         act(() => {
-          hintTrigger.focus();
+          fireEvent.click(hintTrigger);
         });
 
         expect(screen.getByTestId('restore-confirm-help-popover')).toBeDefined();
@@ -3538,9 +3539,9 @@ describe('ComposeExportTab', () => {
         const header = helpBtn.closest('.standalone-panel__compose-network-header');
         expect(header).toBeDefined();
 
-        // Focus hint button
+        // Click hint button
         act(() => {
-          helpBtn.focus();
+          fireEvent.click(helpBtn);
         });
 
         const popover = screen.getByTestId('compose-network-help-popover');
@@ -3602,7 +3603,7 @@ describe('ComposeExportTab', () => {
 
         const helpBtn = screen.getByTestId('compose-network-help');
         act(() => {
-          helpBtn.focus();
+          fireEvent.click(helpBtn);
         });
 
         expect(screen.getByTestId('compose-network-help-popover')).toBeDefined();

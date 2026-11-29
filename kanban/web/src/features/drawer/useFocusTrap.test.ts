@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useRef } from 'react';
 import { useFocusTrap } from './useFocusTrap';
+import { pressTab } from '../../test/keyboardTabHelper';
 
 describe('useFocusTrap', () => {
   it('Required Test Case 8: wraps Tab from last to first and Shift+Tab from first to last when active', () => {
@@ -75,7 +76,7 @@ describe('useFocusTrap', () => {
     document.body.removeChild(container);
   });
 
-  it('yields Tab keydown when .kb-help-drawer or .field-help-hint-popover is present', () => {
+  it('yields Tab keydown when .kb-help-drawer is present, while .field-help-hint-popover does not bypass Tab trap', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
 
@@ -84,9 +85,9 @@ describe('useFocusTrap', () => {
     container.appendChild(btn1);
     container.appendChild(btn2);
 
-    const drawer = document.createElement('div');
-    drawer.className = 'kb-help-drawer';
-    document.body.appendChild(drawer);
+    const popover = document.createElement('div');
+    popover.className = 'field-help-hint-popover';
+    document.body.appendChild(popover);
 
     const { unmount } = renderHook(() => {
       const ref = useRef<HTMLElement | null>(container);
@@ -94,14 +95,139 @@ describe('useFocusTrap', () => {
     });
 
     btn2.focus();
-    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    const tabPrevented = !document.dispatchEvent(tabEvent);
+    const popoverTabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    expect(!document.dispatchEvent(popoverTabEvent)).toBe(true);
+    expect(document.activeElement).toBe(btn1);
+
+    popover.remove();
+
+    const drawer = document.createElement('div');
+    drawer.className = 'kb-help-drawer';
+    document.body.appendChild(drawer);
+
+    btn2.focus();
+    const drawerTabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    const tabPrevented = !document.dispatchEvent(drawerTabEvent);
 
     expect(tabPrevented).toBe(false); // Yielded, not prevented
 
     unmount();
     drawer.remove();
     container.remove();
+  });
+
+  it('filters collapsed <details>, hidden, inert, aria-hidden, hidden inputs, and disabled fieldsets while keeping <summary>', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    const input1 = document.createElement('input');
+    input1.id = 'inp1';
+    const hiddenInput = document.createElement('input');
+    hiddenInput.type = 'hidden';
+    const inertWrap = document.createElement('div');
+    inertWrap.setAttribute('inert', '');
+    const inertBtn = document.createElement('button');
+    inertWrap.appendChild(inertBtn);
+
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Advanced';
+    const hiddenInsideDetails = document.createElement('input');
+    hiddenInsideDetails.id = 'inside-details';
+    details.appendChild(summary);
+    details.appendChild(hiddenInsideDetails);
+
+    const submitBtn = document.createElement('button');
+    submitBtn.textContent = 'Save';
+
+    container.appendChild(input1);
+    container.appendChild(hiddenInput);
+    container.appendChild(inertWrap);
+    container.appendChild(details);
+    container.appendChild(submitBtn);
+
+    const { unmount } = renderHook(() => {
+      const ref = useRef<HTMLElement | null>(container);
+      useFocusTrap(true, ref);
+    });
+
+    // Collapsed <details>: Tab from summary goes to submitBtn, skipping hiddenInsideDetails
+    summary.focus();
+    const tabFromSummary = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    expect(!document.dispatchEvent(tabFromSummary)).toBe(false);
+
+    // Shift+Tab from input1 wraps to submitBtn
+    input1.focus();
+    const shiftFromFirst = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    expect(!document.dispatchEvent(shiftFromFirst)).toBe(true);
+    expect(document.activeElement).toBe(submitBtn);
+
+    // Expanded <details open>: hiddenInsideDetails is now reachable before submitBtn
+    details.setAttribute('open', '');
+    hiddenInsideDetails.focus();
+    const shiftFromDetailsChild = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    expect(!document.dispatchEvent(shiftFromDetailsChild)).toBe(false);
+
+    unmount();
+    container.remove();
+  });
+
+  it('autoFocus skips header controls to focus first body input and restores focus on close; layered Escape yields to popovers', () => {
+    const opener = document.createElement('button');
+    opener.textContent = 'Open Modal';
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const container = document.createElement('div');
+    const header = document.createElement('div');
+    header.className = 'kb-modal-header';
+    const docLink = document.createElement('a');
+    docLink.href = '/docs';
+    docLink.className = 'kb-studio-doc-link';
+    const closeBtn = document.createElement('button');
+    closeBtn.setAttribute('aria-label', 'Close dialog');
+    closeBtn.textContent = '✕';
+    header.appendChild(docLink);
+    header.appendChild(closeBtn);
+
+    const bodyInput = document.createElement('input');
+    bodyInput.id = 'primary-input';
+    const submitBtn = document.createElement('button');
+    submitBtn.textContent = 'Submit';
+    container.appendChild(header);
+    container.appendChild(bodyInput);
+    container.appendChild(submitBtn);
+    document.body.appendChild(container);
+
+    const onEscape = vi.fn();
+    const { rerender, unmount } = renderHook(
+      ({ active }: { active: boolean }) => {
+        const ref = useRef<HTMLElement | null>(container);
+        useFocusTrap(active, ref, { autoFocus: true, restoreFocus: true, onEscape });
+      },
+      { initialProps: { active: true } },
+    );
+
+    expect(document.activeElement).toBe(bodyInput);
+
+    // Open popover blocks modal Escape
+    const popover = document.createElement('div');
+    popover.className = 'field-help-hint-popover';
+    document.body.appendChild(popover);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(onEscape).not.toHaveBeenCalled();
+
+    // Closing popover allows modal Escape
+    popover.remove();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
+
+    rerender({ active: false });
+    expect(document.activeElement).toBe(opener);
+
+    unmount();
+    container.remove();
+    opener.remove();
   });
 
   it('covers null containerRef and non-Tab keys', () => {
@@ -182,5 +308,31 @@ describe('useFocusTrap', () => {
     unmount();
     container.remove();
     outsideBtn.remove();
+  });
+
+  it('pressTab helper handles untrapped Shift+Tab, unfocused container entry, and empty containers', () => {
+    const empty = document.createElement('div');
+    document.body.appendChild(empty);
+    expect(pressTab(empty)).toBe(document.body);
+
+    const container = document.createElement('div');
+    const first = document.createElement('button');
+    first.textContent = 'First';
+    const second = document.createElement('button');
+    second.textContent = 'Second';
+    container.appendChild(first);
+    container.appendChild(second);
+    document.body.appendChild(container);
+
+    // Unfocused container entry: Tab -> first, Shift+Tab -> last
+    expect(pressTab(container)).toBe(first);
+    first.blur();
+    expect(pressTab(container, { shiftKey: true })).toBe(second);
+
+    // Shift+Tab from second moves back to first
+    expect(pressTab(container, { shiftKey: true })).toBe(first);
+
+    container.remove();
+    empty.remove();
   });
 });

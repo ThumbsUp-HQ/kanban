@@ -899,17 +899,19 @@ describe('AdminDiagnosticsStudio Component', () => {
 
       const summaryTrigger = screen.getByTestId('system-summary-help');
       expect(summaryTrigger.getAttribute('aria-label')).toBe('Help for System Operational Summary');
-      expect(summaryTrigger.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(summaryTrigger.getAttribute('aria-haspopup')).toBeNull();
+      expect(summaryTrigger.getAttribute('tabindex')).toBe('-1');
       expect(summaryTrigger.getAttribute('aria-expanded')).toBe('false');
 
       const trigger = screen.getByTestId('subsystem-health-help');
       expect(trigger.getAttribute('aria-label')).toBe('Help for Subsystem Operational Health');
-      expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(trigger.getAttribute('aria-haspopup')).toBeNull();
+      expect(trigger.getAttribute('tabindex')).toBe('-1');
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
       expect(trigger.className).toContain('field-help-hint');
     });
 
-    it('opens popover dialog on keyboard focus and closes on Escape with thresholds and remediation', async () => {
+    it('opens popover dialog on trigger click and closes on Escape with thresholds and remediation', async () => {
       renderStudio('/admin/diagnostics', 'health');
 
       await waitFor(() => {
@@ -918,16 +920,16 @@ describe('AdminDiagnosticsStudio Component', () => {
 
       const trigger = screen.getByTestId('subsystem-health-help');
 
-      // Focus opens the popover
+      // Click opens the non-modal region popover
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       await waitFor(() => {
-        expect(screen.getByRole('dialog')).toBeDefined();
+        expect(screen.getByRole('region', { name: 'Subsystem Operational Health' })).toBeDefined();
       });
 
-      const dialog = screen.getByRole('dialog');
+      const dialog = screen.getByRole('region', { name: 'Subsystem Operational Health' });
       expect(dialog.getAttribute('aria-label')).toBe('Subsystem Operational Health');
       expect(dialog.textContent).toContain('Real-time operational health telemetry across core subsystems');
       expect(dialog.textContent).toContain('OK (<100ms)');
@@ -958,7 +960,7 @@ describe('AdminDiagnosticsStudio Component', () => {
       const trigger = screen.getByTestId('system-summary-help');
 
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       await waitFor(() => {

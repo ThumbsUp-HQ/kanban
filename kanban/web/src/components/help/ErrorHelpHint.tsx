@@ -73,6 +73,7 @@ export function ErrorHelpHint({
         summary={`${entry.summary} ${entry.remediation}`}
         docHref={entry.docHref}
         testId={questionTestId}
+        tabbable={false}
       />
       <button
         type="button"
@@ -140,6 +141,7 @@ export function GlobalErrorAlertEnhancer(): JSX.Element | null {
         if (
           el.closest('.kb-error-help-container') ||
           el.closest('.kb-field-help-popup') ||
+          el.closest('.field-help-hint-popover') ||
           el.closest('.kb-field-help-trigger')
         ) {
           return;

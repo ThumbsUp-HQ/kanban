@@ -8,6 +8,7 @@
 import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -59,6 +60,7 @@ export function CreateWorkspaceModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   const resetForm = (): void => {
     setName('');
@@ -78,6 +80,12 @@ export function CreateWorkspaceModal({
     shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
   });
 
+  useFocusTrap(isOpen, dialogRef, {
+    autoFocus: true,
+    initialFocusRef: nameInputRef,
+    onEscape: handleClose,
+  });
+
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -87,23 +95,10 @@ export function CreateWorkspaceModal({
       nameInputRef.current?.focus();
     }, 0);
 
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented) {
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        resetForm();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) {
     return null;
@@ -206,6 +201,7 @@ export function CreateWorkspaceModal({
         {...backdropDismissProps}
       />
       <div
+        ref={dialogRef}
         className="kb-create-workspace-dialog"
         role="dialog"
         aria-modal="true"
@@ -272,6 +268,7 @@ export function CreateWorkspaceModal({
                 validValues={['2 to 64 lowercase alphanumeric chars and hyphens']}
                 docHref="/docs/studio-configuration-reference#workspaces"
                 testId="create-ws-slug-help"
+                forControlId="kb-workspace-slug"
               />
             </div>
             <input
@@ -291,19 +288,19 @@ export function CreateWorkspaceModal({
 
           <div className="kb-create-workspace-actions">
             <button
+              type="submit"
+              className="kb-create-workspace-submit-btn"
+              disabled={isSubmitting || !name.trim() || !slug.trim()}
+            >
+              {isSubmitting ? 'Creating...' : 'Create Workspace'}
+            </button>
+            <button
               type="button"
               className="kb-create-workspace-cancel-btn"
               onClick={handleClose}
               disabled={isSubmitting}
             >
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="kb-create-workspace-submit-btn"
-              disabled={isSubmitting || !name.trim() || !slug.trim()}
-            >
-              {isSubmitting ? 'Creating...' : 'Create Workspace'}
             </button>
           </div>
         </form>

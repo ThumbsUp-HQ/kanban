@@ -637,9 +637,9 @@ describe('RunnerStudioPage & Components (KANBA-219)', () => {
       const heartbeatHintBtn = screen.getByTestId('runner-heartbeat-help-runner-1');
       expect(heartbeatHintBtn.getAttribute('aria-label')).toContain('Heartbeat');
 
-      // Keyboard focus opens popover immediately
+      // Click opens popover
       act(() => {
-        heartbeatHintBtn.focus();
+        fireEvent.click(heartbeatHintBtn);
       });
 
       const popover = screen.getByTestId('runner-heartbeat-help-runner-1-popover');
@@ -656,7 +656,7 @@ describe('RunnerStudioPage & Components (KANBA-219)', () => {
       // Check Cert Expires hint button and popover
       const certExpiresHintBtn = screen.getByTestId('runner-cert-expires-help-runner-1');
       act(() => {
-        certExpiresHintBtn.focus();
+        fireEvent.click(certExpiresHintBtn);
       });
       const certExpiresPopover = screen.getByTestId('runner-cert-expires-help-runner-1-popover');
       expect(certExpiresPopover.textContent).toContain('90 days from enrollment');
@@ -664,7 +664,7 @@ describe('RunnerStudioPage & Components (KANBA-219)', () => {
       // Check Full Cert SHA-256 hint button inside AdvancedSection
       const fullCertHintBtn = screen.getByTestId('runner-cert-sha256-help-runner-1');
       act(() => {
-        fullCertHintBtn.focus();
+        fireEvent.click(fullCertHintBtn);
       });
       const fullCertPopover = screen.getByTestId('runner-cert-sha256-help-runner-1-popover');
       expect(fullCertPopover.textContent).toContain('Unique per-enrollment SHA-256 fingerprint');

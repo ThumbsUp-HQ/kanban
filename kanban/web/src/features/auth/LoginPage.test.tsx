@@ -5,6 +5,7 @@ import { LoginPage } from './LoginPage';
 import * as authApi from './authApi';
 import { resolveSafeNext, parseRetryAfter, formatAuthError, type AuthCard } from './authApi';
 import { ApiProblem } from '../../api/problem';
+import { pressTab } from '../../test/keyboardTabHelper';
 
 describe('LoginPage (KB-P3-35)', () => {
   const mock4Cards: AuthCard[] = [
@@ -787,5 +788,39 @@ describe('LoginPage (KB-P3-35)', () => {
     expect(rememberMeCheckbox.checked).toBe(false);
     fireEvent.click(rememberMeCheckbox);
     expect(rememberMeCheckbox.checked).toBe(true);
+  });
+
+  it('orders LDAP and LocalAdminDisclosure Tab focus Username -> Password -> Show/Hide -> Submit (KAN-560)', async () => {
+    vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+    vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+
+    render(<LoginPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Corporate Active Directory')).toBeDefined();
+    });
+
+    // 1. LDAP login form: Username -> Tab -> Password -> Tab -> Show
+    fireEvent.click(
+      screen.getByRole('button', { name: /Sign in with Corporate Active Directory/i }),
+    );
+    const ldapUser = document.getElementById('ldap-user-corp-ad') as HTMLInputElement;
+    const ldapPwd = document.getElementById('ldap-pwd-corp-ad') as HTMLInputElement;
+    const ldapForm = ldapUser.closest('form') as HTMLElement;
+    ldapUser.focus();
+    expect(pressTab(ldapForm)).toBe(ldapPwd);
+    const afterLdapPwd = pressTab(ldapForm);
+    expect(afterLdapPwd?.textContent.trim()).toBe('Show');
+
+    // 2. Expand Local Administrator Disclosure: Username -> Tab -> Password -> Tab -> Show
+    fireEvent.click(screen.getByRole('button', { name: /Sign in with Local Admin/i }));
+    const localPanel = document.getElementById('local-admin-panel');
+    if (!localPanel) throw new Error('localPanel not found');
+    const localUser = document.getElementById('local-admin-username') as HTMLInputElement;
+    const localPwd = document.getElementById('local-admin-password') as HTMLInputElement;
+    localUser.focus();
+    expect(pressTab(localPanel)).toBe(localPwd);
+    const afterLocalPwd = pressTab(localPanel);
+    expect(afterLocalPwd?.textContent.trim()).toBe('Show');
   });
 });

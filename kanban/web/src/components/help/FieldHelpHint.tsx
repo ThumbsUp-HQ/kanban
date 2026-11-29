@@ -31,14 +31,16 @@ export interface FieldHelpHintProps {
   docHref?: string;
   testId?: string;
   ariaLabel?: string;
-  controller?: HintController;
+  controller?: HintController | undefined;
+  tabbable?: boolean | undefined;
+  forControlId?: string | undefined;
 }
 
 /**
- * Accessible (?) FieldHelpHint Popover component (KAN-15, KB-P3-AUDIT-09).
- * Provides 180ms hover delay, 0ms keyboard focus, 120ms hover-bridge grace period,
- * 44x44px coarse hit area, strict CSP zero inline style props, dl key-value pairs,
- * example/caution blocks, and More info -> documentation link.
+ * Accessible (?) FieldHelpHint Popover component (KAN-15, KB-P3-AUDIT-09, KAN-560).
+ * Defaults to tabbable={false} (tabIndex=-1) so Tab/Shift+Tab flows uninterrupted
+ * from input to input. Supports optional forControlId for sr-only aria-describedby
+ * and F1 / Alt+/ on-demand keyboard toggle, plus 180ms hover and click/tap.
  */
 export function FieldHelpHint({
   title,
@@ -51,6 +53,8 @@ export function FieldHelpHint({
   testId,
   ariaLabel,
   controller,
+  tabbable = false,
+  forControlId,
 }: FieldHelpHintProps): JSX.Element {
   const ctrl = controller ?? defaultHintController;
   const shellPanels = useOptionalShellPanels();
@@ -59,6 +63,7 @@ export function FieldHelpHint({
   const sanitizedId = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
   const popupId = `kb-field-help-popup-${sanitizedId}`;
   const triggerId = `kb-field-help-trigger-${sanitizedId}`;
+  const srDescriptionId = `kb-field-help-sr-${sanitizedId}`;
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -84,15 +89,135 @@ export function FieldHelpHint({
 
   // Restore focus if dismissed via Escape
   useEffect(() => {
+    if (hintState.restoreFocusId !== popupId) {
+      return;
+    }
+    if (forControlId) {
+      const controlEl = document.getElementById(forControlId);
+      if (controlEl && document.activeElement !== controlEl) {
+        controlEl.focus();
+      }
+      return;
+    }
     if (
-      hintState.restoreFocusId === popupId &&
       triggerRef.current &&
       document.activeElement !== triggerRef.current
     ) {
       suppressNextFocusRef.current = true;
       triggerRef.current.focus();
     }
-  }, [hintState.restoreFocusId, popupId]);
+  }, [hintState.restoreFocusId, popupId, forControlId]);
+
+  // Link sr-only description and F1 / Alt+/ keyboard toggle when forControlId is provided
+  useEffect(() => {
+    if (!forControlId || typeof document === 'undefined') {
+      return;
+    }
+    const controlEl = document.getElementById(forControlId);
+    if (!controlEl) {
+      return;
+    }
+
+    const ensureDescribedBy = (): void => {
+      const current = controlEl.getAttribute('aria-describedby') ?? '';
+      const tokens = current.split(/\s+/).filter(Boolean);
+      if (!tokens.includes(srDescriptionId)) {
+        tokens.push(srDescriptionId);
+        controlEl.setAttribute('aria-describedby', tokens.join(' '));
+      }
+    };
+
+    ensureDescribedBy();
+
+    const observer =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            ensureDescribedBy();
+          })
+        : null;
+    observer?.observe(controlEl, {
+      attributes: true,
+      attributeFilter: ['aria-describedby'],
+    });
+
+    const handleControlKeyDown = (e: KeyboardEvent): void => {
+      const isHelpHotkey =
+        e.key === 'F1' || (e.altKey && (e.key === '/' || e.code === 'Slash'));
+      if (isHelpHotkey) {
+        e.preventDefault();
+        e.stopPropagation();
+        ctrl.tap(popupId);
+      }
+    };
+
+    const handleControlBlur = (e: FocusEvent): void => {
+      const nextTarget = e.relatedTarget as Node | null;
+      if (
+        nextTarget &&
+        (popupRef.current?.contains(nextTarget) || triggerRef.current?.contains(nextTarget))
+      ) {
+        return;
+      }
+      if (ctrl.getState().openId === popupId) {
+        ctrl.close(popupId);
+      }
+    };
+
+    controlEl.addEventListener('keydown', handleControlKeyDown);
+    controlEl.addEventListener('blur', handleControlBlur);
+
+    return () => {
+      observer?.disconnect();
+      controlEl.removeEventListener('keydown', handleControlKeyDown);
+      controlEl.removeEventListener('blur', handleControlBlur);
+      const current = controlEl.getAttribute('aria-describedby') ?? '';
+      const remaining = current
+        .split(/\s+/)
+        .filter((token) => Boolean(token) && token !== srDescriptionId);
+      if (remaining.length > 0) {
+        controlEl.setAttribute('aria-describedby', remaining.join(' '));
+      } else {
+        controlEl.removeAttribute('aria-describedby');
+      }
+    };
+  }, [forControlId, srDescriptionId, ctrl, popupId]);
+
+  // Shared Escape dismissal restoring focus to forControlId or trigger
+  const dismissOnEscape = React.useCallback(
+    (e: KeyboardEvent): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (forControlId) {
+        ctrl.close(popupId);
+        const controlEl = document.getElementById(forControlId);
+        if (controlEl && typeof controlEl.focus === 'function') {
+          controlEl.focus();
+        }
+      } else {
+        ctrl.escape();
+      }
+    },
+    [ctrl, popupId, forControlId],
+  );
+
+  // Layered Escape: close popover first and restore focus to forControlId or trigger
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const handleDocumentEscape = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        dismissOnEscape(e);
+      }
+    };
+
+    window.addEventListener('keydown', handleDocumentEscape, true);
+    return () => {
+      window.removeEventListener('keydown', handleDocumentEscape, true);
+    };
+  }, [isOpen, dismissOnEscape]);
 
   // Position popup via CSSOM without inline style JSX props (strict CSP style-src 'self')
   useLayoutEffect(() => {
@@ -188,6 +313,9 @@ export function FieldHelpHint({
       suppressNextFocusRef.current = false;
       return;
     }
+    if (!tabbable) {
+      return;
+    }
     if (!isPointerDownRef.current) {
       ctrl.focus(popupId);
     }
@@ -219,30 +347,8 @@ export function FieldHelpHint({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>): void => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      e.nativeEvent.stopImmediatePropagation();
-      ctrl.escape();
-      return;
-    }
-
-    // Keyboard Tab forward moves into the popover when open
-    if (e.key === 'Tab' && isOpen && !e.shiftKey) {
-      const popupEl = popupRef.current;
-      /* v8 ignore next 3 */
-      if (!popupEl) {
-        return;
-      }
-      const focusable = popupEl.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      );
-      const first = focusable[0];
-      /* v8 ignore next 4 */
-      if (first) {
-        e.preventDefault();
-        first.focus();
-      }
+    if (e.key === 'Tab' && isOpen) {
+      ctrl.close(popupId);
     }
   };
 
@@ -267,7 +373,9 @@ export function FieldHelpHint({
     const nextTarget = e.relatedTarget as Node | null;
     if (
       nextTarget &&
-      (popupRef.current?.contains(nextTarget) || triggerRef.current?.contains(nextTarget))
+      (popupRef.current?.contains(nextTarget) ||
+        triggerRef.current?.contains(nextTarget) ||
+        (forControlId && document.getElementById(forControlId)?.contains(nextTarget)))
     ) {
       return;
     }
@@ -275,35 +383,8 @@ export function FieldHelpHint({
   };
 
   const handlePopupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      e.nativeEvent.stopImmediatePropagation();
-      ctrl.escape();
-      return;
-    }
-
     if (e.key === 'Tab') {
-      const popupEl = popupRef.current ?? e.currentTarget;
-      const focusable = Array.from(
-        popupEl.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) {
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        triggerRef.current?.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        triggerRef.current?.focus();
-      }
+      ctrl.close(popupId);
     }
   };
 
@@ -334,19 +415,27 @@ export function FieldHelpHint({
   };
 
   const effectiveAriaLabel = ariaLabel ?? (title ? `Help for ${title}` : 'Help information');
+  const srDescriptionText = forControlId
+    ? `${title ? `${title}: ` : ''}${summary}${defaultValue ? ` Default: ${defaultValue}.` : ''} Press F1 or Alt+/ for detailed help.`
+    : '';
 
   return (
     <>
+      {forControlId && (
+        <span id={srDescriptionId} className="sr-only">
+          {srDescriptionText}
+        </span>
+      )}
       <button
         ref={triggerRef}
         type="button"
         id={triggerId}
+        tabIndex={tabbable ? 0 : -1}
         className="field-help-hint"
         data-testid={testId}
         aria-label={effectiveAriaLabel}
         aria-describedby={isOpen ? popupId : undefined}
         aria-expanded={isOpen}
-        aria-haspopup="dialog"
         aria-controls={isOpen ? popupId : undefined}
         onPointerDown={handlePointerDown}
         onPointerEnter={handlePointerEnter}
@@ -367,8 +456,8 @@ export function FieldHelpHint({
             ref={popupRef}
             id={popupId}
             className="field-help-hint-popover"
-            role="dialog"
-            aria-label={title}
+            role="region"
+            aria-label={title ?? effectiveAriaLabel}
             data-testid={testId ? `${testId}-popover` : 'field-help-hint-popover'}
             onPointerDown={handlePopupPointerDown}
             onPointerEnter={handlePopupPointerEnter}

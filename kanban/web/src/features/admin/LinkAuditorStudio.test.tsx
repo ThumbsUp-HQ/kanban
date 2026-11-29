@@ -1005,7 +1005,8 @@ describe('LinkAuditorStudio', () => {
       const trigger = screen.getByTestId('integrity-metrics-help');
       expect(trigger).toBeDefined();
       expect(trigger.getAttribute('aria-label')).toBe('Help: Integrity Metrics');
-      expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(trigger.getAttribute('aria-haspopup')).toBeNull();
+      expect(trigger.getAttribute('tabindex')).toBe('-1');
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
       // Verify CSS keeps (?) inline adjacent via margin-left: 0 and gap: 6px
@@ -1043,10 +1044,10 @@ describe('LinkAuditorStudio', () => {
       fireEvent.click(trigger);
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
-      // Popover element and dialog role
+      // Popover element and region role
       const popover = screen.getByTestId('integrity-metrics-help-popover');
       expect(popover).toBeDefined();
-      expect(popover.getAttribute('role')).toBe('dialog');
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.getAttribute('aria-label')).toBe('Integrity Metrics');
 
       // Verify summary and default value
@@ -1073,7 +1074,7 @@ describe('LinkAuditorStudio', () => {
       expect(docLink.getAttribute('rel')).toContain('noopener');
     });
 
-    it('supports keyboard navigation, focus trap / escape dismissal on FieldHelpHint popover', async () => {
+    it('supports click open, escape dismissal, and trap-free Tab behavior on FieldHelpHint popover', async () => {
       vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
         await Promise.resolve();
         if (path === '/api/v1/auth/me') return mockAdminUser;
@@ -1097,11 +1098,10 @@ describe('LinkAuditorStudio', () => {
 
       const trigger = screen.getByTestId('integrity-metrics-help');
 
-      // Focus opens the popover directly (0ms keyboard focus)
+      // Click opens the popover directly
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
-      expect(document.activeElement).toBe(trigger);
       expect(screen.getByTestId('integrity-metrics-help-popover')).toBeDefined();
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
 

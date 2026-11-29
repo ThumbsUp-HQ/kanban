@@ -1183,17 +1183,18 @@ describe('WorkloadFederationSection (KAN-74)', () => {
     const helpBtn = screen.getByTestId('workload-federation-header-help');
     expect(helpBtn).toBeDefined();
     expect(helpBtn.getAttribute('aria-label')).toBe('Help for Workload Identity Federation');
-    expect(helpBtn.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(helpBtn.getAttribute('aria-haspopup')).toBeNull();
+    expect(helpBtn.getAttribute('tabindex')).toBe('-1');
     expect(helpBtn.getAttribute('aria-expanded')).toBe('false');
 
     act(() => {
-      helpBtn.focus();
+      fireEvent.click(helpBtn);
     });
     expect(helpBtn.getAttribute('aria-expanded')).toBe('true');
 
     const helpPopover = screen.getByTestId('workload-federation-header-help-popover');
     expect(helpPopover).toBeDefined();
-    expect(helpPopover.getAttribute('role')).toBe('dialog');
+    expect(helpPopover.getAttribute('role')).toBe('region');
     expect(helpPopover.textContent).toContain('Workload Identity Federation');
     expect(helpPopover.textContent).toContain('keyless OIDC JWT token exchange (RFC 8693)');
     expect(helpPopover.textContent).toContain('Kubernetes workloads');
@@ -1265,25 +1266,28 @@ describe('WorkloadFederationSection (KAN-74)', () => {
 
     // Initial ARIA semantics
     expect(issuerHelp.getAttribute('aria-label')).toBe('Help for Issuer URL');
-    expect(issuerHelp.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(issuerHelp.getAttribute('aria-haspopup')).toBeNull();
+    expect(issuerHelp.getAttribute('tabindex')).toBe('-1');
     expect(issuerHelp.getAttribute('aria-expanded')).toBe('false');
 
     expect(clientIdHelp.getAttribute('aria-label')).toBe('Help for Client ID / Audience');
-    expect(clientIdHelp.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(clientIdHelp.getAttribute('aria-haspopup')).toBeNull();
+    expect(clientIdHelp.getAttribute('tabindex')).toBe('-1');
     expect(clientIdHelp.getAttribute('aria-expanded')).toBe('false');
 
     expect(subjectHelp.getAttribute('aria-label')).toBe('Help for Subject Pattern');
-    expect(subjectHelp.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(subjectHelp.getAttribute('aria-haspopup')).toBeNull();
+    expect(subjectHelp.getAttribute('tabindex')).toBe('-1');
     expect(subjectHelp.getAttribute('aria-expanded')).toBe('false');
 
-    // 1. Focus Issuer URL Help trigger -> opens popover
+    // 1. Click Issuer URL Help trigger -> opens popover
     act(() => {
-      issuerHelp.focus();
+      fireEvent.click(issuerHelp);
     });
     expect(issuerHelp.getAttribute('aria-expanded')).toBe('true');
     const issuerPopover = screen.getByTestId('policy-issuer-help-popover');
     expect(issuerPopover).toBeDefined();
-    expect(issuerPopover.getAttribute('role')).toBe('dialog');
+    expect(issuerPopover.getAttribute('role')).toBe('region');
     expect(issuerPopover.textContent).toContain('Issuer URL');
     expect(issuerPopover.textContent).toContain('OpenID Connect issuer URL');
     expect(issuerPopover.textContent).toContain('RFC 8693');
@@ -1298,14 +1302,14 @@ describe('WorkloadFederationSection (KAN-74)', () => {
     expect(issuerHelp.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByTestId('policy-issuer-help-popover')).toBeNull();
 
-    // 2. Focus Client ID / Audience Help trigger -> opens popover
+    // 2. Click Client ID / Audience Help trigger -> opens popover
     act(() => {
-      clientIdHelp.focus();
+      fireEvent.click(clientIdHelp);
     });
     expect(clientIdHelp.getAttribute('aria-expanded')).toBe('true');
     const clientIdPopover = screen.getByTestId('policy-client-id-help-popover');
     expect(clientIdPopover).toBeDefined();
-    expect(clientIdPopover.getAttribute('role')).toBe('dialog');
+    expect(clientIdPopover.getAttribute('role')).toBe('region');
     expect(clientIdPopover.textContent).toContain('Client ID / Audience');
     expect(clientIdPopover.textContent).toContain('Expected audience claim matching the aud field');
     expect(clientIdPopover.textContent).toContain('RFC 8693');
@@ -1320,14 +1324,14 @@ describe('WorkloadFederationSection (KAN-74)', () => {
     expect(clientIdHelp.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByTestId('policy-client-id-help-popover')).toBeNull();
 
-    // 3. Focus Subject Pattern Help trigger -> opens popover
+    // 3. Click Subject Pattern Help trigger -> opens popover
     act(() => {
-      subjectHelp.focus();
+      fireEvent.click(subjectHelp);
     });
     expect(subjectHelp.getAttribute('aria-expanded')).toBe('true');
     const subjectPopover = screen.getByTestId('policy-subject-pattern-help-popover');
     expect(subjectPopover).toBeDefined();
-    expect(subjectPopover.getAttribute('role')).toBe('dialog');
+    expect(subjectPopover.getAttribute('role')).toBe('region');
     expect(subjectPopover.textContent).toContain('Subject Pattern');
     expect(subjectPopover.textContent).toContain('Glob or regex pattern matched against incoming OIDC JWT sub claims');
     expect(subjectPopover.textContent).toContain('RFC 8693');

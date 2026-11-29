@@ -24,6 +24,7 @@ import { AdvancedSection } from '../../ui/AdvancedSection';
 import { AiStudioPage } from '../admin-ai/AiStudioPage';
 import { AgentStudioPage } from '../admin-agents/AgentStudioPage';
 import { DefaultWorkflowHooksStudio } from '../workflows/DefaultWorkflowHooksStudio';
+import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
 import './ProjectSettingsPage.css';
 import './WorkspaceSettingsPage.css';
 
@@ -860,13 +861,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
       )}
 
       {/* Tabs */}
-      <nav className="kb-settings-tabs" role="tablist" aria-label="Workspace Settings Navigation">
+      <nav
+        className="kb-settings-tabs"
+        role="tablist"
+        aria-label="Workspace Settings Navigation"
+        onKeyDown={handleRovingTablistKeyDown}
+      >
         {isWsOrServerAdmin && (
           <>
             <button
               type="button"
               role="tab"
               id="tab-general"
+              tabIndex={activeTab === 'general' ? 0 : -1}
               aria-selected={activeTab === 'general'}
               data-testid="tab-general"
               className={`kb-settings-tab ${activeTab === 'general' ? 'kb-settings-tab-active' : ''}`}
@@ -878,6 +885,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
               type="button"
               role="tab"
               id="tab-members"
+              tabIndex={activeTab === 'members' ? 0 : -1}
               aria-selected={activeTab === 'members'}
               data-testid="tab-members"
               className={`kb-settings-tab ${activeTab === 'members' ? 'kb-settings-tab-active' : ''}`}
@@ -889,6 +897,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
               type="button"
               role="tab"
               id="tab-groups"
+              tabIndex={activeTab === 'groups' ? 0 : -1}
               aria-selected={activeTab === 'groups'}
               data-testid="tab-groups"
               className={`kb-settings-tab ${activeTab === 'groups' ? 'kb-settings-tab-active' : ''}`}
@@ -900,6 +909,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
               type="button"
               role="tab"
               id="tab-roles"
+              tabIndex={activeTab === 'roles' ? 0 : -1}
               aria-selected={activeTab === 'roles'}
               data-testid="tab-roles"
               className={`kb-settings-tab ${activeTab === 'roles' ? 'kb-settings-tab-active' : ''}`}
@@ -911,6 +921,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
               type="button"
               role="tab"
               id="tab-ai"
+              tabIndex={activeTab === 'ai' ? 0 : -1}
               aria-selected={activeTab === 'ai'}
               data-testid="tab-ai"
               className={`kb-settings-tab ${activeTab === 'ai' ? 'kb-settings-tab-active' : ''}`}
@@ -922,6 +933,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
               type="button"
               role="tab"
               id="tab-agents"
+              tabIndex={activeTab === 'agents' ? 0 : -1}
               aria-selected={activeTab === 'agents'}
               data-testid="tab-agents"
               className={`kb-settings-tab ${activeTab === 'agents' ? 'kb-settings-tab-active' : ''}`}
@@ -933,6 +945,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
               type="button"
               role="tab"
               id="tab-workflows"
+              tabIndex={activeTab === 'workflows' ? 0 : -1}
               aria-selected={activeTab === 'workflows'}
               data-testid="tab-workflows"
               className={`kb-settings-tab ${activeTab === 'workflows' ? 'kb-settings-tab-active' : ''}`}
@@ -946,6 +959,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
           type="button"
           role="tab"
           id="tab-trash"
+          tabIndex={activeTab === 'trash' ? 0 : -1}
           aria-selected={activeTab === 'trash'}
           data-testid="tab-trash"
           className={`kb-settings-tab ${activeTab === 'trash' ? 'kb-settings-tab-active' : ''}`}
@@ -959,16 +973,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
         {activeTab === 'general' && (
           <form onSubmit={handleSaveGeneral} className="kb-settings-form" data-testid="workspace-general-form">
             <div className="kb-form-group">
-              <label htmlFor="ws-name-input">
-                Workspace Name
+              <div className="kb-form-label-row">
+                <label htmlFor="ws-name-input">
+                  Workspace Name
+                </label>
                 <FieldHelpHint
                   title="Workspace Name"
                   summary="Human-readable organization workspace name shown in headers and navigation."
                   defaultValue="kanban"
                   docHref="/docs/studio-configuration-reference"
                   testId="ws-name-help"
+                  forControlId="ws-name-input"
                 />
-              </label>
+              </div>
               <input
                 id="ws-name-input"
                 type="text"
@@ -981,8 +998,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
             </div>
 
             <div className="kb-form-group">
-              <label htmlFor="ws-slug-input">
-                Workspace Slug
+              <div className="kb-form-label-row">
+                <label htmlFor="ws-slug-input">
+                  Workspace Slug
+                </label>
                 <FieldHelpHint
                   title="Workspace Slug"
                   summary="URL-safe lowercase identifier slug for workspace routes and API calls."
@@ -990,8 +1009,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                   validValues={['Lowercase letters, digits, and hyphens (a-z0-9-)']}
                   docHref="/docs/studio-configuration-reference"
                   testId="ws-slug-help"
+                  forControlId="ws-slug-input"
                 />
-              </label>
+              </div>
               <input
                 id="ws-slug-input"
                 type="text"
@@ -1004,16 +1024,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
             </div>
 
             <div className="kb-form-group">
-              <label htmlFor="ws-display-name-input">
-                Display Name
+              <div className="kb-form-label-row">
+                <label htmlFor="ws-display-name-input">
+                  Display Name
+                </label>
                 <FieldHelpHint
                   title="Display Name"
                   summary="Optional public-facing organization display name."
                   defaultValue="Same as Workspace Name"
                   docHref="/docs/studio-configuration-reference"
                   testId="ws-display-name-help"
+                  forControlId="ws-display-name-input"
                 />
-              </label>
+              </div>
               <input
                 id="ws-display-name-input"
                 type="text"
@@ -1026,8 +1049,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
             </div>
 
             <div className="kb-form-group">
-              <label htmlFor="ws-visibility-select">
-                Default Project Visibility
+              <div className="kb-form-label-row">
+                <label htmlFor="ws-visibility-select">
+                  Default Project Visibility
+                </label>
                 <FieldHelpHint
                   title="Default Project Visibility"
                   summary="Controls whether newly created projects default to workspace-wide visibility or strict private access."
@@ -1038,8 +1063,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                   ]}
                   docHref="/docs/role-and-permission-matrix#workspace-level-roles"
                   testId="ws-visibility-help"
+                  forControlId="ws-visibility-select"
                 />
-              </label>
+              </div>
               <select
                 id="ws-visibility-select"
                 data-testid="workspace-visibility-select"
@@ -1060,8 +1086,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
               defaultOpen={false}
             >
               <div className="kb-form-group" data-testid="workspace-field-level-overrides">
-                <label className="kb-label">
-                  Granular Field-Level Override Rules
+                <div className="kb-form-label-row">
+                  <span className="kb-label">
+                    Granular Field-Level Override Rules
+                  </span>
                   <FieldHelpHint
                     title="Granular Field-Level Override Rules"
                     summary="Configure custom permission overrides on individual issue and project attributes."
@@ -1069,15 +1097,17 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     docHref="/docs/role-and-permission-matrix#workspace-level-roles"
                     testId="ws-field-override-help"
                   />
-                </label>
+                </div>
                 <p className="kb-field-desc">
                   Strict workspace inheritance enabled. Role-based field override rules apply globally across member issues.
                 </p>
               </div>
 
               <div className="kb-form-group">
-                <label htmlFor="ws-idle-timeout-input">
-                  Session Idle Timeout (Minutes, Default: 30)
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-idle-timeout-input">
+                    Session Idle Timeout (Minutes, Default: 30)
+                  </label>
                   <FieldHelpHint
                     title="Session Idle Timeout"
                     summary="Minutes of user inactivity before the session is expired and re-authentication is enforced."
@@ -1085,8 +1115,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     validValues={['5 to 1440 minutes (Minimum: 5 minutes)']}
                     docHref="/docs/multi-card-authentication-studio"
                     testId="ws-idle-timeout-help"
+                    forControlId="ws-idle-timeout-input"
                   />
-                </label>
+                </div>
                 <div className="kb-duration-input-wrapper">
                   <input
                     id="ws-idle-timeout-input"
@@ -1123,8 +1154,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
               </div>
 
               <div className="kb-form-group">
-                <label htmlFor="ws-abs-timeout-input">
-                  Session Absolute Timeout (Minutes, Default: 480)
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-abs-timeout-input">
+                    Session Absolute Timeout (Minutes, Default: 480)
+                  </label>
                   <FieldHelpHint
                     title="Session Absolute Timeout"
                     summary="Maximum lifetime of an authenticated browser session in minutes before mandatory re-login, regardless of activity."
@@ -1132,8 +1165,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     validValues={['60 to 43200 minutes (Minimum: 60 minutes)']}
                     docHref="/docs/multi-card-authentication-studio"
                     testId="ws-abs-timeout-help"
+                    forControlId="ws-abs-timeout-input"
                   />
-                </label>
+                </div>
                 <div className="kb-duration-input-wrapper">
                   <input
                     id="ws-abs-timeout-input"
@@ -1169,8 +1203,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
               </div>
 
               <div className="kb-form-group">
-                <label htmlFor="ws-trash-retention-input">
-                  Trash Retention Days (Default: 30)
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-trash-retention-input">
+                    Trash Retention Days (Default: 30)
+                  </label>
                   <FieldHelpHint
                     title="Trash Retention Days"
                     summary="Number of days soft-deleted projects, issues, docs, and stickies remain restorable in workspace trash before automated permanent sweep. Updating this policy requires a fresh AAL2 (2FA) session."
@@ -1178,8 +1214,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     validValues={['7 to 365 days']}
                     docHref="/docs/production-promotion-and-backup-runbook"
                     testId="ws-trash-retention-help"
+                    forControlId="ws-trash-retention-input"
                   />
-                </label>
+                </div>
                 <input
                   id="ws-trash-retention-input"
                   type="number"
@@ -1194,8 +1231,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
               </div>
 
               <div className="kb-form-group">
-                <label htmlFor="ws-mcp-key-max-ttl-input">
-                  MCP Key Max TTL (Days, Default: 90)
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-mcp-key-max-ttl-input">
+                    MCP Key Max TTL (Days, Default: 90)
+                  </label>
                   <FieldHelpHint
                     title="MCP Key Max TTL (Days)"
                     summary="Maximum allowed expiration lifetime in days for newly minted Model Context Protocol (MCP) access keys in this workspace."
@@ -1203,8 +1242,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     validValues={['1 to 365 days']}
                     docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
                     testId="ws-mcp-key-ttl-help"
+                    forControlId="ws-mcp-key-max-ttl-input"
                   />
-                </label>
+                </div>
                 <input
                   id="ws-mcp-key-max-ttl-input"
                   type="number"
@@ -1219,18 +1259,20 @@ export function WorkspaceSettingsPage(): JSX.Element {
               </div>
 
               <div className="kb-form-group kb-form-group-toggle">
-                <label htmlFor="ws-air-gap-toggle" className="kb-toggle-label">
-                  <input
-                    id="ws-air-gap-toggle"
-                    type="checkbox"
-                    data-testid="workspace-air-gap-toggle"
-                    className="kb-checkbox"
-                    checked={airGapMode}
-                    onChange={(e) => { setAirGapMode(e.target.checked); }}
-                  />
-                  <span className="kb-toggle-text">
-                    📴 Air-Gap Mode (Strict local execution; disables external outbound telemetry)
-                  </span>
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-air-gap-toggle" className="kb-toggle-label">
+                    <input
+                      id="ws-air-gap-toggle"
+                      type="checkbox"
+                      data-testid="workspace-air-gap-toggle"
+                      className="kb-checkbox"
+                      checked={airGapMode}
+                      onChange={(e) => { setAirGapMode(e.target.checked); }}
+                    />
+                    <span className="kb-toggle-text">
+                      📴 Air-Gap Mode (Strict local execution; disables external outbound telemetry)
+                    </span>
+                  </label>
                   <FieldHelpHint
                     title="Air-Gap Mode"
                     summary="Disables all outbound external network egress, telemetry, and external SaaS AI providers."
@@ -1238,88 +1280,100 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     caution="External AI integrations requiring internet access will fail while Air-Gap mode is enabled."
                     docHref="/docs/zero-trust-security-and-access-visibility"
                     testId="ws-air-gap-help"
+                    forControlId="ws-air-gap-toggle"
                   />
-                </label>
+                </div>
               </div>
 
               <div className="kb-form-group kb-form-group-toggle">
-                <label htmlFor="ws-default-skip-loaded-seq" className="kb-toggle-label">
-                  <input
-                    id="ws-default-skip-loaded-seq"
-                    type="checkbox"
-                    data-testid="workspace-default-skip-loaded-seq-checkbox"
-                    className="kb-checkbox"
-                    checked={defaultSkipLoadedSeq}
-                    onChange={(e) => { setDefaultSkipLoadedSeq(e.target.checked); }}
-                  />
-                  <span className="kb-toggle-text">
-                    Agent-Safe Sequence Numbering (skip 13, 69, 88, 404, 420, 666, 1337, 1488)
-                  </span>
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-default-skip-loaded-seq" className="kb-toggle-label">
+                    <input
+                      id="ws-default-skip-loaded-seq"
+                      type="checkbox"
+                      data-testid="workspace-default-skip-loaded-seq-checkbox"
+                      className="kb-checkbox"
+                      checked={defaultSkipLoadedSeq}
+                      onChange={(e) => { setDefaultSkipLoadedSeq(e.target.checked); }}
+                    />
+                    <span className="kb-toggle-text">
+                      Agent-Safe Sequence Numbering (skip 13, 69, 88, 404, 420, 666, 1337, 1488)
+                    </span>
+                  </label>
                   <FieldHelpHint
                     title="Agent-Safe Sequence Numbering"
                     summary="Automatically skips culturally or technically ambiguous sequence numbers (13, 69, 88, 404, 420, 666, 1337, 1488) when allocating new ticket keys."
                     defaultValue="Enabled (true)"
                     docHref="/docs/ticket-screen-and-work-item-features"
                     testId="ws-skip-seq-help"
+                    forControlId="ws-default-skip-loaded-seq"
                   />
-                </label>
+                </div>
               </div>
 
               <div className="kb-form-group kb-form-group-toggle">
-                <label htmlFor="ws-issue-export-toggle" className="kb-toggle-label">
-                  <input
-                    id="ws-issue-export-toggle"
-                    type="checkbox"
-                    data-testid="workspace-setting-issue-export-toggle"
-                    className="kb-checkbox"
-                    checked={issueExportEnabled}
-                    onChange={(e) => {
-                      /* v8 ignore next */
-                      setIssueExportEnabled(e.target.checked);
-                    }}
-                  />
-                  <span className="kb-toggle-text">
-                    Enable Issue Export (Allow exporting issues to CSV / Password-Protected ZIP)
-                  </span>
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-issue-export-toggle" className="kb-toggle-label">
+                    <input
+                      id="ws-issue-export-toggle"
+                      type="checkbox"
+                      data-testid="workspace-setting-issue-export-toggle"
+                      className="kb-checkbox"
+                      checked={issueExportEnabled}
+                      onChange={(e) => {
+                        /* v8 ignore next */
+                        setIssueExportEnabled(e.target.checked);
+                      }}
+                    />
+                    <span className="kb-toggle-text">
+                      Enable Issue Export (Allow exporting issues to CSV / Password-Protected ZIP)
+                    </span>
+                  </label>
                   <FieldHelpHint
                     title="Enable Issue Export"
                     summary="Allows authorized workspace roles to export work items to CSV or AES-256 password-protected ZIP archives."
                     defaultValue="Enabled (true)"
                     docHref="/docs/zero-trust-security-and-access-visibility"
                     testId="ws-issue-export-help"
+                    forControlId="ws-issue-export-toggle"
                   />
-                </label>
+                </div>
               </div>
 
               <div className="kb-form-group kb-form-group-toggle">
-                <label htmlFor="ws-issue-import-toggle" className="kb-toggle-label">
-                  <input
-                    id="ws-issue-import-toggle"
-                    type="checkbox"
-                    data-testid="workspace-setting-issue-import-toggle"
-                    className="kb-checkbox"
-                    checked={issueImportEnabled}
-                    onChange={(e) => {
-                      /* v8 ignore next */
-                      setIssueImportEnabled(e.target.checked);
-                    }}
-                  />
-                  <span className="kb-toggle-text">
-                    Enable Issue Import (Allow importing issues from CSV / Password-Protected ZIP)
-                  </span>
+                <div className="kb-form-label-row">
+                  <label htmlFor="ws-issue-import-toggle" className="kb-toggle-label">
+                    <input
+                      id="ws-issue-import-toggle"
+                      type="checkbox"
+                      data-testid="workspace-setting-issue-import-toggle"
+                      className="kb-checkbox"
+                      checked={issueImportEnabled}
+                      onChange={(e) => {
+                        /* v8 ignore next */
+                        setIssueImportEnabled(e.target.checked);
+                      }}
+                    />
+                    <span className="kb-toggle-text">
+                      Enable Issue Import (Allow importing issues from CSV / Password-Protected ZIP)
+                    </span>
+                  </label>
                   <FieldHelpHint
                     title="Enable Issue Import"
                     summary="Allows authorized administrators to import work items from CSV or password-protected ZIP bundles."
                     defaultValue="Enabled (true)"
                     docHref="/docs/migration-and-cutover-runbook"
                     testId="ws-issue-import-help"
+                    forControlId="ws-issue-import-toggle"
                   />
-                </label>
+                </div>
               </div>
 
               <div className="kb-form-group" data-testid="workspace-setting-export-roles">
-                <label className="kb-label">
-                  Allowed Issue Export Roles
+                <div className="kb-form-label-row">
+                  <span className="kb-label">
+                    Allowed Issue Export Roles
+                  </span>
                   <FieldHelpHint
                     title="Allowed Issue Export Roles"
                     summary="Selects which workspace roles are permitted to trigger bulk CSV/ZIP issue exports when Issue Export is enabled."
@@ -1327,7 +1381,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     docHref="/docs/role-and-permission-matrix"
                     testId="ws-export-roles-help"
                   />
-                </label>
+                </div>
                 <div className="kb-roles-checklist">
                   {[
                     { role: 'workspace_admin', label: 'Workspace Admin' },
@@ -1363,8 +1417,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
               <div className="kb-settings-info-card kb-webhook-restrictions-card" data-testid="workspace-webhook-restrictions">
                 <div className="kb-card-header-with-badge">
                   <span className="kb-security-icon">🔒</span>
-                  <label className="kb-label kb-card-title">
-                    Webhook &amp; Egress Restrictions
+                  <div className="kb-form-label-row">
+                    <span className="kb-label kb-card-title">
+                      Webhook &amp; Egress Restrictions
+                    </span>
                     <FieldHelpHint
                       title="Webhook Restrictions"
                       summary="Restrict outbound webhook notifications to pinned endpoints and signed payloads."
@@ -1372,7 +1428,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                       docHref="/docs/zero-trust-security-and-access-visibility"
                       testId="ws-webhook-help"
                     />
-                  </label>
+                  </div>
                 </div>
                 <p className="kb-field-desc">
                   Outbound webhook deliveries require HMAC SHA-256 payload signing and strict endpoint pinning. Outbound internet egress is restricted under zero-trust governance.

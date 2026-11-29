@@ -8,6 +8,7 @@ import {
   suggestWorkspaceSlug,
   WORKSPACE_SLUG_PATTERN,
 } from './CreateWorkspaceModal';
+import { pressTab } from '../../test/keyboardTabHelper';
 
 describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
   beforeEach(() => {
@@ -324,7 +325,7 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
       const helpBtn = screen.getByTestId('create-ws-slug-help');
 
       act(() => {
-        helpBtn.focus();
+        fireEvent.click(helpBtn);
       });
 
       const popover = await screen.findByTestId('create-ws-slug-help-popover');
@@ -352,7 +353,7 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
       const helpBtn = screen.getByTestId('create-ws-slug-help');
 
       act(() => {
-        helpBtn.focus();
+        fireEvent.click(helpBtn);
       });
 
       const popover = await screen.findByTestId('create-ws-slug-help-popover');
@@ -406,7 +407,7 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
         expect(helpBtn.style.length).toBe(0);
 
         act(() => {
-          helpBtn.focus();
+          fireEvent.click(helpBtn);
         });
 
         const popover = await screen.findByTestId('create-ws-slug-help-popover');
@@ -438,9 +439,35 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
       expect(cssContent).toContain('max-height: calc(100vh - 24px);');
       expect(cssContent).toContain('overflow-y: auto;');
 
-      // 4. Zero forbidden dashes (en-dash / em-dash)
+      // 4. Zero forbidden dashes (en-dash / en-dash)
       expect(cssContent).not.toContain('\u2014');
       expect(cssContent).not.toContain('\u2013');
+    });
+
+    it('cycles Tab across inputs -> Primary Submit -> Cancel -> Header Close -> Input 1 (KAN-560)', () => {
+      render(<CreateWorkspaceModal isOpen={true} onClose={vi.fn()} />);
+
+      const dialog = screen.getByRole('dialog');
+      const nameInput = document.getElementById('kb-workspace-name') as HTMLInputElement;
+      expect(document.activeElement).toBe(nameInput);
+      fireEvent.change(nameInput, { target: { value: 'Security Workspace' } });
+
+      const order: string[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        const next = pressTab(dialog);
+        const label = next
+          ? (next.id || null) ?? next.getAttribute('aria-label') ?? next.textContent.trim()
+          : '';
+        order.push(label);
+      }
+
+      expect(order).toEqual([
+        'kb-workspace-slug',
+        'Create Workspace',
+        'Cancel',
+        'Close dialog',
+        'kb-workspace-name',
+      ]);
     });
   });
 });

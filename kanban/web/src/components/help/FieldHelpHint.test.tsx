@@ -86,8 +86,8 @@ describe('FieldHelpHint Component', () => {
     expect(trigger.getAttribute('aria-label')).toBe('Learn more about Custom Title');
   });
 
-  it('keyboard focus opens popover immediately at 0ms and blur closes it', () => {
-    render(
+  it('defaults to non-tabbable (tabIndex=-1) without opening on focus and opens on click, while tabbable=true opens on focus', () => {
+    const { rerender } = render(
       <FieldHelpHint
         title="Field Flavor"
         summary="Execution paradigm governing compute."
@@ -96,21 +96,52 @@ describe('FieldHelpHint Component', () => {
     );
 
     const trigger = screen.getByTestId('flavor-hint');
+    expect(trigger.getAttribute('tabindex')).toBe('-1');
+    expect(trigger.getAttribute('aria-haspopup')).toBeNull();
     expect(screen.queryByTestId('flavor-hint-popover')).toBeNull();
 
     act(() => {
       trigger.focus();
     });
+    expect(screen.queryByTestId('flavor-hint-popover')).toBeNull();
+
+    act(() => {
+      fireEvent.click(trigger);
+    });
 
     const popover = screen.getByTestId('flavor-hint-popover');
     expect(popover).toBeDefined();
+    expect(popover.getAttribute('role')).toBe('region');
     expect(popover.textContent).toContain('Field Flavor');
     expect(popover.textContent).toContain('Execution paradigm governing compute.');
+
+    act(() => {
+      fireEvent.click(trigger);
+    });
+    expect(screen.queryByTestId('flavor-hint-popover')).toBeNull();
 
     act(() => {
       trigger.blur();
     });
 
+    rerender(
+      <FieldHelpHint
+        title="Field Flavor"
+        summary="Execution paradigm governing compute."
+        testId="flavor-hint"
+        tabbable={true}
+      />,
+    );
+
+    expect(trigger.getAttribute('tabindex')).toBe('0');
+    act(() => {
+      trigger.focus();
+    });
+    expect(screen.getByTestId('flavor-hint-popover')).toBeDefined();
+
+    act(() => {
+      trigger.blur();
+    });
     expect(screen.queryByTestId('flavor-hint-popover')).toBeNull();
   });
 
@@ -206,7 +237,7 @@ describe('FieldHelpHint Component', () => {
     const trigger = screen.getByTestId('escape-hint');
 
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
     expect(screen.getByTestId('escape-hint-popover')).toBeDefined();
 
@@ -228,7 +259,7 @@ describe('FieldHelpHint Component', () => {
     const trigger = screen.getByTestId('escape-popover-hint');
 
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
     const popover = screen.getByTestId('escape-popover-hint-popover');
 
@@ -236,6 +267,7 @@ describe('FieldHelpHint Component', () => {
       fireEvent.keyDown(popover, { key: 'Escape' });
     });
     expect(screen.queryByTestId('escape-popover-hint-popover')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('renders validValues array as definition list <dl>', () => {
@@ -254,7 +286,7 @@ describe('FieldHelpHint Component', () => {
     );
 
     act(() => {
-      screen.getByTestId('values-hint').focus();
+      fireEvent.click(screen.getByTestId('values-hint'));
     });
 
     const popover = screen.getByTestId('values-hint-popover');
@@ -281,7 +313,7 @@ describe('FieldHelpHint Component', () => {
     );
 
     act(() => {
-      screen.getByTestId('dict-values-hint').focus();
+      fireEvent.click(screen.getByTestId('dict-values-hint'));
     });
 
     const popover = screen.getByTestId('dict-values-hint-popover');
@@ -302,7 +334,7 @@ describe('FieldHelpHint Component', () => {
     );
 
     act(() => {
-      screen.getByTestId('blocks-hint').focus();
+      fireEvent.click(screen.getByTestId('blocks-hint'));
     });
 
     const popover = screen.getByTestId('blocks-hint-popover');
@@ -322,7 +354,7 @@ describe('FieldHelpHint Component', () => {
     );
 
     act(() => {
-      screen.getByTestId('default-val-hint').focus();
+      fireEvent.click(screen.getByTestId('default-val-hint'));
     });
 
     const popover = screen.getByTestId('default-val-hint-popover');
@@ -343,7 +375,7 @@ describe('FieldHelpHint Component', () => {
     );
 
     act(() => {
-      screen.getByTestId('default-link-hint').focus();
+      fireEvent.click(screen.getByTestId('default-link-hint'));
     });
 
     const link = screen.getByTestId('default-link-hint-doc-link');
@@ -362,7 +394,7 @@ describe('FieldHelpHint Component', () => {
     );
 
     act(() => {
-      screen.getByTestId('custom-link-hint').focus();
+      fireEvent.click(screen.getByTestId('custom-link-hint'));
     });
 
     const link = screen.getByTestId('custom-link-hint-doc-link');
@@ -442,7 +474,7 @@ describe('FieldHelpHint Component', () => {
     expect(screen.queryByTestId('outside-hint-popover')).toBeNull();
   });
 
-  it('supports Tab forward navigation into popover focusable elements', () => {
+  it('closes cleanly when Tab moves focus onward without trapping inside popover', () => {
     render(
       <FieldHelpHint
         title="Tab Test"
@@ -454,22 +486,16 @@ describe('FieldHelpHint Component', () => {
     const trigger = screen.getByTestId('tab-hint');
 
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
-    const popover = screen.getByTestId('tab-hint-popover');
-    const docLink = screen.getByTestId('tab-hint-doc-link');
+    expect(screen.getByTestId('tab-hint-popover')).toBeDefined();
+    expect(screen.getByTestId('tab-hint-doc-link')).toBeDefined();
 
-    // Tab on trigger moves to link
+    // Tab on trigger closes popover without trapping focus
     act(() => {
       fireEvent.keyDown(trigger, { key: 'Tab' });
     });
-    expect(document.activeElement).toBe(docLink);
-
-    // Shift+Tab on link moves back to trigger
-    act(() => {
-      fireEvent.keyDown(popover, { key: 'Tab', shiftKey: true });
-    });
-    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByTestId('tab-hint-popover')).toBeNull();
   });
 
   it('handles resize and scroll events while open without throwing', () => {
@@ -484,7 +510,7 @@ describe('FieldHelpHint Component', () => {
     const trigger = screen.getByTestId('pos-hint');
 
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
 
     act(() => {
@@ -527,7 +553,7 @@ describe('FieldHelpHint Component', () => {
 
     const trigger = screen.getByTestId('blur-target-hint');
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
 
     const popover = screen.getByTestId('blur-target-hint-popover');
@@ -571,7 +597,7 @@ describe('FieldHelpHint Component', () => {
 
     const trigger = screen.getByTestId('outside-blur-hint');
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
     const popover = screen.getByTestId('outside-blur-hint-popover');
 
@@ -584,71 +610,54 @@ describe('FieldHelpHint Component', () => {
     expect(screen.queryByTestId('outside-blur-hint-popover')).toBeNull();
   });
 
-  it('handles popup tab key when document.activeElement is first element with shiftKey', () => {
+  it('closes popover on Shift+Tab inside popover without trapping focus', () => {
     render(
       <FieldHelpHint
         title="Shift Tab Cycle Test"
-        summary="Shift Tab cycle in popover."
+        summary="Shift Tab closes popover cleanly."
         testId="shift-tab-hint"
       />,
     );
 
     const trigger = screen.getByTestId('shift-tab-hint');
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
 
     const popover = screen.getByTestId('shift-tab-hint-popover');
     const docLink = screen.getByTestId('shift-tab-hint-doc-link');
 
-    // First element focused with shiftKey: focus returns to trigger
     act(() => {
       docLink.focus();
       fireEvent.keyDown(popover, { key: 'Tab', shiftKey: true });
     });
-    expect(document.activeElement).toBe(trigger);
-
-    // Tab key on a mock div without focusables
-    const emptyDiv = document.createElement('div');
-    act(() => {
-      fireEvent.keyDown(emptyDiv, { key: 'Tab' });
-    });
+    expect(screen.queryByTestId('shift-tab-hint-popover')).toBeNull();
   });
 
-  it('handles popup tab key when document.activeElement is last element', () => {
+  it('closes popover on Tab inside popover and ignores non-Tab keys', () => {
     render(
       <FieldHelpHint
         title="Tab Cycle Test"
-        summary="Tab cycle in popover."
+        summary="Tab closes popover."
         testId="tab-cycle-hint"
       />,
     );
 
     const trigger = screen.getByTestId('tab-cycle-hint');
     act(() => {
-      trigger.focus();
+      fireEvent.click(trigger);
     });
 
     const popover = screen.getByTestId('tab-cycle-hint-popover');
-    const docLink = screen.getByTestId('tab-cycle-hint-doc-link');
-
-    // Focus link as last element, then press Tab without shift
-    act(() => {
-      docLink.focus();
-      fireEvent.keyDown(popover, { key: 'Tab', shiftKey: false });
-    });
-    expect(document.activeElement).toBe(trigger);
-
-    // With shiftKey when empty focusable (or not matching first/last)
     act(() => {
       fireEvent.keyDown(popover, { key: 'OtherKey' });
     });
-    // Tab key on popup when focusables are removed
-    const linkEl = popover.querySelector('a');
-    if (linkEl) linkEl.remove();
+    expect(screen.getByTestId('tab-cycle-hint-popover')).toBeDefined();
+
     act(() => {
-      fireEvent.keyDown(popover, { key: 'Tab' });
+      fireEvent.keyDown(popover, { key: 'Tab', shiftKey: false });
     });
+    expect(screen.queryByTestId('tab-cycle-hint-popover')).toBeNull();
   });
 
   it('renders default testids and handles non-escape keys and touch pointer enter/leave', () => {
@@ -762,7 +771,7 @@ describe('FieldHelpHint Component', () => {
     );
     const noHrefTrigger = screen.getByTestId('no-href-hint');
     act(() => {
-      noHrefTrigger.focus();
+      fireEvent.click(noHrefTrigger);
     });
     const noHrefLink = screen.getByTestId('no-href-hint-doc-link');
     fireEvent.click(noHrefLink);
@@ -776,6 +785,86 @@ describe('FieldHelpHint Component', () => {
     fireEvent.focus(trigger);
 
     unmount();
+  });
+
+  it('links sr-only description via aria-describedby, toggles on F1 / Alt+/, closes on control blur, and restores focus to forControlId on Escape', () => {
+    render(
+      <div>
+        <input id="ctrl-help-input" type="text" aria-describedby="existing-helper" />
+        <button type="button" id="next-ctrl">Next</button>
+        <FieldHelpHint
+          title="Project Key"
+          summary="Immutable uppercase project key."
+          defaultValue="PROJ"
+          forControlId="ctrl-help-input"
+          testId="ctrl-help-hint"
+        />
+      </div>,
+    );
+
+    const inputEl = document.getElementById('ctrl-help-input') as HTMLInputElement;
+    const nextEl = document.getElementById('next-ctrl') as HTMLButtonElement;
+    const describedBy = inputEl.getAttribute('aria-describedby') ?? '';
+    expect(describedBy).toContain('existing-helper');
+    expect(describedBy).toContain('kb-field-help-sr-');
+
+    const srSpan = document.querySelector('.sr-only');
+    expect(srSpan?.textContent).toContain('Project Key: Immutable uppercase project key.');
+    expect(srSpan?.textContent).toContain('Default: PROJ.');
+
+    inputEl.focus();
+    act(() => {
+      fireEvent.keyDown(inputEl, { key: 'F1' });
+    });
+    expect(screen.getByTestId('ctrl-help-hint-popover')).toBeDefined();
+
+    // Escape closes popover and restores focus to associated input control
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(screen.queryByTestId('ctrl-help-hint-popover')).toBeNull();
+    expect(document.activeElement).toBe(inputEl);
+
+    // Alt+/ opens popover as well, and blurring input to outside element closes popover
+    act(() => {
+      fireEvent.keyDown(inputEl, { key: '/', altKey: true });
+    });
+    expect(screen.getByTestId('ctrl-help-hint-popover')).toBeDefined();
+
+    act(() => {
+      fireEvent.blur(inputEl, { relatedTarget: nextEl });
+    });
+    expect(screen.queryByTestId('ctrl-help-hint-popover')).toBeNull();
+  });
+
+  it('re-attaches aria-describedby if stripped, handles missing forControlId, and cleans up on unmount', async () => {
+    const { unmount } = render(
+      <div>
+        <input id="sole-help-input" type="text" />
+        <FieldHelpHint
+          title="Sole Input"
+          summary="Linked without existing helper."
+          forControlId="sole-help-input"
+          testId="sole-help-hint"
+        />
+        <FieldHelpHint
+          title="Missing Input"
+          summary="No control exists in DOM."
+          forControlId="nonexistent-control-id"
+          testId="missing-help-hint"
+        />
+      </div>,
+    );
+
+    const soleInput = document.getElementById('sole-help-input') as HTMLInputElement;
+    expect(soleInput.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
+
+    soleInput.removeAttribute('aria-describedby');
+    await Promise.resolve();
+    expect(soleInput.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
+
+    unmount();
+    expect(soleInput.getAttribute('aria-describedby')).toBeNull();
   });
 
   it('covers suppressNextFocusRef branch in handleFocus when panel closes (KAN-16)', () => {

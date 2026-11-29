@@ -30,6 +30,7 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { copyToClipboard } from '../../utils/clipboard';
 import { buildAgentOnboardingPrompt } from './agentOnboardingPrompt';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -401,6 +402,16 @@ export function McpAccessStudio({
   // Mint modal state
   const [showMintModal, setShowMintModal] = useState<boolean>(false);
   const [minting, setMinting] = useState<boolean>(false);
+  const [mintError, setMintError] = useState<string | null>(null);
+  const mintModalRef = useRef<HTMLDivElement | null>(null);
+  const closeMintModal = useCallback((): void => {
+    setShowMintModal(false);
+    setMintError(null);
+  }, []);
+  useFocusTrap(showMintModal, mintModalRef, {
+    autoFocus: true,
+    onEscape: closeMintModal,
+  });
   const mintBackdropProps = useBackdropDismiss(
     () => {
       setShowMintModal(false);
@@ -424,7 +435,6 @@ export function McpAccessStudio({
   const [capabilityMask, setCapabilityMask] = useState<number>(31);
   const [allowedCidrsInput, setAllowedCidrsInput] = useState<string>('');
   const [cidrError, setCidrError] = useState<string | null>(null);
-  const [mintError, setMintError] = useState<string | null>(null);
   const [studioError, setStudioError] = useState<string | null>(null);
 
   // Snippet modal state (ephemeral secret)
@@ -1193,6 +1203,7 @@ export function McpAccessStudio({
           {...mintBackdropProps}
         >
           <div
+            ref={mintModalRef}
             className="kb-snippet-modal-card"
             role="dialog"
             aria-modal="true"
@@ -1656,6 +1667,20 @@ export function McpAccessStudio({
 
               <div className="kb-mcp-form-actions">
                 <button
+                  type="submit"
+                  className="kb-snippet-done-btn"
+                  data-testid="mint-submit-btn"
+                  disabled={
+                    minting ||
+                    !newKeyLabel.trim() ||
+                    (isUnlimited && !confirmUnlimited) ||
+                    Boolean(cidrError) ||
+                    capabilityMask < 0
+                  }
+                >
+                  {minting ? 'Minting...' : 'Mint Key'}
+                </button>
+                <button
                   type="button"
                   className="kb-snippet-copy-btn"
                   onClick={() => {
@@ -1670,20 +1695,6 @@ export function McpAccessStudio({
                   }}
                 >
                   Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="kb-snippet-done-btn"
-                  data-testid="mint-submit-btn"
-                  disabled={
-                    minting ||
-                    !newKeyLabel.trim() ||
-                    (isUnlimited && !confirmUnlimited) ||
-                    Boolean(cidrError) ||
-                    capabilityMask < 0
-                  }
-                >
-                  {minting ? 'Minting...' : 'Mint Key'}
                 </button>
               </div>
             </form>

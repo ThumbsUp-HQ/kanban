@@ -3663,29 +3663,29 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       renderComponent('KAN');
 
       const nameHint = await screen.findByTestId('proj-name-help');
-      fireEvent.focus(nameHint);
+      fireEvent.click(nameHint);
       const namePopover = await screen.findByTestId('proj-name-help-popover');
       expect(namePopover.textContent).toContain('Default:');
       expect(namePopover.textContent).toContain('My Project');
-      fireEvent.blur(nameHint);
+      fireEvent.click(nameHint);
 
       const modulesHint = screen.getByTestId('proj-modules-help');
-      fireEvent.focus(modulesHint);
+      fireEvent.click(modulesHint);
       const modulesPopover = await screen.findByTestId('proj-modules-help-popover');
       expect(modulesPopover.textContent).toContain('Enabled (true)');
-      fireEvent.blur(modulesHint);
+      fireEvent.click(modulesHint);
 
       // Expand advanced section
       fireEvent.click(screen.getByTestId('project-general-advanced-section-toggle'));
 
       const skipHint = screen.getByTestId('proj-skip-seq-help');
-      fireEvent.focus(skipHint);
+      fireEvent.click(skipHint);
       const skipPopover = await screen.findByTestId('proj-skip-seq-help-popover');
       expect(skipPopover.textContent).toContain('Inherits Workspace Default (Enabled)');
-      fireEvent.blur(skipHint);
+      fireEvent.click(skipHint);
 
       const autoArchiveHint = screen.getByTestId('proj-auto-archive-help');
-      fireEvent.focus(autoArchiveHint);
+      fireEvent.click(autoArchiveHint);
       const autoArchivePopover = await screen.findByTestId('proj-auto-archive-help-popover');
       expect(autoArchivePopover.textContent).toContain('Disabled (blank; e.g. 30 days)');
     });
@@ -3875,27 +3875,27 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       expect(hardHelp.closest('.kb-state-label-row')).not.toBeNull();
 
       // Open Soft WIP Help popover
-      fireEvent.focus(softHelp);
+      fireEvent.click(softHelp);
       const softPopover = await screen.findByTestId('state-wip-soft-help-popover');
       expect(softPopover.textContent).toContain('Soft WIP Limit');
       expect(softPopover.textContent).toContain('visual warning');
       expect(softPopover.textContent).toContain('0 (unconstrained / unlimited)');
-      fireEvent.blur(softHelp);
+      fireEvent.click(softHelp);
 
       // Open Hard WIP Help popover
-      fireEvent.focus(hardHelp);
+      fireEvent.click(hardHelp);
       const hardPopover = await screen.findByTestId('state-wip-hard-help-popover');
       expect(hardPopover.textContent).toContain('Hard WIP Limit');
       expect(hardPopover.textContent).toContain('blocks transitions');
       expect(hardPopover.textContent).toContain('0 (unconstrained / unlimited)');
-      fireEvent.blur(hardHelp);
+      fireEvent.click(hardHelp);
 
       // Open Sort Order Help popover
-      fireEvent.focus(sortHelp);
+      fireEvent.click(sortHelp);
       const sortPopover = await screen.findByTestId('state-sort-order-help-popover');
       expect(sortPopover.textContent).toContain('Sort Order');
       expect(sortPopover.textContent).toContain('0');
-      fireEvent.blur(sortHelp);
+      fireEvent.click(sortHelp);
     });
 
     it('covers default workflow gate timeout boundaries and presets', async () => {

@@ -1,8 +1,9 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, type JSX } from 'react';
+import React, { useCallback, useRef, useState, type JSX } from 'react';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   mintEnrollmentToken,
   type EnrollmentTokenResponse,
@@ -21,6 +22,7 @@ function MintEnrollmentTokenContent({
   onClose: () => void;
   onTokenMinted?: (() => void) | undefined;
 }): JSX.Element {
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [poolSlug, setPoolSlug] = useState<string>('default');
   const [ttlSeconds, setTtlSeconds] = useState<number>(900);
   const [isMinting, setIsMinting] = useState<boolean>(false);
@@ -66,13 +68,15 @@ function MintEnrollmentTokenContent({
     }
   };
 
-  const handleClose = (): void => {
+  const handleClose = useCallback((): void => {
     // Purge token plaintext from state
     setMintedToken(null);
     setCopied(false);
     setCopiedCli(false);
     onClose();
-  };
+  }, [onClose]);
+
+  useFocusTrap(true, cardRef, { autoFocus: true, onEscape: handleClose });
 
   const getCliCommand = (token: string, pool: string): string => {
     return `echo "${token}" | uv run kanban-agent-runner enroll --server-url ${window.location.origin} --token-stdin --pool ${pool}`;
@@ -92,7 +96,7 @@ function MintEnrollmentTokenContent({
   };
 
   return (
-    <div className="kb-modal-card">
+    <div ref={cardRef} className="kb-modal-card">
       <div className="kb-modal-header">
         <h2 id="mint-token-modal-title">Mint Runner Enrollment Token</h2>
         <button
@@ -119,16 +123,19 @@ function MintEnrollmentTokenContent({
           </p>
 
           <div className="kb-form-group kb-mint-form-group-spaced">
-            <label htmlFor="token-pool-slug-input" className="kb-form-label">
-              Target Runner Pool Slug
+            <div className="kb-form-label-row">
+              <label htmlFor="token-pool-slug-input" className="kb-form-label">
+                Target Runner Pool Slug
+              </label>
               <FieldHelpHint
                 title="Target Runner Pool Slug"
                 fieldKey="runner_pool_slug"
                 docHref="/docs/multi-provider-ai-engine-and-runners#remote-runners"
                 summary="Slug of runner pool that this daemon enrolls into (e.g. default, gpu-cluster, linux-x86)."
                 defaultValue="default"
+                forControlId="token-pool-slug-input"
               />
-            </label>
+            </div>
             <input
               id="token-pool-slug-input"
               type="text"
@@ -143,16 +150,19 @@ function MintEnrollmentTokenContent({
           </div>
 
           <div className="kb-form-group">
-            <label htmlFor="token-ttl-select" className="kb-form-label">
-              Token Expiration (TTL) (Default: 15 minutes)
+            <div className="kb-form-label-row">
+              <label htmlFor="token-ttl-select" className="kb-form-label">
+                Token Expiration (TTL) (Default: 15 minutes)
+              </label>
               <FieldHelpHint
                 title="Token Expiration (TTL)"
                 summary="Lifetime of the single-use enrollment token before expiry. Enforces 15-minute (900s) default and maximum lifetime, single-use burn-on-first-enrollment (burn-on-first-use) security, and provisions default read-only runner capability scopes until approved."
                 defaultValue="15 minutes (900 seconds - Max)"
                 docHref="/docs/multi-provider-ai-engine-and-runners#runner-infrastructure-and-protocol-security"
                 testId="mint-token-ttl-help"
+                forControlId="token-ttl-select"
               />
-            </label>
+            </div>
             <select
               id="token-ttl-select"
               className="kb-form-select"
@@ -171,20 +181,20 @@ function MintEnrollmentTokenContent({
 
           <div className="kb-modal-footer">
             <button
-              type="button"
-              className="kb-btn kb-btn-secondary"
-              onClick={handleClose}
-              data-testid="cancel-mint-token-btn"
-            >
-              Cancel
-            </button>
-            <button
               type="submit"
               className="kb-btn kb-btn-primary"
               disabled={isMinting}
               data-testid="submit-mint-token-btn"
             >
               {isMinting ? 'Minting...' : 'Generate Single-Use Token'}
+            </button>
+            <button
+              type="button"
+              className="kb-btn kb-btn-secondary"
+              onClick={handleClose}
+              data-testid="cancel-mint-token-btn"
+            >
+              Cancel
             </button>
           </div>
         </form>
@@ -216,7 +226,7 @@ function MintEnrollmentTokenContent({
 
             <div className="kb-form-group">
               <div className="kb-token-label-row">
-                <label className="kb-form-label" style={{ marginBottom: 0 }}>
+                <label className="kb-form-label">
                   Example Runner CLI Ingestion:
                 </label>
                 <button

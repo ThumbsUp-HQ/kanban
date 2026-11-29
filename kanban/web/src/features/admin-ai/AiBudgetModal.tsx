@@ -1,9 +1,10 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, useEffect, type JSX } from 'react';
+import React, { useState, useEffect, useRef, type JSX } from 'react';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   fetchBudgets,
   setBudget,
@@ -30,6 +31,8 @@ function AiBudgetModalContent({
   onBudgetUpdated?: (() => void) | undefined;
   workspaceSlug?: string | undefined;
 }): JSX.Element {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, cardRef, { autoFocus: true, onEscape: onClose });
   const [budgets, setBudgets] = useState<BudgetRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -133,7 +136,7 @@ function AiBudgetModalContent({
   };
 
   return (
-    <div className="kb-modal-card kb-budget-modal-card">
+    <div ref={cardRef} className="kb-modal-card kb-budget-modal-card">
       <div className="kb-modal-header">
         <h2 id="budget-modal-title">Token Budget & Usage Ledger</h2>
         <div className="kb-modal-header-actions">
@@ -320,16 +323,19 @@ function AiBudgetModalContent({
                   </div>
 
                   <div className="kb-form-group">
-                    <label htmlFor="budget-token-cap-input" className="kb-form-label">
-                      Maximum Token Cap
+                    <div className="kb-form-label-row">
+                      <label htmlFor="budget-token-cap-input" className="kb-form-label">
+                        Maximum Token Cap
+                      </label>
                       <FieldHelpHint
                         title="Maximum Token Cap"
                         summary="Hard token usage ceiling enforced during the accounting window."
                         defaultValue="0 (Zero-allowance freeze) or positive quota"
                         docHref="/docs/multi-provider-ai-engine-and-runners#budget-caps"
                         testId="budget-token-cap-help"
+                        forControlId="budget-token-cap-input"
                       />
-                    </label>
+                    </div>
                     <input
                       id="budget-token-cap-input"
                       type="number"
@@ -368,20 +374,20 @@ function AiBudgetModalContent({
 
         <div className="kb-modal-footer">
           <button
-            type="button"
-            className="kb-btn kb-btn-secondary"
-            onClick={onClose}
-            data-testid="budget-cancel-btn"
-          >
-            Cancel
-          </button>
-          <button
             type="submit"
             className="kb-btn kb-btn-primary"
             disabled={isSaving || isLoading}
             data-testid="save-budget-btn"
           >
             {isSaving ? 'Updating Cap...' : 'Save Token Cap'}
+          </button>
+          <button
+            type="button"
+            className="kb-btn kb-btn-secondary"
+            onClick={onClose}
+            data-testid="budget-cancel-btn"
+          >
+            Cancel
           </button>
         </div>
       </form>
@@ -396,19 +402,6 @@ export function AiBudgetModal({
   onBudgetUpdated,
   workspaceSlug,
 }: AiBudgetModalProps): JSX.Element | null {
-  useEffect(() => {
-    if (!isOpen || !provider) return;
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, provider, onClose]);
-
   if (!isOpen || !provider) return null;
 
   return (

@@ -1,11 +1,12 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, type JSX } from 'react';
+import React, { useRef, useState, type JSX } from 'react';
 import { Link } from 'react-router';
 import './AttachHookDialog.css';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -78,6 +79,8 @@ function AttachHookDialogInner({
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, dialogRef, { autoFocus: true, onEscape: onClose });
 
   const handleToggleMutableField = (field: string) => {
     // Invariant: state and description_markdown are forbidden
@@ -176,6 +179,7 @@ function AttachHookDialogInner({
   return (
     <div className="workflow-modal-backdrop" role="presentation" {...backdropDismissProps}>
       <div
+        ref={dialogRef}
         className="workflow-dialog"
         role="dialog"
         aria-modal="true"
@@ -678,19 +682,19 @@ function AttachHookDialogInner({
           {/* Actions - Sticky Footer */}
           <div className="workflow-dialog-actions">
             <button
+              type="submit"
+              className="workflow-btn workflow-btn-primary"
+              disabled={isSubmitDisabled}
+            >
+              {isSubmitting ? 'Saving...' : editingHook ? 'Update Hook' : 'Attach Hook'}
+            </button>
+            <button
               type="button"
               className="workflow-btn workflow-btn-secondary"
               onClick={onClose}
               disabled={isSubmitting}
             >
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="workflow-btn workflow-btn-primary"
-              disabled={isSubmitDisabled}
-            >
-              {isSubmitting ? 'Saving...' : editingHook ? 'Update Hook' : 'Attach Hook'}
             </button>
           </div>
         </form>

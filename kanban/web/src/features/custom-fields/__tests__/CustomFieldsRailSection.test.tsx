@@ -486,9 +486,9 @@ describe('CustomFieldsRailSection', () => {
     const envHint = screen.getByTestId('rail-field-hint-target-env');
     expect(envHint).toBeDefined();
 
-    // Focus opens popover
+    // Click opens popover
     act(() => {
-      cvssHint.focus();
+      fireEvent.click(cvssHint);
     });
     const popover = screen.getByTestId('rail-field-hint-cvss-score-popover');
     expect(popover.textContent).toContain('CVSS Score');
@@ -533,7 +533,7 @@ describe('CustomFieldsRailSection', () => {
 
     const scalarHint = await screen.findByTestId('rail-field-hint-scalar-field');
     act(() => {
-      scalarHint.focus();
+      fireEvent.click(scalarHint);
     });
     expect(screen.getByTestId('rail-field-hint-scalar-field-popover').textContent).toContain(
       'Scalar',
@@ -541,7 +541,7 @@ describe('CustomFieldsRailSection', () => {
 
     const formulaHint = screen.getByTestId('rail-field-hint-formula-field');
     act(() => {
-      formulaHint.focus();
+      fireEvent.click(formulaHint);
     });
     expect(screen.getByTestId('rail-field-hint-formula-field-popover').textContent).toContain(
       'Formula',

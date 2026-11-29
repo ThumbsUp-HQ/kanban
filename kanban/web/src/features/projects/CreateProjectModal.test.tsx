@@ -10,6 +10,7 @@ import {
   ensureSessionCsrfToken,
   useSessionGuard,
 } from '../auth/useSessionGuard';
+import { pressTab } from '../../test/keyboardTabHelper';
 
 function GuardProbe({ enabled = true }: { enabled?: boolean }) {
   const state = useSessionGuard(enabled);
@@ -620,7 +621,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
 
     const hintTrigger = screen.getByTestId('create-proj-skip-seq-help');
     expect(hintTrigger).toBeDefined();
-    fireEvent.focus(hintTrigger);
+    fireEvent.click(hintTrigger);
 
     const popover = screen.getByTestId('create-proj-skip-seq-help-popover');
     expect(popover.textContent).toContain('Default:');
@@ -638,12 +639,14 @@ describe('CreateProjectModal & useSessionGuard', () => {
       const trigger = screen.getByTestId('create-project-key-help');
       expect(trigger).toBeDefined();
       expect(trigger.getAttribute('aria-label')).toBe('Help for Project Key');
+      expect(trigger.getAttribute('tabindex')).toBe('-1');
 
-      // Focus opens the popover
-      fireEvent.focus(trigger);
+      // Click opens the popover (non-tabbable trigger)
+      fireEvent.click(trigger);
 
       const popover = screen.getByTestId('create-project-key-help-popover');
       expect(popover).toBeDefined();
+      expect(popover.getAttribute('role')).toBe('region');
       expect(popover.textContent).toContain('Project Key');
       expect(popover.textContent).toContain(
         'Uppercase alphanumeric prefix used for all work item keys (e.g. KAN-123).',
@@ -656,7 +659,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
       expect(docLink?.textContent).toContain('More info');
     });
 
-    it('dismisses popover on Escape key and restores focus to trigger without closing modal', () => {
+    it('dismisses popover on Escape key and restores focus to control without closing modal', () => {
       const onClose = vi.fn();
       render(
         <MemoryRouter>
@@ -666,12 +669,12 @@ describe('CreateProjectModal & useSessionGuard', () => {
 
       const trigger = screen.getByTestId('create-project-key-help');
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       expect(screen.queryByTestId('create-project-key-help-popover')).not.toBeNull();
 
-      // Escape should dismiss popover and restore focus to the trigger
+      // Escape should dismiss popover and keep focus inside modal without closing modal
       act(() => {
         fireEvent.keyDown(trigger, { key: 'Escape' });
       });
@@ -692,7 +695,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
       const lightTrigger = screen.getByTestId('create-project-key-help');
       expect(lightTrigger.style.length).toBe(0);
 
-      fireEvent.focus(lightTrigger);
+      fireEvent.click(lightTrigger);
       const lightPopover = screen.getByTestId('create-project-key-help-popover');
       expect(lightPopover.style.color).toBe('');
       expect(lightPopover.style.backgroundColor).toBe('');
@@ -709,7 +712,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
       const darkTrigger = screen.getByTestId('create-project-key-help');
       expect(darkTrigger.style.length).toBe(0);
 
-      fireEvent.focus(darkTrigger);
+      fireEvent.click(darkTrigger);
       const darkPopover = screen.getByTestId('create-project-key-help-popover');
       expect(darkPopover.style.color).toBe('');
       expect(darkPopover.style.backgroundColor).toBe('');
@@ -780,6 +783,41 @@ describe('CreateProjectModal & useSessionGuard', () => {
       fireEvent.click(scrim, { button: 0, detail: 1 });
 
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('cycles Tab Input 1 -> ... -> Primary Submit -> Cancel -> Header Close -> Input 1 skipping (?) triggers (KAN-560)', () => {
+      render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={vi.fn()} />
+        </MemoryRouter>,
+      );
+
+      const dialog = screen.getByTestId('create-project-modal');
+      expect(document.activeElement?.id).toBe('create-project-name');
+
+      const visited: string[] = [];
+      for (let i = 0; i < 8; i += 1) {
+        const next = pressTab(dialog);
+        const label = next
+          ? (next.id || null) ??
+            next.getAttribute('data-testid') ??
+            next.getAttribute('aria-label') ??
+            next.textContent.trim()
+          : '';
+        visited.push(label);
+      }
+
+      expect(visited).toEqual([
+        'create-project-identifier',
+        'create-project-description',
+        'create-project-modules',
+        'create-project-skip-loaded-seq',
+        'create-project-submit',
+        'Cancel',
+        'Close create project modal',
+        'create-project-name',
+      ]);
+      expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
     });
   });
 });

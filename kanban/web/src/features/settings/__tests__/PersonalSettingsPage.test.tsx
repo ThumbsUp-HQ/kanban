@@ -2715,17 +2715,20 @@ describe('PersonalSettingsPage', () => {
 
         const trigger = screen.getByTestId('personal-display-name-help');
         expect(trigger.getAttribute('aria-label')).toBe('Help for Display Name');
-        expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+        expect(trigger.getAttribute('aria-haspopup')).toBeNull();
+        expect(trigger.getAttribute('tabindex')).toBe('-1');
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
         expect(trigger.textContent).toBe('?');
 
         // Verify zero inline style props
         expect(trigger.getAttribute('style')).toBeNull();
 
-        // Verify proximity to label
-        const label = trigger.closest('label');
+        // Verify sibling structure outside <label>
+        expect(trigger.closest('label')).toBeNull();
+        const labelRow = trigger.closest('.kb-form-label-row');
+        expect(labelRow).not.toBeNull();
+        const label = labelRow?.querySelector('label[for="display-name"]');
         expect(label).not.toBeNull();
-        expect(label?.getAttribute('for')).toBe('display-name');
         expect(label?.className).toContain('kb-personal-settings-label');
         expect(label?.textContent).toContain('Display Name');
 
@@ -2733,7 +2736,7 @@ describe('PersonalSettingsPage', () => {
       }
     });
 
-    it('opens popover with title, summary, and default value on focus/click, and closes on Escape with focus restored', async () => {
+    it('opens popover with title, summary, and default value on click, and closes on Escape with focus restored', async () => {
       render(
         <MemoryRouter>
           <QueryClientProvider client={queryClient}>
@@ -2750,7 +2753,7 @@ describe('PersonalSettingsPage', () => {
       expect(screen.queryByTestId('personal-display-name-help-popover')).toBeNull();
 
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       const popover = screen.getByTestId('personal-display-name-help-popover');
@@ -2768,7 +2771,7 @@ describe('PersonalSettingsPage', () => {
 
       expect(screen.queryByTestId('personal-display-name-help-popover')).toBeNull();
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
-      expect(document.activeElement).toBe(trigger);
+      expect(document.activeElement).toBe(screen.getByTestId('display-name-input'));
     });
 
     it('opens popover on click and toggles close on second click', async () => {

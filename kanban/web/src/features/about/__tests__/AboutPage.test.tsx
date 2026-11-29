@@ -617,7 +617,7 @@ describe('AboutPage', () => {
       const trigger = screen.getByTestId('sbom-search-help-hint');
 
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       const popover = screen.getByTestId('sbom-search-help-hint-popover');
@@ -645,7 +645,7 @@ describe('AboutPage', () => {
       const trigger = screen.getByTestId('sbom-search-help-hint');
 
       act(() => {
-        trigger.focus();
+        fireEvent.click(trigger);
       });
 
       expect(screen.getByTestId('sbom-search-help-hint-popover')).toBeDefined();

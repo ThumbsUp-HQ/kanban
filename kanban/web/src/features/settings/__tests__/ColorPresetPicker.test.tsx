@@ -146,7 +146,7 @@ describe('ColorPresetPicker and Palette Utils', () => {
     expect(hintTrigger.getAttribute('aria-label')).toBe('Help for State Color Color');
 
     act(() => {
-      hintTrigger.focus();
+      fireEvent.click(hintTrigger);
     });
 
     const popover = screen.getByTestId('state-color-help-hint-popover');
@@ -180,7 +180,7 @@ describe('ColorPresetPicker and Palette Utils', () => {
 
     const hintTrigger = screen.getByTestId('custom-help-help-hint');
     act(() => {
-      hintTrigger.focus();
+      fireEvent.click(hintTrigger);
     });
 
     const popover = screen.getByTestId('custom-help-help-hint-popover');
