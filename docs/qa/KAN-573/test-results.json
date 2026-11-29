@@ -1,0 +1,62 @@
+{
+  "ticket": "KAN-573",
+  "status": "PASS",
+  "consoleErrors": 0,
+  "pageErrors": 0,
+  "assertions": {
+    "homeMetrics": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": false,
+      "inlineStyleCount": 0
+    },
+    "boardBoxMetrics": {
+      "coords": {
+        "breadcrumbX": 280,
+        "layoutSwitcherX": 588,
+        "newIssueX": 963,
+        "systemSearchX": 1111,
+        "bellX": 1334,
+        "meMenuX": 1384
+      },
+      "monotonicOrder": true,
+      "trailingSlashText": "/",
+      "wsBarHeight": 52,
+      "projBarHeight": 52,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": false
+    },
+    "tabletMetrics": {
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "overflow": false
+    },
+    "mobileMetrics": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": false,
+      "newIssueWidth": 44,
+      "newIssueHeight": 44,
+      "labelHidden": true,
+      "mobileCurrentCount": 0
+    },
+    "mobileHomeOverflow": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": false
+    },
+    "viewerControlsHidden": true
+  },
+  "screenshots": [
+    "workspace-home-clean-sidebar-light-1440x900.png",
+    "workspace-home-clean-sidebar-dark-1440x900.png",
+    "workspace-dropdown-settings-open-1440x900.png",
+    "project-board-slash-buttons-new-issue-expanded-1440x900.png",
+    "project-board-slash-buttons-new-issue-collapsed-1440x900.png",
+    "project-board-slash-buttons-dark-1440x900.png",
+    "topbar-new-issue-modal-open-1440x900.png",
+    "shell-tablet-768x1024.png",
+    "shell-mobile-390x844.png"
+  ]
+}

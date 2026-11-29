@@ -1,0 +1,180 @@
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-573-Shell-Cleanup---Topbar-New-Issue-self-ea9d05df/kanban/web
+> vitest run --coverage src/app src/styles/tokens.test.ts src/styles/__tests__/cssTokensAudit.test.ts
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-573-Shell-Cleanup---Topbar-New-Issue-self-ea9d05df/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/app/Breadcrumb.test.tsx (10 tests) 742ms
+   ✓ Breadcrumb (KAN-568) (10)
+     ✓ renders EntityAvatar workspace link, project split control, and current section with count badge 351ms
+ ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 1153ms
+   ✓ LayoutSwitcher Component Interactive & Accessibility Behaviors (8)
+     ✓ renders with all 5 layout options in radiogroup and mobile button 448ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx (9 tests) 796ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN365.test.tsx (7 tests) 1346ms
+   ✓ Menu & View Toolbar Consolidation Suite (KAN-365) (7)
+     ✓ Test Case 1: Unified View Toolbar Filter & State Popover Consistency Across Layouts (2)
+       ✓ propagates state and facet changes consistently across toolbars and renders active chips 319ms
+ ✓ src/app/__tests__/AboutNavigation.test.tsx (5 tests) 912ms
+   ✓ About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) (5)
+     ✓ Topbar renders ℹ️ About 👍kanban menu item above final logout divider 497ms
+ ✓ src/app/ShortcutsCheatSheetModal.test.tsx (5 tests) 661ms
+   ✓ ShortcutsCheatSheetModal (5)
+     ✓ renders all shortcut categories and entries when open 434ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 1152ms
+   ✓ Menu & Navigation Consolidation Suite (KAN-318) (10)
+     ✓ 3. Topbar Avatar Menu Consolidation (2)
+       ✓ renders server admin studio navigation entries including OAuth, Imports, and Diagnostics 571ms
+ ✓ src/App.test.tsx (10 tests) 1295ms
+   ✓ App component (10)
+     ✓ renders MediaStory, IssuesWorkspaceRoute, and DrawerStory on /__dev routes 548ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN364.test.tsx (7 tests) 2402ms
+   ✓ Menu & Navigation Consolidation Suite - KAN-364 (7)
+     ✓ 1. Sidebar project tree expands with clear, high-density hierarchy without vertical bloat (2)
+       ✓ renders project tree with high-density hierarchy and enables layout switching via Topbar without tree bloat 877ms
+     ✓ 2. Modules link is conditionally hidden when modules are disabled on the project (2)
+       ✓ renders Modules link when modulesEnabled is true 399ms
+       ✓ completely unmounts Modules link from DOM when modulesEnabled is false 311ms
+ ✓ src/app/HeaderPills.test.tsx (11 tests) 802ms
+   ✓ HeaderPills (11)
+     ✓ renders ⚠️ warning pill only in standalone mode with exact copy and ephemeral warning 492ms
+ ✓ src/app/LayoutSwitcher.test.tsx (8 tests) 909ms
+   ✓ LayoutSwitcher (8)
+     ✓ renders radiogroup with all 5 layout options 459ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 2650ms
+   ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
+     ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
+       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 855ms
+     ✓ Test Case 2: Workspace Settings Deduplication and Sidebar Workspace Header Gear (2)
+       ✓ renders direct gear button in Sidebar header for workspace admins and maintains Topbar avatar link 398ms
+       ✓ omits workspace settings gear in Sidebar header and Topbar avatar for standard members 384ms
+     ✓ Test Case 3: AI Studio Server vs Workspace Consolidation, Redirect and About Integrity (4)
+       ✓ preserves clean About 👍kanban links across Topbar, Sidebar, and Personal Settings 703ms
+ ✓ src/app/shellPanels.test.tsx (4 tests) 666ms
+   ✓ shellPanels (4)
+     ✓ calls announce("Panel not available yet") when opening an unregistered panel 510ms
+ ✓ src/app/__tests__/MobileBrowserErgonomics.test.tsx (4 tests) 660ms
+ ✓ src/app/Topbar.test.tsx (27 tests) 6169ms
+   ✓ Topbar (27)
+     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 546ms
+     ✓ navigates via avatar menu admin links and closes menu on click 2058ms
+     ✓ closes avatar menu when clicking navigation links or clicking outside 584ms
+     ✓ resolveDisplayHandle and user profile rendering (KANBA-210) (14)
+       ✓ covers clicking personal, workspace, admin MCP and storage links in avatar menu 310ms
+ ✓ src/app/routesEdgeCoverage.test.tsx (21 tests) 3432ms
+   ✓ DevStoryRoute branches (12)
+     ✓ renders component for path /__dev/tokens 491ms
+   ✓ ProjectRouteContainer guard branches (4)
+     ✓ renders NotFoundView on 404 project response 340ms
+   ✓ ProjectCyclesView and ProjectModulesView status and date error branches (5)
+     ✓ renders all cycle status labels and handles date ordering validation error 418ms
+ ✓ src/app/AppShell.test.tsx (12 tests) 4652ms
+   ✓ AppShell (12)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 882ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 777ms
+     ✓ renders with all optional props passed explicitly 460ms
+     ✓ covers computeCurrentSection branches and kb:open-manage-access events 376ms
+     ✓ toggles sidebar collapse state via [ shortcut and header buttons 758ms
+     ✓ KAN-58: Topbar & Hamburger Always Accessible Above Ticket Views and auto-closes mobile sidebar on resize 439ms
+     ✓ KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW 403ms
+ ✓ src/app/shortcuts.test.ts (11 tests) 73ms
+ ✓ src/app/useActiveWorkspace.test.tsx (8 tests) 204ms
+ ✓ src/app/__tests__/documentTitle.test.ts (18 tests) 77ms
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 27ms
+ ✓ src/app/useSystemStatus.test.tsx (4 tests) 198ms
+ ✓ src/app/routesDeepCoverage.test.tsx (23 tests) 4146ms
+   ✓ routesDeepCoverage (23)
+     ✓ ProjectCyclesView detailed branches (1)
+       ✓ covers status labels, date validation, create, edit, complete rollover, and delete 827ms
+     ✓ Placeholders and misc views (12)
+       ✓ covers DevStoryRoute for all developer story paths and fallback 1572ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 4448ms
+   ✓ Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KAN-362) (42)
+     ✓ 1. AdminStudioSubnav Component Coverage & WCAG Attributes (15)
+       ✓ renders all 9 tabs with navigation aria-label and accessible markup in router 516ms
+     ✓ 2. Topbar Avatar Menu Consolidation & Role Gating (21)
+       ✓ renders complete consolidated admin studio options for Server + Workspace Admin 354ms
+ ✓ src/styles/tokens.test.ts (4 tests) 11ms
+ ✓ src/app/browserQaCoverageBooster.test.tsx (12 tests) 5259ms
+   ✓ Browser QA Branch Coverage Booster (12)
+     ✓ suggestProjectIdentifier & CreateProjectModal branches (2)
+       ✓ covers validation errors, nested error detail, fallback status error, non-Error throw, Escape, and scrim click 473ms
+     ✓ useSessionGuard & ensureSessionCsrfToken branches (4)
+       ✓ covers CommandPalette focus restore, global Escape, and LayoutSwitcher fallback config 365ms
+     ✓ routes.tsx views & WorkspaceHomeView branches (5)
+       ✓ covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode 2559ms
+       ✓ covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory) 1064ms
+       ✓ covers AdminDiagnosticsStudio all panels, probes, WS lifecycle, config filters, and IssueSurface placeholderData cache lookup 536ms
+ ✓ src/app/CommandPalette.test.tsx (33 tests) 10267ms
+   ✓ CommandPalette (33)
+     ✓ renders dialog, combobox, and options when isOpen is true 415ms
+     ✓ executes navigation and theme commands on select 528ms
+     ✓ performs live hybrid search across issues, docs, pages, and stickies 392ms
+     ✓ covers sticky without project and issue without key in search results 410ms
+     ✓ handles live search fetch rejection gracefully 328ms
+     ✓ handles live search with empty title, snippet, summary fallbacks and items null 948ms
+     ✓ covers clicking navigation and action commands and backdrop click 3663ms
+     ✓ covers search edge cases: empty items, keyless issue navigation, duplicate keys, and tab trapping 339ms
+     ✓ handles live search debounce reset and deduplication with seen keys 447ms
+ ✓ src/app/Sidebar.test.tsx (37 tests) 10489ms
+   ✓ Sidebar (37)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 1098ms
+     ✓ collapses and expands project subitems section 354ms
+     ✓ sets aria-current on active workspace and project subitem links 2332ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 986ms
+     ✓ covers CreateProjectModal onCreated callback duplicate and modules_enabled branches 493ms
+     ✓ fetches workspaces, toggles dropdown menu, switches workspace, and opens CreateWorkspaceModal 466ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 546ms
+     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 428ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 475ms
+     ✓ KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji 303ms
+ ✓ src/app/routes.test.tsx (42 tests) 9798ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 2179ms
+     ✓ normalizes ?layout=<script> to list via navigate replace 675ms
+     ✓ focuses #main when skip link is clicked 703ms
+     ✓ renders various project routes, auth routes, and dev story routes 1206ms
+     ✓ fetches project metadata and applies modules_enabled 523ms
+     ✓ renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal 305ms
+   ✓ IssuesWorkspaceRoute (27)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 508ms
+ ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 15362ms
+   ✓ Phase 5 Branch Coverage Booster (27)
+     ✓ 4. CreateWorkspaceModal (2)
+       ✓ covers modal open/close, validation, error shapes, and successful creation 1067ms
+     ✓ 5. routes.tsx views & helpers (2)
+       ✓ renders static route views and DevStoryRoute branches 1207ms
+       ✓ renders WorkspaceHomeView, DraftsWorkspaceView, YourWorkView, Cycles, Modules, Views, StandaloneStatusRoute 362ms
+     ✓ 6. ListView (1)
+       ✓ covers empty state, filter popover, search/state/priority/groupBy, keyboard nav, and load more 767ms
+     ✓ 7. AuthStudioPage & 8. AuthCardEditorDrawer (3)
+       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 2896ms
+       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 3222ms
+     ✓ 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi (9)
+       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1300ms
+       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 655ms
+       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 457ms
+       ✓ covers AuthStudioPage error branches and empty users list 502ms
+       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1505ms
+
+ Test Files  30 passed (30)
+      Tests  441 passed (441)
+   Start at  17:01:44
+   Duration  21.78s (tests 46%, environment 27%, import 14%, transform 11%, worker 1%)
+
+    Isolate  30 workers spawned · ~2.21s startup each (spawn + environment, per file)
+             at least ~1.28s faster with isolate: false - reuses workers across files instead of one per file
+
+ % Coverage report from v8
+----------------|---------|----------|---------|---------|----------------------
+File            | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s    
+----------------|---------|----------|---------|---------|----------------------
+All files       |   98.47 |    95.14 |   98.87 |   99.46 |                      
+ AppShell.tsx   |     100 |    96.78 |     100 |     100 | 192-204,280,356,384  
+ Breadcrumb.tsx |   97.29 |    95.83 |     100 |     100 | 148-154,187          
+ Sidebar.tsx    |   97.93 |    93.91 |    97.8 |    98.9 | 784,811-812,1570     
+ Topbar.tsx     |   98.57 |    95.97 |     100 |     100 | ...1,248,295,425,452 
+----------------|---------|----------|---------|---------|----------------------

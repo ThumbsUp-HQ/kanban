@@ -1,0 +1,2174 @@
+diff --git a/kanban/web/e2e/app/shell.spec.ts b/kanban/web/e2e/app/shell.spec.ts
+index 3f415b90..03136dce 100644
+--- a/kanban/web/e2e/app/shell.spec.ts
++++ b/kanban/web/e2e/app/shell.spec.ts
+@@ -21,12 +21,61 @@ import { mockApi, loadFixture } from '../support/mockApi';
+ 
+ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () => {
+   test.beforeEach(async ({ page }) => {
++    const meAdam = loadFixture('me-adam');
++    const issuesKan = loadFixture('issues-kan');
++    const projectKan = {
++      ...loadFixture<Record<string, unknown>>('project-kan'),
++      id: '01a1e706-8153-72a8-a253-2f44444546bc',
++      identifier: 'KAN',
++    };
++    const standaloneStatus = {
++      ...loadFixture<Record<string, unknown>>('system-status-standalone'),
++      persistent_volume: false,
++    };
+     await mockApi(page, {
+-      'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
+-      'GET /api/v1/projects/KAN': { json: loadFixture('project-kan') },
++      'GET /api/v1/auth/session': {
++        json: {
++          authenticated: true,
++          aal_level: 2,
++          csrf_token: 'test-csrf-token',
++          user: meAdam,
++        },
++      },
++      'GET /api/v1/setup/status': {
++        json: { initialized: true, is_initialized: true, requires_setup: false },
++      },
++      'GET /api/v1/system/status': { json: standaloneStatus },
++      'GET /api/v1/workspaces': {
++        json: {
++          items: [{ id: 'ws-default', slug: 'kanban', name: 'General', is_current: true }],
++          active_workspace_id: 'ws-default',
++        },
++      },
++      'GET /api/v1/projects': { json: { items: [projectKan] } },
++      'GET /api/v1/projects/KAN': { json: projectKan },
++      'GET /api/v1/projects/:key/issues': { json: issuesKan },
++      'GET /api/v1/projects/:key/states': {
++        json: {
++          items: [
++            { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++            { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++            { id: 'state-done', name: 'Done', group: 'completed' },
++          ],
++        },
++      },
++      'GET /api/v1/projects/:key/views': { json: { items: [] } },
++      'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++      'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++      'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++      'GET /api/v1/projects/:key/members': { json: { items: [] } },
++      'GET /api/v1/search': { json: { issues: [], docs: [], results: [] } },
++      'GET /api/v1/workspaces/:ws/access-manifest': { json: loadFixture('access-project-kan') },
++      'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
+       'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
+-      'GET /api/v1/issues': { json: loadFixture('issues-kan') },
+-      'GET /api/v1/users/me': { json: loadFixture('me-adam') },
++      'GET /api/v1/issues': { json: issuesKan },
++      'GET /api/v1/users/me': { json: meAdam },
++      'GET /api/v1/auth/me': { json: meAdam },
++      'GET /api/v1/me': { json: meAdam },
+     });
+   });
+ 
+@@ -112,7 +161,7 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () =>
+     });
+   });
+ 
+-  test('02: sidebar navigation items, workspace branding, and new work item button', async ({
++  test('02: sidebar navigation items, workspace branding, and topbar new issue button', async ({
+     page,
+   }, testInfo) => {
+     await page.goto('/projects/KAN/issues');
+@@ -124,10 +173,11 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () =>
+     }
+ 
+     const brand = page.locator('.kb-workspace-switcher');
+-    const newItemBtn = page.locator('.kb-new-item-btn');
++    const newItemBtn = page.getByTestId('topbar-new-issue-btn');
+     const projectSubitems = page.locator('.kb-project-subitems');
+ 
+     await expect(brand).toBeVisible();
++    await expect(page.locator('.kb-new-item-btn')).toHaveCount(0);
+     await expect(newItemBtn).toBeVisible();
+     await expect(projectSubitems).toBeVisible();
+ 
+@@ -137,17 +187,17 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () =>
+         {
+           selector: '.kb-workspace-switcher',
+           label: 'Workspace Brand',
+-          note: 'Literal [👍] 👍kanban branding with switcher menu anchor',
++          note: 'Workspace branding with switcher menu anchor',
+         },
+         {
+-          selector: '.kb-new-item-btn',
+-          label: 'New Item Action',
+-          note: '+ New work item dispatches kb:create-issue event',
++          selector: '[data-testid="topbar-new-issue-btn"]',
++          label: 'New Issue Action',
++          note: '+ New Issue in Topbar dispatches kb:create-issue event',
+         },
+         {
+           selector: '.kb-project-subitems',
+           label: 'Project Subitems',
+-          note: 'Work Items, Cycles, Modules, Views, and Docs (Pages)',
++          note: 'Work Items, Cycles, Modules, and Docs',
+         },
+       ],
+     });
+@@ -279,29 +329,29 @@ test.describe('AppShell E2E & Visual Verification (KB-P3-34, KANBA-104)', () =>
+     });
+   });
+ 
+-  test('06: access transparency pill hover showing user and group counts', async ({
++  test('06: sidebar access inspector opens showing user and group counts', async ({
+     page,
+   }, testInfo) => {
+     await page.goto('/projects/KAN/issues');
+     await page.waitForLoadState('networkidle');
+ 
+-    const accessPill = page.locator('.emoji-hint', { hasText: '🛡️' }).first();
+-    await expect(accessPill).toBeVisible();
++    if (testInfo.project.name !== 'desktop') {
++      await page.locator('.kb-topbar-hamburger').click();
++      await expect(page.locator('.kb-sidebar-overlay')).toBeVisible();
++    }
+ 
+-    await accessPill.hover();
+-    const popover = page.locator('.emoji-hint-popup');
++    const accessBtn = page.getByTestId('sidebar-workspace-access');
++    await expect(accessBtn).toBeVisible();
++    await accessBtn.click();
++
++    const popover = page.locator('div.access-inspector[role="dialog"]');
+     await expect(popover).toBeVisible();
+ 
+     await annotatedScreenshot(page, testInfo, {
+       name: '06-access-pill-hover',
+       annotations: [
+         {
+-          selector: '.emoji-hint:has-text("🛡️")',
+-          label: 'Access Pill',
+-          note: 'Shows current permission scope and collaborator count',
+-        },
+-        {
+-          selector: '.emoji-hint-popup',
++          selector: 'div.access-inspector[role="dialog"]',
+           label: 'Access Details',
+           note: 'Explicit user, group, agent counts and redacted external notice',
+         },
+diff --git a/kanban/web/e2e/qa/kan-564-epic-walkthrough.spec.ts b/kanban/web/e2e/qa/kan-564-epic-walkthrough.spec.ts
+index 1befa8a4..072d852e 100644
+--- a/kanban/web/e2e/qa/kan-564-epic-walkthrough.spec.ts
++++ b/kanban/web/e2e/qa/kan-564-epic-walkthrough.spec.ts
+@@ -503,7 +503,8 @@ test.describe('KAN-564: Epic Roll-Up Integrated Walkthrough', () => {
+     expect(scroll0.workspaceBar.top).toBe(0);
+     expect(scroll0.projectBar.height).toBe(52);
+     expect(scroll0.projectBar.top).toBe(52);
+-    expect(scroll0.actionBar.top).toBeGreaterThanOrEqual(104);
++    expect(scroll0.actionBar.height).toBe(-1);
++    await expect(page.getByTestId('topbar-new-issue-btn')).toBeVisible();
+     await page.screenshot({
+       path: resolve(SCREENSHOTS_DIR, 'e2e-04-sidebar-expanded-scroll0-1440x900.png'),
+     });
+diff --git a/kanban/web/e2e/shell-cleanup-topbar-new-issue.spec.ts b/kanban/web/e2e/shell-cleanup-topbar-new-issue.spec.ts
+new file mode 100644
+index 00000000..55be2f7d
+--- /dev/null
++++ b/kanban/web/e2e/shell-cleanup-topbar-new-issue.spec.ts
+@@ -0,0 +1,502 @@
++/**
++ * Playwright E2E & Visual Verification for KAN-573:
++ * - Remove Sidebar Gear & Idle "Select a project"
++ * - Move Workspace Settings into WORKSPACE nav (keeping dropdown link)
++ * - Remove Sidebar "+ New work item" action bar
++ * - Replace "/ Work Items {LayoutSwitcher}" with "/ {LayoutSwitcher}" on project issues routes
++ * - Add "+ New Issue" primary button to Topbar with capability gating & cross-route navigation
++ */
++
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import type { Page } from '@playwright/test';
++import { test, expect } from './support/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const QA_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-573');
++const SCREENSHOTS_DIR = resolve(QA_DIR, 'screenshots');
++
++const PROJECT_KAN_UUID = '01a1e706-8153-72a8-a253-2f44444546bc';
++
++function getKan573Handlers(role: 'admin' | 'viewer' = 'admin'): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const accessKan = loadFixture<Record<string, unknown>>('access-project-kan');
++
++  const meUser =
++    role === 'admin'
++      ? {
++          ...meAdam,
++          id: 'user-adam',
++          handle: '@adam',
++          display_name: 'Adam Outler',
++          email: 'adam@example.com',
++          is_server_admin: true,
++          is_workspace_admin: true,
++          workspace_role: 'WORKSPACE_ADMIN',
++          workspace_capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++        }
++      : {
++          ...meAdam,
++          id: 'user-viewer',
++          handle: '@viewer',
++          display_name: 'Read Only Viewer',
++          email: 'viewer@example.com',
++          is_server_admin: false,
++          is_workspace_admin: false,
++          workspace_role: 'VIEWER',
++          workspace_capabilities: ['VIEW'],
++        };
++
++  const projectCatalog = [
++    {
++      id: PROJECT_KAN_UUID,
++      identifier: 'KAN',
++      name: 'Kanban Platform',
++      description_markdown: 'Core agent-first Kanban board, tickets, and workflows.',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      workspace_id: 'ws-default',
++      workspace_name: 'General',
++      workspace_slug: 'default',
++      workspace_icon_type: 'emoji',
++      workspace_icon_emoji: '👍',
++      workspace_icon_url: null,
++      modules_enabled: true,
++      is_project_admin: role === 'admin',
++      capabilities: role === 'admin' ? ['ADMIN', 'EDIT', 'VIEW'] : ['VIEW'],
++    },
++    {
++      id: '01a1e706-8153-72a8-a253-2f44444546bd',
++      identifier: 'SEC',
++      name: 'Security Vault',
++      description_markdown: 'Hardened identity and access controls.',
++      icon_type: 'emoji',
++      icon_emoji: '🛡️',
++      icon_url: null,
++      workspace_id: 'ws-default',
++      workspace_name: 'General',
++      workspace_slug: 'default',
++      workspace_icon_type: 'emoji',
++      workspace_icon_emoji: '👍',
++      workspace_icon_url: null,
++      modules_enabled: true,
++      is_project_admin: role === 'admin',
++      capabilities: role === 'admin' ? ['ADMIN', 'EDIT', 'VIEW'] : ['VIEW'],
++    },
++  ];
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: meUser },
++    'GET /api/v1/auth/me': { json: meUser },
++    'GET /api/v1/me': { json: meUser },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: meUser,
++        csrf_token: 'csrf-token-kan-573',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-default',
++          name: 'General',
++          slug: 'default',
++          is_current: true,
++          role: role === 'admin' ? 'WORKSPACE_ADMIN' : 'VIEWER',
++          icon_type: 'emoji',
++          icon_emoji: '👍',
++          icon_url: null,
++        },
++        {
++          id: 'ws-ops',
++          name: 'Operations',
++          slug: 'operations',
++          is_current: false,
++          role: role === 'admin' ? 'WORKSPACE_ADMIN' : 'VIEWER',
++          icon_type: 'letters',
++          icon_emoji: null,
++          icon_url: null,
++        },
++      ],
++    },
++    'GET /api/v1/projects': { json: { items: projectCatalog } },
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      const found = projectCatalog.find((p) => p.identifier === key) ?? projectCatalog[0];
++      return {
++        json: {
++          ...projectKan,
++          ...found,
++          key: found?.identifier ?? key,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: {
++        items: [
++          { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++          { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++          { id: 'state-done', name: 'Done', group: 'completed' },
++        ],
++      },
++    },
++    'GET /api/v1/projects/:key/docs': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs/tree': { json: [] },
++    'GET /api/v1/docs/:doc_ref/tree': { json: [] },
++    'GET /api/v1/projects/:key/pages': { json: { items: [] } },
++    'GET /api/v1/projects/:key/views': { json: { items: [] } },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++    'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++    'GET /api/v1/projects/:key/members': { json: { items: [] } },
++    [`GET /api/v1/objects/${PROJECT_KAN_UUID}/access`]: {
++      json: {
++        ...accessKan,
++        object_type: 'PROJECT',
++        canonical_key: 'KAN',
++        caller_capabilities: role === 'admin' ? ['VIEW', 'EDIT', 'ADMIN', 'SHARE'] : ['VIEW'],
++      },
++    },
++    'GET /api/v1/objects/:id/access': {
++      json: {
++        ...accessKan,
++        object_type: 'PROJECT',
++        canonical_key: 'KAN',
++        caller_capabilities: role === 'admin' ? ['VIEW', 'EDIT', 'ADMIN', 'SHARE'] : ['VIEW'],
++      },
++    },
++    'GET /api/v1/issues': { json: issuesKan },
++  };
++}
++
++async function setTopbarTheme(page: Page, themeName: 'Light' | 'Dark'): Promise<void> {
++  await page.getByTestId('topbar-avatar-button').click();
++  await page.getByRole('menuitemradio', { name: new RegExp(themeName, 'i') }).click();
++  await expect(page.locator('html')).toHaveAttribute('data-theme', themeName.toLowerCase());
++}
++
++async function applyLinuxPlatform(page: Page): Promise<void> {
++  await page.addInitScript(() => {
++    Object.defineProperty(navigator, 'userAgentData', {
++      value: { platform: 'Linux' },
++      configurable: true,
++    });
++    Object.defineProperty(navigator, 'platform', {
++      value: 'Linux x86_64',
++      configurable: true,
++    });
++    Object.defineProperty(navigator, 'userAgent', {
++      value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
++      configurable: true,
++    });
++  });
++}
++
++test.describe('KAN-573: Shell Cleanup & Topbar + New Issue Verification', () => {
++  test('verifies clean sidebar, / {LayoutSwitcher}, + New Issue in Topbar, cross-route creation, gating, and responsive views', async ({
++    page,
++    browser,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(90000);
++
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++
++    const consoleErrors: string[] = [];
++    const pageErrors: string[] = [];
++    page.on('console', (msg) => {
++      if (msg.type() === 'error') {
++        const text = msg.text();
++        if (
++          !text.startsWith('The source list for the Content Security Policy directive') &&
++          !text.includes('WebSocket connection to') &&
++          !text.includes('Error during WebSocket handshake')
++        ) {
++          consoleErrors.push(text);
++        }
++      }
++    });
++    page.on('pageerror', (err) => {
++      pageErrors.push(err.message);
++    });
++
++    await applyLinuxPlatform(page);
++    await mockApi(page, getKan573Handlers('admin'));
++    await page.route('**/sse*', async (route) => {
++      await route.fulfill({
++        status: 200,
++        contentType: 'text/event-stream',
++        body: 'retry: 60000\n\n',
++      });
++    });
++
++    // 1. Workspace Home (/) Light 1440x900: clean sidebar without gear, Select a project, or + New work item
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/');
++    await expect(page.getByTestId('sidebar-workspace-bar')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-settings-gear')).toHaveCount(0);
++    await expect(page.getByTestId('sidebar-project-bar')).toHaveCount(0);
++    await expect(page.getByRole('button', { name: 'Select a project' })).toHaveCount(0);
++    await expect(page.getByTestId('sidebar-action-bar')).toHaveCount(0);
++    await expect(page.getByTestId('sidebar-new-item-btn')).toHaveCount(0);
++
++    await expect(page.getByTestId('sidebar-workspace-access')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-settings-link')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-settings-link')).toHaveAttribute('href', '/workspaces/settings');
++    await expect(page.getByTestId('breadcrumb-current-section')).toHaveText('Workspace Home');
++    await expect(page.getByTestId('topbar-new-issue-btn')).toBeVisible();
++
++    const homeMetrics = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth,
++      innerWidth: window.innerWidth,
++      overflow: document.documentElement.scrollWidth > window.innerWidth,
++      inlineStyleCount: document.querySelectorAll('.kb-sidebar [style], .kb-topbar [style]').length,
++    }));
++    expect(homeMetrics.overflow).toBe(false);
++    expect(homeMetrics.inlineStyleCount).toBe(0);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-home-clean-sidebar-light-1440x900.png'),
++    });
++
++    // 2. Workspace Home (/) Dark 1440x900
++    await setTopbarTheme(page, 'Dark');
++    await page.waitForTimeout(100);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-home-clean-sidebar-dark-1440x900.png'),
++    });
++    await setTopbarTheme(page, 'Light');
++
++    // 3. Workspace dropdown open showing Workspace Settings
++    await page.getByTestId('sidebar-workspace-switcher-btn').click();
++    const wsDropdown = page.getByTestId('sidebar-workspace-dropdown');
++    await expect(wsDropdown).toBeVisible();
++    await expect(wsDropdown).toContainText('Workspace Settings');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-dropdown-settings-open-1440x900.png'),
++    });
++    await page.keyboard.press('Escape');
++    await expect(wsDropdown).toHaveCount(0);
++
++    // 4. Click + New Issue from Workspace Home (/) -> navigates to /projects/KAN/issues and opens modal
++    await page.getByTestId('topbar-new-issue-btn').click();
++    await page.waitForURL(/\/projects\/KAN\/issues/);
++    const quickCreateFromHome = page.getByTestId('quick-create-modal');
++    await expect(quickCreateFromHome).toBeVisible();
++    await page.keyboard.press('Escape');
++    await expect(quickCreateFromHome).toHaveCount(0);
++
++    // 5. Project Board (/projects/KAN/issues?layout=board) Light 1440x900
++    await page.goto('/projects/KAN/issues?layout=board');
++    await expect(page.getByTestId('sidebar-project-bar')).toBeVisible();
++    await expect(page.getByTestId('sidebar-project-link')).toContainText('Kanban Platform');
++    await expect(page.getByTestId('breadcrumb-current-section')).toHaveCount(0);
++    await expect(page.locator('.kb-breadcrumb-desktop')).not.toContainText('Work Items');
++    await expect(page.locator('.kb-topbar-views')).toBeVisible();
++    await expect(page.getByTestId('topbar-new-issue-btn')).toBeVisible();
++
++    const boardBoxMetrics = await page.evaluate(() => {
++      const breadcrumb = document.querySelector('.kb-breadcrumb')?.getBoundingClientRect();
++      const layoutSwitcher = document.querySelector('.kb-layout-switcher')?.getBoundingClientRect();
++      const newIssueBtn = document.querySelector('[data-testid="topbar-new-issue-btn"]')?.getBoundingClientRect();
++      const searchBtn = document.querySelector('[data-testid="topbar-system-search-trigger"]')?.getBoundingClientRect();
++      const bell = document.querySelector('[data-testid="notifications-bell"]')?.getBoundingClientRect();
++      const meMenu = document.querySelector('[data-testid="topbar-avatar-button"]')?.getBoundingClientRect();
++      const wsBar = document.querySelector('[data-testid="sidebar-workspace-bar"]')?.getBoundingClientRect();
++      const projBar = document.querySelector('[data-testid="sidebar-project-bar"]')?.getBoundingClientRect();
++      const separators = Array.from(document.querySelectorAll('.kb-breadcrumb-desktop .kb-breadcrumb-separator'));
++      const lastSeparator = separators[separators.length - 1];
++      const trailingSlashText = lastSeparator ? lastSeparator.textContent.trim() : '';
++
++      const coords = {
++        breadcrumbX: breadcrumb ? Math.round(breadcrumb.x) : -1,
++        layoutSwitcherX: layoutSwitcher ? Math.round(layoutSwitcher.x) : -1,
++        newIssueX: newIssueBtn ? Math.round(newIssueBtn.x) : -1,
++        systemSearchX: searchBtn ? Math.round(searchBtn.x) : -1,
++        bellX: bell ? Math.round(bell.x) : -1,
++        meMenuX: meMenu ? Math.round(meMenu.x) : -1,
++      };
++      const monotonicOrder =
++        coords.breadcrumbX >= 0 &&
++        coords.breadcrumbX < coords.layoutSwitcherX &&
++        coords.layoutSwitcherX < coords.newIssueX &&
++        coords.newIssueX < coords.systemSearchX &&
++        coords.systemSearchX < coords.bellX &&
++        coords.bellX < coords.meMenuX;
++
++      return {
++        coords,
++        monotonicOrder,
++        trailingSlashText,
++        wsBarHeight: wsBar ? Math.round(wsBar.height) : -1,
++        projBarHeight: projBar ? Math.round(projBar.height) : -1,
++        scrollWidth: document.documentElement.scrollWidth,
++        innerWidth: window.innerWidth,
++        overflow: document.documentElement.scrollWidth > window.innerWidth,
++      };
++    });
++
++    expect(boardBoxMetrics.monotonicOrder).toBe(true);
++    expect(boardBoxMetrics.trailingSlashText).toBe('/');
++    expect(boardBoxMetrics.wsBarHeight).toBe(52);
++    expect(boardBoxMetrics.projBarHeight).toBe(52);
++    expect(boardBoxMetrics.overflow).toBe(false);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-board-slash-buttons-new-issue-expanded-1440x900.png'),
++    });
++
++    // 6. Contract sidebar on project board -> [👍] / [KA] Kanban Platform ▾ / {LayoutSwitcher} [+ New Issue]
++    await page.getByTestId('sidebar-collapse-btn').click();
++    await expect(page.getByTestId('topbar-expand-sidebar-btn')).toBeVisible();
++    await page.waitForTimeout(250);
++    await expect(page.locator('.kb-sidebar')).toHaveCSS('width', '0px');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-board-slash-buttons-new-issue-collapsed-1440x900.png'),
++    });
++
++    // Re-expand sidebar
++    await page.getByTestId('topbar-expand-sidebar-btn').click();
++    await page.waitForTimeout(250);
++    await expect(page.locator('.kb-sidebar')).toHaveCSS('width', '256px');
++
++    // 7. Project Board Dark 1440x900
++    await setTopbarTheme(page, 'Dark');
++    await page.waitForTimeout(100);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-board-slash-buttons-dark-1440x900.png'),
++    });
++    await setTopbarTheme(page, 'Light');
++
++    // 8. Click + New Issue in Topbar on Board -> opens QuickCreateIssueModal in place
++    await page.getByTestId('topbar-new-issue-btn').click();
++    const quickCreateOnBoard = page.getByTestId('quick-create-modal');
++    await expect(quickCreateOnBoard).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-new-issue-modal-open-1440x900.png'),
++    });
++    await page.keyboard.press('Escape');
++    await expect(quickCreateOnBoard).toHaveCount(0);
++
++    // 9. Tablet 768x1024
++    await page.setViewportSize({ width: 768, height: 1024 });
++    await page.waitForTimeout(150);
++    const tabletMetrics = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth,
++      innerWidth: window.innerWidth,
++      overflow: document.documentElement.scrollWidth > window.innerWidth,
++    }));
++    expect(tabletMetrics.overflow).toBe(false);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'shell-tablet-768x1024.png'),
++    });
++
++    // 10. Mobile 390x844 -> compact circular 44x44 + button, mobile breadcrumb omits "Work Items", zero overflow
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.waitForTimeout(150);
++    const mobileMetrics = await page.evaluate(() => {
++      const btn = document.querySelector('[data-testid="topbar-new-issue-btn"]')?.getBoundingClientRect();
++      const label = document.querySelector('.kb-topbar-new-issue-label');
++      const mobileCurrent = document.querySelector('.kb-breadcrumb-mobile .kb-breadcrumb-current');
++      return {
++        scrollWidth: document.documentElement.scrollWidth,
++        innerWidth: window.innerWidth,
++        overflow: document.documentElement.scrollWidth > window.innerWidth,
++        newIssueWidth: btn ? Math.round(btn.width) : 0,
++        newIssueHeight: btn ? Math.round(btn.height) : 0,
++        labelHidden: label ? window.getComputedStyle(label).display === 'none' : false,
++        mobileCurrentCount: mobileCurrent ? 1 : 0,
++      };
++    });
++    expect(mobileMetrics.overflow).toBe(false);
++    expect(mobileMetrics.newIssueWidth).toBeGreaterThanOrEqual(44);
++    expect(mobileMetrics.newIssueHeight).toBeGreaterThanOrEqual(44);
++    expect(mobileMetrics.labelHidden).toBe(true);
++    expect(mobileMetrics.mobileCurrentCount).toBe(0);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'shell-mobile-390x844.png'),
++    });
++
++    // Also verify Workspace Home (/) at 390x844 has 0px horizontal overflow
++    await page.goto('/');
++    await page.waitForTimeout(100);
++    const mobileHomeOverflow = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth,
++      innerWidth: window.innerWidth,
++      overflow: document.documentElement.scrollWidth > window.innerWidth,
++    }));
++    expect(mobileHomeOverflow.overflow).toBe(false);
++
++    // 11. Viewer capability gating check in separate clean context
++    const viewerContext = await browser.newContext({
++      viewport: { width: 1440, height: 900 },
++      reducedMotion: 'reduce',
++      colorScheme: 'light',
++      locale: 'en-US',
++    });
++    const viewerPage = await viewerContext.newPage();
++    await mockApi(viewerPage, getKan573Handlers('viewer'));
++    await viewerPage.route('**/sse*', async (route) => {
++      await route.fulfill({
++        status: 200,
++        contentType: 'text/event-stream',
++        body: 'retry: 60000\n\n',
++      });
++    });
++    const baseUrl = `http://127.0.0.1:${process.env.E2E_PORT ?? '4173'}`;
++    await viewerPage.goto(`${baseUrl}/projects/KAN/issues?layout=board`);
++    await expect(viewerPage.getByTestId('sidebar-workspace-bar')).toBeVisible();
++    await expect(viewerPage.getByTestId('topbar-new-issue-btn')).toHaveCount(0);
++    await expect(viewerPage.getByTestId('sidebar-workspace-settings-link')).toHaveCount(0);
++    await viewerContext.close();
++
++    expect(consoleErrors).toEqual([]);
++    expect(pageErrors).toEqual([]);
++
++    const evidence = {
++      ticket: 'KAN-573',
++      status: 'PASS',
++      consoleErrors: consoleErrors.length,
++      pageErrors: pageErrors.length,
++      assertions: {
++        homeMetrics,
++        boardBoxMetrics,
++        tabletMetrics,
++        mobileMetrics,
++        mobileHomeOverflow,
++        viewerControlsHidden: true,
++      },
++      screenshots: [
++        'workspace-home-clean-sidebar-light-1440x900.png',
++        'workspace-home-clean-sidebar-dark-1440x900.png',
++        'workspace-dropdown-settings-open-1440x900.png',
++        'project-board-slash-buttons-new-issue-expanded-1440x900.png',
++        'project-board-slash-buttons-new-issue-collapsed-1440x900.png',
++        'project-board-slash-buttons-dark-1440x900.png',
++        'topbar-new-issue-modal-open-1440x900.png',
++        'shell-tablet-768x1024.png',
++        'shell-mobile-390x844.png',
++      ],
++    };
++
++    writeFileSync(
++      resolve(QA_DIR, 'test-results.json'),
++      JSON.stringify(evidence, null, 2) + '\n',
++      'utf8',
++    );
++  });
++});
+diff --git a/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts b/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
+index a10ae9c2..9c9b5ae6 100644
+--- a/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
++++ b/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
+@@ -361,7 +361,7 @@ test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Sw
+     });
+     expect(mobileMetrics.overflow).toBe(false);
+     expect(mobileMetrics.mobileBreadcrumbVisible).toBe(true);
+-    expect(mobileMetrics.mobileBreadcrumbText).toBe('Work Items');
++    expect(mobileMetrics.mobileBreadcrumbText).toBe('');
+ 
+     await page.screenshot({
+       path: resolve(SCREENSHOTS_DIR, 'topbar-mobile-390x844.png'),
+diff --git a/kanban/web/e2e/workspace-project-nav-shell.spec.ts b/kanban/web/e2e/workspace-project-nav-shell.spec.ts
+index 4dd599a5..d79a2a3b 100644
+--- a/kanban/web/e2e/workspace-project-nav-shell.spec.ts
++++ b/kanban/web/e2e/workspace-project-nav-shell.spec.ts
+@@ -285,7 +285,8 @@ test.describe('KAN-569: Pinned 52px Workspace & Project Headings + Scroll Isolat
+     await expect(page.getByTestId('sidebar-workspace-bar')).toBeVisible();
+     await expect(page.getByTestId('sidebar-project-bar')).toBeVisible();
+     await expect(page.getByTestId('sidebar-project-link')).toContainText('Kanban Platform');
+-    await expect(page.getByTestId('sidebar-new-item-btn')).toBeVisible();
++    await expect(page.getByTestId('sidebar-new-item-btn')).toHaveCount(0);
++    await expect(page.getByTestId('topbar-new-issue-btn')).toBeVisible();
+ 
+     const scrollTop0Metrics = await measureSidebarGeometry(page);
+     expect(scrollTop0Metrics.workspaceBar.height).toBe(52);
+@@ -391,12 +392,12 @@ test.describe('KAN-569: Pinned 52px Workspace & Project Headings + Scroll Isolat
+     // 8. Workspace Home (/) no active project selected (1440x900)
+     await page.getByTestId('sidebar-workspace-home-link').click();
+     await expect(page).toHaveURL(/\/$/);
+-    await expect(page.getByRole('button', { name: 'Select a project' })).toBeVisible();
++    await expect(page.getByRole('button', { name: 'Select a project' })).toHaveCount(0);
++    await expect(page.getByTestId('sidebar-project-bar')).toHaveCount(0);
+     const homeSidebarMetrics = await measureSidebarGeometry(page);
+     expect(homeSidebarMetrics.workspaceBar.height).toBe(52);
+-    expect(homeSidebarMetrics.projectBar.height).toBe(52);
+     expect(homeSidebarMetrics.workspaceBar.top).toBe(0);
+-    expect(homeSidebarMetrics.projectBar.top).toBe(52);
++    expect(homeSidebarMetrics.projectBar.height).toBe(-1);
+     await page.screenshot({
+       path: resolve(SCREENSHOTS_DIR, 'sidebar-workspace-home-no-project-1440x900.png'),
+     });
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index 1e1abac2..f5a07a81 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -48,9 +48,10 @@ describe('AppShell', () => {
+     expect(document.getElementById('kb-surface-host')).toBeDefined();
+     expect(document.getElementById('kb-hint-root')).toBeDefined();
+ 
+-    // Topbar and Breadcrumb
+-    expect(screen.getAllByText('Work Items').length).toBeGreaterThan(0);
+-    expect(screen.getByText('(7)')).toBeDefined();
++    // Topbar and Breadcrumb (KAN-573: Work Items label omitted on project issues route; + New Issue in Topbar)
++    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
++    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
++    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
+   });
+ 
+   it('toggles mobile sidebar via hamburger button and closes it', () => {
+@@ -150,7 +151,7 @@ describe('AppShell', () => {
+     render(
+       <QueryClientProvider client={queryClient}>
+         <ThemeProvider>
+-          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <MemoryRouter initialEntries={['/projects/KAN/overview']}>
+             <AppShell
+               projectKey="KAN"
+               projectName="kanban"
+@@ -543,7 +544,7 @@ describe('AppShell', () => {
+     expect(wsLink.textContent).toContain('Default Workspace');
+     expect(wsLink.textContent).toContain('DW');
+     expect(screen.getByTestId('breadcrumb-project-link').textContent).toContain('Kanban Platform');
+-    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Work Items');
++    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+ 
+     act(() => {
+       window.dispatchEvent(new CustomEvent('kb:project-created'));
+@@ -563,5 +564,62 @@ describe('AppShell', () => {
+ 
+     expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
+     expect(screen.queryByTestId('breadcrumb-project-link')).toBeNull();
++    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
++    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
++  });
++
++  it('KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW', async () => {
++    const { ProjectRouteContext } = await import('./ProjectRouteContext');
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <ProjectRouteContext.Provider
++            value={{
++              projectKey: 'KAN',
++              projectName: 'Kanban Platform',
++              modulesEnabled: true,
++              capabilities: ['VIEW'],
++              isProjectAdmin: false,
++            }}
++          >
++            <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++              <AppShell projectKey="KAN" projectName="Kanban Platform" />
++            </MemoryRouter>
++          </ProjectRouteContext.Provider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
++    unmount();
++
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [{ identifier: 'KAN', name: 'Kanban Platform', capabilities: ['VIEW'] }],
++            }),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 200 }));
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++            <AppShell projectKey="KAN" projectName="Kanban Platform" />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await vi.waitFor(() => {
++      expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
++    });
+   });
+ });
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index e95db809..ecf73c03 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -47,6 +47,7 @@ import {
+   useDocumentTitle,
+ } from './documentTitle';
+ import type { TopbarUser } from './Topbar';
++import { useProjectRouteContext } from './ProjectRouteContext';
+ import './AppShell.css';
+ 
+ registerShellPanel('standalone', StandaloneStatusPanel);
+@@ -63,6 +64,7 @@ export interface AppShellProps {
+   activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
+   modulesEnabled?: boolean | undefined;
+   showLayoutSwitcher?: boolean | undefined;
++  canCreateIssue?: boolean | undefined;
+   issueCount?: number | null | undefined;
+   currentSection?: string | undefined;
+   accessManifest?: AccessManifestData | null | undefined;
+@@ -166,6 +168,7 @@ export function AppShell({
+   activeProjectWorkspace,
+   modulesEnabled = true,
+   showLayoutSwitcher,
++  canCreateIssue: canCreateIssueProp,
+   issueCount,
+   currentSection = 'Work Items',
+   accessManifest,
+@@ -248,7 +251,9 @@ export function AppShell({
+     enabled: !isPublicRoute && isAuthReady,
+   });
+ 
+-  const projectsQuery = useQuery<(BreadcrumbProjectItem & { id?: string | undefined })[]>({
++  const projectsQuery = useQuery<
++    (BreadcrumbProjectItem & { id?: string | undefined; capabilities?: string[] | undefined })[]
++  >({
+     queryKey: qk.projects(),
+     queryFn: async ({ signal }) => {
+       try {
+@@ -262,8 +267,16 @@ export function AppShell({
+           return [];
+         }
+         const data = (await res.json()) as
+-          | { items?: (BreadcrumbProjectItem & { id?: string | undefined })[] }
+-          | (BreadcrumbProjectItem & { id?: string | undefined })[];
++          | {
++              items?: (BreadcrumbProjectItem & {
++                id?: string | undefined;
++                capabilities?: string[] | undefined;
++              })[];
++            }
++          | (BreadcrumbProjectItem & {
++              id?: string | undefined;
++              capabilities?: string[] | undefined;
++            })[];
+         const items = Array.isArray(data) ? data : (data.items ?? []);
+         return items.filter(
+           (item) =>
+@@ -275,7 +288,7 @@ export function AppShell({
+         return [];
+       }
+     },
+-    enabled: !isPublicRoute && isAuthReady && isInsideProject,
++    enabled: !isPublicRoute && isAuthReady,
+     staleTime: 60000,
+   });
+ 
+@@ -292,6 +305,21 @@ export function AppShell({
+   const activeListedProject = isInsideProject
+     ? projectsQuery.data?.find((p) => p.identifier === activeProjectKey)
+     : undefined;
++  const projectRouteCtx = useProjectRouteContext();
++  const effectiveProjectCaps =
++    isInsideProject && projectRouteCtx.projectKey && projectRouteCtx.capabilities.length > 0
++      ? projectRouteCtx.capabilities
++      : isInsideProject &&
++          activeListedProject?.capabilities &&
++          activeListedProject.capabilities.length > 0
++        ? activeListedProject.capabilities
++        : undefined;
++  const projectAllowsCreate = effectiveProjectCaps
++    ? effectiveProjectCaps.includes('EDIT') ||
++      effectiveProjectCaps.includes('ADMIN') ||
++      effectiveProjectCaps.includes('PROJECT_ADMIN')
++    : true;
++  const resolvedCanCreateIssue = canCreateIssueProp ?? projectAllowsCreate;
+   const resolvedProjectIconType = projectIconType ?? activeListedProject?.icon_type;
+   const resolvedProjectIconEmoji = projectIconEmoji ?? activeListedProject?.icon_emoji;
+   const resolvedProjectIconUrl = projectIconUrl ?? activeListedProject?.icon_url;
+@@ -498,12 +526,13 @@ export function AppShell({
+           projectIconType={isInsideProject ? resolvedProjectIconType : undefined}
+           projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
+           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
+-          projects={isInsideProject ? projectsQuery.data : undefined}
++          projects={projectsQuery.data}
+           currentSection={computedSection}
+           issueCount={issueCount}
+           accessManifest={accessManifest}
+           systemStatus={systemStatus}
+           showLayoutSwitcher={showLayoutSwitcher}
++          canCreateIssue={resolvedCanCreateIssue}
+           user={currentUser}
+           hamburgerButtonRef={hamburgerButtonRef}
+         />
+diff --git a/kanban/web/src/app/Breadcrumb.test.tsx b/kanban/web/src/app/Breadcrumb.test.tsx
+index eaac02e3..4aaf1b1c 100644
+--- a/kanban/web/src/app/Breadcrumb.test.tsx
++++ b/kanban/web/src/app/Breadcrumb.test.tsx
+@@ -264,4 +264,32 @@ describe('Breadcrumb (KAN-568)', () => {
+     });
+     expect(backBtn).toBeDefined();
+   });
++
++  it('KAN-573: omits breadcrumb-current-section and mobile current label while keeping trailing / separator when hideCurrentSection is true', () => {
++    const { container } = render(
++      <MemoryRouter>
++        <Breadcrumb
++          workspaceName="General"
++          projectKey="KAN"
++          projectName="Kanban Platform"
++          currentSection="Work Items"
++          hideCurrentSection={true}
++          issueCount={7}
++        />
++      </MemoryRouter>,
++    );
++
++    expect(screen.getByTestId('breadcrumb-project-link').textContent).toContain('Kanban Platform');
++    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
++    expect(screen.queryByText('Work Items')).toBeNull();
++    expect(screen.queryByText('(7)')).toBeNull();
++
++    const separators = container.querySelectorAll('.kb-breadcrumb-separator');
++    expect(separators.length).toBe(2);
++    expect(separators[1]?.textContent).toBe('/');
++
++    const mobileEl = container.querySelector('.kb-breadcrumb-mobile');
++    expect(mobileEl).not.toBeNull();
++    expect(mobileEl?.querySelector('.kb-breadcrumb-current')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/app/Breadcrumb.tsx b/kanban/web/src/app/Breadcrumb.tsx
+index 218eace5..d9619346 100644
+--- a/kanban/web/src/app/Breadcrumb.tsx
++++ b/kanban/web/src/app/Breadcrumb.tsx
+@@ -43,6 +43,7 @@ export interface BreadcrumbProps {
+   canCreateProject?: boolean | undefined;
+   onCreateProject?: (() => void) | undefined;
+   currentSection?: string | undefined;
++  hideCurrentSection?: boolean | undefined;
+   issueCount?: number | null | undefined;
+   onBack?: (() => void) | undefined;
+   className?: string | undefined;
+@@ -64,6 +65,7 @@ export function Breadcrumb({
+   canCreateProject = false,
+   onCreateProject,
+   currentSection = 'Work Items',
++  hideCurrentSection = false,
+   issueCount,
+   onBack,
+   className,
+@@ -368,14 +370,16 @@ export function Breadcrumb({
+           </>
+         )}
+ 
+-        <li aria-current="page" className="kb-breadcrumb-current">
+-          <span data-testid="breadcrumb-current-section">{currentSection}</span>
+-          {issueCount !== undefined && issueCount !== null && (
+-            <span className="kb-breadcrumb-count">
+-              {`(${String(issueCount)})`}
+-            </span>
+-          )}
+-        </li>
++        {!hideCurrentSection && (
++          <li aria-current="page" className="kb-breadcrumb-current">
++            <span data-testid="breadcrumb-current-section">{currentSection}</span>
++            {issueCount !== undefined && issueCount !== null && (
++              <span className="kb-breadcrumb-count">
++                {`(${String(issueCount)})`}
++              </span>
++            )}
++          </li>
++        )}
+       </ol>
+ 
+       {/* Mobile Compact Breadcrumb with Back Button (<= 767px) */}
+@@ -388,10 +392,12 @@ export function Breadcrumb({
+         >
+           ‹
+         </button>
+-        <span className="kb-breadcrumb-current">
+-          {currentSection}
+-          {issueCount !== undefined && issueCount !== null && ` (${String(issueCount)})`}
+-        </span>
++        {!hideCurrentSection && (
++          <span className="kb-breadcrumb-current">
++            {currentSection}
++            {issueCount !== undefined && issueCount !== null && ` (${String(issueCount)})`}
++          </span>
++        )}
+       </div>
+     </nav>
+   );
+diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
+index 76a4c5d6..51f33b9b 100644
+--- a/kanban/web/src/app/Sidebar.css
++++ b/kanban/web/src/app/Sidebar.css
+@@ -96,31 +96,6 @@
+   white-space: nowrap;
+ }
+ 
+-.kb-sidebar-workspace-settings-gear {
+-  display: inline-flex;
+-  align-items: center;
+-  justify-content: center;
+-  width: 28px;
+-  height: 28px;
+-  padding: 0;
+-  border: 1px solid transparent;
+-  background: transparent;
+-  color: var(--fg-secondary, #4b5563);
+-  border-radius: var(--radius-sm, 4px);
+-  cursor: pointer;
+-  flex-shrink: 0;
+-  text-decoration: none;
+-  font-size: 14px;
+-  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+-}
+-
+-.kb-sidebar-workspace-settings-gear:hover,
+-.kb-sidebar-workspace-settings-gear:focus-visible {
+-  background: var(--bg-hover, #f1f3f5);
+-  color: var(--fg-primary, #111827);
+-  border-color: var(--border-subtle, #e5e7eb);
+-}
+-
+ .kb-sidebar-workspace-switcher-btn {
+   display: inline-flex;
+   align-items: center;
+@@ -216,41 +191,6 @@
+   border-color: var(--border-subtle, #e5e7eb);
+ }
+ 
+-.kb-sidebar-project-select-btn {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: var(--space-2, 8px);
+-  width: 100%;
+-  min-height: 34px;
+-  padding: var(--space-1, 4px) var(--space-2, 8px);
+-  border: 1px solid var(--border-subtle, #e5e7eb);
+-  border-radius: var(--radius-md, 6px);
+-  background: var(--bg-surface-raised, #ffffff);
+-  color: var(--fg-secondary, #4b5563);
+-  font-size: 13px;
+-  font-weight: 500;
+-  cursor: pointer;
+-  text-align: left;
+-  box-sizing: border-box;
+-  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+-}
+-
+-.kb-sidebar-project-select-btn:hover,
+-.kb-sidebar-project-select-btn:focus-visible,
+-.kb-sidebar-project-select-btn[aria-expanded="true"] {
+-  background: var(--bg-hover, #f1f3f5);
+-  color: var(--fg-primary, #111827);
+-  border-color: var(--border-strong, #d1d5db);
+-}
+-
+-.kb-sidebar-project-select-label {
+-  min-width: 0;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
+-  white-space: nowrap;
+-}
+-
+ /* Workspace & Project Dropdown Menus */
+ .kb-workspace-dropdown,
+ .kb-project-dropdown {
+@@ -370,37 +310,7 @@
+   color: var(--fg-muted, #525866);
+ }
+ 
+-/* Row 3: Pinned Action Bar (+ New work item) */
+-.kb-sidebar-action-bar {
+-  flex-shrink: 0;
+-  padding: var(--space-3, 12px) var(--space-4, 16px);
+-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
+-  background: var(--bg-surface, #ffffff);
+-  box-sizing: border-box;
+-}
+-
+-.kb-new-item-btn {
+-  width: 100%;
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  gap: 8px;
+-  padding: var(--space-2, 8px) var(--space-3, 12px);
+-  background: var(--accent-primary, #1d4ed8);
+-  color: var(--accent-primary-fg, #ffffff);
+-  border: none;
+-  border-radius: var(--radius-md, 6px);
+-  font-size: 13px;
+-  font-weight: 600;
+-  cursor: pointer;
+-  transition: background 120ms ease;
+-}
+-
+-.kb-new-item-btn:hover {
+-  background: var(--brand-primary-hover, #1e40af);
+-}
+-
+-/* Row 4: Isolated Scrollable Navigation Region */
++/* Row 3: Isolated Scrollable Navigation Region */
+ .kb-sidebar-scroll-region {
+   flex: 1 1 auto;
+   min-height: 0;
+@@ -656,7 +566,6 @@
+ 
+ @media (max-width: 767px), (pointer: coarse) {
+   .kb-sidebar-collapse-btn,
+-  .kb-sidebar-workspace-settings-gear,
+   .kb-sidebar-workspace-switcher-btn,
+   .kb-sidebar-project-switcher-btn {
+     min-width: var(--tap-min, 44px);
+@@ -665,8 +574,6 @@
+ 
+   .kb-sidebar-workspace-home-link,
+   .kb-sidebar-project-link,
+-  .kb-sidebar-project-select-btn,
+-  .kb-new-item-btn,
+   .kb-sidebar-nav-item,
+   .kb-project-expand-row,
+   .kb-sidebar-about-link,
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 549a3241..93319aaf 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -38,8 +38,9 @@ describe('Sidebar', () => {
+     expect(screen.getByTestId('sidebar-workspace-home-link')).toBeDefined();
+     expect(screen.queryByText('[👍]')).toBeNull();
+     expect(screen.getByRole('button', { name: 'Collapse navigation sidebar' })).toBeDefined();
+-    expect(screen.getByText('+')).toBeDefined();
+-    expect(screen.getByText('New work item')).toBeDefined();
++    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
++    expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
++    expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+ 
+     // Section headings
+     expect(screen.getByText('Workspace')).toBeDefined();
+@@ -205,23 +206,77 @@ describe('Sidebar', () => {
+     expect(screen.getByText('Projects')).toBeDefined();
+   });
+ 
+-  it('triggers create issue event on new work item click', () => {
+-    const listener = vi.fn();
+-    window.addEventListener('kb:create-issue', listener);
++  it('KAN-573: omits workspace gear and renders Workspace Settings in WORKSPACE nav & dropdown for admins only (including server-only admin)', () => {
++    const { unmount: uServerAdmin } = render(
++      <MemoryRouter initialEntries={['/workspaces/settings']}>
++        <Sidebar
++          user={{ is_workspace_admin: false, is_server_admin: true }}
++        />
++      </MemoryRouter>,
++    );
+ 
+-    render(
++    expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
++    const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
++    expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
++    expect(wsSettingsLink.getAttribute('aria-current')).toBe('page');
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).toContain('Workspace Settings');
++    uServerAdmin();
++
++    const { unmount: uCapAdmin } = render(
+       <MemoryRouter initialEntries={['/']}>
+-        <Sidebar projectKey="KAN" projectName="kanban" />
++        <Sidebar
++          user={{ is_workspace_admin: false, is_server_admin: false, workspace_capabilities: ['ADMIN'] }}
++        />
+       </MemoryRouter>,
+     );
++    expect(screen.getByTestId('sidebar-workspace-settings-link')).toBeDefined();
++    uCapAdmin();
+ 
+-    const btn = screen.getByRole('button', { name: /New work item/ });
+-    act(() => {
+-      btn.click();
+-    });
++    // Sub-route /workspaces/settings/ai also marks Workspace Settings active; /docs/guide marks Docs active
++    const { unmount: uSubRoute } = render(
++      <MemoryRouter initialEntries={['/workspaces/settings/ai']}>
++        <Sidebar user={{ is_workspace_admin: true }} />
++      </MemoryRouter>,
++    );
++    expect(screen.getByTestId('sidebar-workspace-settings-link').getAttribute('aria-current')).toBe('page');
++    uSubRoute();
++
++    const { unmount: uDocsSub } = render(
++      <MemoryRouter initialEntries={['/docs/guide']}>
++        <Sidebar />
++      </MemoryRouter>,
++    );
++    expect(screen.getByTestId('sidebar-docs-link').getAttribute('aria-current')).toBe('page');
++    uDocsSub();
+ 
+-    expect(listener).toHaveBeenCalled();
+-    window.removeEventListener('kb:create-issue', listener);
++    // Access button without ShellPanelsProvider dispatches kb:open-access-inspector
++    const accessEventSpy = vi.fn();
++    window.addEventListener('kb:open-access-inspector', accessEventSpy);
++    const { unmount: uNoProvider } = render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <Sidebar
++          projectKey="KAN"
++          projectId="00000000-0000-0000-0000-000000000002"
++          user={{ workspace_role: 'MEMBER' }}
++        />
++      </MemoryRouter>,
++    );
++    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
++    expect(accessEventSpy).toHaveBeenCalledTimes(1);
++    window.removeEventListener('kb:open-access-inspector', accessEventSpy);
++    uNoProvider();
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <Sidebar
++          user={{ is_workspace_admin: false, is_server_admin: false, workspace_role: 'MEMBER' }}
++        />
++      </MemoryRouter>,
++    );
++    expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).not.toContain('Workspace Settings');
+   });
+ 
+   it('sets aria-current on active workspace and project subitem links', () => {
+@@ -1326,14 +1381,15 @@ describe('Sidebar', () => {
+     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined();
+     uAdmin1();
+ 
+-    // 5. User permissions: viewer role (canCreateProject false, canCreateWorkItem false)
++    // 5. User permissions: viewer role (canCreateProject false, no sidebar-new-item-btn)
+     const { unmount: uViewer } = render(
+       <MemoryRouter>
+         <Sidebar user={{ is_server_admin: false, is_workspace_admin: false, workspace_role: 'VIEWER' }} />
+       </MemoryRouter>,
+     );
+     expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull();
+-    expect(screen.queryByRole('button', { name: /New work item/ })).toBeNull();
++    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
++    expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
+     uViewer();
+ 
+     // 6. fetchProjects array payload & invalid item handling
+@@ -1365,16 +1421,14 @@ describe('Sidebar', () => {
+     uArray();
+     fetchSpy.mockRestore();
+ 
+-    // 7. handleCreateIssue on existing issues route (skips navigateFn branch)
++    // 7. Sidebar omits action bar on project issues route (moved to Topbar in KAN-573)
+     const { unmount: uOnIssues } = render(
+       <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+         <Sidebar projectKey="KAN" activePath="/projects/KAN/issues" />
+       </MemoryRouter>,
+     );
+-    const newIssueBtn = screen.getByRole('button', { name: /New work item/ });
+-    act(() => {
+-      newIssueBtn.click();
+-    });
++    expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
++    expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
+     uOnIssues();
+ 
+     // 8. projectList merge with undefined projectName and non-array workspaces
+@@ -1583,9 +1637,9 @@ describe('Sidebar', () => {
+     const children = Array.from(aside?.children ?? []);
+     expect(children[0]?.getAttribute('data-testid')).toBe('sidebar-workspace-bar');
+     expect(children[1]?.getAttribute('data-testid')).toBe('sidebar-project-bar');
+-    expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-action-bar');
+-    expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
+-    expect(children[4]?.getAttribute('data-testid')).toBe('sidebar-footer');
++    expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
++    expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-footer');
++    expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
+ 
+     // Zero nested interactives, zero inline styles, zero hardcoded lightning emoji
+     expect(aside?.querySelectorAll('a button, button a').length).toBe(0);
+@@ -1657,7 +1711,7 @@ describe('Sidebar', () => {
+     });
+   });
+ 
+-  it('KAN-569: renders calm "Select a project" state on Workspace Home when no active project is selected', async () => {
++  it('KAN-573: omits sidebar-project-bar completely when no active project is selected on Workspace Home', async () => {
+     vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+       if (url.includes('/api/v1/workspaces')) {
+@@ -1692,16 +1746,14 @@ describe('Sidebar', () => {
+       expect(screen.getByTestId('sidebar-workspace-home-link').textContent).toContain('Unknown Icon WS');
+     });
+ 
+-    const selectProjBtn = screen.getByRole('button', { name: 'Select a project' });
+-    expect(selectProjBtn).toBeDefined();
++    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
++    expect(screen.queryByRole('button', { name: 'Select a project' })).toBeNull();
+     expect(screen.queryByTestId('sidebar-project-link')).toBeNull();
+-
+-    // Open dropdown with 0 projects -> shows + Create Project
+-    fireEvent.click(selectProjBtn);
+-    expect(screen.getByTestId('sidebar-project-dropdown-create-btn')).toBeDefined();
++    expect(screen.getByTestId('sidebar-no-projects').textContent).toContain('No accessible projects');
++    expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined();
+     unmount();
+ 
+-    // Viewer with 0 projects -> shows non-interactive "No accessible projects" in dropdown
++    // Viewer with 0 projects -> omits sidebar-project-bar and Create project button
+     render(
+       <MemoryRouter initialEntries={['/']}>
+         <Sidebar
+@@ -1710,9 +1762,9 @@ describe('Sidebar', () => {
+         />
+       </MemoryRouter>,
+     );
+-    fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
+-    const dropdown = screen.getByTestId('sidebar-project-dropdown');
+-    expect(dropdown.textContent).toContain('No accessible projects');
++    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
++    expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull();
++    expect(screen.getByTestId('sidebar-no-projects').textContent).toContain('No accessible projects');
+   });
+ 
+   it('KAN-569: covers workspace dropdown keyboard navigation, matchMedia/resize viewport listeners, and direct project icon props', () => {
+@@ -1839,7 +1891,7 @@ describe('Sidebar', () => {
+     expect(screen.getByTestId('sidebar-project-avatar').getAttribute('data-icon-mode')).toBe('image');
+     unmount();
+ 
+-    // Empty menu (0 projects, viewer) ArrowDown guard
++    // No active project on / -> sidebar-project-bar is absent even for viewer
+     vi.restoreAllMocks();
+     vi.spyOn(window, 'fetch').mockImplementation(() =>
+       Promise.resolve(new Response('[]', { status: 200 })),
+@@ -1852,9 +1904,7 @@ describe('Sidebar', () => {
+         />
+       </MemoryRouter>,
+     );
+-    fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
+-    const emptyProjMenu = screen.getByTestId('sidebar-project-dropdown');
+-    fireEvent.keyDown(emptyProjMenu, { key: 'ArrowDown' });
++    expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
+   });
+ 
+   it('KAN-570: renders 🛡️ Access as 5th Workspace item, opens access panel for project UUID, falls back to firstProject.id or /workspaces/settings', async () => {
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index c7fb69eb..683c8a60 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -1,7 +1,7 @@
+ /**
+- * Sidebar Navigation Rail (KB-P3-34, S6.3, KANBA-166, KANBA-167, KAN-569).
+- * 256px collapsible navigation rail with pinned 52px Workspace & Project headings,
+- * pinned New Work Item action bar, isolated scrollable nav region, and pinned footer.
++ * Sidebar Navigation Rail (KB-P3-34, S6.3, KANBA-166, KANBA-167, KAN-569, KAN-573).
++ * 256px collapsible navigation rail with pinned 52px Workspace & active Project headings,
++ * isolated scrollable nav region, and pinned footer.
+  */
+ 
+ import React, {
+@@ -664,13 +664,14 @@ export function Sidebar({
+   }, [focusedProjectKey, focusProject]);
+ 
+   const isViewer = user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
++  const isWorkspaceOrServerAdmin =
++    user?.is_workspace_admin === true ||
++    user?.is_server_admin === true ||
++    Boolean(user?.workspace_capabilities?.includes('ADMIN'));
+   const canCreateProject = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
+   const canCreateWorkspace = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
+-  const canCreateWorkItem = !isViewer;
+   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
+ 
+-  const activeProjectKey = activeProject?.key ?? projectList[0]?.key ?? projectKey;
+-
+   // Toggle desktop collapsed state
+   const handleToggleCollapse = useCallback(() => {
+     if (onToggleCollapse) {
+@@ -764,17 +765,6 @@ export function Sidebar({
+     }
+   };
+ 
+-  const handleCreateIssue = (): void => {
+-    if (typeof window !== 'undefined') {
+-      window.dispatchEvent(
+-        new CustomEvent('kb:create-issue', { bubbles: true }),
+-      );
+-    }
+-    if (navigateFn && activeProjectKey && !currentPath.startsWith(`/projects/${activeProjectKey}/issues`)) {
+-      navigateFn(`/projects/${activeProjectKey}/issues?create=1`);
+-    }
+-  };
+-
+   const handleSelectProjectFromSwitcher = (targetKey: string): void => {
+     setProjectDropdownOpen(false);
+     focusProject(targetKey);
+@@ -892,6 +882,26 @@ export function Sidebar({
+               <span>Access</span>
+             </button>
+           </li>
++          {isWorkspaceOrServerAdmin && (
++            <li>
++              <NavLink
++                to="/workspaces/settings"
++                className="kb-sidebar-nav-item"
++                data-testid="sidebar-workspace-settings-link"
++                aria-current={
++                  currentPath === '/workspaces/settings' ||
++                  currentPath.startsWith('/workspaces/settings/')
++                    ? 'page'
++                    : undefined
++                }
++              >
++                <span className="kb-sidebar-icon" aria-hidden="true">
++                  ⚙️
++                </span>
++                <span>Workspace Settings</span>
++              </NavLink>
++            </li>
++          )}
+         </ul>
+       </nav>
+     </div>
+@@ -1280,18 +1290,6 @@ export function Sidebar({
+             <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
+           </Link>
+ 
+-          {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
+-            <Link
+-              to="/workspaces/settings"
+-              className="kb-sidebar-workspace-settings-gear"
+-              data-testid="sidebar-workspace-settings-gear"
+-              aria-label="Workspace Settings"
+-              title="Workspace Settings"
+-            >
+-              <span aria-hidden="true">⚙️</span>
+-            </Link>
+-          )}
+-
+           <button
+             ref={workspaceSwitcherBtnRef}
+             type="button"
+@@ -1356,7 +1354,7 @@ export function Sidebar({
+               {deduplicatedWorkspaces.length > 0 && (
+                 <div className="kb-workspace-dropdown-divider" />
+               )}
+-              {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
++              {isWorkspaceOrServerAdmin && (
+                 <NavLink
+                   to="/workspaces/settings"
+                   role="menuitem"
+@@ -1391,159 +1389,125 @@ export function Sidebar({
+           )}
+         </div>
+ 
+-        {/* Row 2: Pinned 52px Project Heading */}
+-        <div
+-          className="kb-sidebar-project-bar"
+-          data-testid="sidebar-project-bar"
+-          ref={projectSwitcherRef}
+-        >
+-          {activeProject ? (
+-            <>
+-              <Link
+-                to={`/projects/${activeProject.key}/issues?layout=board`}
+-                className="kb-sidebar-project-link"
+-                data-testid="sidebar-project-link"
+-                title={activeProject.name}
+-              >
+-                <EntityAvatar
+-                  name={activeProject.name}
+-                  identifier={activeProject.key}
+-                  iconType={activeProject.icon_type ?? 'letters'}
+-                  iconEmoji={activeProject.icon_emoji}
+-                  iconUrl={activeProject.icon_url}
+-                  size="md"
+-                  testId="sidebar-project-avatar"
+-                />
+-                <span className="kb-sidebar-project-name">{activeProject.name}</span>
+-              </Link>
+-              <button
+-                ref={projectSwitcherBtnRef}
+-                type="button"
+-                className="kb-sidebar-project-switcher-btn"
+-                data-testid="sidebar-project-switcher-btn"
+-                aria-haspopup="menu"
+-                aria-expanded={projectDropdownOpen}
+-                aria-label="Switch project"
+-                title="Switch project"
+-                onClick={() => {
+-                  setWorkspaceDropdownOpen(false);
+-                  setProjectDropdownOpen((prev) => !prev);
+-                }}
+-              >
+-                <span aria-hidden="true">▾</span>
+-              </button>
+-            </>
+-          ) : (
++        {/* Row 2: Pinned 52px Project Heading (only when an active project is selected) */}
++        {activeProject && (
++          <div
++            className="kb-sidebar-project-bar"
++            data-testid="sidebar-project-bar"
++            ref={projectSwitcherRef}
++          >
++            <Link
++              to={`/projects/${activeProject.key}/issues?layout=board`}
++              className="kb-sidebar-project-link"
++              data-testid="sidebar-project-link"
++              title={activeProject.name}
++            >
++              <EntityAvatar
++                name={activeProject.name}
++                identifier={activeProject.key}
++                iconType={activeProject.icon_type ?? 'letters'}
++                iconEmoji={activeProject.icon_emoji}
++                iconUrl={activeProject.icon_url}
++                size="md"
++                testId="sidebar-project-avatar"
++              />
++              <span className="kb-sidebar-project-name">{activeProject.name}</span>
++            </Link>
+             <button
+               ref={projectSwitcherBtnRef}
+               type="button"
+-              className="kb-sidebar-project-select-btn"
++              className="kb-sidebar-project-switcher-btn"
+               data-testid="sidebar-project-switcher-btn"
+               aria-haspopup="menu"
+               aria-expanded={projectDropdownOpen}
+-              aria-label="Select a project"
++              aria-label="Switch project"
++              title="Switch project"
+               onClick={() => {
+                 setWorkspaceDropdownOpen(false);
+                 setProjectDropdownOpen((prev) => !prev);
+               }}
+             >
+-              <span className="kb-sidebar-project-select-label">Select a project</span>
+               <span aria-hidden="true">▾</span>
+             </button>
+-          )}
+ 
+-          {projectDropdownOpen && (
+-            <div
+-              className="kb-project-dropdown"
+-              data-testid="sidebar-project-dropdown"
+-              role="menu"
+-              aria-label="Switch project"
+-              onKeyDown={(e) => {
+-                handleMenuKeyboardNavigation(
+-                  e,
+-                  () => {
+-                    setProjectDropdownOpen(false);
+-                  },
+-                  projectSwitcherBtnRef.current,
+-                );
+-              }}
+-            >
+-              {projectList.map((proj) => {
+-                const isSelected = activeProject?.key === proj.key;
+-                return (
++            {projectDropdownOpen && (
++              <div
++                className="kb-project-dropdown"
++                data-testid="sidebar-project-dropdown"
++                role="menu"
++                aria-label="Switch project"
++                onKeyDown={(e) => {
++                  handleMenuKeyboardNavigation(
++                    e,
++                    () => {
++                      setProjectDropdownOpen(false);
++                    },
++                    projectSwitcherBtnRef.current,
++                  );
++                }}
++              >
++                {projectList.map((proj) => {
++                  const isSelected = activeProject.key === proj.key;
++                  return (
++                    <button
++                      key={proj.key}
++                      type="button"
++                      role="menuitem"
++                      className={`kb-project-dropdown-item ${
++                        isSelected ? 'kb-project-dropdown-item-active' : ''
++                      }`}
++                      data-testid={`sidebar-project-dropdown-item-${proj.key}`}
++                      onClick={() => {
++                        handleSelectProjectFromSwitcher(proj.key);
++                      }}
++                    >
++                      <span className="kb-project-dropdown-name">
++                        <EntityAvatar
++                          name={proj.name}
++                          identifier={proj.key}
++                          iconType={proj.icon_type ?? 'letters'}
++                          iconEmoji={proj.icon_emoji}
++                          iconUrl={proj.icon_url}
++                          size="sm"
++                          testId={`sidebar-project-dropdown-avatar-${proj.key}`}
++                        />
++                        <span>{proj.name}</span>
++                      </span>
++                      {isSelected && (
++                        <span className="kb-project-dropdown-check" aria-hidden="true">
++                          ✓
++                        </span>
++                      )}
++                    </button>
++                  );
++                })}
++                {projectList.length === 0 && !canCreateProject && (
++                  <div className="kb-project-dropdown-empty">No accessible projects</div>
++                )}
++                {projectList.length > 0 && canCreateProject && (
++                  <div className="kb-workspace-dropdown-divider" />
++                )}
++                {canCreateProject && (
+                   <button
+-                    key={proj.key}
+                     type="button"
+                     role="menuitem"
+-                    className={`kb-project-dropdown-item ${
+-                      isSelected ? 'kb-project-dropdown-item-active' : ''
+-                    }`}
+-                    data-testid={`sidebar-project-dropdown-item-${proj.key}`}
++                    className="kb-project-dropdown-create-btn"
++                    data-testid="sidebar-project-dropdown-create-btn"
+                     onClick={() => {
+-                      handleSelectProjectFromSwitcher(proj.key);
++                      setProjectDropdownOpen(false);
++                      setCreateProjectOpen(true);
+                     }}
+                   >
+-                    <span className="kb-project-dropdown-name">
+-                      <EntityAvatar
+-                        name={proj.name}
+-                        identifier={proj.key}
+-                        iconType={proj.icon_type ?? 'letters'}
+-                        iconEmoji={proj.icon_emoji}
+-                        iconUrl={proj.icon_url}
+-                        size="sm"
+-                        testId={`sidebar-project-dropdown-avatar-${proj.key}`}
+-                      />
+-                      <span>{proj.name}</span>
+-                    </span>
+-                    {isSelected && (
+-                      <span className="kb-project-dropdown-check" aria-hidden="true">
+-                        ✓
+-                      </span>
+-                    )}
++                    <span aria-hidden="true">+</span>
++                    <span>Create Project</span>
+                   </button>
+-                );
+-              })}
+-              {projectList.length === 0 && !canCreateProject && (
+-                <div className="kb-project-dropdown-empty">No accessible projects</div>
+-              )}
+-              {projectList.length > 0 && canCreateProject && (
+-                <div className="kb-workspace-dropdown-divider" />
+-              )}
+-              {canCreateProject && (
+-                <button
+-                  type="button"
+-                  role="menuitem"
+-                  className="kb-project-dropdown-create-btn"
+-                  data-testid="sidebar-project-dropdown-create-btn"
+-                  onClick={() => {
+-                    setProjectDropdownOpen(false);
+-                    setCreateProjectOpen(true);
+-                  }}
+-                >
+-                  <span aria-hidden="true">+</span>
+-                  <span>Create Project</span>
+-                </button>
+-              )}
+-            </div>
+-          )}
+-        </div>
+-
+-        {/* Row 3: Pinned New Work Item Action Bar */}
+-        {canCreateWorkItem && (
+-          <div className="kb-sidebar-action-bar" data-testid="sidebar-action-bar">
+-            <button
+-              type="button"
+-              className="kb-new-item-btn"
+-              data-testid="sidebar-new-item-btn"
+-              onClick={handleCreateIssue}
+-            >
+-              <span aria-hidden="true">+</span>
+-              <span>New work item</span>
+-            </button>
++                )}
++              </div>
++            )}
+           </div>
+         )}
+ 
+-        {/* Row 4: Isolated Scrollable Navigation Region */}
++        {/* Row 3: Isolated Scrollable Navigation Region */}
+         <div className="kb-sidebar-scroll-region" data-testid="sidebar-scroll-region">
+           {activeProject ? (
+             <>
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 3acf8098..9b7723fb 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -54,6 +54,43 @@
+   min-width: 0;
+ }
+ 
++.kb-topbar-new-issue-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 6px;
++  height: 32px;
++  padding: 0 var(--space-3);
++  background: var(--accent-primary);
++  color: var(--accent-primary-fg);
++  border: none;
++  border-radius: var(--radius-md);
++  font-size: var(--text-sm);
++  font-weight: var(--font-semibold);
++  line-height: 1;
++  white-space: nowrap;
++  flex-shrink: 0;
++  cursor: pointer;
++  transition: background 120ms ease, box-shadow 120ms ease;
++  user-select: none;
++  -webkit-user-select: none;
++}
++
++.kb-topbar-new-issue-btn:hover {
++  background: var(--brand-primary-hover);
++}
++
++.kb-topbar-new-issue-btn:focus-visible {
++  outline: none;
++  box-shadow: 0 0 0 2px var(--focus-ring);
++}
++
++.kb-topbar-new-issue-plus {
++  font-size: 16px;
++  line-height: 1;
++  font-weight: var(--font-semibold);
++}
++
+ .kb-topbar-spacer {
+   flex: 1 1 0%;
+   min-width: 8px;
+@@ -481,7 +518,20 @@
+   }
+ 
+   .kb-topbar-spacer {
+-    min-width: 4px;
++    min-width: 0;
++  }
++
++  .kb-topbar-new-issue-label {
++    display: none;
++  }
++
++  .kb-topbar-new-issue-btn {
++    min-width: 44px;
++    min-height: 44px;
++    width: 44px;
++    height: 44px;
++    padding: 0;
++    border-radius: var(--radius-full);
+   }
+ 
+   .kb-search-trigger {
+@@ -548,6 +598,23 @@
+ }
+ 
+ @media (max-width: 767px), (pointer: coarse) {
++  .kb-topbar-spacer {
++    min-width: 0;
++  }
++
++  .kb-topbar-new-issue-label {
++    display: none;
++  }
++
++  .kb-topbar-new-issue-btn {
++    min-width: 44px;
++    min-height: 44px;
++    width: 44px;
++    height: 44px;
++    padding: 0;
++    border-radius: var(--radius-full);
++  }
++
+   .kb-avatar-button {
+     min-width: 44px;
+     min-height: 44px;
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index ac8ccc2c..de74f3df 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -40,10 +40,13 @@ describe('Topbar', () => {
+       </QueryClientProvider>,
+     );
+ 
+-    // Breadcrumb
++    // Breadcrumb (KAN-573: Work Items omitted on project issues route; / precedes LayoutSwitcher)
+     expect(screen.getAllByText('kanban').length).toBeGreaterThanOrEqual(1);
+-    expect(screen.getByText('Work Items')).toBeDefined();
+-    expect(screen.getByText('(7)')).toBeDefined();
++    expect(screen.queryByText('Work Items')).toBeNull();
++    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
++
++    // Topbar + New Issue button
++    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+ 
+     // Search trigger
+     const modLabel = getModKeyLabel();
+@@ -936,6 +939,7 @@ describe('Topbar', () => {
+       expect(children.map((c) => c.classList[0])).toEqual([
+         'kb-topbar-left',
+         'kb-topbar-views',
++        'kb-topbar-new-issue-btn',
+         'kb-topbar-spacer',
+         'kb-topbar-right',
+       ]);
+@@ -1026,5 +1030,136 @@ describe('Topbar', () => {
+         expect.objectContaining({ queryKey: ['system', 'status'] }),
+       );
+     });
++
++    it('KAN-573: renders + New Issue in Topbar, dispatches kb:create-issue, navigates from non-issues routes, and gates on capability/role', async () => {
++      const { Routes: RouterRoutes, Route: RouterRoute, useLocation: useRouterLocation } = await import('react-router');
++      function LocationEcho() {
++        const loc = useRouterLocation();
++        return <div data-testid="location-echo">{`${loc.pathname}${loc.search}`}</div>;
++      }
++
++      // 1. On issues route -> dispatches kb:create-issue & stays on current route without redirecting
++      const createSpy = vi.fn();
++      const onCreateIssueProp = vi.fn();
++      window.addEventListener('kb:create-issue', createSpy);
++
++      const { unmount: uIssues } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board']}>
++                <Topbar
++                  projectKey="KAN"
++                  projectName="Kanban Platform"
++                  onCreateIssue={onCreateIssueProp}
++                />
++                <LocationEcho />
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
++      const newIssueBtn = screen.getByTestId('topbar-new-issue-btn');
++      fireEvent.click(newIssueBtn);
++      expect(createSpy).toHaveBeenCalledTimes(1);
++      expect(onCreateIssueProp).toHaveBeenCalledTimes(1);
++      expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?layout=board');
++      uIssues();
++
++      // 2. On Workspace Home / -> clicking + New Issue navigates to first valid project /projects/KAN/issues?create=1
++      const { unmount: uHome } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/']}>
++                <Topbar
++                  currentSection="Workspace Home"
++                  projects={[
++                    { identifier: 'invalid-key', name: 'Bad' },
++                    { identifier: 'KAN', name: 'Kanban Platform' },
++                  ]}
++                />
++                <RouterRoutes>
++                  <RouterRoute path="/" element={<LocationEcho />} />
++                  <RouterRoute path="/projects/:key/issues" element={<LocationEcho />} />
++                </RouterRoutes>
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
++      fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
++      expect(createSpy).toHaveBeenCalledTimes(2);
++      expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?create=1');
++      uHome();
++
++      // 3. On project docs route -> clicking + New Issue navigates to /projects/SEC/issues?create=1
++      const { unmount: uDocs } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/projects/SEC/docs']}>
++                <Topbar projectKey="SEC" projectName="Security" currentSection="Docs" />
++                <RouterRoutes>
++                  <RouterRoute path="/projects/:key/docs" element={<LocationEcho />} />
++                  <RouterRoute path="/projects/:key/issues" element={<LocationEcho />} />
++                </RouterRoutes>
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Docs');
++      fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
++      expect(screen.getByTestId('location-echo').textContent).toBe('/projects/SEC/issues?create=1');
++      uDocs();
++
++      // 4. Without any valid target project on / -> dispatches event safely without navigating
++      const { unmount: uNoProj } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/']}>
++                <Topbar currentSection="Workspace Home" />
++                <LocationEcho />
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++      fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
++      expect(createSpy).toHaveBeenCalledTimes(4);
++      expect(screen.getByTestId('location-echo').textContent).toBe('/');
++      uNoProj();
++      window.removeEventListener('kb:create-issue', createSpy);
++
++      // 5. Capability gating: VIEWER, WORKSPACE_GUEST, workspace_capabilities=['VIEW'], canCreateIssue=false hide button
++      const restrictedUsers = [
++        { user: { workspace_role: 'VIEWER' } },
++        { user: { workspace_role: 'WORKSPACE_GUEST' } },
++        { user: { workspace_role: 'MEMBER', workspace_capabilities: ['VIEW'], is_workspace_admin: false, is_server_admin: false } },
++        { user: { workspace_role: 'MEMBER' }, canCreateIssue: false },
++      ];
++      for (const cfg of restrictedUsers) {
++        const { unmount } = render(
++          <QueryClientProvider client={queryClient}>
++            <ThemeProvider>
++              <ShellPanelsProvider>
++                <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++                  <Topbar projectKey="KAN" user={cfg.user} canCreateIssue={cfg.canCreateIssue} />
++                </MemoryRouter>
++              </ShellPanelsProvider>
++            </ThemeProvider>
++          </QueryClientProvider>,
++        );
++        expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
++        unmount();
++      }
++    });
+   });
+ });
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index cc78e638..19029a6f 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -92,12 +92,16 @@ export interface TopbarProps {
+   currentSection?: string | undefined;
+   issueCount?: number | null | undefined;
+   showLayoutSwitcher?: boolean | undefined;
++  canCreateIssue?: boolean | undefined;
++  onCreateIssue?: (() => void) | undefined;
+   accessManifest?: AccessManifestData | null | undefined;
+   systemStatus?: SystemStatus | null | undefined;
+   user?: TopbarUser | null | undefined;
+   hamburgerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+ }
+ 
++const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9]{1,9}$/;
++
+ const THEME_OPTIONS: readonly { id: Theme; label: string; icon: string }[] = [
+   { id: 'light', label: 'Light', icon: '☀️' },
+   { id: 'dark', label: 'Dark', icon: '🌙' },
+@@ -125,6 +129,8 @@ export function Topbar({
+   currentSection = 'Work Items',
+   issueCount,
+   showLayoutSwitcher: showLayoutOverride,
++  canCreateIssue: canCreateIssueProp,
++  onCreateIssue,
+   accessManifest,
+   systemStatus,
+   user,
+@@ -272,6 +278,39 @@ export function Topbar({
+       user?.is_server_admin === true ||
+       user?.workspace_capabilities?.includes('ADMIN'),
+   );
++  const isViewerOrGuest =
++    user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
++  const hasRestrictedWorkspaceCaps =
++    Array.isArray(user?.workspace_capabilities) &&
++    user.workspace_capabilities.length > 0 &&
++    !user.workspace_capabilities.includes('EDIT') &&
++    !user.workspace_capabilities.includes('ADMIN') &&
++    !user.is_workspace_admin &&
++    !user.is_server_admin;
++  const canCreateIssue =
++    canCreateIssueProp !== false && !isViewerOrGuest && !hasRestrictedWorkspaceCaps;
++
++  const handleTopbarCreateIssue = (): void => {
++    onCreateIssue?.();
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:create-issue', { bubbles: true }));
++    }
++    const targetKey =
++      projectKey && PROJECT_KEY_REGEX.test(projectKey)
++        ? projectKey
++        : projects?.find((p) => PROJECT_KEY_REGEX.test(p.identifier))?.identifier;
++    if (!targetKey) {
++      return;
++    }
++    const issuesPath = `/projects/${targetKey}/issues`;
++    const isOnTargetIssuesRoute =
++      locationPathname === issuesPath ||
++      locationPathname === `${issuesPath}/` ||
++      new RegExp(`^/w/[^/]+/p/${targetKey}/issues/?$`).test(locationPathname);
++    if (!isOnTargetIssuesRoute) {
++      void navigate(`/projects/${encodeURIComponent(targetKey)}/issues?create=1`);
++    }
++  };
+ 
+   return (
+     <header className="kb-topbar topbar">
+@@ -303,6 +342,7 @@ export function Topbar({
+           canCreateProject={canCreateProject}
+           onCreateProject={onCreateProject}
+           currentSection={currentSection}
++          hideCurrentSection={Boolean(isIssuesRoute && projectKey)}
+           issueCount={issueCount}
+         />
+       </div>
+@@ -314,6 +354,22 @@ export function Topbar({
+         </div>
+       )}
+ 
++      {/* Primary Action: + New Issue */}
++      {canCreateIssue && (
++        <button
++          type="button"
++          className="kb-topbar-new-issue-btn"
++          data-testid="topbar-new-issue-btn"
++          aria-label="New Issue"
++          onClick={handleTopbarCreateIssue}
++        >
++          <span className="kb-topbar-new-issue-plus" aria-hidden="true">
++            +
++          </span>
++          <span className="kb-topbar-new-issue-label">New Issue</span>
++        </button>
++      )}
++
+       {/* Flexible Spacer */}
+       <div className="kb-topbar-spacer" aria-hidden="true" />
+ 
+diff --git a/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx b/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
+index be73f035..91c24859 100644
+--- a/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
++++ b/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
+@@ -347,11 +347,12 @@ describe('Topbar & Breadcrumb Integration with LayoutSwitcher (KAN-376)', () =>
+     expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeDefined();
+     expect(screen.getByRole('button', { name: /Layout:/ })).toBeDefined();
+ 
+-    // Breadcrumb renders workspace, project, section, count
++    // Breadcrumb renders workspace, project, trailing / without "Work Items" (KAN-573)
+     expect(screen.getByTestId('breadcrumb-workspace')).toBeDefined();
+     expect(screen.getByText('Core Platform')).toBeDefined();
+-    expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Work Items');
+-    expect(screen.getByText('(42)')).toBeDefined();
++    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
++    expect(screen.queryByText('Work Items')).toBeNull();
++    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+   });
+ 
+   it('handles extremely long workspace and project names without crashing', () => {
+@@ -387,7 +388,7 @@ describe('Topbar & Breadcrumb Integration with LayoutSwitcher (KAN-376)', () =>
+ 
+     expect(screen.getByText(superLongWorkspace)).toBeDefined();
+     expect(screen.getByText(superLongProject)).toBeDefined();
+-    expect(screen.getByText('Issues Overflow Testing')).toBeDefined();
+-    expect(screen.getByText('(999)')).toBeDefined();
++    expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
++    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+   });
+ });
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
+index 6efb2db1..7af897ed 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
+@@ -146,11 +146,11 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+         </QueryClientProvider>,
+       );
+ 
+-      // 1. Sidebar header provides direct Workspace Settings gear button
+-      const gearBtn = screen.getByTestId('sidebar-workspace-settings-gear');
+-      expect(gearBtn).toBeDefined();
+-      expect(gearBtn.getAttribute('href')).toBe('/workspaces/settings');
+-      expect(gearBtn.getAttribute('aria-label')).toBe('Workspace Settings');
++      // 1. Sidebar gear is removed; WORKSPACE nav provides Workspace Settings link for admin
++      expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
++      const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
++      expect(wsSettingsLink).toBeDefined();
++      expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
+ 
+       // 2. Topbar avatar menu retains topbar-workspace-settings-link for workspace admin
+       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+@@ -194,8 +194,9 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+         </QueryClientProvider>,
+       );
+ 
+-      // 1. No gear icon for standard member
++      // 1. No gear icon and no workspace settings nav link for standard member
+       expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
++      expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
+ 
+       // 2. No topbar workspace settings link for standard member
+       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+diff --git a/kanban/web/src/app/phase5CoverageBooster.test.tsx b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+index bba18475..1552fe96 100644
+--- a/kanban/web/src/app/phase5CoverageBooster.test.tsx
++++ b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+@@ -1206,7 +1206,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
+       expect(screen.getByRole('dialog', { name: 'Create New Workspace' })).toBeDefined();
+       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+ 
+-      fireEvent.click(screen.getByRole('button', { name: /New work item/i }));
++      expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
+ 
+       const aside = screen.getByLabelText('Sidebar navigation');
+       fireEvent.keyDown(aside, { key: 'Tab' });
