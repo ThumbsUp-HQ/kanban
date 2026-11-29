@@ -43,6 +43,7 @@ __all__ = [
 
 
 MAX_GATE_COMMENTS = 200
+_MIN_OLLAMA_NUM_CTX = 2048
 
 
 async def _load_issue_comments(session: Any, issue_id: uuid.UUID) -> list[dict[str, Any]]:  # noqa: ANN401
@@ -479,14 +480,23 @@ class GateWorkerRunner:
                             if p_kind == "ollama":
                                 from agent.providers.ollama import OllamaSettings  # noqa: PLC0415
 
-                                ollama_settings = OllamaSettings(
-                                    base_url=HttpUrl(
+                                ollama_kwargs: dict[str, Any] = {
+                                    "base_url": HttpUrl(
                                         provider_row.base_url or "http://127.0.0.1:11434"
                                     ),
-                                    model_allowlist=model_list,
-                                    read_timeout_s=cutoff_s,
-                                    connect_timeout_s=min(2.0, cutoff_s),
-                                )
+                                    "model_allowlist": model_list,
+                                    "read_timeout_s": cutoff_s,
+                                    "connect_timeout_s": min(2.0, cutoff_s),
+                                }
+                                prov_num_ctx = prov_settings.get("num_ctx")
+                                if (
+                                    prov_num_ctx is not None
+                                    and not isinstance(prov_num_ctx, bool)
+                                    and isinstance(prov_num_ctx, int)
+                                    and prov_num_ctx >= _MIN_OLLAMA_NUM_CTX
+                                ):
+                                    ollama_kwargs["num_ctx"] = int(prov_num_ctx)
+                                ollama_settings = OllamaSettings(**ollama_kwargs)
                                 live_provider = build_provider("ollama", ollama_settings)
                             elif p_kind == "gemini":
                                 from agent.providers.gemini import GeminiSettings  # noqa: PLC0415

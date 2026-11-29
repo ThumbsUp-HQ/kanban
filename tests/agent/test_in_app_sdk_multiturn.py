@@ -353,6 +353,7 @@ def test_definitions_shape() -> None:
         "repo_grep",
         "repo_git_log",
         "repo_git_diff",
+        "repo_view_image",
     ]
     assert [d.name for d in MCP_READ_TOOL_DEFINITIONS] == [
         "search_tickets",

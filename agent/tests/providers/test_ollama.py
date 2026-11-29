@@ -862,6 +862,7 @@ async def test_ollama_generate_structured_system_prompt_options_and_dereference(
     assert captured_payload["options"] == {
         "temperature": 0.3,
         "num_predict": 256,
+        "num_ctx": 65_536,
     }
     format_schema = captured_payload["format"]
     assert "$defs" not in format_schema

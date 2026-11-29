@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import os
 import random
 import time
 import urllib.parse
@@ -16,10 +17,10 @@ from ipaddress import (  # Runtime Pydantic field resolution
     IPv6Network,
 )
 from pathlib import Path  # noqa: TC003  # Required at runtime for Pydantic field resolution
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictInt, model_validator
 
 from agent.providers.base import (
     ChatMessage,
@@ -33,6 +34,7 @@ from agent.providers.base import (
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    ToolCallingProvider,
 )
 from agent.providers.errors import (
     ProviderHTTPError,
@@ -51,11 +53,14 @@ if TYPE_CHECKING:
     from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 
 __all__ = [
+    "DEFAULT_OLLAMA_NUM_CTX",
     "OllamaProvider",
     "OllamaSettings",
 ]
 
 T = TypeVar("T", bound=BaseModel)
+
+DEFAULT_OLLAMA_NUM_CTX: Final[int] = 65_536
 
 _MAX_LINE_BYTES: int = 64 * 1024  # 64 KiB
 _MAX_STREAM_BYTES: int = 8 * 1024 * 1024  # 8 MiB
@@ -90,31 +95,49 @@ class OllamaSettings(BaseModel):
     keep_alive: str = "30m"
     connect_timeout_s: float = Field(default=2.0, ge=0.1, le=10.0)
     read_timeout_s: float = Field(default=30.0, ge=1.0, le=600.0)
+    num_ctx: StrictInt = Field(default=DEFAULT_OLLAMA_NUM_CTX, ge=2048, le=262_144)
     mtls_client_cert_path: Path | None = None
     mtls_client_key_path: Path | None = None
     ca_bundle_path: Path | None = None
 
     @model_validator(mode="before")
     @classmethod
-    def populate_default_cidrs(cls, data: Any) -> Any:  # noqa: ANN401
-        """Auto-populate default allowed CIDR from admin-configured base_url host if omitted."""
-        if isinstance(data, dict) and "allowed_ollama_cidrs" not in data:
-            base_url_val = data.get("base_url")
+    def populate_default_cidrs_and_num_ctx(cls, data: Any) -> Any:  # noqa: ANN401, C901
+        """Auto-populate default allowed CIDR and env num_ctx fallback when omitted."""
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if "allowed_ollama_cidrs" not in out:
+            base_url_val = out.get("base_url")
             if base_url_val:
                 try:
                     parsed = urllib.parse.urlsplit(str(base_url_val))
                     host_str = (parsed.hostname or "").strip("[]").lower()
                     if host_str:
                         if host_str in ("127.0.0.1", "::1", "localhost"):
-                            data["allowed_ollama_cidrs"] = ["127.0.0.0/8", "::1/128"]
+                            out["allowed_ollama_cidrs"] = ["127.0.0.0/8", "::1/128"]
                         else:
                             ip = ipaddress.ip_address(host_str)
-                            data["allowed_ollama_cidrs"] = [
+                            out["allowed_ollama_cidrs"] = [
                                 f"{ip}/32" if ip.version == _IPV4_VERSION else f"{ip}/128"
                             ]
                 except ValueError:
                     pass
-        return data
+        if "num_ctx" not in out:
+            raw_env = os.environ.get("KANBAN_OLLAMA_NUM_CTX")
+            if raw_env is None or not raw_env.strip():
+                raw_env = os.environ.get("OLLAMA_NUM_CTX")
+            if raw_env is not None and raw_env.strip():
+                stripped = raw_env.strip()
+                if stripped.lower() in ("true", "false"):
+                    msg = f"Invalid integer value for Ollama num_ctx env var: {raw_env!r}"
+                    raise ValueError(msg)
+                try:
+                    out["num_ctx"] = int(stripped)
+                except ValueError as err:
+                    msg = f"Invalid integer value for Ollama num_ctx env var: {raw_env!r}"
+                    raise ValueError(msg) from err
+        return out
 
     @model_validator(mode="after")
     def validate_settings(self) -> OllamaSettings:
@@ -239,6 +262,8 @@ def _parse_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCal
 
 def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     out: dict[str, Any] = {"role": m.role, "content": m.content}
+    if m.images:
+        out["images"] = [img.data_base64 for img in m.images]
     if m.tool_calls:
         out["tool_calls"] = [
             {
@@ -256,8 +281,10 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     return out
 
 
-class OllamaProvider(LLMProvider):
+class OllamaProvider(LLMProvider, ToolCallingProvider):
     """Provider adapter communicating with local or remote Ollama daemon."""
+
+    _message_to_wire = staticmethod(_message_to_wire)
 
     def __init__(
         self,
@@ -326,6 +353,16 @@ class OllamaProvider(LLMProvider):
             models_str = ", ".join(self._settings.model_allowlist)
             msg = f"Model '{model}' is not in allowed Ollama models: ({models_str})"
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+
+    def _resolve_num_ctx(self, req_num_ctx: int | None, max_output_tokens: int) -> int:
+        effective = req_num_ctx if req_num_ctx is not None else self._settings.num_ctx
+        if effective <= max_output_tokens:
+            msg = (
+                f"Effective num_ctx ({effective}) must be greater than "
+                f"max_output_tokens ({max_output_tokens})"
+            )
+            raise ProviderPolicyError(msg, code="INVALID_NUM_CTX")
+        return effective
 
     def _handle_error_response(self, response: httpx.Response) -> None:
         if _HTTP_REDIRECT_MIN <= response.status_code < _HTTP_REDIRECT_MAX:
@@ -479,6 +516,7 @@ class OllamaProvider(LLMProvider):
     ) -> ChatTurnResponse:
         """Run one /api/chat turn with strict structured tool-call validation."""
         self._verify_model_allowed(req.model)
+        effective_num_ctx = self._resolve_num_ctx(req.num_ctx, req.max_output_tokens)
         url, headers, extensions = await self._resolve_target("/api/chat")
 
         payload: dict[str, Any] = {
@@ -487,6 +525,7 @@ class OllamaProvider(LLMProvider):
             "options": {
                 "temperature": req.temperature,
                 "num_predict": req.max_output_tokens,
+                "num_ctx": effective_num_ctx,
             },
             "stream": False,
             "keep_alive": self._settings.keep_alive,
@@ -635,6 +674,7 @@ class OllamaProvider(LLMProvider):
     ) -> StructuredResponse[T]:
         """Generate structured response validated against requested Pydantic model."""
         self._verify_model_allowed(req.model)
+        effective_num_ctx = self._resolve_num_ctx(req.num_ctx, req.max_output_tokens)
         url, headers, extensions = await self._resolve_target("/api/chat")
 
         messages: list[dict[str, str]] = []
@@ -651,6 +691,7 @@ class OllamaProvider(LLMProvider):
             "options": {
                 "temperature": req.temperature,
                 "num_predict": req.max_output_tokens,
+                "num_ctx": effective_num_ctx,
             },
             "stream": False,
             "keep_alive": self._settings.keep_alive,

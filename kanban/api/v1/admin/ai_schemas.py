@@ -13,6 +13,36 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 _MAX_KEY_LENGTH = 512
 _MIN_TIMEOUT_MS = 1000
 _MAX_TIMEOUT_MS = 600000
+_MIN_NUM_CTX = 2048
+_MAX_NUM_CTX = 262_144
+
+
+def _validate_provider_settings(v: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Validate optional timeout_ms, cutoff_timeout_ms, and num_ctx keys in settings dicts."""
+    if v is None:
+        return v
+    for key in ("timeout_ms", "cutoff_timeout_ms"):
+        if key in v and v[key] is not None:
+            val = v[key]
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, int)
+                or val < _MIN_TIMEOUT_MS
+                or val > _MAX_TIMEOUT_MS
+            ):
+                msg = f"settings.{key} must be between {_MIN_TIMEOUT_MS} and {_MAX_TIMEOUT_MS}"
+                raise ValueError(msg)
+    if "num_ctx" in v and v["num_ctx"] is not None:
+        num_ctx_val = v["num_ctx"]
+        if (
+            isinstance(num_ctx_val, bool)
+            or not isinstance(num_ctx_val, int)
+            or num_ctx_val < _MIN_NUM_CTX
+            or num_ctx_val > _MAX_NUM_CTX
+        ):
+            msg = f"settings.num_ctx must be between {_MIN_NUM_CTX} and {_MAX_NUM_CTX}"
+            raise ValueError(msg)
+    return v
 
 
 class ProviderConfigPublic(BaseModel):
@@ -93,15 +123,7 @@ class ProviderConfigCreate(BaseModel):
     @field_validator("settings", "settings_json", check_fields=False)
     @classmethod
     def _validate_settings_timeouts(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        if v is None:
-            return v
-        for key in ("timeout_ms", "cutoff_timeout_ms"):
-            if key in v and v[key] is not None:
-                val = v[key]
-                if not isinstance(val, int) or val < _MIN_TIMEOUT_MS or val > _MAX_TIMEOUT_MS:
-                    msg = f"settings.{key} must be between {_MIN_TIMEOUT_MS} and {_MAX_TIMEOUT_MS}"
-                    raise ValueError(msg)
-        return v
+        return _validate_provider_settings(v)
 
 
 class ProviderConfigUpdate(BaseModel):
@@ -143,15 +165,7 @@ class ProviderConfigUpdate(BaseModel):
     @field_validator("settings", "settings_json", check_fields=False)
     @classmethod
     def _validate_settings_timeouts(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        if v is None:
-            return v
-        for key in ("timeout_ms", "cutoff_timeout_ms"):
-            if key in v and v[key] is not None:
-                val = v[key]
-                if not isinstance(val, int) or val < _MIN_TIMEOUT_MS or val > _MAX_TIMEOUT_MS:
-                    msg = f"settings.{key} must be between {_MIN_TIMEOUT_MS} and {_MAX_TIMEOUT_MS}"
-                    raise ValueError(msg)
-        return v
+        return _validate_provider_settings(v)
 
 
 class BudgetRecord(BaseModel):
@@ -222,15 +236,7 @@ class ProviderProbeRequest(BaseModel):
     @field_validator("settings", "settings_json", check_fields=False)
     @classmethod
     def _validate_settings_timeouts(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        if v is None:
-            return v
-        for key in ("timeout_ms", "cutoff_timeout_ms"):
-            if key in v and v[key] is not None:
-                val = v[key]
-                if not isinstance(val, int) or val < _MIN_TIMEOUT_MS or val > _MAX_TIMEOUT_MS:
-                    msg = f"settings.{key} must be between {_MIN_TIMEOUT_MS} and {_MAX_TIMEOUT_MS}"
-                    raise ValueError(msg)
-        return v
+        return _validate_provider_settings(v)
 
 
 class SavedProviderProbeRequest(BaseModel):
@@ -256,15 +262,7 @@ class SavedProviderProbeRequest(BaseModel):
     @field_validator("settings", "settings_json", check_fields=False)
     @classmethod
     def _validate_settings_timeouts(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        if v is None:
-            return v
-        for key in ("timeout_ms", "cutoff_timeout_ms"):
-            if key in v and v[key] is not None:
-                val = v[key]
-                if not isinstance(val, int) or val < _MIN_TIMEOUT_MS or val > _MAX_TIMEOUT_MS:
-                    msg = f"settings.{key} must be between {_MIN_TIMEOUT_MS} and {_MAX_TIMEOUT_MS}"
-                    raise ValueError(msg)
-        return v
+        return _validate_provider_settings(v)
 
 
 class ProviderProbeResult(BaseModel):

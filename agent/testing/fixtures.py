@@ -314,8 +314,9 @@ class FixtureLLMProvider:
         for cas in self._cassettes:
             if self._matches_llm(cas.matcher, model=model, prompt=prompt, metadata=metadata):
                 return cas
+        prompt_preview = prompt[:512] + ("...[truncated]" if len(prompt) > 512 else "")  # noqa: PLR2004
         msg = (
-            f"No cassette matched LLM request (model={model!r}, prompt={prompt!r}, "
+            f"No cassette matched LLM request (model={model!r}, prompt={prompt_preview!r}, "
             f"metadata={metadata!r})"
         )
         raise CassetteMismatchError(msg)
@@ -487,7 +488,11 @@ class FixtureLLMProvider:
         self.call_log.append(
             {
                 "method": "chat_turn",
-                "request": {"model": req.model, "messages_len": len(req.messages)},
+                "request": {
+                    "model": req.model,
+                    "messages_len": len(req.messages),
+                    "image_count": sum(len(m.images) for m in req.messages),
+                },
                 "matched_matcher": cas.matcher.model_dump(),
             }
         )

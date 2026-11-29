@@ -131,10 +131,27 @@ def _parse_openai_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[Chat
     return tuple(calls)
 
 
+def _image_url_parts(m: ChatMessage) -> list[dict[str, Any]]:
+    """Build OpenAI image_url content parts using validated inline data URIs only."""
+    return [
+        {
+            "type": "image_url",
+            "image_url": {"url": f"data:{img.mime_type};base64,{img.data_base64}"},
+        }
+        for img in m.images
+    ]
+
+
 def _message_to_openai(m: ChatMessage) -> dict[str, Any]:
     """Map one ChatMessage to an OpenAI chat wire message."""
     if m.role == "tool":
         return {"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content}
+    if m.role == "user" and m.images:
+        parts: list[dict[str, Any]] = []
+        if m.content != "":
+            parts.append({"type": "text", "text": m.content})
+        parts.extend(_image_url_parts(m))
+        return {"role": "user", "content": parts}
     if m.role != "assistant":
         return {"role": m.role, "content": m.content}
     out: dict[str, Any] = {
@@ -154,6 +171,16 @@ def _message_to_openai(m: ChatMessage) -> dict[str, Any]:
             for i, tc in enumerate(m.tool_calls)
         ]
     return out
+
+
+def _messages_to_openai(messages: tuple[ChatMessage, ...]) -> list[dict[str, Any]]:
+    """Map ChatMessages to OpenAI wire messages, splitting tool-attached images safely."""
+    wire: list[dict[str, Any]] = []
+    for m in messages:
+        wire.append(_message_to_openai(m))
+        if m.role == "tool" and m.images:
+            wire.append({"role": "user", "content": _image_url_parts(m)})
+    return wire
 
 
 def _validate_openai_base_url(url: HttpUrl) -> bool:
@@ -459,7 +486,7 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider):
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
         kwargs: dict[str, Any] = {
             "model": req.model,
-            "messages": [_message_to_openai(m) for m in req.messages],
+            "messages": _messages_to_openai(req.messages),
             "store": False,
             "temperature": req.temperature,
             "max_tokens": req.max_output_tokens,

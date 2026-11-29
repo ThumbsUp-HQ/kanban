@@ -62,6 +62,11 @@ class _RepoGitDiffArgs(BaseModel):
     path: _Str = ""
 
 
+class _RepoViewImageArgs(BaseModel):
+    model_config = _STRICT
+    path: _Str
+
+
 class _SearchArgs(BaseModel):
     model_config = _STRICT
     query: _Str
@@ -84,6 +89,7 @@ _ARG_MODELS: Final[dict[str, type[BaseModel]]] = {
     "repo_grep": _RepoGrepArgs,
     "repo_git_log": _RepoGitLogArgs,
     "repo_git_diff": _RepoGitDiffArgs,
+    "repo_view_image": _RepoViewImageArgs,
     "search_tickets": _SearchArgs,
     "read_ticket": _ReadTicketArgs,
     "search_knowledge": _SearchArgs,
@@ -120,6 +126,11 @@ REPO_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
     _def(
         "repo_git_diff",
         "Unified diff between base_ref and the pinned commit. " + _PATH_NOTE,
+    ),
+    _def(
+        "repo_view_image",
+        "Inspect a commit-pinned raster image screenshot (PNG, JPEG, or WebP) visually. "
+        + _PATH_NOTE,
     ),
 )
 

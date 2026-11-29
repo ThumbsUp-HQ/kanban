@@ -72,6 +72,10 @@ The `OllamaProvider` adapter implements the `@runtime_checkable LLMProvider` pro
    - Maximum response payload capped at 16 MiB.
    - Batch embeddings capped at 512 texts per request.
    - HTTP redirects (3xx) are strictly refused (`REDIRECT_REFUSED` / `ProviderProtocolError`).
+4. Context Window & Multimodal Support (`num_ctx`, `images`):
+   - `OllamaSettings.num_ctx` defaults to `DEFAULT_OLLAMA_NUM_CTX = 65_536` (valid range `2048..262_144`), with environment fallback `KANBAN_OLLAMA_NUM_CTX` / `OLLAMA_NUM_CTX` when not explicitly configured.
+   - `chat_turn()` and `generate_structured()` enforce `effective_num_ctx > max_output_tokens` (`INVALID_NUM_CTX` on violation) and pass `"num_ctx": effective_num_ctx` in `payload["options"]`.
+   - `ChatMessage.images` base64 payloads are serialized on the Ollama `"images"` field for multimodal models.
 
 ### Specific Error Codes
 
@@ -313,9 +317,10 @@ The `InAppSdkHarness` implements an in-process, sandboxed SDK execution harness 
 ### Core Architecture & Tool Loop
 - Bounded Multi-Turn Execution:
   - Strict loop caps: maximum 7 turns (`MAX_TURNS_LIMIT = 7`) and maximum 28 tool calls (`MAX_TOOL_CALLS_LIMIT = 28`), with 32 KiB per tool output and 80 KiB cumulative tool output.
+  - Multimodal screenshot budgets: maximum 6 images per run (`MAX_IMAGES_PER_RUN = 6`), 4 images per turn (`MAX_IMAGES_PER_TURN = 4`), and 6 MiB total attached image bytes (`MAX_TOTAL_IMAGE_BYTES = 6 MiB`), with path-normalized deduplication and zero base64 in `ToolCallTrace` or `scrub_text()`.
   - Breaches fail closed immediately raising `RepoToolPolicyError("TOOL_LOOP_LIMIT_EXCEEDED")`.
 - Hardened System Prompt & Security Nonce:
-  - Injects `HARDENED_GATE_PREAMBLE` treating all data inside dynamic delimiter tokens (`<<<UNTRUSTED_CONTEXT_<token>>>>`) as hostile untrusted input.
+  - Injects `HARDENED_GATE_PREAMBLE` treating all data inside dynamic delimiter tokens (`<<<UNTRUSTED_CONTEXT_<token>>>>`) as hostile untrusted input, and enforcing the UNTRUSTED VISUAL DATA rule for `repo_view_image` screenshots.
   - Generates verdicts conforming to schema `kb-transition-verdict/v1` and injects `ctx.verdict_nonce` into serialized JSON output before returning raw bytes.
 - Token Budget Integration:
   - Atomically reserves tokens before execution via `BudgetEnforcer.reserve()`.
@@ -327,12 +332,13 @@ The `InAppSdkHarness` implements an in-process, sandboxed SDK execution harness 
   - Invokes `git` with `--git-dir=<bare_mirror>`, `core.hooksPath=/dev/null`, `protocol.allow=never`, `GIT_CONFIG_NOSYSTEM=1`, `PATH=/usr/bin:/bin`, and clean environment.
   - Per-command timeout strictly capped at 5.0s (`REPO_TIMEOUT`).
   - Output strictly capped at 64 KiB (`MAX_OUTPUT_BYTES = 65_536`) with secret scrubbing via `scrub_text()`.
-- 5 Sandboxed Tools:
+- 6 Sandboxed Tools:
   1. `repo_tree(path="", max_depth=3)`: Lists repository trees up to max depth (1..6) and max entries (1000), filtering secret file paths.
   2. `repo_read_file(path, start_line=1, end_line=200)`: Slices 1-indexed lines from commit-pinned text files up to 400 lines. Rejects binary files containing NUL bytes in the first 8 KiB with `REPO_BINARY_FILE_UNSUPPORTED`.
   3. `repo_grep(pattern, path="")`: Literal fixed-string search up to 200 characters across non-secret files, capped at 50 matches.
   4. `repo_git_log(path="", max_commits=20)`: Retrieves commit log history (up to 50 commits) leading up to `head_commit`.
   5. `repo_git_diff(base_ref, path="")`: Generates unified 3-line diff between `base_ref` commit and `head_commit`, excluding secret path patterns.
+  6. `repo_view_image(path)`: Reads and passively validates commit-pinned raster images (`.png`, `.jpg`, `.jpeg`, `.webp`) via magic-byte header parsing up to `MAX_IMAGE_READ_BYTES` (2 MiB), `MAX_IMAGE_DIMENSION` (8192), and `MAX_IMAGE_PIXELS` (16,777,216), rejecting symlinks, secret paths, `.svg`/`.svgz`, XML/HTML polyglots, and pixel bombs (`REPO_IMAGE_UNSUPPORTED`).
 - Path and Option Injection Defense (`agent.tools.repo_path_guard`):
   - Normalizes relative paths, rejecting traversal segments (`..`, `.`), empty segments, absolute paths (`/`), leading dash option injections (`-`), backslashes, NUL bytes, and newlines (`REPO_PATH_INVALID`).
   - Filters secret file patterns (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*id_rsa*`, `*id_ed25519*`, `*id_ecdsa*`, `.git/*`, `.netrc`, `.npmrc`) with `REPO_SECRET_PATH_DENIED`.

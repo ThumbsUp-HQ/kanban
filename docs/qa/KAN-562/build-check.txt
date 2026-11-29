@@ -1,0 +1,36 @@
+$ uv run ruff check agent kanban/api/v1/admin/ai_schemas.py kanban/tests/api/test_ai_schemas_num_ctx.py tests/agent/test_in_app_sdk_multiturn.py
+All checks passed!
+exit=0
+$ uv run ruff format --check agent kanban/api/v1/admin/ai_schemas.py kanban/tests/api/test_ai_schemas_num_ctx.py tests/agent/test_in_app_sdk_multiturn.py
+155 files already formatted
+exit=0
+$ uv run mypy agent kanban/api/v1/admin/ai_schemas.py kanban/tests/api/test_ai_schemas_num_ctx.py
+Success: no issues found in 152 source files
+exit=0
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1231 files, 4626 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (57 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+exit=0
+$ uv run python scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit=0

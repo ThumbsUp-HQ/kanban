@@ -1,0 +1,45 @@
+$ uv run pytest agent/tests/tools/ agent/tests/providers/ agent/tests/harnesses/ agent/tests/gates/ agent/tests/cli/ agent/tests/testing/ tests/agent/ tests/integration/test_ollama_transition_gate_replay.py --cov=agent.providers.base --cov=agent.providers.ollama --cov=agent.providers.openai_provider --cov=agent.providers.gemini --cov=agent.testing.fixtures --cov=agent.tools.repo_path_guard --cov=agent.tools.repo_tools --cov=agent.tools.schemas --cov=agent.harnesses.in_app_sdk --cov=agent.gates.runner --cov=agent.cli_commands.validate_transition --cov-report=term-missing -q
+........................................................................ [ 10%]
+........................................................................ [ 21%]
+........................................................................ [ 32%]
+........................................................................ [ 43%]
+........................................................................ [ 54%]
+........................................................................ [ 65%]
+........................................................................ [ 76%]
+........................................................................ [ 87%]
+........................................................................ [ 98%]
+.............                                                            [100%]
+=============================== warnings summary ===============================
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                        Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------
+agent/cli_commands/validate_transition.py     389      8    110     10    96%   104->107, 344->348, 476, 494-495, 497->exit, 506->509, 519->524, 540, 559->564, 571-573, 850, 874->916
+agent/gates/runner.py                         365      9    110     17    95%   442->570, 533->556, 567->570, 619->622, 629->664, 633->635, 635->664, 640->664, 642->664, 656->664, 661-662, 699->622, 768->772, 773-774, 782, 795-796, 800->804, 831->817, 854->817, 856-857
+agent/harnesses/in_app_sdk.py                 337      6     94      6    97%   362, 367-368, 487-497, 703->752, 729->741, 814->816, 816->818
+agent/providers/base.py                       220      3     30      1    98%   121, 304-305
+agent/providers/gemini.py                     360     10    154     12    96%   110->112, 125->127, 280-281, 283-284, 289-293, 420, 433, 467->466, 470, 478->481, 564->563, 567
+agent/providers/ollama.py                     511     25    160     10    95%   112->126, 116->126, 147-148, 277->279, 279->281, 374->379, 407-408, 468-469, 570-572, 574-575, 578-579, 593-594, 596-597, 599-600, 668-669, 775-776, 828-829
+agent/providers/openai_provider.py            309      7    106      5    97%   112-113, 206-207, 209-212, 344->346, 354
+agent/testing/fixtures.py                     327      4    100      5    98%   200-202, 296, 364->368, 614->618, 661->669, 673->680
+agent/tools/repo_path_guard.py                101      2     48      1    98%   107-108
+agent/tools/repo_tools.py                     404     13    156     11    96%   214->241, 216, 220, 228, 417-420, 422, 593-594, 624, 630->635, 633, 707
+agent/tools/schemas.py                         70      0      4      0   100%
+---------------------------------------------------------------------------------------
+TOTAL                                        3393     87   1072     78    96%
+661 passed, 1 warning in 29.99s
+$ uv run coverage run --include="kanban/api/v1/admin/ai_schemas.py" -m pytest kanban/tests/api/test_ai_schemas_num_ctx.py -q && uv run coverage report -m
+.                                                                        [100%]
+1 passed in 0.18s
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+kanban/api/v1/admin/ai_schemas.py     143      0     20      1    99%   35->45
+-------------------------------------------------------------------------------
+TOTAL                                 143      0     20      1    99%
+exit=0

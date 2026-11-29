@@ -1,0 +1,7 @@
+head_commit=89c26291dbc7664a271764d8c05b9e41e6788e0d
+model=gemma4:31b num_ctx=65536
+decision=approve grade=A
+tokens_in=0 tokens_out=0
+tool_traces=[('repo_view_image', 'ok', 136043)]
+cited_files=['docs/qa/KAN-447/screenshots/desktop-dark-1440x900.png']
+reason_markdown=Visual inspection of `docs/qa/KAN-447/screenshots/desktop-dark-1440x900.png` confirms that the modal footer contains the 'Cancel' button to the left of the 'Save Token Cap' button, satisfying the ticket's verification requirement.

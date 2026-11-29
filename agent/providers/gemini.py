@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import json
 import time
@@ -105,7 +106,17 @@ def _contents_from_messages(  # noqa: C901
         if m.role == "system":
             system.append(m.content)
         elif m.role == "user":
-            add("user", [types.Part.from_text(text=m.content)])
+            user_parts: list[types.Part] = []
+            if m.content or not m.images:
+                user_parts.append(types.Part.from_text(text=m.content))
+            user_parts.extend(
+                types.Part.from_bytes(
+                    data=base64.b64decode(img.data_base64),
+                    mime_type=img.mime_type,
+                )
+                for img in m.images
+            )
+            add("user", user_parts)
         elif m.role == "assistant":
             parts: list[types.Part] = []
             if m.content:
@@ -124,16 +135,21 @@ def _contents_from_messages(  # noqa: C901
                 add("model", parts)
         else:
             name = m.tool_name or names.get(m.tool_call_id or "", "") or "tool"
-            add(
-                "user",
-                [
-                    types.Part(
-                        function_response=types.FunctionResponse(
-                            id=m.tool_call_id, name=name, response={"result": m.content}
-                        )
+            tool_parts: list[types.Part] = [
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=m.tool_call_id, name=name, response={"result": m.content}
                     )
-                ],
+                )
+            ]
+            tool_parts.extend(
+                types.Part.from_bytes(
+                    data=base64.b64decode(img.data_base64),
+                    mime_type=img.mime_type,
+                )
+                for img in m.images
             )
+            add("user", tool_parts)
     return ("\n\n".join(system) or None), contents
 
 

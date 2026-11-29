@@ -93,11 +93,18 @@ def _build_ollama_provider(
         raise ValueError(msg)
     agent_config["model"] = str(model)
     timeout_s = float(agent_config.get("timeout_ms") or 60_000) / 1000.0
-    settings = OllamaSettings(
-        base_url=str(base_url),  # type: ignore[arg-type]
-        model_allowlist=(str(model),),
-        read_timeout_s=min(max(timeout_s, 1.0), 600.0),
-    )
+    ollama_kwargs: dict[str, Any] = {
+        "base_url": str(base_url),
+        "model_allowlist": (str(model),),
+        "read_timeout_s": min(max(timeout_s, 1.0), 600.0),
+    }
+    raw_num_ctx = getattr(args, "num_ctx", None)
+    if raw_num_ctx is None:
+        raw_num_ctx = agent_config.get("num_ctx")
+    if raw_num_ctx is not None:
+        agent_config["num_ctx"] = int(raw_num_ctx)
+        ollama_kwargs["num_ctx"] = int(raw_num_ctx)
+    settings = OllamaSettings(**ollama_kwargs)
     recorder: RecordingTransport | None = None
     transport: httpx.AsyncBaseTransport | None = None
     if getattr(args, "http_cassette", None):
@@ -228,6 +235,12 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
         type=str,
         default=None,
         help="Provider model name; defaults to agent config model_id.",
+    )
+    parser.add_argument(
+        "--num-ctx",
+        type=int,
+        default=None,
+        help="Ollama context window size (num_ctx, 2048..262144; defaults to 65536).",
     )
     parser.add_argument(
         "--mcp-fixture",
@@ -801,6 +814,8 @@ async def handle_validate_transition(
         )
 
     # 6. Dispatch to Harness (in_app_sdk, cli_pipe, or remote_runner)
+    if getattr(args, "num_ctx", None) is not None:
+        agent_config["num_ctx"] = int(args.num_ctx)
     tool_steps: list[ToolCallStep] = []
     tool_trace_raw: list[dict[str, Any]] = []
     prompt_tokens = 0

@@ -6,17 +6,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import re
 import signal
+import struct
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 from agent.tools.repo_path_guard import (
     CODE_REPO_BINARY_FILE_UNSUPPORTED,
     CODE_REPO_EXEC_FAILED,
     CODE_REPO_FILE_NOT_FOUND,
     CODE_REPO_GREP_PATTERN_INVALID,
+    CODE_REPO_IMAGE_UNSUPPORTED,
     CODE_REPO_PATH_INVALID,
     CODE_REPO_SECRET_PATH_DENIED,
     CODE_REPO_TIMEOUT,
@@ -35,11 +39,15 @@ __all__ = [
     "MAX_DIFF_BASE_REF_LEN",
     "MAX_FILE_READ_LINES_SPAN",
     "MAX_GREP_PATTERN_LEN",
+    "MAX_IMAGE_DIMENSION",
+    "MAX_IMAGE_PIXELS",
+    "MAX_IMAGE_READ_BYTES",
     "MAX_LOG_COMMITS",
     "MAX_OUTPUT_BYTES",
     "MAX_TREE_DEPTH",
     "MAX_TREE_ENTRIES",
     "BareGitRepoToolkit",
+    "RepoImageResult",
 ]
 
 MAX_OUTPUT_BYTES: Final[int] = 65_536  # 64 KiB
@@ -51,6 +59,22 @@ MAX_GREP_PATTERN_LEN: Final[int] = 200
 MAX_LOG_COMMITS: Final[int] = 50
 MAX_DIFF_BASE_REF_LEN: Final[int] = 120
 MAX_BLOB_READ_BYTES: Final[int] = 1_048_576  # 1 MiB
+MAX_IMAGE_READ_BYTES: Final[int] = 2_097_152  # 2 MiB
+MAX_IMAGE_DIMENSION: Final[int] = 8192
+MAX_IMAGE_PIXELS: Final[int] = 16_777_216
+
+
+@dataclass(frozen=True, slots=True)
+class RepoImageResult:
+    """Validated raster image blob read from a commit-pinned Git repository."""
+
+    path: str
+    mime_type: Literal["image/png", "image/jpeg", "image/webp"]
+    data: bytes
+    width: int
+    height: int
+    sha256: str
+
 
 _RE_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{40,64}$")
 _RE_BASE_REF: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._/~^-]{1,120}$")
@@ -166,6 +190,133 @@ def _filter_diff_blocks(diff_text: str) -> str:
                 continue
         kept.append(block)
     return "".join(kept)
+
+
+def _parse_png_dims(data: bytes, norm_path: str) -> tuple[int, int]:
+    """Passively extract PNG dimensions from the IHDR chunk."""
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":  # noqa: PLR2004
+        msg = f"Invalid or truncated PNG image: {norm_path}"
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+    width, height = struct.unpack(">II", data[16:24])
+    return int(width), int(height)
+
+
+_JPEG_MARKER_PREFIX: Final[int] = 0xFF
+
+
+def _parse_jpeg_dims(data: bytes, norm_path: str) -> tuple[int, int]:  # noqa: C901
+    """Passively scan JPEG markers to extract SOF dimensions."""
+    if len(data) < 4 or data[:3] != b"\xff\xd8\xff" or not data.endswith(b"\xff\xd9"):  # noqa: PLR2004
+        msg = f"Invalid or truncated JPEG image: {norm_path}"
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+    pos = 2
+    n = len(data)
+    while pos < n:
+        if data[pos] != _JPEG_MARKER_PREFIX:
+            break
+        while pos < n and data[pos] == _JPEG_MARKER_PREFIX:
+            pos += 1
+        if pos >= n:
+            break
+        marker = data[pos]
+        pos += 1
+        if marker in (0x00, 0x01) or 0xD0 <= marker <= 0xD8:  # noqa: PLR2004
+            continue
+        if marker in (0xD9, 0xDA):
+            break
+        if pos + 2 > n:
+            break
+        seg_len = struct.unpack(">H", data[pos : pos + 2])[0]
+        if seg_len < 2 or pos + seg_len > n:  # noqa: PLR2004
+            msg = f"Malformed JPEG marker segment in: {norm_path}"
+            raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+        segment = data[pos : pos + seg_len]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):  # noqa: PLR2004
+            if len(segment) < 7:  # noqa: PLR2004
+                msg = f"Truncated JPEG SOF segment in: {norm_path}"
+                raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+            height, width = struct.unpack(">HH", segment[3:7])
+            return int(width), int(height)
+        pos += seg_len
+    msg = f"JPEG SOF dimension marker not found in: {norm_path}"
+    raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+
+def _parse_webp_dims(data: bytes, norm_path: str) -> tuple[int, int]:
+    """Passively parse RIFF WebP VP8/VP8L/VP8X header to extract dimensions."""
+    if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":  # noqa: PLR2004
+        msg = f"Invalid or truncated WebP image: {norm_path}"
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+    chunk = data[12:16]
+    if chunk == b"VP8 ":
+        if data[23:26] != b"\x9d\x01\x2a":
+            msg = f"Invalid VP8 keyframe signature in WebP image: {norm_path}"
+            raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+        raw_w, raw_h = struct.unpack("<HH", data[26:30])
+        return raw_w & 0x3FFF, raw_h & 0x3FFF
+    if chunk == b"VP8L":
+        if data[20] != 0x2F:  # noqa: PLR2004
+            msg = f"Invalid VP8L signature in WebP image: {norm_path}"
+            raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+        bits = struct.unpack("<I", data[21:25])[0]
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8X":
+        width = int.from_bytes(data[24:27], "little") + 1
+        height = int.from_bytes(data[27:30], "little") + 1
+        return width, height
+    msg = f"Unsupported WebP chunk in: {norm_path}"
+    raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+
+_XML_HTML_PREFIXES: Final[tuple[bytes, ...]] = (b"<svg", b"<?xml", b"<!doctype", b"<html")
+
+
+def _inspect_raster_image(
+    data: bytes,
+    norm_path: str,
+) -> tuple[Literal["image/png", "image/jpeg", "image/webp"], int, int]:
+    """Passively validate raster image headers and dimensions without decoding pixels."""
+    lower_path = norm_path.lower()
+    if lower_path.endswith((".svg", ".svgz")):
+        msg = (
+            "Vector SVG images are not supported by repo_view_image "
+            f"(use repo_read_file): {norm_path}"
+        )
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+    head_lower = data[:512].lstrip().lower()
+    if head_lower.startswith(_XML_HTML_PREFIXES):
+        msg = f"XML/HTML/SVG payload rejected by repo_view_image: {norm_path}"
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+    mime_type: Literal["image/png", "image/jpeg", "image/webp"]
+    if lower_path.endswith(".png"):
+        mime_type = "image/png"
+        width, height = _parse_png_dims(data, norm_path)
+    elif lower_path.endswith((".jpg", ".jpeg")):
+        mime_type = "image/jpeg"
+        width, height = _parse_jpeg_dims(data, norm_path)
+    elif lower_path.endswith(".webp"):
+        mime_type = "image/webp"
+        width, height = _parse_webp_dims(data, norm_path)
+    else:
+        msg = f"Unsupported image extension (expected .png, .jpg, .jpeg, or .webp): {norm_path}"
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+    if (
+        width < 1
+        or height < 1
+        or width > MAX_IMAGE_DIMENSION
+        or height > MAX_IMAGE_DIMENSION
+        or width * height > MAX_IMAGE_PIXELS
+    ):
+        msg = (
+            f"Image dimensions {width}x{height} exceed allowed bounds "
+            f"(max {MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION}, {MAX_IMAGE_PIXELS} px): {norm_path}"
+        )
+        raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+    return mime_type, width, height
 
 
 class BareGitRepoToolkit:
@@ -298,8 +449,15 @@ class BareGitRepoToolkit:
             joined += f"\n[TRUNCATED after {MAX_TREE_ENTRIES} entries - pass a narrower path]"
         return _cap_and_scrub(joined.encode("utf-8"))
 
-    async def _require_blob_size_ok(self, blob_ref: str, norm_path: str) -> None:
-        """Raise if the blob is missing or exceeds MAX_BLOB_READ_BYTES."""
+    async def _require_blob_size_ok(
+        self,
+        blob_ref: str,
+        norm_path: str,
+        *,
+        max_bytes: int = MAX_BLOB_READ_BYTES,
+        size_error_code: str = CODE_REPO_PATH_INVALID,
+    ) -> None:
+        """Raise if the blob is missing or exceeds max_bytes."""
         rc_sz, out_sz, _err_sz = await self._exec_git(
             "cat-file", "-s", "--end-of-options", blob_ref
         )
@@ -310,9 +468,58 @@ class BareGitRepoToolkit:
         if rc_sz != 0 or blob_size < 0:
             msg = f"File '{norm_path}' not found at {self.head_commit}"
             raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
-        if blob_size > MAX_BLOB_READ_BYTES:
-            msg = f"File too large ({blob_size} bytes > {MAX_BLOB_READ_BYTES}): {norm_path}"
+        if blob_size > max_bytes:
+            msg = f"File too large ({blob_size} bytes > {max_bytes}): {norm_path}"
+            raise RepoToolPolicyError(size_error_code, msg)
+
+    async def repo_view_image(self, path: str) -> RepoImageResult:
+        """Read and passively validate a commit-pinned raster image (PNG/JPEG/WebP)."""
+        norm_path = normalize_repo_relpath(path)
+        if not norm_path:
+            msg = "Image path cannot be empty"
             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+
+        if is_secret_repo_path(norm_path):
+            msg = f"Access to secret path denied: {norm_path}"
+            raise RepoToolPolicyError(CODE_REPO_SECRET_PATH_DENIED, msg)
+
+        rc_ls, out_ls, _err_ls = await self._exec_git(
+            "ls-tree", "--end-of-options", self.head_commit, "--", norm_path
+        )
+        entry = out_ls.decode("utf-8", errors="replace").strip()
+        if rc_ls != 0 or not entry:
+            msg = f"Image '{norm_path}' not found at {self.head_commit}"
+            raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
+        _require_regular_blob(entry, norm_path)
+
+        blob_ref = f"{self.head_commit}:{norm_path}"
+        await self._require_blob_size_ok(
+            blob_ref,
+            norm_path,
+            max_bytes=MAX_IMAGE_READ_BYTES,
+            size_error_code=CODE_REPO_IMAGE_UNSUPPORTED,
+        )
+
+        rc, stdout, stderr = await self._exec_git("cat-file", "-p", "--end-of-options", blob_ref)
+        if rc != 0:
+            err_msg = stderr.decode("utf-8", errors="replace").strip()
+            msg = f"Image '{norm_path}' not found at {self.head_commit}: {err_msg}"
+            raise RepoToolPolicyError(CODE_REPO_FILE_NOT_FOUND, msg)
+
+        if len(stdout) > MAX_IMAGE_READ_BYTES:
+            msg = f"Image too large ({len(stdout)} bytes > {MAX_IMAGE_READ_BYTES}): {norm_path}"
+            raise RepoToolPolicyError(CODE_REPO_IMAGE_UNSUPPORTED, msg)
+
+        mime_type, width, height = _inspect_raster_image(stdout, norm_path)
+        digest = hashlib.sha256(stdout).hexdigest()
+        return RepoImageResult(
+            path=norm_path,
+            mime_type=mime_type,
+            data=stdout,
+            width=width,
+            height=height,
+            sha256=digest,
+        )
 
     async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
         """Read a slice of lines from a commit-pinned file in the repository."""

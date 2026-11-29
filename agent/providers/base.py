@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from typing import (
     TYPE_CHECKING,
     Any,
+    Final,
     Literal,
     Protocol,
     TypeVar,
@@ -17,6 +20,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     field_validator,
     model_validator,
 )
@@ -39,10 +43,13 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 __all__ = [
+    "MAX_CHAT_IMAGES",
+    "MAX_IMAGE_BASE64_CHARS",
     "AllProvidersUnavailable",
     "CLIRunRequest",
     "CLIRunResult",
     "CLIRunner",
+    "ChatImage",
     "ChatMessage",
     "ChatToolCall",
     "ChatTurnRequest",
@@ -71,6 +78,9 @@ __all__ = [
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
+MAX_IMAGE_BASE64_CHARS: Final[int] = 2_800_000
+MAX_CHAT_IMAGES: Final[int] = 8
+_MAX_TOTAL_IMAGE_BASE64_CHARS: Final[int] = 12_000_000
 _MAX_BATCH_INPUTS: int = 64
 _MAX_INPUT_CHARS: int = 8192
 
@@ -145,8 +155,19 @@ class StructuredRequest[TModel: BaseModel](BaseModel):
     system_prompt: str | None = None
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_output_tokens: int = Field(default=4096, ge=1, le=32768)
+    num_ctx: StrictInt | None = Field(default=None, ge=2048, le=262_144)
     ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
     metadata: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_num_ctx(self) -> StructuredRequest[TModel]:
+        if self.num_ctx is not None and self.num_ctx <= self.max_output_tokens:
+            msg = (
+                f"num_ctx ({self.num_ctx}) must be greater than "
+                f"max_output_tokens ({self.max_output_tokens})"
+            )
+            raise ValueError(msg)
+        return self
 
 
 class StructuredResponse[TModel: BaseModel](BaseModel):
@@ -250,6 +271,41 @@ class ChatToolCall(BaseModel):
     arguments: dict[str, Any]
 
 
+class ChatImage(BaseModel):
+    """Validated base64-encoded raster image attached to a chat message."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mime_type: Literal["image/png", "image/jpeg", "image/webp"]
+    data_base64: str
+    sha256: str | None = None
+    width: int | None = Field(default=None, ge=1, le=8192)
+    height: int | None = Field(default=None, ge=1, le=8192)
+    source_path: str | None = Field(default=None, max_length=512)
+
+    @field_validator("data_base64", mode="after")
+    @classmethod
+    def _validate_data_base64(cls, value: str) -> str:
+        if not value or not value.isascii():
+            msg = "data_base64 must be a non-empty ASCII base64 string"
+            raise ValueError(msg)
+        if len(value) > MAX_IMAGE_BASE64_CHARS:
+            msg = (
+                f"data_base64 length ({len(value)}) exceeds "
+                f"MAX_IMAGE_BASE64_CHARS ({MAX_IMAGE_BASE64_CHARS})"
+            )
+            raise ValueError(msg)
+        try:
+            decoded = base64.b64decode(value, validate=True)
+        except (ValueError, binascii.Error) as err:
+            msg = "data_base64 must be valid base64"
+            raise ValueError(msg) from err
+        if not decoded:
+            msg = "data_base64 decoded payload must not be empty"
+            raise ValueError(msg)
+        return value
+
+
 class ChatMessage(BaseModel):
     """Single chat transcript message."""
 
@@ -257,10 +313,18 @@ class ChatMessage(BaseModel):
 
     role: Literal["system", "user", "assistant", "tool"]
     content: str = ""
+    images: tuple[ChatImage, ...] = ()
     thinking: str | None = None
     tool_calls: tuple[ChatToolCall, ...] = ()
     tool_name: str | None = None
     tool_call_id: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_images_role(self) -> ChatMessage:
+        if self.images and self.role in ("system", "assistant"):
+            msg = f"images are not permitted on ChatMessage with role '{self.role}'"
+            raise ValueError(msg)
+        return self
 
 
 class ChatTurnRequest(BaseModel):
@@ -274,9 +338,31 @@ class ChatTurnRequest(BaseModel):
     response_model: type[BaseModel] | None = None
     temperature: float = 0.0
     max_output_tokens: int = 4096
+    num_ctx: StrictInt | None = Field(default=None, ge=2048, le=262_144)
     think: bool | None = None
     ttft_deadline_ms: int | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_turn_request(self) -> ChatTurnRequest:
+        if self.num_ctx is not None and self.num_ctx <= self.max_output_tokens:
+            msg = (
+                f"num_ctx ({self.num_ctx}) must be greater than "
+                f"max_output_tokens ({self.max_output_tokens})"
+            )
+            raise ValueError(msg)
+        total_images = sum(len(m.images) for m in self.messages)
+        if total_images > MAX_CHAT_IMAGES:
+            msg = (
+                f"Total images across messages ({total_images}) exceeds "
+                f"MAX_CHAT_IMAGES ({MAX_CHAT_IMAGES})"
+            )
+            raise ValueError(msg)
+        total_b64 = sum(len(img.data_base64) for m in self.messages for img in m.images)
+        if total_b64 > _MAX_TOTAL_IMAGE_BASE64_CHARS:
+            msg = f"Total image base64 length ({total_b64}) exceeds {_MAX_TOTAL_IMAGE_BASE64_CHARS}"
+            raise ValueError(msg)
+        return self
 
 
 class ChatTurnResponse(BaseModel):
