@@ -1,0 +1,1252 @@
+diff --git a/kanban/web/e2e/board-card-motion-active.spec.ts b/kanban/web/e2e/board-card-motion-active.spec.ts
+new file mode 100644
+index 00000000..3e1a7b2c
+--- /dev/null
++++ b/kanban/web/e2e/board-card-motion-active.spec.ts
+@@ -0,0 +1,370 @@
++/**
++ * Playwright E2E Verification & Visual Proofs for Kanban Card Motion & Active Highlight (KAN-572).
++ *
++ * Verifies:
++ * 1. Default board state has zero active cards when ?peek= is absent.
++ * 2. Desktop fine-pointer hover produces a subtle -2px lift transform on .board-card.
++ * 3. Clicking a card immediately updates ?peek=<KEY>, opens the peek drawer, and applies
++ *    persistent .board-card--active + data-active="true" + aria-current="true" highlight.
++ * 4. Switching cards moves the highlight; reloading preserves it; closing the peek drawer clears it.
++ * 5. Cross-column Pragmatic DnD drag-and-drop still succeeds with 0 console/page errors and 0px horizontal overflow.
++ */
++
++import fs from 'node:fs';
++import path from 'node:path';
++import type { Page } from '@playwright/test';
++import { test, expect } from './support/test';
++import { loadFixture, mockApi } from './support/mockApi';
++
++const SCREENSHOT_DIR = path.resolve(
++  import.meta.dirname,
++  '../../../docs/qa/KAN-572/screenshots',
++);
++
++interface WipIssue {
++  id: string;
++  key: string;
++  summary: string;
++  state_id: string;
++  board_rank: string;
++  priority?: { id: string; label: string; slug: string };
++}
++
++async function setupBoardWithPeekMocks(page: Page) {
++  const projectData = loadFixture<Record<string, unknown>>('project-kan');
++  const wipData = loadFixture<{ items: WipIssue[] }>('board-kan-wip');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const systemStatus = loadFixture<Record<string, unknown>>('system-status-prod');
++  const accessProject = loadFixture<Record<string, unknown>>('access-project-kan');
++  const accessKan142 = loadFixture<Record<string, unknown>>('access-kan-142');
++  const activityKan142 = loadFixture<Record<string, unknown>>('activity-kan-142');
++  const commentsKan142 = loadFixture<Record<string, unknown>>('comments-kan-142');
++  const detailKan142 = loadFixture<Record<string, unknown>>('issue-kan-142-detail');
++
++  const states = (projectData as { states?: { id: string; name: string; group: string }[] }).states ?? [];
++  const priorities = (projectData as { priorities?: unknown[] }).priorities ?? [];
++  const labels = (projectData as { labels?: unknown[] }).labels ?? [];
++
++  let issuesState: WipIssue[] = wipData.items.map((item) => ({
++    ...item,
++    assignees: [
++      {
++        id: 'asg-adam',
++        kind: 'principal',
++        principal: {
++          id: 'u-adam',
++          handle: 'adam',
++          display_name: 'Adam Outler',
++          type: 'USER',
++        },
++      },
++    ],
++  }));
++
++  await page.addInitScript(() => {
++    document.cookie = '__Host-kb_csrf=csrf-test-token-123; path=/; SameSite=Lax';
++  });
++
++  await page.unroute('**/api/v1/**');
++  return mockApi(page, {
++    'GET /api/v1/me': { json: meAdam },
++    'GET /api/v1/auth/me': { json: meAdam },
++    'GET /api/v1/users/me': { json: meAdam },
++    'GET /api/v1/auth/session': {
++      json: { authenticated: true, aal_level: 2, csrf_token: 'csrf-test-token-123', user: meAdam },
++    },
++    'GET /api/v1/system/status': { json: systemStatus },
++    'GET /api/v1/setup/status': { json: { initialized: true, is_initialized: true, requires_setup: false } },
++    'GET /api/v1/session/csrf': { json: { csrf_token: 'csrf-test-token-123' } },
++    'GET /api/v1/workspaces': {
++      json: {
++        items: [{ id: 'ws-default', slug: 'kanban', name: '👍kanban Workspace' }],
++        active_workspace_id: 'ws-default',
++      },
++    },
++    'GET /api/v1/workspaces/:wsId': {
++      json: { id: 'ws-default', slug: 'kanban', name: '👍kanban Workspace', is_current: true },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/projects': { json: { items: [projectData] } },
++    'GET /api/v1/projects/KAN': {
++      json: {
++        ...projectData,
++        capabilities: ['PROJECT_ADMIN', 'ISSUE_MOVE', 'EDIT', 'TRANSITION', 'ADMIN'],
++      },
++    },
++    'GET /api/v1/projects/KAN/states': { json: { items: states } },
++    'GET /api/v1/projects/KAN/priorities': { json: { items: priorities } },
++    'GET /api/v1/projects/KAN/labels': { json: { items: labels } },
++    'GET /api/v1/projects/KAN/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/modules': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/saved-views': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/views': { json: [] },
++    'GET /api/v1/projects/KAN/custom-fields': { json: [] },
++    'GET /api/v1/issues/:key/custom-fields': { json: [] },
++    'GET /api/v1/projects/KAN/docs/tree': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/assignee-suggestions': {
++      json: {
++        items: [{ id: 'u-adam', handle: 'adam', display_name: 'Adam Outler', is_agent: false }],
++      },
++    },
++    'GET /api/v1/projects/KAN/issues': () => ({
++      status: 200,
++      json: { items: issuesState },
++    }),
++    'GET /api/v1/issues/:key': (req) => {
++      const key = req.params.key ?? 'KAN-101';
++      const found = issuesState.find((i) => i.key === key) ?? issuesState[0];
++      const matchedState = states.find((s) => s.id === found?.state_id) ?? {
++        id: 'state-backlog',
++        name: 'Backlog',
++        group: 'backlog',
++      };
++      return {
++        status: 200,
++        json: {
++          ...detailKan142,
++          id: found?.id ?? 'iss-wip-1',
++          object_id: found?.id ?? 'iss-wip-1',
++          key,
++          project_key: 'KAN',
++          project_name: 'Platform Core',
++          summary: found?.summary ?? `Issue ${key}`,
++          description_markdown: `Detailed specification for **${key}** in Kanban Board.`,
++          state: matchedState,
++          state_id: matchedState.id,
++          priority: found?.priority ?? { id: 'p-med', label: 'Medium', slug: 'medium' },
++          etag: `"etag-${key}"`,
++        },
++      };
++    },
++    'GET /api/v1/issues/:key/comments': { json: commentsKan142 },
++    'GET /api/v1/issues/:key/activity': { json: activityKan142 },
++    'GET /api/v1/issues/:key/links': { json: { outbound: [], inbound: [] } },
++    'GET /api/v1/issues/:key/subscription': { json: { subscribed: false } },
++    'GET /api/v1/issues/:key/state': { json: { id: 'state-backlog', name: 'Backlog', group: 'backlog' } },
++    'GET /api/v1/issues/:key/delete-preview': { json: { can_delete: true, cascade_counts: {} } },
++    'GET /api/v1/objects/:id/canonical-url': (req) => ({
++      status: 200,
++      json: { url: `/projects/KAN/issues/${req.params.id ?? 'KAN-101'}` },
++    }),
++    'GET /api/v1/objects/:id/access': (req) => {
++      if (req.params.id === 'KAN') {
++        return { status: 200, json: accessProject };
++      }
++      return { status: 200, json: accessKan142 };
++    },
++    'PATCH /api/v1/issues/:key/move': (req) => {
++      const key = req.params.key ?? 'KAN-101';
++      const body = (req.body ?? {}) as { state_id?: string; board_rank?: string };
++      issuesState = issuesState.map((item) =>
++        item.key === key
++          ? {
++              ...item,
++              state_id: body.state_id ?? item.state_id,
++              board_rank: body.board_rank ?? item.board_rank,
++            }
++          : item,
++      );
++      return {
++        status: 200,
++        json: {
++          issue_key: key,
++          state_id: body.state_id ?? 'state-todo',
++          board_rank: body.board_rank ?? '0000000000000500',
++          rebalance_scheduled: false,
++        },
++      };
++    },
++    'POST /api/v1/issues/:key/move': (req) => {
++      const key = req.params.key ?? 'KAN-101';
++      const body = (req.body ?? {}) as { state_id?: string; board_rank?: string };
++      issuesState = issuesState.map((item) =>
++        item.key === key
++          ? {
++              ...item,
++              state_id: body.state_id ?? item.state_id,
++              board_rank: body.board_rank ?? item.board_rank,
++            }
++          : item,
++      );
++      return {
++        status: 200,
++        json: {
++          issue_key: key,
++          state_id: body.state_id ?? 'state-todo',
++          board_rank: body.board_rank ?? '0000000000000500',
++          rebalance_scheduled: false,
++        },
++      };
++    },
++  });
++}
++
++test.describe('Kanban Board Card Motion & Persistent Active Highlight (KAN-572)', () => {
++  test.use({ reducedMotion: 'no-preference' });
++
++  test.beforeAll(() => {
++    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
++  });
++
++  test('Desktop 1440x900: hover lift, click flip + immediate peek, active card switching, reload persistence, close clear, and DnD', async ({
++    page,
++  }) => {
++    const recorder = await setupBoardWithPeekMocks(page);
++
++    await page.setViewportSize({ width: 1440, height: 900 });
++    const response = await page.goto('/projects/KAN/issues?layout=board');
++    expect(response?.status()).toBe(200);
++
++    await expect(page.locator('[data-testid="board-lanes"]')).toBeVisible();
++    const card101 = page.locator('[data-testid="board-card-KAN-101"]');
++    const card102 = page.locator('[data-testid="board-card-KAN-102"]');
++    await expect(card101).toBeVisible();
++    await expect(card102).toBeVisible();
++
++    // 1. Default state: zero active cards when ?peek= is absent
++    expect(await page.locator('.board-card--active').count()).toBe(0);
++    expect(await page.locator('.board-card[data-active="true"]').count()).toBe(0);
++    expect(await page.locator('.board-card[aria-current="true"]').count()).toBe(0);
++
++    const overflowDesktop = await page.evaluate(
++      () => document.documentElement.scrollWidth - window.innerWidth,
++    );
++    expect(overflowDesktop).toBe(0);
++
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-default-light-1440x900.png'),
++    });
++
++    // 2. Hover state: hover() produces translateY(-2px) matrix transform on .board-card
++    await card101.hover();
++    await expect
++      .poll(async () =>
++        card101.evaluate((el) => getComputedStyle(el).transform),
++      )
++      .toBe('matrix(1, 0, 0, 1, 0, -2)');
++
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-hover-lift-light-1440x900.png'),
++    });
++
++    // 3. Click card -> immediate URL ?layout=board&peek=KAN-101, peek drawer opens, active highlight applies
++    await card101.click();
++    await expect(page).toHaveURL(/layout=board/);
++    await expect(page).toHaveURL(/peek=KAN-101/);
++    await expect(page.locator('section.surface--drawer')).toBeVisible();
++    await expect(card101).toHaveClass(/board-card--active/);
++    await expect(card101).toHaveAttribute('data-active', 'true');
++    await expect(card101).toHaveAttribute('aria-current', 'true');
++    expect(await page.locator('.board-card--active').count()).toBe(1);
++
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-active-peek-light-1440x900.png'),
++    });
++
++    // 4. Dark theme active card + peek drawer
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await expect(card101).toHaveClass(/board-card--active/);
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-active-peek-dark-1440x900.png'),
++    });
++
++    // Restore light theme for subsequent checks
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'light');
++    });
++
++    // 5. Close peek drawer -> active card clears (count === 0)
++    await page.locator('button[aria-label="Close issue panel"]').click();
++    await expect(page.locator('section.surface--drawer')).toBeHidden();
++    await expect
++      .poll(async () => page.locator('.board-card--active').count())
++      .toBe(0);
++    await expect(page).not.toHaveURL(/peek=KAN-101/);
++
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-peek-closed-cleared-1440x900.png'),
++    });
++
++    // 6. Click second card -> switches active highlight to KAN-102
++    await card102.click();
++    await expect(page).toHaveURL(/peek=KAN-102/);
++    await expect(page.locator('section.surface--drawer')).toBeVisible();
++    await expect(card102).toHaveClass(/board-card--active/);
++    await expect(card101).not.toHaveClass(/board-card--active/);
++    expect(await page.locator('.board-card--active').count()).toBe(1);
++
++    // 7. Reload with ?layout=board&peek=KAN-102 preserves active highlight
++    await page.reload();
++    await expect(page.locator('[data-testid="board-lanes"]')).toBeVisible();
++    await expect(page.locator('section.surface--drawer')).toBeVisible();
++    await expect(page.locator('[data-testid="board-card-KAN-102"]')).toHaveClass(/board-card--active/);
++    await expect(page.locator('[data-testid="board-card-KAN-102"]')).toHaveAttribute('data-active', 'true');
++    await expect(page.locator('[data-testid="board-card-KAN-102"]')).toHaveAttribute('aria-current', 'true');
++    expect(await page.locator('.board-card--active').count()).toBe(1);
++
++    // Close drawer before drag check
++    await page.locator('button[aria-label="Close issue panel"]').click();
++    await expect(page.locator('section.surface--drawer')).toBeHidden();
++    await expect
++      .poll(async () => page.locator('.board-card--active').count())
++      .toBe(0);
++
++    // 8. Cross-column drag-and-drop still works with zero regression
++    const todoCol = page.locator('[data-testid="board-column-state-todo"]');
++    await expect(card101).toHaveAttribute('draggable', 'true');
++    await card101.dragTo(todoCol, {
++      sourcePosition: { x: 20, y: 8 },
++      targetPosition: { x: 160, y: 350 },
++    });
++
++    await expect
++      .poll(() =>
++        recorder.calls.some(
++          (c) =>
++            (c.method === 'PATCH' || c.method === 'POST') &&
++            c.path.includes('/api/v1/issues/KAN-101/move'),
++        ),
++      )
++      .toBe(true);
++  });
++
++  test('Tablet 768x1024 and Mobile 390x844: active highlight and zero horizontal overflow', async ({
++    page,
++  }) => {
++    await setupBoardWithPeekMocks(page);
++
++    // Tablet 768x1024
++    await page.setViewportSize({ width: 768, height: 1024 });
++    await page.goto('/projects/KAN/issues?layout=board&peek=KAN-101');
++    await expect(page.locator('[data-testid="board-lanes"]')).toBeVisible();
++    await expect(page.locator('[data-testid="board-card-KAN-101"]')).toHaveClass(/board-card--active/);
++
++    const tabletOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth - window.innerWidth,
++    );
++    expect(tabletOverflow).toBe(0);
++
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-tablet-768x1024.png'),
++    });
++
++    // Mobile 390x844
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.goto('/projects/KAN/issues?layout=board&peek=KAN-101');
++    await expect(page.locator('[data-testid="board-lanes"]')).toBeVisible();
++    await expect(page.locator('[data-testid="board-card-KAN-101"]')).toHaveClass(/board-card--active/);
++
++    const mobileOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth - window.innerWidth,
++    );
++    expect(mobileOverflow).toBe(0);
++
++    await page.screenshot({
++      path: path.join(SCREENSHOT_DIR, 'board-card-mobile-390x844.png'),
++    });
++  });
++});
+diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
+index 147383ff..fe086d85 100644
+--- a/kanban/web/src/features/board/BoardCard.test.tsx
++++ b/kanban/web/src/features/board/BoardCard.test.tsx
+@@ -1,4 +1,4 @@
+-import { fireEvent, render, screen } from '@testing-library/react';
++import { act, fireEvent, render, screen } from '@testing-library/react';
+ import { describe, expect, it, vi } from 'vitest';
+ import {
+   draggable,
+@@ -295,7 +295,9 @@ describe('BoardCard Component', () => {
+     // 2. Standard left-click (button 0 without modifiers) calls preventDefault and opens peek drawer
+     const leftClickEv = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+     const preventDefaultSpy = vi.spyOn(leftClickEv, 'preventDefault');
+-    keyLink.dispatchEvent(leftClickEv);
++    act(() => {
++      keyLink.dispatchEvent(leftClickEv);
++    });
+     expect(preventDefaultSpy).toHaveBeenCalled();
+     expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+ 
+@@ -424,4 +426,152 @@ describe('BoardCard Component', () => {
+       expect(canDragFn?.()).toBe(false);
+     });
+   });
++
++  describe('Card Flip Animation & Active Highlight (KAN-572)', () => {
++    it('triggers immediate onOpenPeek and board-card--flipping on card click, anchor click, and Enter, then clears on animationEnd', () => {
++      const onOpenPeek = vi.fn();
++      render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      const keyLink = screen.getByTestId('board-card-key-KAN-142');
++      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
++
++      expect(card.className).not.toContain('board-card--flipping');
++
++      // 1. Card body click
++      fireEvent.click(card);
++      expect(onOpenPeek).toHaveBeenCalledTimes(1);
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++      expect(card.className).toContain('board-card--flipping');
++
++      // Child animationEnd bubbling does NOT clear flipping prematurely
++      fireEvent.animationEnd(summaryLink);
++      expect(card.className).toContain('board-card--flipping');
++
++      // Self animationEnd clears flipping
++      fireEvent.animationEnd(card);
++      expect(card.className).not.toContain('board-card--flipping');
++
++      // 2. Anchor click (key & summary)
++      onOpenPeek.mockClear();
++      fireEvent.click(keyLink);
++      expect(onOpenPeek).toHaveBeenCalledTimes(1);
++      expect(card.className).toContain('board-card--flipping');
++      fireEvent.animationEnd(card);
++      expect(card.className).not.toContain('board-card--flipping');
++
++      onOpenPeek.mockClear();
++      fireEvent.click(summaryLink);
++      expect(onOpenPeek).toHaveBeenCalledTimes(1);
++      expect(card.className).toContain('board-card--flipping');
++      fireEvent.animationEnd(card);
++      expect(card.className).not.toContain('board-card--flipping');
++
++      // 3. Enter keydown
++      onOpenPeek.mockClear();
++      fireEvent.keyDown(card, { key: 'Enter' });
++      expect(onOpenPeek).toHaveBeenCalledTimes(1);
++      expect(card.className).toContain('board-card--flipping');
++      fireEvent.animationEnd(card);
++      expect(card.className).not.toContain('board-card--flipping');
++    });
++
++    it('suppresses flip animation when isDragging is true or prefers-reduced-motion is reduce', () => {
++      const onOpenPeek = vi.fn();
++      const origMatchMediaDesc = Object.getOwnPropertyDescriptor(window, 'matchMedia');
++
++      try {
++        // 1. Dragging guard
++        const { rerender } = render(
++          <BoardCard
++            issue={baseIssue}
++            stateGroup="started"
++            isDragging={true}
++            onOpenPeek={onOpenPeek}
++          />,
++        );
++        const card = screen.getByTestId('board-card-KAN-142');
++        fireEvent.click(card);
++        expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++        expect(card.className).not.toContain('board-card--flipping');
++
++        // 2. Reduced motion guard
++        Object.defineProperty(window, 'matchMedia', {
++          configurable: true,
++          writable: true,
++          value: vi.fn().mockImplementation((query: string) => ({
++            matches: query === '(prefers-reduced-motion: reduce)',
++            media: query,
++            onchange: null,
++            addListener: vi.fn(),
++            removeListener: vi.fn(),
++            addEventListener: vi.fn(),
++            removeEventListener: vi.fn(),
++            dispatchEvent: vi.fn(),
++          })),
++        });
++
++        onOpenPeek.mockClear();
++        rerender(
++          <BoardCard
++            issue={baseIssue}
++            stateGroup="started"
++            isDragging={false}
++            onOpenPeek={onOpenPeek}
++          />,
++        );
++        fireEvent.keyDown(card, { key: 'Enter' });
++        expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++        expect(card.className).not.toContain('board-card--flipping');
++      } finally {
++        if (origMatchMediaDesc) {
++          Object.defineProperty(window, 'matchMedia', origMatchMediaDesc);
++        } else {
++          Reflect.deleteProperty(window, 'matchMedia');
++        }
++      }
++    });
++
++    it('applies board-card--active, data-active="true", and aria-current="true" only when isActive is true', () => {
++      const { rerender } = render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      expect(card.className).not.toContain('board-card--active');
++      expect(card.getAttribute('data-active')).toBeNull();
++      expect(card.getAttribute('aria-current')).toBeNull();
++
++      rerender(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          isActive={true}
++        />,
++      );
++      expect(card.className).toContain('board-card--active');
++      expect(card.getAttribute('data-active')).toBe('true');
++      expect(card.getAttribute('aria-current')).toBe('true');
++
++      rerender(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          isActive={false}
++        />,
++      );
++      expect(card.className).not.toContain('board-card--active');
++      expect(card.getAttribute('data-active')).toBeNull();
++      expect(card.getAttribute('aria-current')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index 34a39778..cbc2ac15 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -21,6 +21,7 @@ export interface BoardCardProps {
+   onOpenPeek?: ((issueKey: string) => void) | undefined;
+   onKeyboardMove?: ((issue: BoardIssue, direction: 'up' | 'down' | 'left' | 'right') => void) | undefined;
+   isDragging?: boolean | undefined;
++  isActive?: boolean | undefined;
+   dropEdge?: 'top' | 'bottom' | null | undefined;
+   canCancelGate?: boolean | undefined;
+   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
+@@ -102,6 +103,7 @@ export function BoardCard({
+   onOpenPeek,
+   onKeyboardMove,
+   isDragging = false,
++  isActive = false,
+   dropEdge = null,
+   canCancelGate = true,
+   onCancelGate,
+@@ -120,6 +122,7 @@ export function BoardCard({
+   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
+   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
+   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
++  const [isFlipping, setIsFlipping] = useState(false);
+   const { isTouchLifted, touchHandlers, isScrollingRef } = useTouchDragSensor({
+     delay: 200,
+     tolerance: 8,
+@@ -169,11 +172,25 @@ export function BoardCard({
+       'default');
+   const canonicalHref = `/w/${encodeURIComponent(resolvedWorkspaceSlug)}/p/${encodeURIComponent(resolvedProjectKey)}/issues/${encodeURIComponent(issue.key)}`;
+ 
++  const triggerFlip = (): void => {
++    if (isDragging) {
++      return;
++    }
++    const reducedMotion =
++      typeof window !== 'undefined' &&
++      typeof window.matchMedia === 'function' &&
++      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++    if (!reducedMotion) {
++      setIsFlipping(true);
++    }
++  };
++
+   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
+     // Normal left-click without modifier keys opens peek drawer in-page
+     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+       e.preventDefault();
+       e.stopPropagation();
++      triggerFlip();
+       handleOpenPeek(e.currentTarget);
+     }
+   };
+@@ -215,7 +232,15 @@ export function BoardCard({
+       getData: ({ input, element }) => getCardDropData(element as HTMLElement, input.clientY, issue),
+     });
+ 
++    const onNativeAnimationEnd = (e: Event): void => {
++      if (e.target === e.currentTarget) {
++        setIsFlipping(false);
++      }
++    };
++    el.addEventListener('animationend', onNativeAnimationEnd);
++
+     return () => {
++      el.removeEventListener('animationend', onNativeAnimationEnd);
+       cleanupDraggable();
+       cleanupDropTarget();
+     };
+@@ -243,12 +268,14 @@ export function BoardCard({
+     ) {
+       return;
+     }
++    triggerFlip();
+     handleOpenPeek(cardRef.current);
+   };
+ 
+   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+     if (e.key === 'Enter') {
+       e.preventDefault();
++      triggerFlip();
+       handleOpenPeek(cardRef.current);
+       return;
+     }
+@@ -276,12 +303,21 @@ export function BoardCard({
+   const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
+   const showOverdueStyle = isOverdue && stateGroup !== 'completed' && stateGroup !== 'cancelled';
+ 
++  const handleAnimationEnd = (
++    e: React.AnimationEvent<HTMLDivElement>,
++  ): void => {
++    /* v8 ignore next 3 */
++    if (e.target === e.currentTarget) {
++      setIsFlipping(false);
++    }
++  };
++
+   return (
+     <div
+       ref={cardRef}
+       role="button"
+       tabIndex={0}
+-      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''}`}
++      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${isFlipping && !isDragging ? 'board-card--flipping' : ''}`}
+       data-testid={`board-card-${issue.key}`}
+       data-issue-key={issue.key}
+       data-state-group={stateGroup}
+@@ -290,10 +326,13 @@ export function BoardCard({
+       aria-disabled={isGatePending ? 'true' : undefined}
+       title={isGatePending ? 'Transition gate in progress' : undefined}
+       data-dragging={isDragging ? 'true' : undefined}
++      data-active={isActive ? 'true' : undefined}
++      aria-current={isActive ? 'true' : undefined}
+       data-drop-target={dropEdge ?? undefined}
+       data-touch-lifted={isTouchLifted ? 'true' : undefined}
+       onKeyDown={handleKeyDown}
+       onClick={handleCardClick}
++      onAnimationEnd={handleAnimationEnd}
+       aria-label={`${issue.key} ${issue.summary}`.trim()}
+       {...touchHandlers}
+     >
+diff --git a/kanban/web/src/features/board/BoardColumn.test.tsx b/kanban/web/src/features/board/BoardColumn.test.tsx
+index c7ca5952..a16f6a87 100644
+--- a/kanban/web/src/features/board/BoardColumn.test.tsx
++++ b/kanban/web/src/features/board/BoardColumn.test.tsx
+@@ -290,4 +290,29 @@ describe('BoardColumn Component', () => {
+     expect(container.querySelector('.board-column-header-left')).toBeDefined();
+     expect(container.querySelector('.board-column-header-right')).toBeDefined();
+   });
++
++  it('threads activeKey to matching BoardCard and moves or clears active state (KAN-572)', () => {
++    const issues = generateIssues(3);
++    const { rerender } = render(
++      <BoardColumn state={baseState} issues={issues} activeKey="KAN-2" />,
++    );
++
++    const card1 = screen.getByTestId('board-card-KAN-1');
++    const card2 = screen.getByTestId('board-card-KAN-2');
++    const card3 = screen.getByTestId('board-card-KAN-3');
++
++    expect(card1.classList.contains('board-card--active')).toBe(false);
++    expect(card2.classList.contains('board-card--active')).toBe(true);
++    expect(card2.getAttribute('data-active')).toBe('true');
++    expect(card2.getAttribute('aria-current')).toBe('true');
++    expect(card3.classList.contains('board-card--active')).toBe(false);
++
++    rerender(<BoardColumn state={baseState} issues={issues} activeKey="KAN-1" />);
++    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(true);
++    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
++
++    rerender(<BoardColumn state={baseState} issues={issues} activeKey={null} />);
++    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(false);
++    expect(screen.getByTestId('board-card-KAN-1').getAttribute('aria-current')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardColumn.tsx b/kanban/web/src/features/board/BoardColumn.tsx
+index 094ed52b..6f6b8276 100644
+--- a/kanban/web/src/features/board/BoardColumn.tsx
++++ b/kanban/web/src/features/board/BoardColumn.tsx
+@@ -12,6 +12,7 @@ export interface BoardColumnProps {
+   workspaceSlug?: string | undefined;
+   projectKey?: string | undefined;
+   draggingKey?: string | null | undefined;
++  activeKey?: string | null | undefined;
+   dropTargetKey?: string | null | undefined;
+   dropEdge?: 'top' | 'bottom' | null | undefined;
+   canCancelGate?: boolean | undefined;
+@@ -88,6 +89,7 @@ export function BoardColumn({
+   workspaceSlug,
+   projectKey: propProjectKey,
+   draggingKey,
++  activeKey = null,
+   dropTargetKey,
+   dropEdge,
+   canCancelGate,
+@@ -276,6 +278,7 @@ export function BoardColumn({
+                   onOpenPeek={onOpenPeek}
+                   onKeyboardMove={onKeyboardMove}
+                   isDragging={draggingKey === issue.key}
++                  isActive={Boolean(activeKey && activeKey === issue.key)}
+                   dropEdge={dropTargetKey === issue.key ? dropEdge : null}
+                   canCancelGate={canCancelGate}
+                   onCancelGate={onCancelGate}
+diff --git a/kanban/web/src/features/board/BoardView.test.tsx b/kanban/web/src/features/board/BoardView.test.tsx
+index 4253e9be..0c96ff0d 100644
+--- a/kanban/web/src/features/board/BoardView.test.tsx
++++ b/kanban/web/src/features/board/BoardView.test.tsx
+@@ -1099,4 +1099,94 @@ describe('BoardView Component', () => {
+       expect(cancelSpy).toHaveBeenCalledWith('exec-123');
+     });
+   });
++
++  it('threads activeKey to matching BoardCard, switches active card, and preserves DnD monitor behavior (KAN-572)', async () => {
++    const moveSpy = vi.spyOn(boardApiModule, 'moveIssueApi').mockResolvedValue({
++      issue_key: 'KAN-1',
++      state_id: 'st-progress',
++      board_rank: 'rank-new',
++      rebalance_scheduled: false,
++    });
++
++    let capturedMonitor: MonitorArgs | null = null;
++    const mockMonitor: typeof monitorForElements = (args) => {
++      capturedMonitor = args;
++      return () => {
++        /* cleanup */
++      };
++    };
++
++    const issues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'Item 1', state_id: 'st-todo', board_rank: '01' },
++      { id: 'i2', key: 'KAN-2', summary: 'Item 2', state_id: 'st-progress', board_rank: '02' },
++    ];
++
++    const client = new QueryClient({
++      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
++    });
++
++    const { rerender } = render(
++      <QueryClientProvider client={client}>
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={issues}
++          activeKey="KAN-1"
++          monitorFactory={mockMonitor}
++        />
++      </QueryClientProvider>,
++    );
++
++    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(true);
++    expect(screen.getByTestId('board-card-KAN-1').getAttribute('data-active')).toBe('true');
++    expect(screen.getByTestId('board-card-KAN-1').getAttribute('aria-current')).toBe('true');
++    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
++
++    rerender(
++      <QueryClientProvider client={client}>
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={issues}
++          activeKey="KAN-2"
++          monitorFactory={mockMonitor}
++        />
++      </QueryClientProvider>,
++    );
++
++    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(false);
++    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(true);
++
++    // Drag start + drop still function cleanly while activeKey is set
++    act(() => {
++      capturedMonitor?.onDragStart?.({
++        source: { data: { type: 'card', issueKey: 'KAN-2' } },
++      } as never);
++    });
++    expect(screen.getByTestId('board-card-KAN-2').getAttribute('data-dragging')).toBe('true');
++
++    act(() => {
++      capturedMonitor?.onDrop?.({
++        source: { data: { type: 'card', issueKey: 'KAN-1' } },
++        location: { current: { dropTargets: [{ data: { type: 'column', stateId: 'st-progress' } }] } },
++      } as never);
++    });
++
++    await waitFor(() => {
++      expect(moveSpy).toHaveBeenCalledTimes(1);
++    });
++
++    rerender(
++      <QueryClientProvider client={client}>
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={issues}
++          activeKey={null}
++          monitorFactory={mockMonitor}
++        />
++      </QueryClientProvider>,
++    );
++    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardView.tsx b/kanban/web/src/features/board/BoardView.tsx
+index b8e5a988..40250f80 100644
+--- a/kanban/web/src/features/board/BoardView.tsx
++++ b/kanban/web/src/features/board/BoardView.tsx
+@@ -31,6 +31,7 @@ export interface BoardViewProps {
+   currentUserCapabilities?: string[] | undefined;
+   realtimeClient?: RealtimeClient | undefined;
+   onOpenPeek?: ((issueKey: string) => void) | undefined;
++  activeKey?: string | null | undefined;
+   onNewItem?: ((stateId: string) => void) | undefined;
+   onMoveSuccess?: ((res: IssueMoveResponse) => void) | undefined;
+   monitorFactory?: typeof monitorForElements | undefined;
+@@ -62,6 +63,7 @@ export function BoardView({
+   currentUserCapabilities: propCapabilities,
+   realtimeClient,
+   onOpenPeek,
++  activeKey = null,
+   onNewItem,
+   onMoveSuccess,
+   monitorFactory = monitorForElements,
+@@ -607,6 +609,7 @@ export function BoardView({
+               workspaceSlug={workspaceSlug}
+               projectKey={projectKey}
+               draggingKey={draggingKey}
++              activeKey={activeKey}
+               dropTargetKey={dropTargetKey}
+               dropEdge={dropEdge}
+               canCancelGate={isAdmin}
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index 8b5f17f8..d6e35a8a 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -283,7 +283,11 @@
+   gap: var(--space-2, 8px);
+   cursor: grab;
+   user-select: none;
+-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
++  backface-visibility: hidden;
++  transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1),
++    box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
++    transform 150ms cubic-bezier(0.2, 0, 0, 1),
++    background-color 150ms ease;
+   outline: none;
+ }
+ 
+@@ -292,10 +296,56 @@
+   outline-offset: 2px;
+ }
+ 
+-.board-card:hover {
+-  border-color: var(--border-strong);
+-  border-left-color: var(--card-state-accent);
+-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
++@media (hover: hover) and (pointer: fine) {
++  .board-card:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
++    transform: translate3d(0, -2px, 0);
++    border-color: var(--border-strong);
++    border-left-color: var(--card-state-accent);
++    box-shadow: var(--shadow-md);
++  }
++
++  .board-card.board-card--active:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
++    border-color: var(--accent-primary);
++    border-left-color: var(--accent-primary);
++  }
++}
++
++.board-card.board-card--active {
++  background: var(--bg-surface-selected);
++  border-color: var(--accent-primary);
++  border-left-color: var(--accent-primary);
++  box-shadow: 0 0 0 1px var(--accent-primary), var(--shadow-sm);
++}
++
++[data-theme='dark'] .board-card.board-card--active .board-card-key {
++  color: var(--kb-color-primary-light);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme='light']) .board-card.board-card--active .board-card-key {
++    color: var(--kb-color-primary-light);
++  }
++}
++
++@keyframes kb-board-card-flip-y {
++  0% {
++    transform: perspective(900px) rotateY(0deg) scale(1);
++  }
++  49.9% {
++    transform: perspective(900px) rotateY(90deg) scale(0.985);
++  }
++  50% {
++    transform: perspective(900px) rotateY(-90deg) scale(0.985);
++  }
++  100% {
++    transform: perspective(900px) rotateY(0deg) scale(1);
++  }
++}
++
++.board-card.board-card--flipping:not([data-dragging='true']) {
++  backface-visibility: hidden;
++  will-change: transform;
++  animation: kb-board-card-flip-y 280ms cubic-bezier(0.22, 1, 0.36, 1);
+ }
+ 
+ /* Card State Group Accents (KAN-383) */
+@@ -347,6 +397,7 @@
+ 
+ .board-card[data-dragging='true'] {
+   opacity: 0.4;
++  transform: none;
+ }
+ 
+ .board-card[data-drop-target='top'] {
+@@ -715,6 +766,15 @@
+ 
+ @media (prefers-reduced-motion: reduce) {
+   .board-card,
++  .board-card--flipping,
++  .board-card:hover {
++    animation: none !important;
++    animation-duration: 0.01ms !important;
++    animation-iteration-count: 1 !important;
++    transition: none !important;
++    transition-duration: 0.01ms !important;
++    transform: none !important;
++  }
+   .board-card-wrapper,
+   .board-column,
+   .board-card-state-btn,
+diff --git a/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx b/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+index 3fa668c2..0f484878 100644
+--- a/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
++++ b/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+@@ -668,5 +668,42 @@ describe('SwimlaneBoardGrid (KB-P3-40, S6.4 item 2)', () => {
+       });
+       patchSpy.mockRestore();
+     });
++
++    it('highlights active swimlane card matching activeKey and clears when null (KAN-572)', () => {
++      const { rerender } = render(
++        <SwimlaneBoardGrid
++          issues={FIXTURE_12_ISSUES}
++          projectKey="KAN"
++          groupBy="state"
++          subGroupBy="priority"
++          modulesEnabled={true}
++          activeKey="KAN-142"
++        />,
++      );
++
++      const activeCard = document.querySelector('[data-issue-key="KAN-142"]');
++      expect(activeCard).not.toBeNull();
++      expect(activeCard?.classList.contains('swimlane-card--active')).toBe(true);
++      expect(activeCard?.getAttribute('data-active')).toBe('true');
++      expect(activeCard?.getAttribute('aria-current')).toBe('true');
++
++      const otherCards = document.querySelectorAll('.swimlane-card--active');
++      expect(otherCards.length).toBe(1);
++
++      rerender(
++        <SwimlaneBoardGrid
++          issues={FIXTURE_12_ISSUES}
++          projectKey="KAN"
++          groupBy="state"
++          subGroupBy="priority"
++          modulesEnabled={true}
++          activeKey={null}
++        />,
++      );
++
++      expect(document.querySelectorAll('.swimlane-card--active').length).toBe(0);
++      expect(activeCard?.getAttribute('data-active')).toBeNull();
++      expect(activeCard?.getAttribute('aria-current')).toBeNull();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/views/SwimlaneBoardGrid.tsx b/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+index 5c10a1ba..09eac8f7 100644
+--- a/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
++++ b/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+@@ -22,6 +22,7 @@ export interface SwimlaneBoardGridProps {
+   selectedIds?: string[] | undefined;
+   onToggleSelect?: ((key: string, selected: boolean) => void) | undefined;
+   focusedKey?: string | null | undefined;
++  activeKey?: string | null | undefined;
+   onCardClick?: ((key: string, isShift: boolean) => void) | undefined;
+   onCardMove?: ((issueKey: string, targetColId: string, targetLaneId: string) => void) | undefined;
+   onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
+@@ -123,6 +124,7 @@ export function SwimlaneBoardGrid({
+   selectedIds = [],
+   onToggleSelect,
+   focusedKey = null,
++  activeKey = null,
+   onCardClick,
+   onCardMove,
+   onStateTransition,
+@@ -439,6 +441,7 @@ export function SwimlaneBoardGrid({
+                         {cellIssues.map((issue) => {
+                           const isSelected = selectedIds.includes(issue.key);
+                           const isFocused = activeFocusedKey === issue.key;
++                          const isActive = Boolean(activeKey && activeKey === issue.key);
+ 
+                           let pKind: 'priorityUrgent' | 'priorityHigh' | 'priorityMedium' | 'priorityLow' =
+                             'priorityMedium';
+@@ -457,9 +460,11 @@ export function SwimlaneBoardGrid({
+                           return (
+                             <div
+                               key={issue.key}
+-                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''}`}
++                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''} ${isActive ? 'swimlane-card--active' : ''}`}
+                               data-issue-key={issue.key}
+                               data-focused={isFocused ? 'true' : 'false'}
++                              data-active={isActive ? 'true' : undefined}
++                              aria-current={isActive ? 'true' : undefined}
+                               tabIndex={isFocused ? 0 : -1}
+                               onClick={(e) => {
+                                 setRovingKey(issue.key);
+diff --git a/kanban/web/src/features/views/filterBulk.css b/kanban/web/src/features/views/filterBulk.css
+index 4f662195..e8fb805b 100644
+--- a/kanban/web/src/features/views/filterBulk.css
++++ b/kanban/web/src/features/views/filterBulk.css
+@@ -431,6 +431,23 @@
+   background: rgba(37, 99, 235, 0.04);
+ }
+ 
++.swimlane-card.swimlane-card--active {
++  background: var(--bg-surface-selected);
++  border-color: var(--accent-primary);
++  border-left: 3.5px solid var(--accent-primary);
++  box-shadow: 0 0 0 1px var(--accent-primary), var(--shadow-sm);
++}
++
++[data-theme='dark'] .swimlane-card.swimlane-card--active .swimlane-card-key {
++  color: var(--kb-color-primary-light);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme='light']) .swimlane-card.swimlane-card--active .swimlane-card-key {
++    color: var(--kb-color-primary-light);
++  }
++}
++
+ .swimlane-card-top {
+   display: flex;
+   align-items: center;
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 7cf4d6c6..dece053f 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+ import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
+ import { QueryClient } from '@tanstack/react-query';
+ import React from 'react';
++import { MemoryRouter, useNavigate } from 'react-router';
+ 
+ vi.mock('../drawer-rail/railApi', async () => {
+   const actual = await vi.importActual<Record<string, unknown>>('../drawer-rail/railApi');
+@@ -3396,4 +3397,78 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       unmount();
+     });
+   });
++
++  describe('KAN-572: Board & Swimlane Active Card Highlight Sync', () => {
++    it('syncs boardActiveKey with router ?peek= navigation and clears when peek is removed', async () => {
++      function ClearPeekHarness(): React.JSX.Element {
++        const navigate = useNavigate();
++        return (
++          <button
++            type="button"
++            data-testid="test-clear-peek-btn"
++            onClick={() => {
++              void navigate('/projects/KAN/issues?layout=board');
++            }}
++          >
++            Clear Peek
++          </button>
++        );
++      }
++
++      const firstKey = FIXTURE_12_ISSUES[0]?.key ?? 'KAN-142';
++      const secondKey = FIXTURE_12_ISSUES[1]?.key ?? 'KAN-143';
++
++      const { unmount } = render(
++        <MemoryRouter initialEntries={[`/projects/KAN/issues?layout=board&peek=${firstKey}`]}>
++          <ClearPeekHarness />
++          <IssuesWorkspaceRoute
++            projectKey="KAN"
++            initialLayout="board"
++            initialIssues={FIXTURE_12_ISSUES}
++          />
++        </MemoryRouter>,
++      );
++
++      const firstCard = await screen.findByTestId(`board-card-${firstKey}`);
++      expect(firstCard.classList.contains('board-card--active')).toBe(true);
++      expect(firstCard.getAttribute('data-active')).toBe('true');
++      expect(firstCard.getAttribute('aria-current')).toBe('true');
++
++      // Clicking second card updates active state
++      const secondCard = screen.getByTestId(`board-card-${secondKey}`);
++      fireEvent.click(secondCard);
++      await waitFor(() => {
++        expect(secondCard.classList.contains('board-card--active')).toBe(true);
++        expect(firstCard.classList.contains('board-card--active')).toBe(false);
++      });
++
++      // Router navigation clearing ?peek= clears boardActiveKey
++      fireEvent.click(screen.getByTestId('test-clear-peek-btn'));
++      await waitFor(() => {
++        expect(secondCard.classList.contains('board-card--active')).toBe(false);
++        expect(secondCard.getAttribute('data-active')).toBeNull();
++      });
++
++      unmount();
++    });
++
++    it('highlights active swimlane card when ?peek= is set in 2D swimlane layout', () => {
++      window.history.pushState({}, '', '/projects/KAN/issues?layout=board&sub_group_by=priority&peek=KAN-142');
++      const { unmount } = render(
++        <IssuesWorkspaceRoute
++          projectKey="KAN"
++          initialLayout="board"
++          initialIssues={FIXTURE_12_ISSUES}
++        />,
++      );
++
++      const swimlaneCard = document.querySelector('[data-issue-key="KAN-142"]');
++      expect(swimlaneCard).not.toBeNull();
++      expect(swimlaneCard?.classList.contains('swimlane-card--active')).toBe(true);
++      expect(swimlaneCard?.getAttribute('data-active')).toBe('true');
++      expect(swimlaneCard?.getAttribute('aria-current')).toBe('true');
++
++      unmount();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
+index 876c32eb..a6709d01 100644
+--- a/kanban/web/src/features/views/viewRegistry.tsx
++++ b/kanban/web/src/features/views/viewRegistry.tsx
+@@ -8,7 +8,7 @@ import React, {
+   type ComponentType,
+   type JSX,
+ } from 'react';
+-import { useParams } from 'react-router';
++import { useInRouterContext, useLocation, useParams } from 'react-router';
+ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+ import { useAuth } from '../auth/AuthContext';
+ import { apiClient } from '../../api/client';
+@@ -255,6 +255,32 @@ export function computeStateSummary(
+   return { id: sId, name: 'Backlog', group: 'backlog' };
+ }
+ 
++function RouterPeekSync({
++  onSync,
++}: {
++  onSync: (peek: string | null) => void;
++}): null {
++  const location = useLocation();
++  const prevSearchRef = useRef<string | null>(null);
++
++  useEffect(() => {
++    const nextPeek = new URLSearchParams(location.search).get('peek');
++    if (prevSearchRef.current === null) {
++      prevSearchRef.current = location.search;
++      if (nextPeek !== null) {
++        onSync(nextPeek);
++      }
++      return;
++    }
++    if (prevSearchRef.current !== location.search) {
++      prevSearchRef.current = location.search;
++      onSync(nextPeek);
++    }
++  }, [location.search, onSync]);
++
++  return null;
++}
++
+ export function IssuesWorkspaceRoute({
+   projectKey,
+   modulesEnabled: propModulesEnabled,
+@@ -414,9 +440,11 @@ export function IssuesWorkspaceRoute({
+     }
+   }, []);
+ 
++  const inRouter = useInRouterContext();
+   const [peekParam, setPeekParam] = useState<string | null>(() =>
+     new URLSearchParams(window.location.search).get('peek')
+   );
++  const boardActiveKey = peekParam && peekParam !== 'none' ? peekParam : null;
+ 
+   useEffect(() => {
+     const handlePopState = (): void => {
+@@ -1621,6 +1649,7 @@ export function IssuesWorkspaceRoute({
+ 
+   return (
+     <QueryClientProvider client={queryClient}>
++      {inRouter && <RouterPeekSync onSync={setPeekParam} />}
+       <div
+         className="issues-workspace issues-workspace-route"
+         data-testid="issues-workspace"
+@@ -1744,6 +1773,7 @@ export function IssuesWorkspaceRoute({
+           selectedIds={selectedIds}
+           onToggleSelect={canEdit ? handleToggleSelect : undefined}
+           focusedKey={focusedKey}
++          activeKey={boardActiveKey}
+           onCardClick={handleRowClick}
+           currentUserCapabilities={effectiveCaps}
+           onStateTransition={(issueKey, targetStateId) => {
+@@ -1764,6 +1794,7 @@ export function IssuesWorkspaceRoute({
+           issues={boardIssues}
+           currentUserCapabilities={effectiveCaps}
+           onOpenPeek={handleOpenPeek}
++          activeKey={boardActiveKey}
+           onNewItem={canEdit ? handleOpenCreateModal : undefined}
+         />
+       ) : layout === 'list' ? (

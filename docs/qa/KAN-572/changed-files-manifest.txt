@@ -1,0 +1,13 @@
+A	kanban/web/e2e/board-card-motion-active.spec.ts
+M	kanban/web/src/features/board/BoardCard.test.tsx
+M	kanban/web/src/features/board/BoardCard.tsx
+M	kanban/web/src/features/board/BoardColumn.test.tsx
+M	kanban/web/src/features/board/BoardColumn.tsx
+M	kanban/web/src/features/board/BoardView.test.tsx
+M	kanban/web/src/features/board/BoardView.tsx
+M	kanban/web/src/features/board/board.css
+M	kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+M	kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+M	kanban/web/src/features/views/filterBulk.css
+M	kanban/web/src/features/views/viewRegistry.test.tsx
+M	kanban/web/src/features/views/viewRegistry.tsx
