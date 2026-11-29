@@ -666,4 +666,74 @@ describe('ListView (KAN-52 Left Master Rail)', () => {
     fireEvent.click(screen.getByTestId('empty-reset-filters-btn'));
     expect(onResetFilters).toHaveBeenCalledTimes(1);
   });
+
+  it('KAN-558: renders rail header width slider when split props are passed and exposes summary hover tooltips', () => {
+    const onSplitWidthChange = vi.fn();
+    const onSplitWidthReset = vi.fn();
+    const longIssue: IssueItem = {
+      id: 'i-long',
+      key: 'KAN-558',
+      summary: 'Very long work item summary that should expand rightward when widened and show full tooltip on hover',
+      state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
+      priority: { slug: 'high', label: 'High' },
+    };
+
+    const { rerender } = render(<ListView issues={[longIssue]} />);
+    expect(screen.queryByTestId('issue-rail-width-slider')).toBeNull();
+    const summaryEl = screen.getByText(longIssue.summary);
+    expect(summaryEl.getAttribute('title')).toBe(longIssue.summary);
+
+    rerender(
+      <ListView
+        issues={[longIssue]}
+        splitWidthPx={340}
+        splitMinPx={260}
+        splitMaxPx={820}
+        onSplitWidthChange={onSplitWidthChange}
+        onSplitWidthReset={onSplitWidthReset}
+      />,
+    );
+
+    const slider = screen.getByTestId<HTMLInputElement>('issue-rail-width-slider');
+    expect(slider.min).toBe('260');
+    expect(slider.max).toBe('820');
+    expect(slider.value).toBe('340');
+    expect(slider.disabled).toBe(false);
+
+    fireEvent.change(slider, { target: { value: '620' } });
+    expect(onSplitWidthChange).toHaveBeenCalledWith(620, true);
+
+    fireEvent.doubleClick(slider);
+    expect(onSplitWidthReset).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ListView
+        issues={[longIssue]}
+        splitWidthPx={260}
+        splitMinPx={260}
+        splitMaxPx={260}
+        onSplitWidthChange={onSplitWidthChange}
+        capabilities={new Set(['VIEWER'])}
+      />,
+    );
+    expect(screen.getByTestId<HTMLInputElement>('issue-rail-width-slider').disabled).toBe(true);
+    expect(screen.getByTestId('list-row-state-readonly-KAN-558')).toBeDefined();
+
+    rerender(
+      <ListView
+        issues={[
+          {
+            ...longIssue,
+            state: undefined as unknown as StateSummary,
+            capabilities: ['VIEWER'],
+          },
+        ]}
+        splitWidthPx={260}
+        splitMinPx={260}
+        splitMaxPx={260}
+        onSplitWidthChange={onSplitWidthChange}
+      />,
+    );
+    expect(screen.getByTestId('list-row-state-readonly-KAN-558')).toBeDefined();
+  });
 });

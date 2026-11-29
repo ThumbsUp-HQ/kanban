@@ -255,6 +255,45 @@ describe('ListRow', () => {
       expect(screen.getByText('Frontend')).toBeDefined();
       expect(screen.getByText('+1')).toBeDefined();
       expect(screen.getByText('External Auditor')).toBeDefined();
+      expect(screen.getByText(richIssue.summary).getAttribute('title')).toBe(richIssue.summary);
+    });
+
+    it('supports ArrowDown and ArrowUp keyboard focus movement between adjacent rows', () => {
+      const secondIssue: IssueItem = {
+        ...baseIssue,
+        id: 'iss-143',
+        key: 'KAN-143',
+        summary: 'Second row issue summary',
+      };
+      render(
+        <div>
+          <ListRow issue={baseIssue} isFocused={true} />
+          <ListRow issue={secondIssue} isFocused={false} />
+        </div>,
+      );
+
+      const firstRow = screen.getByTestId('list-row-KAN-142');
+      const secondRow = screen.getByTestId('list-row-KAN-143');
+      firstRow.focus();
+      expect(document.activeElement).toBe(firstRow);
+
+      fireEvent.keyDown(firstRow, { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(secondRow);
+
+      fireEvent.keyDown(secondRow, { key: 'ArrowUp' });
+      expect(document.activeElement).toBe(firstRow);
+
+      // Edge branches: approved gate, cycle_id without cycle object, invalid label color
+      const approvedIssue: IssueItem = {
+        ...baseIssue,
+        id: 'iss-144',
+        key: 'KAN-144',
+        gate_status: 'approved',
+        cycle_id: 'cyc-fallback',
+        labels: [{ id: 'l-bad', name: 'InvalidColor', color_hex: 'not-a-hex' }],
+      };
+      render(<ListRow issue={approvedIssue} />);
+      expect(screen.getByText('🔄 Cycle')).toBeDefined();
     });
   });
 });

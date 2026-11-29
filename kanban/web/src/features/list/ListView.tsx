@@ -38,6 +38,11 @@ export interface ListViewProps {
   hiddenByStateCount?: number | undefined;
   onShowAllStates?: (() => void) | undefined;
   onResetFilters?: (() => void) | undefined;
+  splitWidthPx?: number | undefined;
+  splitMinPx?: number | undefined;
+  splitMaxPx?: number | undefined;
+  onSplitWidthChange?: ((widthPx: number, commit?: boolean) => void) | undefined;
+  onSplitWidthReset?: (() => void) | undefined;
 }
 
 export type IssueSortOption =
@@ -165,6 +170,11 @@ export function ListView({
   hiddenByStateCount = 0,
   onShowAllStates,
   onResetFilters,
+  splitWidthPx,
+  splitMinPx,
+  splitMaxPx,
+  onSplitWidthChange,
+  onSplitWidthReset,
 }: ListViewProps): JSX.Element {
   const [internalSortBy, setInternalSortBy] = useState<IssueSortOption>('updated');
   const [internalSortDir, setInternalSortDir] = useState<'asc' | 'desc'>('desc');
@@ -381,6 +391,32 @@ export function ListView({
             +
           </button>
         )}
+
+        {onSplitWidthChange &&
+          splitWidthPx !== undefined &&
+          splitMinPx !== undefined &&
+          splitMaxPx !== undefined && (
+            <div className="issue-rail-width-control" data-testid="issue-rail-width-control">
+              <input
+                type="range"
+                className="issue-rail-width-slider"
+                data-testid="issue-rail-width-slider"
+                aria-label="Work items list width"
+                min={splitMinPx}
+                max={splitMaxPx}
+                step={1}
+                value={splitWidthPx}
+                disabled={splitMaxPx <= splitMinPx}
+                onChange={(e) => {
+                  const nextWidth = Number(e.target.value);
+                  onSplitWidthChange(nextWidth, true);
+                }}
+                onDoubleClick={() => {
+                  onSplitWidthReset?.();
+                }}
+              />
+            </div>
+          )}
       </div>
 
       {/* 2-Line Issue List Cards */}
@@ -544,7 +580,9 @@ export function ListView({
 
               {/* Line 2: Summary */}
               <div className="issue-card-line-2" role="cell" aria-colindex={2}>
-                <span className="issue-card-summary">{issue.summary}</span>
+                <span className="issue-card-summary" title={issue.summary}>
+                  {issue.summary}
+                </span>
               </div>
             </div>
           );
