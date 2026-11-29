@@ -6,30 +6,30 @@
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
       Coverage enabled with v8
 
- ✓ src/app/shortcuts.test.ts (11 tests) 65ms
- ✓ src/app/HeaderPills.test.tsx (11 tests) 446ms
- ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 664ms
- ✓ src/features/a11y/kanba226A11y.test.tsx (19 tests) 810ms
- ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 930ms
+ ✓ src/app/shortcuts.test.ts (11 tests) 88ms
+ ✓ src/app/HeaderPills.test.tsx (11 tests) 373ms
+ ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 610ms
+ ✓ src/features/a11y/kanba226A11y.test.tsx (19 tests) 752ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 1099ms
    ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
      ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
-       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 445ms
- ✓ src/app/Topbar.test.tsx (26 tests) 2785ms
+       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 425ms
+ ✓ src/app/Topbar.test.tsx (26 tests) 2793ms
    ✓ Topbar (26)
-     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 329ms
      ✓ navigates via avatar menu admin links and closes menu on click 1051ms
- ✓ src/app/Sidebar.test.tsx (33 tests) 5268ms
-   ✓ Sidebar (33)
-     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 699ms
-     ✓ sets aria-current on active workspace and project subitem links 916ms
-     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 325ms
-     ✓ highlights table, calendar, timeline subnav items and custom fields page 351ms
-     ✓ covers remaining branch variations for coverage threshold (KAN-53) 313ms
+ ✓ src/app/Sidebar.test.tsx (37 tests) 5885ms
+   ✓ Sidebar (37)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 614ms
+     ✓ sets aria-current on active workspace and project subitem links 1033ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 331ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 386ms
+     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 334ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 357ms
 
  Test Files  7 passed (7)
-      Tests  123 passed (123)
-   Start at  12:25:06
-   Duration  7.07s (tests 49%, environment 33%, import 13%, transform 3%, worker 2%)
+      Tests  127 passed (127)
+   Start at  12:32:50
+   Duration  7.74s (tests 51%, environment 30%, import 13%, transform 5%, worker 2%)
 
  % Coverage report from v8
 -----------------|---------|----------|---------|---------|-------------------
@@ -47,33 +47,32 @@ All files        |   98.66 |    96.32 |   97.87 |   99.52 |
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
 
- ✓ src/styles/tokens.test.ts (4 tests) 16ms
- ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 28ms
- ✓ src/app/ShortcutsCheatSheetModal.test.tsx (5 tests) 299ms
- ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 448ms
- ✓ src/app/AppShell.test.tsx (11 tests) 1364ms
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 20ms
+ ✓ src/styles/tokens.test.ts (4 tests) 14ms
+ ✓ src/app/ShortcutsCheatSheetModal.test.tsx (5 tests) 291ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 445ms
+ ✓ src/app/AppShell.test.tsx (11 tests) 1289ms
    ✓ AppShell (11)
-     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 408ms
- ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 1240ms
- ✓ src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx (54 tests) 3738ms
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 372ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 1201ms
+ ✓ src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx (54 tests) 3589ms
    ✓ StandaloneStatusPanel (24)
-     ✓ Case 4: renders exact ephemeral warning and copies docker run command when persistent_volume is false 319ms
-     ✓ KANBA-208: covers edge branches including non-admin backup tab, verify/restore errors, run-now success, and malformed json error 451ms
+     ✓ Case 4: renders exact ephemeral warning and copies docker run command when persistent_volume is false 311ms
+     ✓ KANBA-208: covers edge branches including non-admin backup tab, verify/restore errors, run-now success, and malformed json error 448ms
 
  Test Files  7 passed (7)
       Tests  133 passed (133)
-   Start at  12:25:14
-   Duration  5.35s (tests 40%, environment 39%, import 16%, transform 5%)
+   Start at  12:32:59
+   Duration  5.09s (tests 39%, environment 38%, import 16%, transform 6%, worker 1%)
 
 
-Running 7 tests using 7 workers
+Running 6 tests using 6 workers
 
-  ✓  3 [desktop] › e2e/access/access-inspector.spec.ts:407:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 04: Opens Project Access Inspector from Sidebar Workspace Access item (KAN-570) (1.8s)
-  ✓  1 [desktop] › e2e/access/access-inspector.spec.ts:350:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 03: Non-admin caller with redacted external principals and zero data leakage (1.9s)
-  ✓  2 [desktop] › e2e/access/access-inspector.spec.ts:289:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 02: Agent kill switch inline confirmation and Cancel focus ring (2.6s)
-  ✓  7 [desktop] › e2e/app/backdrop-press-release.spec.ts:199:3 › KAN-559 Press-and-Release Backdrop Dismissal › 02: CommandPalette retains on sloppy drag from search input to scrim and closes on clean scrim click (2.5s)
-  ✓  4 [desktop] › e2e/access/access-inspector.spec.ts:153:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 01: Opens from access pill, full sections, whitespace probe, and S3.4 proof (2.7s)
-  ✓  6 [desktop] › e2e/app/backdrop-press-release.spec.ts:81:3 › KAN-559 Press-and-Release Backdrop Dismissal › 01: sloppy highlight drag onto scrim retains CreateProjectModal (light + dark) and clean outside click dismisses (2.8s)
-  ✓  5 [desktop] › e2e/topbar-rearrange-search-shield-docs.spec.ts:215:3 › KAN-570: Topbar Rearrange, OS-Hotkey System Search, Shield in Sidebar, Docs in Me-Menu › captures all 12 verification screenshots and records DOM/coordinate parity (4.5s)
+  ✓  6 [desktop] › e2e/access/access-inspector.spec.ts:407:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 04: Opens Project Access Inspector from Sidebar Workspace Access item (KAN-570) (1.3s)
+  ✓  4 [desktop] › e2e/access/access-inspector.spec.ts:350:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 03: Non-admin caller with redacted external principals and zero data leakage (1.4s)
+  ✓  2 [desktop] › e2e/access/access-inspector.spec.ts:289:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 02: Agent kill switch inline confirmation and Cancel focus ring (1.8s)
+  ✓  1 [desktop] › e2e/access/access-inspector.spec.ts:153:3 › Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4) › 01: Opens from access pill, full sections, whitespace probe, and S3.4 proof (2.1s)
+  ✓  5 [desktop] › e2e/topbar-rearrange-search-shield-docs.spec.ts:215:3 › KAN-570: Topbar Rearrange, OS-Hotkey System Search, Shield in Sidebar, Docs in Me-Menu › captures all 12 verification screenshots and records DOM/coordinate parity (3.9s)
+  ✓  3 [desktop] › e2e/workspace-project-nav-shell.spec.ts:271:3 › KAN-569: Pinned 52px Workspace & Project Headings + Scroll Isolation › captures all 12 visual proofs and asserts pinned geometry, switchers, collapse, and mobile touch targets (4.2s)
 
-  7 passed (37.7s)
+  6 passed (37.4s)
