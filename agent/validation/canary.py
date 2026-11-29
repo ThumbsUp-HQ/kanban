@@ -244,10 +244,7 @@ def validate_canary_tool_calls(  # noqa: PLR0911
         return CanaryValidationResult(
             valid=False,
             error_code="WRONG_TOOL_CALLED",
-            detail=(
-                f"Expected tool '{VALIDATION_CANARY_TOOL_NAME}', "
-                f"got '{tool_name}'."
-            ),
+            detail=(f"Expected tool '{VALIDATION_CANARY_TOOL_NAME}', got '{tool_name}'."),
         )
 
     if not isinstance(raw_args, Mapping):

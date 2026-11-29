@@ -865,4 +865,3 @@ async def test_exec_process_sigkills_process_group_on_cancel_and_timeout() -> No
             timeout_s=0.15,
             env={"PATH": "/usr/bin:/bin"},
         )
-

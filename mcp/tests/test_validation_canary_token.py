@@ -114,8 +114,7 @@ def test_validation_probe_store_security_and_scrubber() -> None:
 
     # Non-ASCII, wrong prefix, unknown token checks for both introspect and consume_and_record
     assert (
-        store.introspect("kb_agt_val_non_ascii_\u2603", surface="agent").reason
-        == "INVALID_TOKEN"
+        store.introspect("kb_agt_val_non_ascii_\u2603", surface="agent").reason == "INVALID_TOKEN"
     )
     assert store.introspect("kb_agt_wrong_prefix_12345678", surface="agent").reason == (
         "SURFACE_KEY_MISMATCH"
@@ -179,10 +178,13 @@ def test_validation_probe_store_security_and_scrubber() -> None:
     assert store.revoke_by_id(uuid.uuid4()) is False
     assert store.revoke(b"\x01" * 32) is False
     # Synchronous event signaling without running loop
-    assert store.consume_and_record(
-        bytes(token_ba2).decode("ascii"),
-        tool_name=VALIDATION_CANARY_TOOL_NAME,
-    ).reason == "TOKEN_EXPIRED_OR_REVOKED"
+    assert (
+        store.consume_and_record(
+            bytes(token_ba2).decode("ascii"),
+            tool_name=VALIDATION_CANARY_TOOL_NAME,
+        ).reason
+        == "TOKEN_EXPIRED_OR_REVOKED"
+    )
 
     zeroize_bytearray(token_ba)
     zeroize_bytearray(token_ba2)

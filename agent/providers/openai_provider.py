@@ -609,9 +609,7 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                         choice = chunk.choices[0]
                         delta = choice.delta
                         if getattr(delta, "refusal", None):
-                            raise ProviderRefusal(
-                                self._scrub(str(delta.refusal)), code="REFUSAL"
-                            )
+                            raise ProviderRefusal(self._scrub(str(delta.refusal)), code="REFUSAL")
                         if getattr(delta, "content", None):
                             raw_content_parts.append(delta.content)
 
@@ -641,9 +639,7 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                                     entry["args_bytes"] += len(fn_args.encode("utf-8"))
                                     if entry["args_bytes"] > _MAX_TOOL_ARGS_BYTES:
                                         msg = "OpenAI tool call arguments too large"
-                                        raise ProviderProtocolError(
-                                            msg, code="TOOL_ARGS_TOO_LARGE"
-                                        )
+                                        raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
                                     entry["args_parts"].append(fn_args)
 
                         if break_outer:

@@ -304,9 +304,7 @@ async def test_run_cli_canary_probe_wrong_tool_rejected() -> None:
             "cassette_version": 1,
             "matcher": {},
             "simulated_ttft_ms": 5000.0,
-            "tool_script": [
-                {"call": {"tool": "read_ticket", "args": {"identifier": "KAN-1"}}}
-            ],
+            "tool_script": [{"call": {"tool": "read_ticket", "args": {"identifier": "KAN-1"}}}],
         }
     )
 

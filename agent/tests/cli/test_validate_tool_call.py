@@ -85,9 +85,7 @@ def test_validate_tool_call_fixture_pass_text_and_json(
             {
                 "cassette_version": 1,
                 "matcher": {},
-                "tool_script": [
-                    {"call": {"tool": "read_ticket", "args": {"identifier": "KAN-1"}}}
-                ],
+                "tool_script": [{"call": {"tool": "read_ticket", "args": {"identifier": "KAN-1"}}}],
             },
             "WRONG_TOOL_CALLED",
         ),

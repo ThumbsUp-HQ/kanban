@@ -469,11 +469,7 @@ class McpProtocolHandler:
         if is_validation_ctx:
             token_kind = "validation"  # noqa: S105
             aal_level = 1
-            caller_scopes = (
-                mcp_auth.scopes
-                if mcp_auth is not None
-                else frozenset({"agent:read"})
-            )
+            caller_scopes = mcp_auth.scopes if mcp_auth is not None else frozenset({"agent:read"})
             if auth_context is None:
                 auth_context = McpAuthContext(
                     token=subject_token or "",
@@ -928,9 +924,7 @@ class McpProtocolHandler:
 
         if not isinstance(res_data, dict) or not res_data.get("active"):
             reason = (
-                res_data.get("reason")
-                if isinstance(res_data, dict)
-                else "TOKEN_EXPIRED_OR_REVOKED"
+                res_data.get("reason") if isinstance(res_data, dict) else "TOKEN_EXPIRED_OR_REVOKED"
             )
             if reason == "VALIDATION_CALL_CAP_EXCEEDED":
                 err = KbMcpError(
