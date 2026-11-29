@@ -5,7 +5,16 @@
  * with CSRF token protection and instant workspace switching/navigation.
  */
 
-import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+import React, { useContext, useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
+import { apiFetch } from '../../api/client';
+import { ApiProblem } from '../../api/problem';
+import { qk } from '../../api/queryKeys';
+import {
+  EntityIconPicker,
+  type EntityIconPickerValue,
+  type EntityIconType,
+} from '../../components/entity/EntityIconPicker';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { useFocusTrap } from '../drawer/useFocusTrap';
@@ -19,7 +28,15 @@ export interface CreatedWorkspace {
   readonly id: string;
   readonly name: string;
   readonly slug: string;
+  readonly icon_type?: EntityIconType;
+  readonly icon_emoji?: string | null;
+  readonly icon_url?: string | null;
 }
+
+const DEFAULT_ICON_VALUE: EntityIconPickerValue = {
+  iconType: 'letters',
+  iconEmoji: null,
+};
 
 export interface CreateWorkspaceModalProps {
   readonly isOpen: boolean;
@@ -53,9 +70,13 @@ export function CreateWorkspaceModal({
   onClose,
   onCreated,
 }: CreateWorkspaceModalProps): JSX.Element | null {
+  const queryClient = useContext(QueryClientContext);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
+  const [iconValue, setIconValue] = useState<EntityIconPickerValue>(DEFAULT_ICON_VALUE);
+  const [createdWorkspace, setCreatedWorkspace] = useState<CreatedWorkspace | null>(null);
+  const [iconUploadError, setIconUploadError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -66,11 +87,29 @@ export function CreateWorkspaceModal({
     setName('');
     setSlug('');
     setSlugTouched(false);
+    setIconValue(DEFAULT_ICON_VALUE);
+    setCreatedWorkspace(null);
+    setIconUploadError(null);
     setErrorMessage(null);
     setIsSubmitting(false);
   };
 
+  const finalizeWorkspaceCreation = (workspace: CreatedWorkspace): void => {
+    void queryClient?.invalidateQueries({ queryKey: ['workspaces'] });
+    void queryClient?.invalidateQueries({ queryKey: qk.projects() });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: workspace }));
+    }
+    resetForm();
+    onCreated?.(workspace);
+    onClose();
+  };
+
   const handleClose = (): void => {
+    if (createdWorkspace) {
+      finalizeWorkspaceCreation(createdWorkspace);
+      return;
+    }
     resetForm();
     onClose();
   };
@@ -127,8 +166,52 @@ export function CreateWorkspaceModal({
     }
   };
 
+  const uploadWorkspaceIcon = async (
+    targetWorkspace: CreatedWorkspace,
+    imageBlob: Blob | File,
+    imageFilename?: string | null,
+  ): Promise<void> => {
+    setIconUploadError(null);
+    setErrorMessage(null);
+    setIsSubmitting(true);
+
+    try {
+      const freshCsrf = await ensureSessionCsrfToken();
+      const formData = new FormData();
+      formData.append('file', imageBlob, imageFilename ?? 'icon.png');
+      const updated = (await apiFetch(
+        'PUT',
+        `/api/v1/workspaces/${encodeURIComponent(targetWorkspace.id)}/icon` as never,
+        {
+          headers: freshCsrf ? { 'X-CSRF-Token': freshCsrf } : undefined,
+          body: formData,
+        },
+      )) as CreatedWorkspace;
+      finalizeWorkspaceCreation(updated);
+    } catch (err) {
+      const msg =
+        err instanceof ApiProblem
+          ? (err.detail ?? err.message)
+          : err instanceof Error
+            ? err.message
+            : 'Failed to upload workspace icon.';
+      setIconUploadError(msg);
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
+
+    if (createdWorkspace) {
+      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
+        await uploadWorkspaceIcon(createdWorkspace, iconValue.imageBlob, iconValue.imageFilename);
+      } else {
+        finalizeWorkspaceCreation(createdWorkspace);
+      }
+      return;
+    }
+
     const trimmedName = name.trim();
     const cleanSlug = slug.trim().toLowerCase();
 
@@ -144,6 +227,7 @@ export function CreateWorkspaceModal({
     }
 
     setErrorMessage(null);
+    setIconUploadError(null);
     setIsSubmitting(true);
 
     try {
@@ -156,14 +240,20 @@ export function CreateWorkspaceModal({
         headers['X-CSRF-Token'] = csrfToken;
       }
 
+      const payload: Record<string, unknown> = {
+        name: trimmedName,
+        slug: cleanSlug,
+        icon_type: iconValue.iconType === 'emoji' && iconValue.iconEmoji ? 'emoji' : 'letters',
+      };
+      if (iconValue.iconType === 'emoji' && iconValue.iconEmoji) {
+        payload.icon_emoji = iconValue.iconEmoji;
+      }
+
       const res = await fetch('/api/v1/workspaces', {
         method: 'POST',
         headers,
         credentials: 'same-origin',
-        body: JSON.stringify({
-          name: trimmedName,
-          slug: cleanSlug,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
@@ -183,9 +273,13 @@ export function CreateWorkspaceModal({
       }
 
       const created = (await res.json()) as CreatedWorkspace;
-      resetForm();
-      onCreated?.(created);
-      onClose();
+      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
+        setCreatedWorkspace(created);
+        await uploadWorkspaceIcon(created, iconValue.imageBlob, iconValue.imageFilename);
+        return;
+      }
+
+      finalizeWorkspaceCreation(created);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Network error creating workspace';
       setErrorMessage(msg);
@@ -227,6 +321,19 @@ export function CreateWorkspaceModal({
           }}
           className="kb-create-workspace-form"
         >
+          <EntityIconPicker
+            entityKind="workspace"
+            name={name}
+            value={iconValue}
+            onChange={(next) => {
+              setIconValue(next);
+              if (iconUploadError) {
+                setIconUploadError(null);
+              }
+            }}
+            disabled={isSubmitting}
+          />
+
           {errorMessage && (
             <div
               className="kb-create-workspace-error"
@@ -234,6 +341,52 @@ export function CreateWorkspaceModal({
               data-testid="create-workspace-error"
             >
               {errorMessage}
+            </div>
+          )}
+
+          {createdWorkspace && iconUploadError && (
+            <div
+              className="kb-create-workspace-icon-alert"
+              role="alert"
+              data-testid="create-workspace-icon-error"
+            >
+              <p className="kb-create-workspace-icon-alert-msg">
+                Workspace <strong>{createdWorkspace.name}</strong> was created, but icon upload failed:{' '}
+                {iconUploadError}
+              </p>
+              <div className="kb-create-workspace-icon-alert-actions">
+                {(() => {
+                  const pendingBlob = iconValue.imageBlob;
+                  return pendingBlob ? (
+                    <button
+                      type="button"
+                      className="kb-create-workspace-retry-btn"
+                      data-testid="create-workspace-retry-icon-btn"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        void uploadWorkspaceIcon(
+                          createdWorkspace,
+                          pendingBlob,
+                          iconValue.imageFilename,
+                        );
+                      }}
+                    >
+                      Retry Icon Upload
+                    </button>
+                  ) : null;
+                })()}
+                <button
+                  type="button"
+                  className="kb-create-workspace-continue-btn"
+                  data-testid="create-workspace-continue-letters-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    finalizeWorkspaceCreation(createdWorkspace);
+                  }}
+                >
+                  Continue with Letters
+                </button>
+              </div>
             </div>
           )}
 
@@ -253,7 +406,7 @@ export function CreateWorkspaceModal({
               placeholder="e.g. Acme Corp, Engineering"
               maxLength={128}
               autoComplete="off"
-              disabled={isSubmitting}
+              disabled={isSubmitting || createdWorkspace !== null}
             />
           </div>
 
@@ -282,17 +435,22 @@ export function CreateWorkspaceModal({
               placeholder="e.g. acme-corp"
               maxLength={64}
               autoComplete="off"
-              disabled={isSubmitting}
+              disabled={isSubmitting || createdWorkspace !== null}
             />
           </div>
 
           <div className="kb-create-workspace-actions">
             <button
               type="submit"
+              data-testid="create-workspace-submit"
               className="kb-create-workspace-submit-btn"
               disabled={isSubmitting || !name.trim() || !slug.trim()}
             >
-              {isSubmitting ? 'Creating...' : 'Create Workspace'}
+              {isSubmitting
+                ? 'Creating...'
+                : createdWorkspace
+                  ? 'Retry Icon Upload'
+                  : 'Create Workspace'}
             </button>
             <button
               type="button"

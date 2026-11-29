@@ -144,10 +144,58 @@
 .kb-create-workspace-error {
   padding: 8px 12px;
   border-radius: 6px;
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid #ef4444;
-  color: #fca5a5;
+  background: var(--danger-bg, rgba(239, 68, 68, 0.15));
+  border: 1px solid var(--border-danger, #ef4444);
+  color: var(--danger-fg, #881337);
   font-size: 13px;
+}
+
+.kb-create-workspace-icon-alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  border: 1px solid var(--border-danger);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+
+.kb-create-workspace-icon-alert-msg {
+  margin: 0;
+}
+
+.kb-create-workspace-icon-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.kb-create-workspace-retry-btn,
+.kb-create-workspace-continue-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-create-workspace-retry-btn {
+  border: 1px solid transparent;
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+.kb-create-workspace-continue-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-secondary);
+  color: var(--fg-primary);
+}
+
+.kb-create-workspace-continue-btn:hover:not(:disabled) {
+  background: var(--bg-secondary-hover);
 }
 
 .kb-create-workspace-actions {

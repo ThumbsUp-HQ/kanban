@@ -190,11 +190,21 @@ test.describe('KAN-560 Unified Modal Tab Order & On-Demand FieldHelpHint', () =>
       await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''),
     ).toBe('Close create project modal');
 
-    // Tab 8 -> Wraps cleanly back to #create-project-name
+    // Tab 8 -> Active roving EntityIconPicker tab (entity-icon-picker-tab-letters)
+    await page.keyboard.press('Tab');
+    expect(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? ''),
+    ).toBe('entity-icon-picker-tab-letters');
+
+    // Tab 9 -> Wraps cleanly back to #create-project-name
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => document.activeElement?.id ?? '')).toBe('create-project-name');
 
-    // Shift+Tab from Input 1 wraps back to Header Close button
+    // Shift+Tab from Input 1 wraps back through EntityIconPicker tab to Header Close button
+    await page.keyboard.press('Shift+Tab');
+    expect(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? ''),
+    ).toBe('entity-icon-picker-tab-letters');
     await page.keyboard.press('Shift+Tab');
     expect(
       await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''),

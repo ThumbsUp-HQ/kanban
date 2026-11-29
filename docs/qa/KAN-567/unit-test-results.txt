@@ -1,0 +1,37 @@
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
+> vitest run --coverage src/features/workspaces/CreateWorkspaceModal.test.tsx src/features/projects/CreateProjectModal.test.tsx src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/workspaces/CreateWorkspaceModal.test.tsx (19 tests) 1321ms
+ ✓ src/features/projects/CreateProjectModal.test.tsx (23 tests) 1341ms
+ ✓ src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx (46 tests) 4419ms
+   ✓ WorkspaceSettingsPage (KANBA-202) (46)
+     ✓ renders workspace settings page and updates workspace name and slug 517ms
+     ✓ Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (2)
+       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated 315ms
+ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (49 tests) 5968ms
+   ✓ ProjectSettingsPage (KANBA-202) (49)
+     ✓ renders project settings page tabs and switches between them 401ms
+     ✓ handles error states on workflow states, priorities, labels, and trash restore 322ms
+     ✓ covers fallback error messages when error object has no message property 327ms
+     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 387ms
+
+ Test Files  4 passed (4)
+      Tests  137 passed (137)
+   Start at  11:30:25
+   Duration  7.69s (tests 72%, environment 17%, import 6%, transform 5%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    95.21 |     100 |     100 |                   
+ projects          |     100 |    95.14 |     100 |     100 |                   
+  ...jectModal.tsx |     100 |    95.14 |     100 |     100 | ...56-261,269,556 
+ workspaces        |     100 |    95.29 |     100 |     100 |                   
+  ...paceModal.tsx |     100 |    95.29 |     100 |     100 | 100,181-186,360   
+-------------------|---------|----------|---------|---------|-------------------

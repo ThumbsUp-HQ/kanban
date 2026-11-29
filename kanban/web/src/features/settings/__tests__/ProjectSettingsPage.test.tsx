@@ -4052,4 +4052,176 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       expect(nestedButtons.length).toBe(0);
     });
   });
+
+  describe('Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567)', () => {
+    it('supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated', async () => {
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+      const dispatchedEvents: CustomEvent[] = [];
+      const eventHandler = (e: Event) => {
+        dispatchedEvents.push(e as CustomEvent);
+      };
+      window.addEventListener('kb:project-updated', eventHandler);
+
+      let currentProj = {
+        id: 'proj-icon-1',
+        identifier: 'KAN',
+        name: 'Kanban Core',
+        description_markdown: '',
+        modules_enabled: true,
+        is_project_admin: true,
+        capabilities: ['VIEW', 'EDIT', 'ADMIN'],
+        icon_type: 'letters' as 'letters' | 'emoji' | 'image',
+        icon_emoji: null as string | null,
+        icon_url: null as string | null,
+      };
+      let failNextPatch = false;
+      let failNextPut = false;
+
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
+        await Promise.resolve();
+        const url: string = path;
+        const m = method.toUpperCase();
+        if (url === '/api/v1/projects/KAN' && m === 'GET') {
+          return currentProj;
+        }
+        if (url === '/api/v1/projects/KAN' && m === 'PATCH') {
+          if (failNextPatch) {
+            failNextPatch = false;
+            throw new Error('Project icon PATCH failed');
+          }
+          const body = JSON.parse(String((options as { body?: string }).body)) as {
+            icon_type?: 'letters' | 'emoji';
+            icon_emoji?: string | null;
+          };
+          currentProj = {
+            ...currentProj,
+            icon_type: body.icon_type ?? currentProj.icon_type,
+            icon_emoji: body.icon_emoji ?? null,
+            icon_url: null,
+          };
+          return currentProj;
+        }
+        if (url === '/api/v1/projects/KAN/icon' && m === 'PUT') {
+          expect((options as { body?: unknown }).body).toBeInstanceOf(FormData);
+          if (failNextPut) {
+            failNextPut = false;
+            throw new Error('Project icon upload rejected');
+          }
+          currentProj = {
+            ...currentProj,
+            icon_type: 'image',
+            icon_emoji: null,
+            icon_url: '/api/v1/projects/proj-icon-1/icon?v=projhash',
+          };
+          return currentProj;
+        }
+        if (url === '/api/v1/projects/KAN/icon' && m === 'DELETE') {
+          currentProj = {
+            ...currentProj,
+            icon_type: 'letters',
+            icon_emoji: null,
+            icon_url: null,
+          };
+          return currentProj;
+        }
+        return [];
+      });
+
+      try {
+        renderComponent('KAN');
+        const picker = await screen.findByTestId('project-icon-picker');
+        expect(picker).toBeDefined();
+        expect(screen.getByTestId('project-icon-picker-preview').textContent).toBe('KA');
+
+        // 1. Switch to Emoji -> PATCH + kb:project-updated
+        fireEvent.click(screen.getByTestId('project-icon-picker-tab-emoji'));
+        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-shield'));
+        await waitFor(() => {
+          expect(screen.getByText('Project icon updated successfully.')).toBeDefined();
+        });
+        expect(currentProj.icon_type).toBe('emoji');
+        expect(currentProj.icon_emoji).toBe('🛡️');
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['projects'] });
+        expect(dispatchedEvents.length).toBeGreaterThanOrEqual(1);
+
+        // 2. Emoji PATCH failure reverts & shows error
+        failNextPatch = true;
+        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
+        await waitFor(() => {
+          expect(screen.getByText('Project icon PATCH failed')).toBeDefined();
+        });
+
+        // 3. Switch from Emoji back to Letters -> PATCH icon_type: 'letters'
+        fireEvent.click(screen.getByTestId('project-icon-picker-tab-letters'));
+        await waitFor(() => {
+          expect(currentProj.icon_type).toBe('letters');
+        });
+
+        // 4. Upload picture failure reverts & surfaces error in picker
+        fireEvent.click(screen.getByTestId('project-icon-picker-tab-picture'));
+        failNextPut = true;
+        const svgFile = new File(
+          ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
+          'proj.svg',
+          { type: 'image/svg+xml' },
+        );
+        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        await waitFor(() => {
+          expect(screen.getByTestId('project-icon-picker-picture-error').textContent).toContain(
+            'Project icon upload rejected',
+          );
+        });
+
+        // 5. Upload picture success -> PUT FormData
+        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        await waitFor(() => {
+          expect(screen.getByText('Project icon uploaded successfully.')).toBeDefined();
+        });
+        expect(currentProj.icon_type).toBe('image');
+
+        // 6. Reset from image to letters -> DELETE /api/v1/projects/KAN/icon
+        fireEvent.click(screen.getByTestId('project-icon-picker-reset-letters-btn'));
+        await waitFor(() => {
+          expect(screen.getByText('Project icon reset to letters.')).toBeDefined();
+        });
+        expect(currentProj.icon_type).toBe('letters');
+      } finally {
+        window.removeEventListener('kb:project-updated', eventHandler);
+      }
+    });
+
+    it('renders read-only EntityAvatar badge and hides EntityIconPicker for non-admin project viewers', async () => {
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        const url: string = path;
+        if (url === '/api/v1/projects/KAN') {
+          return {
+            id: 'proj-ro-1',
+            identifier: 'KAN',
+            name: 'Kanban Core',
+            is_project_admin: false,
+            capabilities: ['VIEW'],
+            icon_type: 'emoji',
+            icon_emoji: '🚀',
+          };
+        }
+        return [];
+      });
+
+      renderComponent('KAN');
+
+      expect(await screen.findByText('Not found or no access')).toBeDefined();
+      const readonlyCard = await screen.findByTestId('project-nonadmin-readonly-card');
+      expect(readonlyCard).toBeDefined();
+      expect(screen.getByTestId('project-readonly-avatar').getAttribute('data-icon-mode')).toBe(
+        'emoji',
+      );
+      expect(screen.queryByTestId('project-icon-picker')).toBeNull();
+      expect(screen.queryByTestId('save-general-btn')).toBeNull();
+    });
+  });
 });

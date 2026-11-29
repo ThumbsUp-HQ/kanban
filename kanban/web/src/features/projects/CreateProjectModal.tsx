@@ -6,8 +6,17 @@
  * navigating to `/projects/:identifier/issues`.
  */
 
-import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+import React, { useContext, useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
 import { useNavigate } from 'react-router';
+import { QueryClientContext } from '@tanstack/react-query';
+import { apiFetch } from '../../api/client';
+import { ApiProblem } from '../../api/problem';
+import { qk } from '../../api/queryKeys';
+import {
+  EntityIconPicker,
+  type EntityIconPickerValue,
+  type EntityIconType,
+} from '../../components/entity/EntityIconPicker';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { useFocusTrap } from '../drawer/useFocusTrap';
@@ -26,7 +35,15 @@ export interface CreatedProject {
   readonly skip_loaded_sequence_numbers?: boolean;
   readonly is_project_admin?: boolean;
   readonly capabilities?: readonly string[];
+  readonly icon_type?: EntityIconType;
+  readonly icon_emoji?: string | null;
+  readonly icon_url?: string | null;
 }
+
+const DEFAULT_ICON_VALUE: EntityIconPickerValue = {
+  iconType: 'letters',
+  iconEmoji: null,
+};
 
 export interface CreateProjectModalProps {
   readonly isOpen: boolean;
@@ -76,6 +93,7 @@ export function CreateProjectModal({
   onClose,
   onCreated,
 }: CreateProjectModalProps): JSX.Element | null {
+  const queryClient = useContext(QueryClientContext);
   const [name, setName] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [identifierTouched, setIdentifierTouched] = useState(false);
@@ -83,14 +101,19 @@ export function CreateProjectModal({
   const [modulesEnabled, setModulesEnabled] = useState(true);
   const [skipLoadedSeq, setSkipLoadedSeq] = useState(false);
   const [skipLoadedSeqTouched, setSkipLoadedSeqTouched] = useState(false);
+  const [iconValue, setIconValue] = useState<EntityIconPickerValue>(DEFAULT_ICON_VALUE);
+  const [createdProject, setCreatedProject] = useState<CreatedProject | null>(null);
+  const [iconUploadError, setIconUploadError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const createdProjectRef = useRef<CreatedProject | null>(null);
   useEffect(() => {
     onCloseRef.current = onClose;
+    createdProjectRef.current = createdProject;
   });
 
   let navigateFn: ((to: string) => void) | null = null;
@@ -111,11 +134,35 @@ export function CreateProjectModal({
     setModulesEnabled(true);
     setSkipLoadedSeq(false);
     setSkipLoadedSeqTouched(false);
+    setIconValue(DEFAULT_ICON_VALUE);
+    setCreatedProject(null);
+    setIconUploadError(null);
     setErrorMessage(null);
     setIsSubmitting(false);
   };
 
+  const finalizeProjectCreation = (project: CreatedProject, shouldNavigate = true): void => {
+    void queryClient?.invalidateQueries({ queryKey: qk.projects() });
+    void queryClient?.invalidateQueries({ queryKey: qk.project(project.identifier) });
+    /* v8 ignore next 5 */
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('kb:project-created', { detail: project }),
+      );
+    }
+    onCreated?.(project);
+    resetForm();
+    onCloseRef.current();
+    if (shouldNavigate) {
+      navigateFn?.(`/projects/${project.identifier}/issues`);
+    }
+  };
+
   const handleClose = (): void => {
+    if (createdProject) {
+      finalizeProjectCreation(createdProject, false);
+      return;
+    }
     resetForm();
     onClose();
   };
@@ -129,6 +176,11 @@ export function CreateProjectModal({
     autoFocus: true,
     initialFocusRef: nameInputRef,
     onEscape: () => {
+      const pending = createdProjectRef.current;
+      if (pending) {
+        finalizeProjectCreation(pending, false);
+        return;
+      }
       resetForm();
       onCloseRef.current();
     },
@@ -189,8 +241,52 @@ export function CreateProjectModal({
     }
   };
 
+  const uploadProjectIcon = async (
+    targetProject: CreatedProject,
+    imageBlob: Blob | File,
+    imageFilename?: string | null,
+  ): Promise<void> => {
+    setIconUploadError(null);
+    setErrorMessage(null);
+    setIsSubmitting(true);
+
+    try {
+      const freshCsrf = await ensureSessionCsrfToken();
+      const formData = new FormData();
+      formData.append('file', imageBlob, imageFilename ?? 'icon.png');
+      const updated = (await apiFetch(
+        'PUT',
+        `/api/v1/projects/${encodeURIComponent(targetProject.identifier)}/icon` as never,
+        {
+          headers: freshCsrf ? { 'X-CSRF-Token': freshCsrf } : undefined,
+          body: formData,
+        },
+      )) as CreatedProject;
+      finalizeProjectCreation(updated);
+    } catch (err) {
+      const msg =
+        err instanceof ApiProblem
+          ? (err.detail ?? err.message)
+          : err instanceof Error
+            ? err.message
+            : 'Failed to upload project icon.';
+      setIconUploadError(msg);
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
+
+    if (createdProject) {
+      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
+        await uploadProjectIcon(createdProject, iconValue.imageBlob, iconValue.imageFilename);
+      } else {
+        finalizeProjectCreation(createdProject);
+      }
+      return;
+    }
+
     const trimmedName = name.trim();
     const cleanId = identifier.trim().toUpperCase();
 
@@ -206,6 +302,7 @@ export function CreateProjectModal({
     }
 
     setErrorMessage(null);
+    setIconUploadError(null);
     setIsSubmitting(true);
 
     try {
@@ -223,7 +320,11 @@ export function CreateProjectModal({
         identifier: cleanId,
         description_markdown: description.trim(),
         modules_enabled: modulesEnabled,
+        icon_type: iconValue.iconType === 'emoji' && iconValue.iconEmoji ? 'emoji' : 'letters',
       };
+      if (iconValue.iconType === 'emoji' && iconValue.iconEmoji) {
+        createPayload.icon_emoji = iconValue.iconEmoji;
+      }
       if (skipLoadedSeqTouched) {
         createPayload.skip_loaded_sequence_numbers = skipLoadedSeq;
       }
@@ -250,20 +351,16 @@ export function CreateProjectModal({
       }
 
       const created = (await res.json()) as CreatedProject;
-      /* v8 ignore next 5 */
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('kb:project-created', { detail: created }),
-        );
+      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
+        setCreatedProject(created);
+        await uploadProjectIcon(created, iconValue.imageBlob, iconValue.imageFilename);
+        return;
       }
-      onCreated?.(created);
-      resetForm();
-      onClose();
-      navigateFn?.(`/projects/${created.identifier}/issues`);
+
+      finalizeProjectCreation(created);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not create project.';
       setErrorMessage(msg);
-    } finally {
       setIsSubmitting(false);
     }
   };
@@ -300,6 +397,20 @@ export function CreateProjectModal({
           }}
           className="kb-create-project-form"
         >
+          <EntityIconPicker
+            entityKind="project"
+            name={name}
+            identifier={identifier}
+            value={iconValue}
+            onChange={(next) => {
+              setIconValue(next);
+              if (iconUploadError) {
+                setIconUploadError(null);
+              }
+            }}
+            disabled={isSubmitting}
+          />
+
           <div className="kb-create-project-field">
             <label
               htmlFor="create-project-name"
@@ -315,6 +426,7 @@ export function CreateProjectModal({
               maxLength={120}
               placeholder="e.g. Platform Security"
               value={name}
+              disabled={isSubmitting || createdProject !== null}
               onChange={(e) => {
                 handleNameChange(e.target.value);
               }}
@@ -346,6 +458,7 @@ export function CreateProjectModal({
               maxLength={10}
               placeholder="e.g. SEC"
               value={identifier}
+              disabled={isSubmitting || createdProject !== null}
               onChange={(e) => {
                 handleIdentifierChange(e.target.value);
               }}
@@ -365,6 +478,7 @@ export function CreateProjectModal({
               rows={3}
               placeholder="Project goals, scope, and notes..."
               value={description}
+              disabled={isSubmitting || createdProject !== null}
               onChange={(e) => {
                 setDescription(e.target.value);
               }}
@@ -380,6 +494,7 @@ export function CreateProjectModal({
               id="create-project-modules"
               type="checkbox"
               checked={modulesEnabled}
+              disabled={isSubmitting || createdProject !== null}
               onChange={(e) => {
                 setModulesEnabled(e.target.checked);
               }}
@@ -397,6 +512,7 @@ export function CreateProjectModal({
                 data-testid="create-project-skip-loaded-seq"
                 type="checkbox"
                 checked={skipLoadedSeq}
+                disabled={isSubmitting || createdProject !== null}
                 onChange={(e) => {
                   setSkipLoadedSeqTouched(true);
                   setSkipLoadedSeq(e.target.checked);
@@ -424,6 +540,52 @@ export function CreateProjectModal({
             </div>
           )}
 
+          {createdProject && iconUploadError && (
+            <div
+              role="alert"
+              data-testid="create-project-icon-error"
+              className="kb-create-project-icon-alert"
+            >
+              <p className="kb-create-project-icon-alert-msg">
+                Project <strong>{createdProject.identifier}</strong> was created, but icon upload failed:{' '}
+                {iconUploadError}
+              </p>
+              <div className="kb-create-project-icon-alert-actions">
+                {(() => {
+                  const pendingBlob = iconValue.imageBlob;
+                  return pendingBlob ? (
+                    <button
+                      type="button"
+                      className="kb-create-project-retry-btn"
+                      data-testid="create-project-retry-icon-btn"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        void uploadProjectIcon(
+                          createdProject,
+                          pendingBlob,
+                          iconValue.imageFilename,
+                        );
+                      }}
+                    >
+                      Retry Icon Upload
+                    </button>
+                  ) : null;
+                })()}
+                <button
+                  type="button"
+                  className="kb-create-project-continue-btn"
+                  data-testid="create-project-continue-letters-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    finalizeProjectCreation(createdProject);
+                  }}
+                >
+                  Continue with Letters
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="kb-create-project-actions">
             <button
               type="submit"
@@ -431,12 +593,17 @@ export function CreateProjectModal({
               data-testid="create-project-submit"
               className="kb-create-project-submit-btn"
             >
-              {isSubmitting ? 'Creating...' : 'Create Project'}
+              {isSubmitting
+                ? 'Creating...'
+                : createdProject
+                  ? 'Retry Icon Upload'
+                  : 'Create Project'}
             </button>
             <button
               type="button"
               className="kb-create-project-cancel-btn"
               onClick={handleClose}
+              disabled={isSubmitting}
             >
               Cancel
             </button>

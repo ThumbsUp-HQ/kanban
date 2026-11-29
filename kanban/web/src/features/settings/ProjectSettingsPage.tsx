@@ -19,6 +19,11 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 import { ApiProblem } from '../../api/problem';
 import { qk } from '../../api/queryKeys';
+import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
+import {
+  EntityIconPicker,
+  type EntityIconPickerValue,
+} from '../../components/entity/EntityIconPicker';
 import { StateBadge } from '../../components/state/StateBadge';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { ColorPresetPicker, ColoredPill } from './ColorPresetPicker';
@@ -47,6 +52,9 @@ export interface ProjectDetail {
   capabilities?: string[];
   is_project_admin?: boolean;
   project_role?: string | null;
+  icon_type?: EntityIconType;
+  icon_emoji?: string | null;
+  icon_url?: string | null;
   deleted_at?: string | null;
   trashed_at?: string | null;
   status?: string | null;
@@ -236,7 +244,18 @@ export function ProjectSettingsPage(): JSX.Element {
   const [defaultModuleIds, setDefaultModuleIds] = useState<string[]>([]);
   const [autoArchiveDays, setAutoArchiveDays] = useState<string>('');
   const [defaultGateTimeoutMs, setDefaultGateTimeoutMs] = useState<string>('');
+  const [iconValue, setIconValue] = useState<EntityIconPickerValue>({
+    iconType: 'letters',
+    iconEmoji: null,
+    previewUrl: null,
+  });
+  const iconValueRef = useRef<EntityIconPickerValue>(iconValue);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  const updateIconValue = (next: EntityIconPickerValue): void => {
+    iconValueRef.current = next;
+    setIconValue(next);
+  };
 
   // Workflow States Form State
   const [stateName, setStateName] = useState<string>('');
@@ -343,6 +362,11 @@ export function ProjectSettingsPage(): JSX.Element {
               ? String(projRes.default_gate_timeout_ms)
               : '',
           );
+          updateIconValue({
+            iconType: projRes.icon_type ?? 'letters',
+            iconEmoji: projRes.icon_emoji ?? null,
+            previewUrl: projRes.icon_url ?? null,
+          });
         }
 
         // Load project members
@@ -595,6 +619,9 @@ export function ProjectSettingsPage(): JSX.Element {
           await queryClient.invalidateQueries({ queryKey: ['project', projectKey] });
           await queryClient.invalidateQueries({ queryKey: ['projects'] });
         }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('kb:project-updated', { detail: updated }));
+        }
         setSuccessMessage('Project settings saved successfully.');
       } catch (err: unknown) {
         /* v8 ignore next */
@@ -605,6 +632,145 @@ export function ProjectSettingsPage(): JSX.Element {
         setIsSaving(false);
       }
     })();
+  };
+
+  const broadcastProjectUpdated = (updated: ProjectDetail): void => {
+    if (queryClient) {
+      queryClient.setQueryData(qk.project(projectKey), (prev: unknown) => {
+        if (prev && typeof prev === 'object') {
+          return { ...prev, ...updated };
+        }
+        return updated;
+      });
+      void queryClient.invalidateQueries({ queryKey: qk.project(projectKey) });
+      void queryClient.invalidateQueries({ queryKey: qk.projects() });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kb:project-updated', { detail: updated }));
+    }
+  };
+
+  const canMutateProject = (): boolean =>
+    project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
+
+  const handleProjectIconChange = async (next: EntityIconPickerValue): Promise<void> => {
+    if (!canMutateProject()) return;
+    const prev = iconValueRef.current;
+
+    if (next.iconType === 'image') {
+      updateIconValue(next);
+      return;
+    }
+
+    if (prev.iconType !== 'emoji' && next.iconType === 'letters') {
+      updateIconValue(next);
+      return;
+    }
+
+    if (next.iconType === 'emoji' && !next.iconEmoji) {
+      return;
+    }
+
+    updateIconValue(next);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (csrf) {
+        headers['X-CSRF-Token'] = csrf;
+      }
+      const updated = (await apiFetch(
+        'PATCH',
+        `/api/v1/projects/${encodeURIComponent(projectKey)}` as never,
+        {
+          headers,
+          body: JSON.stringify({
+            icon_type: next.iconType,
+            icon_emoji: next.iconType === 'emoji' ? next.iconEmoji : null,
+          }),
+        },
+      )) as ProjectDetail;
+
+      setProject(updated);
+      updateIconValue({
+        iconType: updated.icon_type ?? next.iconType,
+        iconEmoji: updated.icon_emoji ?? (next.iconType === 'emoji' ? next.iconEmoji : null),
+        previewUrl: updated.icon_url ?? null,
+      });
+      setSuccessMessage('Project icon updated successfully.');
+      broadcastProjectUpdated(updated);
+    } catch (err: unknown) {
+      updateIconValue(prev);
+      if (isAal2StepUpCancelled(err)) return;
+      const errObj = err as { message?: string; detail?: string };
+      setErrorMessage(errObj.detail ?? errObj.message ?? 'Failed to update project icon.');
+    }
+  };
+
+  const handleProjectIconUpload = async (
+    file: Blob | File,
+    filename: string,
+  ): Promise<string | undefined> => {
+    if (!canMutateProject()) return undefined;
+    const prev = iconValueRef.current;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const formData = new FormData();
+      formData.append('file', file, filename);
+      const updated = (await apiFetch(
+        'PUT',
+        `/api/v1/projects/${encodeURIComponent(projectKey)}/icon` as never,
+        {
+          headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
+          body: formData,
+        },
+      )) as ProjectDetail;
+
+      setProject(updated);
+      updateIconValue({
+        iconType: updated.icon_type ?? 'image',
+        iconEmoji: null,
+        previewUrl: updated.icon_url ?? null,
+      });
+      setSuccessMessage('Project icon uploaded successfully.');
+      broadcastProjectUpdated(updated);
+      return updated.icon_url ?? undefined;
+    } catch (err: unknown) {
+      updateIconValue(prev);
+      if (isAal2StepUpCancelled(err)) return undefined;
+      throw err;
+    }
+  };
+
+  const handleProjectIconReset = async (): Promise<void> => {
+    if (!canMutateProject()) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const updated = (await apiFetch(
+        'DELETE',
+        `/api/v1/projects/${encodeURIComponent(projectKey)}/icon` as never,
+        { headers: csrf ? { 'X-CSRF-Token': csrf } : undefined },
+      )) as ProjectDetail;
+
+      setProject(updated);
+      updateIconValue({
+        iconType: 'letters',
+        iconEmoji: null,
+        previewUrl: null,
+      });
+      setSuccessMessage('Project icon reset to letters.');
+      broadcastProjectUpdated(updated);
+    } catch (err: unknown) {
+      if (isAal2StepUpCancelled(err)) return;
+      throw err;
+    }
   };
 
   // Workflow States Handlers
@@ -1377,6 +1543,31 @@ export function ProjectSettingsPage(): JSX.Element {
           <h2>Not found or no access</h2>
           <p>You do not have project administrator permissions for {projectKey}.</p>
         </div>
+        {project && (
+          <section
+            className="kb-settings-readonly-card"
+            data-testid="project-nonadmin-readonly-card"
+            aria-label="Project identity (read-only)"
+          >
+            <EntityAvatar
+              size="xl"
+              name={project.name || projectKey}
+              identifier={project.identifier || projectKey}
+              iconType={project.icon_type ?? 'letters'}
+              iconEmoji={project.icon_emoji}
+              iconUrl={project.icon_url}
+              decorative={false}
+              testId="project-readonly-avatar"
+            />
+            <div className="kb-settings-readonly-meta">
+              <h3 className="kb-settings-readonly-title">{project.name || projectKey}</h3>
+              <p className="kb-settings-readonly-slug">Key: {project.identifier || projectKey}</p>
+              <p className="kb-settings-readonly-note">
+                Read-only view. Project administrator access is required to modify this icon or project settings.
+              </p>
+            </div>
+          </section>
+        )}
       </div>
     );
   }
@@ -1570,6 +1761,22 @@ export function ProjectSettingsPage(): JSX.Element {
         {activeTab === 'general' && (
           <>
             <form className="kb-settings-form" onSubmit={handleSaveGeneral}>
+            <div className="kb-settings-icon-section" data-testid="project-icon-section">
+              <EntityIconPicker
+                entityKind="project"
+                name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
+                identifier={project?.identifier ?? projectKey}
+                value={iconValue}
+                onChange={(next) => {
+                  void handleProjectIconChange(next);
+                }}
+                onUploadImage={handleProjectIconUpload}
+                onResetImage={handleProjectIconReset}
+                disabled={isSaving}
+                testId="project-icon-picker"
+              />
+            </div>
+
             <div className="kb-form-group">
               <div className="kb-settings-label-row">
                 <label htmlFor="proj-name-input">

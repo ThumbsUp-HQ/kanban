@@ -12,6 +12,8 @@ import { pressTab } from '../../test/keyboardTabHelper';
 
 describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
   beforeEach(() => {
+    document.cookie = '__Host-kb_csrf=; Max-Age=0; path=/';
+    document.cookie = 'kb_csrf=; Max-Age=0; path=/';
     vi.restoreAllMocks();
     document.documentElement.removeAttribute('data-theme');
   });
@@ -444,7 +446,7 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
       expect(cssContent).not.toContain('\u2013');
     });
 
-    it('cycles Tab across inputs -> Primary Submit -> Cancel -> Header Close -> Input 1 (KAN-560)', () => {
+    it('cycles Tab across inputs -> Primary Submit -> Cancel -> Header Close -> IconPicker Tab -> Input 1 (KAN-560, KAN-567)', () => {
       render(<CreateWorkspaceModal isOpen={true} onClose={vi.fn()} />);
 
       const dialog = screen.getByRole('dialog');
@@ -453,10 +455,12 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
       fireEvent.change(nameInput, { target: { value: 'Security Workspace' } });
 
       const order: string[] = [];
-      for (let i = 0; i < 5; i += 1) {
+      for (let i = 0; i < 6; i += 1) {
         const next = pressTab(dialog);
         const label = next
-          ? (next.id || null) ?? next.getAttribute('aria-label') ?? next.textContent.trim()
+          ? next.getAttribute('role') === 'tab'
+            ? (next.getAttribute('data-testid') ?? 'tab')
+            : (next.id || null) ?? next.getAttribute('aria-label') ?? next.textContent.trim()
           : '';
         order.push(label);
       }
@@ -466,8 +470,372 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
         'Create Workspace',
         'Cancel',
         'Close dialog',
+        'entity-icon-picker-tab-letters',
         'kb-workspace-name',
       ]);
+    });
+  });
+
+  describe('EntityIconPicker Integration & Partial Failure Recovery (KAN-567)', () => {
+    it('updates live monogram as user types Workspace Name and supports Emoji creation', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let sentBody: Record<string, unknown> | null = null;
+      const events: CustomEvent[] = [];
+      const listener = (e: Event) => {
+        events.push(e as CustomEvent);
+      };
+      window.addEventListener('kb:workspace-updated', listener);
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-emoji' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.includes('/api/v1/workspaces') && init?.method === 'POST') {
+          sentBody = JSON.parse(init.body as string) as Record<string, unknown>;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'ws-emoji-1',
+                name: 'General',
+                slug: 'general',
+                icon_type: 'emoji',
+                icon_emoji: '🚀',
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      try {
+        render(<CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />);
+
+        const preview = screen.getByTestId('entity-icon-picker-preview');
+        expect(preview.getAttribute('data-icon-mode')).toBe('letters');
+
+        const nameInput = screen.getByLabelText(/Workspace Name/);
+        fireEvent.change(nameInput, { target: { value: 'General' } });
+        expect(preview.textContent).toBe('GE');
+
+        fireEvent.click(screen.getByTestId('entity-icon-picker-tab-emoji'));
+        fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-option-rocket'));
+        expect(preview.getAttribute('data-icon-mode')).toBe('emoji');
+        expect(preview.textContent).toBe('🚀');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
+
+        await waitFor(() => {
+          expect(onCreated).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 'ws-emoji-1', icon_type: 'emoji', icon_emoji: '🚀' }),
+          );
+        });
+        expect(sentBody).toEqual({
+          name: 'General',
+          slug: 'general',
+          icon_type: 'emoji',
+          icon_emoji: '🚀',
+        });
+        expect(events.length).toBe(1);
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        window.removeEventListener('kb:workspace-updated', listener);
+      }
+    });
+
+    it('performs atomic two-step Picture creation and recovers from PUT failure without duplicate POST', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let postCount = 0;
+      let putCount = 0;
+      let putShouldFail = true;
+      let postIconType: unknown = null;
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-img' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url === '/api/v1/workspaces' && init?.method === 'POST') {
+          postCount += 1;
+          const parsed = JSON.parse(init.body as string) as Record<string, unknown>;
+          postIconType = parsed.icon_type;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'ws-img-1',
+                name: 'Media Workspace',
+                slug: 'media-workspace',
+                icon_type: 'letters',
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url === '/api/v1/workspaces/ws-img-1/icon' && init?.method === 'PUT') {
+          putCount += 1;
+          expect(init.body).toBeInstanceOf(FormData);
+          if (putShouldFail) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  code: 'PAYLOAD_TOO_LARGE',
+                  title: 'Icon image exceeds maximum 2 MiB limit.',
+                }),
+                { status: 413, headers: { 'Content-Type': 'application/problem+json' } },
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'ws-img-1',
+                name: 'Media Workspace',
+                slug: 'media-workspace',
+                icon_type: 'image',
+                icon_url: '/api/v1/workspaces/ws-img-1/icon?v=abc123',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(<CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />);
+
+      fireEvent.change(screen.getByLabelText(/Workspace Name/), {
+        target: { value: 'Media Workspace' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
+        'badge.svg',
+        { type: 'image/svg+xml' },
+      );
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
+
+      // Step 1 POST succeeded with letters, Step 2 PUT failed with 413 -> partial failure alert
+      const alertBanner = await screen.findByTestId('create-workspace-icon-error');
+      expect(alertBanner.getAttribute('role')).toBe('alert');
+      expect(alertBanner.textContent).toContain('Icon image exceeds maximum 2 MiB limit.');
+      expect(postCount).toBe(1);
+      expect(postIconType).toBe('letters');
+      expect(putCount).toBe(1);
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Retry via Retry Icon Upload -> ONLY sends PUT, zero duplicate POST
+      putShouldFail = false;
+      fireEvent.click(screen.getByTestId('create-workspace-retry-icon-btn'));
+
+      await waitFor(() => {
+        expect(onCreated).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 'ws-img-1',
+            icon_type: 'image',
+            icon_url: '/api/v1/workspaces/ws-img-1/icon?v=abc123',
+          }),
+        );
+      });
+      expect(postCount).toBe(1);
+      expect(putCount).toBe(2);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports Continue with Letters, Cancel after partial failure, and Retry via submit button', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let postCount = 0;
+      let putCount = 0;
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-continue' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url === '/api/v1/workspaces' && init?.method === 'POST') {
+          postCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'ws-cont-1',
+                name: 'Fallback WS',
+                slug: 'fallback-ws',
+                icon_type: 'letters',
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url === '/api/v1/workspaces/ws-cont-1/icon' && init?.method === 'PUT') {
+          putCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 'UNSUPPORTED_MEDIA_TYPE',
+                detail: 'Only PNG, JPEG, WebP, and SVG icons are supported.',
+              }),
+              { status: 415, headers: { 'Content-Type': 'application/problem+json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      const { unmount } = render(
+        <CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />,
+      );
+
+      fireEvent.change(screen.getByLabelText(/Workspace Name/), {
+        target: { value: 'Fallback WS' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
+        'badge.svg',
+        { type: 'image/svg+xml' },
+      );
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
+      expect(await screen.findByTestId('create-workspace-icon-error')).toBeDefined();
+
+      // Clicking main submit button ("Retry Icon Upload") retries PUT without duplicate POST
+      fireEvent.click(screen.getByTestId('create-workspace-submit'));
+      await waitFor(() => {
+        expect(putCount).toBe(2);
+      });
+      expect(postCount).toBe(1);
+
+      // Clicking Continue with Letters finalizes cleanly
+      fireEvent.click(screen.getByTestId('create-workspace-continue-letters-btn'));
+      expect(onCreated).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'ws-cont-1', icon_type: 'letters' }),
+      );
+      expect(onClose).toHaveBeenCalledTimes(1);
+      unmount();
+
+      // Also verify Cancel after partial failure finalizes cleanly
+      const onClose2 = vi.fn();
+      const onCreated2 = vi.fn();
+      render(<CreateWorkspaceModal isOpen={true} onClose={onClose2} onCreated={onCreated2} />);
+      fireEvent.change(screen.getByLabelText(/Workspace Name/), {
+        target: { value: 'Cancel After Partial' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
+      expect(await screen.findByTestId('create-workspace-icon-error')).toBeDefined();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onCreated2).toHaveBeenCalledWith(expect.objectContaining({ id: 'ws-cont-1' }));
+      expect(onClose2).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears iconUploadError when switching back to Letters after partial failure and covers Error/fallback catch branches', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let postCount = 0;
+      let putMode: 'error' | 'string' = 'error';
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-err' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url === '/api/v1/workspaces' && init?.method === 'POST') {
+          postCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ id: 'ws-err-1', name: 'Err WS', slug: 'err-ws', icon_type: 'letters' }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url === '/api/v1/workspaces/ws-err-1/icon' && init?.method === 'PUT') {
+          if (putMode === 'error') {
+            return Promise.reject(new Error('Upload socket drop'));
+          }
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return Promise.reject('raw string upload error');
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(<CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />);
+
+      fireEvent.change(screen.getByLabelText(/Workspace Name/), { target: { value: 'Err WS' } });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
+        'badge.svg',
+        { type: 'image/svg+xml' },
+      );
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+
+      fireEvent.click(screen.getByTestId('create-workspace-submit'));
+      expect(await screen.findByTestId('create-workspace-icon-error')).toBeDefined();
+      expect(screen.getByTestId('create-workspace-icon-error').textContent).toContain('Upload socket drop');
+
+      putMode = 'string';
+      fireEvent.click(screen.getByTestId('create-workspace-retry-icon-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('create-workspace-icon-error').textContent).toContain(
+          'Failed to upload workspace icon.',
+        );
+      });
+
+      // Switch back to Letters -> clears iconUploadError, and submitting finalizes without duplicate POST
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-letters'));
+      expect(screen.queryByTestId('create-workspace-icon-error')).toBeNull();
+      fireEvent.click(screen.getByTestId('create-workspace-submit'));
+      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'ws-err-1' }));
+      expect(postCount).toBe(1);
     });
   });
 });

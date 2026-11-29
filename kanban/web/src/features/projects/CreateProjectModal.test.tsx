@@ -406,6 +406,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
       description_markdown: '',
       modules_enabled: false,
       skip_loaded_sequence_numbers: true,
+      icon_type: 'letters',
     });
     expect(onClose).toHaveBeenCalled();
   });
@@ -785,7 +786,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it('cycles Tab Input 1 -> ... -> Primary Submit -> Cancel -> Header Close -> Input 1 skipping (?) triggers (KAN-560)', () => {
+    it('cycles Tab Input 1 -> ... -> Primary Submit -> Cancel -> Header Close -> IconPicker Tab -> Input 1 skipping (?) triggers (KAN-560, KAN-567)', () => {
       render(
         <MemoryRouter>
           <CreateProjectModal isOpen={true} onClose={vi.fn()} />
@@ -796,13 +797,15 @@ describe('CreateProjectModal & useSessionGuard', () => {
       expect(document.activeElement?.id).toBe('create-project-name');
 
       const visited: string[] = [];
-      for (let i = 0; i < 8; i += 1) {
+      for (let i = 0; i < 9; i += 1) {
         const next = pressTab(dialog);
         const label = next
-          ? (next.id || null) ??
-            next.getAttribute('data-testid') ??
-            next.getAttribute('aria-label') ??
-            next.textContent.trim()
+          ? next.getAttribute('role') === 'tab'
+            ? (next.getAttribute('data-testid') ?? 'tab')
+            : (next.id || null) ??
+              next.getAttribute('data-testid') ??
+              next.getAttribute('aria-label') ??
+              next.textContent.trim()
           : '';
         visited.push(label);
       }
@@ -815,9 +818,412 @@ describe('CreateProjectModal & useSessionGuard', () => {
         'create-project-submit',
         'Cancel',
         'Close create project modal',
+        'entity-icon-picker-tab-letters',
         'create-project-name',
       ]);
       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
+    });
+  });
+
+  describe('EntityIconPicker Integration & Partial Failure Recovery (KAN-567)', () => {
+    it('updates live monogram from Project Name/Key and supports Emoji creation', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let sentBody: Record<string, unknown> | null = null;
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-emoji' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.includes('/api/v1/projects') && init?.method === 'POST') {
+          sentBody = JSON.parse(init.body as string) as Record<string, unknown>;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'proj-emoji-1',
+                identifier: 'KAN',
+                name: 'Kanban Core',
+                icon_type: 'emoji',
+                icon_emoji: '🛡️',
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Kanban Core' } });
+      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+        target: { value: 'KAN' },
+      });
+      const preview = screen.getByTestId('entity-icon-picker-preview');
+      expect(preview.textContent).toBe('KA');
+
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-emoji'));
+      fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-option-shield'));
+      expect(preview.getAttribute('data-icon-mode')).toBe('emoji');
+
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+
+      await waitFor(() => {
+        expect(onCreated).toHaveBeenCalledWith(
+          expect.objectContaining({ identifier: 'KAN', icon_type: 'emoji', icon_emoji: '🛡️' }),
+        );
+      });
+      expect(sentBody).toEqual(
+        expect.objectContaining({
+          identifier: 'KAN',
+          icon_type: 'emoji',
+          icon_emoji: '🛡️',
+        }),
+      );
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('performs atomic two-step Picture creation and recovers from PUT failure without duplicate POST', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let postCount = 0;
+      let putCount = 0;
+      let putShouldFail = true;
+      let postIconType: unknown = null;
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-img' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url === '/api/v1/projects' && init?.method === 'POST') {
+          postCount += 1;
+          const parsed = JSON.parse(init.body as string) as Record<string, unknown>;
+          postIconType = parsed.icon_type;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'proj-img-1',
+                identifier: 'PIC',
+                name: 'Picture Project',
+                icon_type: 'letters',
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url === '/api/v1/projects/PIC/icon' && init?.method === 'PUT') {
+          putCount += 1;
+          expect(init.body).toBeInstanceOf(FormData);
+          if (putShouldFail) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  code: 'PAYLOAD_TOO_LARGE',
+                  detail: 'Icon image exceeds maximum 2 MiB limit.',
+                }),
+                { status: 413, headers: { 'Content-Type': 'application/problem+json' } },
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'proj-img-1',
+                identifier: 'PIC',
+                name: 'Picture Project',
+                icon_type: 'image',
+                icon_url: '/api/v1/projects/PIC/icon?v=xyz789',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Picture Project' } });
+      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+        target: { value: 'PIC' },
+      });
+
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
+        'proj.svg',
+        { type: 'image/svg+xml' },
+      );
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+
+      const alertBanner = await screen.findByTestId('create-project-icon-error');
+      expect(alertBanner.getAttribute('role')).toBe('alert');
+      expect(alertBanner.textContent).toContain('Icon image exceeds maximum 2 MiB limit.');
+      expect(postCount).toBe(1);
+      expect(postIconType).toBe('letters');
+      expect(putCount).toBe(1);
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Retry via Retry Icon Upload -> ONLY sends PUT, zero duplicate POST
+      putShouldFail = false;
+      fireEvent.click(screen.getByTestId('create-project-retry-icon-btn'));
+
+      await waitFor(() => {
+        expect(onCreated).toHaveBeenCalledWith(
+          expect.objectContaining({
+            identifier: 'PIC',
+            icon_type: 'image',
+            icon_url: '/api/v1/projects/PIC/icon?v=xyz789',
+          }),
+        );
+      });
+      expect(postCount).toBe(1);
+      expect(putCount).toBe(2);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports Continue with Letters, Escape after partial failure, and Retry via submit button', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let postCount = 0;
+      let putCount = 0;
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-cont' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url === '/api/v1/projects' && init?.method === 'POST') {
+          postCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'proj-cont-1',
+                identifier: 'CNT',
+                name: 'Continue Project',
+                icon_type: 'letters',
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url === '/api/v1/projects/CNT/icon' && init?.method === 'PUT') {
+          putCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 'UNSUPPORTED_MEDIA_TYPE',
+                detail: 'Only PNG, JPEG, WebP, and SVG icons are supported.',
+              }),
+              { status: 415, headers: { 'Content-Type': 'application/problem+json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      const { unmount } = render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Continue Project' } });
+      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+        target: { value: 'CNT' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
+        'proj.svg',
+        { type: 'image/svg+xml' },
+      );
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
+
+      // Clicking main submit ("Retry Icon Upload") retries PUT without duplicate POST
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+      await waitFor(() => {
+        expect(putCount).toBe(2);
+      });
+      expect(postCount).toBe(1);
+
+      // Clicking Continue with Letters finalizes cleanly
+      fireEvent.click(screen.getByTestId('create-project-continue-letters-btn'));
+      expect(onCreated).toHaveBeenCalledWith(
+        expect.objectContaining({ identifier: 'CNT', icon_type: 'letters' }),
+      );
+      expect(onClose).toHaveBeenCalledTimes(1);
+      unmount();
+
+      // Verify Escape after partial failure finalizes cleanly without duplicate POST
+      const onClose2 = vi.fn();
+      const onCreated2 = vi.fn();
+      const { unmount: unmount2 } = render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose2} onCreated={onCreated2} />
+        </MemoryRouter>,
+      );
+      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Escape Partial' } });
+      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+        target: { value: 'CNT' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onCreated2).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'CNT' }));
+      expect(onClose2).toHaveBeenCalledTimes(1);
+      unmount2();
+
+      // Also verify Cancel button after partial failure calls handleClose branch
+      const onClose3 = vi.fn();
+      const onCreated3 = vi.fn();
+      render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose3} onCreated={onCreated3} />
+        </MemoryRouter>,
+      );
+      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Cancel Partial' } });
+      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+        target: { value: 'CNT' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onCreated3).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'CNT' }));
+      expect(onClose3).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears iconUploadError when switching back to Letters after partial failure and covers Error/fallback catch branches', async () => {
+      const onClose = vi.fn();
+      const onCreated = vi.fn();
+      let postCount = 0;
+      let putMode: 'error' | 'string' = 'error';
+
+      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-err' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url === '/api/v1/projects' && init?.method === 'POST') {
+          postCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ id: 'proj-err-1', identifier: 'ERR', name: 'Err Proj', icon_type: 'letters' }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url === '/api/v1/projects/ERR/icon' && init?.method === 'PUT') {
+          if (putMode === 'error') {
+            return Promise.reject(new Error('Project icon socket drop'));
+          }
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return Promise.reject('raw string proj upload error');
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Err Proj' } });
+      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+        target: { value: 'ERR' },
+      });
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
+        'proj.svg',
+        { type: 'image/svg+xml' },
+      );
+      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
+        target: { files: [svgFile] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
+      });
+
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
+      expect(screen.getByTestId('create-project-icon-error').textContent).toContain('Project icon socket drop');
+
+      putMode = 'string';
+      fireEvent.click(screen.getByTestId('create-project-retry-icon-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('create-project-icon-error').textContent).toContain(
+          'Failed to upload project icon.',
+        );
+      });
+
+      // Switch back to Letters -> clears iconUploadError, and submitting finalizes without duplicate POST
+      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-letters'));
+      expect(screen.queryByTestId('create-project-icon-error')).toBeNull();
+      fireEvent.click(screen.getByTestId('create-project-submit'));
+      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'ERR' }));
+      expect(postCount).toBe(1);
     });
   });
 });

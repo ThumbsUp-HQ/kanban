@@ -3069,4 +3069,188 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
       }
     });
   });
+
+  describe('Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567)', () => {
+    it('supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated', async () => {
+      vi.spyOn(sessionGuardModule, 'ensureSessionCsrfToken').mockResolvedValue('csrf-ws-icon');
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+      const dispatchedEvents: CustomEvent[] = [];
+      const eventHandler = (e: Event) => {
+        dispatchedEvents.push(e as CustomEvent);
+      };
+      window.addEventListener('kb:workspace-updated', eventHandler);
+
+      let currentSettings = {
+        workspace_id: 'ws-icon-1',
+        id: 'ws-icon-1',
+        name: 'General',
+        slug: 'general',
+        icon_type: 'letters' as 'letters' | 'emoji' | 'image',
+        icon_emoji: null as string | null,
+        icon_url: null as string | null,
+      };
+      let failNextPatch = false;
+      let failNextPut = false;
+
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
+        await Promise.resolve();
+        const url: string = path;
+        const m = method.toUpperCase();
+        if (url.includes('/api/v1/auth/me')) {
+          return { id: 'admin-1', is_server_admin: false, is_workspace_admin: true };
+        }
+        if (url.includes('/api/v1/admin/workspace-settings') && m === 'GET') {
+          return currentSettings;
+        }
+        if (url.includes('/api/v1/admin/workspace-settings') && m === 'PATCH') {
+          if (failNextPatch) {
+            failNextPatch = false;
+            throw new Error('Emoji update rejected');
+          }
+          const body = JSON.parse(String((options as { body?: string }).body)) as {
+            icon_type?: 'letters' | 'emoji';
+            icon_emoji?: string | null;
+          };
+          currentSettings = {
+            ...currentSettings,
+            icon_type: body.icon_type ?? currentSettings.icon_type,
+            icon_emoji: body.icon_emoji ?? null,
+            icon_url: null,
+          };
+          return currentSettings;
+        }
+        if (url === '/api/v1/workspaces/ws-icon-1/icon' && m === 'PUT') {
+          expect((options as { body?: unknown }).body).toBeInstanceOf(FormData);
+          if (failNextPut) {
+            failNextPut = false;
+            throw new Error('Icon upload failed (415)');
+          }
+          currentSettings = {
+            ...currentSettings,
+            icon_type: 'image',
+            icon_emoji: null,
+            icon_url: '/api/v1/workspaces/ws-icon-1/icon?v=hash1',
+          };
+          return currentSettings;
+        }
+        if (url === '/api/v1/workspaces/ws-icon-1/icon' && m === 'DELETE') {
+          currentSettings = {
+            ...currentSettings,
+            icon_type: 'letters',
+            icon_emoji: null,
+            icon_url: null,
+          };
+          return currentSettings;
+        }
+        return [];
+      });
+
+      try {
+        renderComponent();
+        const picker = await screen.findByTestId('workspace-icon-picker');
+        expect(picker).toBeDefined();
+        expect(screen.getByTestId('workspace-icon-picker-preview').textContent).toBe('GE');
+
+        // 1. Switch to Emoji -> PATCH + kb:workspace-updated
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-emoji'));
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-rocket'));
+        await waitFor(() => {
+          expect(screen.getByText('Workspace icon updated successfully.')).toBeDefined();
+        });
+        expect(currentSettings.icon_type).toBe('emoji');
+        expect(currentSettings.icon_emoji).toBe('🚀');
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['workspaces'] });
+        expect(dispatchedEvents.length).toBeGreaterThanOrEqual(1);
+
+        // 2. Emoji PATCH failure reverts icon & shows alert
+        failNextPatch = true;
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-lock'));
+        await waitFor(() => {
+          expect(screen.getByText('Emoji update rejected')).toBeDefined();
+        });
+
+        // 3. Switch from Emoji back to Letters -> PATCH icon_type: 'letters'
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-letters'));
+        await waitFor(() => {
+          expect(currentSettings.icon_type).toBe('letters');
+        });
+
+        // 4. Upload picture failure reverts & surfaces error in picker
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-picture'));
+        failNextPut = true;
+        const svgFile = new File(
+          ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
+          'ws.svg',
+          { type: 'image/svg+xml' },
+        );
+        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        await waitFor(() => {
+          expect(screen.getByTestId('workspace-icon-picker-picture-error').textContent).toContain(
+            'Icon upload failed (415)',
+          );
+        });
+
+        // 5. Upload picture success -> PUT FormData + preview updated
+        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        await waitFor(() => {
+          expect(screen.getByText('Workspace icon uploaded successfully.')).toBeDefined();
+        });
+        expect(currentSettings.icon_type).toBe('image');
+
+        // 6. Reset from image to letters -> DELETE /api/v1/workspaces/ws-icon-1/icon
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-reset-letters-btn'));
+        await waitFor(() => {
+          expect(screen.getByText('Workspace icon reset to letters.')).toBeDefined();
+        });
+        expect(currentSettings.icon_type).toBe('letters');
+      } finally {
+        window.removeEventListener('kb:workspace-updated', eventHandler);
+      }
+    });
+
+    it('renders read-only EntityAvatar badge and hides EntityIconPicker for non-admin workspace viewers', async () => {
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        if (path.includes('/api/v1/auth/me')) {
+          return {
+            id: 'user-viewer',
+            is_server_admin: false,
+            is_workspace_admin: false,
+            is_project_admin: false,
+            workspace_role: 'WORKSPACE_MEMBER',
+          };
+        }
+        if (path.includes('/api/v1/workspaces')) {
+          return {
+            items: [
+              {
+                id: 'ws-ro-1',
+                name: 'General',
+                slug: 'general',
+                is_current: true,
+                icon_type: 'emoji',
+                icon_emoji: '🛡️',
+              },
+            ],
+          };
+        }
+        return {};
+      });
+
+      renderComponent();
+
+      expect(await screen.findByTestId('access-denied-message')).toBeDefined();
+      const readonlyCard = await screen.findByTestId('workspace-nonadmin-readonly-card');
+      expect(readonlyCard).toBeDefined();
+      expect(screen.getByTestId('workspace-readonly-avatar').getAttribute('data-icon-mode')).toBe(
+        'emoji',
+      );
+      expect(screen.queryByTestId('workspace-icon-picker')).toBeNull();
+      expect(screen.queryByTestId('save-workspace-btn')).toBeNull();
+    });
+  });
 });

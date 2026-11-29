@@ -162,10 +162,58 @@
 .kb-create-project-error {
   padding: 8px 12px;
   border-radius: 6px;
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid #ef4444;
+  background: var(--danger-bg, rgba(239, 68, 68, 0.15));
+  border: 1px solid var(--border-danger, #ef4444);
   color: var(--danger-fg, #dc2626);
   font-size: 13px;
+}
+
+.kb-create-project-icon-alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  border: 1px solid var(--border-danger);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+
+.kb-create-project-icon-alert-msg {
+  margin: 0;
+}
+
+.kb-create-project-icon-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.kb-create-project-retry-btn,
+.kb-create-project-continue-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-create-project-retry-btn {
+  border: 1px solid transparent;
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+.kb-create-project-continue-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-secondary);
+  color: var(--fg-primary);
+}
+
+.kb-create-project-continue-btn:hover:not(:disabled) {
+  background: var(--bg-secondary-hover);
 }
 
 [data-theme="dark"] .kb-create-project-error {

@@ -11,10 +11,15 @@
  * 4. Workspace MCP Keys: Link to /workspaces/settings/mcp.
  */
 
-import React, { useEffect, useState, type JSX, type SyntheticEvent } from 'react';
+import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
+import {
+  EntityIconPicker,
+  type EntityIconPickerValue,
+} from '../../components/entity/EntityIconPicker';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
@@ -44,7 +49,20 @@ interface WorkspaceSettingsData {
   issue_export_enabled?: boolean;
   issue_import_enabled?: boolean;
   issue_export_allowed_roles?: string[];
+  icon_type?: EntityIconType;
+  icon_emoji?: string | null;
+  icon_url?: string | null;
   updated_at?: string;
+}
+
+interface ReadOnlyWorkspaceSummary {
+  id?: string;
+  name?: string;
+  slug?: string;
+  is_current?: boolean;
+  icon_type?: EntityIconType;
+  icon_emoji?: string | null;
+  icon_url?: string | null;
 }
 
 export interface WorkspacePrincipal {
@@ -214,7 +232,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
     'project_admin',
     'member',
   ]);
+  const [iconValue, setIconValue] = useState<EntityIconPickerValue>({
+    iconType: 'letters',
+    iconEmoji: null,
+    previewUrl: null,
+  });
+  const iconValueRef = useRef<EntityIconPickerValue>(iconValue);
+  const [readOnlyWorkspace, setReadOnlyWorkspace] = useState<ReadOnlyWorkspaceSummary | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  const updateIconValue = (next: EntityIconPickerValue): void => {
+    iconValueRef.current = next;
+    setIconValue(next);
+  };
 
   // Form Fields - New User
   const [newHandle, setNewHandle] = useState<string>('');
@@ -322,6 +352,18 @@ export function WorkspaceSettingsPage(): JSX.Element {
             }
 
             if (!isProjAdmin) {
+              try {
+                const wsRes = (await apiFetch('GET', '/api/v1/workspaces' as never)) as
+                  | ReadOnlyWorkspaceSummary[]
+                  | { items?: ReadOnlyWorkspaceSummary[] };
+                const items = Array.isArray(wsRes) ? wsRes : (wsRes.items ?? []);
+                const currentWs = items.find((w) => w.is_current) ?? items[0] ?? null;
+                if (active && currentWs && typeof currentWs.name === 'string') {
+                  setReadOnlyWorkspace(currentWs);
+                }
+              } catch {
+                // Non-admin read-only workspace metadata unavailable
+              }
               if (active) setIsLoading(false);
               return;
             }
@@ -356,6 +398,11 @@ export function WorkspaceSettingsPage(): JSX.Element {
           if (Array.isArray(settingsRes.issue_export_allowed_roles)) {
             setIssueExportAllowedRoles(settingsRes.issue_export_allowed_roles);
           }
+          updateIconValue({
+            iconType: settingsRes.icon_type ?? 'letters',
+            iconEmoji: settingsRes.icon_emoji ?? null,
+            previewUrl: settingsRes.icon_url ?? null,
+          });
         }
 
         // 2. Fetch workspace principals
@@ -586,10 +633,13 @@ export function WorkspaceSettingsPage(): JSX.Element {
 
         setSettings(updated);
         setSuccessMessage('Workspace settings updated successfully.');
-        // Invalidate system status queries
+        // Invalidate system status and workspace queries
         void queryClient.invalidateQueries({ queryKey: ['system', 'status'] });
-        // Notify topbar header pills of air-gap status update
+        void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+        void queryClient.invalidateQueries({ queryKey: ['projects'] });
+        // Notify topbar/sidebar of air-gap and workspace metadata update
         window.dispatchEvent(new CustomEvent('kb:system-status-changed'));
+        window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: updated }));
       } catch (err: unknown) {
         if (isAal2StepUpCancelled(err)) return;
         const errObj = err as { message?: string; detail?: string };
@@ -598,6 +648,145 @@ export function WorkspaceSettingsPage(): JSX.Element {
         setIsSaving(false);
       }
     })();
+  };
+
+  const broadcastWorkspaceUpdated = (updated: WorkspaceSettingsData): void => {
+    void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+    void queryClient.invalidateQueries({ queryKey: ['system', 'status'] });
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: updated }));
+  };
+
+  const resolveWorkspaceRef = (): string =>
+    settings?.workspace_id ?? settings?.id ?? settings?.slug ?? 'current';
+
+  const handleWorkspaceIconChange = async (next: EntityIconPickerValue): Promise<void> => {
+    if (!isWsOrServerAdmin) return;
+    const prev = iconValueRef.current;
+
+    if (next.iconType === 'image') {
+      updateIconValue(next);
+      return;
+    }
+
+    if (prev.iconType !== 'emoji' && next.iconType === 'letters') {
+      updateIconValue(next);
+      return;
+    }
+
+    if (next.iconType === 'emoji' && !next.iconEmoji) {
+      return;
+    }
+
+    updateIconValue(next);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (csrf) {
+        headers['X-CSRF-Token'] = csrf;
+      }
+      const updated = (await apiFetch('PATCH', '/api/v1/admin/workspace-settings' as never, {
+        headers,
+        body: JSON.stringify({
+          icon_type: next.iconType,
+          icon_emoji: next.iconType === 'emoji' ? next.iconEmoji : null,
+        }),
+      })) as WorkspaceSettingsData;
+
+      setSettings(updated);
+      updateIconValue({
+        iconType: updated.icon_type ?? next.iconType,
+        iconEmoji: updated.icon_emoji ?? (next.iconType === 'emoji' ? next.iconEmoji : null),
+        previewUrl: updated.icon_url ?? null,
+      });
+      setSuccessMessage('Workspace icon updated successfully.');
+      broadcastWorkspaceUpdated(updated);
+    } catch (err: unknown) {
+      updateIconValue(prev);
+      if (isAal2StepUpCancelled(err)) return;
+      const errObj = err as { message?: string; detail?: string };
+      setErrorMessage(errObj.detail ?? errObj.message ?? 'Failed to update workspace icon.');
+    }
+  };
+
+  const handleWorkspaceIconUpload = async (
+    file: Blob | File,
+    filename: string,
+  ): Promise<string | undefined> => {
+    if (!isWsOrServerAdmin) return undefined;
+    const prev = iconValueRef.current;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const formData = new FormData();
+      formData.append('file', file, filename);
+      const updated = (await apiFetch(
+        'PUT',
+        `/api/v1/workspaces/${encodeURIComponent(resolveWorkspaceRef())}/icon` as never,
+        {
+          headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
+          body: formData,
+        },
+      )) as WorkspaceSettingsData;
+
+      setSettings((curr) =>
+        curr
+          ? {
+              ...curr,
+              icon_type: updated.icon_type ?? 'image',
+              icon_emoji: null,
+              icon_url: updated.icon_url ?? null,
+            }
+          : curr,
+      );
+      updateIconValue({
+        iconType: 'image',
+        iconEmoji: null,
+        previewUrl: updated.icon_url ?? null,
+      });
+      setSuccessMessage('Workspace icon uploaded successfully.');
+      broadcastWorkspaceUpdated(updated);
+      return updated.icon_url ?? undefined;
+    } catch (err: unknown) {
+      updateIconValue(prev);
+      if (isAal2StepUpCancelled(err)) return undefined;
+      throw err;
+    }
+  };
+
+  const handleWorkspaceIconReset = async (): Promise<void> => {
+    if (!isWsOrServerAdmin) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const updated = (await apiFetch(
+        'DELETE',
+        `/api/v1/workspaces/${encodeURIComponent(resolveWorkspaceRef())}/icon` as never,
+        { headers: csrf ? { 'X-CSRF-Token': csrf } : undefined },
+      )) as WorkspaceSettingsData;
+
+      setSettings((curr) =>
+        curr
+          ? { ...curr, icon_type: 'letters', icon_emoji: null, icon_url: null }
+          : curr,
+      );
+      updateIconValue({
+        iconType: 'letters',
+        iconEmoji: null,
+        previewUrl: null,
+      });
+      setSuccessMessage('Workspace icon reset to letters.');
+      broadcastWorkspaceUpdated(updated);
+    } catch (err: unknown) {
+      if (isAal2StepUpCancelled(err)) return;
+      throw err;
+    }
   };
 
   const handleCreateUser = (e: SyntheticEvent) => {
@@ -823,6 +1012,32 @@ export function WorkspaceSettingsPage(): JSX.Element {
           <h2>Not found or no access</h2>
           <p>You do not have administrative privileges to manage this workspace.</p>
         </div>
+        {readOnlyWorkspace && (
+          <section
+            className="kb-settings-readonly-card"
+            data-testid="workspace-nonadmin-readonly-card"
+            aria-label="Workspace identity (read-only)"
+          >
+            <EntityAvatar
+              size="xl"
+              name={readOnlyWorkspace.name ?? 'Workspace'}
+              iconType={readOnlyWorkspace.icon_type ?? 'letters'}
+              iconEmoji={readOnlyWorkspace.icon_emoji}
+              iconUrl={readOnlyWorkspace.icon_url}
+              decorative={false}
+              testId="workspace-readonly-avatar"
+            />
+            <div className="kb-settings-readonly-meta">
+              <h3 className="kb-settings-readonly-title">{readOnlyWorkspace.name}</h3>
+              {readOnlyWorkspace.slug && (
+                <p className="kb-settings-readonly-slug">Slug: {readOnlyWorkspace.slug}</p>
+              )}
+              <p className="kb-settings-readonly-note">
+                Read-only view. Contact a Workspace Administrator to modify the workspace icon or policies.
+              </p>
+            </div>
+          </section>
+        )}
       </div>
     );
   }
@@ -972,6 +1187,41 @@ export function WorkspaceSettingsPage(): JSX.Element {
       <div className="kb-settings-panel">
         {activeTab === 'general' && (
           <form onSubmit={handleSaveGeneral} className="kb-settings-form" data-testid="workspace-general-form">
+            {isWsOrServerAdmin ? (
+              <div className="kb-settings-icon-section" data-testid="workspace-icon-section">
+                <EntityIconPicker
+                  entityKind="workspace"
+                  name={name.trim().length > 0 ? name : (settings?.name ?? 'Workspace')}
+                  value={iconValue}
+                  onChange={(next) => {
+                    void handleWorkspaceIconChange(next);
+                  }}
+                  onUploadImage={handleWorkspaceIconUpload}
+                  onResetImage={handleWorkspaceIconReset}
+                  disabled={isSaving}
+                  testId="workspace-icon-picker"
+                />
+              </div>
+            ) : (
+              <div className="kb-settings-readonly-card" data-testid="workspace-icon-readonly">
+                <EntityAvatar
+                  size="xl"
+                  name={name.trim().length > 0 ? name : (settings?.name ?? 'Workspace')}
+                  iconType={iconValue.iconType}
+                  iconEmoji={iconValue.iconEmoji}
+                  iconUrl={iconValue.previewUrl}
+                  decorative={false}
+                  testId="workspace-readonly-avatar"
+                />
+                <div className="kb-settings-readonly-meta">
+                  <h3 className="kb-settings-readonly-title">Workspace Icon</h3>
+                  <p className="kb-settings-readonly-note">
+                    Read-only view. Workspace administrator access is required to modify this icon.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="kb-form-group">
               <div className="kb-form-label-row">
                 <label htmlFor="ws-name-input">

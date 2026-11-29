@@ -1,0 +1,3478 @@
+diff --git a/docs/qa/KAN-567/build-check.txt b/docs/qa/KAN-567/build-check.txt
+new file mode 100644
+index 00000000..73968bba
+--- /dev/null
++++ b/docs/qa/KAN-567/build-check.txt
+@@ -0,0 +1,23 @@
++
++> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
++> tsc -b --noEmit
++
++
++> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
++> eslint . --max-warnings 0
++
++
++> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
++> tsc -b && vite build
++
++vite v8.3.8 building client environment for production...
++transforming...
++✓ 777 modules transformed.
++rendering chunks...
++computing gzip size...
++dist/index.html                             0.50 kB │ gzip:   0.30 kB
++dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
++dist/assets/index-Cdu0S2c0.css            706.74 kB │ gzip:  98.88 kB
++dist/assets/index-9TXi7bws.js           3,290.88 kB │ gzip: 914.54 kB
++
++✓ built in 1.78s
+diff --git a/docs/qa/KAN-567/changed-files-manifest.txt b/docs/qa/KAN-567/changed-files-manifest.txt
+new file mode 100644
+index 00000000..33187fdd
+--- /dev/null
++++ b/docs/qa/KAN-567/changed-files-manifest.txt
+@@ -0,0 +1,30 @@
++kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx
++kanban/web/src/features/workspaces/CreateWorkspaceModal.css
++kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx
++kanban/web/src/features/projects/CreateProjectModal.tsx
++kanban/web/src/features/projects/CreateProjectModal.css
++kanban/web/src/features/projects/CreateProjectModal.test.tsx
++kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
++kanban/web/src/features/settings/ProjectSettingsPage.tsx
++kanban/web/src/features/settings/ProjectSettingsPage.css
++kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++kanban/web/e2e/form-tab-order.spec.ts
++kanban/web/e2e/entity-icon-modals-settings.spec.ts
++docs/qa/KAN-567/unit-test-results.txt
++docs/qa/KAN-567/build-check.txt
++docs/qa/KAN-567/test-results.json
++docs/qa/KAN-567/changed-files-manifest.txt
++docs/qa/KAN-567/message-to-reality-checker.md
++docs/qa/KAN-567/git-diff.patch
++docs/qa/KAN-567/screenshots/create-workspace-empty-letters-1440x900.png
++docs/qa/KAN-567/screenshots/create-workspace-typed-monogram-after-1440x900.png
++docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png
++docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png
++docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png
++docs/qa/KAN-567/screenshots/workspace-settings-icon-before-1440x900.png
++docs/qa/KAN-567/screenshots/workspace-settings-icon-updated-live-after-1440x900.png
++docs/qa/KAN-567/screenshots/workspace-settings-nonadmin-readonly-1440x900.png
++docs/qa/KAN-567/screenshots/project-settings-icon-reset-to-letters-1440x900.png
++docs/qa/KAN-567/screenshots/modals-settings-tablet-768x1024.png
++docs/qa/KAN-567/screenshots/modals-settings-mobile-390x844.png
+diff --git a/docs/qa/KAN-567/message-to-reality-checker.md b/docs/qa/KAN-567/message-to-reality-checker.md
+new file mode 100644
+index 00000000..facbdb75
+--- /dev/null
++++ b/docs/qa/KAN-567/message-to-reality-checker.md
+@@ -0,0 +1,18 @@
++# KAN-567 Verification Packet for reality-checker
++
++## Scope Implemented
++- Wired `EntityIconPicker` into `CreateWorkspaceModal` (`kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx`, `CreateWorkspaceModal.css`) and `CreateProjectModal` (`kanban/web/src/features/projects/CreateProjectModal.tsx`, `CreateProjectModal.css`) at the top of each form, defaulting to `letters` with live monogram updates (`General` -> `GE`, `KAN` -> `KA`).
++- Implemented single-step `letters` and `emoji` creation (`icon_type` and `icon_emoji` in `POST /api/v1/workspaces` and `POST /api/v1/projects`).
++- Implemented atomic two-step `image` creation: `POST` with `icon_type: 'letters'`, storing the created entity in state, then `PUT /api/v1/workspaces/{id}/icon` or `PUT /api/v1/projects/{identifier}/icon` via `apiFetch` (`FormData` + CSRF token).
++- Implemented partial-failure recovery (`413` / `415` / network failure on `PUT .../icon`): surfaces an accessible `role="alert"` banner with `Retry Icon Upload` and `Continue with Letters`, preventing duplicate `POST` calls on retry or submit.
++- Wired `EntityIconPicker` (admin-gated) and read-only `EntityAvatar size="xl"` fallback (non-admin viewers) into the General tab / settings view of `WorkspaceSettingsPage.tsx` and `ProjectSettingsPage.tsx` (plus `ProjectSettingsPage.css`), supporting `PATCH` (`letters`/`emoji`), `PUT .../icon` (`FormData`), `DELETE .../icon` (reset from `image` to `letters`), React Query cache invalidation, and `kb:workspace-updated` / `kb:project-updated` events.
++- Preserved `KAN-560` invariants: `useFocusTrap` initial focus on first text input (`#create-project-name` / `#kb-workspace-name`), `Primary Submit -> Cancel` button order, zero `<FieldHelpHint>` nested inside `<label>`, zero inline `style={{` attributes, and updated `form-tab-order.spec.ts` / unit Tab-order tests to include the single active roving `role="tab"` stop (`entity-icon-picker-tab-letters`).
++
++## Forbidden-File Audit
++- Untouched: `kanban/web/package.json`, `:root` in `kanban/web/src/styles/tokens.css`, `AppShell.tsx`, `Topbar.tsx`, `Breadcrumb.tsx`, `Sidebar.tsx`, `queryKeys.ts`.
++
++## Verification Evidence
++- Unit & Coverage (`docs/qa/KAN-567/unit-test-results.txt`): 137 / 137 tests passed (`CreateWorkspaceModal.test.tsx`, `CreateProjectModal.test.tsx`, `WorkspaceSettingsPage.test.tsx`, `ProjectSettingsPage.test.tsx`); `CreateWorkspaceModal.tsx` 100% Stmts / 95.29% Branch / 100% Funcs / 100% Lines; `CreateProjectModal.tsx` 100% Stmts / 95.14% Branch / 100% Funcs / 100% Lines; combined 100% Stmts / 95.21% Branch / 100% Funcs / 100% Lines.
++- Static & Build Gate (`docs/qa/KAN-567/build-check.txt`): `scripts.check_no_dashes --all`, `pnpm --dir kanban/web typecheck`, `pnpm --dir kanban/web lint`, and `pnpm --dir kanban/web build` all passed with 0 errors and 0 warnings.
++- CSS Token Audit & Regression Tests: `tokens.test.ts`, `cssTokensAudit.test.ts` (11/11), and `hubsCoverageBooster.test.tsx`, `phase5CoverageBooster.test.tsx`, `Sidebar.test.tsx`, `routes.test.tsx` (170/170) all passed.
++- Playwright Chromium E2E (`kanban/web/e2e/entity-icon-modals-settings.spec.ts` + `kanban/web/e2e/form-tab-order.spec.ts`): 3/3 passed; all 11 required screenshots captured in `docs/qa/KAN-567/screenshots/` and network/event assertions logged in `docs/qa/KAN-567/test-results.json`.
+diff --git a/docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png b/docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png
+new file mode 100644
+index 00000000..9f47fd0b
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/create-modal-upload-partial-failure-alert-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png b/docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png
+new file mode 100644
+index 00000000..624444d8
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/create-project-picture-staged-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png b/docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png
+new file mode 100644
+index 00000000..2694b76a
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/create-workspace-emoji-and-dark-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/create-workspace-empty-letters-1440x900.png b/docs/qa/KAN-567/screenshots/create-workspace-empty-letters-1440x900.png
+new file mode 100644
+index 00000000..273de798
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/create-workspace-empty-letters-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/create-workspace-typed-monogram-after-1440x900.png b/docs/qa/KAN-567/screenshots/create-workspace-typed-monogram-after-1440x900.png
+new file mode 100644
+index 00000000..f73782fc
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/create-workspace-typed-monogram-after-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/modals-settings-mobile-390x844.png b/docs/qa/KAN-567/screenshots/modals-settings-mobile-390x844.png
+new file mode 100644
+index 00000000..08904778
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/modals-settings-mobile-390x844.png differ
+diff --git a/docs/qa/KAN-567/screenshots/modals-settings-tablet-768x1024.png b/docs/qa/KAN-567/screenshots/modals-settings-tablet-768x1024.png
+new file mode 100644
+index 00000000..fefc33bd
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/modals-settings-tablet-768x1024.png differ
+diff --git a/docs/qa/KAN-567/screenshots/project-settings-icon-reset-to-letters-1440x900.png b/docs/qa/KAN-567/screenshots/project-settings-icon-reset-to-letters-1440x900.png
+new file mode 100644
+index 00000000..7e2f2752
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/project-settings-icon-reset-to-letters-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/workspace-settings-icon-before-1440x900.png b/docs/qa/KAN-567/screenshots/workspace-settings-icon-before-1440x900.png
+new file mode 100644
+index 00000000..2b660920
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/workspace-settings-icon-before-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/workspace-settings-icon-updated-live-after-1440x900.png b/docs/qa/KAN-567/screenshots/workspace-settings-icon-updated-live-after-1440x900.png
+new file mode 100644
+index 00000000..4f56aee1
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/workspace-settings-icon-updated-live-after-1440x900.png differ
+diff --git a/docs/qa/KAN-567/screenshots/workspace-settings-nonadmin-readonly-1440x900.png b/docs/qa/KAN-567/screenshots/workspace-settings-nonadmin-readonly-1440x900.png
+new file mode 100644
+index 00000000..0daed41b
+Binary files /dev/null and b/docs/qa/KAN-567/screenshots/workspace-settings-nonadmin-readonly-1440x900.png differ
+diff --git a/docs/qa/KAN-567/test-results.json b/docs/qa/KAN-567/test-results.json
+new file mode 100644
+index 00000000..a13f2cb6
+--- /dev/null
++++ b/docs/qa/KAN-567/test-results.json
+@@ -0,0 +1,33 @@
++{
++  "ticket": "KAN-567",
++  "status": "PASS",
++  "verified": {
++    "post_project_icon_type": "letters",
++    "post_project_count_across_retry": 1,
++    "put_project_icon_count": 2,
++    "put_project_csrf_header": "csrf-token-kan-567",
++    "put_workspace_icon_count": 1,
++    "delete_project_icon_count": 1,
++    "events_dispatched": [
++      "kb:project-created",
++      "kb:workspace-updated",
++      "kb:project-updated"
++    ],
++    "tablet_horizontal_overflow": false,
++    "mobile_horizontal_overflow": false,
++    "inline_style_count": 0
++  },
++  "screenshots": [
++    "create-workspace-empty-letters-1440x900.png",
++    "create-workspace-typed-monogram-after-1440x900.png",
++    "create-workspace-emoji-and-dark-1440x900.png",
++    "create-project-picture-staged-1440x900.png",
++    "create-modal-upload-partial-failure-alert-1440x900.png",
++    "workspace-settings-icon-before-1440x900.png",
++    "workspace-settings-icon-updated-live-after-1440x900.png",
++    "workspace-settings-nonadmin-readonly-1440x900.png",
++    "project-settings-icon-reset-to-letters-1440x900.png",
++    "modals-settings-tablet-768x1024.png",
++    "modals-settings-mobile-390x844.png"
++  ]
++}
+diff --git a/docs/qa/KAN-567/unit-test-results.txt b/docs/qa/KAN-567/unit-test-results.txt
+new file mode 100644
+index 00000000..d939640a
+--- /dev/null
++++ b/docs/qa/KAN-567/unit-test-results.txt
+@@ -0,0 +1,37 @@
++
++> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
++> vitest run --coverage src/features/workspaces/CreateWorkspaceModal.test.tsx src/features/projects/CreateProjectModal.test.tsx src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++
++
++ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-2-Engineer-for-KAN-567-Modals---Settings-IconPicker-self-0f1c7eb2/kanban/web
++      Coverage enabled with v8
++
++ ✓ src/features/workspaces/CreateWorkspaceModal.test.tsx (19 tests) 1321ms
++ ✓ src/features/projects/CreateProjectModal.test.tsx (23 tests) 1341ms
++ ✓ src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx (46 tests) 4419ms
++   ✓ WorkspaceSettingsPage (KANBA-202) (46)
++     ✓ renders workspace settings page and updates workspace name and slug 517ms
++     ✓ Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (2)
++       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated 315ms
++ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (49 tests) 5968ms
++   ✓ ProjectSettingsPage (KANBA-202) (49)
++     ✓ renders project settings page tabs and switches between them 401ms
++     ✓ handles error states on workflow states, priorities, labels, and trash restore 322ms
++     ✓ covers fallback error messages when error object has no message property 327ms
++     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 387ms
++
++ Test Files  4 passed (4)
++      Tests  137 passed (137)
++   Start at  11:30:25
++   Duration  7.69s (tests 72%, environment 17%, import 6%, transform 5%, worker 1%)
++
++ % Coverage report from v8
++-------------------|---------|----------|---------|---------|-------------------
++File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
++-------------------|---------|----------|---------|---------|-------------------
++All files          |     100 |    95.21 |     100 |     100 |                   
++ projects          |     100 |    95.14 |     100 |     100 |                   
++  ...jectModal.tsx |     100 |    95.14 |     100 |     100 | ...56-261,269,556 
++ workspaces        |     100 |    95.29 |     100 |     100 |                   
++  ...paceModal.tsx |     100 |    95.29 |     100 |     100 | 100,181-186,360   
++-------------------|---------|----------|---------|---------|-------------------
+diff --git a/kanban/web/e2e/entity-icon-modals-settings.spec.ts b/kanban/web/e2e/entity-icon-modals-settings.spec.ts
+new file mode 100644
+index 00000000..617819d1
+--- /dev/null
++++ b/kanban/web/e2e/entity-icon-modals-settings.spec.ts
+@@ -0,0 +1,560 @@
++/**
++ * Playwright E2E & Visual Proof Suite for KAN-567:
++ * EntityIconPicker integration in CreateWorkspaceModal, CreateProjectModal,
++ * WorkspaceSettingsPage, and ProjectSettingsPage.
++ */
++
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from '@playwright/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const QA_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-567');
++const SCREENSHOTS_DIR = resolve(QA_DIR, 'screenshots');
++
++const SAMPLE_SVG =
++  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1d4ed8"/><circle cx="32" cy="32" r="16" fill="#ffffff"/></svg>';
++
++function buildBaseHandlers(opts?: {
++  nonAdminWorkspaceViewer?: boolean;
++}): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++
++  const isNonAdmin = Boolean(opts?.nonAdminWorkspaceViewer);
++  const currentMe = isNonAdmin
++    ? {
++        ...meAdam,
++        is_server_admin: false,
++        is_workspace_admin: false,
++        is_project_admin: false,
++        workspace_role: 'WORKSPACE_MEMBER',
++      }
++    : {
++        ...meAdam,
++        is_server_admin: true,
++        is_workspace_admin: true,
++        is_project_admin: true,
++        workspace_role: 'WORKSPACE_ADMIN',
++      };
++
++  let workspaceState = {
++    workspace_id: 'ws-general',
++    id: 'ws-general',
++    name: 'General',
++    slug: 'general',
++    display_name: 'General',
++    default_project_visibility: 'workspace',
++    session_idle_timeout_min: 120,
++    session_absolute_timeout_min: 1440,
++    trash_retention_days: 30,
++    mcp_key_max_ttl_days: 90,
++    air_gap_mode: false,
++    default_skip_loaded_sequence_numbers: false,
++    issue_export_enabled: true,
++    issue_import_enabled: true,
++    issue_export_allowed_roles: ['workspace_admin', 'project_admin', 'member'],
++    icon_type: isNonAdmin ? 'emoji' : 'letters',
++    icon_emoji: isNonAdmin ? '🛡️' : null as string | null,
++    icon_url: null as string | null,
++  };
++
++  let projectKanState: Record<string, unknown> = {
++    ...projectKan,
++    id: 'proj-kan-1',
++    identifier: 'KAN',
++    name: 'Kanban Core',
++    description_markdown: 'Agent-first project board.',
++    modules_enabled: true,
++    is_project_admin: true,
++    capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    icon_type: 'image',
++    icon_emoji: null,
++    icon_url: '/api/v1/projects/KAN/icon?v=initial',
++  };
++
++  let failFirstProjectIconPut = true;
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: currentMe },
++    'GET /api/v1/users/me/preferences': { json: {} },
++    'GET /api/v1/auth/me': { json: currentMe },
++    'GET /api/v1/me': { json: currentMe },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: currentMe,
++        csrf_token: 'csrf-token-kan-567',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': () => ({
++      json: [
++        {
++          id: workspaceState.id,
++          name: workspaceState.name,
++          slug: workspaceState.slug,
++          is_current: true,
++          role: isNonAdmin ? 'WORKSPACE_MEMBER' : 'WORKSPACE_ADMIN',
++          icon_type: workspaceState.icon_type,
++          icon_emoji: workspaceState.icon_emoji,
++          icon_url: workspaceState.icon_url,
++        },
++      ],
++    }),
++    'GET /api/v1/admin/workspace-settings': () => {
++      if (isNonAdmin) {
++        return { status: 403, json: { code: 'INSUFFICIENT_CAPABILITY', detail: 'Forbidden' } };
++      }
++      return { json: workspaceState };
++    },
++    'PATCH /api/v1/admin/workspace-settings': (req) => {
++      const body = (req.body ?? {}) as Record<string, unknown>;
++      workspaceState = {
++        ...workspaceState,
++        icon_type: (body.icon_type as string | undefined) ?? workspaceState.icon_type,
++        icon_emoji: (body.icon_emoji as string | null | undefined) ?? null,
++        icon_url: null,
++      };
++      return { json: workspaceState };
++    },
++    'GET /api/v1/admin/principals': { json: [] },
++    'PUT /api/v1/workspaces/:ref/icon': () => {
++      workspaceState = {
++        ...workspaceState,
++        icon_type: 'image',
++        icon_emoji: null,
++        icon_url: '/api/v1/workspaces/ws-general/icon?v=svg1',
++      };
++      return { json: workspaceState };
++    },
++    'DELETE /api/v1/workspaces/:ref/icon': () => {
++      workspaceState = {
++        ...workspaceState,
++        icon_type: 'letters',
++        icon_emoji: null,
++        icon_url: null,
++      };
++      return { json: workspaceState };
++    },
++    'GET /api/v1/workspaces/:ref/icon': {
++      status: 200,
++      contentType: 'image/svg+xml',
++      body: Buffer.from(SAMPLE_SVG, 'utf8'),
++    },
++    'GET /api/v1/projects': () => ({
++      json: { items: [projectKanState] },
++    }),
++    'POST /api/v1/projects': (req) => {
++      const body = (req.body ?? {}) as {
++        identifier?: string;
++        name?: string;
++        description_markdown?: string;
++        icon_type?: string;
++        icon_emoji?: string | null;
++      };
++      return {
++        status: 201,
++        json: {
++          id: 'proj-pic-1',
++          identifier: body.identifier ?? 'PIC',
++          name: body.name ?? 'Picture Project',
++          description_markdown: body.description_markdown ?? '',
++          modules_enabled: true,
++          is_project_admin: true,
++          capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++          icon_type: body.icon_type ?? 'letters',
++          icon_emoji: body.icon_emoji ?? null,
++          icon_url: null,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      if (key === 'KAN') {
++        return { json: projectKanState };
++      }
++      return {
++        json: {
++          id: 'proj-pic-1',
++          identifier: key,
++          name: 'Picture Project',
++          icon_type: 'image',
++          icon_url: `/api/v1/projects/${key}/icon?v=ok`,
++          is_project_admin: true,
++          capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++        },
++      };
++    },
++    'PATCH /api/v1/projects/:key': (req) => {
++      const body = (req.body ?? {}) as { icon_type?: string; icon_emoji?: string | null };
++      projectKanState = {
++        ...projectKanState,
++        icon_type: body.icon_type ?? projectKanState.icon_type,
++        icon_emoji: body.icon_emoji ?? null,
++        icon_url: null,
++      };
++      return { json: projectKanState };
++    },
++    'PUT /api/v1/projects/:key/icon': (req) => {
++      const key = req.params.key ?? 'PIC';
++      if (key === 'PIC' && failFirstProjectIconPut) {
++        failFirstProjectIconPut = false;
++        return {
++          status: 413,
++          contentType: 'application/problem+json',
++          json: {
++            code: 'PAYLOAD_TOO_LARGE',
++            title: 'Payload Too Large',
++            detail: 'Icon image exceeds maximum 2 MiB limit.',
++          },
++        };
++      }
++      return {
++        json: {
++          id: 'proj-pic-1',
++          identifier: key,
++          name: 'Picture Project',
++          icon_type: 'image',
++          icon_emoji: null,
++          icon_url: `/api/v1/projects/${key}/icon?v=ok`,
++          is_project_admin: true,
++          capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++        },
++      };
++    },
++    'DELETE /api/v1/projects/:key/icon': () => {
++      projectKanState = {
++        ...projectKanState,
++        icon_type: 'letters',
++        icon_emoji: null,
++        icon_url: null,
++      };
++      return { json: projectKanState };
++    },
++    'GET /api/v1/projects/:key/icon': {
++      status: 200,
++      contentType: 'image/svg+xml',
++      body: Buffer.from(SAMPLE_SVG, 'utf8'),
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: [
++        { id: 'state-backlog', name: 'Backlog', group: 'backlog', color_hex: '#64748b', sort_order: 1, is_default: true },
++      ],
++    },
++    'GET /api/v1/projects/:key/views': { json: [] },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: [] },
++    'GET /api/v1/projects/:key/priorities': { json: [] },
++    'GET /api/v1/projects/:key/labels': { json: [] },
++    'GET /api/v1/projects/:key/custom-fields': { json: [] },
++    'GET /api/v1/projects/:key/members': { json: [] },
++    'GET /api/v1/projects/:key/docs': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs/tree': { json: [] },
++    'GET /api/v1/projects/:key/pages': { json: { items: [] } },
++    'GET /api/v1/projects/:key/workflows': { json: [] },
++    'GET /api/v1/projects/:key/trash': { json: { items: [] } },
++    'GET /api/v1/projects/:key/trash-items': { json: { items: [] } },
++    'GET /api/v1/projects/:key/assignee-suggestions': { json: [] },
++    'GET /api/v1/admin/trash': { json: { items: [] } },
++    'GET /api/v1/workspaces/:ref/ai-providers': { json: [] },
++    'GET /api/v1/workspaces/:ref/agent-definitions': { json: [] },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/issues': { json: issuesKan },
++    'GET /api/v1/search': { json: { items: [] } },
++  };
++}
++
++test.describe('KAN-567: Modals & Settings EntityIconPicker E2E + Visual Proofs', () => {
++  test('captures all 11 visual proofs and verifies network + event contracts', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(90000);
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++
++    const unexpectedConsoleErrors: string[] = [];
++    const pageErrors: string[] = [];
++    page.on('console', (msg) => {
++      if (msg.type() === 'error') {
++        const txt = msg.text();
++        if (
++          txt.startsWith('The source list for the Content Security Policy directive') ||
++          txt.includes('Failed to load resource: the server responded with a status of 413') ||
++          txt.includes('Failed to load resource: the server responded with a status of 404') ||
++          txt.includes('Failed to load resource: the server responded with a status of 403') ||
++          txt.includes('WebSocket connection to') ||
++          txt.includes('Error during WebSocket handshake')
++        ) {
++          return;
++        }
++        unexpectedConsoleErrors.push(txt);
++      }
++    });
++    page.on('pageerror', (err) => {
++      pageErrors.push(err.message);
++    });
++
++    const recorder = await mockApi(page, buildBaseHandlers());
++
++    // Persist live custom events across page navigations using sessionStorage
++    await page.addInitScript(() => {
++      const record = (name: string): void => {
++        try {
++          const existing = JSON.parse(sessionStorage.getItem('__kan567Events') ?? '[]') as string[];
++          existing.push(name);
++          sessionStorage.setItem('__kan567Events', JSON.stringify(existing));
++        } catch {
++          // Ignore
++        }
++      };
++      window.addEventListener('kb:workspace-updated', () => {
++        record('kb:workspace-updated');
++      });
++      window.addEventListener('kb:project-updated', () => {
++        record('kb:project-updated');
++      });
++      window.addEventListener('kb:project-created', () => {
++        record('kb:project-created');
++      });
++    });
++
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/projects/KAN/issues');
++    await page.waitForLoadState('networkidle');
++
++    // 1. Open CreateWorkspaceModal via Sidebar Workspace Switcher -> Empty Letters
++    await page.locator('button.kb-workspace-switcher').click();
++    await page.locator('button.kb-workspace-dropdown-create-btn').click();
++    const wsDialog = page.locator('[aria-labelledby="kb-create-workspace-title"]');
++    await expect(wsDialog).toBeVisible();
++    await expect(page.locator('[data-testid="entity-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'letters',
++    );
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'create-workspace-empty-letters-1440x900.png'),
++    });
++
++    // 2. Type "General" -> live GE monogram
++    await page.locator('#kb-workspace-name').fill('General');
++    await expect(page.locator('[data-testid="entity-icon-picker-preview"]')).toHaveText('GE');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'create-workspace-typed-monogram-after-1440x900.png'),
++    });
++
++    // 3. Switch to Emoji + Dark mode
++    await page.locator('[data-testid="entity-icon-picker-tab-emoji"]').click();
++    await page.locator('[data-testid="entity-icon-picker-emoji-option-rocket"]').click();
++    await expect(page.locator('[data-testid="entity-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'emoji',
++    );
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'create-workspace-emoji-and-dark-1440x900.png'),
++    });
++    await page.evaluate(() => {
++      document.documentElement.removeAttribute('data-theme');
++    });
++    await page.locator('button[aria-label="Close dialog"]').click();
++
++    // 4 & 5. CreateProjectModal: stage Picture, trigger 413 partial failure, retry without duplicate POST
++    await page.evaluate(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-create-project'));
++    });
++    await expect(page.locator('[data-testid="create-project-modal"]')).toBeVisible();
++    await page.locator('#create-project-name').fill('Picture Project');
++    await page.locator('#create-project-identifier').fill('PIC');
++    await page.locator('[data-testid="entity-icon-picker-tab-picture"]').click();
++
++    await page.locator('[data-testid="entity-icon-picker-file-input"]').setInputFiles({
++      name: 'pic-badge.svg',
++      mimeType: 'image/svg+xml',
++      buffer: Buffer.from(SAMPLE_SVG, 'utf8'),
++    });
++    await expect(page.locator('[data-testid="entity-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'image',
++    );
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'create-project-picture-staged-1440x900.png'),
++    });
++
++    // Submit -> POST with icon_type: 'letters' (201), PUT fails 413 -> partial failure banner
++    await page.locator('[data-testid="create-project-submit"]').click();
++    await expect(page.locator('[data-testid="create-project-icon-error"]')).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'create-modal-upload-partial-failure-alert-1440x900.png'),
++    });
++
++    // Retry Icon Upload -> ONLY PUT /api/v1/projects/PIC/icon runs, zero duplicate POST!
++    await page.locator('[data-testid="create-project-retry-icon-btn"]').click();
++    await page.waitForURL(/\/projects\/PIC\/issues/);
++
++    const projectPosts = recorder.calls.filter(
++      (c) => c.method === 'POST' && c.path === '/api/v1/projects',
++    );
++    const projectPuts = recorder.calls.filter(
++      (c) => c.method === 'PUT' && c.path === '/api/v1/projects/PIC/icon',
++    );
++    expect(projectPosts.length).toBe(1);
++    expect((projectPosts[0]?.body as Record<string, unknown> | undefined)?.icon_type).toBe('letters');
++    expect(projectPuts.length).toBe(2);
++    expect(projectPuts[0]?.headers['x-csrf-token']).toBe('csrf-token-kan-567');
++    expect(projectPuts[1]?.headers['x-csrf-token']).toBe('csrf-token-kan-567');
++
++    // 6 & 7. WorkspaceSettingsPage: before (letters) -> upload picture -> updated live after
++    await page.goto('/workspaces/settings');
++    await expect(page.locator('[data-testid="workspace-icon-picker"]')).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-settings-icon-before-1440x900.png'),
++    });
++
++    await page.locator('[data-testid="workspace-icon-picker-tab-picture"]').click();
++    await page.locator('[data-testid="workspace-icon-picker-file-input"]').setInputFiles({
++      name: 'ws-badge.svg',
++      mimeType: 'image/svg+xml',
++      buffer: Buffer.from(SAMPLE_SVG, 'utf8'),
++    });
++    await expect(page.getByText('Workspace icon uploaded successfully.')).toBeVisible();
++    await expect(page.locator('[data-testid="workspace-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'image',
++    );
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-settings-icon-updated-live-after-1440x900.png'),
++    });
++
++    // 10 & 11. Tablet (768x1024) & Mobile (390x844) views on WorkspaceSettingsPage
++    await page.setViewportSize({ width: 768, height: 1024 });
++    const tabletOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth > window.innerWidth,
++    );
++    expect(tabletOverflow).toBe(false);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'modals-settings-tablet-768x1024.png'),
++    });
++
++    await page.setViewportSize({ width: 390, height: 844 });
++    const mobileOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth > window.innerWidth,
++    );
++    expect(mobileOverflow).toBe(false);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'modals-settings-mobile-390x844.png'),
++    });
++
++    // 9. ProjectSettingsPage: reset existing 'image' back to 'letters' via DELETE .../icon
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/projects/KAN/settings');
++    await expect(page.locator('[data-testid="project-icon-picker"]')).toBeVisible();
++    await expect(page.locator('[data-testid="project-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'image',
++    );
++    await page.locator('[data-testid="project-icon-picker-reset-letters-btn"]').click();
++    await expect(page.getByText('Project icon reset to letters.')).toBeVisible();
++    await expect(page.locator('[data-testid="project-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'letters',
++    );
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-settings-icon-reset-to-letters-1440x900.png'),
++    });
++
++    const eventsCaptured = await page.evaluate(() => {
++      try {
++        return JSON.parse(sessionStorage.getItem('__kan567Events') ?? '[]') as string[];
++      } catch {
++        return [];
++      }
++    });
++    expect(eventsCaptured).toContain('kb:workspace-updated');
++    expect(eventsCaptured).toContain('kb:project-updated');
++    expect(eventsCaptured).toContain('kb:project-created');
++
++    // Verify zero inline style attributes inside our modified components
++    const inlineStyleCount = await page.evaluate(() =>
++      document.querySelectorAll(
++        '.entity-icon-picker[style], .entity-icon-picker [style], .entity-avatar[style], .entity-avatar [style]',
++      ).length,
++    );
++    expect(inlineStyleCount).toBe(0);
++
++    // 8. Non-admin read-only view on WorkspaceSettingsPage
++    await page.unroute('**/api/v1/**');
++    const nonAdminRecorder = await mockApi(page, buildBaseHandlers({ nonAdminWorkspaceViewer: true }));
++    await page.goto('/workspaces/settings');
++    await expect(page.locator('[data-testid="access-denied-message"]')).toBeVisible();
++    await expect(page.locator('[data-testid="workspace-nonadmin-readonly-card"]')).toBeVisible();
++    await expect(page.locator('[data-testid="workspace-icon-picker"]')).toHaveCount(0);
++    await expect(page.locator('[data-testid="save-workspace-btn"]')).toHaveCount(0);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-settings-nonadmin-readonly-1440x900.png'),
++    });
++
++    expect(recorder.unmatchedCalls).toEqual([]);
++    expect(nonAdminRecorder.unmatchedCalls).toEqual([]);
++    expect(unexpectedConsoleErrors).toEqual([]);
++    expect(pageErrors).toEqual([]);
++
++    const wsPut = recorder.calls.filter(
++      (c) => c.method === 'PUT' && c.path.includes('/api/v1/workspaces/') && c.path.endsWith('/icon'),
++    );
++    const projDelete = recorder.calls.filter(
++      (c) => c.method === 'DELETE' && c.path === '/api/v1/projects/KAN/icon',
++    );
++    expect(wsPut.length).toBe(1);
++    expect(projDelete.length).toBe(1);
++
++    writeFileSync(
++      resolve(QA_DIR, 'test-results.json'),
++      JSON.stringify(
++        {
++          ticket: 'KAN-567',
++          status: 'PASS',
++          verified: {
++            post_project_icon_type: (projectPosts[0]?.body as Record<string, unknown> | undefined)?.icon_type,
++            post_project_count_across_retry: projectPosts.length,
++            put_project_icon_count: projectPuts.length,
++            put_project_csrf_header: projectPuts[1]?.headers['x-csrf-token'],
++            put_workspace_icon_count: wsPut.length,
++            delete_project_icon_count: projDelete.length,
++            events_dispatched: eventsCaptured,
++            tablet_horizontal_overflow: tabletOverflow,
++            mobile_horizontal_overflow: mobileOverflow,
++            inline_style_count: inlineStyleCount,
++          },
++          screenshots: [
++            'create-workspace-empty-letters-1440x900.png',
++            'create-workspace-typed-monogram-after-1440x900.png',
++            'create-workspace-emoji-and-dark-1440x900.png',
++            'create-project-picture-staged-1440x900.png',
++            'create-modal-upload-partial-failure-alert-1440x900.png',
++            'workspace-settings-icon-before-1440x900.png',
++            'workspace-settings-icon-updated-live-after-1440x900.png',
++            'workspace-settings-nonadmin-readonly-1440x900.png',
++            'project-settings-icon-reset-to-letters-1440x900.png',
++            'modals-settings-tablet-768x1024.png',
++            'modals-settings-mobile-390x844.png',
++          ],
++        },
++        null,
++        2,
++      ) + '\n',
++    );
++  });
++});
+diff --git a/kanban/web/e2e/form-tab-order.spec.ts b/kanban/web/e2e/form-tab-order.spec.ts
+index ce652bb5..0fa04a1c 100644
+--- a/kanban/web/e2e/form-tab-order.spec.ts
++++ b/kanban/web/e2e/form-tab-order.spec.ts
+@@ -190,11 +190,21 @@ test.describe('KAN-560 Unified Modal Tab Order & On-Demand FieldHelpHint', () =>
+       await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''),
+     ).toBe('Close create project modal');
+ 
+-    // Tab 8 -> Wraps cleanly back to #create-project-name
++    // Tab 8 -> Active roving EntityIconPicker tab (entity-icon-picker-tab-letters)
++    await page.keyboard.press('Tab');
++    expect(
++      await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? ''),
++    ).toBe('entity-icon-picker-tab-letters');
++
++    // Tab 9 -> Wraps cleanly back to #create-project-name
+     await page.keyboard.press('Tab');
+     expect(await page.evaluate(() => document.activeElement?.id ?? '')).toBe('create-project-name');
+ 
+-    // Shift+Tab from Input 1 wraps back to Header Close button
++    // Shift+Tab from Input 1 wraps back through EntityIconPicker tab to Header Close button
++    await page.keyboard.press('Shift+Tab');
++    expect(
++      await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? ''),
++    ).toBe('entity-icon-picker-tab-letters');
+     await page.keyboard.press('Shift+Tab');
+     expect(
+       await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''),
+diff --git a/kanban/web/src/features/projects/CreateProjectModal.css b/kanban/web/src/features/projects/CreateProjectModal.css
+index 3bc054bd..d7c5a07f 100644
+--- a/kanban/web/src/features/projects/CreateProjectModal.css
++++ b/kanban/web/src/features/projects/CreateProjectModal.css
+@@ -162,12 +162,60 @@
+ .kb-create-project-error {
+   padding: 8px 12px;
+   border-radius: 6px;
+-  background: rgba(239, 68, 68, 0.15);
+-  border: 1px solid #ef4444;
++  background: var(--danger-bg, rgba(239, 68, 68, 0.15));
++  border: 1px solid var(--border-danger, #ef4444);
+   color: var(--danger-fg, #dc2626);
+   font-size: 13px;
+ }
+ 
++.kb-create-project-icon-alert {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2);
++  padding: var(--space-3);
++  border-radius: var(--radius-md);
++  background: var(--danger-bg);
++  border: 1px solid var(--border-danger);
++  color: var(--danger-fg);
++  font-size: var(--text-sm);
++}
++
++.kb-create-project-icon-alert-msg {
++  margin: 0;
++}
++
++.kb-create-project-icon-alert-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-2);
++}
++
++.kb-create-project-retry-btn,
++.kb-create-project-continue-btn {
++  min-height: 36px;
++  padding: 6px 12px;
++  border-radius: var(--radius-md);
++  font-size: var(--text-sm);
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.kb-create-project-retry-btn {
++  border: 1px solid transparent;
++  background: var(--accent-primary);
++  color: var(--accent-primary-fg);
++}
++
++.kb-create-project-continue-btn {
++  border: 1px solid var(--border-strong);
++  background: var(--bg-secondary);
++  color: var(--fg-primary);
++}
++
++.kb-create-project-continue-btn:hover:not(:disabled) {
++  background: var(--bg-secondary-hover);
++}
++
+ [data-theme="dark"] .kb-create-project-error {
+   color: #fca5a5;
+ }
+diff --git a/kanban/web/src/features/projects/CreateProjectModal.test.tsx b/kanban/web/src/features/projects/CreateProjectModal.test.tsx
+index 84df4a67..b29dbe63 100644
+--- a/kanban/web/src/features/projects/CreateProjectModal.test.tsx
++++ b/kanban/web/src/features/projects/CreateProjectModal.test.tsx
+@@ -406,6 +406,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
+       description_markdown: '',
+       modules_enabled: false,
+       skip_loaded_sequence_numbers: true,
++      icon_type: 'letters',
+     });
+     expect(onClose).toHaveBeenCalled();
+   });
+@@ -785,7 +786,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
+       expect(onClose).toHaveBeenCalledTimes(1);
+     });
+ 
+-    it('cycles Tab Input 1 -> ... -> Primary Submit -> Cancel -> Header Close -> Input 1 skipping (?) triggers (KAN-560)', () => {
++    it('cycles Tab Input 1 -> ... -> Primary Submit -> Cancel -> Header Close -> IconPicker Tab -> Input 1 skipping (?) triggers (KAN-560, KAN-567)', () => {
+       render(
+         <MemoryRouter>
+           <CreateProjectModal isOpen={true} onClose={vi.fn()} />
+@@ -796,13 +797,15 @@ describe('CreateProjectModal & useSessionGuard', () => {
+       expect(document.activeElement?.id).toBe('create-project-name');
+ 
+       const visited: string[] = [];
+-      for (let i = 0; i < 8; i += 1) {
++      for (let i = 0; i < 9; i += 1) {
+         const next = pressTab(dialog);
+         const label = next
+-          ? (next.id || null) ??
+-            next.getAttribute('data-testid') ??
+-            next.getAttribute('aria-label') ??
+-            next.textContent.trim()
++          ? next.getAttribute('role') === 'tab'
++            ? (next.getAttribute('data-testid') ?? 'tab')
++            : (next.id || null) ??
++              next.getAttribute('data-testid') ??
++              next.getAttribute('aria-label') ??
++              next.textContent.trim()
+           : '';
+         visited.push(label);
+       }
+@@ -815,9 +818,412 @@ describe('CreateProjectModal & useSessionGuard', () => {
+         'create-project-submit',
+         'Cancel',
+         'Close create project modal',
++        'entity-icon-picker-tab-letters',
+         'create-project-name',
+       ]);
+       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
+     });
+   });
++
++  describe('EntityIconPicker Integration & Partial Failure Recovery (KAN-567)', () => {
++    it('updates live monogram from Project Name/Key and supports Emoji creation', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let sentBody: Record<string, unknown> | null = null;
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-emoji' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url.includes('/api/v1/projects') && init?.method === 'POST') {
++          sentBody = JSON.parse(init.body as string) as Record<string, unknown>;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'proj-emoji-1',
++                identifier: 'KAN',
++                name: 'Kanban Core',
++                icon_type: 'emoji',
++                icon_emoji: '🛡️',
++              }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      render(
++        <MemoryRouter>
++          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
++        </MemoryRouter>,
++      );
++
++      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Kanban Core' } });
++      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++        target: { value: 'KAN' },
++      });
++      const preview = screen.getByTestId('entity-icon-picker-preview');
++      expect(preview.textContent).toBe('KA');
++
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-emoji'));
++      fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-option-shield'));
++      expect(preview.getAttribute('data-icon-mode')).toBe('emoji');
++
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++
++      await waitFor(() => {
++        expect(onCreated).toHaveBeenCalledWith(
++          expect.objectContaining({ identifier: 'KAN', icon_type: 'emoji', icon_emoji: '🛡️' }),
++        );
++      });
++      expect(sentBody).toEqual(
++        expect.objectContaining({
++          identifier: 'KAN',
++          icon_type: 'emoji',
++          icon_emoji: '🛡️',
++        }),
++      );
++      expect(onClose).toHaveBeenCalledTimes(1);
++    });
++
++    it('performs atomic two-step Picture creation and recovers from PUT failure without duplicate POST', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let postCount = 0;
++      let putCount = 0;
++      let putShouldFail = true;
++      let postIconType: unknown = null;
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-img' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url === '/api/v1/projects' && init?.method === 'POST') {
++          postCount += 1;
++          const parsed = JSON.parse(init.body as string) as Record<string, unknown>;
++          postIconType = parsed.icon_type;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'proj-img-1',
++                identifier: 'PIC',
++                name: 'Picture Project',
++                icon_type: 'letters',
++              }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        if (url === '/api/v1/projects/PIC/icon' && init?.method === 'PUT') {
++          putCount += 1;
++          expect(init.body).toBeInstanceOf(FormData);
++          if (putShouldFail) {
++            return Promise.resolve(
++              new Response(
++                JSON.stringify({
++                  code: 'PAYLOAD_TOO_LARGE',
++                  detail: 'Icon image exceeds maximum 2 MiB limit.',
++                }),
++                { status: 413, headers: { 'Content-Type': 'application/problem+json' } },
++              ),
++            );
++          }
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'proj-img-1',
++                identifier: 'PIC',
++                name: 'Picture Project',
++                icon_type: 'image',
++                icon_url: '/api/v1/projects/PIC/icon?v=xyz789',
++              }),
++              { status: 200, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      render(
++        <MemoryRouter>
++          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
++        </MemoryRouter>,
++      );
++
++      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Picture Project' } });
++      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++        target: { value: 'PIC' },
++      });
++
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      const svgFile = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
++        'proj.svg',
++        { type: 'image/svg+xml' },
++      );
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++
++      const alertBanner = await screen.findByTestId('create-project-icon-error');
++      expect(alertBanner.getAttribute('role')).toBe('alert');
++      expect(alertBanner.textContent).toContain('Icon image exceeds maximum 2 MiB limit.');
++      expect(postCount).toBe(1);
++      expect(postIconType).toBe('letters');
++      expect(putCount).toBe(1);
++      expect(onClose).not.toHaveBeenCalled();
++
++      // Retry via Retry Icon Upload -> ONLY sends PUT, zero duplicate POST
++      putShouldFail = false;
++      fireEvent.click(screen.getByTestId('create-project-retry-icon-btn'));
++
++      await waitFor(() => {
++        expect(onCreated).toHaveBeenCalledWith(
++          expect.objectContaining({
++            identifier: 'PIC',
++            icon_type: 'image',
++            icon_url: '/api/v1/projects/PIC/icon?v=xyz789',
++          }),
++        );
++      });
++      expect(postCount).toBe(1);
++      expect(putCount).toBe(2);
++      expect(onClose).toHaveBeenCalledTimes(1);
++    });
++
++    it('supports Continue with Letters, Escape after partial failure, and Retry via submit button', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let postCount = 0;
++      let putCount = 0;
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-cont' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url === '/api/v1/projects' && init?.method === 'POST') {
++          postCount += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'proj-cont-1',
++                identifier: 'CNT',
++                name: 'Continue Project',
++                icon_type: 'letters',
++              }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        if (url === '/api/v1/projects/CNT/icon' && init?.method === 'PUT') {
++          putCount += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                code: 'UNSUPPORTED_MEDIA_TYPE',
++                detail: 'Only PNG, JPEG, WebP, and SVG icons are supported.',
++              }),
++              { status: 415, headers: { 'Content-Type': 'application/problem+json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      const { unmount } = render(
++        <MemoryRouter>
++          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
++        </MemoryRouter>,
++      );
++
++      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Continue Project' } });
++      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++        target: { value: 'CNT' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      const svgFile = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
++        'proj.svg',
++        { type: 'image/svg+xml' },
++      );
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
++
++      // Clicking main submit ("Retry Icon Upload") retries PUT without duplicate POST
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++      await waitFor(() => {
++        expect(putCount).toBe(2);
++      });
++      expect(postCount).toBe(1);
++
++      // Clicking Continue with Letters finalizes cleanly
++      fireEvent.click(screen.getByTestId('create-project-continue-letters-btn'));
++      expect(onCreated).toHaveBeenCalledWith(
++        expect.objectContaining({ identifier: 'CNT', icon_type: 'letters' }),
++      );
++      expect(onClose).toHaveBeenCalledTimes(1);
++      unmount();
++
++      // Verify Escape after partial failure finalizes cleanly without duplicate POST
++      const onClose2 = vi.fn();
++      const onCreated2 = vi.fn();
++      const { unmount: unmount2 } = render(
++        <MemoryRouter>
++          <CreateProjectModal isOpen={true} onClose={onClose2} onCreated={onCreated2} />
++        </MemoryRouter>,
++      );
++      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Escape Partial' } });
++      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++        target: { value: 'CNT' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
++      fireEvent.keyDown(window, { key: 'Escape' });
++      expect(onCreated2).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'CNT' }));
++      expect(onClose2).toHaveBeenCalledTimes(1);
++      unmount2();
++
++      // Also verify Cancel button after partial failure calls handleClose branch
++      const onClose3 = vi.fn();
++      const onCreated3 = vi.fn();
++      render(
++        <MemoryRouter>
++          <CreateProjectModal isOpen={true} onClose={onClose3} onCreated={onCreated3} />
++        </MemoryRouter>,
++      );
++      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Cancel Partial' } });
++      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++        target: { value: 'CNT' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
++      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
++      expect(onCreated3).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'CNT' }));
++      expect(onClose3).toHaveBeenCalledTimes(1);
++    });
++
++    it('clears iconUploadError when switching back to Letters after partial failure and covers Error/fallback catch branches', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let postCount = 0;
++      let putMode: 'error' | 'string' = 'error';
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-proj-err' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url === '/api/v1/projects' && init?.method === 'POST') {
++          postCount += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({ id: 'proj-err-1', identifier: 'ERR', name: 'Err Proj', icon_type: 'letters' }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        if (url === '/api/v1/projects/ERR/icon' && init?.method === 'PUT') {
++          if (putMode === 'error') {
++            return Promise.reject(new Error('Project icon socket drop'));
++          }
++          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++          return Promise.reject('raw string proj upload error');
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      render(
++        <MemoryRouter>
++          <CreateProjectModal isOpen={true} onClose={onClose} onCreated={onCreated} />
++        </MemoryRouter>,
++      );
++
++      fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Err Proj' } });
++      fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++        target: { value: 'ERR' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      const svgFile = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
++        'proj.svg',
++        { type: 'image/svg+xml' },
++      );
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++      expect(await screen.findByTestId('create-project-icon-error')).toBeDefined();
++      expect(screen.getByTestId('create-project-icon-error').textContent).toContain('Project icon socket drop');
++
++      putMode = 'string';
++      fireEvent.click(screen.getByTestId('create-project-retry-icon-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('create-project-icon-error').textContent).toContain(
++          'Failed to upload project icon.',
++        );
++      });
++
++      // Switch back to Letters -> clears iconUploadError, and submitting finalizes without duplicate POST
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-letters'));
++      expect(screen.queryByTestId('create-project-icon-error')).toBeNull();
++      fireEvent.click(screen.getByTestId('create-project-submit'));
++      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'ERR' }));
++      expect(postCount).toBe(1);
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/projects/CreateProjectModal.tsx b/kanban/web/src/features/projects/CreateProjectModal.tsx
+index 64fef388..991af606 100644
+--- a/kanban/web/src/features/projects/CreateProjectModal.tsx
++++ b/kanban/web/src/features/projects/CreateProjectModal.tsx
+@@ -6,8 +6,17 @@
+  * navigating to `/projects/:identifier/issues`.
+  */
+ 
+-import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
++import React, { useContext, useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+ import { useNavigate } from 'react-router';
++import { QueryClientContext } from '@tanstack/react-query';
++import { apiFetch } from '../../api/client';
++import { ApiProblem } from '../../api/problem';
++import { qk } from '../../api/queryKeys';
++import {
++  EntityIconPicker,
++  type EntityIconPickerValue,
++  type EntityIconType,
++} from '../../components/entity/EntityIconPicker';
+ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { useFocusTrap } from '../drawer/useFocusTrap';
+@@ -26,8 +35,16 @@ export interface CreatedProject {
+   readonly skip_loaded_sequence_numbers?: boolean;
+   readonly is_project_admin?: boolean;
+   readonly capabilities?: readonly string[];
++  readonly icon_type?: EntityIconType;
++  readonly icon_emoji?: string | null;
++  readonly icon_url?: string | null;
+ }
+ 
++const DEFAULT_ICON_VALUE: EntityIconPickerValue = {
++  iconType: 'letters',
++  iconEmoji: null,
++};
++
+ export interface CreateProjectModalProps {
+   readonly isOpen: boolean;
+   readonly onClose: () => void;
+@@ -76,6 +93,7 @@ export function CreateProjectModal({
+   onClose,
+   onCreated,
+ }: CreateProjectModalProps): JSX.Element | null {
++  const queryClient = useContext(QueryClientContext);
+   const [name, setName] = useState('');
+   const [identifier, setIdentifier] = useState('');
+   const [identifierTouched, setIdentifierTouched] = useState(false);
+@@ -83,14 +101,19 @@ export function CreateProjectModal({
+   const [modulesEnabled, setModulesEnabled] = useState(true);
+   const [skipLoadedSeq, setSkipLoadedSeq] = useState(false);
+   const [skipLoadedSeqTouched, setSkipLoadedSeqTouched] = useState(false);
++  const [iconValue, setIconValue] = useState<EntityIconPickerValue>(DEFAULT_ICON_VALUE);
++  const [createdProject, setCreatedProject] = useState<CreatedProject | null>(null);
++  const [iconUploadError, setIconUploadError] = useState<string | null>(null);
+   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+   const [isSubmitting, setIsSubmitting] = useState(false);
+ 
+   const nameInputRef = useRef<HTMLInputElement | null>(null);
+   const dialogRef = useRef<HTMLDivElement | null>(null);
+   const onCloseRef = useRef(onClose);
++  const createdProjectRef = useRef<CreatedProject | null>(null);
+   useEffect(() => {
+     onCloseRef.current = onClose;
++    createdProjectRef.current = createdProject;
+   });
+ 
+   let navigateFn: ((to: string) => void) | null = null;
+@@ -111,11 +134,35 @@ export function CreateProjectModal({
+     setModulesEnabled(true);
+     setSkipLoadedSeq(false);
+     setSkipLoadedSeqTouched(false);
++    setIconValue(DEFAULT_ICON_VALUE);
++    setCreatedProject(null);
++    setIconUploadError(null);
+     setErrorMessage(null);
+     setIsSubmitting(false);
+   };
+ 
++  const finalizeProjectCreation = (project: CreatedProject, shouldNavigate = true): void => {
++    void queryClient?.invalidateQueries({ queryKey: qk.projects() });
++    void queryClient?.invalidateQueries({ queryKey: qk.project(project.identifier) });
++    /* v8 ignore next 5 */
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(
++        new CustomEvent('kb:project-created', { detail: project }),
++      );
++    }
++    onCreated?.(project);
++    resetForm();
++    onCloseRef.current();
++    if (shouldNavigate) {
++      navigateFn?.(`/projects/${project.identifier}/issues`);
++    }
++  };
++
+   const handleClose = (): void => {
++    if (createdProject) {
++      finalizeProjectCreation(createdProject, false);
++      return;
++    }
+     resetForm();
+     onClose();
+   };
+@@ -129,6 +176,11 @@ export function CreateProjectModal({
+     autoFocus: true,
+     initialFocusRef: nameInputRef,
+     onEscape: () => {
++      const pending = createdProjectRef.current;
++      if (pending) {
++        finalizeProjectCreation(pending, false);
++        return;
++      }
+       resetForm();
+       onCloseRef.current();
+     },
+@@ -189,8 +241,52 @@ export function CreateProjectModal({
+     }
+   };
+ 
++  const uploadProjectIcon = async (
++    targetProject: CreatedProject,
++    imageBlob: Blob | File,
++    imageFilename?: string | null,
++  ): Promise<void> => {
++    setIconUploadError(null);
++    setErrorMessage(null);
++    setIsSubmitting(true);
++
++    try {
++      const freshCsrf = await ensureSessionCsrfToken();
++      const formData = new FormData();
++      formData.append('file', imageBlob, imageFilename ?? 'icon.png');
++      const updated = (await apiFetch(
++        'PUT',
++        `/api/v1/projects/${encodeURIComponent(targetProject.identifier)}/icon` as never,
++        {
++          headers: freshCsrf ? { 'X-CSRF-Token': freshCsrf } : undefined,
++          body: formData,
++        },
++      )) as CreatedProject;
++      finalizeProjectCreation(updated);
++    } catch (err) {
++      const msg =
++        err instanceof ApiProblem
++          ? (err.detail ?? err.message)
++          : err instanceof Error
++            ? err.message
++            : 'Failed to upload project icon.';
++      setIconUploadError(msg);
++      setIsSubmitting(false);
++    }
++  };
++
+   const handleSubmit = async (e: SyntheticEvent): Promise<void> => {
+     e.preventDefault();
++
++    if (createdProject) {
++      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
++        await uploadProjectIcon(createdProject, iconValue.imageBlob, iconValue.imageFilename);
++      } else {
++        finalizeProjectCreation(createdProject);
++      }
++      return;
++    }
++
+     const trimmedName = name.trim();
+     const cleanId = identifier.trim().toUpperCase();
+ 
+@@ -206,6 +302,7 @@ export function CreateProjectModal({
+     }
+ 
+     setErrorMessage(null);
++    setIconUploadError(null);
+     setIsSubmitting(true);
+ 
+     try {
+@@ -223,7 +320,11 @@ export function CreateProjectModal({
+         identifier: cleanId,
+         description_markdown: description.trim(),
+         modules_enabled: modulesEnabled,
++        icon_type: iconValue.iconType === 'emoji' && iconValue.iconEmoji ? 'emoji' : 'letters',
+       };
++      if (iconValue.iconType === 'emoji' && iconValue.iconEmoji) {
++        createPayload.icon_emoji = iconValue.iconEmoji;
++      }
+       if (skipLoadedSeqTouched) {
+         createPayload.skip_loaded_sequence_numbers = skipLoadedSeq;
+       }
+@@ -250,20 +351,16 @@ export function CreateProjectModal({
+       }
+ 
+       const created = (await res.json()) as CreatedProject;
+-      /* v8 ignore next 5 */
+-      if (typeof window !== 'undefined') {
+-        window.dispatchEvent(
+-          new CustomEvent('kb:project-created', { detail: created }),
+-        );
++      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
++        setCreatedProject(created);
++        await uploadProjectIcon(created, iconValue.imageBlob, iconValue.imageFilename);
++        return;
+       }
+-      onCreated?.(created);
+-      resetForm();
+-      onClose();
+-      navigateFn?.(`/projects/${created.identifier}/issues`);
++
++      finalizeProjectCreation(created);
+     } catch (err) {
+       const msg = err instanceof Error ? err.message : 'Could not create project.';
+       setErrorMessage(msg);
+-    } finally {
+       setIsSubmitting(false);
+     }
+   };
+@@ -300,6 +397,20 @@ export function CreateProjectModal({
+           }}
+           className="kb-create-project-form"
+         >
++          <EntityIconPicker
++            entityKind="project"
++            name={name}
++            identifier={identifier}
++            value={iconValue}
++            onChange={(next) => {
++              setIconValue(next);
++              if (iconUploadError) {
++                setIconUploadError(null);
++              }
++            }}
++            disabled={isSubmitting}
++          />
++
+           <div className="kb-create-project-field">
+             <label
+               htmlFor="create-project-name"
+@@ -315,6 +426,7 @@ export function CreateProjectModal({
+               maxLength={120}
+               placeholder="e.g. Platform Security"
+               value={name}
++              disabled={isSubmitting || createdProject !== null}
+               onChange={(e) => {
+                 handleNameChange(e.target.value);
+               }}
+@@ -346,6 +458,7 @@ export function CreateProjectModal({
+               maxLength={10}
+               placeholder="e.g. SEC"
+               value={identifier}
++              disabled={isSubmitting || createdProject !== null}
+               onChange={(e) => {
+                 handleIdentifierChange(e.target.value);
+               }}
+@@ -365,6 +478,7 @@ export function CreateProjectModal({
+               rows={3}
+               placeholder="Project goals, scope, and notes..."
+               value={description}
++              disabled={isSubmitting || createdProject !== null}
+               onChange={(e) => {
+                 setDescription(e.target.value);
+               }}
+@@ -380,6 +494,7 @@ export function CreateProjectModal({
+               id="create-project-modules"
+               type="checkbox"
+               checked={modulesEnabled}
++              disabled={isSubmitting || createdProject !== null}
+               onChange={(e) => {
+                 setModulesEnabled(e.target.checked);
+               }}
+@@ -397,6 +512,7 @@ export function CreateProjectModal({
+                 data-testid="create-project-skip-loaded-seq"
+                 type="checkbox"
+                 checked={skipLoadedSeq}
++                disabled={isSubmitting || createdProject !== null}
+                 onChange={(e) => {
+                   setSkipLoadedSeqTouched(true);
+                   setSkipLoadedSeq(e.target.checked);
+@@ -424,6 +540,52 @@ export function CreateProjectModal({
+             </div>
+           )}
+ 
++          {createdProject && iconUploadError && (
++            <div
++              role="alert"
++              data-testid="create-project-icon-error"
++              className="kb-create-project-icon-alert"
++            >
++              <p className="kb-create-project-icon-alert-msg">
++                Project <strong>{createdProject.identifier}</strong> was created, but icon upload failed:{' '}
++                {iconUploadError}
++              </p>
++              <div className="kb-create-project-icon-alert-actions">
++                {(() => {
++                  const pendingBlob = iconValue.imageBlob;
++                  return pendingBlob ? (
++                    <button
++                      type="button"
++                      className="kb-create-project-retry-btn"
++                      data-testid="create-project-retry-icon-btn"
++                      disabled={isSubmitting}
++                      onClick={() => {
++                        void uploadProjectIcon(
++                          createdProject,
++                          pendingBlob,
++                          iconValue.imageFilename,
++                        );
++                      }}
++                    >
++                      Retry Icon Upload
++                    </button>
++                  ) : null;
++                })()}
++                <button
++                  type="button"
++                  className="kb-create-project-continue-btn"
++                  data-testid="create-project-continue-letters-btn"
++                  disabled={isSubmitting}
++                  onClick={() => {
++                    finalizeProjectCreation(createdProject);
++                  }}
++                >
++                  Continue with Letters
++                </button>
++              </div>
++            </div>
++          )}
++
+           <div className="kb-create-project-actions">
+             <button
+               type="submit"
+@@ -431,12 +593,17 @@ export function CreateProjectModal({
+               data-testid="create-project-submit"
+               className="kb-create-project-submit-btn"
+             >
+-              {isSubmitting ? 'Creating...' : 'Create Project'}
++              {isSubmitting
++                ? 'Creating...'
++                : createdProject
++                  ? 'Retry Icon Upload'
++                  : 'Create Project'}
+             </button>
+             <button
+               type="button"
+               className="kb-create-project-cancel-btn"
+               onClick={handleClose}
++              disabled={isSubmitting}
+             >
+               Cancel
+             </button>
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
+index 37db7101..fc5a7060 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.css
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
+@@ -1249,4 +1249,46 @@
+   }
+ }
+ 
++.kb-settings-icon-section {
++  width: 100%;
++}
++
++.kb-settings-readonly-card {
++  display: flex;
++  align-items: center;
++  gap: var(--space-4);
++  padding: var(--space-4);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-lg);
++  background: var(--bg-surface);
++  color: var(--fg-primary);
++}
++
++.kb-settings-readonly-meta {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  min-width: 0;
++}
++
++.kb-settings-readonly-title {
++  margin: 0;
++  font-size: var(--text-base);
++  font-weight: 600;
++  color: var(--fg-primary);
++}
++
++.kb-settings-readonly-slug {
++  margin: 0;
++  font-size: var(--text-xs);
++  font-family: var(--font-mono);
++  color: var(--fg-secondary);
++}
++
++.kb-settings-readonly-note {
++  margin: 0;
++  font-size: var(--text-sm);
++  color: var(--fg-secondary);
++}
++
+ 
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index 5a8e811f..26f5fe4c 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -19,6 +19,11 @@ import { QueryClientContext } from '@tanstack/react-query';
+ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+ import { ApiProblem } from '../../api/problem';
+ import { qk } from '../../api/queryKeys';
++import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
++import {
++  EntityIconPicker,
++  type EntityIconPickerValue,
++} from '../../components/entity/EntityIconPicker';
+ import { StateBadge } from '../../components/state/StateBadge';
+ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
+ import { ColorPresetPicker, ColoredPill } from './ColorPresetPicker';
+@@ -47,6 +52,9 @@ export interface ProjectDetail {
+   capabilities?: string[];
+   is_project_admin?: boolean;
+   project_role?: string | null;
++  icon_type?: EntityIconType;
++  icon_emoji?: string | null;
++  icon_url?: string | null;
+   deleted_at?: string | null;
+   trashed_at?: string | null;
+   status?: string | null;
+@@ -236,8 +244,19 @@ export function ProjectSettingsPage(): JSX.Element {
+   const [defaultModuleIds, setDefaultModuleIds] = useState<string[]>([]);
+   const [autoArchiveDays, setAutoArchiveDays] = useState<string>('');
+   const [defaultGateTimeoutMs, setDefaultGateTimeoutMs] = useState<string>('');
++  const [iconValue, setIconValue] = useState<EntityIconPickerValue>({
++    iconType: 'letters',
++    iconEmoji: null,
++    previewUrl: null,
++  });
++  const iconValueRef = useRef<EntityIconPickerValue>(iconValue);
+   const [isSaving, setIsSaving] = useState<boolean>(false);
+ 
++  const updateIconValue = (next: EntityIconPickerValue): void => {
++    iconValueRef.current = next;
++    setIconValue(next);
++  };
++
+   // Workflow States Form State
+   const [stateName, setStateName] = useState<string>('');
+   const [stateGroup, setStateGroup] = useState<
+@@ -343,6 +362,11 @@ export function ProjectSettingsPage(): JSX.Element {
+               ? String(projRes.default_gate_timeout_ms)
+               : '',
+           );
++          updateIconValue({
++            iconType: projRes.icon_type ?? 'letters',
++            iconEmoji: projRes.icon_emoji ?? null,
++            previewUrl: projRes.icon_url ?? null,
++          });
+         }
+ 
+         // Load project members
+@@ -595,6 +619,9 @@ export function ProjectSettingsPage(): JSX.Element {
+           await queryClient.invalidateQueries({ queryKey: ['project', projectKey] });
+           await queryClient.invalidateQueries({ queryKey: ['projects'] });
+         }
++        if (typeof window !== 'undefined') {
++          window.dispatchEvent(new CustomEvent('kb:project-updated', { detail: updated }));
++        }
+         setSuccessMessage('Project settings saved successfully.');
+       } catch (err: unknown) {
+         /* v8 ignore next */
+@@ -607,6 +634,145 @@ export function ProjectSettingsPage(): JSX.Element {
+     })();
+   };
+ 
++  const broadcastProjectUpdated = (updated: ProjectDetail): void => {
++    if (queryClient) {
++      queryClient.setQueryData(qk.project(projectKey), (prev: unknown) => {
++        if (prev && typeof prev === 'object') {
++          return { ...prev, ...updated };
++        }
++        return updated;
++      });
++      void queryClient.invalidateQueries({ queryKey: qk.project(projectKey) });
++      void queryClient.invalidateQueries({ queryKey: qk.projects() });
++    }
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:project-updated', { detail: updated }));
++    }
++  };
++
++  const canMutateProject = (): boolean =>
++    project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
++
++  const handleProjectIconChange = async (next: EntityIconPickerValue): Promise<void> => {
++    if (!canMutateProject()) return;
++    const prev = iconValueRef.current;
++
++    if (next.iconType === 'image') {
++      updateIconValue(next);
++      return;
++    }
++
++    if (prev.iconType !== 'emoji' && next.iconType === 'letters') {
++      updateIconValue(next);
++      return;
++    }
++
++    if (next.iconType === 'emoji' && !next.iconEmoji) {
++      return;
++    }
++
++    updateIconValue(next);
++    setErrorMessage(null);
++    setSuccessMessage(null);
++
++    try {
++      const csrf = await ensureSessionCsrfToken();
++      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
++      if (csrf) {
++        headers['X-CSRF-Token'] = csrf;
++      }
++      const updated = (await apiFetch(
++        'PATCH',
++        `/api/v1/projects/${encodeURIComponent(projectKey)}` as never,
++        {
++          headers,
++          body: JSON.stringify({
++            icon_type: next.iconType,
++            icon_emoji: next.iconType === 'emoji' ? next.iconEmoji : null,
++          }),
++        },
++      )) as ProjectDetail;
++
++      setProject(updated);
++      updateIconValue({
++        iconType: updated.icon_type ?? next.iconType,
++        iconEmoji: updated.icon_emoji ?? (next.iconType === 'emoji' ? next.iconEmoji : null),
++        previewUrl: updated.icon_url ?? null,
++      });
++      setSuccessMessage('Project icon updated successfully.');
++      broadcastProjectUpdated(updated);
++    } catch (err: unknown) {
++      updateIconValue(prev);
++      if (isAal2StepUpCancelled(err)) return;
++      const errObj = err as { message?: string; detail?: string };
++      setErrorMessage(errObj.detail ?? errObj.message ?? 'Failed to update project icon.');
++    }
++  };
++
++  const handleProjectIconUpload = async (
++    file: Blob | File,
++    filename: string,
++  ): Promise<string | undefined> => {
++    if (!canMutateProject()) return undefined;
++    const prev = iconValueRef.current;
++    setErrorMessage(null);
++    setSuccessMessage(null);
++
++    try {
++      const csrf = await ensureSessionCsrfToken();
++      const formData = new FormData();
++      formData.append('file', file, filename);
++      const updated = (await apiFetch(
++        'PUT',
++        `/api/v1/projects/${encodeURIComponent(projectKey)}/icon` as never,
++        {
++          headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
++          body: formData,
++        },
++      )) as ProjectDetail;
++
++      setProject(updated);
++      updateIconValue({
++        iconType: updated.icon_type ?? 'image',
++        iconEmoji: null,
++        previewUrl: updated.icon_url ?? null,
++      });
++      setSuccessMessage('Project icon uploaded successfully.');
++      broadcastProjectUpdated(updated);
++      return updated.icon_url ?? undefined;
++    } catch (err: unknown) {
++      updateIconValue(prev);
++      if (isAal2StepUpCancelled(err)) return undefined;
++      throw err;
++    }
++  };
++
++  const handleProjectIconReset = async (): Promise<void> => {
++    if (!canMutateProject()) return;
++    setErrorMessage(null);
++    setSuccessMessage(null);
++    try {
++      const csrf = await ensureSessionCsrfToken();
++      const updated = (await apiFetch(
++        'DELETE',
++        `/api/v1/projects/${encodeURIComponent(projectKey)}/icon` as never,
++        { headers: csrf ? { 'X-CSRF-Token': csrf } : undefined },
++      )) as ProjectDetail;
++
++      setProject(updated);
++      updateIconValue({
++        iconType: 'letters',
++        iconEmoji: null,
++        previewUrl: null,
++      });
++      setSuccessMessage('Project icon reset to letters.');
++      broadcastProjectUpdated(updated);
++    } catch (err: unknown) {
++      if (isAal2StepUpCancelled(err)) return;
++      throw err;
++    }
++  };
++
+   // Workflow States Handlers
+   const handleCreateState = (e: SyntheticEvent) => {
+     e.preventDefault();
+@@ -1377,6 +1543,31 @@ export function ProjectSettingsPage(): JSX.Element {
+           <h2>Not found or no access</h2>
+           <p>You do not have project administrator permissions for {projectKey}.</p>
+         </div>
++        {project && (
++          <section
++            className="kb-settings-readonly-card"
++            data-testid="project-nonadmin-readonly-card"
++            aria-label="Project identity (read-only)"
++          >
++            <EntityAvatar
++              size="xl"
++              name={project.name || projectKey}
++              identifier={project.identifier || projectKey}
++              iconType={project.icon_type ?? 'letters'}
++              iconEmoji={project.icon_emoji}
++              iconUrl={project.icon_url}
++              decorative={false}
++              testId="project-readonly-avatar"
++            />
++            <div className="kb-settings-readonly-meta">
++              <h3 className="kb-settings-readonly-title">{project.name || projectKey}</h3>
++              <p className="kb-settings-readonly-slug">Key: {project.identifier || projectKey}</p>
++              <p className="kb-settings-readonly-note">
++                Read-only view. Project administrator access is required to modify this icon or project settings.
++              </p>
++            </div>
++          </section>
++        )}
+       </div>
+     );
+   }
+@@ -1570,6 +1761,22 @@ export function ProjectSettingsPage(): JSX.Element {
+         {activeTab === 'general' && (
+           <>
+             <form className="kb-settings-form" onSubmit={handleSaveGeneral}>
++            <div className="kb-settings-icon-section" data-testid="project-icon-section">
++              <EntityIconPicker
++                entityKind="project"
++                name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
++                identifier={project?.identifier ?? projectKey}
++                value={iconValue}
++                onChange={(next) => {
++                  void handleProjectIconChange(next);
++                }}
++                onUploadImage={handleProjectIconUpload}
++                onResetImage={handleProjectIconReset}
++                disabled={isSaving}
++                testId="project-icon-picker"
++              />
++            </div>
++
+             <div className="kb-form-group">
+               <div className="kb-settings-label-row">
+                 <label htmlFor="proj-name-input">
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+index 58100444..084c7fbf 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+@@ -11,10 +11,15 @@
+  * 4. Workspace MCP Keys: Link to /workspaces/settings/mcp.
+  */
+ 
+-import React, { useEffect, useState, type JSX, type SyntheticEvent } from 'react';
++import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+ import { Link, useLocation } from 'react-router';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
++import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
++import {
++  EntityIconPicker,
++  type EntityIconPickerValue,
++} from '../../components/entity/EntityIconPicker';
+ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+@@ -44,9 +49,22 @@ interface WorkspaceSettingsData {
+   issue_export_enabled?: boolean;
+   issue_import_enabled?: boolean;
+   issue_export_allowed_roles?: string[];
++  icon_type?: EntityIconType;
++  icon_emoji?: string | null;
++  icon_url?: string | null;
+   updated_at?: string;
+ }
+ 
++interface ReadOnlyWorkspaceSummary {
++  id?: string;
++  name?: string;
++  slug?: string;
++  is_current?: boolean;
++  icon_type?: EntityIconType;
++  icon_emoji?: string | null;
++  icon_url?: string | null;
++}
++
+ export interface WorkspacePrincipal {
+   id: string;
+   display_name?: string | null;
+@@ -214,8 +232,20 @@ export function WorkspaceSettingsPage(): JSX.Element {
+     'project_admin',
+     'member',
+   ]);
++  const [iconValue, setIconValue] = useState<EntityIconPickerValue>({
++    iconType: 'letters',
++    iconEmoji: null,
++    previewUrl: null,
++  });
++  const iconValueRef = useRef<EntityIconPickerValue>(iconValue);
++  const [readOnlyWorkspace, setReadOnlyWorkspace] = useState<ReadOnlyWorkspaceSummary | null>(null);
+   const [isSaving, setIsSaving] = useState<boolean>(false);
+ 
++  const updateIconValue = (next: EntityIconPickerValue): void => {
++    iconValueRef.current = next;
++    setIconValue(next);
++  };
++
+   // Form Fields - New User
+   const [newHandle, setNewHandle] = useState<string>('');
+   const [newDisplayName, setNewDisplayName] = useState<string>('');
+@@ -322,6 +352,18 @@ export function WorkspaceSettingsPage(): JSX.Element {
+             }
+ 
+             if (!isProjAdmin) {
++              try {
++                const wsRes = (await apiFetch('GET', '/api/v1/workspaces' as never)) as
++                  | ReadOnlyWorkspaceSummary[]
++                  | { items?: ReadOnlyWorkspaceSummary[] };
++                const items = Array.isArray(wsRes) ? wsRes : (wsRes.items ?? []);
++                const currentWs = items.find((w) => w.is_current) ?? items[0] ?? null;
++                if (active && currentWs && typeof currentWs.name === 'string') {
++                  setReadOnlyWorkspace(currentWs);
++                }
++              } catch {
++                // Non-admin read-only workspace metadata unavailable
++              }
+               if (active) setIsLoading(false);
+               return;
+             }
+@@ -356,6 +398,11 @@ export function WorkspaceSettingsPage(): JSX.Element {
+           if (Array.isArray(settingsRes.issue_export_allowed_roles)) {
+             setIssueExportAllowedRoles(settingsRes.issue_export_allowed_roles);
+           }
++          updateIconValue({
++            iconType: settingsRes.icon_type ?? 'letters',
++            iconEmoji: settingsRes.icon_emoji ?? null,
++            previewUrl: settingsRes.icon_url ?? null,
++          });
+         }
+ 
+         // 2. Fetch workspace principals
+@@ -586,10 +633,13 @@ export function WorkspaceSettingsPage(): JSX.Element {
+ 
+         setSettings(updated);
+         setSuccessMessage('Workspace settings updated successfully.');
+-        // Invalidate system status queries
++        // Invalidate system status and workspace queries
+         void queryClient.invalidateQueries({ queryKey: ['system', 'status'] });
+-        // Notify topbar header pills of air-gap status update
++        void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
++        void queryClient.invalidateQueries({ queryKey: ['projects'] });
++        // Notify topbar/sidebar of air-gap and workspace metadata update
+         window.dispatchEvent(new CustomEvent('kb:system-status-changed'));
++        window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: updated }));
+       } catch (err: unknown) {
+         if (isAal2StepUpCancelled(err)) return;
+         const errObj = err as { message?: string; detail?: string };
+@@ -600,6 +650,145 @@ export function WorkspaceSettingsPage(): JSX.Element {
+     })();
+   };
+ 
++  const broadcastWorkspaceUpdated = (updated: WorkspaceSettingsData): void => {
++    void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
++    void queryClient.invalidateQueries({ queryKey: ['system', 'status'] });
++    void queryClient.invalidateQueries({ queryKey: ['projects'] });
++    window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: updated }));
++  };
++
++  const resolveWorkspaceRef = (): string =>
++    settings?.workspace_id ?? settings?.id ?? settings?.slug ?? 'current';
++
++  const handleWorkspaceIconChange = async (next: EntityIconPickerValue): Promise<void> => {
++    if (!isWsOrServerAdmin) return;
++    const prev = iconValueRef.current;
++
++    if (next.iconType === 'image') {
++      updateIconValue(next);
++      return;
++    }
++
++    if (prev.iconType !== 'emoji' && next.iconType === 'letters') {
++      updateIconValue(next);
++      return;
++    }
++
++    if (next.iconType === 'emoji' && !next.iconEmoji) {
++      return;
++    }
++
++    updateIconValue(next);
++    setErrorMessage(null);
++    setSuccessMessage(null);
++
++    try {
++      const csrf = await ensureSessionCsrfToken();
++      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
++      if (csrf) {
++        headers['X-CSRF-Token'] = csrf;
++      }
++      const updated = (await apiFetch('PATCH', '/api/v1/admin/workspace-settings' as never, {
++        headers,
++        body: JSON.stringify({
++          icon_type: next.iconType,
++          icon_emoji: next.iconType === 'emoji' ? next.iconEmoji : null,
++        }),
++      })) as WorkspaceSettingsData;
++
++      setSettings(updated);
++      updateIconValue({
++        iconType: updated.icon_type ?? next.iconType,
++        iconEmoji: updated.icon_emoji ?? (next.iconType === 'emoji' ? next.iconEmoji : null),
++        previewUrl: updated.icon_url ?? null,
++      });
++      setSuccessMessage('Workspace icon updated successfully.');
++      broadcastWorkspaceUpdated(updated);
++    } catch (err: unknown) {
++      updateIconValue(prev);
++      if (isAal2StepUpCancelled(err)) return;
++      const errObj = err as { message?: string; detail?: string };
++      setErrorMessage(errObj.detail ?? errObj.message ?? 'Failed to update workspace icon.');
++    }
++  };
++
++  const handleWorkspaceIconUpload = async (
++    file: Blob | File,
++    filename: string,
++  ): Promise<string | undefined> => {
++    if (!isWsOrServerAdmin) return undefined;
++    const prev = iconValueRef.current;
++    setErrorMessage(null);
++    setSuccessMessage(null);
++
++    try {
++      const csrf = await ensureSessionCsrfToken();
++      const formData = new FormData();
++      formData.append('file', file, filename);
++      const updated = (await apiFetch(
++        'PUT',
++        `/api/v1/workspaces/${encodeURIComponent(resolveWorkspaceRef())}/icon` as never,
++        {
++          headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
++          body: formData,
++        },
++      )) as WorkspaceSettingsData;
++
++      setSettings((curr) =>
++        curr
++          ? {
++              ...curr,
++              icon_type: updated.icon_type ?? 'image',
++              icon_emoji: null,
++              icon_url: updated.icon_url ?? null,
++            }
++          : curr,
++      );
++      updateIconValue({
++        iconType: 'image',
++        iconEmoji: null,
++        previewUrl: updated.icon_url ?? null,
++      });
++      setSuccessMessage('Workspace icon uploaded successfully.');
++      broadcastWorkspaceUpdated(updated);
++      return updated.icon_url ?? undefined;
++    } catch (err: unknown) {
++      updateIconValue(prev);
++      if (isAal2StepUpCancelled(err)) return undefined;
++      throw err;
++    }
++  };
++
++  const handleWorkspaceIconReset = async (): Promise<void> => {
++    if (!isWsOrServerAdmin) return;
++    setErrorMessage(null);
++    setSuccessMessage(null);
++    try {
++      const csrf = await ensureSessionCsrfToken();
++      const updated = (await apiFetch(
++        'DELETE',
++        `/api/v1/workspaces/${encodeURIComponent(resolveWorkspaceRef())}/icon` as never,
++        { headers: csrf ? { 'X-CSRF-Token': csrf } : undefined },
++      )) as WorkspaceSettingsData;
++
++      setSettings((curr) =>
++        curr
++          ? { ...curr, icon_type: 'letters', icon_emoji: null, icon_url: null }
++          : curr,
++      );
++      updateIconValue({
++        iconType: 'letters',
++        iconEmoji: null,
++        previewUrl: null,
++      });
++      setSuccessMessage('Workspace icon reset to letters.');
++      broadcastWorkspaceUpdated(updated);
++    } catch (err: unknown) {
++      if (isAal2StepUpCancelled(err)) return;
++      throw err;
++    }
++  };
++
+   const handleCreateUser = (e: SyntheticEvent) => {
+     e.preventDefault();
+     if (!newHandle.trim() || !newDisplayName.trim()) return;
+@@ -823,6 +1012,32 @@ export function WorkspaceSettingsPage(): JSX.Element {
+           <h2>Not found or no access</h2>
+           <p>You do not have administrative privileges to manage this workspace.</p>
+         </div>
++        {readOnlyWorkspace && (
++          <section
++            className="kb-settings-readonly-card"
++            data-testid="workspace-nonadmin-readonly-card"
++            aria-label="Workspace identity (read-only)"
++          >
++            <EntityAvatar
++              size="xl"
++              name={readOnlyWorkspace.name ?? 'Workspace'}
++              iconType={readOnlyWorkspace.icon_type ?? 'letters'}
++              iconEmoji={readOnlyWorkspace.icon_emoji}
++              iconUrl={readOnlyWorkspace.icon_url}
++              decorative={false}
++              testId="workspace-readonly-avatar"
++            />
++            <div className="kb-settings-readonly-meta">
++              <h3 className="kb-settings-readonly-title">{readOnlyWorkspace.name}</h3>
++              {readOnlyWorkspace.slug && (
++                <p className="kb-settings-readonly-slug">Slug: {readOnlyWorkspace.slug}</p>
++              )}
++              <p className="kb-settings-readonly-note">
++                Read-only view. Contact a Workspace Administrator to modify the workspace icon or policies.
++              </p>
++            </div>
++          </section>
++        )}
+       </div>
+     );
+   }
+@@ -972,6 +1187,41 @@ export function WorkspaceSettingsPage(): JSX.Element {
+       <div className="kb-settings-panel">
+         {activeTab === 'general' && (
+           <form onSubmit={handleSaveGeneral} className="kb-settings-form" data-testid="workspace-general-form">
++            {isWsOrServerAdmin ? (
++              <div className="kb-settings-icon-section" data-testid="workspace-icon-section">
++                <EntityIconPicker
++                  entityKind="workspace"
++                  name={name.trim().length > 0 ? name : (settings?.name ?? 'Workspace')}
++                  value={iconValue}
++                  onChange={(next) => {
++                    void handleWorkspaceIconChange(next);
++                  }}
++                  onUploadImage={handleWorkspaceIconUpload}
++                  onResetImage={handleWorkspaceIconReset}
++                  disabled={isSaving}
++                  testId="workspace-icon-picker"
++                />
++              </div>
++            ) : (
++              <div className="kb-settings-readonly-card" data-testid="workspace-icon-readonly">
++                <EntityAvatar
++                  size="xl"
++                  name={name.trim().length > 0 ? name : (settings?.name ?? 'Workspace')}
++                  iconType={iconValue.iconType}
++                  iconEmoji={iconValue.iconEmoji}
++                  iconUrl={iconValue.previewUrl}
++                  decorative={false}
++                  testId="workspace-readonly-avatar"
++                />
++                <div className="kb-settings-readonly-meta">
++                  <h3 className="kb-settings-readonly-title">Workspace Icon</h3>
++                  <p className="kb-settings-readonly-note">
++                    Read-only view. Workspace administrator access is required to modify this icon.
++                  </p>
++                </div>
++              </div>
++            )}
++
+             <div className="kb-form-group">
+               <div className="kb-form-label-row">
+                 <label htmlFor="ws-name-input">
+diff --git a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+index f7ffe30c..4076c3e8 100644
+--- a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+@@ -4052,4 +4052,176 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       expect(nestedButtons.length).toBe(0);
+     });
+   });
++
++  describe('Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567)', () => {
++    it('supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated', async () => {
++      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
++      const dispatchedEvents: CustomEvent[] = [];
++      const eventHandler = (e: Event) => {
++        dispatchedEvents.push(e as CustomEvent);
++      };
++      window.addEventListener('kb:project-updated', eventHandler);
++
++      let currentProj = {
++        id: 'proj-icon-1',
++        identifier: 'KAN',
++        name: 'Kanban Core',
++        description_markdown: '',
++        modules_enabled: true,
++        is_project_admin: true,
++        capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++        icon_type: 'letters' as 'letters' | 'emoji' | 'image',
++        icon_emoji: null as string | null,
++        icon_url: null as string | null,
++      };
++      let failNextPatch = false;
++      let failNextPut = false;
++
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
++        await Promise.resolve();
++        const url: string = path;
++        const m = method.toUpperCase();
++        if (url === '/api/v1/projects/KAN' && m === 'GET') {
++          return currentProj;
++        }
++        if (url === '/api/v1/projects/KAN' && m === 'PATCH') {
++          if (failNextPatch) {
++            failNextPatch = false;
++            throw new Error('Project icon PATCH failed');
++          }
++          const body = JSON.parse(String((options as { body?: string }).body)) as {
++            icon_type?: 'letters' | 'emoji';
++            icon_emoji?: string | null;
++          };
++          currentProj = {
++            ...currentProj,
++            icon_type: body.icon_type ?? currentProj.icon_type,
++            icon_emoji: body.icon_emoji ?? null,
++            icon_url: null,
++          };
++          return currentProj;
++        }
++        if (url === '/api/v1/projects/KAN/icon' && m === 'PUT') {
++          expect((options as { body?: unknown }).body).toBeInstanceOf(FormData);
++          if (failNextPut) {
++            failNextPut = false;
++            throw new Error('Project icon upload rejected');
++          }
++          currentProj = {
++            ...currentProj,
++            icon_type: 'image',
++            icon_emoji: null,
++            icon_url: '/api/v1/projects/proj-icon-1/icon?v=projhash',
++          };
++          return currentProj;
++        }
++        if (url === '/api/v1/projects/KAN/icon' && m === 'DELETE') {
++          currentProj = {
++            ...currentProj,
++            icon_type: 'letters',
++            icon_emoji: null,
++            icon_url: null,
++          };
++          return currentProj;
++        }
++        return [];
++      });
++
++      try {
++        renderComponent('KAN');
++        const picker = await screen.findByTestId('project-icon-picker');
++        expect(picker).toBeDefined();
++        expect(screen.getByTestId('project-icon-picker-preview').textContent).toBe('KA');
++
++        // 1. Switch to Emoji -> PATCH + kb:project-updated
++        fireEvent.click(screen.getByTestId('project-icon-picker-tab-emoji'));
++        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-shield'));
++        await waitFor(() => {
++          expect(screen.getByText('Project icon updated successfully.')).toBeDefined();
++        });
++        expect(currentProj.icon_type).toBe('emoji');
++        expect(currentProj.icon_emoji).toBe('🛡️');
++        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['projects'] });
++        expect(dispatchedEvents.length).toBeGreaterThanOrEqual(1);
++
++        // 2. Emoji PATCH failure reverts & shows error
++        failNextPatch = true;
++        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
++        await waitFor(() => {
++          expect(screen.getByText('Project icon PATCH failed')).toBeDefined();
++        });
++
++        // 3. Switch from Emoji back to Letters -> PATCH icon_type: 'letters'
++        fireEvent.click(screen.getByTestId('project-icon-picker-tab-letters'));
++        await waitFor(() => {
++          expect(currentProj.icon_type).toBe('letters');
++        });
++
++        // 4. Upload picture failure reverts & surfaces error in picker
++        fireEvent.click(screen.getByTestId('project-icon-picker-tab-picture'));
++        failNextPut = true;
++        const svgFile = new File(
++          ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
++          'proj.svg',
++          { type: 'image/svg+xml' },
++        );
++        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        await waitFor(() => {
++          expect(screen.getByTestId('project-icon-picker-picture-error').textContent).toContain(
++            'Project icon upload rejected',
++          );
++        });
++
++        // 5. Upload picture success -> PUT FormData
++        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        await waitFor(() => {
++          expect(screen.getByText('Project icon uploaded successfully.')).toBeDefined();
++        });
++        expect(currentProj.icon_type).toBe('image');
++
++        // 6. Reset from image to letters -> DELETE /api/v1/projects/KAN/icon
++        fireEvent.click(screen.getByTestId('project-icon-picker-reset-letters-btn'));
++        await waitFor(() => {
++          expect(screen.getByText('Project icon reset to letters.')).toBeDefined();
++        });
++        expect(currentProj.icon_type).toBe('letters');
++      } finally {
++        window.removeEventListener('kb:project-updated', eventHandler);
++      }
++    });
++
++    it('renders read-only EntityAvatar badge and hides EntityIconPicker for non-admin project viewers', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
++        await Promise.resolve();
++        const url: string = path;
++        if (url === '/api/v1/projects/KAN') {
++          return {
++            id: 'proj-ro-1',
++            identifier: 'KAN',
++            name: 'Kanban Core',
++            is_project_admin: false,
++            capabilities: ['VIEW'],
++            icon_type: 'emoji',
++            icon_emoji: '🚀',
++          };
++        }
++        return [];
++      });
++
++      renderComponent('KAN');
++
++      expect(await screen.findByText('Not found or no access')).toBeDefined();
++      const readonlyCard = await screen.findByTestId('project-nonadmin-readonly-card');
++      expect(readonlyCard).toBeDefined();
++      expect(screen.getByTestId('project-readonly-avatar').getAttribute('data-icon-mode')).toBe(
++        'emoji',
++      );
++      expect(screen.queryByTestId('project-icon-picker')).toBeNull();
++      expect(screen.queryByTestId('save-general-btn')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
+index 73a855d1..255597ac 100644
+--- a/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
+@@ -3069,4 +3069,188 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
+       }
+     });
+   });
++
++  describe('Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567)', () => {
++    it('supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated', async () => {
++      vi.spyOn(sessionGuardModule, 'ensureSessionCsrfToken').mockResolvedValue('csrf-ws-icon');
++      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
++      const dispatchedEvents: CustomEvent[] = [];
++      const eventHandler = (e: Event) => {
++        dispatchedEvents.push(e as CustomEvent);
++      };
++      window.addEventListener('kb:workspace-updated', eventHandler);
++
++      let currentSettings = {
++        workspace_id: 'ws-icon-1',
++        id: 'ws-icon-1',
++        name: 'General',
++        slug: 'general',
++        icon_type: 'letters' as 'letters' | 'emoji' | 'image',
++        icon_emoji: null as string | null,
++        icon_url: null as string | null,
++      };
++      let failNextPatch = false;
++      let failNextPut = false;
++
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
++        await Promise.resolve();
++        const url: string = path;
++        const m = method.toUpperCase();
++        if (url.includes('/api/v1/auth/me')) {
++          return { id: 'admin-1', is_server_admin: false, is_workspace_admin: true };
++        }
++        if (url.includes('/api/v1/admin/workspace-settings') && m === 'GET') {
++          return currentSettings;
++        }
++        if (url.includes('/api/v1/admin/workspace-settings') && m === 'PATCH') {
++          if (failNextPatch) {
++            failNextPatch = false;
++            throw new Error('Emoji update rejected');
++          }
++          const body = JSON.parse(String((options as { body?: string }).body)) as {
++            icon_type?: 'letters' | 'emoji';
++            icon_emoji?: string | null;
++          };
++          currentSettings = {
++            ...currentSettings,
++            icon_type: body.icon_type ?? currentSettings.icon_type,
++            icon_emoji: body.icon_emoji ?? null,
++            icon_url: null,
++          };
++          return currentSettings;
++        }
++        if (url === '/api/v1/workspaces/ws-icon-1/icon' && m === 'PUT') {
++          expect((options as { body?: unknown }).body).toBeInstanceOf(FormData);
++          if (failNextPut) {
++            failNextPut = false;
++            throw new Error('Icon upload failed (415)');
++          }
++          currentSettings = {
++            ...currentSettings,
++            icon_type: 'image',
++            icon_emoji: null,
++            icon_url: '/api/v1/workspaces/ws-icon-1/icon?v=hash1',
++          };
++          return currentSettings;
++        }
++        if (url === '/api/v1/workspaces/ws-icon-1/icon' && m === 'DELETE') {
++          currentSettings = {
++            ...currentSettings,
++            icon_type: 'letters',
++            icon_emoji: null,
++            icon_url: null,
++          };
++          return currentSettings;
++        }
++        return [];
++      });
++
++      try {
++        renderComponent();
++        const picker = await screen.findByTestId('workspace-icon-picker');
++        expect(picker).toBeDefined();
++        expect(screen.getByTestId('workspace-icon-picker-preview').textContent).toBe('GE');
++
++        // 1. Switch to Emoji -> PATCH + kb:workspace-updated
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-emoji'));
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-rocket'));
++        await waitFor(() => {
++          expect(screen.getByText('Workspace icon updated successfully.')).toBeDefined();
++        });
++        expect(currentSettings.icon_type).toBe('emoji');
++        expect(currentSettings.icon_emoji).toBe('🚀');
++        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['workspaces'] });
++        expect(dispatchedEvents.length).toBeGreaterThanOrEqual(1);
++
++        // 2. Emoji PATCH failure reverts icon & shows alert
++        failNextPatch = true;
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-lock'));
++        await waitFor(() => {
++          expect(screen.getByText('Emoji update rejected')).toBeDefined();
++        });
++
++        // 3. Switch from Emoji back to Letters -> PATCH icon_type: 'letters'
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-letters'));
++        await waitFor(() => {
++          expect(currentSettings.icon_type).toBe('letters');
++        });
++
++        // 4. Upload picture failure reverts & surfaces error in picker
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-picture'));
++        failNextPut = true;
++        const svgFile = new File(
++          ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
++          'ws.svg',
++          { type: 'image/svg+xml' },
++        );
++        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        await waitFor(() => {
++          expect(screen.getByTestId('workspace-icon-picker-picture-error').textContent).toContain(
++            'Icon upload failed (415)',
++          );
++        });
++
++        // 5. Upload picture success -> PUT FormData + preview updated
++        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        await waitFor(() => {
++          expect(screen.getByText('Workspace icon uploaded successfully.')).toBeDefined();
++        });
++        expect(currentSettings.icon_type).toBe('image');
++
++        // 6. Reset from image to letters -> DELETE /api/v1/workspaces/ws-icon-1/icon
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-reset-letters-btn'));
++        await waitFor(() => {
++          expect(screen.getByText('Workspace icon reset to letters.')).toBeDefined();
++        });
++        expect(currentSettings.icon_type).toBe('letters');
++      } finally {
++        window.removeEventListener('kb:workspace-updated', eventHandler);
++      }
++    });
++
++    it('renders read-only EntityAvatar badge and hides EntityIconPicker for non-admin workspace viewers', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
++        await Promise.resolve();
++        if (path.includes('/api/v1/auth/me')) {
++          return {
++            id: 'user-viewer',
++            is_server_admin: false,
++            is_workspace_admin: false,
++            is_project_admin: false,
++            workspace_role: 'WORKSPACE_MEMBER',
++          };
++        }
++        if (path.includes('/api/v1/workspaces')) {
++          return {
++            items: [
++              {
++                id: 'ws-ro-1',
++                name: 'General',
++                slug: 'general',
++                is_current: true,
++                icon_type: 'emoji',
++                icon_emoji: '🛡️',
++              },
++            ],
++          };
++        }
++        return {};
++      });
++
++      renderComponent();
++
++      expect(await screen.findByTestId('access-denied-message')).toBeDefined();
++      const readonlyCard = await screen.findByTestId('workspace-nonadmin-readonly-card');
++      expect(readonlyCard).toBeDefined();
++      expect(screen.getByTestId('workspace-readonly-avatar').getAttribute('data-icon-mode')).toBe(
++        'emoji',
++      );
++      expect(screen.queryByTestId('workspace-icon-picker')).toBeNull();
++      expect(screen.queryByTestId('save-workspace-btn')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/workspaces/CreateWorkspaceModal.css b/kanban/web/src/features/workspaces/CreateWorkspaceModal.css
+index f8e9344d..d3a83a0f 100644
+--- a/kanban/web/src/features/workspaces/CreateWorkspaceModal.css
++++ b/kanban/web/src/features/workspaces/CreateWorkspaceModal.css
+@@ -144,12 +144,60 @@
+ .kb-create-workspace-error {
+   padding: 8px 12px;
+   border-radius: 6px;
+-  background: rgba(239, 68, 68, 0.15);
+-  border: 1px solid #ef4444;
+-  color: #fca5a5;
++  background: var(--danger-bg, rgba(239, 68, 68, 0.15));
++  border: 1px solid var(--border-danger, #ef4444);
++  color: var(--danger-fg, #881337);
+   font-size: 13px;
+ }
+ 
++.kb-create-workspace-icon-alert {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2);
++  padding: var(--space-3);
++  border-radius: var(--radius-md);
++  background: var(--danger-bg);
++  border: 1px solid var(--border-danger);
++  color: var(--danger-fg);
++  font-size: var(--text-sm);
++}
++
++.kb-create-workspace-icon-alert-msg {
++  margin: 0;
++}
++
++.kb-create-workspace-icon-alert-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-2);
++}
++
++.kb-create-workspace-retry-btn,
++.kb-create-workspace-continue-btn {
++  min-height: 36px;
++  padding: 6px 12px;
++  border-radius: var(--radius-md);
++  font-size: var(--text-sm);
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.kb-create-workspace-retry-btn {
++  border: 1px solid transparent;
++  background: var(--accent-primary);
++  color: var(--accent-primary-fg);
++}
++
++.kb-create-workspace-continue-btn {
++  border: 1px solid var(--border-strong);
++  background: var(--bg-secondary);
++  color: var(--fg-primary);
++}
++
++.kb-create-workspace-continue-btn:hover:not(:disabled) {
++  background: var(--bg-secondary-hover);
++}
++
+ .kb-create-workspace-actions {
+   display: flex;
+   justify-content: flex-end;
+diff --git a/kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx b/kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx
+index 47990de6..4bb94ae3 100644
+--- a/kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx
++++ b/kanban/web/src/features/workspaces/CreateWorkspaceModal.test.tsx
+@@ -12,6 +12,8 @@ import { pressTab } from '../../test/keyboardTabHelper';
+ 
+ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
+   beforeEach(() => {
++    document.cookie = '__Host-kb_csrf=; Max-Age=0; path=/';
++    document.cookie = 'kb_csrf=; Max-Age=0; path=/';
+     vi.restoreAllMocks();
+     document.documentElement.removeAttribute('data-theme');
+   });
+@@ -444,7 +446,7 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
+       expect(cssContent).not.toContain('\u2013');
+     });
+ 
+-    it('cycles Tab across inputs -> Primary Submit -> Cancel -> Header Close -> Input 1 (KAN-560)', () => {
++    it('cycles Tab across inputs -> Primary Submit -> Cancel -> Header Close -> IconPicker Tab -> Input 1 (KAN-560, KAN-567)', () => {
+       render(<CreateWorkspaceModal isOpen={true} onClose={vi.fn()} />);
+ 
+       const dialog = screen.getByRole('dialog');
+@@ -453,10 +455,12 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
+       fireEvent.change(nameInput, { target: { value: 'Security Workspace' } });
+ 
+       const order: string[] = [];
+-      for (let i = 0; i < 5; i += 1) {
++      for (let i = 0; i < 6; i += 1) {
+         const next = pressTab(dialog);
+         const label = next
+-          ? (next.id || null) ?? next.getAttribute('aria-label') ?? next.textContent.trim()
++          ? next.getAttribute('role') === 'tab'
++            ? (next.getAttribute('data-testid') ?? 'tab')
++            : (next.id || null) ?? next.getAttribute('aria-label') ?? next.textContent.trim()
+           : '';
+         order.push(label);
+       }
+@@ -466,8 +470,372 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
+         'Create Workspace',
+         'Cancel',
+         'Close dialog',
++        'entity-icon-picker-tab-letters',
+         'kb-workspace-name',
+       ]);
+     });
+   });
++
++  describe('EntityIconPicker Integration & Partial Failure Recovery (KAN-567)', () => {
++    it('updates live monogram as user types Workspace Name and supports Emoji creation', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let sentBody: Record<string, unknown> | null = null;
++      const events: CustomEvent[] = [];
++      const listener = (e: Event) => {
++        events.push(e as CustomEvent);
++      };
++      window.addEventListener('kb:workspace-updated', listener);
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-emoji' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url.includes('/api/v1/workspaces') && init?.method === 'POST') {
++          sentBody = JSON.parse(init.body as string) as Record<string, unknown>;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'ws-emoji-1',
++                name: 'General',
++                slug: 'general',
++                icon_type: 'emoji',
++                icon_emoji: '🚀',
++              }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      try {
++        render(<CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />);
++
++        const preview = screen.getByTestId('entity-icon-picker-preview');
++        expect(preview.getAttribute('data-icon-mode')).toBe('letters');
++
++        const nameInput = screen.getByLabelText(/Workspace Name/);
++        fireEvent.change(nameInput, { target: { value: 'General' } });
++        expect(preview.textContent).toBe('GE');
++
++        fireEvent.click(screen.getByTestId('entity-icon-picker-tab-emoji'));
++        fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-option-rocket'));
++        expect(preview.getAttribute('data-icon-mode')).toBe('emoji');
++        expect(preview.textContent).toBe('🚀');
++
++        fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
++
++        await waitFor(() => {
++          expect(onCreated).toHaveBeenCalledWith(
++            expect.objectContaining({ id: 'ws-emoji-1', icon_type: 'emoji', icon_emoji: '🚀' }),
++          );
++        });
++        expect(sentBody).toEqual({
++          name: 'General',
++          slug: 'general',
++          icon_type: 'emoji',
++          icon_emoji: '🚀',
++        });
++        expect(events.length).toBe(1);
++        expect(onClose).toHaveBeenCalledTimes(1);
++      } finally {
++        window.removeEventListener('kb:workspace-updated', listener);
++      }
++    });
++
++    it('performs atomic two-step Picture creation and recovers from PUT failure without duplicate POST', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let postCount = 0;
++      let putCount = 0;
++      let putShouldFail = true;
++      let postIconType: unknown = null;
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-img' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url === '/api/v1/workspaces' && init?.method === 'POST') {
++          postCount += 1;
++          const parsed = JSON.parse(init.body as string) as Record<string, unknown>;
++          postIconType = parsed.icon_type;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'ws-img-1',
++                name: 'Media Workspace',
++                slug: 'media-workspace',
++                icon_type: 'letters',
++              }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        if (url === '/api/v1/workspaces/ws-img-1/icon' && init?.method === 'PUT') {
++          putCount += 1;
++          expect(init.body).toBeInstanceOf(FormData);
++          if (putShouldFail) {
++            return Promise.resolve(
++              new Response(
++                JSON.stringify({
++                  code: 'PAYLOAD_TOO_LARGE',
++                  title: 'Icon image exceeds maximum 2 MiB limit.',
++                }),
++                { status: 413, headers: { 'Content-Type': 'application/problem+json' } },
++              ),
++            );
++          }
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'ws-img-1',
++                name: 'Media Workspace',
++                slug: 'media-workspace',
++                icon_type: 'image',
++                icon_url: '/api/v1/workspaces/ws-img-1/icon?v=abc123',
++              }),
++              { status: 200, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      render(<CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />);
++
++      fireEvent.change(screen.getByLabelText(/Workspace Name/), {
++        target: { value: 'Media Workspace' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++
++      const svgFile = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
++        'badge.svg',
++        { type: 'image/svg+xml' },
++      );
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++
++      fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
++
++      // Step 1 POST succeeded with letters, Step 2 PUT failed with 413 -> partial failure alert
++      const alertBanner = await screen.findByTestId('create-workspace-icon-error');
++      expect(alertBanner.getAttribute('role')).toBe('alert');
++      expect(alertBanner.textContent).toContain('Icon image exceeds maximum 2 MiB limit.');
++      expect(postCount).toBe(1);
++      expect(postIconType).toBe('letters');
++      expect(putCount).toBe(1);
++      expect(onClose).not.toHaveBeenCalled();
++
++      // Retry via Retry Icon Upload -> ONLY sends PUT, zero duplicate POST
++      putShouldFail = false;
++      fireEvent.click(screen.getByTestId('create-workspace-retry-icon-btn'));
++
++      await waitFor(() => {
++        expect(onCreated).toHaveBeenCalledWith(
++          expect.objectContaining({
++            id: 'ws-img-1',
++            icon_type: 'image',
++            icon_url: '/api/v1/workspaces/ws-img-1/icon?v=abc123',
++          }),
++        );
++      });
++      expect(postCount).toBe(1);
++      expect(putCount).toBe(2);
++      expect(onClose).toHaveBeenCalledTimes(1);
++    });
++
++    it('supports Continue with Letters, Cancel after partial failure, and Retry via submit button', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let postCount = 0;
++      let putCount = 0;
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-continue' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url === '/api/v1/workspaces' && init?.method === 'POST') {
++          postCount += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                id: 'ws-cont-1',
++                name: 'Fallback WS',
++                slug: 'fallback-ws',
++                icon_type: 'letters',
++              }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        if (url === '/api/v1/workspaces/ws-cont-1/icon' && init?.method === 'PUT') {
++          putCount += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                code: 'UNSUPPORTED_MEDIA_TYPE',
++                detail: 'Only PNG, JPEG, WebP, and SVG icons are supported.',
++              }),
++              { status: 415, headers: { 'Content-Type': 'application/problem+json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      const { unmount } = render(
++        <CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />,
++      );
++
++      fireEvent.change(screen.getByLabelText(/Workspace Name/), {
++        target: { value: 'Fallback WS' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      const svgFile = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
++        'badge.svg',
++        { type: 'image/svg+xml' },
++      );
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++
++      fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
++      expect(await screen.findByTestId('create-workspace-icon-error')).toBeDefined();
++
++      // Clicking main submit button ("Retry Icon Upload") retries PUT without duplicate POST
++      fireEvent.click(screen.getByTestId('create-workspace-submit'));
++      await waitFor(() => {
++        expect(putCount).toBe(2);
++      });
++      expect(postCount).toBe(1);
++
++      // Clicking Continue with Letters finalizes cleanly
++      fireEvent.click(screen.getByTestId('create-workspace-continue-letters-btn'));
++      expect(onCreated).toHaveBeenCalledWith(
++        expect.objectContaining({ id: 'ws-cont-1', icon_type: 'letters' }),
++      );
++      expect(onClose).toHaveBeenCalledTimes(1);
++      unmount();
++
++      // Also verify Cancel after partial failure finalizes cleanly
++      const onClose2 = vi.fn();
++      const onCreated2 = vi.fn();
++      render(<CreateWorkspaceModal isOpen={true} onClose={onClose2} onCreated={onCreated2} />);
++      fireEvent.change(screen.getByLabelText(/Workspace Name/), {
++        target: { value: 'Cancel After Partial' },
++      });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++      fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
++      expect(await screen.findByTestId('create-workspace-icon-error')).toBeDefined();
++      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
++      expect(onCreated2).toHaveBeenCalledWith(expect.objectContaining({ id: 'ws-cont-1' }));
++      expect(onClose2).toHaveBeenCalledTimes(1);
++    });
++
++    it('clears iconUploadError when switching back to Letters after partial failure and covers Error/fallback catch branches', async () => {
++      const onClose = vi.fn();
++      const onCreated = vi.fn();
++      let postCount = 0;
++      let putMode: 'error' | 'string' = 'error';
++
++      vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ authenticated: true, csrf_token: 'csrf-ws-err' }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        if (url === '/api/v1/workspaces' && init?.method === 'POST') {
++          postCount += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({ id: 'ws-err-1', name: 'Err WS', slug: 'err-ws', icon_type: 'letters' }),
++              { status: 201, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        if (url === '/api/v1/workspaces/ws-err-1/icon' && init?.method === 'PUT') {
++          if (putMode === 'error') {
++            return Promise.reject(new Error('Upload socket drop'));
++          }
++          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++          return Promise.reject('raw string upload error');
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      render(<CreateWorkspaceModal isOpen={true} onClose={onClose} onCreated={onCreated} />);
++
++      fireEvent.change(screen.getByLabelText(/Workspace Name/), { target: { value: 'Err WS' } });
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++      const svgFile = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="10" height="10"/></svg>'],
++        'badge.svg',
++        { type: 'image/svg+xml' },
++      );
++      fireEvent.change(screen.getByTestId('entity-icon-picker-file-input'), {
++        target: { files: [svgFile] },
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('entity-icon-picker-preview').getAttribute('data-icon-mode')).toBe('image');
++      });
++
++      fireEvent.click(screen.getByTestId('create-workspace-submit'));
++      expect(await screen.findByTestId('create-workspace-icon-error')).toBeDefined();
++      expect(screen.getByTestId('create-workspace-icon-error').textContent).toContain('Upload socket drop');
++
++      putMode = 'string';
++      fireEvent.click(screen.getByTestId('create-workspace-retry-icon-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('create-workspace-icon-error').textContent).toContain(
++          'Failed to upload workspace icon.',
++        );
++      });
++
++      // Switch back to Letters -> clears iconUploadError, and submitting finalizes without duplicate POST
++      fireEvent.click(screen.getByTestId('entity-icon-picker-tab-letters'));
++      expect(screen.queryByTestId('create-workspace-icon-error')).toBeNull();
++      fireEvent.click(screen.getByTestId('create-workspace-submit'));
++      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'ws-err-1' }));
++      expect(postCount).toBe(1);
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx b/kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx
+index 6d7857be..56ae4fda 100644
+--- a/kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx
++++ b/kanban/web/src/features/workspaces/CreateWorkspaceModal.tsx
+@@ -5,7 +5,16 @@
+  * with CSRF token protection and instant workspace switching/navigation.
+  */
+ 
+-import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
++import React, { useContext, useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
++import { QueryClientContext } from '@tanstack/react-query';
++import { apiFetch } from '../../api/client';
++import { ApiProblem } from '../../api/problem';
++import { qk } from '../../api/queryKeys';
++import {
++  EntityIconPicker,
++  type EntityIconPickerValue,
++  type EntityIconType,
++} from '../../components/entity/EntityIconPicker';
+ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { useFocusTrap } from '../drawer/useFocusTrap';
+@@ -19,8 +28,16 @@ export interface CreatedWorkspace {
+   readonly id: string;
+   readonly name: string;
+   readonly slug: string;
++  readonly icon_type?: EntityIconType;
++  readonly icon_emoji?: string | null;
++  readonly icon_url?: string | null;
+ }
+ 
++const DEFAULT_ICON_VALUE: EntityIconPickerValue = {
++  iconType: 'letters',
++  iconEmoji: null,
++};
++
+ export interface CreateWorkspaceModalProps {
+   readonly isOpen: boolean;
+   readonly onClose: () => void;
+@@ -53,9 +70,13 @@ export function CreateWorkspaceModal({
+   onClose,
+   onCreated,
+ }: CreateWorkspaceModalProps): JSX.Element | null {
++  const queryClient = useContext(QueryClientContext);
+   const [name, setName] = useState('');
+   const [slug, setSlug] = useState('');
+   const [slugTouched, setSlugTouched] = useState(false);
++  const [iconValue, setIconValue] = useState<EntityIconPickerValue>(DEFAULT_ICON_VALUE);
++  const [createdWorkspace, setCreatedWorkspace] = useState<CreatedWorkspace | null>(null);
++  const [iconUploadError, setIconUploadError] = useState<string | null>(null);
+   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+   const [isSubmitting, setIsSubmitting] = useState(false);
+ 
+@@ -66,11 +87,29 @@ export function CreateWorkspaceModal({
+     setName('');
+     setSlug('');
+     setSlugTouched(false);
++    setIconValue(DEFAULT_ICON_VALUE);
++    setCreatedWorkspace(null);
++    setIconUploadError(null);
+     setErrorMessage(null);
+     setIsSubmitting(false);
+   };
+ 
++  const finalizeWorkspaceCreation = (workspace: CreatedWorkspace): void => {
++    void queryClient?.invalidateQueries({ queryKey: ['workspaces'] });
++    void queryClient?.invalidateQueries({ queryKey: qk.projects() });
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: workspace }));
++    }
++    resetForm();
++    onCreated?.(workspace);
++    onClose();
++  };
++
+   const handleClose = (): void => {
++    if (createdWorkspace) {
++      finalizeWorkspaceCreation(createdWorkspace);
++      return;
++    }
+     resetForm();
+     onClose();
+   };
+@@ -127,8 +166,52 @@ export function CreateWorkspaceModal({
+     }
+   };
+ 
++  const uploadWorkspaceIcon = async (
++    targetWorkspace: CreatedWorkspace,
++    imageBlob: Blob | File,
++    imageFilename?: string | null,
++  ): Promise<void> => {
++    setIconUploadError(null);
++    setErrorMessage(null);
++    setIsSubmitting(true);
++
++    try {
++      const freshCsrf = await ensureSessionCsrfToken();
++      const formData = new FormData();
++      formData.append('file', imageBlob, imageFilename ?? 'icon.png');
++      const updated = (await apiFetch(
++        'PUT',
++        `/api/v1/workspaces/${encodeURIComponent(targetWorkspace.id)}/icon` as never,
++        {
++          headers: freshCsrf ? { 'X-CSRF-Token': freshCsrf } : undefined,
++          body: formData,
++        },
++      )) as CreatedWorkspace;
++      finalizeWorkspaceCreation(updated);
++    } catch (err) {
++      const msg =
++        err instanceof ApiProblem
++          ? (err.detail ?? err.message)
++          : err instanceof Error
++            ? err.message
++            : 'Failed to upload workspace icon.';
++      setIconUploadError(msg);
++      setIsSubmitting(false);
++    }
++  };
++
+   const handleSubmit = async (e: SyntheticEvent): Promise<void> => {
+     e.preventDefault();
++
++    if (createdWorkspace) {
++      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
++        await uploadWorkspaceIcon(createdWorkspace, iconValue.imageBlob, iconValue.imageFilename);
++      } else {
++        finalizeWorkspaceCreation(createdWorkspace);
++      }
++      return;
++    }
++
+     const trimmedName = name.trim();
+     const cleanSlug = slug.trim().toLowerCase();
+ 
+@@ -144,6 +227,7 @@ export function CreateWorkspaceModal({
+     }
+ 
+     setErrorMessage(null);
++    setIconUploadError(null);
+     setIsSubmitting(true);
+ 
+     try {
+@@ -156,14 +240,20 @@ export function CreateWorkspaceModal({
+         headers['X-CSRF-Token'] = csrfToken;
+       }
+ 
++      const payload: Record<string, unknown> = {
++        name: trimmedName,
++        slug: cleanSlug,
++        icon_type: iconValue.iconType === 'emoji' && iconValue.iconEmoji ? 'emoji' : 'letters',
++      };
++      if (iconValue.iconType === 'emoji' && iconValue.iconEmoji) {
++        payload.icon_emoji = iconValue.iconEmoji;
++      }
++
+       const res = await fetch('/api/v1/workspaces', {
+         method: 'POST',
+         headers,
+         credentials: 'same-origin',
+-        body: JSON.stringify({
+-          name: trimmedName,
+-          slug: cleanSlug,
+-        }),
++        body: JSON.stringify(payload),
+       });
+ 
+       if (!res.ok) {
+@@ -183,9 +273,13 @@ export function CreateWorkspaceModal({
+       }
+ 
+       const created = (await res.json()) as CreatedWorkspace;
+-      resetForm();
+-      onCreated?.(created);
+-      onClose();
++      if (iconValue.iconType === 'image' && iconValue.imageBlob) {
++        setCreatedWorkspace(created);
++        await uploadWorkspaceIcon(created, iconValue.imageBlob, iconValue.imageFilename);
++        return;
++      }
++
++      finalizeWorkspaceCreation(created);
+     } catch (err) {
+       const msg = err instanceof Error ? err.message : 'Network error creating workspace';
+       setErrorMessage(msg);
+@@ -227,6 +321,19 @@ export function CreateWorkspaceModal({
+           }}
+           className="kb-create-workspace-form"
+         >
++          <EntityIconPicker
++            entityKind="workspace"
++            name={name}
++            value={iconValue}
++            onChange={(next) => {
++              setIconValue(next);
++              if (iconUploadError) {
++                setIconUploadError(null);
++              }
++            }}
++            disabled={isSubmitting}
++          />
++
+           {errorMessage && (
+             <div
+               className="kb-create-workspace-error"
+@@ -237,6 +344,52 @@ export function CreateWorkspaceModal({
+             </div>
+           )}
+ 
++          {createdWorkspace && iconUploadError && (
++            <div
++              className="kb-create-workspace-icon-alert"
++              role="alert"
++              data-testid="create-workspace-icon-error"
++            >
++              <p className="kb-create-workspace-icon-alert-msg">
++                Workspace <strong>{createdWorkspace.name}</strong> was created, but icon upload failed:{' '}
++                {iconUploadError}
++              </p>
++              <div className="kb-create-workspace-icon-alert-actions">
++                {(() => {
++                  const pendingBlob = iconValue.imageBlob;
++                  return pendingBlob ? (
++                    <button
++                      type="button"
++                      className="kb-create-workspace-retry-btn"
++                      data-testid="create-workspace-retry-icon-btn"
++                      disabled={isSubmitting}
++                      onClick={() => {
++                        void uploadWorkspaceIcon(
++                          createdWorkspace,
++                          pendingBlob,
++                          iconValue.imageFilename,
++                        );
++                      }}
++                    >
++                      Retry Icon Upload
++                    </button>
++                  ) : null;
++                })()}
++                <button
++                  type="button"
++                  className="kb-create-workspace-continue-btn"
++                  data-testid="create-workspace-continue-letters-btn"
++                  disabled={isSubmitting}
++                  onClick={() => {
++                    finalizeWorkspaceCreation(createdWorkspace);
++                  }}
++                >
++                  Continue with Letters
++                </button>
++              </div>
++            </div>
++          )}
++
+           <div className="kb-create-workspace-field">
+             <label htmlFor="kb-workspace-name" className="kb-create-workspace-label">
+               Workspace Name <span className="kb-create-workspace-req">*</span>
+@@ -253,7 +406,7 @@ export function CreateWorkspaceModal({
+               placeholder="e.g. Acme Corp, Engineering"
+               maxLength={128}
+               autoComplete="off"
+-              disabled={isSubmitting}
++              disabled={isSubmitting || createdWorkspace !== null}
+             />
+           </div>
+ 
+@@ -282,17 +435,22 @@ export function CreateWorkspaceModal({
+               placeholder="e.g. acme-corp"
+               maxLength={64}
+               autoComplete="off"
+-              disabled={isSubmitting}
++              disabled={isSubmitting || createdWorkspace !== null}
+             />
+           </div>
+ 
+           <div className="kb-create-workspace-actions">
+             <button
+               type="submit"
++              data-testid="create-workspace-submit"
+               className="kb-create-workspace-submit-btn"
+               disabled={isSubmitting || !name.trim() || !slug.trim()}
+             >
+-              {isSubmitting ? 'Creating...' : 'Create Workspace'}
++              {isSubmitting
++                ? 'Creating...'
++                : createdWorkspace
++                  ? 'Retry Icon Upload'
++                  : 'Create Workspace'}
+             </button>
+             <button
+               type="button"

@@ -1,0 +1,33 @@
+{
+  "ticket": "KAN-567",
+  "status": "PASS",
+  "verified": {
+    "post_project_icon_type": "letters",
+    "post_project_count_across_retry": 1,
+    "put_project_icon_count": 2,
+    "put_project_csrf_header": "csrf-token-kan-567",
+    "put_workspace_icon_count": 1,
+    "delete_project_icon_count": 1,
+    "events_dispatched": [
+      "kb:project-created",
+      "kb:workspace-updated",
+      "kb:project-updated"
+    ],
+    "tablet_horizontal_overflow": false,
+    "mobile_horizontal_overflow": false,
+    "inline_style_count": 0
+  },
+  "screenshots": [
+    "create-workspace-empty-letters-1440x900.png",
+    "create-workspace-typed-monogram-after-1440x900.png",
+    "create-workspace-emoji-and-dark-1440x900.png",
+    "create-project-picture-staged-1440x900.png",
+    "create-modal-upload-partial-failure-alert-1440x900.png",
+    "workspace-settings-icon-before-1440x900.png",
+    "workspace-settings-icon-updated-live-after-1440x900.png",
+    "workspace-settings-nonadmin-readonly-1440x900.png",
+    "project-settings-icon-reset-to-letters-1440x900.png",
+    "modals-settings-tablet-768x1024.png",
+    "modals-settings-mobile-390x844.png"
+  ]
+}
