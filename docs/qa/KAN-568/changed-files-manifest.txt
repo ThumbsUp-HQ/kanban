@@ -3,6 +3,7 @@ A	docs/qa/KAN-568/build-check.txt
 A	docs/qa/KAN-568/changed-files-manifest.txt
 A	docs/qa/KAN-568/git-diff.patch
 A	docs/qa/KAN-568/message-to-reality-checker.md
+A	docs/qa/KAN-568/reality-checker-report.md
 A	docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png
 A	docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png
 A	docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png
