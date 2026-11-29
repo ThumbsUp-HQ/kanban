@@ -30,6 +30,10 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { copyToClipboard } from '../../utils/clipboard';
 import { buildAgentOnboardingPrompt } from './agentOnboardingPrompt';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './McpConfigSnippetModal.css';
 import './McpAccessStudio.css';
 
@@ -396,6 +400,16 @@ export function McpAccessStudio({
 
   // Mint modal state
   const [showMintModal, setShowMintModal] = useState<boolean>(false);
+  const [minting, setMinting] = useState<boolean>(false);
+  const mintBackdropProps = useBackdropDismiss(
+    () => {
+      setShowMintModal(false);
+    },
+    {
+      enabled: showMintModal,
+      shouldDismiss: () => !minting && !isTopLevelOverlayOpen(),
+    },
+  );
   const [newKeyLabel, setNewKeyLabel] = useState<string>('');
   const [newKeySurface, setNewKeySurface] = useState<'agent' | 'docs' | 'admin'>('agent');
   const [newKeyOwnerKind, setNewKeyOwnerKind] = useState<OwnerKind>('personal_user');
@@ -410,7 +424,6 @@ export function McpAccessStudio({
   const [capabilityMask, setCapabilityMask] = useState<number>(31);
   const [allowedCidrsInput, setAllowedCidrsInput] = useState<string>('');
   const [cidrError, setCidrError] = useState<string | null>(null);
-  const [minting, setMinting] = useState<boolean>(false);
   const [mintError, setMintError] = useState<string | null>(null);
   const [studioError, setStudioError] = useState<string | null>(null);
 
@@ -1177,11 +1190,7 @@ export function McpAccessStudio({
         <div
           className="kb-snippet-modal-backdrop"
           data-testid="mint-modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setShowMintModal(false);
-            }
-          }}
+          {...mintBackdropProps}
         >
           <div
             className="kb-snippet-modal-card"

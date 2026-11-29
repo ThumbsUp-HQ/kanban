@@ -11,6 +11,10 @@ import type { ViewLayout } from './viewRegistry';
 import type { ActiveFilters } from './FilterDisplayBar';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './SaveViewModal.css';
 
 export interface SaveViewModalFilterState {
@@ -135,6 +139,11 @@ export function SaveViewModal({
     },
   });
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !saveMutation.isPending && !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: SyntheticEvent): void => {
@@ -150,17 +159,7 @@ export function SaveViewModal({
     <div
       className="kb-save-view-backdrop"
       data-testid="save-view-modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          if (
-            document.querySelector('.kb-help-drawer') ||
-            document.querySelector('.field-help-hint-popover')
-          ) {
-            return;
-          }
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         className="kb-save-view-dialog"

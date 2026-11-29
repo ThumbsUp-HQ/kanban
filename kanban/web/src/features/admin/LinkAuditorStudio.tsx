@@ -9,6 +9,10 @@ import { NotFoundView } from '../../app/routes';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './LinkAuditorStudio.css';
 
 export type InvalidLinkReason =
@@ -270,6 +274,25 @@ export function LinkAuditorStudio(): JSX.Element {
       setStatusAlert({ type: 'error', message: msg });
     },
   });
+
+  const inspectBackdropProps = useBackdropDismiss(
+    () => {
+      setInspectingRecord(null);
+    },
+    {
+      enabled: inspectingRecord !== null && !isPurgeModalOpen,
+      shouldDismiss: () => !isTopLevelOverlayOpen(),
+    },
+  );
+  const purgeBackdropProps = useBackdropDismiss(
+    () => {
+      setIsPurgeModalOpen(false);
+    },
+    {
+      enabled: isPurgeModalOpen,
+      shouldDismiss: () => !purgeMutation.isPending && !isTopLevelOverlayOpen(),
+    },
+  );
 
   if (isUserLoading) {
     return (
@@ -681,10 +704,8 @@ export function LinkAuditorStudio(): JSX.Element {
         <>
           <div
             className="link-auditor-backdrop"
-            onClick={() => {
-              setInspectingRecord(null);
-            }}
             aria-hidden="true"
+            {...inspectBackdropProps}
           />
           <div
             className="inspect-drawer"
@@ -795,10 +816,8 @@ export function LinkAuditorStudio(): JSX.Element {
         <>
           <div
             className="link-auditor-backdrop"
-            onClick={() => {
-              setIsPurgeModalOpen(false);
-            }}
             aria-hidden="true"
+            {...purgeBackdropProps}
           />
           <div
             className="purge-modal"

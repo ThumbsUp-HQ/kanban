@@ -23,6 +23,8 @@ import { useTheme, type Theme } from '../theme/ThemeProvider';
 import { type SystemStatus } from './useSystemStatus';
 import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
 import { PanelLeftOpen } from '../components/icons/KanbanIcons';
+import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
 import './Topbar.css';
 
 export interface TopbarUser {
@@ -141,13 +143,17 @@ export function Topbar({
   }, [queryClient]);
 
   // Close avatar menu on outside click or Escape
+  useOutsideClickDismiss({
+    isOpen: avatarMenuOpen,
+    refs: [avatarRef],
+    onDismiss: () => {
+      setAvatarMenuOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
   useEffect(() => {
     if (!avatarMenuOpen) return;
-    const handleOutside = (e: MouseEvent): void => {
-      if (avatarRef.current && !avatarRef.current.contains(e.target as Node)) {
-        setAvatarMenuOpen(false);
-      }
-    };
     const handleGlobalKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -155,10 +161,8 @@ export function Topbar({
         avatarButtonRef.current?.focus();
       }
     };
-    document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleGlobalKeyDown);
     };
   }, [avatarMenuOpen]);

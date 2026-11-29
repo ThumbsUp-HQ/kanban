@@ -9,6 +9,10 @@ import {
   previewStickyPromotion,
   type StickyItem,
 } from './stickiesApi';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './StickiesGrid.css';
 
 export interface StickyPromotePreviewModalProps {
@@ -44,6 +48,11 @@ export function StickyPromotePreviewModal({
   const [originalSha, setOriginalSha] = useState<string | undefined>(sticky.body_sha256);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [directAclCount, setDirectAclCount] = useState<number>(0);
+
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -119,8 +128,8 @@ export function StickyPromotePreviewModal({
   return (
     <div
       className="sticky-promote-modal-backdrop"
-      onClick={onClose}
       data-testid="sticky-promote-preview-backdrop"
+      {...backdropDismissProps}
     >
       <div
         className="sticky-promote-modal"

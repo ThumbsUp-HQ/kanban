@@ -22,6 +22,10 @@ import { ComposeExportTab } from './ComposeExportTab';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { AdvancedSection } from '../../ui/AdvancedSection';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './StandaloneStatusPanel.css';
 
 const fetchStandalone = apiFetch as unknown as (
@@ -500,12 +504,17 @@ export function StandaloneStatusPanel({
     }
   };
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   return (
     <>
       <div
         className="standalone-panel__backdrop"
-        onClick={onClose}
         aria-hidden="true"
+        {...backdropDismissProps}
       />
       <div
         ref={dialogRef}

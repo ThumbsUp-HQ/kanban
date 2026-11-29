@@ -30,6 +30,11 @@ import {
   GanttChart,
   PanelLeftClose,
 } from '../components/icons/KanbanIcons';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
 import './Sidebar.css';
 
 export interface WorkspaceNavData {
@@ -248,28 +253,39 @@ export function Sidebar({
     };
   }, []);
 
+  useOutsideClickDismiss({
+    isOpen: workspaceDropdownOpen,
+    refs: [workspaceSwitcherRef],
+    onDismiss: () => {
+      setWorkspaceDropdownOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
   useEffect(() => {
     if (!workspaceDropdownOpen) return;
-    const handleOutsideClick = (e: MouseEvent): void => {
-      if (
-        workspaceSwitcherRef.current &&
-        !workspaceSwitcherRef.current.contains(e.target as Node)
-      ) {
-        setWorkspaceDropdownOpen(false);
-      }
-    };
     const handleKeyDown = (e: globalThis.KeyboardEvent): void => {
       if (e.key === 'Escape') {
         setWorkspaceDropdownOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleOutsideClick);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleOutsideClick);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [workspaceDropdownOpen]);
+
+  const scrimBackdropProps = useBackdropDismiss(
+    () => {
+      onClose?.();
+      triggerButtonRef?.current?.focus();
+    },
+    {
+      enabled: isOpen,
+      shouldDismiss: () =>
+        !createProjectOpen && !createWorkspaceOpen && !isTopLevelOverlayOpen(),
+    },
+  );
 
   const handleSwitchWorkspace = async (targetId: string): Promise<void> => {
     setWorkspaceDropdownOpen(false);
@@ -632,10 +648,7 @@ export function Sidebar({
       {/* Mobile Backdrop Scrim */}
       <div
         className={`kb-sidebar-scrim ${isOpen ? 'kb-sidebar-scrim-active' : ''}`}
-        onClick={() => {
-          onClose?.();
-          triggerButtonRef?.current?.focus();
-        }}
+        {...scrimBackdropProps}
       />
 
       <aside

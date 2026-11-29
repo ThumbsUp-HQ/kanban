@@ -361,6 +361,8 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
       fireEvent.click(avatarBtn);
       expect(screen.getByTestId('topbar-personal-settings-link')).toBeDefined();
       fireEvent.mouseDown(document.body);
+      expect(screen.getByTestId('topbar-personal-settings-link')).toBeDefined();
+      fireEvent.mouseUp(document.body);
       expect(screen.queryByTestId('topbar-personal-settings-link')).toBeNull();
     });
 

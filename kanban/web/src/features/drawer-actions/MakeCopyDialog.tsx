@@ -13,6 +13,10 @@ import { announce } from '../../api/RealtimeStatus';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import type { IssueDetail } from '../drawer/slots';
 import { copyIssue, type CopyIssueResponse } from './actionsApi';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './drawerActions.css';
 
 export interface MakeCopyDialogProps {
@@ -111,6 +115,11 @@ export function MakeCopyDialog({ issue, open, onClose }: MakeCopyDialogProps): J
     },
   });
 
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
+    enabled: open,
+    shouldDismiss: () => !copyMutation.isPending && !isTopLevelOverlayOpen(),
+  });
+
   if (!open) return null;
 
   const issueSummary = issue.summary ? issue.summary : '';
@@ -125,13 +134,8 @@ export function MakeCopyDialog({ issue, open, onClose }: MakeCopyDialogProps): J
   return (
     <div
       className="modal-backdrop"
-      onClick={() => {
-        if (document.querySelector('.kb-help-drawer')) {
-          return;
-        }
-        handleClose();
-      }}
       data-testid="make-copy-backdrop"
+      {...backdropDismissProps}
     >
       <div
         className="modal-card make-copy-dialog"

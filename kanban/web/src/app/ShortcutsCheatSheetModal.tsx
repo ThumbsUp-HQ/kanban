@@ -4,6 +4,10 @@
  */
 
 import React, { useEffect, useRef, type JSX } from 'react';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../hooks/useBackdropDismiss';
 import './ShortcutsCheatSheetModal.css';
 
 export interface ShortcutsCheatSheetModalProps {
@@ -64,6 +68,11 @@ export function ShortcutsCheatSheetModal({
     };
   }, [isOpen, onClose]);
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) return null;
 
   const categories = ['Navigation', 'Board & Work Items', 'Actions'] as const;
@@ -72,11 +81,7 @@ export function ShortcutsCheatSheetModal({
     <div
       className="kb-shortcuts-backdrop"
       data-testid="shortcuts-modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         ref={dialogRef}

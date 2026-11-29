@@ -1,6 +1,10 @@
 import React, { useState, useRef, useLayoutEffect, useEffect, useMemo, type JSX } from 'react';
 import { createPortal } from 'react-dom';
 import type { IssueItem } from './viewsApi';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './filterBulk.css';
 
 export type QuickFieldType =
@@ -175,6 +179,11 @@ export function QuickFieldPopover({
     return () => { window.removeEventListener('keydown', handleKeyDown); };
   }, [isEligible, options, focusedIndex, field, onSelect, onClose]);
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isEligible,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   if (!isEligible) {
     return null;
   }
@@ -184,8 +193,8 @@ export function QuickFieldPopover({
       <div
         className="quick-field-backdrop"
         data-testid="quick-field-backdrop"
-        onClick={onClose}
         aria-hidden="true"
+        {...backdropDismissProps}
       />
       <div
         ref={popoverRef}

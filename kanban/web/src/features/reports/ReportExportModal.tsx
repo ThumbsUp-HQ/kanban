@@ -22,6 +22,10 @@ import {
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { ReportTemplateStudioModal } from './ReportTemplateStudioModal';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './reports.css';
 
 export interface ReportExportModalProps {
@@ -69,6 +73,11 @@ export function ReportExportModal({
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isStudioOpen, setIsStudioOpen] = useState(false);
+
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !exporting && !isStudioOpen && !isTopLevelOverlayOpen(),
+  });
 
   // Load templates on modal open
   useEffect(() => {
@@ -224,11 +233,7 @@ export function ReportExportModal({
       <div
         className="reports-modal-backdrop"
         data-testid="report-export-backdrop"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            onClose();
-          }
-        }}
+        {...backdropDismissProps}
       >
         <div
           className="reports-modal-container"

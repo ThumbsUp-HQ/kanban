@@ -1157,5 +1157,39 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
         unregister();
       }
     });
+
+    it('blocks sloppy highlight drag onto overlay and allows subsequent clean overlay click (KAN-559)', () => {
+      const onClose = vi.fn();
+      render(
+        <QuickCreateIssueModal
+          isOpen={true}
+          onClose={onClose}
+          onCreate={vi.fn()}
+          projectKey="KAN"
+        />,
+      );
+
+      const overlay = screen.getByTestId('quick-create-modal');
+      const summaryInput = document.getElementById('quick-create-summary') as HTMLInputElement;
+      expect(summaryInput).not.toBeNull();
+      fireEvent.change(summaryInput, { target: { value: 'Keep my draft summary' } });
+
+      fireEvent.pointerDown(summaryInput, { button: 0 });
+      fireEvent.mouseDown(summaryInput, { button: 0 });
+      fireEvent.pointerUp(overlay, { button: 0 });
+      fireEvent.mouseUp(overlay, { button: 0 });
+      fireEvent.click(overlay, { button: 0, detail: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(summaryInput.value).toBe('Keep my draft summary');
+
+      fireEvent.pointerDown(overlay, { button: 0 });
+      fireEvent.mouseDown(overlay, { button: 0 });
+      fireEvent.pointerUp(overlay, { button: 0 });
+      fireEvent.mouseUp(overlay, { button: 0 });
+      fireEvent.click(overlay, { button: 0, detail: 1 });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -3018,5 +3018,43 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
     });
+
+    it('blocks sloppy highlight drag onto backdrop and allows subsequent clean backdrop click (KAN-559)', () => {
+      const onClose = vi.fn();
+      render(
+        <AuthCardEditorDrawer
+          isOpen={true}
+          card={null}
+          onClose={onClose}
+          onSave={vi.fn()}
+        />,
+      );
+
+      const backdrop = document.querySelector('.auth-drawer-backdrop');
+      const nameInput = document.querySelector('.auth-editor-drawer input');
+      expect(backdrop).toBeInstanceOf(HTMLElement);
+      expect(nameInput).toBeInstanceOf(HTMLInputElement);
+      if (!(backdrop instanceof HTMLElement) || !(nameInput instanceof HTMLInputElement)) {
+        return;
+      }
+
+      fireEvent.change(nameInput, { target: { value: 'Corp OIDC' } });
+      fireEvent.pointerDown(nameInput, { button: 0 });
+      fireEvent.mouseDown(nameInput, { button: 0 });
+      fireEvent.pointerUp(backdrop, { button: 0 });
+      fireEvent.mouseUp(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { button: 0, detail: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(nameInput.value).toBe('Corp OIDC');
+
+      fireEvent.pointerDown(backdrop, { button: 0 });
+      fireEvent.mouseDown(backdrop, { button: 0 });
+      fireEvent.pointerUp(backdrop, { button: 0 });
+      fireEvent.mouseUp(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { button: 0, detail: 1 });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });

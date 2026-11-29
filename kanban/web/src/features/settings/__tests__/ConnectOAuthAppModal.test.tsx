@@ -1028,5 +1028,33 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(cssContent).toContain('max-height: min(96vh, 880px);');
       expect(cssContent).toContain('overflow-y: auto;');
     });
+
+    it('blocks sloppy highlight drag from snippet pre onto backdrop and allows subsequent clean click (KAN-559)', () => {
+      const onClose = vi.fn();
+      render(
+        <MemoryRouter>
+          <ConnectOAuthAppModal workspaceSlug="prod-ws" onClose={onClose} />
+        </MemoryRouter>,
+      );
+
+      const backdrop = screen.getByTestId('connect-oauth-modal-backdrop');
+      const snippet = screen.getByTestId('command-snippet');
+
+      fireEvent.pointerDown(snippet, { button: 0 });
+      fireEvent.mouseDown(snippet, { button: 0 });
+      fireEvent.pointerUp(backdrop, { button: 0 });
+      fireEvent.mouseUp(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { button: 0, detail: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+
+      fireEvent.pointerDown(backdrop, { button: 0 });
+      fireEvent.mouseDown(backdrop, { button: 0 });
+      fireEvent.pointerUp(backdrop, { button: 0 });
+      fireEvent.mouseUp(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { button: 0, detail: 1 });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });

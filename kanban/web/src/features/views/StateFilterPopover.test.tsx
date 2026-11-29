@@ -210,8 +210,10 @@ describe('StateFilterPopover (KAN-308 Problem 2)', () => {
     // Non-navigational key does nothing
     fireEvent.keyDown(popover, { key: 'Enter' });
 
-    // Pointerdown outside closes
+    // Outside press and release closes
     fireEvent.pointerDown(screen.getByTestId('outside-btn'));
+    expect(screen.getByTestId('navigator-state-popover')).toBeDefined();
+    fireEvent.pointerUp(screen.getByTestId('outside-btn'));
     expect(screen.queryByTestId('navigator-state-popover')).toBeNull();
   });
 

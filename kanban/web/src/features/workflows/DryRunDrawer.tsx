@@ -11,6 +11,10 @@ import {
 } from './api';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 
 export interface DryRunDrawerProps {
   isOpen: boolean;
@@ -229,8 +233,13 @@ function DryRunDrawerInner({
   const fromLabel = transition.from_state ?? '* Any State';
   const toLabel = transition.to_state;
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   return (
-    <div className="workflow-modal-backdrop" role="presentation" onClick={onClose}>
+    <div className="workflow-modal-backdrop" role="presentation" {...backdropDismissProps}>
       <aside
         className="dry-run-drawer"
         role="dialog"

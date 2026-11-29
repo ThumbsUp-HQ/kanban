@@ -20,6 +20,10 @@ import { useOptionalShellPanels } from '../../app/shellPanels';
 import { AgentKillSwitchControl } from './AgentKillSwitchControl';
 import { ManageAccessModal } from './ManageAccessModal';
 import { useFocusTrap } from '../drawer/useFocusTrap';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import type {
   AccessManifest,
   ManifestAgent,
@@ -203,12 +207,10 @@ export function AccessInspectorPopover({
     }
   };
 
-  const handleBackdropClick = (): void => {
-    if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop')) {
-      return;
-    }
-    handleClose();
-  };
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
+    enabled: true,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
 
   const handleManageAccess = (): void => {
     setManageModalOpen(true);
@@ -257,8 +259,8 @@ export function AccessInspectorPopover({
     <>
       <div
         className="access-inspector-backdrop"
-        onClick={handleBackdropClick}
         aria-hidden="true"
+        {...backdropDismissProps}
       />
       <div
         ref={dialogRef}

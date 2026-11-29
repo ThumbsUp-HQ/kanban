@@ -13,6 +13,10 @@ import { useAuth } from '../auth/AuthContext';
 import { qk } from '../../api/queryKeys';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { createReportTemplate, type ReportTemplate } from './reportsApi';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './reports.css';
 
 export interface ReportTemplateStudioModalProps {
@@ -67,6 +71,11 @@ export function ReportTemplateStudioModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !loading && !isTopLevelOverlayOpen(),
+  });
 
   if (!isOpen) {
     return null;
@@ -139,11 +148,7 @@ export function ReportTemplateStudioModal({
     <div
       className="reports-modal-backdrop"
       data-testid="template-studio-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         className="reports-modal-container reports-modal-container--wide"

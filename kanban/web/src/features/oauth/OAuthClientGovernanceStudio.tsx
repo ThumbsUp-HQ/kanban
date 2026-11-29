@@ -19,6 +19,10 @@ import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { isAal2StepUpCancelled } from '../../api/client';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './OAuthClientGovernanceStudio.css';
 
 export interface OAuthClientGovernanceStudioProps {
@@ -74,6 +78,34 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
   const [editUris, setEditUris] = useState<string>('');
   const [editSubmitting, setEditSubmitting] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
+
+  const inspectBackdropProps = useBackdropDismiss(
+    () => {
+      setInspectClient(null);
+    },
+    {
+      enabled: inspectClient !== null,
+      shouldDismiss: () => !isTopLevelOverlayOpen(),
+    },
+  );
+  const registerBackdropProps = useBackdropDismiss(
+    () => {
+      setShowRegisterModal(false);
+    },
+    {
+      enabled: showRegisterModal,
+      shouldDismiss: () => !registerSubmitting && !isTopLevelOverlayOpen(),
+    },
+  );
+  const editBackdropProps = useBackdropDismiss(
+    () => {
+      setEditClient(null);
+    },
+    {
+      enabled: editClient !== null,
+      shouldDismiss: () => !editSubmitting && !isTopLevelOverlayOpen(),
+    },
+  );
 
   const loadClients = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -933,9 +965,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
         <div
           className="kb-oauth-modal-backdrop"
           data-testid="inspect-modal-backdrop"
-          onClick={() => {
-            setInspectClient(null);
-          }}
+          {...inspectBackdropProps}
         >
           <div
             className="kb-oauth-modal-card"
@@ -1023,11 +1053,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
         <div
           className="kb-oauth-modal-backdrop"
           data-testid="register-modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !registerSubmitting) {
-              setShowRegisterModal(false);
-            }
-          }}
+          {...registerBackdropProps}
         >
           <div
             className="kb-oauth-modal-card"
@@ -1436,11 +1462,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
         <div
           className="kb-oauth-modal-backdrop"
           data-testid="edit-uris-modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !editSubmitting) {
-              setEditClient(null);
-            }
-          }}
+          {...editBackdropProps}
         >
           <div
             className="kb-oauth-modal-card"

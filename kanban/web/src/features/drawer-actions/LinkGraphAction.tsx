@@ -23,6 +23,8 @@ import {
   type LinksListResponse,
   type OutboundLink,
 } from './actionsApi';
+import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 import './drawerActions.css';
 
 export interface LinkGraphActionProps {
@@ -98,6 +100,15 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
   }, [canonical, issue.key]);
 
   // Close popover on Escape or click outside
+  useOutsideClickDismiss({
+    isOpen: popoverOpen,
+    refs: [containerRef],
+    onDismiss: () => {
+      setPopoverOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
   useEffect(() => {
     if (!popoverOpen) return;
 
@@ -111,24 +122,9 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
       }
     }
 
-    function handleClickOutside(e: MouseEvent): void {
-      // Don't close if clicking inside HelpDrawer or its backdrop (KAN-492)
-      if (
-        document.querySelector('.kb-help-drawer')?.contains(e.target as Node) ||
-        document.querySelector('.kb-help-drawer-backdrop')?.contains(e.target as Node)
-      ) {
-        return;
-      }
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setPopoverOpen(false);
-      }
-    }
-
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handleClickOutside);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handleClickOutside);
     };
   }, [popoverOpen]);
 

@@ -16,6 +16,10 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTheme } from '../theme/ThemeProvider';
 import { apiFetch } from '../api/client';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../hooks/useBackdropDismiss';
 import './CommandPalette.css';
 
 export interface CommandOption {
@@ -642,6 +646,11 @@ export function CommandPalette({
     }
   };
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) {
     return null;
   }
@@ -649,11 +658,7 @@ export function CommandPalette({
   return (
     <div
       className="kb-palette-scrim"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         ref={dialogRef}

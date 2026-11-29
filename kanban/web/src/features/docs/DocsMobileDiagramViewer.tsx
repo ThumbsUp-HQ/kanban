@@ -25,6 +25,10 @@ import React, {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './DocsMobileDiagramViewer.css';
 
 export interface DocsMobileDiagramViewerProps {
@@ -135,6 +139,11 @@ function DocsMobileDiagramModal({
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const overlayBackdropProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    backdropRef: overlayRef,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
 
   // Gesture tracking refs
   const initialPinchDistRef = useRef<number>(0);
@@ -336,17 +345,16 @@ function DocsMobileDiagramModal({
 
   const modalNode = (
     <div
-      ref={overlayRef}
+      {...overlayBackdropProps}
+      ref={(el) => {
+        overlayRef.current = el;
+        overlayBackdropProps.ref(el);
+      }}
       className="docs-mobile-diagram-overlay"
       role="dialog"
       aria-modal="true"
       aria-label="Interactive Diagram Viewer"
       data-testid={testId}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
     >
       {/* Top Header Bar */}
       <header className="docs-mobile-diagram-header" data-testid={`${testId}-header`}>

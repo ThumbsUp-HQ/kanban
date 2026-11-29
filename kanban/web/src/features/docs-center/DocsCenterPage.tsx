@@ -26,6 +26,11 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import { buildAgentOnboardingPrompt } from '../settings/agentOnboardingPrompt';
 import { copyToClipboard } from '../../utils/clipboard';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 import './DocsCenterPage.css';
 
 export type CategoryFilter = 'all' | WikiChapterCategory;
@@ -146,20 +151,24 @@ export function DocsCenterPage(): JSX.Element {
   };
 
   // Close search dropdown on click outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent): void => {
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(e.target as Node)
-      ) {
-        setIsSearchOpen(false);
-      }
-    };
-    document.addEventListener('click', handleClickOutside);
-    return () => {
-      document.removeEventListener('click', handleClickOutside);
-    };
-  }, []);
+  useOutsideClickDismiss({
+    isOpen: isSearchOpen,
+    refs: [searchContainerRef],
+    onDismiss: () => {
+      setIsSearchOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
+  const mobileDrawerBackdropProps = useBackdropDismiss(
+    () => {
+      setIsMobileChaptersOpen(false);
+    },
+    {
+      enabled: isMobileChaptersOpen,
+      shouldDismiss: () => !isTopLevelOverlayOpen(),
+    },
+  );
 
   // Compute Prev / Next chapters
   const currentIndex = WIKI_CHAPTERS.findIndex((c) => c.slug === chapter.slug);
@@ -399,10 +408,8 @@ export function DocsCenterPage(): JSX.Element {
           <div
             className="kb-docs-mobile-drawer-backdrop"
             data-testid="docs-mobile-drawer-backdrop"
-            onClick={() => {
-              setIsMobileChaptersOpen(false);
-            }}
             aria-hidden="true"
+            {...mobileDrawerBackdropProps}
           />
           <aside
             ref={mobileChaptersDrawerRef}

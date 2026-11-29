@@ -7,6 +7,10 @@ import './AttachHookDialog.css';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
+import {
   MUTABLE_FIELD_UNIVERSE,
   IMMUTABLE_FIELDS_NOTICE,
   DEFAULT_WASM_MODULES,
@@ -164,8 +168,13 @@ function AttachHookDialogInner({
     isSubmitting ||
     (hookKind === 'agent_interceptor' && (!effectiveAgentSlug || agentDefinitions.length === 0));
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
+
   return (
-    <div className="workflow-modal-backdrop" role="presentation" onClick={onClose}>
+    <div className="workflow-modal-backdrop" role="presentation" {...backdropDismissProps}>
       <div
         className="workflow-dialog"
         role="dialog"

@@ -8,6 +8,10 @@
 import React, { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './CreateWorkspaceModal.css';
 
 export interface CreatedWorkspace {
@@ -68,6 +72,11 @@ export function CreateWorkspaceModal({
     resetForm();
     onClose();
   };
+
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -193,8 +202,8 @@ export function CreateWorkspaceModal({
     <>
       <div
         className="kb-create-workspace-scrim"
-        onClick={handleClose}
         data-testid="create-workspace-scrim"
+        {...backdropDismissProps}
       />
       <div
         className="kb-create-workspace-dialog"

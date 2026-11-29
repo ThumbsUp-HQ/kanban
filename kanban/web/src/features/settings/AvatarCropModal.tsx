@@ -3,6 +3,10 @@
 
 import React, { useState, useEffect, useRef, type JSX } from 'react';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './PersonalSettingsPage.css';
 
 export interface AvatarCropModalProps {
@@ -291,6 +295,11 @@ export function AvatarCropModal({
     }
   };
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: true,
+    shouldDismiss: () => !isSaving && !isTopLevelOverlayOpen(),
+  });
+
   return (
     <div
       className="kb-avatar-crop-backdrop"
@@ -298,11 +307,7 @@ export function AvatarCropModal({
       aria-modal="true"
       aria-labelledby="avatar-crop-title"
       data-testid="avatar-crop-modal"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isSaving) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div className="kb-avatar-crop-card">
         <div className="kb-avatar-crop-header">

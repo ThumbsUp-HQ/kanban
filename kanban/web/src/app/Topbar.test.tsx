@@ -105,6 +105,7 @@ describe('Topbar', () => {
     // Click outside to close
     act(() => {
       document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
     expect(screen.queryByRole('group', { name: 'Theme preference' })).toBeNull();
   });
@@ -400,6 +401,7 @@ describe('Topbar', () => {
     expect(screen.getByRole('menu')).toBeDefined();
     act(() => {
       document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
     expect(screen.queryByRole('menu')).toBeNull();
   });

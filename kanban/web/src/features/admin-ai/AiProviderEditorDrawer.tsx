@@ -7,6 +7,10 @@ import { AdvancedSection } from '../../ui/AdvancedSection';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
+import {
   createAiProvider,
   updateAiProvider,
   probeAiModels,
@@ -1209,6 +1213,11 @@ export function AiProviderEditorDrawer({
   projectId,
   workspaceSlug,
 }: AiProviderEditorDrawerProps): JSX.Element | null {
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: isOpen,
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   if (!isOpen) return null;
 
   return (
@@ -1218,6 +1227,7 @@ export function AiProviderEditorDrawer({
       aria-labelledby="provider-drawer-title"
       className="kb-modal-backdrop"
       data-testid="ai-provider-editor-drawer"
+      {...backdropDismissProps}
     >
       <AiProviderEditorContent
         key={provider?.id ?? 'new'}

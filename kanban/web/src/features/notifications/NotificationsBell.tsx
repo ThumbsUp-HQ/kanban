@@ -12,6 +12,8 @@ import { qk } from '../../api/queryKeys';
 import type { RealtimeState } from '../../api/RealtimeStatus';
 import type { RealtimeEvent } from '../../api/realtime';
 import { useRealtimeLiveState, useRealtimeSubscription } from '../../realtime/context';
+import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
+import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 import './NotificationsBell.css';
 
 export interface NotificationItem {
@@ -222,17 +224,17 @@ export function NotificationsBell(): JSX.Element {
   });
 
   // Close on outside click
+  useOutsideClickDismiss({
+    isOpen,
+    refs: [containerRef],
+    onDismiss: () => {
+      setIsOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
   useEffect(() => {
     if (!isOpen) return;
-
-    function handlePointerDown(e: MouseEvent): void {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setIsOpen(false);
-      }
-    }
 
     function handleKeyDown(e: KeyboardEvent): void {
       if (e.key === 'Escape') {
@@ -242,10 +244,8 @@ export function NotificationsBell(): JSX.Element {
       }
     }
 
-    window.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);

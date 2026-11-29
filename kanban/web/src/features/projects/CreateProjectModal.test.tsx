@@ -740,5 +740,46 @@ describe('CreateProjectModal & useSessionGuard', () => {
       expect(css).not.toContain('\u2014');
       expect(css).not.toContain('\u2013');
     });
+
+    it('blocks sloppy highlight drag onto scrim while allowing subsequent clean scrim click (KAN-559)', () => {
+      const onClose = vi.fn();
+      render(
+        <MemoryRouter>
+          <CreateProjectModal isOpen={true} onClose={onClose} />
+        </MemoryRouter>,
+      );
+
+      const scrim = screen.getByTestId('create-project-scrim');
+      const nameInput = screen.getByLabelText<HTMLInputElement>('Project Name');
+      fireEvent.change(nameInput, { target: { value: 'Security Architecture' } });
+
+      // Sloppy drag starting inside input and releasing on scrim
+      fireEvent.pointerDown(nameInput, { button: 0 });
+      fireEvent.mouseDown(nameInput, { button: 0 });
+      fireEvent.pointerUp(scrim, { button: 0 });
+      fireEvent.mouseUp(scrim, { button: 0 });
+      fireEvent.click(scrim, { button: 0, detail: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(nameInput.value).toBe('Security Architecture');
+
+      // Drag starting on scrim and releasing inside dialog
+      fireEvent.pointerDown(scrim, { button: 0 });
+      fireEvent.mouseDown(scrim, { button: 0 });
+      fireEvent.pointerUp(nameInput, { button: 0 });
+      fireEvent.mouseUp(nameInput, { button: 0 });
+      fireEvent.click(scrim, { button: 0, detail: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Clean press and release on scrim immediately after rejected drags
+      fireEvent.pointerDown(scrim, { button: 0 });
+      fireEvent.mouseDown(scrim, { button: 0 });
+      fireEvent.pointerUp(scrim, { button: 0 });
+      fireEvent.mouseUp(scrim, { button: 0 });
+      fireEvent.click(scrim, { button: 0, detail: 1 });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });
