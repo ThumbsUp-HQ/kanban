@@ -23,7 +23,7 @@
 ## Observed Verification Results (Run After Final Edit)
 - **Full Vitest + V8 Coverage (`CI=1 pnpm --dir kanban/web exec vitest run --coverage --reporter=dot`):**
   - `Test Files: 300 passed (300)`
-  - `Tests: 4665 passed (4665)`
+  - `Tests: 4667 passed (4667)`
   - Global V8 coverage: `98.89% Stmts | 95.36% Branch | 98.82% Funcs | 99.26% Lines`
   - Raw log: `docs/qa/KAN-560/unit-test-results.txt`
 - **Playwright Chromium E2E (`e2e/form-tab-order.spec.ts` across `desktop`, `tablet-portrait`, `mobile`):**
