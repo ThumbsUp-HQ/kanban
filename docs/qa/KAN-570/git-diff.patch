@@ -152,7 +152,7 @@ index 00000000..2af284a3
 Binary files /dev/null and b/docs/qa/KAN-570/screenshots/sidebar-shield-access-popover-open-after-1440x900.png differ
 diff --git a/docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png b/docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png
 new file mode 100644
-index 00000000..ba458bcb
+index 00000000..1ec8a610
 Binary files /dev/null and b/docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png differ
 diff --git a/docs/qa/KAN-570/screenshots/system-search-ctrlk-before-1440x900.png b/docs/qa/KAN-570/screenshots/system-search-ctrlk-before-1440x900.png
 new file mode 100644
