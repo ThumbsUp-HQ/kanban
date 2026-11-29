@@ -3,6 +3,7 @@ A	docs/qa/KAN-569/build-check.txt
 A	docs/qa/KAN-569/changed-files-manifest.txt
 A	docs/qa/KAN-569/git-diff.patch
 A	docs/qa/KAN-569/message-to-reality-checker.md
+A	docs/qa/KAN-569/reality-checker-report.md
 A	docs/qa/KAN-569/screenshots/mobile-drawer-closed-390x844.png
 A	docs/qa/KAN-569/screenshots/mobile-drawer-open-390x844.png
 A	docs/qa/KAN-569/screenshots/sidebar-avatar-collapse-after-1440x900.png
