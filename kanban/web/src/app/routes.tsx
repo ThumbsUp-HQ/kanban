@@ -49,6 +49,8 @@ import { DrawerActionsStory } from '../dev/DrawerActionsStory';
 import { DocsWorkspaceView } from '../features/docs/DocsWorkspaceView';
 import { StickiesStory } from '../dev/StickiesStory';
 import { IconStory } from '../dev/IconStory';
+import { EntityStory } from '../dev/EntityStory';
+import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
 import { ProjectOverviewView } from '../features/stickies/ProjectOverviewView';
 import { WorkspaceStickiesView } from '../features/stickies/WorkspaceStickiesView';
 import ProjectCustomFieldsSettingsRoute from '../routes/projects/settings/custom-fields';
@@ -276,6 +278,12 @@ export function ProjectIssuesRoute(): JSX.Element {
   );
 }
 
+type WorkspaceHomeProject = CreatedProject & {
+  readonly icon_type?: EntityIconType | null | undefined;
+  readonly icon_emoji?: string | null | undefined;
+  readonly icon_url?: string | null | undefined;
+};
+
 /**
  * Workspace Root Home View (`/` - KANBA-170, KANBA-166).
  * Verifies initialization/authentication via `useSessionGuard`, loads projects from
@@ -292,7 +300,7 @@ function WorkspaceHomeInner({
 }): JSX.Element {
   useSessionGuard();
   const navigate = useNavigate();
-  const [projects, setProjects] = useState<CreatedProject[]>([]);
+  const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
@@ -309,8 +317,8 @@ function WorkspaceHomeInner({
           return;
         }
         const data = (await res.json()) as
-          | { items?: CreatedProject[] }
-          | CreatedProject[];
+          | { items?: WorkspaceHomeProject[] }
+          | WorkspaceHomeProject[];
         const items = Array.isArray(data) ? data : (data.items ?? []);
         setProjects(items);
       } catch {
@@ -343,7 +351,7 @@ function WorkspaceHomeInner({
   const canCreateProject = currentUser
     ? ((currentUser.is_workspace_admin ?? false) || (currentUser.is_server_admin ?? false) || !isExplicitNonAdmin)
     : true;
-  const displayProjects: readonly CreatedProject[] = projects;
+  const displayProjects: readonly WorkspaceHomeProject[] = projects;
   const canCreateWorkItem =
     !isViewer &&
     displayProjects.length > 0 &&
@@ -412,16 +420,32 @@ function WorkspaceHomeInner({
           className="kb-workspace-projects-grid"
         >
           {displayProjects.map((proj) => (
-            <div
+            <article
               key={proj.identifier}
               data-testid={`project-card-${proj.identifier}`}
               className="kb-project-card"
             >
               <div>
                 <div className="kb-project-card-header">
-                  <span className="kb-project-card-name">
-                    ⚡ {proj.name}
-                  </span>
+                  <div className="kb-project-card-identity">
+                    <EntityAvatar
+                      name={proj.name}
+                      identifier={proj.identifier}
+                      iconType={proj.icon_type}
+                      iconEmoji={proj.icon_emoji}
+                      iconUrl={proj.icon_url}
+                      size="md"
+                      testId={`project-card-avatar-${proj.identifier}`}
+                    />
+                    <h2 className="kb-project-card-title">
+                      <Link
+                        to={`/projects/${proj.identifier}/issues?layout=board`}
+                        className="kb-project-card-stretched-link"
+                      >
+                        {proj.name}
+                      </Link>
+                    </h2>
+                  </div>
                   <span className="kb-project-card-key">
                     {proj.identifier}
                   </span>
@@ -467,7 +491,7 @@ function WorkspaceHomeInner({
                   </Link>
                 )}
               </div>
-            </div>
+            </article>
           ))}
         </div>
       )}
@@ -1874,6 +1898,7 @@ export function DevStoryRoute(): JSX.Element {
   if (loc.pathname === '/__dev/drawer-actions') return <DrawerActionsStory />;
   if (loc.pathname === '/__dev/stickies') return <StickiesStory />;
   if (loc.pathname === '/__dev/icons') return <IconStory />;
+  if (loc.pathname === '/__dev/entity') return <EntityStory />;
   return <NotFoundView />;
 }
 

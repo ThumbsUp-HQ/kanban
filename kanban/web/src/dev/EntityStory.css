@@ -1,0 +1,46 @@
+/* EntityStory Styles (KAN-566) - Zero inline styles */
+
+.entity-story {
+  padding: var(--space-6);
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.entity-story__header h1 {
+  margin: 0 0 var(--space-1) 0;
+}
+
+.entity-story__header p {
+  margin: 0;
+  color: var(--fg-secondary);
+}
+
+.entity-story__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.entity-story__avatar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.entity-story__avatar-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.entity-story__picker-wrap {
+  max-width: 520px;
+}

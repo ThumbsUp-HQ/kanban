@@ -1,0 +1,132 @@
+/* EntityAvatar Styles (KAN-566) - Zero inline styles, canonical theme tokens only */
+
+.entity-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+/* Sizes: xs=16, sm=20, md=24, lg=28, xl=40 */
+.entity-avatar--xs {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+
+.entity-avatar--sm {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+
+.entity-avatar--md {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+
+.entity-avatar--lg {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+}
+
+.entity-avatar--xl {
+  width: 40px;
+  height: 40px;
+  font-size: 16px;
+}
+
+/* Shapes */
+.entity-avatar--rounded {
+  border-radius: var(--radius-md);
+}
+
+.entity-avatar--xs.entity-avatar--rounded,
+.entity-avatar--sm.entity-avatar--rounded {
+  border-radius: var(--radius-sm);
+}
+
+.entity-avatar--square {
+  border-radius: var(--radius-xs);
+}
+
+.entity-avatar--circle {
+  border-radius: var(--radius-full);
+}
+
+/* Neutral surface framing for emoji and uploaded images */
+.entity-avatar--media {
+  background-color: var(--bg-surface-raised);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+/* 6 Deterministic Theme-Safe CSS Tone Classes */
+.entity-avatar--tone-1 {
+  background-color: var(--sticky-amber);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.entity-avatar--tone-2 {
+  background-color: var(--sticky-mint);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.entity-avatar--tone-3 {
+  background-color: var(--sticky-sky);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.entity-avatar--tone-4 {
+  background-color: var(--sticky-lavender);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.entity-avatar--tone-5 {
+  background-color: var(--sticky-coral);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.entity-avatar--tone-6 {
+  background-color: var(--sticky-slate);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.entity-avatar__letters {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.entity-avatar__emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-size: 1.1em;
+}
+
+.entity-avatar__image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

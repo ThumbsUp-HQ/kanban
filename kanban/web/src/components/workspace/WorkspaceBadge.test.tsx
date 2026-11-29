@@ -104,5 +104,26 @@ describe('WorkspaceBadge', () => {
       const badge = screen.getByTestId('workspace-badge');
       expect(badge.textContent).toBe('K');
     });
+
+    it('supports optional emoji and image icon props while preserving workspace-badge classes', () => {
+      const { rerender } = render(
+        <WorkspaceBadge name="Platform" iconType="emoji" iconEmoji="🚀" />,
+      );
+      const emojiBadge = screen.getByTestId('workspace-badge');
+      expect(emojiBadge.textContent).toBe('🚀');
+      expect(emojiBadge.className).toContain('workspace-badge--md');
+
+      rerender(
+        <WorkspaceBadge
+          name="Platform"
+          iconType="image"
+          iconUrl="/api/v1/workspaces/1/icon"
+        />,
+      );
+      const imgBadge = screen.getByTestId('workspace-badge');
+      expect(imgBadge.querySelector('img')?.getAttribute('src')).toBe(
+        '/api/v1/workspaces/1/icon',
+      );
+    });
   });
 });

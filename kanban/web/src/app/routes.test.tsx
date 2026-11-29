@@ -370,6 +370,72 @@ describe('routes and AppShell integration', () => {
     fireEvent.click(screen.getByTestId('home-create-issue-btn'));
   });
 
+  it('renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)', async () => {
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'p-1',
+                  identifier: 'KAN',
+                  name: 'ThumbsUp Kanban',
+                  icon_type: 'letters',
+                },
+                {
+                  id: 'p-2',
+                  identifier: 'SEC',
+                  name: 'Security Vault',
+                  icon_type: 'emoji',
+                  icon_emoji: '🛡️',
+                },
+                {
+                  id: 'p-3',
+                  identifier: 'MED',
+                  name: 'Media Core',
+                  icon_type: 'image',
+                  icon_url: '/api/v1/projects/MED/icon',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+
+    const router = createAppRouter(['/']);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <RouterProvider router={router} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const kanCard = await screen.findByTestId('project-card-KAN');
+    expect(kanCard.tagName).toBe('ARTICLE');
+    expect(kanCard.textContent).not.toContain('⚡');
+    expect(kanCard.querySelectorAll('a a').length).toBe(0);
+
+    expect(screen.getByTestId('project-card-avatar-KAN').textContent).toBe('KA');
+    expect(screen.getByTestId('project-card-avatar-SEC').textContent).toBe('🛡️');
+    const medAvatarImg = screen.getByTestId('project-card-avatar-MED').querySelector('img');
+    expect(medAvatarImg?.getAttribute('src')).toBe('/api/v1/projects/MED/icon');
+
+    const stretchedLink = within(kanCard).getByRole('link', { name: 'ThumbsUp Kanban' });
+    expect(stretchedLink.getAttribute('href')).toBe('/projects/KAN/issues?layout=board');
+
+    fireEvent.click(stretchedLink);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/projects/KAN/issues');
+      expect(router.state.location.search).toBe('?layout=board');
+    });
+  });
+
   it('preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1', async () => {
     const router = createAppRouter(['/projects/KAN/issues?layout=list&peek=KAN-101&create=1']);
     render(

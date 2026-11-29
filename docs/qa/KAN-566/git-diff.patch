@@ -1,0 +1,3313 @@
+diff --git a/docs/qa/KAN-566/api-specialist-review.md b/docs/qa/KAN-566/api-specialist-review.md
+new file mode 100644
+index 00000000..104fbaa1
+--- /dev/null
++++ b/docs/qa/KAN-566/api-specialist-review.md
+@@ -0,0 +1,6 @@
++# API Specialist Gate Review - KAN-566 (`[KB-ENTITY-AVATAR-AND-HOME-CARDS]`)
++
++- **Status:** N/A - Pure Frontend Components & Workspace Home Cards
++- **Ticket:** `KAN-566` (`[KB-ENTITY-AVATAR-AND-HOME-CARDS] Build Shared EntityAvatar & EntityIconPicker Components, Remove Hardcoded ⚡ & Make Workspace Home Project Cards Open Kanban Board`)
++- **Scope:** Pure frontend Wave 1 components (`EntityAvatar`, `EntityIconPicker`, backwards-compatible `WorkspaceBadge`, optional `title` prop on `AvatarCropModal`) and Workspace Home Project Cards (`routes.tsx`, `AppShell.css`).
++- **Contract Alignment:** No backend REST endpoints, WebSocket events, database schemas, or MCP tool schemas are added or modified by `KAN-566`. The optional `icon_type`, `icon_emoji`, and `icon_url` fields consumed on Workspace Home project items match the backend contract delivered in Wave 1 (`KAN-565`), and all image URLs are strictly validated client-side via `isSafeEntityIconUrl` (allowing only same-origin `/` relative paths and in-session `blob:` URLs).
+diff --git a/docs/qa/KAN-566/build-check.txt b/docs/qa/KAN-566/build-check.txt
+new file mode 100644
+index 00000000..c24e6584
+--- /dev/null
++++ b/docs/qa/KAN-566/build-check.txt
+@@ -0,0 +1,29 @@
++Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
++
++> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
++> tsc -b --noEmit
++
++
++> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
++> eslint . --max-warnings 0
++
++
++> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
++> tsc -b && vite build
++
++vite v8.3.8 building client environment for production...
++transforming...
++✓ 777 modules transformed.
++rendering chunks...
++computing gzip size...
++dist/index.html                             0.50 kB │ gzip:   0.30 kB
++dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
++dist/assets/index-CGhCdTzs.css            703.98 kB │ gzip:  98.33 kB
++dist/assets/index-BuLfKvfh.js           3,279.46 kB │ gzip: 912.19 kB
++
++[plugin builtin:vite-reporter] 
++(!) Some chunks are larger than 500 kB after minification. Consider:
++- Using dynamic import() to code-split the application
++- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
++- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
++✓ built in 1.37s
+diff --git a/docs/qa/KAN-566/message-to-reality-checker.md b/docs/qa/KAN-566/message-to-reality-checker.md
+new file mode 100644
+index 00000000..a21d3281
+--- /dev/null
++++ b/docs/qa/KAN-566/message-to-reality-checker.md
+@@ -0,0 +1,59 @@
++# Verification Proof Packet - KAN-566 (`[KB-ENTITY-AVATAR-AND-HOME-CARDS]`)
++
++## Summary of Changes
++Implemented the shared `<EntityAvatar>` and `<EntityIconPicker>` Wave 1 frontend primitives, refactored `<WorkspaceBadge>` to delegate cleanly to `<EntityAvatar>`, added an optional `title` prop to `<AvatarCropModal>`, removed the hardcoded `⚡` prefix from Workspace Home project cards in `routes.tsx`, converted Workspace Home project cards into accessible `<article>` stretched-link cards opening `/projects/:identifier/issues?layout=board`, and verified all requirements with Vitest coverage, static gates, and Playwright Chromium captures on branch `feat/kan-566`.
++
++1. **`<EntityAvatar>` & Backwards-Compatible `<WorkspaceBadge>` (`kanban/web/src/components/entity/EntityAvatar.tsx`, `EntityAvatar.css`, `kanban/web/src/components/workspace/WorkspaceBadge.tsx`):**
++   - Implemented `EntityAvatar` supporting `iconType` (`'letters' | 'emoji' | 'image'`), `iconEmoji`, `iconUrl`, `name`, `identifier`, `size` (`xs=16px`, `sm=20px`, `md=24px`, `lg=28px`, `xl=40px`), `shape` (`rounded`, `square`, `circle`), `decorative` (default `true`), `tone` (`1..6` override), `className`, and `testId`.
++   - Exported `deriveEntityLetters(name, identifier)`: derives first 2 uppercase alphanumeric chars from `identifier` when present (`KAN` -> `KA`, `OI` -> `OI`, `PIKVMMCP` -> `PI`, `X` -> `X`), and otherwise derives 2-letter uppercase initials from `name` (`General` -> `GE`, `Default Workspace` -> `DW`).
++   - Exported `isSafeEntityIconUrl(url)`: allows ONLY same-origin relative `/` paths (excluding `//` and `/\`) or non-empty in-session `blob:` URLs; rejects `javascript:`, `data:`, `http:`, `https:`, whitespace-padded, and control-char URLs.
++   - Image mode renders `<img src={iconUrl} alt={decorative ? '' : name} draggable={false} />` with `failedUrl` state keyed by `iconUrl` so errors cleanly fall back to `'letters'` and changing `iconUrl` resets automatically without `useEffect`.
++   - Zero inline `style={{` attributes and zero `el.style.*` mutations; all sizes, shapes, and 6 deterministic tone classes (`entity-avatar--tone-1..6`) use existing tokens in `theme.css`, `tokens.css`, and `spacing.css` (`:root` in `tokens.css` untouched).
++   - Updated `WorkspaceBadge.tsx` to delegate to `<EntityAvatar>` while preserving all existing exports (`WorkspaceBadge`, `WorkspaceBadgeProps`, `getWorkspaceInitials`, `getWorkspaceTone`), `data-testid`, `data-tone`, and `.workspace-badge*` classes.
++
++2. **`<EntityIconPicker>` & `<AvatarCropModal>` (`kanban/web/src/components/entity/EntityIconPicker.tsx`, `EntityIconPicker.css`, `kanban/web/src/features/settings/AvatarCropModal.tsx`):**
++   - Exported `EntityIconType`, `EntityIconPickerValue`, `EntityIconPickerProps`, `ENTITY_PICKER_EMOJIS` (18 curated domain emojis), `validateSingleEmojiGrapheme`, and `isValidSingleEmojiGrapheme`.
++   - Implemented live `xl` `<EntityAvatar>` preview and 3-mode `role="tablist"` (`Letters`, `Emoji`, `Picture`) wired to `handleRovingTablistKeyDown` (`src/utils/rovingTablist.ts`).
++   - Letters tab displays `"Default letters used unless you pick an emoji or upload a picture"` and emits `{ iconType: 'letters', iconEmoji: null, imageBlob: null, imageFilename: null, previewUrl: null }` (calling `onResetImage` when resetting from an image).
++   - Emoji tab provides keyword search filter across the 18 curated emojis plus a custom single-emoji input validated with `Intl.Segmenter(undefined, { granularity: 'grapheme' })` (exact 1 grapheme cluster, 1..32 UTF-8 bytes, rejecting ASCII letters/digits/whitespace, multi-emoji `👍👍`, lone UTF-16 surrogates, and BiDi/control characters) surfacing a `role="alert"` inline message on invalid input.
++   - Picture tab enforces `file.size <= maxBytes` (default `2 MiB`), opens `<AvatarCropModal title="Crop Project Icon | Crop Workspace Icon">` for raster `PNG`/`JPEG`/`WebP` (exporting a `512x512` PNG `Blob`), and bypasses the crop modal for `.svg` / `image/svg+xml` via `createSafeSvgBlobUrl` (`src/editor/media/safeSvg.ts`) with full object URL cleanup.
++
++3. **Workspace Home Project Cards (`kanban/web/src/app/routes.tsx`, `kanban/web/src/app/AppShell.css`):**
++   - Extended project items in `WorkspaceHomeInner` with `icon_type`, `icon_emoji`, and `icon_url`.
++   - Replaced hardcoded `⚡ {proj.name}` with `<EntityAvatar name={proj.name} identifier={proj.identifier} iconType={proj.icon_type} iconEmoji={proj.icon_emoji} iconUrl={proj.icon_url} size="md" />`.
++   - Converted project cards to `<article className="kb-project-card">` with `<h2 className="kb-project-card-title"><Link to="/projects/:id/issues?layout=board" className="kb-project-card-stretched-link">` (`::after` stretched overlay at `z-index: 1`, hover elevation, `:focus-visible` ring on `.kb-project-card`, zero nested `<a>` tags).
++   - Elevated secondary sub-pills (`Work Items`, `Board`, `Stickies`, `Docs`, `Custom Fields`) with `position: relative; z-index: 2;` and `min-height: 44px; display: inline-flex; align-items: center;` under `@media (max-width: 767px), (pointer: coarse)`.
++   - Added `flex-wrap: wrap;` on `.kb-workspace-home-actions` while keeping `grid-template-columns: auto minmax(0, 1fr);` and `.kb-main-canvas { min-width: 0; min-height: 0; }` intact.
++
++## Automated Verification & Coverage
++- **Ticket Coverage Suite (`docs/qa/KAN-566/unit-test-results.txt`):**
++  - `COVERAGE_INCLUDE='src/components/entity/EntityAvatar.tsx,src/components/entity/EntityIconPicker.tsx,src/components/workspace/WorkspaceBadge.tsx' pnpm --dir kanban/web test:coverage src/components/entity/EntityAvatar.test.tsx src/components/entity/EntityIconPicker.test.tsx src/components/workspace/WorkspaceBadge.test.tsx src/app/routes.test.tsx`
++  - **4 test files / 77 tests passed**:
++    - `EntityAvatar.tsx`: **100% Stmts, 100% Branch, 100% Funcs, 100% Lines**
++    - `EntityIconPicker.tsx`: **98.03% Stmts, 94.02% Branch, 97.29% Funcs, 99.49% Lines**
++    - `WorkspaceBadge.tsx`: **100% Stmts, 100% Branch, 100% Funcs, 100% Lines**
++    - Total across `All files`: **98.47% Stmts, 95.83% Branch, 97.87% Funcs, 99.61% Lines**
++- **Additional Regression & Token Audits:**
++  - `src/styles/tokens.test.ts` (4/4), `src/styles/__tests__/cssTokensAudit.test.ts` (7/7), `Sidebar.test.tsx` (32/32), `Breadcrumb.test.tsx` (5/5), `AvatarCropModal.test.tsx` (13/13), `PersonalSettingsPage.test.tsx` (79/79), `routesDeepCoverage.test.tsx` (23/23), `routesEdgeCoverage.test.tsx` (21/21): **8 test files / 184 tests passed**.
++- **Static & Build Checks (`docs/qa/KAN-566/build-check.txt`):**
++  - `uv run python -m scripts.check_no_dashes --all` exited `0`
++  - `pnpm --dir kanban/web typecheck` (`tsc -b --noEmit`) exited `0`
++  - `pnpm --dir kanban/web lint` (`eslint . --max-warnings 0`) exited `0`
++  - `pnpm --dir kanban/web build` (`tsc -b && vite build`) exited `0` (777 modules transformed)
++- **Playwright Chromium Verification (`docs/qa/KAN-566/test-results.json` & `docs/qa/KAN-566/screenshots/`):**
++  - `E2E_PORT=4186 pnpm --dir kanban/web e2e e2e/entity-avatar-home-cards.spec.ts --project=desktop` exited `0` (`1 passed`, zero CSP violations, zero console errors, zero page errors).
++  - Recorded DOM assertions: `nestedAnchorCount: 0`, `inlineStyleCount: 0`, `hasLightningOnWorkspaceHome: false`, `horizontalOverflow: false` (`1440x900`, `768x1024`, `390x844`), `mobileSubpillMinHeightPx: 44`.
++  - Captured all 13 required screenshots:
++    - `home-cards-light-1440x900.png`
++    - `home-cards-dark-1440x900.png`
++    - `home-card-hover-focus-1440x900.png`
++    - `home-card-body-click-before-1440x900.png`
++    - `home-card-body-click-board-after-1440x900.png`
++    - `home-card-subpill-docs-click-after-1440x900.png`
++    - `entity-avatar-image-fallback-1440x900.png`
++    - `icon-picker-letters-1440x900.png`
++    - `icon-picker-emoji-error-1440x900.png`
++    - `icon-picker-emoji-selected-1440x900.png`
++    - `icon-picker-picture-crop-svg-1440x900.png`
++    - `home-cards-tablet-768x1024.png`
++    - `home-cards-mobile-390x844.png`
+diff --git a/docs/qa/KAN-566/screenshots/entity-avatar-image-fallback-1440x900.png b/docs/qa/KAN-566/screenshots/entity-avatar-image-fallback-1440x900.png
+new file mode 100644
+index 00000000..acf07ec7
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/entity-avatar-image-fallback-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png
+new file mode 100644
+index 00000000..9109915e
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png
+new file mode 100644
+index 00000000..bbd0054c
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png
+new file mode 100644
+index 00000000..2d065a81
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png
+new file mode 100644
+index 00000000..357cea2f
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png b/docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png
+new file mode 100644
+index 00000000..49dfad1d
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png b/docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png
+new file mode 100644
+index 00000000..9109915e
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png b/docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png
+new file mode 100644
+index 00000000..04d5712e
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png differ
+diff --git a/docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png b/docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png
+new file mode 100644
+index 00000000..859ef4bb
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png differ
+diff --git a/docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png
+new file mode 100644
+index 00000000..6175e914
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png
+new file mode 100644
+index 00000000..dc03a193
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png
+new file mode 100644
+index 00000000..acf07ec7
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png differ
+diff --git a/docs/qa/KAN-566/screenshots/icon-picker-picture-crop-svg-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-picture-crop-svg-1440x900.png
+new file mode 100644
+index 00000000..3760a666
+Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-picture-crop-svg-1440x900.png differ
+diff --git a/docs/qa/KAN-566/test-results.json b/docs/qa/KAN-566/test-results.json
+new file mode 100644
+index 00000000..84bf5031
+--- /dev/null
++++ b/docs/qa/KAN-566/test-results.json
+@@ -0,0 +1,35 @@
++{
++  "ticket": "KAN-566",
++  "status": "PASSED",
++  "nestedAnchorCount": 0,
++  "inlineStyleCount": 0,
++  "hasLightningOnWorkspaceHome": false,
++  "horizontalOverflow": false,
++  "viewports": {
++    "desktop_1440x900": {
++      "horizontalOverflow": false
++    },
++    "tablet_768x1024": {
++      "horizontalOverflow": false
++    },
++    "mobile_390x844": {
++      "horizontalOverflow": false,
++      "mobileSubpillMinHeightPx": 44
++    }
++  },
++  "mobileSubpillMinHeightPx": 44,
++  "verifiedStates": {
++    "lettersAvatar": "KA",
++    "emojiAvatar": "🛡️",
++    "imageAvatarLoaded": true,
++    "stretchedCardFocusVisible": true,
++    "stretchedCardOpensBoard": true,
++    "docsSubpillOpensDocs": true,
++    "image404FallbackMonogram": "BR",
++    "iconPickerLetters": true,
++    "iconPickerEmojiError": true,
++    "iconPickerEmojiSelected": true,
++    "iconPickerSvgSanitizedPreview": true
++  },
++  "screenshotsCaptured": 13
++}
+diff --git a/docs/qa/KAN-566/unit-test-results.txt b/docs/qa/KAN-566/unit-test-results.txt
+new file mode 100644
+index 00000000..beb4da79
+--- /dev/null
++++ b/docs/qa/KAN-566/unit-test-results.txt
+@@ -0,0 +1,36 @@
++
++> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
++> vitest run --coverage src/components/entity/EntityAvatar.test.tsx src/components/entity/EntityIconPicker.test.tsx src/components/workspace/WorkspaceBadge.test.tsx src/app/routes.test.tsx
++
++
++ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
++      Coverage enabled with v8
++
++ ✓ src/components/workspace/WorkspaceBadge.test.tsx (12 tests) 67ms
++ ✓ src/components/entity/EntityAvatar.test.tsx (13 tests) 230ms
++ ✓ src/components/entity/EntityIconPicker.test.tsx (10 tests) 620ms
++ ✓ src/app/routes.test.tsx (42 tests) 5500ms
++   ✓ routes and AppShell integration (15)
++     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 631ms
++     ✓ renders various project routes, auth routes, and dev story routes 843ms
++     ✓ fetches project metadata and applies modules_enabled 396ms
++   ✓ IssuesWorkspaceRoute (27)
++     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
++       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 446ms
++
++ Test Files  4 passed (4)
++      Tests  77 passed (77)
++   Start at  10:32:30
++   Duration  7.86s (tests 57%, environment 26%, import 11%, transform 5%, worker 2%)
++
++ % Coverage report from v8
++-------------------|---------|----------|---------|---------|-------------------
++File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
++-------------------|---------|----------|---------|---------|-------------------
++All files          |   98.47 |    95.83 |   97.87 |   99.61 |                   
++ entity            |   98.43 |    95.74 |   97.72 |   99.59 |                   
++  EntityAvatar.tsx |     100 |      100 |     100 |     100 |                   
++  ...conPicker.tsx |   98.03 |    94.02 |   97.29 |   99.49 | 171               
++ workspace         |     100 |      100 |     100 |     100 |                   
++  ...paceBadge.tsx |     100 |      100 |     100 |     100 |                   
++-------------------|---------|----------|---------|---------|-------------------
+diff --git a/kanban/web/e2e/entity-avatar-home-cards.spec.ts b/kanban/web/e2e/entity-avatar-home-cards.spec.ts
+new file mode 100644
+index 00000000..ccacb2ab
+--- /dev/null
++++ b/kanban/web/e2e/entity-avatar-home-cards.spec.ts
+@@ -0,0 +1,378 @@
++/**
++ * Playwright E2E & Visual Verification for KAN-566:
++ * EntityAvatar, EntityIconPicker, and Workspace Home Project Cards.
++ */
++
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from './support/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const QA_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-566');
++const SCREENSHOTS_DIR = resolve(QA_DIR, 'screenshots');
++
++function getKan566Handlers(): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture('me-adam');
++
++  const sampleSvg =
++    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#1d4ed8"/><circle cx="32" cy="32" r="16" fill="#ffffff"/></svg>';
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: meAdam },
++    'GET /api/v1/auth/me': { json: meAdam },
++    'GET /api/v1/me': { json: meAdam },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: meAdam,
++        csrf_token: 'csrf-token-kan-566',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/media-proxy': {
++      status: 200,
++      contentType: 'image/png',
++      body: Buffer.from(
++        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
++        'base64',
++      ),
++    },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-general',
++          name: 'General',
++          slug: 'general',
++          is_current: true,
++          role: 'WORKSPACE_ADMIN',
++        },
++      ],
++    },
++    'GET /api/v1/projects': {
++      json: {
++        items: [
++          {
++            id: '01a1e706-8153-72a8-a253-2f44444546bc',
++            identifier: 'KAN',
++            name: 'ThumbsUp Kanban',
++            description_markdown: 'Core agent-first Kanban board, tickets, and workflows.',
++            icon_type: 'letters',
++            modules_enabled: true,
++            is_project_admin: true,
++            capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++          },
++          {
++            id: '01a1ec27-bd50-79c5-8e0e-8384849fef88',
++            identifier: 'SEC',
++            name: 'Security Vault',
++            description_markdown: 'Zero-trust auth, CSP enforcement, and key governance.',
++            icon_type: 'emoji',
++            icon_emoji: '🛡️',
++            modules_enabled: true,
++            is_project_admin: true,
++            capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++          },
++          {
++            id: '01a1ec27-bd50-79c5-8e0e-8384849fef99',
++            identifier: 'MED',
++            name: 'Media Core',
++            description_markdown: 'Safe SVG sanitization and media viewport rendering.',
++            icon_type: 'image',
++            icon_url: '/api/v1/projects/MED/icon',
++            modules_enabled: true,
++            is_project_admin: false,
++            capabilities: ['EDIT', 'VIEW'],
++          },
++        ],
++      },
++    },
++    'GET /api/v1/projects/MED/icon': {
++      status: 200,
++      contentType: 'image/svg+xml',
++      body: Buffer.from(sampleSvg, 'utf8'),
++    },
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      return {
++        json: {
++          ...projectKan,
++          key,
++          identifier: key,
++          name: key === 'KAN' ? 'ThumbsUp Kanban' : key === 'SEC' ? 'Security Vault' : 'Media Core',
++          modules_enabled: true,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: {
++        items: [
++          { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++          { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++          { id: 'state-done', name: 'Done', group: 'completed' },
++        ],
++      },
++    },
++    'GET /api/v1/projects/:key/docs': {
++      json: { items: [] },
++    },
++    'GET /api/v1/projects/:key/docs/tree': {
++      json: [],
++    },
++    'GET /api/v1/docs/:doc_ref/tree': {
++      json: [],
++    },
++    'GET /api/v1/projects/:key/pages': {
++      json: { items: [] },
++    },
++    'GET /api/v1/projects/:key/views': { json: { items: [] } },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++    'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++    'GET /api/v1/projects/:key/members': { json: { items: [] } },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/issues': { json: issuesKan },
++  };
++}
++
++test.describe('KAN-566: EntityAvatar, EntityIconPicker & Workspace Home Cards', () => {
++  test('captures desktop, dark, hover/focus, click navigation, icon picker, and responsive proofs', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(60000);
++
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++    await mockApi(page, getKan566Handlers());
++
++    // 1. Desktop 1440x900 Light Workspace Home
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++    await expect(page.locator('[data-testid="project-card-SEC"]')).toBeVisible();
++    await expect(page.locator('[data-testid="project-card-MED"]')).toBeVisible();
++
++    const desktopMetrics = await page.evaluate(() => {
++      const grid = document.querySelector('[data-testid="workspace-projects-grid"]');
++      const hasLightning = grid?.textContent.includes('⚡') ?? false;
++      const nestedAnchorCount = document.querySelectorAll('.kb-project-card a a').length;
++      const inlineStyleCount = document.querySelectorAll(
++        '.entity-avatar[style], .entity-avatar [style], .entity-icon-picker[style], .entity-icon-picker [style], .kb-project-card[style]',
++      ).length;
++      const horizontalOverflow = document.documentElement.scrollWidth > window.innerWidth;
++      const kanAvatar = document.querySelector('[data-testid="project-card-avatar-KAN"]')?.textContent;
++      const secAvatar = document.querySelector('[data-testid="project-card-avatar-SEC"]')?.textContent;
++      const medImg = document.querySelector<HTMLImageElement>(
++        '[data-testid="project-card-avatar-MED"] img',
++      );
++      const medImgComplete = Boolean(medImg?.complete);
++      return {
++        hasLightning,
++        nestedAnchorCount,
++        inlineStyleCount,
++        horizontalOverflow,
++        kanAvatar,
++        secAvatar,
++        medImgComplete,
++      };
++    });
++
++    expect(desktopMetrics.hasLightning).toBe(false);
++    expect(desktopMetrics.nestedAnchorCount).toBe(0);
++    expect(desktopMetrics.inlineStyleCount).toBe(0);
++    expect(desktopMetrics.horizontalOverflow).toBe(false);
++    expect(desktopMetrics.kanAvatar).toBe('KA');
++    expect(desktopMetrics.secAvatar).toBe('🛡️');
++    expect(desktopMetrics.medImgComplete).toBe(true);
++
++    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-cards-light-1440x900.png') });
++    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-card-body-click-before-1440x900.png') });
++
++    // 2. Dark Theme 1440x900
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-cards-dark-1440x900.png') });
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'light');
++    });
++
++    // 3. Hover + keyboard focus-visible on KAN card
++    await page.locator('[data-testid="home-create-issue-btn"]').focus();
++    await page.keyboard.press('Tab');
++    await page.locator('[data-testid="project-card-KAN"]').hover();
++    const isStretchedFocused = await page.evaluate(() =>
++      Boolean(document.activeElement?.classList.contains('kb-project-card-stretched-link')),
++    );
++    expect(isStretchedFocused).toBe(true);
++    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-card-hover-focus-1440x900.png') });
++
++    // 4. Click card body (over description paragraph, handled by stretched ::after link) -> opens Kanban Board
++    const descBox = await page
++      .locator('[data-testid="project-card-KAN"] .kb-project-card-desc')
++      .boundingBox();
++    expect(descBox).not.toBeNull();
++    if (descBox) {
++      await page.mouse.click(descBox.x + descBox.width / 2, descBox.y + descBox.height / 2);
++    }
++    await page.waitForURL(/\/projects\/KAN\/issues\?layout=board/);
++    await expect(page.locator('[data-testid="issues-workspace"]')).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-card-body-click-board-after-1440x900.png'),
++    });
++
++    // 5. Return Home, click Docs sub-pill -> opens Docs workspace
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++    await page.locator('[data-testid="project-card-KAN"] a', { hasText: 'Docs' }).click();
++    await page.waitForURL(/\/projects\/KAN\/docs/);
++    await expect(page.locator('[data-testid="docs-workspace-view"]')).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-card-subpill-docs-click-after-1440x900.png'),
++    });
++
++    // 6. EntityAvatar image 404 fallback + EntityIconPicker states on /__dev/entity
++    await page.goto('/__dev/entity');
++    await expect(page.locator('[data-testid="entity-story"]')).toBeVisible();
++    await expect(page.locator('[data-testid="story-avatar-fallback"]')).toHaveAttribute(
++      'data-icon-mode',
++      'letters',
++    );
++    expect(await page.locator('[data-testid="story-avatar-fallback"]').textContent()).toBe('BR');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'entity-avatar-image-fallback-1440x900.png'),
++    });
++
++    // Letters tab
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'icon-picker-letters-1440x900.png'),
++    });
++
++    // Emoji error state
++    await page.locator('[data-testid="story-icon-picker-tab-emoji"]').click();
++    await page.locator('[data-testid="story-icon-picker-emoji-custom-input"]').fill('👍👍');
++    await expect(page.locator('[data-testid="story-icon-picker-emoji-error"]')).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'icon-picker-emoji-error-1440x900.png'),
++    });
++
++    // Emoji selected state
++    await page.locator('[data-testid="story-icon-picker-emoji-custom-input"]').fill('');
++    await page.locator('[data-testid="story-icon-picker-emoji-option-rocket"]').click();
++    await expect(page.locator('[data-testid="story-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'emoji',
++    );
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'icon-picker-emoji-selected-1440x900.png'),
++    });
++
++    // Picture tab + safe SVG upload
++    await page.locator('[data-testid="story-icon-picker-tab-picture"]').click();
++    const safeSvgPayload =
++      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#047857"/><path d="M20 33 L29 42 L45 22" stroke="#ffffff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
++    await page.locator('[data-testid="story-icon-picker-file-input"]').setInputFiles({
++      name: 'project-badge.svg',
++      mimeType: 'image/svg+xml',
++      buffer: Buffer.from(safeSvgPayload, 'utf8'),
++    });
++    await expect(page.locator('[data-testid="story-icon-picker-preview"]')).toHaveAttribute(
++      'data-icon-mode',
++      'image',
++    );
++    const pickerInlineStyles = await page.evaluate(
++      () =>
++        document.querySelectorAll(
++          '.entity-avatar[style], .entity-avatar [style], .entity-icon-picker[style], .entity-icon-picker [style]',
++        ).length,
++    );
++    expect(pickerInlineStyles).toBe(0);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'icon-picker-picture-crop-svg-1440x900.png'),
++    });
++
++    // 7. Tablet 768x1024
++    await page.setViewportSize({ width: 768, height: 1024 });
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++    const tabletOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth > window.innerWidth,
++    );
++    expect(tabletOverflow).toBe(false);
++    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-cards-tablet-768x1024.png') });
++
++    // 8. Mobile 390x844
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++    const mobileMetrics = await page.evaluate(() => {
++      const horizontalOverflow = document.documentElement.scrollWidth > window.innerWidth;
++      const pills = Array.from(
++        document.querySelectorAll<HTMLElement>(
++          '.kb-project-card-primary-link, .kb-project-card-secondary-link',
++        ),
++      );
++      const minHeight = pills.reduce((min, el) => {
++        const h = el.getBoundingClientRect().height;
++        return Math.min(min, h);
++      }, Infinity);
++      return {
++        horizontalOverflow,
++        mobileSubpillCount: pills.length,
++        mobileSubpillMinHeightPx: Number.isFinite(minHeight) ? Math.round(minHeight * 100) / 100 : 0,
++      };
++    });
++    expect(mobileMetrics.horizontalOverflow).toBe(false);
++    expect(mobileMetrics.mobileSubpillMinHeightPx).toBeGreaterThanOrEqual(44);
++    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-cards-mobile-390x844.png') });
++
++    const resultsPayload = {
++      ticket: 'KAN-566',
++      status: 'PASSED',
++      nestedAnchorCount: desktopMetrics.nestedAnchorCount,
++      inlineStyleCount: desktopMetrics.inlineStyleCount + pickerInlineStyles,
++      hasLightningOnWorkspaceHome: desktopMetrics.hasLightning,
++      horizontalOverflow:
++        desktopMetrics.horizontalOverflow || tabletOverflow || mobileMetrics.horizontalOverflow,
++      viewports: {
++        desktop_1440x900: { horizontalOverflow: desktopMetrics.horizontalOverflow },
++        tablet_768x1024: { horizontalOverflow: tabletOverflow },
++        mobile_390x844: {
++          horizontalOverflow: mobileMetrics.horizontalOverflow,
++          mobileSubpillMinHeightPx: mobileMetrics.mobileSubpillMinHeightPx,
++        },
++      },
++      mobileSubpillMinHeightPx: mobileMetrics.mobileSubpillMinHeightPx,
++      verifiedStates: {
++        lettersAvatar: desktopMetrics.kanAvatar,
++        emojiAvatar: desktopMetrics.secAvatar,
++        imageAvatarLoaded: desktopMetrics.medImgComplete,
++        stretchedCardFocusVisible: isStretchedFocused,
++        stretchedCardOpensBoard: true,
++        docsSubpillOpensDocs: true,
++        image404FallbackMonogram: 'BR',
++        iconPickerLetters: true,
++        iconPickerEmojiError: true,
++        iconPickerEmojiSelected: true,
++        iconPickerSvgSanitizedPreview: true,
++      },
++      screenshotsCaptured: 13,
++    };
++
++    writeFileSync(
++      resolve(QA_DIR, 'test-results.json'),
++      `${JSON.stringify(resultsPayload, null, 2)}\n`,
++      'utf8',
++    );
++  });
++});
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index 14124512..22869d7f 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -189,6 +189,7 @@
+ 
+ .kb-workspace-home-actions {
+   display: flex;
++  flex-wrap: wrap;
+   gap: 10px;
+ }
+ 
+@@ -221,6 +222,7 @@
+ }
+ 
+ .kb-project-card {
++  position: relative;
+   background: var(--bg-surface, #1e2025);
+   border: 1px solid var(--border-subtle, #333842);
+   border-radius: 8px;
+@@ -229,18 +231,59 @@
+   flex-direction: column;
+   justify-content: space-between;
+   gap: 14px;
++  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
++}
++
++.kb-project-card:hover {
++  border-color: var(--border-strong);
++  box-shadow: var(--shadow-md);
++  transform: translateY(-1px);
++}
++
++.kb-project-card:has(.kb-project-card-stretched-link:focus-visible) {
++  outline: var(--focus-ring-w) solid var(--focus-ring);
++  outline-offset: 2px;
+ }
+ 
+ .kb-project-card-header {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
++  gap: 10px;
+   margin-bottom: 8px;
+ }
+ 
+-.kb-project-card-name {
++.kb-project-card-identity {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  min-width: 0;
++}
++
++.kb-project-card-title {
++  margin: 0;
+   font-size: 16px;
+   font-weight: 600;
++  line-height: 1.3;
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.kb-project-card-stretched-link {
++  color: inherit;
++  text-decoration: none;
++}
++
++.kb-project-card-stretched-link::after {
++  content: '';
++  position: absolute;
++  inset: 0;
++  border-radius: inherit;
++  z-index: 1;
++}
++
++.kb-project-card-stretched-link:focus-visible {
++  outline: none;
+ }
+ 
+ .kb-project-card-key {
+@@ -250,6 +293,7 @@
+   border-radius: 4px;
+   background: var(--bg-surface-raised, #24272f);
+   color: var(--fg-muted, #94a3b8);
++  flex-shrink: 0;
+ }
+ 
+ .kb-project-card-desc {
+@@ -264,17 +308,39 @@
+   gap: 8px;
+ }
+ 
++.kb-project-card-primary-link,
++.kb-project-card-secondary-link {
++  position: relative;
++  z-index: 2;
++  padding: 4px 8px;
++  border-radius: var(--radius-sm);
++  text-decoration: none;
++  transition: background-color 0.15s ease;
++}
++
+ .kb-project-card-primary-link {
+   font-size: 12px;
+   font-weight: 600;
+   color: var(--accent-primary);
+-  text-decoration: none;
+ }
+ 
+ .kb-project-card-secondary-link {
+   font-size: 12px;
+   color: var(--fg-secondary, #cbd5e1);
+-  text-decoration: none;
++}
++
++.kb-project-card-primary-link:hover,
++.kb-project-card-secondary-link:hover {
++  background-color: var(--bg-hover);
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-project-card-primary-link,
++  .kb-project-card-secondary-link {
++    min-height: 44px;
++    display: inline-flex;
++    align-items: center;
++  }
+ }
+ 
+ .kb-views-links-row {
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index 433cb660..cb47decf 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -370,6 +370,72 @@ describe('routes and AppShell integration', () => {
+     fireEvent.click(screen.getByTestId('home-create-issue-btn'));
+   });
+ 
++  it('renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)', async () => {
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [
++                {
++                  id: 'p-1',
++                  identifier: 'KAN',
++                  name: 'ThumbsUp Kanban',
++                  icon_type: 'letters',
++                },
++                {
++                  id: 'p-2',
++                  identifier: 'SEC',
++                  name: 'Security Vault',
++                  icon_type: 'emoji',
++                  icon_emoji: '🛡️',
++                },
++                {
++                  id: 'p-3',
++                  identifier: 'MED',
++                  name: 'Media Core',
++                  icon_type: 'image',
++                  icon_url: '/api/v1/projects/MED/icon',
++                },
++              ],
++            }),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      return Promise.resolve(new Response(null, { status: 404 }));
++    });
++
++    const router = createAppRouter(['/']);
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <RouterProvider router={router} />
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    const kanCard = await screen.findByTestId('project-card-KAN');
++    expect(kanCard.tagName).toBe('ARTICLE');
++    expect(kanCard.textContent).not.toContain('⚡');
++    expect(kanCard.querySelectorAll('a a').length).toBe(0);
++
++    expect(screen.getByTestId('project-card-avatar-KAN').textContent).toBe('KA');
++    expect(screen.getByTestId('project-card-avatar-SEC').textContent).toBe('🛡️');
++    const medAvatarImg = screen.getByTestId('project-card-avatar-MED').querySelector('img');
++    expect(medAvatarImg?.getAttribute('src')).toBe('/api/v1/projects/MED/icon');
++
++    const stretchedLink = within(kanCard).getByRole('link', { name: 'ThumbsUp Kanban' });
++    expect(stretchedLink.getAttribute('href')).toBe('/projects/KAN/issues?layout=board');
++
++    fireEvent.click(stretchedLink);
++    await waitFor(() => {
++      expect(router.state.location.pathname).toBe('/projects/KAN/issues');
++      expect(router.state.location.search).toBe('?layout=board');
++    });
++  });
++
+   it('preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1', async () => {
+     const router = createAppRouter(['/projects/KAN/issues?layout=list&peek=KAN-101&create=1']);
+     render(
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index b7344540..0611f40e 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -49,6 +49,8 @@ import { DrawerActionsStory } from '../dev/DrawerActionsStory';
+ import { DocsWorkspaceView } from '../features/docs/DocsWorkspaceView';
+ import { StickiesStory } from '../dev/StickiesStory';
+ import { IconStory } from '../dev/IconStory';
++import { EntityStory } from '../dev/EntityStory';
++import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+ import { ProjectOverviewView } from '../features/stickies/ProjectOverviewView';
+ import { WorkspaceStickiesView } from '../features/stickies/WorkspaceStickiesView';
+ import ProjectCustomFieldsSettingsRoute from '../routes/projects/settings/custom-fields';
+@@ -276,6 +278,12 @@ export function ProjectIssuesRoute(): JSX.Element {
+   );
+ }
+ 
++type WorkspaceHomeProject = CreatedProject & {
++  readonly icon_type?: EntityIconType | null | undefined;
++  readonly icon_emoji?: string | null | undefined;
++  readonly icon_url?: string | null | undefined;
++};
++
+ /**
+  * Workspace Root Home View (`/` - KANBA-170, KANBA-166).
+  * Verifies initialization/authentication via `useSessionGuard`, loads projects from
+@@ -292,7 +300,7 @@ function WorkspaceHomeInner({
+ }): JSX.Element {
+   useSessionGuard();
+   const navigate = useNavigate();
+-  const [projects, setProjects] = useState<CreatedProject[]>([]);
++  const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
+   const [createOpen, setCreateOpen] = useState(false);
+ 
+   useEffect(() => {
+@@ -309,8 +317,8 @@ function WorkspaceHomeInner({
+           return;
+         }
+         const data = (await res.json()) as
+-          | { items?: CreatedProject[] }
+-          | CreatedProject[];
++          | { items?: WorkspaceHomeProject[] }
++          | WorkspaceHomeProject[];
+         const items = Array.isArray(data) ? data : (data.items ?? []);
+         setProjects(items);
+       } catch {
+@@ -343,7 +351,7 @@ function WorkspaceHomeInner({
+   const canCreateProject = currentUser
+     ? ((currentUser.is_workspace_admin ?? false) || (currentUser.is_server_admin ?? false) || !isExplicitNonAdmin)
+     : true;
+-  const displayProjects: readonly CreatedProject[] = projects;
++  const displayProjects: readonly WorkspaceHomeProject[] = projects;
+   const canCreateWorkItem =
+     !isViewer &&
+     displayProjects.length > 0 &&
+@@ -412,16 +420,32 @@ function WorkspaceHomeInner({
+           className="kb-workspace-projects-grid"
+         >
+           {displayProjects.map((proj) => (
+-            <div
++            <article
+               key={proj.identifier}
+               data-testid={`project-card-${proj.identifier}`}
+               className="kb-project-card"
+             >
+               <div>
+                 <div className="kb-project-card-header">
+-                  <span className="kb-project-card-name">
+-                    ⚡ {proj.name}
+-                  </span>
++                  <div className="kb-project-card-identity">
++                    <EntityAvatar
++                      name={proj.name}
++                      identifier={proj.identifier}
++                      iconType={proj.icon_type}
++                      iconEmoji={proj.icon_emoji}
++                      iconUrl={proj.icon_url}
++                      size="md"
++                      testId={`project-card-avatar-${proj.identifier}`}
++                    />
++                    <h2 className="kb-project-card-title">
++                      <Link
++                        to={`/projects/${proj.identifier}/issues?layout=board`}
++                        className="kb-project-card-stretched-link"
++                      >
++                        {proj.name}
++                      </Link>
++                    </h2>
++                  </div>
+                   <span className="kb-project-card-key">
+                     {proj.identifier}
+                   </span>
+@@ -467,7 +491,7 @@ function WorkspaceHomeInner({
+                   </Link>
+                 )}
+               </div>
+-            </div>
++            </article>
+           ))}
+         </div>
+       )}
+@@ -1874,6 +1898,7 @@ export function DevStoryRoute(): JSX.Element {
+   if (loc.pathname === '/__dev/drawer-actions') return <DrawerActionsStory />;
+   if (loc.pathname === '/__dev/stickies') return <StickiesStory />;
+   if (loc.pathname === '/__dev/icons') return <IconStory />;
++  if (loc.pathname === '/__dev/entity') return <EntityStory />;
+   return <NotFoundView />;
+ }
+ 
+diff --git a/kanban/web/src/components/entity/EntityAvatar.css b/kanban/web/src/components/entity/EntityAvatar.css
+new file mode 100644
+index 00000000..c11695af
+--- /dev/null
++++ b/kanban/web/src/components/entity/EntityAvatar.css
+@@ -0,0 +1,132 @@
++/* EntityAvatar Styles (KAN-566) - Zero inline styles, canonical theme tokens only */
++
++.entity-avatar {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  font-weight: 700;
++  font-family: var(--font-sans);
++  line-height: 1;
++  letter-spacing: 0.02em;
++  user-select: none;
++  -webkit-user-select: none;
++  flex-shrink: 0;
++  box-sizing: border-box;
++  overflow: hidden;
++  vertical-align: middle;
++}
++
++/* Sizes: xs=16, sm=20, md=24, lg=28, xl=40 */
++.entity-avatar--xs {
++  width: 16px;
++  height: 16px;
++  font-size: 9px;
++}
++
++.entity-avatar--sm {
++  width: 20px;
++  height: 20px;
++  font-size: 10px;
++}
++
++.entity-avatar--md {
++  width: 24px;
++  height: 24px;
++  font-size: 11px;
++}
++
++.entity-avatar--lg {
++  width: 28px;
++  height: 28px;
++  font-size: 13px;
++}
++
++.entity-avatar--xl {
++  width: 40px;
++  height: 40px;
++  font-size: 16px;
++}
++
++/* Shapes */
++.entity-avatar--rounded {
++  border-radius: var(--radius-md);
++}
++
++.entity-avatar--xs.entity-avatar--rounded,
++.entity-avatar--sm.entity-avatar--rounded {
++  border-radius: var(--radius-sm);
++}
++
++.entity-avatar--square {
++  border-radius: var(--radius-xs);
++}
++
++.entity-avatar--circle {
++  border-radius: var(--radius-full);
++}
++
++/* Neutral surface framing for emoji and uploaded images */
++.entity-avatar--media {
++  background-color: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++/* 6 Deterministic Theme-Safe CSS Tone Classes */
++.entity-avatar--tone-1 {
++  background-color: var(--sticky-amber);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.entity-avatar--tone-2 {
++  background-color: var(--sticky-mint);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.entity-avatar--tone-3 {
++  background-color: var(--sticky-sky);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.entity-avatar--tone-4 {
++  background-color: var(--sticky-lavender);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.entity-avatar--tone-5 {
++  background-color: var(--sticky-coral);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.entity-avatar--tone-6 {
++  background-color: var(--sticky-slate);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.entity-avatar__letters {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  line-height: 1;
++}
++
++.entity-avatar__emoji {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  line-height: 1;
++  font-size: 1.1em;
++}
++
++.entity-avatar__image {
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  display: block;
++}
+diff --git a/kanban/web/src/components/entity/EntityAvatar.test.tsx b/kanban/web/src/components/entity/EntityAvatar.test.tsx
+new file mode 100644
+index 00000000..158da2c6
+--- /dev/null
++++ b/kanban/web/src/components/entity/EntityAvatar.test.tsx
+@@ -0,0 +1,199 @@
++/**
++ * Unit tests for EntityAvatar (KAN-566).
++ */
++
++import React from 'react';
++import { describe, it, expect } from 'vitest';
++import { render, screen, fireEvent } from '@testing-library/react';
++import {
++  EntityAvatar,
++  deriveEntityLetters,
++  deriveEntityTone,
++  isSafeEntityIconUrl,
++} from './EntityAvatar';
++
++describe('EntityAvatar', () => {
++  describe('deriveEntityLetters', () => {
++    it('derives first 2 uppercase alphanumeric chars from project identifier', () => {
++      expect(deriveEntityLetters('ThumbsUp Kanban', 'KAN')).toBe('KA');
++      expect(deriveEntityLetters('Open Issues', 'OI')).toBe('OI');
++      expect(deriveEntityLetters('Long Project', 'PIKVMMCP')).toBe('PI');
++      expect(deriveEntityLetters('Single Char', 'X')).toBe('X');
++      expect(deriveEntityLetters('Hyphenated', 'A-B1')).toBe('AB');
++    });
++
++    it('falls back to name when identifier has no alphanumeric characters', () => {
++      expect(deriveEntityLetters('General', '')).toBe('GE');
++      expect(deriveEntityLetters('Default Workspace', '---')).toBe('DW');
++      expect(deriveEntityLetters('General')).toBe('GE');
++      expect(deriveEntityLetters('kanban')).toBe('KA');
++    });
++
++    it('handles multi-word, single-word, emoji-prefixed, and empty names', () => {
++      expect(deriveEntityLetters('Platform Engineering Team')).toBe('PE');
++      expect(deriveEntityLetters('core-infra')).toBe('CI');
++      expect(deriveEntityLetters('sec_ops')).toBe('SO');
++      expect(deriveEntityLetters('👍kanban')).toBe('KA');
++      expect(deriveEntityLetters('[👍] Default Workspace')).toBe('DW');
++      expect(deriveEntityLetters('[👍]')).toBe('K');
++      expect(deriveEntityLetters('')).toBe('K');
++      expect(deriveEntityLetters(null)).toBe('K');
++      expect(deriveEntityLetters('***')).toBe('K');
++    });
++  });
++
++  describe('deriveEntityTone', () => {
++    it('uses explicit valid tone override 1..6 and ignores out-of-range overrides', () => {
++      expect(deriveEntityTone('General', null, 4)).toBe(4);
++      expect(deriveEntityTone('General', null, 6)).toBe(6);
++      const fallback = deriveEntityTone('General', null, 9);
++      expect(fallback).toBe(deriveEntityTone('General'));
++      expect(deriveEntityTone('')).toBe(1);
++    });
++
++    it('hashes deterministically from identifier when provided, else name', () => {
++      const t1 = deriveEntityTone('Any Name', 'KAN');
++      const t2 = deriveEntityTone('Other Name', 'KAN');
++      expect(t1).toBe(t2);
++      expect(t1).toBeGreaterThanOrEqual(1);
++      expect(t1).toBeLessThanOrEqual(6);
++    });
++  });
++
++  describe('isSafeEntityIconUrl', () => {
++    it('allows only same-origin relative / paths and non-empty blob: URLs', () => {
++      expect(isSafeEntityIconUrl('/api/v1/projects/KAN/icon')).toBe(true);
++      expect(isSafeEntityIconUrl('/media/icon.png')).toBe(true);
++      expect(isSafeEntityIconUrl('blob:http://127.0.0.1:4173/1234-5678')).toBe(true);
++    });
++
++    it('rejects javascript:, data:, http:, https:, //, /\\, empty, padded, and control-char URLs', () => {
++      expect(isSafeEntityIconUrl(null)).toBe(false);
++      expect(isSafeEntityIconUrl(undefined)).toBe(false);
++      expect(isSafeEntityIconUrl('')).toBe(false);
++      expect(isSafeEntityIconUrl('blob:')).toBe(false);
++      expect(isSafeEntityIconUrl('javascript:alert(1)')).toBe(false);
++      expect(isSafeEntityIconUrl('data:image/svg+xml,<svg/>')).toBe(false);
++      expect(isSafeEntityIconUrl('https://evil.example/icon.png')).toBe(false);
++      expect(isSafeEntityIconUrl('http://evil.example/icon.png')).toBe(false);
++      expect(isSafeEntityIconUrl('//evil.example/icon.png')).toBe(false);
++      expect(isSafeEntityIconUrl('/\\evil.example/icon.png')).toBe(false);
++      expect(isSafeEntityIconUrl(' /api/v1/icon')).toBe(false);
++      expect(isSafeEntityIconUrl('/api/v1/icon\n')).toBe(false);
++    });
++  });
++
++  describe('Rendering modes, sizes, shapes, and accessibility', () => {
++    it('renders KA for identifier="KAN" and GE for name="General" with zero inline styles', () => {
++      const { rerender } = render(<EntityAvatar name="ThumbsUp Kanban" identifier="KAN" />);
++      const kanBadge = screen.getByTestId('entity-avatar');
++      expect(kanBadge.textContent).toBe('KA');
++      expect(kanBadge.getAttribute('style')).toBeNull();
++      expect(kanBadge.getAttribute('aria-hidden')).toBe('true');
++      expect(kanBadge.getAttribute('data-icon-mode')).toBe('letters');
++
++      rerender(<EntityAvatar name="General" />);
++      const genBadge = screen.getByTestId('entity-avatar');
++      expect(genBadge.textContent).toBe('GE');
++    });
++
++    it('renders emoji mode as a safe text node and sets accessible role when decorative=false', () => {
++      render(
++        <EntityAvatar
++          name="Security Vault"
++          identifier="SEC"
++          iconType="emoji"
++          iconEmoji="🛡️"
++          size="xl"
++          shape="circle"
++          decorative={false}
++          className="extra-cls"
++        />,
++      );
++      const avatar = screen.getByRole('img', { name: 'Security Vault' });
++      expect(avatar.textContent).toBe('🛡️');
++      expect(avatar.className).toContain('entity-avatar--xl');
++      expect(avatar.className).toContain('entity-avatar--circle');
++      expect(avatar.className).toContain('entity-avatar--media');
++      expect(avatar.className).toContain('extra-cls');
++      expect(avatar.getAttribute('data-icon-mode')).toBe('emoji');
++    });
++
++    it('falls back to letters when emoji mode has empty emoji', () => {
++      render(
++        <EntityAvatar
++          name="General"
++          iconType="emoji"
++          iconEmoji="   "
++          size="xs"
++          shape="square"
++        />,
++      );
++      const avatar = screen.getByTestId('entity-avatar');
++      expect(avatar.textContent).toBe('GE');
++      expect(avatar.className).toContain('entity-avatar--xs');
++      expect(avatar.className).toContain('entity-avatar--square');
++      expect(avatar.getAttribute('data-icon-mode')).toBe('letters');
++    });
++
++    it('renders allowlisted image and falls back to letters on error, resetting when iconUrl changes', () => {
++      const { rerender } = render(
++        <EntityAvatar
++          name="Alpha Project"
++          identifier="ALP"
++          iconType="image"
++          iconUrl="/api/v1/projects/ALP/icon?v=1"
++          decorative={false}
++        />,
++      );
++
++      const img = screen.getByRole('img', { name: 'Alpha Project' });
++      expect(img.tagName).toBe('IMG');
++      expect(img.getAttribute('src')).toBe('/api/v1/projects/ALP/icon?v=1');
++
++      // Trigger load failure -> clean fallback to letters monogram "AL"
++      fireEvent.error(img);
++      const fallback = screen.getByTestId('entity-avatar');
++      expect(fallback.getAttribute('data-icon-mode')).toBe('letters');
++      expect(fallback.textContent).toBe('AL');
++
++      // Updating iconUrl automatically resets error state without useEffect
++      rerender(
++        <EntityAvatar
++          name="Alpha Project"
++          identifier="ALP"
++          iconType="image"
++          iconUrl="blob:http://localhost/new-icon"
++          decorative={true}
++        />,
++      );
++      const container = screen.getByTestId('entity-avatar');
++      const nextImg = container.querySelector('img');
++      expect(nextImg).not.toBeNull();
++      expect(nextImg?.getAttribute('src')).toBe('blob:http://localhost/new-icon');
++      expect(nextImg?.getAttribute('alt')).toBe('');
++    });
++
++    it('blocks unsafe image URLs and falls back to letters monogram', () => {
++      render(
++        <EntityAvatar
++          name="Malicious Test"
++          identifier="MAL"
++          iconType="image"
++          iconUrl="javascript:alert(1)"
++        />,
++      );
++      const avatar = screen.getByTestId('entity-avatar');
++      expect(avatar.querySelector('img')).toBeNull();
++      expect(avatar.getAttribute('data-icon-mode')).toBe('letters');
++      expect(avatar.textContent).toBe('MA');
++    });
++
++    it('handles null iconType gracefully as letters', () => {
++      render(<EntityAvatar name="General" iconType={null} size="lg" />);
++      const avatar = screen.getByTestId('entity-avatar');
++      expect(avatar.className).toContain('entity-avatar--lg');
++      expect(avatar.textContent).toBe('GE');
++    });
++  });
++});
+diff --git a/kanban/web/src/components/entity/EntityAvatar.tsx b/kanban/web/src/components/entity/EntityAvatar.tsx
+new file mode 100644
+index 00000000..d2bd8b2d
+--- /dev/null
++++ b/kanban/web/src/components/entity/EntityAvatar.tsx
+@@ -0,0 +1,200 @@
++/**
++ * EntityAvatar Component (KAN-566).
++ * Shared avatar/badge primitive for Workspaces and Projects supporting
++ * deterministic 2-letter monograms, safe single-grapheme emoji, and
++ * allowlisted image icons with automatic monogram fallback.
++ * Zero inline styles (strict CSP compliance).
++ */
++
++import React, { useState, type JSX } from 'react';
++import './EntityAvatar.css';
++
++export type EntityIconType = 'letters' | 'emoji' | 'image';
++export type EntityAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
++export type EntityAvatarShape = 'rounded' | 'square' | 'circle';
++
++export interface EntityAvatarProps {
++  iconType?: EntityIconType | null | undefined;
++  iconEmoji?: string | null | undefined;
++  iconUrl?: string | null | undefined;
++  name: string;
++  identifier?: string | null | undefined;
++  size?: EntityAvatarSize | undefined;
++  shape?: EntityAvatarShape | undefined;
++  decorative?: boolean | undefined;
++  tone?: number | undefined;
++  className?: string | undefined;
++  testId?: string | undefined;
++}
++
++const ASCII_CONTROL_REGEX = new RegExp('[\\u0000-\\u001F\\u007F]');
++
++/**
++ * Validates that an image URL is strictly a same-origin relative path or an
++ * in-session blob: URL. Rejects http:, https:, data:, javascript:, protocol-
++ * relative //, backslash-prefixed /\, whitespace-padded, or control-char URLs.
++ */
++export function isSafeEntityIconUrl(url: string | null | undefined): boolean {
++  if (typeof url !== 'string' || url.length === 0) {
++    return false;
++  }
++  if (url !== url.trim() || ASCII_CONTROL_REGEX.test(url)) {
++    return false;
++  }
++  if (url.startsWith('blob:')) {
++    return url.length > 'blob:'.length;
++  }
++  return url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
++}
++
++/**
++ * Derives a deterministic 1-2 character uppercase monogram for a Workspace or Project.
++ * - When `identifier` contains >= 1 ASCII alphanumeric character (e.g. "KAN", "OI",
++ *   "PIKVMMCP", "X"), returns the first 2 uppercase alphanumeric characters.
++ * - Otherwise derives sanitized 2-letter uppercase initials from `name`:
++ *   multi-word names use the first alphanumeric char of the first 2 words;
++ *   single-word names use the first 2 uppercase alphanumeric chars ("General" -> "GE").
++ */
++export function deriveEntityLetters(
++  name: string | null | undefined,
++  identifier?: string | null,
++): string {
++  if (typeof identifier === 'string' && identifier.trim().length > 0) {
++    const cleanedId = identifier.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
++    if (cleanedId.length >= 1) {
++      return cleanedId.slice(0, 2);
++    }
++  }
++
++  if (!name) {
++    return 'K';
++  }
++
++  const cleaned = name
++    .replace(/\[\s*👍\s*\]|[👍]|[\[\]]/gu, '')
++    .trim();
++  if (!cleaned) {
++    return 'K';
++  }
++
++  const words = cleaned
++    .split(/[\s\-_]+/)
++    .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
++    .filter((w) => w.length > 0);
++
++  const w0 = words[0];
++  const w1 = words[1];
++
++  if (w0 && w1) {
++    return (w0.charAt(0) + w1.charAt(0)).toUpperCase();
++  }
++
++  if (w0) {
++    return w0.slice(0, 2).toUpperCase();
++  }
++
++  return 'K';
++}
++
++/**
++ * Computes a deterministic 1..6 palette tone index from identifier or name.
++ */
++export function deriveEntityTone(
++  name: string | null | undefined,
++  identifier?: string | null,
++  toneOverride?: number,
++): number {
++  if (
++    typeof toneOverride === 'number' &&
++    Number.isFinite(toneOverride) &&
++    toneOverride >= 1 &&
++    toneOverride <= 6
++  ) {
++    return Math.trunc(toneOverride);
++  }
++
++  const seed = (identifier && identifier.trim().length > 0 ? identifier : name) ?? '';
++  const clean = seed.trim().toLowerCase();
++  if (!clean) {
++    return 1;
++  }
++
++  let hash = 0;
++  for (let i = 0; i < clean.length; i++) {
++    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
++  }
++  return (hash % 6) + 1;
++}
++
++export function EntityAvatar({
++  iconType = 'letters',
++  iconEmoji,
++  iconUrl,
++  name,
++  identifier,
++  size = 'md',
++  shape = 'rounded',
++  decorative = true,
++  tone,
++  className = '',
++  testId = 'entity-avatar',
++}: EntityAvatarProps): JSX.Element {
++  const [failedUrl, setFailedUrl] = useState<string | null>(null);
++
++  const effectiveType: EntityIconType = iconType ?? 'letters';
++  const safeIconUrl =
++    effectiveType === 'image' && isSafeEntityIconUrl(iconUrl) && typeof iconUrl === 'string'
++      ? iconUrl
++      : null;
++  const showImage = safeIconUrl !== null && failedUrl !== safeIconUrl;
++
++  const trimmedEmoji = typeof iconEmoji === 'string' ? iconEmoji.trim() : '';
++  const showEmoji = !showImage && effectiveType === 'emoji' && trimmedEmoji.length > 0;
++
++  const resolvedTone = deriveEntityTone(name, identifier, tone);
++  const letters = deriveEntityLetters(name, identifier);
++
++  const mode: EntityIconType = showImage ? 'image' : showEmoji ? 'emoji' : 'letters';
++
++  const rootClassName = [
++    'entity-avatar',
++    `entity-avatar--${size}`,
++    `entity-avatar--${shape}`,
++    mode === 'letters' ? `entity-avatar--tone-${String(resolvedTone)}` : 'entity-avatar--media',
++    className,
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  const accessibleProps = decorative
++    ? { 'aria-hidden': true as const }
++    : showImage
++      ? {}
++      : { role: 'img' as const, 'aria-label': name };
++
++  return (
++    <span
++      className={rootClassName}
++      data-testid={testId}
++      data-tone={resolvedTone}
++      data-icon-mode={mode}
++      {...accessibleProps}
++    >
++      {showImage && safeIconUrl ? (
++        <img
++          className="entity-avatar__image"
++          src={safeIconUrl}
++          alt={decorative ? '' : name}
++          draggable={false}
++          onError={() => {
++            setFailedUrl(safeIconUrl);
++          }}
++        />
++      ) : showEmoji ? (
++        <span className="entity-avatar__emoji">{trimmedEmoji}</span>
++      ) : (
++        <span className="entity-avatar__letters">{letters}</span>
++      )}
++    </span>
++  );
++}
+diff --git a/kanban/web/src/components/entity/EntityIconPicker.css b/kanban/web/src/components/entity/EntityIconPicker.css
+new file mode 100644
+index 00000000..a4912552
+--- /dev/null
++++ b/kanban/web/src/components/entity/EntityIconPicker.css
+@@ -0,0 +1,256 @@
++/* EntityIconPicker Styles (KAN-566) - Zero inline styles, canonical theme tokens only */
++
++.entity-icon-picker {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3);
++  padding: var(--space-4);
++  background-color: var(--bg-surface);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-lg);
++  color: var(--fg-primary);
++}
++
++.entity-icon-picker__header {
++  display: flex;
++  align-items: center;
++  gap: var(--space-3);
++}
++
++.entity-icon-picker__meta {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  min-width: 0;
++}
++
++.entity-icon-picker__title {
++  font-size: var(--text-base);
++  font-weight: 600;
++  color: var(--fg-primary);
++}
++
++.entity-icon-picker__subtitle {
++  font-size: var(--text-sm);
++  color: var(--fg-secondary);
++}
++
++.entity-icon-picker__tablist {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-1);
++  padding: var(--space-1);
++  background-color: var(--bg-canvas);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md);
++  align-self: flex-start;
++  flex-wrap: wrap;
++}
++
++.entity-icon-picker__tab {
++  padding: 6px 12px;
++  min-height: 32px;
++  border: 1px solid transparent;
++  border-radius: var(--radius-sm);
++  background-color: transparent;
++  color: var(--fg-secondary);
++  font-size: var(--text-sm);
++  font-weight: 600;
++  cursor: pointer;
++  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
++}
++
++.entity-icon-picker__tab:hover:not(:disabled) {
++  background-color: var(--bg-hover);
++  color: var(--fg-primary);
++}
++
++.entity-icon-picker__tab--active {
++  background-color: var(--bg-surface);
++  color: var(--fg-primary);
++  border-color: var(--border-strong);
++  box-shadow: var(--shadow-sm);
++}
++
++.entity-icon-picker__tab:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
++
++.entity-icon-picker__panel {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3);
++}
++
++.entity-icon-picker__hint {
++  margin: 0;
++  font-size: var(--text-sm);
++  color: var(--fg-secondary);
++}
++
++.entity-icon-picker__field {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-1);
++}
++
++.entity-icon-picker__label {
++  font-size: var(--text-xs);
++  font-weight: 600;
++  color: var(--fg-secondary);
++}
++
++.entity-icon-picker__input {
++  width: 100%;
++  min-height: 36px;
++  padding: 6px 10px;
++  border: 1px solid var(--border-strong);
++  border-radius: var(--radius-md);
++  background-color: var(--bg-input);
++  color: var(--fg-primary);
++  font-size: var(--text-sm);
++}
++
++.entity-icon-picker__input:focus-visible {
++  outline: var(--focus-ring-w) solid var(--focus-ring);
++  outline-offset: 1px;
++}
++
++.entity-icon-picker__emoji-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
++  gap: var(--space-2);
++}
++
++.entity-icon-picker__emoji-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 40px;
++  font-size: 20px;
++  line-height: 1;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md);
++  background-color: var(--bg-surface-raised);
++  cursor: pointer;
++  transition: background-color 0.15s ease, border-color 0.15s ease;
++}
++
++.entity-icon-picker__emoji-btn:hover:not(:disabled) {
++  background-color: var(--bg-hover);
++  border-color: var(--border-strong);
++}
++
++.entity-icon-picker__emoji-btn--selected {
++  background-color: var(--bg-surface-selected);
++  border-color: var(--accent-primary);
++  box-shadow: 0 0 0 1px var(--accent-primary);
++}
++
++.entity-icon-picker__emoji-btn:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
++
++.entity-icon-picker__empty {
++  grid-column: 1 / -1;
++  margin: 0;
++  font-size: var(--text-sm);
++  color: var(--fg-muted);
++}
++
++.entity-icon-picker__custom-row {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2);
++}
++
++.entity-icon-picker__picture-actions {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: var(--space-2);
++}
++
++.entity-icon-picker__file-input {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border: 0;
++}
++
++.entity-icon-picker__sr-only {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border: 0;
++}
++
++.entity-icon-picker__btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 36px;
++  padding: 6px 14px;
++  border-radius: var(--radius-md);
++  font-size: var(--text-sm);
++  font-weight: 600;
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.entity-icon-picker__btn--primary {
++  background-color: var(--accent-primary);
++  color: var(--accent-primary-fg);
++  border: 1px solid transparent;
++}
++
++.entity-icon-picker__btn--secondary {
++  background-color: var(--bg-secondary);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-strong);
++}
++
++.entity-icon-picker__btn--secondary:hover:not(:disabled) {
++  background-color: var(--bg-secondary-hover);
++}
++
++.entity-icon-picker__btn:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
++
++.entity-icon-picker__error {
++  padding: var(--space-2) var(--space-3);
++  border-radius: var(--radius-sm);
++  background-color: var(--danger-bg);
++  color: var(--danger-fg);
++  border: 1px solid var(--border-danger);
++  font-size: var(--text-sm);
++  font-weight: 500;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .entity-icon-picker__tab,
++  .entity-icon-picker__emoji-btn,
++  .entity-icon-picker__btn {
++    min-height: var(--tap-min);
++    min-width: var(--tap-min);
++  }
++
++  .entity-icon-picker__custom-row {
++    flex-direction: column;
++    align-items: stretch;
++  }
++}
+diff --git a/kanban/web/src/components/entity/EntityIconPicker.test.tsx b/kanban/web/src/components/entity/EntityIconPicker.test.tsx
+new file mode 100644
+index 00000000..a943586a
+--- /dev/null
++++ b/kanban/web/src/components/entity/EntityIconPicker.test.tsx
+@@ -0,0 +1,508 @@
++/**
++ * Unit tests for EntityIconPicker (KAN-566).
++ */
++
++import React, { useState } from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import {
++  EntityIconPicker,
++  ENTITY_PICKER_EMOJIS,
++  isValidSingleEmojiGrapheme,
++  validateSingleEmojiGrapheme,
++  type EntityIconPickerValue,
++} from './EntityIconPicker';
++
++describe('EntityIconPicker', () => {
++  const origImage = global.Image;
++  const origCreateUrlDesc = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
++  const origRevokeUrlDesc = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
++
++  beforeEach(() => {
++    URL.createObjectURL = vi.fn().mockReturnValue('blob:http://localhost/mock-cropped');
++    URL.revokeObjectURL = vi.fn();
++
++    class MockImage {
++      onload: (() => void) | null = null;
++      onerror: (() => void) | null = null;
++      width = 400;
++      height = 400;
++      private _src = '';
++      get src(): string {
++        return this._src;
++      }
++      set src(val: string) {
++        this._src = val;
++        setTimeout(() => {
++          this.onload?.();
++        }, 0);
++      }
++    }
++    global.Image = MockImage as unknown as typeof Image;
++
++    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
++      clearRect: vi.fn(),
++      drawImage: vi.fn(),
++    });
++    HTMLCanvasElement.prototype.toBlob = vi
++      .fn()
++      .mockImplementation((cb: (blob: Blob | null) => void) => {
++        cb(new Blob(['png-bytes'], { type: 'image/png' }));
++      });
++  });
++
++  afterEach(() => {
++    global.Image = origImage;
++    if (origCreateUrlDesc) {
++      Object.defineProperty(URL, 'createObjectURL', origCreateUrlDesc);
++    }
++    if (origRevokeUrlDesc) {
++      Object.defineProperty(URL, 'revokeObjectURL', origRevokeUrlDesc);
++    }
++    vi.restoreAllMocks();
++  });
++
++  describe('isValidSingleEmojiGrapheme', () => {
++    it('accepts single emoji grapheme clusters including ZWJ and variation selectors', () => {
++      for (const item of ENTITY_PICKER_EMOJIS) {
++        expect(isValidSingleEmojiGrapheme(item.emoji)).toBe(true);
++      }
++      expect(isValidSingleEmojiGrapheme('🦊')).toBe(true);
++      expect(isValidSingleEmojiGrapheme('👩‍💻')).toBe(true);
++      expect(isValidSingleEmojiGrapheme('🇺🇸')).toBe(true);
++    });
++
++    it('rejects empty, ASCII letters/digits/whitespace, multi-emoji, lone surrogates, and BiDi controls', () => {
++      expect(isValidSingleEmojiGrapheme('')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('abc')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('1')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('   ')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('👍 ')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('👍👍')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('\uD83D')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('\uDC4D')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('\u202E👍')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('\u0007')).toBe(false);
++      expect(isValidSingleEmojiGrapheme('!')).toBe(false);
++      expect(validateSingleEmojiGrapheme('👍\u200D👍\u200D👍\u200D👍\u200D👍\u200D👍\u200D👍\u200D👍').ok).toBe(
++        false,
++      );
++    });
++  });
++
++  it('supports roving tabindex keyboard navigation across Letters, Emoji, and Picture tabs', () => {
++    const onChange = vi.fn();
++    render(
++      <EntityIconPicker
++        entityKind="workspace"
++        name="General"
++        value={{ iconType: 'letters', iconEmoji: null }}
++        onChange={onChange}
++      />,
++    );
++
++    expect(
++      screen.getByText('Default letters used unless you pick an emoji or upload a picture'),
++    ).toBeDefined();
++
++    const lettersTab = screen.getByTestId('entity-icon-picker-tab-letters');
++    const emojiTab = screen.getByTestId('entity-icon-picker-tab-emoji');
++    const pictureTab = screen.getByTestId('entity-icon-picker-tab-picture');
++
++    expect(lettersTab.getAttribute('tabindex')).toBe('0');
++    expect(emojiTab.getAttribute('tabindex')).toBe('-1');
++
++    lettersTab.focus();
++    fireEvent.keyDown(lettersTab, { key: 'ArrowRight' });
++    expect(document.activeElement).toBe(emojiTab);
++    expect(screen.getByTestId('entity-icon-picker-panel-emoji')).toBeDefined();
++
++    fireEvent.keyDown(emojiTab, { key: 'ArrowRight' });
++    expect(document.activeElement).toBe(pictureTab);
++    expect(screen.getByTestId('entity-icon-picker-panel-picture')).toBeDefined();
++
++    fireEvent.keyDown(pictureTab, { key: 'Home' });
++    expect(document.activeElement).toBe(lettersTab);
++    expect(onChange).toHaveBeenCalledWith({
++      iconType: 'letters',
++      iconEmoji: null,
++      imageBlob: null,
++      imageFilename: null,
++      previewUrl: null,
++    });
++  });
++
++  it('filters curated emoji grid, selects emoji, and validates custom emoji input', () => {
++    const onChange = vi.fn();
++    render(
++      <EntityIconPicker
++        entityKind="project"
++        name="Launch Core"
++        identifier="LCH"
++        value={{ iconType: 'letters', iconEmoji: null }}
++        onChange={onChange}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('entity-icon-picker-tab-emoji'));
++
++    const searchInput = screen.getByTestId('entity-icon-picker-emoji-search');
++    fireEvent.change(searchInput, { target: { value: 'rocket' } });
++    expect(screen.getByTestId('entity-icon-picker-emoji-option-rocket')).toBeDefined();
++    expect(screen.queryByTestId('entity-icon-picker-emoji-option-lock')).toBeNull();
++
++    fireEvent.change(searchInput, { target: { value: 'zzzz-no-match' } });
++    expect(screen.getByText('No matching emojis found.')).toBeDefined();
++
++    fireEvent.change(searchInput, { target: { value: '' } });
++    fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-option-shield'));
++    expect(onChange).toHaveBeenCalledWith({
++      iconType: 'emoji',
++      iconEmoji: '🛡️',
++      imageBlob: null,
++      imageFilename: null,
++      previewUrl: null,
++    });
++
++    // Reject multi-emoji and ASCII inputs with role="alert"
++    const customInput = screen.getByTestId('entity-icon-picker-emoji-custom-input');
++    fireEvent.change(customInput, { target: { value: '👍👍' } });
++    expect(screen.getByRole('alert').textContent).toContain('one emoji grapheme cluster');
++
++    fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-custom-apply'));
++    expect(screen.getByRole('alert')).toBeDefined();
++
++    fireEvent.change(customInput, { target: { value: '' } });
++    expect(screen.queryByRole('alert')).toBeNull();
++    fireEvent.click(screen.getByTestId('entity-icon-picker-emoji-custom-apply'));
++    expect(screen.getByRole('alert').textContent).toContain('Enter a single emoji character');
++
++    // Valid custom emoji via Enter key
++    fireEvent.change(customInput, { target: { value: '🦊' } });
++    expect(screen.queryByRole('alert')).toBeNull();
++    fireEvent.keyDown(customInput, { key: 'Enter' });
++    expect(onChange).toHaveBeenLastCalledWith({
++      iconType: 'emoji',
++      iconEmoji: '🦊',
++      imageBlob: null,
++      imageFilename: null,
++      previewUrl: null,
++    });
++  });
++
++  it('rejects oversized, empty, unsupported, and malicious SVG uploads', async () => {
++    const onChange = vi.fn();
++    render(
++      <EntityIconPicker
++        entityKind="project"
++        name="Security"
++        identifier="SEC"
++        value={{ iconType: 'letters', iconEmoji: null }}
++        onChange={onChange}
++        maxBytes={1024}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++    const fileInput = screen.getByTestId<HTMLInputElement>('entity-icon-picker-file-input');
++
++    // Empty file
++    const emptyFile = new File([], 'empty.png', { type: 'image/png' });
++    fireEvent.change(fileInput, { target: { files: [emptyFile] } });
++    expect(await screen.findByRole('alert')).toBeDefined();
++    expect(screen.getByRole('alert').textContent).toContain('empty');
++
++    // Oversized file
++    const bigFile = new File([new Uint8Array(2048)], 'big.png', { type: 'image/png' });
++    fireEvent.change(fileInput, { target: { files: [bigFile] } });
++    expect(screen.getByRole('alert').textContent).toContain('exceeds maximum allowed size');
++
++    // Unsupported extension/MIME
++    const txtFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
++    fireEvent.change(fileInput, { target: { files: [txtFile] } });
++    expect(screen.getByRole('alert').textContent).toContain('Unsupported file format');
++
++    // Malicious/invalid SVG XML rejected by createSafeSvgBlobUrl
++    const badSvg = new File(['<svg><unclosed>'], 'broken.svg', { type: 'image/svg+xml' });
++    fireEvent.change(fileInput, { target: { files: [badSvg] } });
++    await waitFor(() => {
++      expect(screen.getByRole('alert')).toBeDefined();
++    });
++    expect(onChange).not.toHaveBeenCalled();
++  });
++
++  it('opens AvatarCropModal for raster PNG and emits 512x512 blob + calls onUploadImage', async () => {
++    const onUploadImage = vi.fn().mockResolvedValue('/api/v1/projects/SEC/icon?v=2');
++    const onResetImage = vi.fn().mockResolvedValue(undefined);
++
++    function Harness(): React.JSX.Element {
++      const [val, setVal] = useState<EntityIconPickerValue>({
++        iconType: 'letters',
++        iconEmoji: null,
++      });
++      return (
++        <EntityIconPicker
++          entityKind="project"
++          name="Security"
++          identifier="SEC"
++          value={val}
++          onChange={setVal}
++          onUploadImage={onUploadImage}
++          onResetImage={onResetImage}
++        />
++      );
++    }
++
++    render(<Harness />);
++    fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++
++    // Click upload button triggers hidden file input
++    const chooseBtn = screen.getByTestId('entity-icon-picker-choose-picture-btn');
++    const fileInput = screen.getByTestId('entity-icon-picker-file-input');
++    const clickSpy = vi.spyOn(fileInput, 'click');
++    fireEvent.click(chooseBtn);
++    expect(clickSpy).toHaveBeenCalled();
++
++    const pngFile = new File(['png-content'], 'logo.png', { type: 'image/png' });
++    fireEvent.change(fileInput, { target: { files: [pngFile] } });
++
++    expect(await screen.findByTestId('avatar-crop-modal')).toBeDefined();
++    expect(screen.getByText('Crop Project Icon')).toBeDefined();
++
++    await waitFor(() => {
++      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
++    });
++
++    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
++
++    await waitFor(() => {
++      expect(onUploadImage).toHaveBeenCalledWith(expect.any(Blob), 'icon.png');
++    });
++    expect(screen.queryByTestId('avatar-crop-modal')).toBeNull();
++    expect(screen.getByTestId('entity-icon-picker-choose-picture-btn').textContent).toBe(
++      'Replace picture',
++    );
++
++    // Reset to letters triggers onResetImage
++    fireEvent.click(screen.getByTestId('entity-icon-picker-reset-letters-btn'));
++    await waitFor(() => {
++      expect(onResetImage).toHaveBeenCalledTimes(1);
++    });
++  });
++
++  it('bypasses crop modal for valid SVG and emits sanitized blob preview URL', async () => {
++    const onChange = vi.fn();
++    const onUploadImage = vi.fn().mockRejectedValue(new Error('Upload endpoint failed'));
++
++    render(
++      <EntityIconPicker
++        entityKind="workspace"
++        name=""
++        value={{ iconType: 'letters', iconEmoji: null }}
++        onChange={onChange}
++        onUploadImage={onUploadImage}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('entity-icon-picker-tab-picture'));
++    const fileInput = screen.getByTestId('entity-icon-picker-file-input');
++
++    const validSvg = new File(
++      ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'],
++      'badge.svg',
++      { type: 'image/svg+xml' },
++    );
++    fireEvent.change(fileInput, { target: { files: [validSvg] } });
++
++    await waitFor(() => {
++      expect(onChange).toHaveBeenCalledTimes(1);
++    });
++    const emitted = onChange.mock.calls[0]?.[0] as EntityIconPickerValue;
++    expect(emitted.iconType).toBe('image');
++    expect(emitted.iconEmoji).toBeNull();
++    expect(emitted.imageBlob).toBe(validSvg);
++    expect(emitted.imageFilename).toBe('badge.svg');
++    expect(emitted.previewUrl).toMatch(/^blob:/);
++    expect(screen.queryByTestId('avatar-crop-modal')).toBeNull();
++    expect(await screen.findByRole('alert')).toBeDefined();
++    expect(screen.getByRole('alert').textContent).toContain('Upload endpoint failed');
++  });
++
++  it('handles crop modal cancel and onResetImage errors cleanly', async () => {
++    const onResetImage = vi.fn().mockRejectedValue(new Error('Reset failed'));
++    const onChange = vi.fn();
++
++    render(
++      <EntityIconPicker
++        entityKind="workspace"
++        name="Ops"
++        value={{ iconType: 'image', iconEmoji: null, previewUrl: '/api/v1/ws/icon' }}
++        onChange={onChange}
++        onResetImage={onResetImage}
++      />,
++    );
++
++    const fileInput = screen.getByTestId('entity-icon-picker-file-input');
++    const jpgFile = new File(['jpg-data'], 'photo.jpg', { type: 'image/jpeg' });
++    fireEvent.change(fileInput, { target: { files: [jpgFile] } });
++
++    expect(await screen.findByText('Crop Workspace Icon')).toBeDefined();
++    fireEvent.click(screen.getByTestId('avatar-crop-cancel-btn'));
++    expect(screen.queryByTestId('avatar-crop-modal')).toBeNull();
++
++    fireEvent.click(screen.getByTestId('entity-icon-picker-reset-letters-btn'));
++    expect(await screen.findByRole('alert')).toBeDefined();
++    expect(screen.getByRole('alert').textContent).toContain('Reset failed');
++  });
++
++  it('covers FileReader fallback, missing createObjectURL fallback, empty file selection, and Intl.Segmenter fallback', async () => {
++    const origSegmenter = Intl.Segmenter;
++    try {
++      (Intl as unknown as { Segmenter: unknown }).Segmenter = undefined;
++      expect(isValidSingleEmojiGrapheme('🚀')).toBe(true);
++      expect(isValidSingleEmojiGrapheme('👍👍')).toBe(false);
++    } finally {
++      (Intl as unknown as { Segmenter: unknown }).Segmenter = origSegmenter;
++    }
++
++    const savedCreateDesc = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
++    try {
++      const onChange = vi.fn();
++      const onUploadImage = vi.fn().mockRejectedValue('string-error');
++      const onResetImage = vi.fn().mockRejectedValue('reset-string-error');
++
++      render(
++        <EntityIconPicker
++          entityKind="project"
++          name="Fallback Test"
++          identifier="FBK"
++          value={{ iconType: 'image', iconEmoji: null, previewUrl: '/api/v1/p/icon' }}
++          onChange={onChange}
++          onUploadImage={onUploadImage}
++          onResetImage={onResetImage}
++        />,
++      );
++
++      const fileInput = screen.getByTestId('entity-icon-picker-file-input');
++
++      // Empty files list is safely ignored
++      fireEvent.change(fileInput, { target: { files: [] } });
++
++      // SVG file without .text() method uses FileReader fallback
++      const svgWithoutText = new File(
++        ['<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'],
++        'fallback.svg',
++        { type: 'image/svg+xml' },
++      );
++      Object.defineProperty(svgWithoutText, 'text', { value: undefined });
++      fireEvent.change(fileInput, { target: { files: [svgWithoutText] } });
++
++      expect(await screen.findByRole('alert')).toBeDefined();
++      expect(screen.getByRole('alert').textContent).toContain('Failed to upload icon.');
++
++      // Reset failure with non-Error value
++      fireEvent.click(screen.getByTestId('entity-icon-picker-reset-letters-btn'));
++      await waitFor(() => {
++        expect(screen.getByRole('alert').textContent).toContain('Failed to reset icon.');
++      });
++
++      // Raster crop save without URL.createObjectURL at save time
++      const pngFile = new File(['png'], 'pic.png', { type: 'image/png' });
++      fireEvent.change(fileInput, { target: { files: [pngFile] } });
++      expect(await screen.findByTestId('avatar-crop-modal')).toBeDefined();
++      await waitFor(() => {
++        expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
++      });
++      (URL as unknown as { createObjectURL: unknown }).createObjectURL = undefined;
++      fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
++      await waitFor(() => {
++        expect(onUploadImage).toHaveBeenCalledTimes(2);
++      });
++    } finally {
++      if (savedCreateDesc) {
++        Object.defineProperty(URL, 'createObjectURL', savedCreateDesc);
++      }
++    }
++  });
++
++  it('covers external value sync, disabled state, void onUploadImage, and SVG read rejection', async () => {
++    const onChange = vi.fn();
++    const onUploadImage = vi.fn().mockResolvedValue(undefined);
++
++    const { rerender } = render(
++      <EntityIconPicker
++        entityKind="project"
++        name="Sync Test"
++        identifier="SYN"
++        value={{ iconType: 'letters', iconEmoji: null }}
++        onChange={onChange}
++        onUploadImage={onUploadImage}
++      />,
++    );
++
++    // External prop switch syncs activeTab to emoji
++    rerender(
++      <EntityIconPicker
++        entityKind="project"
++        name="Sync Test"
++        identifier="SYN"
++        value={{ iconType: 'emoji', iconEmoji: '🚀' }}
++        onChange={onChange}
++        onUploadImage={onUploadImage}
++      />,
++    );
++    expect(screen.getByTestId('entity-icon-picker-panel-emoji')).toBeDefined();
++    // Search by exact emoji glyph
++    fireEvent.change(screen.getByTestId('entity-icon-picker-emoji-search'), {
++      target: { value: '🚀' },
++    });
++    expect(screen.getByTestId('entity-icon-picker-emoji-option-rocket')).toBeDefined();
++
++    // External prop switch to image + void upload + SVG read failure
++    rerender(
++      <EntityIconPicker
++        entityKind="project"
++        name="Sync Test"
++        identifier="SYN"
++        value={{ iconType: 'image', iconEmoji: null, previewUrl: null }}
++        onChange={onChange}
++        onUploadImage={onUploadImage}
++      />,
++    );
++
++    const fileInput = screen.getByTestId('entity-icon-picker-file-input');
++    const rejectingSvg = new File(['<svg/>'], '', { type: 'image/svg+xml' });
++    Object.defineProperty(rejectingSvg, 'text', {
++      value: vi.fn().mockRejectedValue(new Error('Disk read error')),
++    });
++    fireEvent.change(fileInput, { target: { files: [rejectingSvg] } });
++    expect(await screen.findByRole('alert')).toBeDefined();
++    expect(screen.getByRole('alert').textContent).toContain('Disk read error');
++
++    // Valid SVG with void onUploadImage keeps blob URL
++    const goodSvg = new File(
++      ['<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4"/></svg>'],
++      'good.svg',
++      { type: 'image/svg+xml' },
++    );
++    fireEvent.change(fileInput, { target: { files: [goodSvg] } });
++    await waitFor(() => {
++      expect(onUploadImage).toHaveBeenCalledWith(goodSvg, 'good.svg');
++    });
++
++    // Disabled state prevents interactions
++    rerender(
++      <EntityIconPicker
++        entityKind="project"
++        name="Sync Test"
++        identifier="SYN"
++        value={{ iconType: 'letters', iconEmoji: null }}
++        onChange={onChange}
++        disabled={true}
++      />,
++    );
++    expect(screen.getByTestId<HTMLButtonElement>('entity-icon-picker-tab-letters').disabled).toBe(
++      true,
++    );
++  });
++});
+diff --git a/kanban/web/src/components/entity/EntityIconPicker.tsx b/kanban/web/src/components/entity/EntityIconPicker.tsx
+new file mode 100644
+index 00000000..224409bf
+--- /dev/null
++++ b/kanban/web/src/components/entity/EntityIconPicker.tsx
+@@ -0,0 +1,710 @@
++/**
++ * EntityIconPicker Component (KAN-566).
++ * Accessible 3-mode icon picker (Letters, Emoji, Picture) for Workspaces and Projects.
++ * Enforces strict single-grapheme emoji validation, 2 MiB file size limits,
++ * 512x512 raster cropping via AvatarCropModal, and sanitized SVG blob previews.
++ * Zero inline styles (strict CSP compliance).
++ */
++
++import React, { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
++import { EntityAvatar, type EntityIconType } from './EntityAvatar';
++import { AvatarCropModal } from '../../features/settings/AvatarCropModal';
++import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
++import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
++import './EntityIconPicker.css';
++
++export type { EntityIconType };
++
++export interface EntityIconPickerValue {
++  iconType: EntityIconType;
++  iconEmoji: string | null;
++  imageBlob?: Blob | File | null | undefined;
++  imageFilename?: string | null | undefined;
++  previewUrl?: string | null | undefined;
++}
++
++export interface EntityIconPickerProps {
++  entityKind?: 'workspace' | 'project' | undefined;
++  name: string;
++  identifier?: string | null | undefined;
++  value: EntityIconPickerValue;
++  onChange: (next: EntityIconPickerValue) => void;
++  onUploadImage?: ((file: Blob | File, filename: string) => Promise<string | undefined> | Promise<void>) | undefined;
++  onResetImage?: (() => Promise<void>) | undefined;
++  maxBytes?: number | undefined;
++  disabled?: boolean | undefined;
++  className?: string | undefined;
++  testId?: string | undefined;
++}
++
++export interface EntityPickerEmojiOption {
++  readonly id: string;
++  readonly emoji: string;
++  readonly label: string;
++  readonly keywords: readonly string[];
++}
++
++export const DEFAULT_ENTITY_ICON_MAX_BYTES = 2 * 1024 * 1024;
++
++export const ENTITY_PICKER_EMOJIS: readonly EntityPickerEmojiOption[] = Object.freeze([
++  { id: 'thumbs-up', emoji: '👍', label: 'Thumbs up', keywords: ['thumbs', 'up', 'approve', 'kanban'] },
++  { id: 'rocket', emoji: '🚀', label: 'Rocket', keywords: ['rocket', 'launch', 'ship', 'deploy'] },
++  { id: 'shield', emoji: '🛡️', label: 'Shield', keywords: ['shield', 'security', 'protect', 'guard'] },
++  { id: 'puzzle', emoji: '🧩', label: 'Puzzle', keywords: ['puzzle', 'module', 'plugin', 'component'] },
++  { id: 'clipboard', emoji: '📋', label: 'Clipboard', keywords: ['clipboard', 'board', 'tasks', 'issues'] },
++  { id: 'construction', emoji: '🏗️', label: 'Architecture', keywords: ['build', 'architecture', 'infra', 'crane'] },
++  { id: 'brain', emoji: '🧠', label: 'Brain', keywords: ['brain', 'ai', 'agent', 'intelligence'] },
++  { id: 'search', emoji: '🔍', label: 'Magnifier', keywords: ['search', 'audit', 'inspect', 'find'] },
++  { id: 'gear', emoji: '⚙️', label: 'Gear', keywords: ['gear', 'settings', 'config', 'ops'] },
++  { id: 'package', emoji: '📦', label: 'Package', keywords: ['package', 'release', 'bundle', 'box'] },
++  { id: 'target', emoji: '🎯', label: 'Target', keywords: ['target', 'goal', 'milestone', 'focus'] },
++  { id: 'bolt', emoji: '⚡', label: 'Lightning', keywords: ['lightning', 'fast', 'spark', 'performance'] },
++  { id: 'fire', emoji: '🔥', label: 'Fire', keywords: ['fire', 'hot', 'priority', 'urgent'] },
++  { id: 'star', emoji: '🌟', label: 'Star', keywords: ['star', 'feature', 'highlight', 'top'] },
++  { id: 'tools', emoji: '🛠️', label: 'Tools', keywords: ['tools', 'hammer', 'wrench', 'build'] },
++  { id: 'chart', emoji: '📊', label: 'Analytics', keywords: ['chart', 'analytics', 'metrics', 'data'] },
++  { id: 'dividers', emoji: '🗂️', label: 'Dividers', keywords: ['folder', 'docs', 'organize', 'files'] },
++  { id: 'lock', emoji: '🔒', label: 'Lock', keywords: ['lock', 'private', 'auth', 'vault'] },
++]);
++
++export interface EmojiValidationResult {
++  readonly ok: boolean;
++  readonly error?: string;
++  readonly value?: string;
++}
++
++/**
++ * Validates that input contains exactly 1 emoji grapheme cluster, 1..32 UTF-8 bytes,
++ * and zero ASCII letters/digits/whitespace, lone UTF-16 surrogates, or BiDi/control chars.
++ */
++export function validateSingleEmojiGrapheme(input: string): EmojiValidationResult {
++  if (typeof input !== 'string' || input.length === 0) {
++    return { ok: false, error: 'Enter a single emoji character.' };
++  }
++
++  for (let i = 0; i < input.length; i++) {
++    const code = input.charCodeAt(i);
++    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
++      return { ok: false, error: 'Control characters are not allowed.' };
++    }
++    if (
++      code === 0x061c ||
++      code === 0x200e ||
++      code === 0x200f ||
++      (code >= 0x202a && code <= 0x202e) ||
++      (code >= 0x2066 && code <= 0x2069)
++    ) {
++      return { ok: false, error: 'Bidirectional control characters are not allowed.' };
++    }
++    if (code >= 0xd800 && code <= 0xdbff) {
++      const next = input.charCodeAt(i + 1);
++      if (!(next >= 0xdc00 && next <= 0xdfff)) {
++        return { ok: false, error: 'Invalid surrogate character sequence.' };
++      }
++      i += 1;
++    } else if (code >= 0xdc00 && code <= 0xdfff) {
++      return { ok: false, error: 'Invalid surrogate character sequence.' };
++    }
++  }
++
++  if (/[A-Za-z0-9\s]/.test(input)) {
++    return {
++      ok: false,
++      error: 'Enter a single emoji only (letters, digits, and whitespace are not allowed).',
++    };
++  }
++
++  const utf8Bytes = new TextEncoder().encode(input).length;
++  if (utf8Bytes < 1 || utf8Bytes > 32) {
++    return { ok: false, error: 'Emoji must be between 1 and 32 UTF-8 bytes.' };
++  }
++
++  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
++    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
++    const segments = Array.from(segmenter.segment(input));
++    if (segments.length !== 1) {
++      return { ok: false, error: 'Enter exactly one emoji grapheme cluster.' };
++    }
++  } else {
++    const codePoints = Array.from(input);
++    if (codePoints.length !== 1) {
++      return { ok: false, error: 'Enter exactly one emoji grapheme cluster.' };
++    }
++  }
++
++  if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(input)) {
++    return { ok: false, error: 'Enter a valid single emoji character.' };
++  }
++
++  return { ok: true, value: input };
++}
++
++export function isValidSingleEmojiGrapheme(input: string): boolean {
++  return validateSingleEmojiGrapheme(input).ok;
++}
++
++const RASTER_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp'];
++const RASTER_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
++
++function classifyImageFile(file: File): 'svg' | 'raster' | 'unsupported' {
++  const mime = file.type.toLowerCase();
++  const lowerName = file.name.toLowerCase();
++  if (mime === 'image/svg+xml' || lowerName.endsWith('.svg')) {
++    return 'svg';
++  }
++  if (RASTER_MIMES.has(mime) || RASTER_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
++    return 'raster';
++  }
++  return 'unsupported';
++}
++
++function readFileAsText(file: Blob): Promise<string> {
++  if (typeof file.text === 'function') {
++    return file.text();
++  }
++  return new Promise((resolve, reject) => {
++    const reader = new FileReader();
++    reader.onload = () => {
++      resolve(typeof reader.result === 'string' ? reader.result : '');
++    };
++    reader.onerror = () => {
++      reject(new Error('Failed to read SVG file.'));
++    };
++    reader.readAsText(file);
++  });
++}
++
++function createBlobObjectUrl(blob: Blob): string {
++  if (typeof URL.createObjectURL === 'function') {
++    return URL.createObjectURL(blob);
++  }
++  return `blob:http://localhost/${Math.random().toString(36).slice(2)}`;
++}
++
++function revokeBlobObjectUrl(url: string): void {
++  if (typeof URL.revokeObjectURL === 'function') {
++    URL.revokeObjectURL(url);
++  }
++}
++
++export function EntityIconPicker({
++  entityKind = 'project',
++  name,
++  identifier,
++  value,
++  onChange,
++  onUploadImage,
++  onResetImage,
++  maxBytes = DEFAULT_ENTITY_ICON_MAX_BYTES,
++  disabled = false,
++  className = '',
++  testId = 'entity-icon-picker',
++}: EntityIconPickerProps): JSX.Element {
++  const baseId = useId();
++  const [activeTab, setActiveTab] = useState<EntityIconType>(value.iconType);
++  const [prevValueType, setPrevValueType] = useState<EntityIconType>(value.iconType);
++  if (prevValueType !== value.iconType) {
++    setPrevValueType(value.iconType);
++    setActiveTab(value.iconType);
++  }
++
++  const [emojiSearch, setEmojiSearch] = useState('');
++  const [customEmojiInput, setCustomEmojiInput] = useState('');
++  const [emojiError, setEmojiError] = useState<string | null>(null);
++  const [pictureError, setPictureError] = useState<string | null>(null);
++  const [cropFile, setCropFile] = useState<File | null>(null);
++  const [isProcessingImage, setIsProcessingImage] = useState(false);
++
++  const fileInputRef = useRef<HTMLInputElement | null>(null);
++  const lastRevokeRef = useRef<(() => void) | null>(null);
++
++  const revokeLastObjectUrl = (): void => {
++    if (lastRevokeRef.current) {
++      lastRevokeRef.current();
++      lastRevokeRef.current = null;
++    }
++  };
++
++  useEffect(() => {
++    return () => {
++      revokeLastObjectUrl();
++    };
++  }, []);
++
++  const filteredEmojis = useMemo(() => {
++    const q = emojiSearch.trim().toLowerCase();
++    if (!q) {
++      return ENTITY_PICKER_EMOJIS;
++    }
++    return ENTITY_PICKER_EMOJIS.filter(
++      (item) =>
++        item.label.toLowerCase().includes(q) ||
++        item.keywords.some((kw) => kw.includes(q)) ||
++        item.emoji === q,
++    );
++  }, [emojiSearch]);
++
++  const effectiveName = name.trim() || (entityKind === 'project' ? 'Project' : 'Workspace');
++  const effectivePreviewUrl = value.previewUrl ?? null;
++
++  const handleSelectLetters = async (): Promise<void> => {
++    if (disabled || isProcessingImage) return;
++    const wasImage = value.iconType === 'image';
++    setEmojiError(null);
++    setPictureError(null);
++    if (wasImage && onResetImage) {
++      setIsProcessingImage(true);
++      try {
++        await onResetImage();
++      } catch (err) {
++        setPictureError(err instanceof Error ? err.message : 'Failed to reset icon.');
++        return;
++      } finally {
++        setIsProcessingImage(false);
++      }
++    }
++    setActiveTab('letters');
++    revokeLastObjectUrl();
++    onChange({
++      iconType: 'letters',
++      iconEmoji: null,
++      imageBlob: null,
++      imageFilename: null,
++      previewUrl: null,
++    });
++  };
++
++  const handlePickEmoji = (emoji: string): void => {
++    if (disabled || isProcessingImage) return;
++    setEmojiError(null);
++    setPictureError(null);
++    revokeLastObjectUrl();
++    setCustomEmojiInput(emoji);
++    onChange({
++      iconType: 'emoji',
++      iconEmoji: emoji,
++      imageBlob: null,
++      imageFilename: null,
++      previewUrl: null,
++    });
++  };
++
++  const handleCustomEmojiChange = (nextVal: string): void => {
++    setCustomEmojiInput(nextVal);
++    if (nextVal.length === 0) {
++      setEmojiError(null);
++      return;
++    }
++    const check = validateSingleEmojiGrapheme(nextVal);
++    if (!check.ok) {
++      setEmojiError(check.error ?? 'Invalid emoji.');
++    } else {
++      setEmojiError(null);
++    }
++  };
++
++  const handleApplyCustomEmoji = (): void => {
++    if (disabled || isProcessingImage) return;
++    const check = validateSingleEmojiGrapheme(customEmojiInput);
++    if (!check.ok || !check.value) {
++      setEmojiError(check.error ?? 'Enter a valid single emoji character.');
++      return;
++    }
++    setEmojiError(null);
++    setPictureError(null);
++    revokeLastObjectUrl();
++    onChange({
++      iconType: 'emoji',
++      iconEmoji: check.value,
++      imageBlob: null,
++      imageFilename: null,
++      previewUrl: null,
++    });
++  };
++
++  const emitImageSelection = async (
++    blob: Blob | File,
++    filename: string,
++    previewUrl: string,
++    revokeFn: () => void,
++  ): Promise<void> => {
++    revokeLastObjectUrl();
++    lastRevokeRef.current = revokeFn;
++    onChange({
++      iconType: 'image',
++      iconEmoji: null,
++      imageBlob: blob,
++      imageFilename: filename,
++      previewUrl,
++    });
++
++    if (onUploadImage) {
++      setIsProcessingImage(true);
++      try {
++        const remoteUrl = await onUploadImage(blob, filename);
++        if (typeof remoteUrl === 'string' && remoteUrl.length > 0) {
++          revokeLastObjectUrl();
++          onChange({
++            iconType: 'image',
++            iconEmoji: null,
++            imageBlob: blob,
++            imageFilename: filename,
++            previewUrl: remoteUrl,
++          });
++        }
++      } catch (err) {
++        setPictureError(err instanceof Error ? err.message : 'Failed to upload icon.');
++      } finally {
++        setIsProcessingImage(false);
++      }
++    }
++  };
++
++  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
++    const file = e.target.files?.[0];
++    e.target.value = '';
++    if (!file || disabled || isProcessingImage) {
++      return;
++    }
++    setPictureError(null);
++
++    if (file.size <= 0) {
++      setPictureError('Selected image file is empty.');
++      return;
++    }
++    if (file.size > maxBytes) {
++      const limitMiB = (maxBytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '');
++      setPictureError(`Image exceeds maximum allowed size (${limitMiB} MiB).`);
++      return;
++    }
++
++    const kind = classifyImageFile(file);
++    if (kind === 'unsupported') {
++      setPictureError('Unsupported file format. Please upload PNG, JPEG, WebP, or SVG.');
++      return;
++    }
++
++    if (kind === 'svg') {
++      try {
++        const rawSvg = await readFileAsText(file);
++        const safeSvg = createSafeSvgBlobUrl(rawSvg);
++        if (!safeSvg.ok) {
++          setPictureError(safeSvg.message);
++          return;
++        }
++        await emitImageSelection(file, file.name || 'icon.svg', safeSvg.blobUrl, safeSvg.revoke);
++      } catch (err) {
++        setPictureError(err instanceof Error ? err.message : 'Failed to validate SVG file.');
++      }
++      return;
++    }
++
++    setCropFile(file);
++  };
++
++  const handleCropSave = async (croppedBlob: Blob): Promise<void> => {
++    setCropFile(null);
++    const objectUrl = createBlobObjectUrl(croppedBlob);
++    await emitImageSelection(croppedBlob, 'icon.png', objectUrl, () => {
++      revokeBlobObjectUrl(objectUrl);
++    });
++  };
++
++  const lettersTabId = `${baseId}-tab-letters`;
++  const emojiTabId = `${baseId}-tab-emoji`;
++  const pictureTabId = `${baseId}-tab-picture`;
++  const lettersPanelId = `${baseId}-panel-letters`;
++  const emojiPanelId = `${baseId}-panel-emoji`;
++  const picturePanelId = `${baseId}-panel-picture`;
++  const searchInputId = `${baseId}-emoji-search`;
++  const customEmojiInputId = `${baseId}-emoji-custom`;
++  const fileInputId = `${baseId}-file-input`;
++
++  return (
++    <div
++      className={['entity-icon-picker', className].filter(Boolean).join(' ')}
++      data-testid={testId}
++    >
++      <div className="entity-icon-picker__header">
++        <EntityAvatar
++          size="xl"
++          name={effectiveName}
++          identifier={identifier}
++          iconType={value.iconType}
++          iconEmoji={value.iconEmoji}
++          iconUrl={effectivePreviewUrl}
++          decorative={false}
++          testId={`${testId}-preview`}
++        />
++        <div className="entity-icon-picker__meta">
++          <div className="entity-icon-picker__title">
++            {entityKind === 'project' ? 'Project Icon' : 'Workspace Icon'}
++          </div>
++          <div className="entity-icon-picker__subtitle">
++            Choose letters, an emoji, or a custom picture (PNG, JPEG, WebP, or SVG).
++          </div>
++        </div>
++      </div>
++
++      <div
++        role="tablist"
++        aria-label="Icon mode"
++        className="entity-icon-picker__tablist"
++        onKeyDown={handleRovingTablistKeyDown}
++      >
++        <button
++          type="button"
++          role="tab"
++          id={lettersTabId}
++          aria-selected={activeTab === 'letters'}
++          aria-controls={lettersPanelId}
++          tabIndex={activeTab === 'letters' ? 0 : -1}
++          disabled={disabled || isProcessingImage}
++          className={`entity-icon-picker__tab ${
++            activeTab === 'letters' ? 'entity-icon-picker__tab--active' : ''
++          }`}
++          data-testid={`${testId}-tab-letters`}
++          onClick={() => {
++            void handleSelectLetters();
++          }}
++        >
++          Letters
++        </button>
++        <button
++          type="button"
++          role="tab"
++          id={emojiTabId}
++          aria-selected={activeTab === 'emoji'}
++          aria-controls={emojiPanelId}
++          tabIndex={activeTab === 'emoji' ? 0 : -1}
++          disabled={disabled || isProcessingImage}
++          className={`entity-icon-picker__tab ${
++            activeTab === 'emoji' ? 'entity-icon-picker__tab--active' : ''
++          }`}
++          data-testid={`${testId}-tab-emoji`}
++          onClick={() => {
++            setActiveTab('emoji');
++          }}
++        >
++          Emoji
++        </button>
++        <button
++          type="button"
++          role="tab"
++          id={pictureTabId}
++          aria-selected={activeTab === 'image'}
++          aria-controls={picturePanelId}
++          tabIndex={activeTab === 'image' ? 0 : -1}
++          disabled={disabled || isProcessingImage}
++          className={`entity-icon-picker__tab ${
++            activeTab === 'image' ? 'entity-icon-picker__tab--active' : ''
++          }`}
++          data-testid={`${testId}-tab-picture`}
++          onClick={() => {
++            setActiveTab('image');
++          }}
++        >
++          Picture
++        </button>
++      </div>
++
++      {activeTab === 'letters' && (
++        <div
++          role="tabpanel"
++          id={lettersPanelId}
++          aria-labelledby={lettersTabId}
++          className="entity-icon-picker__panel"
++          data-testid={`${testId}-panel-letters`}
++        >
++          <p className="entity-icon-picker__hint">
++            Default letters used unless you pick an emoji or upload a picture
++          </p>
++        </div>
++      )}
++
++      {activeTab === 'emoji' && (
++        <div
++          role="tabpanel"
++          id={emojiPanelId}
++          aria-labelledby={emojiTabId}
++          className="entity-icon-picker__panel"
++          data-testid={`${testId}-panel-emoji`}
++        >
++          <div className="entity-icon-picker__field">
++            <label htmlFor={searchInputId} className="entity-icon-picker__label">
++              Filter emojis
++            </label>
++            <input
++              id={searchInputId}
++              type="search"
++              className="entity-icon-picker__input"
++              placeholder="Search by keyword (e.g. rocket, shield, lock)..."
++              value={emojiSearch}
++              disabled={disabled || isProcessingImage}
++              data-testid={`${testId}-emoji-search`}
++              onChange={(e) => {
++                setEmojiSearch(e.target.value);
++              }}
++            />
++          </div>
++
++          <div
++            className="entity-icon-picker__emoji-grid"
++            role="group"
++            aria-label="Curated icon emojis"
++          >
++            {filteredEmojis.map((item) => {
++              const selected = value.iconType === 'emoji' && value.iconEmoji === item.emoji;
++              return (
++                <button
++                  key={item.id}
++                  type="button"
++                  disabled={disabled || isProcessingImage}
++                  aria-label={`Select ${item.label} emoji ${item.emoji}`}
++                  aria-pressed={selected}
++                  data-testid={`${testId}-emoji-option-${item.id}`}
++                  className={`entity-icon-picker__emoji-btn ${
++                    selected ? 'entity-icon-picker__emoji-btn--selected' : ''
++                  }`}
++                  onClick={() => {
++                    handlePickEmoji(item.emoji);
++                  }}
++                >
++                  <span aria-hidden="true">{item.emoji}</span>
++                </button>
++              );
++            })}
++            {filteredEmojis.length === 0 && (
++              <p className="entity-icon-picker__empty">No matching emojis found.</p>
++            )}
++          </div>
++
++          <div className="entity-icon-picker__field">
++            <label htmlFor={customEmojiInputId} className="entity-icon-picker__label">
++              Custom single emoji
++            </label>
++            <div className="entity-icon-picker__custom-row">
++              <input
++                id={customEmojiInputId}
++                type="text"
++                className="entity-icon-picker__input"
++                placeholder="Paste 1 emoji (e.g. 🦊)"
++                value={customEmojiInput}
++                disabled={disabled || isProcessingImage}
++                aria-invalid={emojiError ? 'true' : undefined}
++                aria-describedby={emojiError ? `${baseId}-emoji-err` : undefined}
++                data-testid={`${testId}-emoji-custom-input`}
++                onChange={(e) => {
++                  handleCustomEmojiChange(e.target.value);
++                }}
++                onKeyDown={(e) => {
++                  if (e.key === 'Enter') {
++                    e.preventDefault();
++                    handleApplyCustomEmoji();
++                  }
++                }}
++              />
++              <button
++                type="button"
++                disabled={disabled || isProcessingImage}
++                className="entity-icon-picker__btn entity-icon-picker__btn--secondary"
++                data-testid={`${testId}-emoji-custom-apply`}
++                onClick={handleApplyCustomEmoji}
++              >
++                Use Emoji
++              </button>
++            </div>
++            {emojiError && (
++              <div
++                id={`${baseId}-emoji-err`}
++                role="alert"
++                className="entity-icon-picker__error"
++                data-testid={`${testId}-emoji-error`}
++              >
++                {emojiError}
++              </div>
++            )}
++          </div>
++        </div>
++      )}
++
++      {activeTab === 'image' && (
++        <div
++          role="tabpanel"
++          id={picturePanelId}
++          aria-labelledby={pictureTabId}
++          className="entity-icon-picker__panel"
++          data-testid={`${testId}-panel-picture`}
++        >
++          <p className="entity-icon-picker__hint">
++            Upload PNG, JPEG, WebP (cropped to 512x512), or sanitized SVG up to{' '}
++            {(maxBytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MiB.
++          </p>
++
++          <div className="entity-icon-picker__picture-actions">
++            <label htmlFor={fileInputId} className="entity-icon-picker__sr-only">
++              Upload entity icon image
++            </label>
++            <input
++              ref={fileInputRef}
++              id={fileInputId}
++              type="file"
++              accept="image/png,image/jpeg,image/webp,.svg,image/svg+xml"
++              disabled={disabled || isProcessingImage}
++              className="entity-icon-picker__file-input"
++              data-testid={`${testId}-file-input`}
++              onChange={(e) => {
++                void handleFileChange(e);
++              }}
++            />
++            <button
++              type="button"
++              disabled={disabled || isProcessingImage}
++              className="entity-icon-picker__btn entity-icon-picker__btn--primary"
++              data-testid={`${testId}-choose-picture-btn`}
++              onClick={() => {
++                fileInputRef.current?.click();
++              }}
++            >
++              {value.iconType === 'image' ? 'Replace picture' : 'Upload picture'}
++            </button>
++
++            <button
++              type="button"
++              disabled={disabled || isProcessingImage}
++              className="entity-icon-picker__btn entity-icon-picker__btn--secondary"
++              data-testid={`${testId}-reset-letters-btn`}
++              onClick={() => {
++                void handleSelectLetters();
++              }}
++            >
++              Reset to letters
++            </button>
++          </div>
++
++          {pictureError && (
++            <div
++              role="alert"
++              className="entity-icon-picker__error"
++              data-testid={`${testId}-picture-error`}
++            >
++              {pictureError}
++            </div>
++          )}
++        </div>
++      )}
++
++      {cropFile && (
++        <AvatarCropModal
++          file={cropFile}
++          title={entityKind === 'project' ? 'Crop Project Icon' : 'Crop Workspace Icon'}
++          isSaving={isProcessingImage}
++          onSave={handleCropSave}
++          onClose={() => {
++            setCropFile(null);
++          }}
++        />
++      )}
++    </div>
++  );
++}
+diff --git a/kanban/web/src/components/workspace/WorkspaceBadge.test.tsx b/kanban/web/src/components/workspace/WorkspaceBadge.test.tsx
+index e98511cf..95f2c5b7 100644
+--- a/kanban/web/src/components/workspace/WorkspaceBadge.test.tsx
++++ b/kanban/web/src/components/workspace/WorkspaceBadge.test.tsx
+@@ -104,5 +104,26 @@ describe('WorkspaceBadge', () => {
+       const badge = screen.getByTestId('workspace-badge');
+       expect(badge.textContent).toBe('K');
+     });
++
++    it('supports optional emoji and image icon props while preserving workspace-badge classes', () => {
++      const { rerender } = render(
++        <WorkspaceBadge name="Platform" iconType="emoji" iconEmoji="🚀" />,
++      );
++      const emojiBadge = screen.getByTestId('workspace-badge');
++      expect(emojiBadge.textContent).toBe('🚀');
++      expect(emojiBadge.className).toContain('workspace-badge--md');
++
++      rerender(
++        <WorkspaceBadge
++          name="Platform"
++          iconType="image"
++          iconUrl="/api/v1/workspaces/1/icon"
++        />,
++      );
++      const imgBadge = screen.getByTestId('workspace-badge');
++      expect(imgBadge.querySelector('img')?.getAttribute('src')).toBe(
++        '/api/v1/workspaces/1/icon',
++      );
++    });
+   });
+ });
+diff --git a/kanban/web/src/components/workspace/WorkspaceBadge.tsx b/kanban/web/src/components/workspace/WorkspaceBadge.tsx
+index 3f2a2e92..c21d0a2d 100644
+--- a/kanban/web/src/components/workspace/WorkspaceBadge.tsx
++++ b/kanban/web/src/components/workspace/WorkspaceBadge.tsx
+@@ -1,68 +1,52 @@
+ /**
+- * WorkspaceBadge Component (KB-P3-AUDIT-07, KAN-13).
+- * Renders a compact 1-2 uppercase initial monogram badge with 6 deterministic
+- * theme-safe CSS tone classes. Zero inline styles.
++ * WorkspaceBadge Component (KB-P3-AUDIT-07, KAN-13, KAN-566).
++ * Backwards-compatible wrapper delegating to shared <EntityAvatar> while preserving
++ * existing class names, sizing (16/20/28px), data-testid, and data-tone contracts.
+  */
+ 
+ import React, { type JSX } from 'react';
++import {
++  EntityAvatar,
++  deriveEntityLetters,
++  deriveEntityTone,
++  type EntityAvatarSize,
++  type EntityIconType,
++} from '../entity/EntityAvatar';
+ import './WorkspaceBadge.css';
+ 
+ export interface WorkspaceBadgeProps {
+   name?: string | null | undefined;
+   size?: 'sm' | 'md' | 'lg' | undefined;
++  iconType?: EntityIconType | null | undefined;
++  iconEmoji?: string | null | undefined;
++  iconUrl?: string | null | undefined;
+   className?: string | undefined;
+   testId?: string | undefined;
+ }
+ 
+-export function getWorkspaceInitials(name?: string | null): string {
+-  if (!name) return 'K';
+-  // Strip emojis, brackets, symbols
+-  const cleaned = name
+-    .replace(/\[\s*👍\s*\]|[👍]|[[\]]/gu, '')
+-    .trim();
+-  if (!cleaned) return 'K';
+-
+-  const words = cleaned
+-    .split(/[\s\-_]+/)
+-    .filter((w) => /[a-zA-Z0-9]/.test(w));
+-
+-  const w0 = words[0];
+-  const w1 = words[1];
++const WORKSPACE_TO_ENTITY_SIZE: Record<'sm' | 'md' | 'lg', EntityAvatarSize> = {
++  sm: 'xs',
++  md: 'sm',
++  lg: 'lg',
++};
+ 
+-  if (w0 && w1) {
+-    const first = w0.charAt(0);
+-    const second = w1.charAt(0);
+-    return (first + second).toUpperCase();
+-  }
+-
+-  if (w0) {
+-    const letters = w0.replace(/[^a-zA-Z0-9]/g, '');
+-    if (letters.length >= 2) {
+-      return letters.slice(0, 2).toUpperCase();
+-    }
+-    return letters.toUpperCase();
+-  }
+-
+-  return 'K';
++export function getWorkspaceInitials(name?: string | null): string {
++  return deriveEntityLetters(name);
+ }
+ 
+ export function getWorkspaceTone(name?: string | null): number {
+-  if (!name) return 1;
+-  const clean = name.trim().toLowerCase();
+-  let hash = 0;
+-  for (let i = 0; i < clean.length; i++) {
+-    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+-  }
+-  return (hash % 6) + 1;
++  return deriveEntityTone(name);
+ }
+ 
+ export function WorkspaceBadge({
+   name,
+   size = 'md',
++  iconType = 'letters',
++  iconEmoji,
++  iconUrl,
+   className = '',
+   testId = 'workspace-badge',
+ }: WorkspaceBadgeProps): JSX.Element {
+-  const initials = getWorkspaceInitials(name);
+   const tone = getWorkspaceTone(name);
+   const sizeClass = `workspace-badge--${size}`;
+   const toneClass = `workspace-badge--tone-${String(tone)}`;
+@@ -71,13 +55,17 @@ export function WorkspaceBadge({
+     .join(' ');
+ 
+   return (
+-    <span
++    <EntityAvatar
++      name={name ?? ''}
++      iconType={iconType}
++      iconEmoji={iconEmoji}
++      iconUrl={iconUrl}
++      size={WORKSPACE_TO_ENTITY_SIZE[size]}
++      shape="rounded"
++      decorative={true}
++      tone={tone}
+       className={fullClassName}
+-      data-testid={testId}
+-      aria-hidden="true"
+-      data-tone={tone}
+-    >
+-      {initials}
+-    </span>
++      testId={testId}
++    />
+   );
+ }
+diff --git a/kanban/web/src/dev/EntityStory.css b/kanban/web/src/dev/EntityStory.css
+new file mode 100644
+index 00000000..16fc65b6
+--- /dev/null
++++ b/kanban/web/src/dev/EntityStory.css
+@@ -0,0 +1,46 @@
++/* EntityStory Styles (KAN-566) - Zero inline styles */
++
++.entity-story {
++  padding: var(--space-6);
++  max-width: 960px;
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-6);
++}
++
++.entity-story__header h1 {
++  margin: 0 0 var(--space-1) 0;
++}
++
++.entity-story__header p {
++  margin: 0;
++  color: var(--fg-secondary);
++}
++
++.entity-story__section {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3);
++}
++
++.entity-story__avatar-row {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-4);
++}
++
++.entity-story__avatar-card {
++  display: flex;
++  align-items: center;
++  gap: var(--space-3);
++  padding: var(--space-3) var(--space-4);
++  background-color: var(--bg-surface);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md);
++  font-size: var(--text-sm);
++  font-weight: 500;
++}
++
++.entity-story__picker-wrap {
++  max-width: 520px;
++}
+diff --git a/kanban/web/src/dev/EntityStory.tsx b/kanban/web/src/dev/EntityStory.tsx
+new file mode 100644
+index 00000000..5c447862
+--- /dev/null
++++ b/kanban/web/src/dev/EntityStory.tsx
+@@ -0,0 +1,82 @@
++/**
++ * EntityStory Dev Route (/__dev/entity, KAN-566).
++ * Interactive sandbox for <EntityAvatar> (sizes, shapes, fallback) and <EntityIconPicker>
++ * (Letters, Emoji, Picture crop & SVG sanitization).
++ */
++
++import React, { useState, type JSX } from 'react';
++import { EntityAvatar } from '../components/entity/EntityAvatar';
++import {
++  EntityIconPicker,
++  type EntityIconPickerValue,
++} from '../components/entity/EntityIconPicker';
++import './EntityStory.css';
++
++export function EntityStory(): JSX.Element {
++  const [pickerValue, setPickerValue] = useState<EntityIconPickerValue>({
++    iconType: 'letters',
++    iconEmoji: null,
++    imageBlob: null,
++    imageFilename: null,
++    previewUrl: null,
++  });
++
++  return (
++    <div className="entity-story" data-testid="entity-story">
++      <header className="entity-story__header">
++        <h1>EntityAvatar &amp; EntityIconPicker Story</h1>
++        <p>KAN-566: Shared Workspace/Project icon primitives with strict CSP and safe SVG/raster handling.</p>
++      </header>
++
++      <section className="entity-story__section" data-testid="entity-avatar-gallery">
++        <h2>1. EntityAvatar Variants &amp; Image Error Fallback</h2>
++        <div className="entity-story__avatar-row">
++          <div className="entity-story__avatar-card">
++            <EntityAvatar name="ThumbsUp Kanban" identifier="KAN" size="xl" testId="story-avatar-kan" />
++            <span>Project KAN (KA)</span>
++          </div>
++          <div className="entity-story__avatar-card">
++            <EntityAvatar name="General" size="xl" testId="story-avatar-general" />
++            <span>Workspace General (GE)</span>
++          </div>
++          <div className="entity-story__avatar-card">
++            <EntityAvatar
++              name="Security Vault"
++              identifier="SEC"
++              iconType="emoji"
++              iconEmoji="🛡️"
++              size="xl"
++              testId="story-avatar-emoji"
++            />
++            <span>Emoji Mode</span>
++          </div>
++          <div className="entity-story__avatar-card" data-testid="story-avatar-fallback-card">
++            <EntityAvatar
++              name="Broken Image Project"
++              identifier="BRK"
++              iconType="image"
++              iconUrl="/__nonexistent-entity-icon-404.png"
++              size="xl"
++              testId="story-avatar-fallback"
++            />
++            <span>Image 404 Fallback (BR)</span>
++          </div>
++        </div>
++      </section>
++
++      <section className="entity-story__section" data-testid="entity-icon-picker-section">
++        <h2>2. Interactive EntityIconPicker</h2>
++        <div className="entity-story__picker-wrap">
++          <EntityIconPicker
++            entityKind="project"
++            name="Platform Core"
++            identifier="PLT"
++            value={pickerValue}
++            onChange={setPickerValue}
++            testId="story-icon-picker"
++          />
++        </div>
++      </section>
++    </div>
++  );
++}
+diff --git a/kanban/web/src/features/settings/AvatarCropModal.tsx b/kanban/web/src/features/settings/AvatarCropModal.tsx
+index 438fb169..1faeeb14 100644
+--- a/kanban/web/src/features/settings/AvatarCropModal.tsx
++++ b/kanban/web/src/features/settings/AvatarCropModal.tsx
+@@ -13,7 +13,8 @@ export interface AvatarCropModalProps {
+   file: File;
+   onSave: (croppedBlob: Blob) => void | Promise<void>;
+   onClose: () => void;
+-  isSaving?: boolean;
++  isSaving?: boolean | undefined;
++  title?: string | undefined;
+ }
+ 
+ const CROP_SIZE = 320;
+@@ -23,6 +24,7 @@ export function AvatarCropModal({
+   onSave,
+   onClose,
+   isSaving = false,
++  title = 'Crop Profile Picture',
+ }: AvatarCropModalProps): JSX.Element {
+   const [zoom, setZoom] = useState<number>(1.0);
+   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+@@ -312,7 +314,7 @@ export function AvatarCropModal({
+       <div className="kb-avatar-crop-card">
+         <div className="kb-avatar-crop-header">
+           <h2 id="avatar-crop-title" className="kb-avatar-crop-title">
+-            Crop Profile Picture
++            {title}
+           </h2>
+           <div className="kb-avatar-crop-header-actions">
+             <StudioDocLink

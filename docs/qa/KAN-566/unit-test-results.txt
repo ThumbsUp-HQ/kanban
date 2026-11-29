@@ -1,0 +1,36 @@
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
+> vitest run --coverage src/components/entity/EntityAvatar.test.tsx src/components/entity/EntityIconPicker.test.tsx src/components/workspace/WorkspaceBadge.test.tsx src/app/routes.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-566-EntityAvatar---Home-Cards-self-b1f310e9/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/components/workspace/WorkspaceBadge.test.tsx (12 tests) 67ms
+ ✓ src/components/entity/EntityAvatar.test.tsx (13 tests) 230ms
+ ✓ src/components/entity/EntityIconPicker.test.tsx (10 tests) 620ms
+ ✓ src/app/routes.test.tsx (42 tests) 5500ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 631ms
+     ✓ renders various project routes, auth routes, and dev story routes 843ms
+     ✓ fetches project metadata and applies modules_enabled 396ms
+   ✓ IssuesWorkspaceRoute (27)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 446ms
+
+ Test Files  4 passed (4)
+      Tests  77 passed (77)
+   Start at  10:32:30
+   Duration  7.86s (tests 57%, environment 26%, import 11%, transform 5%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.47 |    95.83 |   97.87 |   99.61 |                   
+ entity            |   98.43 |    95.74 |   97.72 |   99.59 |                   
+  EntityAvatar.tsx |     100 |      100 |     100 |     100 |                   
+  ...conPicker.tsx |   98.03 |    94.02 |   97.29 |   99.49 | 171               
+ workspace         |     100 |      100 |     100 |     100 |                   
+  ...paceBadge.tsx |     100 |      100 |     100 |     100 |                   
+-------------------|---------|----------|---------|---------|-------------------

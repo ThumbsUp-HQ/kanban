@@ -1,0 +1,35 @@
+{
+  "ticket": "KAN-566",
+  "status": "PASSED",
+  "nestedAnchorCount": 0,
+  "inlineStyleCount": 0,
+  "hasLightningOnWorkspaceHome": false,
+  "horizontalOverflow": false,
+  "viewports": {
+    "desktop_1440x900": {
+      "horizontalOverflow": false
+    },
+    "tablet_768x1024": {
+      "horizontalOverflow": false
+    },
+    "mobile_390x844": {
+      "horizontalOverflow": false,
+      "mobileSubpillMinHeightPx": 44
+    }
+  },
+  "mobileSubpillMinHeightPx": 44,
+  "verifiedStates": {
+    "lettersAvatar": "KA",
+    "emojiAvatar": "🛡️",
+    "imageAvatarLoaded": true,
+    "stretchedCardFocusVisible": true,
+    "stretchedCardOpensBoard": true,
+    "docsSubpillOpensDocs": true,
+    "image404FallbackMonogram": "BR",
+    "iconPickerLetters": true,
+    "iconPickerEmojiError": true,
+    "iconPickerEmojiSelected": true,
+    "iconPickerSvgSanitizedPreview": true
+  },
+  "screenshotsCaptured": 13
+}

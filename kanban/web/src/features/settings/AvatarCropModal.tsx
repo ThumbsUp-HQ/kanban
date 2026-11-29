@@ -13,7 +13,8 @@ export interface AvatarCropModalProps {
   file: File;
   onSave: (croppedBlob: Blob) => void | Promise<void>;
   onClose: () => void;
-  isSaving?: boolean;
+  isSaving?: boolean | undefined;
+  title?: string | undefined;
 }
 
 const CROP_SIZE = 320;
@@ -23,6 +24,7 @@ export function AvatarCropModal({
   onSave,
   onClose,
   isSaving = false,
+  title = 'Crop Profile Picture',
 }: AvatarCropModalProps): JSX.Element {
   const [zoom, setZoom] = useState<number>(1.0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -312,7 +314,7 @@ export function AvatarCropModal({
       <div className="kb-avatar-crop-card">
         <div className="kb-avatar-crop-header">
           <h2 id="avatar-crop-title" className="kb-avatar-crop-title">
-            Crop Profile Picture
+            {title}
           </h2>
           <div className="kb-avatar-crop-header-actions">
             <StudioDocLink

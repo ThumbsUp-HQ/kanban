@@ -189,6 +189,7 @@
 
 .kb-workspace-home-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -221,6 +222,7 @@
 }
 
 .kb-project-card {
+  position: relative;
   background: var(--bg-surface, #1e2025);
   border: 1px solid var(--border-subtle, #333842);
   border-radius: 8px;
@@ -229,18 +231,59 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.kb-project-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.kb-project-card:has(.kb-project-card-stretched-link:focus-visible) {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .kb-project-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 8px;
 }
 
-.kb-project-card-name {
+.kb-project-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-project-card-title {
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.3;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kb-project-card-stretched-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.kb-project-card-stretched-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 1;
+}
+
+.kb-project-card-stretched-link:focus-visible {
+  outline: none;
 }
 
 .kb-project-card-key {
@@ -250,6 +293,7 @@
   border-radius: 4px;
   background: var(--bg-surface-raised, #24272f);
   color: var(--fg-muted, #94a3b8);
+  flex-shrink: 0;
 }
 
 .kb-project-card-desc {
@@ -264,17 +308,39 @@
   gap: 8px;
 }
 
+.kb-project-card-primary-link,
+.kb-project-card-secondary-link {
+  position: relative;
+  z-index: 2;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
 .kb-project-card-primary-link {
   font-size: 12px;
   font-weight: 600;
   color: var(--accent-primary);
-  text-decoration: none;
 }
 
 .kb-project-card-secondary-link {
   font-size: 12px;
   color: var(--fg-secondary, #cbd5e1);
-  text-decoration: none;
+}
+
+.kb-project-card-primary-link:hover,
+.kb-project-card-secondary-link:hover {
+  background-color: var(--bg-hover);
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kb-project-card-primary-link,
+  .kb-project-card-secondary-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 .kb-views-links-row {
