@@ -30,15 +30,75 @@ const issueKan142 = {
 
 async function setupMocks(page: Page): Promise<MockRecorder> {
   await page.unroute('**/api/v1/**');
-  const kan142Access = loadFixture('access-inspector-kan-142');
-  const redactedAccess = loadFixture('access-inspector-redacted');
+  const meAdam = loadFixture('me-adam');
+  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
+  const kan142Access = loadFixture<Record<string, unknown>>('access-inspector-kan-142');
+  const redactedAccess = loadFixture<Record<string, unknown>>('access-inspector-redacted');
+  const projectAccess = loadFixture<Record<string, unknown>>('access-project-kan');
+  const projectKanUuid = '01a1e706-8153-72a8-a253-2f44444546bc';
 
   return mockApi(page, {
-    'GET /api/v1/me': { json: loadFixture('me-adam') },
-    'GET /api/v1/auth/me': { json: loadFixture('me-adam') },
+    'GET /api/v1/me': { json: meAdam },
+    'GET /api/v1/auth/me': { json: meAdam },
+    'GET /api/v1/users/me': { json: meAdam },
+    'GET /api/v1/auth/session': {
+      json: {
+        authenticated: true,
+        aal_level: 2,
+        csrf_token: 'test-csrf-token',
+        user: meAdam,
+      },
+    },
+    'GET /api/v1/setup/status': {
+      json: { initialized: true, is_initialized: true, requires_setup: false },
+    },
     'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
-    'GET /api/v1/projects/KAN': { json: loadFixture('project-kan') },
-    'GET /api/v1/objects/KAN/access': { json: loadFixture('access-project-kan') },
+    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
+    'GET /api/v1/workspaces': {
+      json: [
+        {
+          id: 'ws-default',
+          name: 'General',
+          slug: 'default',
+          is_current: true,
+          icon_type: 'emoji',
+          icon_emoji: '👍',
+          icon_url: null,
+        },
+      ],
+    },
+    'GET /api/v1/projects': {
+      json: {
+        items: [
+          {
+            ...projectKan,
+            id: projectKanUuid,
+            identifier: 'KAN',
+          },
+        ],
+      },
+    },
+    'GET /api/v1/projects/KAN': {
+      json: {
+        ...projectKan,
+        id: projectKanUuid,
+        identifier: 'KAN',
+      },
+    },
+    'GET /api/v1/projects/KAN/issues': { json: loadFixture('issues-kan') },
+    'GET /api/v1/projects/KAN/states': { json: { items: [] } },
+    'GET /api/v1/projects/KAN/views': { json: { items: [] } },
+    'GET /api/v1/projects/KAN/custom-fields': { json: [] },
+    'GET /api/v1/projects/KAN/assignee-suggestions': { json: { items: [] } },
+    'GET /api/v1/objects/KAN/access': { json: projectAccess },
+    [`GET /api/v1/objects/${projectKanUuid}/access`]: {
+      json: {
+        ...projectAccess,
+        object_type: 'PROJECT',
+        canonical_key: 'KAN',
+        caller_capabilities: ['VIEW', 'EDIT', 'ADMIN', 'SHARE'],
+      },
+    },
     'GET /api/v1/issues/KAN-142': { json: issueKan142 },
     'GET /api/v1/issues/KAN-143': {
       json: {
@@ -52,23 +112,39 @@ async function setupMocks(page: Page): Promise<MockRecorder> {
       status: 404,
       json: { title: 'Not Found', status: 404 },
     },
-    'GET /api/v1/issues/KAN-142/activity': { json: { items: [], total: 0 } },
+    'GET /api/v1/issues/KAN-142/activity': {
+      json: {
+        items: [],
+        total: 0,
+        counts: { all: 0, comments: 0, gates: 0, history: 0 },
+      },
+    },
     'GET /api/v1/issues/KAN-142/comments': { json: { items: [], total: 0 } },
+    'GET /api/v1/issues/KAN-142/links': { json: { outbound: [], inbound: [] } },
+    'GET /api/v1/issues/KAN-142/delete-preview': { json: { can_delete: true, cascade_counts: {} } },
     'GET /api/v1/issues/KAN-142/state': { json: { name: 'In Progress', group: 'started' } },
     'GET /api/v1/issues/KAN-142/subscription': { json: { subscribed: false } },
     'GET /api/v1/objects/KAN-142/canonical-url': { json: { url: '/projects/KAN/issues/KAN-142' } },
-    'GET /api/v1/projects/KAN/priorities': { json: { items: [] } },
-    'GET /api/v1/projects/KAN/labels': { json: { items: [] } },
-    'GET /api/v1/projects/KAN/cycles': { json: { items: [] } },
-    'GET /api/v1/projects/KAN/modules': { json: { items: [] } },
+    'GET /api/v1/projects/KAN/priorities': { json: [] },
+    'GET /api/v1/projects/KAN/labels': { json: [] },
+    'GET /api/v1/projects/KAN/cycles': { json: [] },
+    'GET /api/v1/projects/KAN/modules': { json: [] },
     'GET /api/v1/objects/KAN-142/access': { json: kan142Access },
     [`GET /api/v1/objects/${OBJECT_ID_142}/access`]: { json: kan142Access },
     [`GET /api/v1/objects/${OBJECT_ID_REDACTED}/access`]: { json: redactedAccess },
     [`POST /api/v1/objects/${OBJECT_ID_142}/access/agent-kill-switch`]: {
       json: {
-        ...(kan142Access as Record<string, unknown>),
+        ...kan142Access,
         agents: [],
       },
+    },
+    'GET /api/v1/media-proxy': {
+      status: 200,
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        'base64',
+      ),
     },
   });
 }
@@ -326,5 +402,24 @@ test.describe('Effective Access Inspector E2E & Design Proofs (KB-P3-49, S3.4)',
         },
       ],
     });
+  });
+
+  test('04: Opens Project Access Inspector from Sidebar Workspace Access item (KAN-570)', async ({
+    page,
+  }) => {
+    await setupMocks(page);
+
+    await page.goto('/projects/KAN/issues?layout=board');
+    const sidebarAccessBtn = page.locator('[data-testid="sidebar-workspace-access"]');
+    await expect(sidebarAccessBtn).toBeVisible();
+    await expect(sidebarAccessBtn).toContainText('Access');
+    await expect(page.locator('.kb-topbar [aria-label^="Access:"]')).toHaveCount(0);
+
+    await sidebarAccessBtn.click();
+
+    const dialog = page.locator('div.access-inspector[role="dialog"]');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('EFFECTIVE ACCESS FOR PROJECT');
+    await expect(dialog).toContainText('KAN');
   });
 });

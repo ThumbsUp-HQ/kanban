@@ -24,7 +24,7 @@
    - Removed the standalone `topbar-docs-link` button from the Topbar bar and updated `topbar-avatar-docs-link` inside the Me-Menu to `📖 Documentation Center`.
 
 ## Verification Artifacts
-- Unit & coverage report (`98.66%` statements, `96.32%` branches, `97.87%` functions, `99.52%` lines across `Topbar.tsx`, `HeaderPills.tsx`, `shortcuts.ts`): `docs/qa/KAN-570/unit-test-results.txt`
+- Unit, coverage (`98.66%` statements, `96.32%` branches, `97.87%` functions, `99.52%` lines across `Topbar.tsx`, `HeaderPills.tsx`, `shortcuts.ts`), and Playwright E2E output (`e2e/topbar-rearrange-search-shield-docs.spec.ts`, `e2e/app/backdrop-press-release.spec.ts`, `e2e/access/access-inspector.spec.ts` - 4/4 passed): `docs/qa/KAN-570/unit-test-results.txt`
 - Static & production build output (`check_no_dashes`, `typecheck`, `lint`, `build`): `docs/qa/KAN-570/build-check.txt`
 - Playwright Chromium DOM/viewport assertions: `docs/qa/KAN-570/test-results.json`
 - 12 light/dark/macOS/Linux/shortcuts/search/sidebar/memenu/tablet/mobile screenshots: `docs/qa/KAN-570/screenshots/`

@@ -26,4 +26,4 @@ dist/assets/index-Bj4Cl8S0.js           3,299.33 kB │ gzip: 916.41 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.57s
+✓ built in 1.32s
