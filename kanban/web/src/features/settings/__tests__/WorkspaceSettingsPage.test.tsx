@@ -2780,7 +2780,8 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
     renderComponent();
 
     const nameHint = await screen.findByTestId('ws-name-help');
-    fireEvent.focus(nameHint);
+    delete document.body.dataset.kbSuppressFocus;
+    fireEvent.click(nameHint);
     expect(screen.getByTestId('ws-name-help-popover').textContent).toContain('Default:');
     expect(screen.getByTestId('ws-name-help-popover').textContent).toContain('kanban');
 
