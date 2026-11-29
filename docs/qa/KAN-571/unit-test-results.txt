@@ -1,0 +1,37 @@
+=== Targeted KAN-571 Vitest Suites ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-571-Floating-Loading-Pill-self-f7c7ecff/kanban/web[39m
+
+ [32m✓[39m src/styles/tokens.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/styles/__tests__/cssTokensAudit.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/features/a11y/reducedMotionAudit.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m src/features/views/viewRegistry.test.tsx [2m([22m[2m66 tests[22m[2m)[22m[33m 9941[2mms[22m[39m
+   [32m✓[39m viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2) [2m(66)[22m
+     [33m[2m✓[22m[39m IssuesWorkspaceRoute: creates a new issue via QuickCreateIssueModal and updates state/priority via field popover[33m 729[2mms[22m[39m
+     [33m[2m✓[22m[39m IssuesWorkspaceRoute: handles multi-select, batch archive, and batch delete in BulkActionBar[33m 470[2mms[22m[39m
+     [33m[2m✓[22m[39m IssuesWorkspaceRoute: filters by Priority, Assignee (unassigned and alice), Cycle, Module, Due Date[33m 962[2mms[22m[39m
+     [33m[2m✓[22m[39m IssuesWorkspaceRoute: tests state filter Active preset, alice assignee, and select-all[33m 359[2mms[22m[39m
+     [33m[2m✓[22m[39m IssuesWorkspaceRoute: covers handleToggleSelect 100 cap and unassigned I shortcut[33m 1326[2mms[22m[39m
+     [32m✓[39m Live Mode API Wiring & Board State Normalization (KANBA-164) [2m(21)[22m
+       [33m[2m✓[22m[39m creates, updates, and bulk-operates on issues in live mode via REST endpoints[33m 621[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m4 passed[39m[22m[90m (4)[39m
+[2m      Tests [22m [1m[32m85 passed[39m[22m[90m (85)[39m
+[2m   Start at [22m 17:15:19
+[2m   Duration [22m 11.58s[2m (tests 72%, environment 22%, import 5%, transform 1%)[22m
+
+TARGETED_VITEST_EXIT=0
+
+=== Full Web Vitest Suite Coverage Summary (303 files / 4747 tests passed, FULL_VITEST_EXIT=0) ===
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+All files          |   98.81 |    95.21 |   98.73 |   99.24 |
+ viewRegistry.tsx  |   95.72 |     89.9 |   93.33 |   97.23 | ...1697,1722-1732
+
+=== Playwright E2E (E2E_PORT=4211) ===
+
+Running 1 test using 1 worker
+
+  ✓  1 [desktop] › e2e/floating-loading-pill.spec.ts:281:3 › KAN-571: Floating Staged Loading Status Pill › verifies zero layout shift, non-blocking pointer-events, bulk-bar clearance, reduced motion, and responsive proofs (3.8s)
+
+  1 passed (35.7s)
+PLAYWRIGHT_EXIT=0

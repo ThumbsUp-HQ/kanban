@@ -1134,11 +1134,93 @@
   background: var(--bg-hover);
 }
 
+/* ==========================================================================
+   Floating Staged Loading Status Pill (KAN-571)
+   ========================================================================== */
+
+@keyframes kb-staged-loading-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes kb-staged-loading-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.issues-staged-loading-indicator {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 45;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  max-width: calc(100vw - var(--space-8));
+  box-sizing: border-box;
+  background: var(--bg-surface-raised);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  line-height: 1.25;
+  white-space: nowrap;
+  animation: kb-staged-loading-enter 160ms ease-out;
+}
+
+.issues-staged-loading-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent-primary);
+  animation: kb-staged-loading-spin 750ms linear infinite;
+}
+
+.issues-staged-loading-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.issues-workspace:has(.bulk-action-bar) .issues-staged-loading-indicator {
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 767px) {
+  body:has(.realtime-status-chip) .issues-staged-loading-indicator {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .issues-workspace:has(.bulk-action-bar) .issues-staged-loading-indicator {
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .swimlane-band-icon,
   .swimlane-band-toggle,
   .filter-bar-btn,
-  .bulk-select-btn {
+  .bulk-select-btn,
+  .issues-staged-loading-indicator,
+  .issues-staged-loading-spinner {
     animation: none !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

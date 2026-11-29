@@ -3005,8 +3005,29 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       });
 
       // Indicator is displayed while Phase 2 is pending
-      expect(screen.getByTestId('issues-staged-loading-indicator')).toBeDefined();
+      const pill = screen.getByTestId('issues-staged-loading-indicator');
+      expect(pill).toBeDefined();
+      expect(pill.getAttribute('role')).toBe('status');
+      expect(pill.getAttribute('aria-live')).toBe('polite');
+      expect(pill.classList.contains('issues-staged-loading-indicator')).toBe(true);
+      expect(pill.textContent).toContain('Loading additional issues...');
+      expect(pill.getAttribute('style')).toBeNull();
+      expect(pill.querySelector('[style]')).toBeNull();
+
+      const spinner = pill.querySelector('.issues-staged-loading-spinner');
+      expect(spinner).not.toBeNull();
+      expect(spinner?.getAttribute('aria-hidden')).toBe('true');
+
+      const label = pill.querySelector('.issues-staged-loading-text');
+      expect(label?.textContent).toBe('Loading additional issues...');
       expect(screen.queryByTestId('issue-list-card-KAN-202')).toBeNull();
+
+      // Coexists cleanly with BulkActionBar when an issue is selected during Phase 2
+      const selectFirstCheckbox = screen.getByLabelText('Select KAN-201');
+      fireEvent.click(selectFirstCheckbox);
+      const workspace = screen.getByTestId('issues-workspace');
+      expect(workspace.querySelector('.bulk-action-bar')).not.toBeNull();
+      expect(screen.getByTestId('issues-staged-loading-indicator')).toBeDefined();
 
       // Resolve Phase 2
       resolvePage2(null);
@@ -3016,6 +3037,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
         expect(screen.getByTestId('issue-list-card-KAN-202')).toBeDefined();
       });
       expect(screen.queryByTestId('issues-staged-loading-indicator')).toBeNull();
+      expect(workspace.querySelector('.bulk-action-bar')).not.toBeNull();
 
       unmount();
     });
