@@ -76,28 +76,31 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 Name                          Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------
 kanban/ops/llms_txt.py          126      0     20      0   100%
-scripts/sync_wiki_bundle.py     174      5     50      3    96%   505-509, 714->717, 797
+scripts/sync_wiki_bundle.py     174      5     50      3    96%   504-508, 713->716, 796
 -------------------------------------------------------------------------
 TOTAL                           300      5     70      3    97%
-============================= 62 passed in 12.48s ==============================
+============================= 62 passed in 10.38s ==============================
 
 === VITEST ADMIN-AI TESTS & COVERAGE ===
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-B-Engineer-for-KAN-563-Wiki---Drawer-num-ctx-Sync-self-efc04684/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/admin-ai/__tests__/AiStudioPage.test.tsx (50 tests) 2416ms
- ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (64 tests) 2850ms
+ ✓ src/features/admin-ai/__tests__/AiStudioPage.test.tsx (50 tests) 2940ms
+   ✓ AiStudioPage & Components (KAN-22 / KANBA-219) (50)
+     ✓ AiStudioPage component & Numbered Failover Priority Stack (KAN-22) (12)
+       ✓ renders numbered #1..#N stack, local badges, and handles move up/down reordering 342ms
+ ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (64 tests) 3333ms
 
  Test Files  2 passed (2)
       Tests  114 passed (114)
-   Start at  02:08:15
-   Duration  4.13s (tests 73%, environment 19%, import 6%, worker 1%, transform 1%)
+   Start at  02:16:45
+   Duration  4.77s (tests 73%, environment 17%, import 6%, transform 3%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   99.65 |    96.71 |     100 |     100 |                   
- ...itorDrawer.tsx |   99.65 |    96.71 |     100 |     100 | ...69,372,384,411 
+All files          |   99.31 |    96.71 |   97.82 |   99.64 |                   
+ ...itorDrawer.tsx |   99.31 |    96.71 |   97.82 |   99.64 | 1281              
 -------------------|---------|----------|---------|---------|-------------------
