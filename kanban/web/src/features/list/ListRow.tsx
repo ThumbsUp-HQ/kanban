@@ -206,7 +206,9 @@ export function ListRow({
           {issue.key}
         </a>
 
-        <span className="list-row-summary">{issue.summary}</span>
+        <span className="list-row-summary" title={issue.summary}>
+          {issue.summary}
+        </span>
       </div>
 
       <div role="cell" aria-colindex={2} className="list-row-right">

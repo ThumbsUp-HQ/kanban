@@ -1,4 +1,13 @@
-import React, { useState, useMemo, useEffect, useCallback, type ComponentType, type JSX } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  type ComponentType,
+  type JSX,
+} from 'react';
 import { useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
@@ -6,6 +15,13 @@ import { qk } from '../../api/queryKeys';
 import { BoardView, type BoardViewProps } from '../board/BoardView.tsx';
 import type { BoardIssue, BoardWorkflowState, StateGroup } from '../board/boardApi.ts';
 import { ListView, type IssueSortOption, sortIssuesList } from './ListView';
+import {
+  LIST_SPLIT_DEFAULT_PX,
+  clampSplitWidth,
+  computeSplitWidthBounds,
+  readStoredSplitWidth,
+  writeStoredSplitWidth,
+} from '../list/splitWidth';
 import { TableView } from '../table/TableView';
 import { CalendarView } from '../calendar/CalendarView';
 import { TimelineView } from '../timeline/TimelineView';
@@ -1310,6 +1326,212 @@ export function IssuesWorkspaceRoute({
     }
   }, [layout, isMobileViewport, peekParam, sortedRailIssues, handleOpenPeek]);
 
+  const splitLayoutRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidthPx: number;
+    currentWidthPx: number;
+  } | null>(null);
+  const [preferredSplitWidthPx, setPreferredSplitWidthPx] = useState<number>(() =>
+    readStoredSplitWidth(),
+  );
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const [splitViewportMetrics, setSplitViewportMetrics] = useState<{
+    containerWidthPx: number;
+    viewportWidthPx: number;
+  }>(() => {
+    const initialWidth =
+      typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
+    return {
+      containerWidthPx: initialWidth,
+      viewportWidthPx: initialWidth,
+    };
+  });
+
+  const splitBounds = useMemo(
+    () =>
+      computeSplitWidthBounds(
+        splitViewportMetrics.containerWidthPx,
+        splitViewportMetrics.viewportWidthPx,
+      ),
+    [splitViewportMetrics.containerWidthPx, splitViewportMetrics.viewportWidthPx],
+  );
+
+  const effectiveSplitWidthPx = useMemo(
+    () => clampSplitWidth(preferredSplitWidthPx, splitBounds),
+    [preferredSplitWidthPx, splitBounds],
+  );
+
+  useLayoutEffect(() => {
+    const el = splitLayoutRef.current;
+    if (!el) return;
+    el.style.setProperty('--kb-list-split-w', `${String(effectiveSplitWidthPx)}px`);
+  }, [effectiveSplitWidthPx, layout, activePeekKey]);
+
+  useEffect(() => {
+    if (layout !== 'list') return;
+    const el = splitLayoutRef.current;
+    if (!el) return;
+
+    const updateMetrics = (observedWidth?: number): void => {
+      const viewportWidth =
+        typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
+      const rectWidth = el.getBoundingClientRect().width;
+      const rawWidth =
+        observedWidth !== undefined && observedWidth > 0
+          ? observedWidth
+          : rectWidth > 0
+            ? rectWidth
+            : viewportWidth;
+      setSplitViewportMetrics((prev) =>
+        prev.containerWidthPx === rawWidth && prev.viewportWidthPx === viewportWidth
+          ? prev
+          : { containerWidthPx: rawWidth, viewportWidthPx: viewportWidth },
+      );
+    };
+
+    updateMetrics();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const width = entry?.contentRect.width ?? 0;
+        updateMetrics(width > 0 ? width : undefined);
+      });
+      observer.observe(el);
+    }
+
+    const handleWindowResize = (): void => {
+      updateMetrics();
+    };
+    window.addEventListener('resize', handleWindowResize);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', handleWindowResize);
+    };
+  }, [layout]);
+
+  const handleSplitWidthChange = useCallback(
+    (widthPx: number, commit = true): void => {
+      const nextWidth = clampSplitWidth(widthPx, splitBounds);
+      setPreferredSplitWidthPx(nextWidth);
+      splitLayoutRef.current?.style.setProperty('--kb-list-split-w', `${String(nextWidth)}px`);
+      if (commit) {
+        writeStoredSplitWidth(nextWidth);
+      }
+    },
+    [splitBounds],
+  );
+
+  const handleResetSplitWidth = useCallback((): void => {
+    const resetWidth = clampSplitWidth(LIST_SPLIT_DEFAULT_PX, splitBounds);
+    setPreferredSplitWidthPx(resetWidth);
+    splitLayoutRef.current?.style.setProperty('--kb-list-split-w', `${String(resetWidth)}px`);
+    writeStoredSplitWidth(resetWidth);
+  }, [splitBounds]);
+
+  const handleResizerPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (typeof e.currentTarget.setPointerCapture === 'function') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore in synthetic test environments where pointerId is not active
+        }
+      }
+      dragStateRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidthPx: effectiveSplitWidthPx,
+        currentWidthPx: effectiveSplitWidthPx,
+      };
+      setIsResizingSplit(true);
+    },
+    [effectiveSplitWidthPx],
+  );
+
+  const handleResizerPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      const drag = dragStateRef.current;
+      if (drag?.pointerId !== e.pointerId) return;
+      const nextWidth = clampSplitWidth(drag.startWidthPx + (e.clientX - drag.startX), splitBounds);
+      drag.currentWidthPx = nextWidth;
+      setPreferredSplitWidthPx(nextWidth);
+      splitLayoutRef.current?.style.setProperty('--kb-list-split-w', `${String(nextWidth)}px`);
+    },
+    [splitBounds],
+  );
+
+  const finishResizerDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, commit: boolean): void => {
+      const drag = dragStateRef.current;
+      if (drag?.pointerId !== e.pointerId) return;
+      dragStateRef.current = null;
+      setIsResizingSplit(false);
+      if (
+        typeof e.currentTarget.hasPointerCapture === 'function' &&
+        typeof e.currentTarget.releasePointerCapture === 'function'
+      ) {
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore in synthetic test environments
+        }
+      }
+      if (commit) {
+        writeStoredSplitWidth(drag.currentWidthPx);
+      } else {
+        const reverted = clampSplitWidth(drag.startWidthPx, splitBounds);
+        setPreferredSplitWidthPx(reverted);
+        splitLayoutRef.current?.style.setProperty('--kb-list-split-w', `${String(reverted)}px`);
+      }
+    },
+    [splitBounds],
+  );
+
+  const handleResizerPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      finishResizerDrag(e, true);
+    },
+    [finishResizerDrag],
+  );
+
+  const handleResizerPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      finishResizerDrag(e, false);
+    },
+    [finishResizerDrag],
+  );
+
+  const handleResizerKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>): void => {
+      const step = e.shiftKey ? 64 : 24;
+      let targetWidth: number | null = null;
+      if (e.key === 'ArrowLeft') {
+        targetWidth = effectiveSplitWidthPx - step;
+      } else if (e.key === 'ArrowRight') {
+        targetWidth = effectiveSplitWidthPx + step;
+      } else if (e.key === 'Home') {
+        targetWidth = splitBounds.minPx;
+      } else if (e.key === 'End') {
+        targetWidth = splitBounds.maxPx;
+      }
+      if (targetWidth !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleSplitWidthChange(targetWidth, true);
+      }
+    },
+    [effectiveSplitWidthPx, splitBounds.minPx, splitBounds.maxPx, handleSplitWidthChange],
+  );
+
   return (
     <QueryClientProvider client={queryClient}>
       <div
@@ -1439,7 +1661,13 @@ export function IssuesWorkspaceRoute({
           onNewItem={canEdit ? handleOpenCreateModal : undefined}
         />
       ) : layout === 'list' ? (
-        <div className="kb-split-layout" data-testid="split-list-layout">
+        <div
+          ref={splitLayoutRef}
+          className="kb-split-layout"
+          data-testid="split-list-layout"
+          data-split-open={activePeekKey ? 'true' : 'false'}
+          data-resizing={isResizingSplit ? 'true' : 'false'}
+        >
           <div className="kb-split-list-pane">
             {navigatorHeaderMode === '1col' && (
               <IssueNavigatorBar
@@ -1512,23 +1740,47 @@ export function IssuesWorkspaceRoute({
                   anchorRect: rect,
                 });
               }}
+              splitWidthPx={activePeekKey ? effectiveSplitWidthPx : undefined}
+              splitMinPx={activePeekKey ? splitBounds.minPx : undefined}
+              splitMaxPx={activePeekKey ? splitBounds.maxPx : undefined}
+              onSplitWidthChange={activePeekKey ? handleSplitWidthChange : undefined}
+              onSplitWidthReset={activePeekKey ? handleResetSplitWidth : undefined}
             />
           </div>
           {activePeekKey && (
-            <IssueSurfaceRoot
-              mode="split"
-              issueKey={activePeekKey}
-              projectKey={projectKey}
-              issuesList={sortedRailIssues}
-              onNavigateIssue={(key: string) => {
-                handleOpenPeek(key);
-              }}
-              projectName={typeof projectMetadata?.name === 'string' ? projectMetadata.name : undefined}
-              onClose={() => {
-                setClosedSplitKey('__ALL__');
-                handleOpenPeek(null);
-              }}
-            />
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize work items list"
+                aria-valuemin={splitBounds.minPx}
+                aria-valuemax={splitBounds.maxPx}
+                aria-valuenow={effectiveSplitWidthPx}
+                tabIndex={0}
+                data-testid="split-list-resizer"
+                className="kb-split-resizer"
+                onPointerDown={handleResizerPointerDown}
+                onPointerMove={handleResizerPointerMove}
+                onPointerUp={handleResizerPointerUp}
+                onPointerCancel={handleResizerPointerCancel}
+                onKeyDown={handleResizerKeyDown}
+                onDoubleClick={handleResetSplitWidth}
+              />
+              <IssueSurfaceRoot
+                mode="split"
+                issueKey={activePeekKey}
+                projectKey={projectKey}
+                issuesList={sortedRailIssues}
+                onNavigateIssue={(key: string) => {
+                  handleOpenPeek(key);
+                }}
+                projectName={typeof projectMetadata?.name === 'string' ? projectMetadata.name : undefined}
+                onClose={() => {
+                  setClosedSplitKey('__ALL__');
+                  handleOpenPeek(null);
+                }}
+              />
+            </>
           )}
         </div>
       ) : (

@@ -3160,4 +3160,207 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       unmount();
     });
   });
+
+  describe('KAN-558: Split-Pane Drag Resizer & Synchronized Rail Width Slider', () => {
+    const origResizeObserver = globalThis.ResizeObserver;
+    const origGetBoundingClientRectDesc = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'getBoundingClientRect',
+    );
+
+    beforeEach(() => {
+      localStorage.clear();
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          top: 0,
+          left: 0,
+          bottom: 0,
+          right: 0,
+          width: 0,
+          height: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1440,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        writable: true,
+        configurable: true,
+        value: 900,
+      });
+      window.history.pushState({}, '', '/projects/KAN/issues?peek=KAN-1');
+    });
+
+    afterEach(() => {
+      globalThis.ResizeObserver = origResizeObserver;
+      if (origGetBoundingClientRectDesc) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'getBoundingClientRect',
+          origGetBoundingClientRectDesc,
+        );
+      }
+      vi.restoreAllMocks();
+    });
+
+    it('renders separator and synchronized slider, supports pointer drag/cancel, keyboard steps, double-click reset, and split close', () => {
+      const { unmount } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="list"
+          initialIssues={FIXTURE_12_ISSUES}
+        />,
+      );
+
+      const layoutEl = screen.getByTestId('split-list-layout');
+      const resizer = screen.getByTestId('split-list-resizer');
+      const slider = screen.getByTestId<HTMLInputElement>('issue-rail-width-slider');
+
+      expect(layoutEl.getAttribute('data-split-open')).toBe('true');
+      expect(layoutEl.getAttribute('data-resizing')).toBe('false');
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('340px');
+      expect(resizer.getAttribute('role')).toBe('separator');
+      expect(resizer.getAttribute('aria-orientation')).toBe('vertical');
+      expect(resizer.getAttribute('aria-valuemin')).toBe('260');
+      expect(resizer.getAttribute('aria-valuemax')).toBe('936');
+      expect(resizer.getAttribute('aria-valuenow')).toBe('340');
+      expect(slider.value).toBe('340');
+
+      // Pointer drag widens pane; does not write localStorage until pointerup
+      fireEvent.pointerDown(resizer, { pointerId: 1, button: 0, clientX: 340 });
+      expect(layoutEl.getAttribute('data-resizing')).toBe('true');
+      fireEvent.pointerMove(resizer, { pointerId: 1, clientX: 520 });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('520px');
+      expect(resizer.getAttribute('aria-valuenow')).toBe('520');
+      expect(slider.value).toBe('520');
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBeNull();
+
+      fireEvent.pointerUp(resizer, { pointerId: 1 });
+      expect(layoutEl.getAttribute('data-resizing')).toBe('false');
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBe('520');
+
+      // Pointer cancel reverts to pre-drag width without overwriting stored width
+      fireEvent.pointerDown(resizer, { pointerId: 2, button: 0, clientX: 520 });
+      fireEvent.pointerMove(resizer, { pointerId: 2, clientX: 600 });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('600px');
+      fireEvent.pointerCancel(resizer, { pointerId: 2 });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('520px');
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBe('520');
+
+      // Keyboard resizing (+24, +64 with Shift, -24, -64 with Shift, Home, End)
+      fireEvent.keyDown(resizer, { key: 'ArrowRight' });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('544px');
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBe('544');
+
+      fireEvent.keyDown(resizer, { key: 'ArrowRight', shiftKey: true });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('608px');
+
+      fireEvent.keyDown(resizer, { key: 'ArrowLeft' });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('584px');
+
+      fireEvent.keyDown(resizer, { key: 'ArrowLeft', shiftKey: true });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('520px');
+
+      fireEvent.keyDown(resizer, { key: 'Home' });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('260px');
+
+      fireEvent.keyDown(resizer, { key: 'End' });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('936px');
+
+      // Double-click resets to default 340px
+      fireEvent.doubleClick(resizer);
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('340px');
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBe('340');
+
+      // Slider input synchronizes width and double-click resets
+      fireEvent.change(slider, { target: { value: '620' } });
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('620px');
+      expect(resizer.getAttribute('aria-valuenow')).toBe('620');
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBe('620');
+
+      fireEvent.doubleClick(slider);
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('340px');
+
+      // Closing split detail hides resizer and slider and sets data-split-open="false"
+      fireEvent.click(screen.getByTestId('split-surface-close-btn'));
+      expect(layoutEl.getAttribute('data-split-open')).toBe('false');
+      expect(screen.queryByTestId('split-list-resizer')).toBeNull();
+      expect(screen.queryByTestId('issue-rail-width-slider')).toBeNull();
+
+      unmount();
+    });
+
+    it('clamps effective split width on transient ResizeObserver shrink without overwriting preferred localStorage width', () => {
+      localStorage.setItem('kb.listSplitWidthPx', '620');
+      let observerCallback: ResizeObserverCallback | null = null;
+
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          observerCallback = cb;
+        }
+        observe(): void {
+          // observed
+        }
+        unobserve(): void {
+          // unobserved
+        }
+        disconnect(): void {
+          // disconnected
+        }
+      }
+      globalThis.ResizeObserver = MockResizeObserver;
+
+      const { unmount } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="list"
+          initialIssues={FIXTURE_12_ISSUES}
+        />,
+      );
+
+      const layoutEl = screen.getByTestId('split-list-layout');
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('620px');
+
+      // Simulate transient window shrink to 1024px viewport with 768px split container -> maxPx 340
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1024,
+      });
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 768 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('340px');
+      expect(screen.getByTestId('split-list-resizer').getAttribute('aria-valuemax')).toBe('340');
+      // Preferred width in localStorage remains untouched!
+      expect(localStorage.getItem('kb.listSplitWidthPx')).toBe('620');
+
+      // Restore viewport back to 1440px -> effective width restores to 620px
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1440,
+      });
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 1184 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+
+      expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('620px');
+
+      unmount();
+    });
+  });
 });
