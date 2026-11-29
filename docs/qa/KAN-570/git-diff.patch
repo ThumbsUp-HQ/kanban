@@ -1,0 +1,2370 @@
+diff --git a/docs/qa/KAN-570/api-specialist-review.md b/docs/qa/KAN-570/api-specialist-review.md
+new file mode 100644
+index 00000000..e2960ead
+--- /dev/null
++++ b/docs/qa/KAN-570/api-specialist-review.md
+@@ -0,0 +1,8 @@
++# API Specialist Review - KAN-570
++
++Status: N/A - Pure Frontend Topbar, Host-OS Shortcut & Menu Reorganization
++
++## Scope Notes
++- KAN-570 introduces no new backend endpoints, database migrations, or OpenAPI schema changes.
++- Consumes existing `GET /api/v1/projects` (`id` UUID), `GET /api/v1/objects/{id}/access`, and `GET /api/v1/system/status` endpoints.
++- Preserves Invariant #1 (Transparent Access Visibility) for all authenticated viewers and members via the Sidebar `🛡️ Access` action (`sidebar-workspace-access`), only invoking `/api/v1/objects/{id}/access` when a valid project UUID is resolved.
+diff --git a/docs/qa/KAN-570/build-check.txt b/docs/qa/KAN-570/build-check.txt
+new file mode 100644
+index 00000000..5f14d49c
+--- /dev/null
++++ b/docs/qa/KAN-570/build-check.txt
+@@ -0,0 +1,29 @@
++Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
++
++> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++> tsc -b --noEmit
++
++
++> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++> eslint . --max-warnings 0
++
++
++> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++> tsc -b && vite build
++
++vite v8.3.8 building client environment for production...
++transforming...
++✓ 778 modules transformed.
++rendering chunks...
++computing gzip size...
++dist/index.html                             0.50 kB │ gzip:   0.30 kB
++dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
++dist/assets/index-D4ByF-FD.css            709.33 kB │ gzip:  99.19 kB
++dist/assets/index-Bj4Cl8S0.js           3,299.33 kB │ gzip: 916.41 kB
++
++[plugin builtin:vite-reporter] 
++(!) Some chunks are larger than 500 kB after minification. Consider:
++- Using dynamic import() to code-split the application
++- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
++- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
++✓ built in 1.57s
+diff --git a/docs/qa/KAN-570/changed-files-manifest.txt b/docs/qa/KAN-570/changed-files-manifest.txt
+new file mode 100644
+index 00000000..4539fa55
+--- /dev/null
++++ b/docs/qa/KAN-570/changed-files-manifest.txt
+@@ -0,0 +1,36 @@
++A	docs/qa/KAN-570/api-specialist-review.md
++A	docs/qa/KAN-570/build-check.txt
++A	docs/qa/KAN-570/message-to-reality-checker.md
++A	docs/qa/KAN-570/screenshots/memenu-closed-1440x900.png
++A	docs/qa/KAN-570/screenshots/memenu-open-docs-center-after-1440x900.png
++A	docs/qa/KAN-570/screenshots/shortcuts-modal-linux-vs-macos-1440x900.png
++A	docs/qa/KAN-570/screenshots/sidebar-shield-access-before-1440x900.png
++A	docs/qa/KAN-570/screenshots/sidebar-shield-access-popover-open-after-1440x900.png
++A	docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png
++A	docs/qa/KAN-570/screenshots/system-search-ctrlk-before-1440x900.png
++A	docs/qa/KAN-570/screenshots/topbar-mobile-compact-search-390x844.png
++A	docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-dark-1440x900.png
++A	docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-light-1440x900.png
++A	docs/qa/KAN-570/screenshots/topbar-order-macos-cmdk-light-1440x900.png
++A	docs/qa/KAN-570/screenshots/topbar-tablet-768x1024.png
++A	docs/qa/KAN-570/test-results.json
++A	docs/qa/KAN-570/unit-test-results.txt
++M	kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts
++A	kanban/web/e2e/topbar-rearrange-search-shield-docs.spec.ts
++M	kanban/web/src/app/AppShell.tsx
++M	kanban/web/src/app/HeaderPills.test.tsx
++M	kanban/web/src/app/HeaderPills.tsx
++M	kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
++M	kanban/web/src/app/ShortcutsCheatSheetModal.tsx
++M	kanban/web/src/app/Sidebar.css
++M	kanban/web/src/app/Sidebar.test.tsx
++M	kanban/web/src/app/Sidebar.tsx
++M	kanban/web/src/app/Topbar.css
++M	kanban/web/src/app/Topbar.test.tsx
++M	kanban/web/src/app/Topbar.tsx
++M	kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
++M	kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
++M	kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
++M	kanban/web/src/app/shortcuts.test.ts
++M	kanban/web/src/app/shortcuts.ts
++M	kanban/web/src/features/a11y/kanba226A11y.test.tsx
+diff --git a/docs/qa/KAN-570/message-to-reality-checker.md b/docs/qa/KAN-570/message-to-reality-checker.md
+new file mode 100644
+index 00000000..4b342b0a
+--- /dev/null
++++ b/docs/qa/KAN-570/message-to-reality-checker.md
+@@ -0,0 +1,32 @@
++# Message to Reality Checker - KAN-570
++
++## Ticket
++- `KAN-570`: `[KB-TOPBAR-REARRANGE-SEARCH-SHIELD-DOCS] Rearrange Topbar (Breadcrumb + Layout Tabs | Distinct OS-Hotkey System Search + Bell + Me-Menu), Move 🛡️ Shield to Workspace Tree & 📖 Docs Center to Me-Menu`
++
++## Implemented Changes
++1. **Topbar Left-to-Right DOM & Visual Reorganization (`Topbar.tsx`, `Topbar.css`)**:
++   - Restructured `<header className="kb-topbar topbar">` in strict DOM = visual order (zero CSS `order` hacks):
++     1. `.kb-topbar-left` (`flex: 0 1 auto; min-width: 0;`): mobile hamburger (`<= 1279px`) + `<Breadcrumb />`.
++     2. `.kb-topbar-views` (`flex: 0 0 auto;`): `{isIssuesRoute && <LayoutSwitcher />}` immediately following the Project/Work Items heading.
++     3. `.kb-topbar-spacer` (`flex: 1 1 0%; min-width: 8px;`, `aria-hidden="true"`).
++     4. `.kb-topbar-right` (`flex: 0 0 auto;`): conditional runtime alert pills (`HeaderPills`) -> `.kb-topbar-search` (System Search pill) -> `<NotificationsBell />` -> `.kb-avatar-wrapper` (Me-Menu).
++   - Verified zero horizontal overflow (`scrollWidth <= innerWidth`) across `1440x900`, `1024x768`, `768x1024`, and `390x844`, and `>= 44x44px` coarse/mobile hit target on `.kb-search-trigger` and `.kb-avatar-button`.
++   - Zero inline `style` attributes; all tokens verified against `theme.css` / `tokens.css` via `cssTokensAudit.test.ts`.
++2. **Host-OS Shortcut Detection & Distinct System Search Capsule (`shortcuts.ts`, `ShortcutsCheatSheetModal.tsx`, `Topbar.tsx`, `Topbar.css`)**:
++   - Exported `isApplePlatform(nav?)` and `getModKeyLabel(nav?)` in `shortcuts.ts`, checking `userAgentData?.platform ?? platform ?? userAgent` (returning `Cmd+K` on macOS/iOS and `Ctrl+K` on Linux, Windows, ChromeOS, Android, and SSR).
++   - Reused `isApplePlatform()` in `matchesCombo()` and `getModKeyLabel()` in `ShortcutsCheatSheetModal.tsx` and `Topbar.tsx`.
++   - Restyled `.kb-search-trigger` as a recessed `32px`-tall capsule pill (`border-radius: 9999px`) with `var(--bg-secondary)` surface, `var(--border-strong)` border, `System Search` label, elevated `<kbd className="kb-search-kbd">` chip, `aria-label="System Search (<Ctrl+K|Cmd+K>)"`, and `aria-keyshortcuts="Control+K Meta+K"`.
++3. **Move `🛡️` Shield from Topbar to Sidebar `Workspace` Tree (`HeaderPills.tsx`, `Sidebar.tsx`, `Sidebar.css`, `AppShell.tsx`)**:
++   - Removed the `🛡️` Access pill and `/api/v1/objects/*/access` query from `HeaderPills.tsx`, returning `null` when neither standalone ephemeral warning nor air-gap alert is active.
++   - Passed `projectId` into `Sidebar.tsx` from `AppShell.tsx` and added `🛡️ Access` (`data-testid="sidebar-workspace-access"`) as the 5th item in the Sidebar `Workspace` menu tree.
++   - Clicking `🛡️ Access` invokes `shellPanels.openPanel('access', targetUuid)` for the active project UUID (or first listed project UUID fallback), or navigates to `/workspaces/settings` if no project UUID exists.
++4. **Move `📖 Documentation Center` to Me-Menu (`Topbar.tsx`, `Topbar.css`)**:
++   - Removed the standalone `topbar-docs-link` button from the Topbar bar and updated `topbar-avatar-docs-link` inside the Me-Menu to `📖 Documentation Center`.
++
++## Verification Artifacts
++- Unit & coverage report (`98.66%` statements, `96.32%` branches, `97.87%` functions, `99.52%` lines across `Topbar.tsx`, `HeaderPills.tsx`, `shortcuts.ts`): `docs/qa/KAN-570/unit-test-results.txt`
++- Static & production build output (`check_no_dashes`, `typecheck`, `lint`, `build`): `docs/qa/KAN-570/build-check.txt`
++- Playwright Chromium DOM/viewport assertions: `docs/qa/KAN-570/test-results.json`
++- 12 light/dark/macOS/Linux/shortcuts/search/sidebar/memenu/tablet/mobile screenshots: `docs/qa/KAN-570/screenshots/`
++- API specialist gate: `docs/qa/KAN-570/api-specialist-review.md`
++- 3-dot git diff and changed files manifest: `docs/qa/KAN-570/git-diff.patch`, `docs/qa/KAN-570/changed-files-manifest.txt`
+diff --git a/docs/qa/KAN-570/screenshots/memenu-closed-1440x900.png b/docs/qa/KAN-570/screenshots/memenu-closed-1440x900.png
+new file mode 100644
+index 00000000..60645bc8
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/memenu-closed-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/memenu-open-docs-center-after-1440x900.png b/docs/qa/KAN-570/screenshots/memenu-open-docs-center-after-1440x900.png
+new file mode 100644
+index 00000000..65dc089d
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/memenu-open-docs-center-after-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/shortcuts-modal-linux-vs-macos-1440x900.png b/docs/qa/KAN-570/screenshots/shortcuts-modal-linux-vs-macos-1440x900.png
+new file mode 100644
+index 00000000..13017889
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/shortcuts-modal-linux-vs-macos-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/sidebar-shield-access-before-1440x900.png b/docs/qa/KAN-570/screenshots/sidebar-shield-access-before-1440x900.png
+new file mode 100644
+index 00000000..425782a9
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/sidebar-shield-access-before-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/sidebar-shield-access-popover-open-after-1440x900.png b/docs/qa/KAN-570/screenshots/sidebar-shield-access-popover-open-after-1440x900.png
+new file mode 100644
+index 00000000..2af284a3
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/sidebar-shield-access-popover-open-after-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png b/docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png
+new file mode 100644
+index 00000000..ba458bcb
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/system-search-command-palette-open-after-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/system-search-ctrlk-before-1440x900.png b/docs/qa/KAN-570/screenshots/system-search-ctrlk-before-1440x900.png
+new file mode 100644
+index 00000000..425782a9
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/system-search-ctrlk-before-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/topbar-mobile-compact-search-390x844.png b/docs/qa/KAN-570/screenshots/topbar-mobile-compact-search-390x844.png
+new file mode 100644
+index 00000000..3f47f915
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/topbar-mobile-compact-search-390x844.png differ
+diff --git a/docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-dark-1440x900.png b/docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-dark-1440x900.png
+new file mode 100644
+index 00000000..ad9939c0
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-dark-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-light-1440x900.png b/docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-light-1440x900.png
+new file mode 100644
+index 00000000..6763f621
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-light-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/topbar-order-macos-cmdk-light-1440x900.png b/docs/qa/KAN-570/screenshots/topbar-order-macos-cmdk-light-1440x900.png
+new file mode 100644
+index 00000000..22d0e876
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/topbar-order-macos-cmdk-light-1440x900.png differ
+diff --git a/docs/qa/KAN-570/screenshots/topbar-tablet-768x1024.png b/docs/qa/KAN-570/screenshots/topbar-tablet-768x1024.png
+new file mode 100644
+index 00000000..1815e783
+Binary files /dev/null and b/docs/qa/KAN-570/screenshots/topbar-tablet-768x1024.png differ
+diff --git a/docs/qa/KAN-570/test-results.json b/docs/qa/KAN-570/test-results.json
+new file mode 100644
+index 00000000..453a4582
+--- /dev/null
++++ b/docs/qa/KAN-570/test-results.json
+@@ -0,0 +1,129 @@
++{
++  "ticket": "KAN-570",
++  "status": "PASS",
++  "assertions": {
++    "topbarShieldCount": 0,
++    "topbarDocsLinkCount": 0,
++    "inlineStyleCount": 0,
++    "linuxModKeyLabel": "Ctrl+K",
++    "macosModKeyLabel": "Cmd+K",
++    "meMenuDocsLabel": "Documentation Center",
++    "sidebarAccessTestId": "sidebar-workspace-access",
++    "viewports": {
++      "desktop_1440x900": {
++        "coords": {
++          "breadcrumbLeft": 280,
++          "layoutSwitcherLeft": 691,
++          "systemSearchLeft": 1111,
++          "bellLeft": 1334,
++          "meMenuLeft": 1384
++        },
++        "monotonicOrder": true,
++        "topbarShieldCount": 0,
++        "topbarDocsLinkCount": 0,
++        "inlineStyleCount": 0,
++        "scrollWidth": 1440,
++        "innerWidth": 1440,
++        "overflow": false,
++        "searchTriggerBox": {
++          "width": 211,
++          "height": 32
++        }
++      },
++      "macos_1440x900": {
++        "coords": {
++          "breadcrumbLeft": 280,
++          "layoutSwitcherLeft": 691,
++          "systemSearchLeft": 1118,
++          "bellLeft": 1334,
++          "meMenuLeft": 1384
++        },
++        "monotonicOrder": true,
++        "topbarShieldCount": 0,
++        "topbarDocsLinkCount": 0,
++        "inlineStyleCount": 0,
++        "scrollWidth": 1440,
++        "innerWidth": 1440,
++        "overflow": false,
++        "searchTriggerBox": {
++          "width": 204,
++          "height": 32
++        }
++      },
++      "compact_1024x768": {
++        "coords": {
++          "breadcrumbLeft": 62,
++          "layoutSwitcherLeft": 465,
++          "systemSearchLeft": 711,
++          "bellLeft": 930,
++          "meMenuLeft": 976
++        },
++        "monotonicOrder": true,
++        "topbarShieldCount": 0,
++        "topbarDocsLinkCount": 0,
++        "inlineStyleCount": 0,
++        "scrollWidth": 1024,
++        "innerWidth": 1024,
++        "overflow": false,
++        "searchTriggerBox": {
++          "width": 211,
++          "height": 32
++        }
++      },
++      "tablet_768x1024": {
++        "coords": {
++          "breadcrumbLeft": 58,
++          "layoutSwitcherLeft": 381,
++          "systemSearchLeft": 530,
++          "bellLeft": 678,
++          "meMenuLeft": 724
++        },
++        "monotonicOrder": true,
++        "topbarShieldCount": 0,
++        "topbarDocsLinkCount": 0,
++        "inlineStyleCount": 0,
++        "scrollWidth": 768,
++        "innerWidth": 768,
++        "overflow": false,
++        "searchTriggerBox": {
++          "width": 140,
++          "height": 32
++        }
++      },
++      "mobile_390x844": {
++        "coords": {
++          "breadcrumbLeft": 52,
++          "layoutSwitcherLeft": 155,
++          "systemSearchLeft": 250,
++          "bellLeft": 298,
++          "meMenuLeft": 340
++        },
++        "monotonicOrder": true,
++        "topbarShieldCount": 0,
++        "topbarDocsLinkCount": 0,
++        "inlineStyleCount": 0,
++        "scrollWidth": 390,
++        "innerWidth": 390,
++        "overflow": false,
++        "searchTriggerBox": {
++          "width": 44,
++          "height": 44
++        }
++      }
++    }
++  },
++  "screenshots": [
++    "topbar-order-linux-ctrlk-light-1440x900.png",
++    "topbar-order-linux-ctrlk-dark-1440x900.png",
++    "topbar-order-macos-cmdk-light-1440x900.png",
++    "shortcuts-modal-linux-vs-macos-1440x900.png",
++    "system-search-ctrlk-before-1440x900.png",
++    "system-search-command-palette-open-after-1440x900.png",
++    "sidebar-shield-access-before-1440x900.png",
++    "sidebar-shield-access-popover-open-after-1440x900.png",
++    "memenu-closed-1440x900.png",
++    "memenu-open-docs-center-after-1440x900.png",
++    "topbar-tablet-768x1024.png",
++    "topbar-mobile-compact-search-390x844.png"
++  ]
++}
+diff --git a/docs/qa/KAN-570/unit-test-results.txt b/docs/qa/KAN-570/unit-test-results.txt
+new file mode 100644
+index 00000000..c6c377bc
+--- /dev/null
++++ b/docs/qa/KAN-570/unit-test-results.txt
+@@ -0,0 +1,78 @@
++
++> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++> vitest run --coverage src/app/shortcuts.test.ts src/app/Topbar.test.tsx src/app/HeaderPills.test.tsx src/app/Sidebar.test.tsx src/app/__tests__/LayoutSwitcherOverflow.test.tsx src/app/__tests__/MenuConsolidation_KAN363.test.tsx src/features/a11y/kanba226A11y.test.tsx
++
++
++ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++      Coverage enabled with v8
++
++ ✓ src/app/shortcuts.test.ts (11 tests) 73ms
++ ✓ src/app/HeaderPills.test.tsx (11 tests) 402ms
++ ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 595ms
++ ✓ src/features/a11y/kanba226A11y.test.tsx (19 tests) 1119ms
++   ✓ KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite (19)
++     ✓ 1. Cyclic Focus Traps and aria-modal="true" on Modals & Drawers (3)
++       ✓ QuickCreateIssueModal enforces role="dialog", aria-modal="true", and cyclic Tab / Shift+Tab focus trap 394ms
++ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 1101ms
++   ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
++     ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
++       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 533ms
++ ✓ src/app/Topbar.test.tsx (26 tests) 3220ms
++   ✓ Topbar (26)
++     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 371ms
++     ✓ navigates via avatar menu admin links and closes menu on click 1249ms
++ ✓ src/app/Sidebar.test.tsx (33 tests) 5623ms
++   ✓ Sidebar (33)
++     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 668ms
++     ✓ sets aria-current on active workspace and project subitem links 1059ms
++     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 361ms
++     ✓ highlights table, calendar, timeline subnav items and custom fields page 357ms
++     ✓ covers remaining branch variations for coverage threshold (KAN-53) 366ms
++
++ Test Files  7 passed (7)
++      Tests  123 passed (123)
++   Start at  12:12:30
++   Duration  7.52s (tests 51%, environment 30%, import 13%, transform 4%, worker 2%)
++
++ % Coverage report from v8
++-----------------|---------|----------|---------|---------|-------------------
++File             | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
++-----------------|---------|----------|---------|---------|-------------------
++All files        |   98.66 |    96.32 |   97.87 |   99.52 |                   
++ HeaderPills.tsx |     100 |    95.23 |     100 |     100 | 58                
++ Topbar.tsx      |   97.58 |    94.21 |   96.96 |   99.14 | 369               
++ shortcuts.ts    |     100 |    99.02 |     100 |     100 | 148               
++-----------------|---------|----------|---------|---------|-------------------
++
++> @kanban/web@0.1.0 test /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++> vitest run src/styles/tokens.test.ts src/styles/__tests__/cssTokensAudit.test.ts src/app/ShortcutsCheatSheetModal.test.tsx src/app/__tests__/MenuConsolidation_KAN362.test.tsx src/app/__tests__/MenuConsolidation.test.tsx src/app/AppShell.test.tsx src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx
++
++
++ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-570-Topbar---System-Search-self-2a05a710/kanban/web
++
++ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 21ms
++ ✓ src/styles/tokens.test.ts (4 tests) 15ms
++ ✓ src/app/ShortcutsCheatSheetModal.test.tsx (5 tests) 273ms
++ ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 435ms
++ ✓ src/app/AppShell.test.tsx (11 tests) 1422ms
++   ✓ AppShell (11)
++     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 432ms
++ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 1316ms
++ ✓ src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx (54 tests) 3889ms
++   ✓ StandaloneStatusPanel (24)
++     ✓ Case 4: renders exact ephemeral warning and copies docker run command when persistent_volume is false 367ms
++     ✓ KANBA-208: covers edge branches including non-admin backup tab, verify/restore errors, run-now success, and malformed json error 470ms
++
++ Test Files  7 passed (7)
++      Tests  133 passed (133)
++   Start at  12:12:38
++   Duration  5.42s (environment 39%, tests 39%, import 16%, transform 5%)
++
++
++Running 3 tests using 3 workers
++
++  ✓  3 [desktop] › e2e/app/backdrop-press-release.spec.ts:199:3 › KAN-559 Press-and-Release Backdrop Dismissal › 02: CommandPalette retains on sloppy drag from search input to scrim and closes on clean scrim click (2.1s)
++  ✓  2 [desktop] › e2e/app/backdrop-press-release.spec.ts:81:3 › KAN-559 Press-and-Release Backdrop Dismissal › 01: sloppy highlight drag onto scrim retains CreateProjectModal (light + dark) and clean outside click dismisses (2.4s)
++  ✓  1 [desktop] › e2e/topbar-rearrange-search-shield-docs.spec.ts:215:3 › KAN-570: Topbar Rearrange, OS-Hotkey System Search, Shield in Sidebar, Docs in Me-Menu › captures all 12 verification screenshots and records DOM/coordinate parity (3.6s)
++
++  3 passed (37.5s)
+diff --git a/kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts b/kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts
+index be58333c..9e68d451 100644
+--- a/kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts
++++ b/kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts
+@@ -348,12 +348,12 @@ test.describe('KANBA-226 A11y & WCAG 2.2 AA Focus Traps, ARIA Hierarchy & Label
+     await page.goto('/projects/KAN/issues?layout=board');
+     await page.waitForSelector('[data-testid="issues-workspace"]', { state: 'visible' });
+ 
+-    // 1. Topbar Global Search trigger
++    // 1. Topbar System Search trigger
+     const searchBtn = page.locator('.kb-search-trigger');
+     await expect(searchBtn).toBeVisible();
+-    await expect(searchBtn).toHaveAttribute('aria-label', 'Search... (Cmd+K)');
++    await expect(searchBtn).toHaveAttribute('aria-label', /^System Search \((Ctrl|Cmd)\+K\)$/);
+     const searchText = await searchBtn.textContent();
+-    expect(searchText).toContain('Search...');
++    expect(searchText).toContain('System Search');
+ 
+     // 2. Board Card label parity
+     const card = page.locator('[data-issue-key="KAN-142"]');
+@@ -379,7 +379,7 @@ test.describe('KANBA-226 A11y & WCAG 2.2 AA Focus Traps, ARIA Hierarchy & Label
+         annotations: [
+           {
+             selector: '.kb-search-trigger',
+-            label: 'Topbar search button with aria-label="Search... (Cmd+K)"',
++            label: 'Topbar System Search button with host-OS shortcut aria-label',
+           },
+         ],
+       });
+diff --git a/kanban/web/e2e/topbar-rearrange-search-shield-docs.spec.ts b/kanban/web/e2e/topbar-rearrange-search-shield-docs.spec.ts
+new file mode 100644
+index 00000000..b73cfe0d
+--- /dev/null
++++ b/kanban/web/e2e/topbar-rearrange-search-shield-docs.spec.ts
+@@ -0,0 +1,438 @@
++/**
++ * Playwright E2E & Visual Verification for KAN-570:
++ * Rearrange Topbar (Breadcrumb + Layout Tabs | Distinct OS-Hotkey System Search + Bell + Me-Menu),
++ * Move 🛡️ Shield to Workspace Tree & 📖 Documentation Center to Me-Menu.
++ */
++
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import type { Page } from '@playwright/test';
++import { test, expect } from './support/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const QA_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-570');
++const SCREENSHOTS_DIR = resolve(QA_DIR, 'screenshots');
++
++const PROJECT_KAN_UUID = '01a1e706-8153-72a8-a253-2f44444546bc';
++
++function getKan570Handlers(): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const accessKan = loadFixture<Record<string, unknown>>('access-project-kan');
++
++  const meAdmin = {
++    ...meAdam,
++    id: 'user-adam',
++    handle: '@adam',
++    display_name: 'Adam Outler',
++    email: 'adam@example.com',
++    is_server_admin: true,
++    is_workspace_admin: true,
++    workspace_role: 'WORKSPACE_ADMIN',
++  };
++
++  const projectCatalog = [
++    {
++      id: PROJECT_KAN_UUID,
++      identifier: 'KAN',
++      name: 'Kanban Platform',
++      description_markdown: 'Core agent-first Kanban board, tickets, and workflows.',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      workspace_id: 'ws-default',
++      workspace_name: 'General',
++      workspace_slug: 'default',
++      workspace_icon_type: 'emoji',
++      workspace_icon_emoji: '👍',
++      workspace_icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++  ];
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: meAdmin },
++    'GET /api/v1/auth/me': { json: meAdmin },
++    'GET /api/v1/me': { json: meAdmin },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: meAdmin,
++        csrf_token: 'csrf-token-kan-570',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-default',
++          name: 'General',
++          slug: 'default',
++          is_current: true,
++          role: 'WORKSPACE_ADMIN',
++          icon_type: 'emoji',
++          icon_emoji: '👍',
++          icon_url: null,
++        },
++      ],
++    },
++    'GET /api/v1/projects': {
++      json: {
++        items: projectCatalog,
++      },
++    },
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      const found = projectCatalog.find((p) => p.identifier === key) ?? projectCatalog[0];
++      return {
++        json: {
++          ...projectKan,
++          ...found,
++          key: found?.identifier ?? key,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: {
++        items: [
++          { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++          { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++          { id: 'state-done', name: 'Done', group: 'completed' },
++        ],
++      },
++    },
++    'GET /api/v1/projects/:key/docs': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs/tree': { json: [] },
++    'GET /api/v1/docs/:doc_ref/tree': { json: [] },
++    'GET /api/v1/projects/:key/pages': { json: { items: [] } },
++    'GET /api/v1/projects/:key/views': { json: { items: [] } },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++    'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++    'GET /api/v1/projects/:key/members': { json: { items: [] } },
++    [`GET /api/v1/objects/${PROJECT_KAN_UUID}/access`]: {
++      json: {
++        ...accessKan,
++        object_type: 'PROJECT',
++        canonical_key: 'KAN',
++        caller_capabilities: ['VIEW', 'EDIT', 'ADMIN', 'SHARE'],
++      },
++    },
++    'GET /api/v1/objects/:id/access': {
++      json: {
++        ...accessKan,
++        object_type: 'PROJECT',
++        canonical_key: 'KAN',
++        caller_capabilities: ['VIEW', 'EDIT', 'ADMIN', 'SHARE'],
++      },
++    },
++    'GET /api/v1/issues': { json: issuesKan },
++  };
++}
++
++async function applyNavigatorPlatform(
++  page: Page,
++  config: { uaDataPlatform: string; platform: string; userAgent: string },
++): Promise<void> {
++  await page.addInitScript((cfg) => {
++    Object.defineProperty(navigator, 'userAgentData', {
++      value: { platform: cfg.uaDataPlatform },
++      configurable: true,
++    });
++    Object.defineProperty(navigator, 'platform', {
++      value: cfg.platform,
++      configurable: true,
++    });
++    Object.defineProperty(navigator, 'userAgent', {
++      value: cfg.userAgent,
++      configurable: true,
++    });
++  }, config);
++}
++
++async function setTopbarTheme(page: Page, themeName: 'Light' | 'Dark'): Promise<void> {
++  await page.getByTestId('topbar-avatar-button').click();
++  await page.getByRole('menuitemradio', { name: new RegExp(themeName, 'i') }).click();
++  await expect(page.locator('html')).toHaveAttribute('data-theme', themeName.toLowerCase());
++}
++
++async function measureTopbarMetrics(page: Page) {
++  return page.evaluate(() => {
++    const breadcrumb = document.querySelector('.kb-breadcrumb')?.getBoundingClientRect();
++    const layoutSwitcher = document.querySelector('.kb-layout-switcher')?.getBoundingClientRect();
++    const systemSearch = document.querySelector('[data-testid="topbar-system-search-trigger"]')?.getBoundingClientRect();
++    const bell = document.querySelector('[data-testid="notifications-bell"]')?.getBoundingClientRect();
++    const meMenu = document.querySelector('[data-testid="topbar-avatar-button"]')?.getBoundingClientRect();
++    const topbarShieldCount = document.querySelectorAll('.kb-topbar [aria-label^="Access:"]').length;
++    const topbarDocsLinkCount = document.querySelectorAll('[data-testid="topbar-docs-link"]').length;
++    const inlineStyleCount = document.querySelectorAll('.kb-topbar [style]').length;
++
++    const coords = {
++      breadcrumbLeft: breadcrumb ? Math.round(breadcrumb.left) : -1,
++      layoutSwitcherLeft: layoutSwitcher ? Math.round(layoutSwitcher.left) : -1,
++      systemSearchLeft: systemSearch ? Math.round(systemSearch.left) : -1,
++      bellLeft: bell ? Math.round(bell.left) : -1,
++      meMenuLeft: meMenu ? Math.round(meMenu.left) : -1,
++    };
++
++    const monotonicOrder =
++      coords.breadcrumbLeft >= 0 &&
++      coords.breadcrumbLeft < coords.layoutSwitcherLeft &&
++      coords.layoutSwitcherLeft < coords.systemSearchLeft &&
++      coords.systemSearchLeft < coords.bellLeft &&
++      coords.bellLeft < coords.meMenuLeft;
++
++    return {
++      coords,
++      monotonicOrder,
++      topbarShieldCount,
++      topbarDocsLinkCount,
++      inlineStyleCount,
++      scrollWidth: document.documentElement.scrollWidth,
++      innerWidth: window.innerWidth,
++      overflow: document.documentElement.scrollWidth > window.innerWidth,
++      searchTriggerBox: systemSearch
++        ? {
++            width: Math.round(systemSearch.width),
++            height: Math.round(systemSearch.height),
++          }
++        : null,
++    };
++  });
++}
++
++test.describe('KAN-570: Topbar Rearrange, OS-Hotkey System Search, Shield in Sidebar, Docs in Me-Menu', () => {
++  test('captures all 12 verification screenshots and records DOM/coordinate parity', async ({
++    page,
++    browser,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(90000);
++
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++
++    // Linux context (default primary page)
++    await applyNavigatorPlatform(page, {
++      uaDataPlatform: 'Linux',
++      platform: 'Linux x86_64',
++      userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
++    });
++    await mockApi(page, getKan570Handlers());
++
++    // 1. Linux Light 1440x900
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/projects/KAN/issues?layout=board');
++    await expect(page.getByTestId('topbar-system-search-trigger')).toBeVisible();
++    await expect(page.getByTestId('topbar-system-search-trigger')).toHaveAttribute(
++      'aria-label',
++      'System Search (Ctrl+K)',
++    );
++    await expect(page.locator('.kb-search-kbd')).toHaveText('Ctrl+K');
++    await expect(page.getByTestId('topbar-docs-link')).toHaveCount(0);
++
++    const linuxDesktopMetrics = await measureTopbarMetrics(page);
++    expect(linuxDesktopMetrics.monotonicOrder).toBe(true);
++    expect(linuxDesktopMetrics.topbarShieldCount).toBe(0);
++    expect(linuxDesktopMetrics.topbarDocsLinkCount).toBe(0);
++    expect(linuxDesktopMetrics.inlineStyleCount).toBe(0);
++    expect(linuxDesktopMetrics.overflow).toBe(false);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-order-linux-ctrlk-light-1440x900.png'),
++    });
++
++    // 2. Linux Dark 1440x900
++    await setTopbarTheme(page, 'Dark');
++    await page.waitForTimeout(100);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-order-linux-ctrlk-dark-1440x900.png'),
++    });
++
++    // Switch back to Light
++    await setTopbarTheme(page, 'Light');
++
++    // 3. macOS Light 1440x900 (separate clean context)
++    const macContext = await browser.newContext({
++      viewport: { width: 1440, height: 900 },
++      reducedMotion: 'reduce',
++      colorScheme: 'light',
++      locale: 'en-US',
++    });
++    const macPage = await macContext.newPage();
++    await applyNavigatorPlatform(macPage, {
++      uaDataPlatform: 'macOS',
++      platform: 'MacIntel',
++      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
++    });
++    await mockApi(macPage, getKan570Handlers());
++    await macPage.goto(`http://127.0.0.1:${process.env.E2E_PORT ?? '4173'}/projects/KAN/issues?layout=board`);
++    await expect(macPage.getByTestId('topbar-system-search-trigger')).toHaveAttribute(
++      'aria-label',
++      'System Search (Cmd+K)',
++    );
++    await expect(macPage.locator('.kb-search-kbd')).toHaveText('Cmd+K');
++    const macDesktopMetrics = await measureTopbarMetrics(macPage);
++    expect(macDesktopMetrics.monotonicOrder).toBe(true);
++
++    await macPage.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-order-macos-cmdk-light-1440x900.png'),
++    });
++
++    // Check Shortcuts Cheat Sheet on macOS shows Cmd+K
++    await macPage.keyboard.press('Shift+?');
++    const macShortcutsModal = macPage.getByTestId('shortcuts-cheat-sheet-modal');
++    await expect(macShortcutsModal).toBeVisible();
++    await expect(macShortcutsModal).toContainText('Cmd+K');
++    await macContext.close();
++
++    // 4. Shortcuts Modal on Linux (Ctrl+K) 1440x900
++    await page.keyboard.press('Shift+?');
++    const linuxShortcutsModal = page.getByTestId('shortcuts-cheat-sheet-modal');
++    await expect(linuxShortcutsModal).toBeVisible();
++    await expect(linuxShortcutsModal).toContainText('Ctrl+K');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'shortcuts-modal-linux-vs-macos-1440x900.png'),
++    });
++    await page.keyboard.press('Escape');
++    await expect(linuxShortcutsModal).toHaveCount(0);
++
++    // 5. System Search Ctrl+K Before 1440x900
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'system-search-ctrlk-before-1440x900.png'),
++    });
++
++    // 6. System Search Command Palette Open via Ctrl+K 1440x900
++    await page.keyboard.press('Control+k');
++    const paletteDialog = page.locator('.kb-palette-dialog');
++    await expect(paletteDialog).toBeVisible();
++    await expect(page.locator('.kb-palette-input')).toBeFocused();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'system-search-command-palette-open-after-1440x900.png'),
++    });
++    await page.keyboard.press('Escape');
++    await expect(paletteDialog).toHaveCount(0);
++
++    // 7. Sidebar 🛡️ Access Before 1440x900
++    const sidebarAccessBtn = page.getByTestId('sidebar-workspace-access');
++    await expect(sidebarAccessBtn).toBeVisible();
++    await expect(sidebarAccessBtn).toContainText('Access');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'sidebar-shield-access-before-1440x900.png'),
++    });
++
++    // 8. Sidebar 🛡️ Access Popover Open After 1440x900
++    await sidebarAccessBtn.click();
++    const accessDialog = page.locator('div.access-inspector[role="dialog"]');
++    await expect(accessDialog).toBeVisible();
++    await expect(accessDialog).toContainText('EFFECTIVE ACCESS FOR PROJECT');
++    await expect(accessDialog).toContainText('KAN');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'sidebar-shield-access-popover-open-after-1440x900.png'),
++    });
++    await page.keyboard.press('Escape');
++    await expect(accessDialog).toHaveCount(0);
++
++    // 9. Me-Menu Closed 1440x900
++    const avatarBtn = page.getByTestId('topbar-avatar-button');
++    await expect(avatarBtn).toHaveAttribute('aria-expanded', 'false');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'memenu-closed-1440x900.png'),
++    });
++
++    // 10. Me-Menu Open with Documentation Center 1440x900
++    await avatarBtn.click();
++    await expect(avatarBtn).toHaveAttribute('aria-expanded', 'true');
++    const meMenuDocs = page.getByTestId('topbar-avatar-docs-link');
++    await expect(meMenuDocs).toBeVisible();
++    await expect(meMenuDocs).toContainText('Documentation Center');
++    await expect(meMenuDocs).toHaveAttribute('href', '/docs');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'memenu-open-docs-center-after-1440x900.png'),
++    });
++    await page.keyboard.press('Escape');
++    await expect(meMenuDocs).toHaveCount(0);
++
++    // Small-desktop 1024x768 overflow & order check
++    await page.setViewportSize({ width: 1024, height: 768 });
++    await page.waitForTimeout(100);
++    const desktop1024Metrics = await measureTopbarMetrics(page);
++    expect(desktop1024Metrics.overflow).toBe(false);
++    expect(desktop1024Metrics.monotonicOrder).toBe(true);
++
++    // 11. Tablet 768x1024
++    await page.setViewportSize({ width: 768, height: 1024 });
++    await page.waitForTimeout(100);
++    const tabletMetrics = await measureTopbarMetrics(page);
++    expect(tabletMetrics.overflow).toBe(false);
++    expect(tabletMetrics.monotonicOrder).toBe(true);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-tablet-768x1024.png'),
++    });
++
++    // 12. Mobile 390x844 (collapsed search pill >= 44x44px hit target)
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.waitForTimeout(100);
++    const mobileMetrics = await measureTopbarMetrics(page);
++    expect(mobileMetrics.overflow).toBe(false);
++    expect(mobileMetrics.monotonicOrder).toBe(true);
++    expect(mobileMetrics.searchTriggerBox).not.toBeNull();
++    expect(mobileMetrics.searchTriggerBox?.width ?? 0).toBeGreaterThanOrEqual(44);
++    expect(mobileMetrics.searchTriggerBox?.height ?? 0).toBeGreaterThanOrEqual(44);
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-mobile-compact-search-390x844.png'),
++    });
++
++    const evidence = {
++      ticket: 'KAN-570',
++      status: 'PASS',
++      assertions: {
++        topbarShieldCount: 0,
++        topbarDocsLinkCount: 0,
++        inlineStyleCount: 0,
++        linuxModKeyLabel: 'Ctrl+K',
++        macosModKeyLabel: 'Cmd+K',
++        meMenuDocsLabel: 'Documentation Center',
++        sidebarAccessTestId: 'sidebar-workspace-access',
++        viewports: {
++          desktop_1440x900: linuxDesktopMetrics,
++          macos_1440x900: macDesktopMetrics,
++          compact_1024x768: desktop1024Metrics,
++          tablet_768x1024: tabletMetrics,
++          mobile_390x844: mobileMetrics,
++        },
++      },
++      screenshots: [
++        'topbar-order-linux-ctrlk-light-1440x900.png',
++        'topbar-order-linux-ctrlk-dark-1440x900.png',
++        'topbar-order-macos-cmdk-light-1440x900.png',
++        'shortcuts-modal-linux-vs-macos-1440x900.png',
++        'system-search-ctrlk-before-1440x900.png',
++        'system-search-command-palette-open-after-1440x900.png',
++        'sidebar-shield-access-before-1440x900.png',
++        'sidebar-shield-access-popover-open-after-1440x900.png',
++        'memenu-closed-1440x900.png',
++        'memenu-open-docs-center-after-1440x900.png',
++        'topbar-tablet-768x1024.png',
++        'topbar-mobile-compact-search-390x844.png',
++      ],
++    };
++
++    writeFileSync(
++      resolve(QA_DIR, 'test-results.json'),
++      JSON.stringify(evidence, null, 2) + '\n',
++      'utf8',
++    );
++  });
++});
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index f5e2ea20..cdbf62f3 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -248,7 +248,7 @@ export function AppShell({
+     enabled: !isPublicRoute && isAuthReady,
+   });
+ 
+-  const projectsQuery = useQuery<BreadcrumbProjectItem[]>({
++  const projectsQuery = useQuery<(BreadcrumbProjectItem & { id?: string | undefined })[]>({
+     queryKey: qk.projects(),
+     queryFn: async ({ signal }) => {
+       try {
+@@ -262,8 +262,8 @@ export function AppShell({
+           return [];
+         }
+         const data = (await res.json()) as
+-          | { items?: BreadcrumbProjectItem[] }
+-          | BreadcrumbProjectItem[];
++          | { items?: (BreadcrumbProjectItem & { id?: string | undefined })[] }
++          | (BreadcrumbProjectItem & { id?: string | undefined })[];
+         const items = Array.isArray(data) ? data : (data.items ?? []);
+         return items.filter(
+           (item) =>
+@@ -470,6 +470,7 @@ export function AppShell({
+           isCollapsed={isSidebarCollapsed}
+           onToggleCollapse={toggleSidebarCollapse}
+           projectKey={isInsideProject ? activeProjectKey : undefined}
++          projectId={isInsideProject ? (projectId ?? activeListedProject?.id) : undefined}
+           projectName={isInsideProject ? projectName : undefined}
+           modulesEnabled={modulesEnabled}
+           triggerButtonRef={hamburgerButtonRef}
+diff --git a/kanban/web/src/app/HeaderPills.test.tsx b/kanban/web/src/app/HeaderPills.test.tsx
+index 560e9f0f..460c8b5c 100644
+--- a/kanban/web/src/app/HeaderPills.test.tsx
++++ b/kanban/web/src/app/HeaderPills.test.tsx
+@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { render, screen, act, fireEvent } from '@testing-library/react';
+ import React from 'react';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+-import { HeaderPills, isNonAddressableAccessRoute } from './HeaderPills';
++import { HeaderPills } from './HeaderPills';
+ import { ShellPanelsProvider } from './shellPanels';
+ import * as ShellPanelsModule from './shellPanels';
+ import type { SystemStatus } from './useSystemStatus';
+@@ -145,7 +145,7 @@ describe('HeaderPills', () => {
+     expect(screen.getByText(/http:\/\/127\.0\.0\.1:11434/)).toBeDefined();
+   });
+ 
+-  it('renders 🛡️ access pill with counts and zero redacted names', () => {
++  it('omits 🛡️ access pill from Topbar and returns null when no runtime alerts are active (KAN-570)', () => {
+     const manifest = {
+       pill_label: 'Project + 2',
+       explicit_grant_count: 2,
+@@ -155,40 +155,37 @@ describe('HeaderPills', () => {
+         workspace_name: 'Engineering',
+         project_name: 'Platform Core',
+       },
+-      users: [{}, {}, {}, {}], // 4 users
+-      groups: [{}, {}], // 2 groups
+-      agents: [{}], // 1 agent
+-      deny_overrides: [{}], // 1 deny override
++      users: [{}, {}, {}, {}],
++      groups: [{}, {}],
++      agents: [{}],
++      deny_overrides: [{}],
+       redacted_count: 1,
+     };
+ 
+-    render(
++    const prodStatus: SystemStatus = {
++      deployment_mode: 'multi_container',
++      persistent_volume: true,
++      air_gap_mode: false,
++      local_llm_endpoint_host: null,
++    };
++
++    const { container } = render(
+       <QueryClientProvider client={queryClient}>
+         <ShellPanelsProvider>
+-          <HeaderPills accessManifest={manifest} />
++          <HeaderPills
++            systemStatus={prodStatus}
++            accessManifest={manifest}
++            projectId="00000000-0000-0000-0000-000000000002"
++          />
+         </ShellPanelsProvider>
+       </QueryClientProvider>,
+     );
+ 
+-    const accessPill = screen.getByRole('button', { name: 'Access: Project + 2' });
+-    expect(accessPill).toBeDefined();
+-
+-    act(() => {
+-      accessPill.focus();
+-    });
+-
+-    expect(screen.getByText('Project: Platform Core')).toBeDefined();
+-    expect(
+-      screen.getByText('4 users, 2 groups, 1 🤖 agents, 1 🔒 deny rules'),
+-    ).toBeDefined();
+-    expect(screen.getByText('1 external collaborator(s)')).toBeDefined();
+-
+-    // Confirm zero secret/redacted names leaked
+-    expect(screen.queryByText(/Restricted Principal/)).toBeNull();
+-    expect(screen.queryByText(/External Collaborator Name/)).toBeNull();
++    expect(screen.queryByRole('button', { name: /Access:/ })).toBeNull();
++    expect(container.querySelector('.kb-header-pills')).toBeNull();
+   });
+ 
+-  it('triggers onActivate callbacks opening standalone and access panels', () => {
++  it('triggers onAction callback opening standalone panel without rendering access pill', () => {
+     let panelIdCalled = '';
+     function DummyPanel({ arg }: { arg?: unknown }): React.JSX.Element {
+       panelIdCalled = String(arg);
+@@ -196,7 +193,6 @@ describe('HeaderPills', () => {
+     }
+ 
+     ShellPanelsModule.registerShellPanel('standalone', DummyPanel);
+-    ShellPanelsModule.registerShellPanel('access', DummyPanel);
+ 
+     const status: SystemStatus = {
+       deployment_mode: 'standalone',
+@@ -226,62 +222,14 @@ describe('HeaderPills', () => {
+       warnBtn.click();
+     });
+     expect(screen.getByTestId('active-panel')).toBeDefined();
+-
+-    const accessBtn = screen.getByRole('button', { name: 'Access: Project + 2' });
+-    act(() => {
+-      accessBtn.click();
+-    });
+-    expect(screen.getByTestId('active-panel')).toBeDefined();
++    expect(screen.queryByRole('button', { name: /Access:/ })).toBeNull();
+   });
+ 
+-  it('fetches access manifest from API when accessManifest prop is omitted', async () => {
+-    const mockManifest = {
+-      pill_label: 'Project + 1',
+-      inherited_scope: { project_name: 'Fetched Core' },
+-      users: [{}],
+-    };
+-
+-    const getRequestUrl = (input: RequestInfo | URL): string => {
+-      if (typeof input === 'string') return input;
+-      if (input instanceof URL) return input.href;
+-      return input.url;
+-    };
+-
+-    vi.spyOn(window, 'fetch').mockImplementation((url) => {
+-      const urlStr = getRequestUrl(url);
+-      if (urlStr.includes('/access')) {
+-        return Promise.resolve(new Response(JSON.stringify(mockManifest), { status: 200 }));
+-      }
+-      return Promise.resolve(new Response(JSON.stringify({ deployment_mode: 'prod' }), { status: 200 }));
+-    });
+-
+-    render(
+-      <QueryClientProvider client={queryClient}>
+-        <ShellPanelsProvider>
+-          <HeaderPills projectId="KAN" />
+-        </ShellPanelsProvider>
+-      </QueryClientProvider>,
++  it('does not fetch /api/v1/objects/*/access when rendered in Topbar', () => {
++    const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation(() =>
++      Promise.resolve(new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), { status: 200 })),
+     );
+ 
+-    const accessPill = await screen.findByRole('button', { name: 'Access: Project + 1' });
+-    expect(accessPill).toBeDefined();
+-  });
+-
+-  it('handles non-ok access fetch response gracefully', () => {
+-    const getRequestUrl = (input: RequestInfo | URL): string => {
+-      if (typeof input === 'string') return input;
+-      if (input instanceof URL) return input.href;
+-      return input.url;
+-    };
+-
+-    vi.spyOn(window, 'fetch').mockImplementation((url) => {
+-      const urlStr = getRequestUrl(url);
+-      if (urlStr.includes('/access')) {
+-        return Promise.resolve(new Response(null, { status: 500 }));
+-      }
+-      return Promise.resolve(new Response(JSON.stringify({ deployment_mode: 'prod' }), { status: 200 }));
+-    });
+-
+     render(
+       <QueryClientProvider client={queryClient}>
+         <ShellPanelsProvider>
+@@ -290,9 +238,12 @@ describe('HeaderPills', () => {
+       </QueryClientProvider>,
+     );
+ 
+-    // Pill is omitted when access fetch fails
+-    const accessPill = screen.queryByRole('button', { name: /Access:/ });
+-    expect(accessPill).toBeNull();
++    const accessCalls = fetchSpy.mock.calls.filter(([input]) => {
++      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      return urlStr.includes('/access');
++    });
++    expect(accessCalls).toHaveLength(0);
++    expect(screen.queryByRole('button', { name: /Access:/ })).toBeNull();
+   });
+ 
+   it('allows dismissing the standalone warning pill in the current session', () => {
+@@ -389,17 +340,4 @@ describe('HeaderPills', () => {
+     getItemSpy.mockRestore();
+     setItemSpy.mockRestore();
+   });
+-
+-  it('covers isNonAddressableAccessRoute helper with all branches', () => {
+-    expect(isNonAddressableAccessRoute('')).toBe(false);
+-    expect(isNonAddressableAccessRoute('/your-work')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/admin/link-auditor')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/settings/profile')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/drafts')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/login')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/setup')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/activate')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/workspaces/settings')).toBe(true);
+-    expect(isNonAddressableAccessRoute('/projects/KAN')).toBe(false);
+-  });
+ });
+diff --git a/kanban/web/src/app/HeaderPills.tsx b/kanban/web/src/app/HeaderPills.tsx
+index 8d3c9a4f..7c032c21 100644
+--- a/kanban/web/src/app/HeaderPills.tsx
++++ b/kanban/web/src/app/HeaderPills.tsx
+@@ -1,12 +1,11 @@
+ /**
+- * Topbar Semantic Header Emoji Pills (KB-P3-34, S6.2).
+- * Renders Warning, Air-Gap, and Access EmojiHints with full hover elaboration.
++ * Topbar Semantic Header Emoji Pills (KB-P3-34, S6.2, KAN-570).
++ * Renders conditional Warning and Air-Gap EmojiHints with full hover elaboration,
++ * returning null when neither runtime alert is active.
+  */
+ 
+ import React, { useState, type JSX } from 'react';
+-import { useQuery } from '@tanstack/react-query';
+ import { EmojiHint } from '../components/emoji/EmojiHint';
+-import { qk } from '../api/queryKeys';
+ import { useSystemStatus, type SystemStatus } from './useSystemStatus';
+ import { useShellPanels } from './shellPanels';
+ 
+@@ -37,26 +36,9 @@ export interface HeaderPillsProps {
+ 
+ export const STANDALONE_DISMISS_KEY = 'kb_dismiss_standalone_warning';
+ 
+-export function isNonAddressableAccessRoute(pathname: string): boolean {
+-  if (!pathname) return false;
+-  return (
+-    pathname === '/your-work' ||
+-    pathname.startsWith('/admin') ||
+-    pathname.startsWith('/settings') ||
+-    pathname.startsWith('/drafts') ||
+-    pathname.startsWith('/login') ||
+-    pathname.startsWith('/setup') ||
+-    pathname.startsWith('/activate') ||
+-    pathname.startsWith('/workspaces')
+-  );
+-}
+-
+ export function HeaderPills({
+   systemStatus: statusOverride,
+-  accessManifest: accessOverride,
+-  projectId,
+-  projectName,
+-}: HeaderPillsProps): JSX.Element {
++}: HeaderPillsProps): JSX.Element | null {
+   const { openPanel } = useShellPanels();
+   const queryStatus = useSystemStatus();
+   const status = statusOverride !== undefined ? statusOverride : queryStatus.data;
+@@ -81,59 +63,16 @@ export function HeaderPills({
+     }
+   };
+ 
+-  const currentPathname = typeof window !== 'undefined' ? window.location.pathname : '';
+-
+-  const accessQuery = useQuery({
+-    queryKey: qk.access(projectId ?? 'current'),
+-    queryFn: async ({ signal }) => {
+-      const res = await fetch(`/api/v1/objects/${encodeURIComponent(projectId ?? '')}/access`, {
+-        headers: { Accept: 'application/json' },
+-        credentials: 'same-origin',
+-        signal,
+-      });
+-      if (!res.ok) {
+-        return null;
+-      }
+-      return (await res.json()) as AccessManifestData;
+-    },
+-    enabled:
+-      accessOverride === undefined &&
+-      Boolean(projectId) &&
+-      !isNonAddressableAccessRoute(currentPathname),
+-    staleTime: 60000,
+-  });
+-
+-  const manifest = accessOverride !== undefined ? accessOverride : accessQuery.data;
+-
+   const isStandalone =
+     status?.deployment_mode === 'standalone_embedded_pg' ||
+     status?.deployment_mode === 'standalone';
+ 
+   const showStorageWarning = isStandalone && !status.persistent_volume && !isDismissed;
+-
+   const isAirGap = status?.air_gap_mode === true;
+ 
+-  const usersCount = manifest?.users?.length ?? 0;
+-  const groupsCount = manifest?.groups?.length ?? 0;
+-  const agentsCount = manifest?.agents?.length ?? 0;
+-  const denyCount = manifest?.deny_overrides?.length ?? 0;
+-  const redactedCount = manifest?.redacted_count ?? 0;
+-
+-  const usersStr = String(usersCount);
+-  const groupsStr = String(groupsCount);
+-  const agentsStr = String(agentsCount);
+-  const denyStr = String(denyCount);
+-  const redactedStr = String(redactedCount);
+-
+-  const resolvedProjectName =
+-    projectName ??
+-    manifest?.inherited_scope?.project_name ??
+-    'Platform Core';
+-
+-  const scopeLabel =
+-    manifest?.pill_label ??
+-    manifest?.inherited_scope?.scope_label ??
+-    'Project';
++  if (!showStorageWarning && !isAirGap) {
++    return null;
++  }
+ 
+   return (
+     <div className="kb-header-pills">
+@@ -188,28 +127,6 @@ export function HeaderPills({
+           }
+         />
+       )}
+-
+-      {/* 3. Access transparency pill */}
+-      {manifest && (
+-        <EmojiHint
+-          kind="access"
+-          variant="interactive"
+-          label={`Access: ${scopeLabel}`}
+-          activateLabel="Open Access Inspector"
+-          onActivate={() => { openPanel('access', projectId); }}
+-          content={
+-            <div className="kb-pill-content">
+-              <div>Project: {resolvedProjectName}</div>
+-              <div>
+-                {`${usersStr} users, ${groupsStr} groups, ${agentsStr} 🤖 agents, ${denyStr} 🔒 deny rules`}
+-              </div>
+-              {redactedCount > 0 && (
+-                <div>{`${redactedStr} external collaborator(s)`}</div>
+-              )}
+-            </div>
+-          }
+-        />
+-      )}
+     </div>
+   );
+ }
+diff --git a/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx b/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
+index 4d3642c9..6cbe051a 100644
+--- a/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
++++ b/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
+@@ -60,4 +60,30 @@ describe('ShortcutsCheatSheetModal', () => {
+     expect(document.activeElement).toBe(trigger);
+     document.body.removeChild(trigger);
+   });
++
++  it('KAN-570: displays Ctrl+K on Linux/Windows and Cmd+K on macOS', () => {
++    const origNav = globalThis.navigator;
++    try {
++      vi.stubGlobal('navigator', {
++        userAgentData: { platform: 'Linux' },
++        platform: 'Linux x86_64',
++        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
++      });
++      const { unmount } = render(<ShortcutsCheatSheetModal isOpen={true} onClose={vi.fn()} />);
++      expect(screen.getByText('Ctrl+K')).toBeDefined();
++      expect(screen.queryByText('Cmd+K')).toBeNull();
++      unmount();
++
++      vi.stubGlobal('navigator', {
++        userAgentData: { platform: 'macOS' },
++        platform: 'MacIntel',
++        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
++      });
++      render(<ShortcutsCheatSheetModal isOpen={true} onClose={vi.fn()} />);
++      expect(screen.getByText('Cmd+K')).toBeDefined();
++      expect(screen.queryByText('Ctrl+K')).toBeNull();
++    } finally {
++      vi.stubGlobal('navigator', origNav);
++    }
++  });
+ });
+diff --git a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
+index 6006c52b..15ab0635 100644
+--- a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
++++ b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
+@@ -8,6 +8,7 @@ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+ } from '../hooks/useBackdropDismiss';
++import { getModKeyLabel } from './shortcuts';
+ import './ShortcutsCheatSheetModal.css';
+ 
+ export interface ShortcutsCheatSheetModalProps {
+@@ -21,19 +22,21 @@ interface ShortcutEntry {
+   category: 'Navigation' | 'Board & Work Items' | 'Actions';
+ }
+ 
+-const SHORTCUTS_LIST: readonly ShortcutEntry[] = [
+-  { combo: 'Cmd/Ctrl + K', description: 'Open command palette & hybrid search', category: 'Navigation' },
+-  { combo: '[', description: 'Toggle sidebar navigation rail', category: 'Navigation' },
+-  { combo: '?', description: 'Open keyboard shortcuts cheat sheet', category: 'Navigation' },
+-  { combo: 'Esc', description: 'Close open dialog, drawer, or palette', category: 'Navigation' },
+-  { combo: 'J', description: 'Move focus down to next work item', category: 'Board & Work Items' },
+-  { combo: 'K', description: 'Move focus up to previous work item', category: 'Board & Work Items' },
+-  { combo: 'H', description: 'Move focus left across board columns', category: 'Board & Work Items' },
+-  { combo: 'L', description: 'Move focus right across board columns', category: 'Board & Work Items' },
+-  { combo: 'X', description: 'Toggle work item selection (Shift+X for range)', category: 'Board & Work Items' },
+-  { combo: 'C', description: 'Quick create new work item', category: 'Actions' },
+-  { combo: '/', description: 'Focus work items filter search bar', category: 'Actions' },
+-];
++function getShortcutsList(modKeyLabel: 'Cmd+K' | 'Ctrl+K'): readonly ShortcutEntry[] {
++  return [
++    { combo: modKeyLabel, description: 'Open command palette & hybrid search', category: 'Navigation' },
++    { combo: '[', description: 'Toggle sidebar navigation rail', category: 'Navigation' },
++    { combo: '?', description: 'Open keyboard shortcuts cheat sheet', category: 'Navigation' },
++    { combo: 'Esc', description: 'Close open dialog, drawer, or palette', category: 'Navigation' },
++    { combo: 'J', description: 'Move focus down to next work item', category: 'Board & Work Items' },
++    { combo: 'K', description: 'Move focus up to previous work item', category: 'Board & Work Items' },
++    { combo: 'H', description: 'Move focus left across board columns', category: 'Board & Work Items' },
++    { combo: 'L', description: 'Move focus right across board columns', category: 'Board & Work Items' },
++    { combo: 'X', description: 'Toggle work item selection (Shift+X for range)', category: 'Board & Work Items' },
++    { combo: 'C', description: 'Quick create new work item', category: 'Actions' },
++    { combo: '/', description: 'Focus work items filter search bar', category: 'Actions' },
++  ];
++}
+ 
+ export function ShortcutsCheatSheetModal({
+   isOpen,
+@@ -76,6 +79,7 @@ export function ShortcutsCheatSheetModal({
+   if (!isOpen) return null;
+ 
+   const categories = ['Navigation', 'Board & Work Items', 'Actions'] as const;
++  const shortcutsList = getShortcutsList(getModKeyLabel());
+ 
+   return (
+     <div
+@@ -112,7 +116,7 @@ export function ShortcutsCheatSheetModal({
+ 
+         <div className="kb-shortcuts-body">
+           {categories.map((cat) => {
+-            const items = SHORTCUTS_LIST.filter((s) => s.category === cat);
++            const items = shortcutsList.filter((s) => s.category === cat);
+             return (
+               <section key={cat} className="kb-shortcuts-section">
+                 <h3 className="kb-shortcuts-section-heading">{cat}</h3>
+diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
+index 059c2664..0a1de71a 100644
+--- a/kanban/web/src/app/Sidebar.css
++++ b/kanban/web/src/app/Sidebar.css
+@@ -325,6 +325,10 @@
+   font-weight: 600;
+ }
+ 
++.kb-sidebar-access-btn {
++  font-family: inherit;
++}
++
+ .kb-sidebar-icon {
+   font-size: 16px;
+   width: 20px;
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index cc4cefe8..4a5c8062 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -8,6 +8,7 @@ import {
+   extractProjectKeyFromPath,
+   SIDEBAR_STORAGE_KEY,
+ } from './Sidebar';
++import { ShellPanelsProvider, registerShellPanel } from './shellPanels';
+ 
+ describe('Sidebar', () => {
+   beforeEach(() => {
+@@ -1486,4 +1487,94 @@ describe('Sidebar', () => {
+     });
+     expect(onCloseSpy).toHaveBeenCalledTimes(2);
+   });
++
++  it('KAN-570: renders 🛡️ Access as 5th Workspace item, opens access panel for project UUID, falls back to firstProject.id or /workspaces/settings', async () => {
++    const ACTIVE_UUID = '00000000-0000-0000-0000-000000000002';
++    const FIRST_UUID = '00000000-0000-0000-0000-000000000003';
++    const openedArgs: unknown[] = [];
++    const unregister = registerShellPanel('access', ({ arg, onClose }) => {
++      openedArgs.push(arg);
++      return (
++        <div role="dialog" data-testid="mock-access-panel">
++          <span>Access for {String(arg)}</span>
++          <button type="button" onClick={onClose}>Close</button>
++        </div>
++      );
++    });
++
++    try {
++      // 1. Inside project with valid projectId UUID -> opens access panel for projectId (even for VIEWER)
++      const onCloseMobile = vi.fn();
++      const { unmount: u1 } = render(
++        <ShellPanelsProvider>
++          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++            <Sidebar
++              isOpen={true}
++              onClose={onCloseMobile}
++              projectKey="KAN"
++              projectId={ACTIVE_UUID}
++              projectName="Platform Core"
++              user={{ workspace_role: 'VIEWER', is_workspace_admin: false, is_server_admin: false }}
++            />
++          </MemoryRouter>
++        </ShellPanelsProvider>,
++      );
++
++      const accessBtn = screen.getByTestId('sidebar-workspace-access');
++      expect(accessBtn).toBeDefined();
++      expect(accessBtn.textContent).toContain('Access');
++      fireEvent.click(accessBtn);
++      expect(onCloseMobile).toHaveBeenCalledTimes(1);
++      expect(openedArgs).toEqual([ACTIVE_UUID]);
++      expect(screen.getByTestId('mock-access-panel')).toBeDefined();
++      u1();
++
++      // 2. Outside project with fetched projects having UUID -> opens access panel for firstProject.id
++      openedArgs.length = 0;
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/projects')) {
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({ items: [{ id: FIRST_UUID, identifier: 'OPS', name: 'Ops Core' }] }),
++              { status: 200, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response('[]', { status: 200 }));
++      });
++
++      const { unmount: u2 } = render(
++        <ShellPanelsProvider>
++          <MemoryRouter initialEntries={['/']}>
++            <Sidebar />
++          </MemoryRouter>
++        </ShellPanelsProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.getByRole('button', { name: 'Project: Ops Core' })).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
++      expect(openedArgs).toEqual([FIRST_UUID]);
++      u2();
++
++      // 3. No project UUID exists -> navigates to /workspaces/settings instead of invalid object access call
++      vi.restoreAllMocks();
++      const { Routes: RouterRoutes, Route: RouterRoute } = await import('react-router');
++      render(
++        <ShellPanelsProvider>
++          <MemoryRouter initialEntries={['/']}>
++            <RouterRoutes>
++              <RouterRoute path="/" element={<Sidebar />} />
++              <RouterRoute path="/workspaces/settings" element={<div data-testid="ws-settings-dest">WS Settings</div>} />
++            </RouterRoutes>
++          </MemoryRouter>
++        </ShellPanelsProvider>,
++      );
++      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
++      expect(screen.getByTestId('ws-settings-dest')).toBeDefined();
++    } finally {
++      unregister();
++    }
++  });
+ });
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 53f32e5f..e68f4440 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -35,6 +35,8 @@ import {
+   useBackdropDismiss,
+ } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
++import { useOptionalShellPanels } from './shellPanels';
++import { UUID_REGEX } from '../features/access/useAccessInspector';
+ import './Sidebar.css';
+ 
+ export interface WorkspaceNavData {
+@@ -46,6 +48,7 @@ export interface WorkspaceNavData {
+ }
+ 
+ export interface ProjectNavData {
++  id?: string | undefined;
+   key: string;
+   name: string;
+   modules_enabled?: boolean | undefined;
+@@ -59,6 +62,7 @@ export interface SidebarProps {
+   isCollapsed?: boolean | undefined;
+   onToggleCollapse?: (() => void) | undefined;
+   projectKey?: string | undefined;
++  projectId?: string | undefined;
+   projectName?: string | undefined;
+   modulesEnabled?: boolean | undefined;
+   activePath?: string | undefined;
+@@ -130,6 +134,7 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
+     const data = (await res.json()) as
+       | {
+           items?: {
++            id?: string;
+             identifier?: string;
+             key?: string;
+             name?: string;
+@@ -139,6 +144,7 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
+           }[];
+         }
+       | {
++          id?: string;
+           identifier?: string;
+           key?: string;
+           name?: string;
+@@ -152,6 +158,7 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
+       const key = item.identifier ?? item.key;
+       if (typeof key === 'string' && key.length > 0 && typeof item.name === 'string') {
+         parsed.push({
++          id: typeof item.id === 'string' ? item.id : undefined,
+           key,
+           name: item.name,
+           modules_enabled: item.modules_enabled ?? true,
+@@ -173,12 +180,14 @@ export function Sidebar({
+   isCollapsed: isCollapsedProp,
+   onToggleCollapse,
+   projectKey,
++  projectId,
+   projectName,
+   modulesEnabled = true,
+   activePath: activePathProp,
+   triggerButtonRef,
+   user,
+ }: SidebarProps): JSX.Element {
++  const shellPanels = useOptionalShellPanels();
+   const { data: systemStatus } = useSystemStatus();
+   const systemVersion = systemStatus?.version ?? systemStatus?.openapi_version ?? '0.2.0';
+ 
+@@ -611,6 +620,41 @@ export function Sidebar({
+     }
+   };
+ 
++  const handleOpenWorkspaceAccess = (): void => {
++    const activeTargetKey = focusedProjectKey ?? projectKey;
++    const matchedProj = activeTargetKey
++      ? fetchedProjects.find((p) => p.key === activeTargetKey && p.id && UUID_REGEX.test(p.id))
++      : undefined;
++    const firstProjWithUuid = fetchedProjects.find((p) => p.id && UUID_REGEX.test(p.id));
++    const targetObjectId =
++      (projectId && UUID_REGEX.test(projectId) ? projectId : undefined) ??
++      matchedProj?.id ??
++      firstProjWithUuid?.id;
++
++    if (isOpen && onClose) {
++      onClose();
++    }
++
++    if (targetObjectId) {
++      if (shellPanels) {
++        shellPanels.openPanel('access', targetObjectId);
++      } else if (typeof window !== 'undefined') {
++        window.dispatchEvent(
++          new CustomEvent('kb:open-access-inspector', {
++            detail: { objectId: targetObjectId },
++          }),
++        );
++      }
++      return;
++    }
++
++    if (navigateFn) {
++      navigateFn('/workspaces/settings');
++    } else if (typeof window !== 'undefined') {
++      window.location.assign('/workspaces/settings');
++    }
++  };
++
+   const handleWorkspaceDropdownKeyDown = (e: React.KeyboardEvent): void => {
+     if (e.key === 'Escape') {
+       e.preventDefault();
+@@ -844,6 +888,20 @@ export function Sidebar({
+                   <span>Stickies</span>
+                 </NavLink>
+               </li>
++              <li>
++                <button
++                  type="button"
++                  className="kb-sidebar-nav-item kb-sidebar-access-btn"
++                  data-testid="sidebar-workspace-access"
++                  aria-label="Access"
++                  onClick={handleOpenWorkspaceAccess}
++                >
++                  <span className="kb-sidebar-icon" aria-hidden="true">
++                    🛡️
++                  </span>
++                  <span>Access</span>
++                </button>
++              </li>
+             </ul>
+           </nav>
+         </div>
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 695a3945..3acf8098 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -3,7 +3,7 @@
+   padding: 0 var(--space-6, 24px);
+   display: flex;
+   align-items: center;
+-  justify-content: space-between;
++  justify-content: flex-start;
+   gap: var(--space-4, 16px);
+   border-bottom: 1px solid var(--border-subtle, #333842);
+   background: var(--bg-surface, #1e2025);
+@@ -20,6 +20,7 @@
+   align-items: center;
+   gap: var(--space-3, 12px);
+   min-width: 0;
++  flex: 0 1 auto;
+   flex-shrink: 1;
+   user-select: none;
+   -webkit-user-select: none;
+@@ -46,54 +47,82 @@
+   color: var(--fg-primary, #f8fafc);
+ }
+ 
+-.kb-topbar-center,
++.kb-topbar-views {
++  flex: 0 0 auto;
++  display: flex;
++  align-items: center;
++  min-width: 0;
++}
++
++.kb-topbar-spacer {
++  flex: 1 1 0%;
++  min-width: 8px;
++}
++
++.kb-topbar-search,
+ .topbar__search {
+-  flex: 1;
+-  max-width: 540px;
++  flex: 0 0 auto;
+   min-width: 140px;
+   display: flex;
+-  justify-content: center;
++  align-items: center;
+ }
+ 
+ .kb-search-trigger {
+-  width: 100%;
+-  min-width: 0;
+-  max-width: 540px;
+-  height: 36px;
+-  display: flex;
++  width: auto;
++  min-width: 196px;
++  max-width: 248px;
++  height: 32px;
++  display: inline-flex;
+   align-items: center;
+   justify-content: space-between;
+-  padding: 0 var(--space-3, 12px);
+-  background: var(--bg-surface-raised, #24272f);
+-  border: 1px solid var(--border-subtle, #333842);
+-  border-radius: var(--radius-md, 6px);
+-  color: var(--fg-muted, #94a3b8);
++  gap: var(--space-3, 12px);
++  padding: 0 10px 0 12px;
++  background: var(--bg-secondary);
++  border: 1px solid var(--border-strong);
++  border-radius: 9999px;
++  color: var(--fg-secondary);
+   font-size: 13px;
++  font-weight: 500;
+   cursor: pointer;
+-  transition: border-color 120ms ease, background 120ms ease;
++  transition: border-color 120ms ease, background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+   user-select: none;
+   -webkit-user-select: none;
+ }
+ 
+-.kb-search-trigger:hover {
++.kb-search-trigger:hover,
++.kb-search-trigger:focus-visible {
+   border-color: var(--focus-ring);
+-  background: var(--bg-hover, #2c313a);
+-  color: var(--fg-primary, #f8fafc);
++  background: var(--bg-secondary-hover);
++  color: var(--fg-primary);
++  outline: none;
++}
++
++.kb-search-trigger:focus-visible {
++  box-shadow: 0 0 0 2px var(--focus-ring);
+ }
+ 
+ .kb-search-trigger-content {
+-  display: flex;
++  display: inline-flex;
+   align-items: center;
+   gap: 8px;
++  min-width: 0;
++}
++
++.kb-search-trigger-text {
++  white-space: nowrap;
+ }
+ 
+ .kb-search-kbd {
++  font-family: var(--font-mono);
+   font-size: 11px;
+-  padding: 2px 6px;
+-  border-radius: var(--radius-sm, 4px);
+-  background: var(--bg-surface, #1e2025);
+-  border: 1px solid var(--border-subtle, #333842);
+-  color: var(--fg-muted, #94a3b8);
++  font-weight: 600;
++  line-height: 1.2;
++  padding: 2px 7px;
++  border-radius: 9999px;
++  background: var(--bg-surface);
++  border: 1px solid var(--border-strong);
++  color: var(--fg-primary);
++  white-space: nowrap;
+   user-select: none;
+   -webkit-user-select: none;
+ }
+@@ -102,34 +131,14 @@
+ .topbar__right {
+   display: flex;
+   align-items: center;
+-  gap: var(--space-4, 16px);
++  gap: var(--space-3, 12px);
++  flex: 0 0 auto;
+   flex-shrink: 0;
+   min-width: 0;
+   user-select: none;
+   -webkit-user-select: none;
+ }
+ 
+-.kb-topbar-docs-btn {
+-  display: inline-flex;
+-  align-items: center;
+-  justify-content: center;
+-  width: 32px;
+-  height: 32px;
+-  border-radius: 6px;
+-  background: transparent;
+-  color: var(--fg-secondary);
+-  border: 1px solid var(--border-subtle);
+-  font-size: 1rem;
+-  text-decoration: none;
+-  cursor: pointer;
+-}
+-
+-.kb-topbar-docs-btn:hover {
+-  background: var(--bg-hover);
+-  color: var(--fg-primary);
+-  border-color: var(--border-strong);
+-}
+-
+ .kb-avatar-wrapper {
+   position: relative;
+ }
+@@ -321,19 +330,14 @@
+     gap: var(--space-2, 8px);
+   }
+ 
+-  .kb-topbar-center,
++  .kb-topbar-search,
+   .topbar__search {
+     min-width: 140px;
+-    flex: 1 1 auto;
+-    max-width: 280px;
++    flex: 0 0 auto;
+   }
+ 
+   .kb-search-trigger {
+-    min-width: 0;
+-  }
+-
+-  .kb-search-kbd {
+-    display: none;
++    min-width: 164px;
+   }
+ 
+   .kb-topbar-right,
+@@ -358,7 +362,7 @@
+ 
+   .kb-topbar-left {
+     min-width: 0;
+-    flex: 1 1 0%;
++    flex: 0 1 auto;
+     overflow: visible;
+   }
+ 
+@@ -392,17 +396,15 @@
+     display: block;
+   }
+ 
+-  .kb-topbar-center,
++  .kb-topbar-search,
+   .topbar__search {
+     min-width: 140px;
+-    flex: 0 1 auto;
+-    max-width: 150px;
++    flex: 0 0 auto;
+   }
+ 
+   .kb-search-trigger {
+-    min-width: 0;
+-    width: 100%;
+-    padding: 0 var(--space-2, 8px);
++    min-width: 140px;
++    padding: 0 10px;
+   }
+ 
+   .kb-search-kbd {
+@@ -438,8 +440,7 @@
+   .kb-topbar-right,
+   .topbar__right {
+     min-width: 0;
+-    flex: 0 1 auto;
+-    flex-shrink: 1;
++    flex: 0 0 auto;
+     gap: 4px;
+   }
+ }
+@@ -458,7 +459,6 @@
+ 
+   .kb-topbar-left {
+     min-width: 0;
+-    max-width: 90px;
+     flex: 0 1 auto;
+     gap: 4px;
+     overflow: hidden;
+@@ -480,20 +480,25 @@
+     display: block;
+   }
+ 
++  .kb-topbar-spacer {
++    min-width: 4px;
++  }
++
+   .kb-search-trigger {
+-    min-width: unset;
+-    width: 32px;
+-    height: 32px;
++    min-width: 44px;
++    min-height: 44px;
++    width: 44px;
++    height: 44px;
+     padding: 0;
+     justify-content: center;
+     flex-shrink: 0;
+   }
+ 
+-  .kb-topbar-center,
++  .kb-topbar-search,
+   .topbar__search {
+     min-width: 0;
+     flex: 0 0 auto;
+-    max-width: 32px;
++    max-width: 44px;
+   }
+ 
+   .kb-search-trigger-text,
+@@ -504,9 +509,8 @@
+   .kb-topbar-right,
+   .topbar__right {
+     min-width: 0;
+-    flex: 1 1 auto;
++    flex: 0 0 auto;
+     justify-content: flex-end;
+-    flex-shrink: 1;
+     gap: 4px;
+   }
+ }
+@@ -514,52 +518,36 @@
+ @media (max-width: 480px) {
+   .kb-topbar,
+   .topbar {
+-    padding: 0 4px;
+-    gap: 3px;
++    padding: 0 6px;
++    gap: 4px;
+   }
+ 
+   .kb-topbar-left {
+-    flex: 1 1 auto;
++    flex: 0 1 auto;
+     min-width: 0;
+     max-width: none;
+     gap: 2px;
+   }
+ 
+   .kb-topbar-hamburger {
+-    padding: 4px;
++    padding: 6px;
+     font-size: 16px;
++    min-width: 44px;
++    min-height: 44px;
+   }
+ 
+   .kb-topbar-right,
+   .topbar__right {
+     flex: 0 0 auto;
+-    gap: 3px;
+-  }
+-
+-  .kb-topbar-docs-btn {
+-    min-width: 32px !important;
+-    width: 32px !important;
+-    height: 32px !important;
+-    min-height: 32px !important;
++    gap: 4px;
+   }
+ 
+   .kb-avatar-button {
+-    min-width: 32px !important;
+-    width: 32px !important;
+-    height: 32px !important;
+-    min-height: 32px !important;
+     font-size: 12px;
+   }
+ }
+ 
+ @media (max-width: 767px), (pointer: coarse) {
+-  .kb-topbar-docs-btn {
+-    min-width: 44px;
+-    min-height: 44px;
+-    width: 44px;
+-    height: 44px;
+-  }
+-
+   .kb-avatar-button {
+     min-width: 44px;
+     min-height: 44px;
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index 731eb529..ac8ccc2c 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -4,6 +4,7 @@ import React from 'react';
+ import { MemoryRouter } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { Topbar, resolveDisplayHandle } from './Topbar';
++import { getModKeyLabel } from './shortcuts';
+ import { ThemeProvider } from '../theme/ThemeProvider';
+ import { ShellPanelsProvider } from './shellPanels';
+ 
+@@ -45,8 +46,10 @@ describe('Topbar', () => {
+     expect(screen.getByText('(7)')).toBeDefined();
+ 
+     // Search trigger
+-    const searchBtn = screen.getByRole('button', { name: 'Search... (Cmd+K)' });
++    const modLabel = getModKeyLabel();
++    const searchBtn = screen.getByRole('button', { name: `System Search (${modLabel})` });
+     expect(searchBtn).toBeDefined();
++    expect(searchBtn.getAttribute('aria-keyshortcuts')).toBe('Control+K Meta+K');
+     act(() => {
+       searchBtn.click();
+     });
+@@ -917,7 +920,7 @@ describe('Topbar', () => {
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+             <ShellPanelsProvider>
+-              <MemoryRouter>
++              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                 <Topbar />
+               </MemoryRouter>
+             </ShellPanelsProvider>
+@@ -929,13 +932,76 @@ describe('Topbar', () => {
+       expect(header?.classList.contains('kb-topbar')).toBe(true);
+       expect(header?.classList.contains('topbar')).toBe(true);
+ 
+-      const searchCenter = container.querySelector('.topbar__search');
+-      expect(searchCenter).not.toBeNull();
+-      expect(searchCenter?.classList.contains('kb-topbar-center')).toBe(true);
++      const children = Array.from(header?.children ?? []);
++      expect(children.map((c) => c.classList[0])).toEqual([
++        'kb-topbar-left',
++        'kb-topbar-views',
++        'kb-topbar-spacer',
++        'kb-topbar-right',
++      ]);
++
++      const searchWrap = container.querySelector('.topbar__search');
++      expect(searchWrap).not.toBeNull();
++      expect(searchWrap?.classList.contains('kb-topbar-search')).toBe(true);
+ 
+       const rightSection = container.querySelector('.topbar__right');
+       expect(rightSection).not.toBeNull();
+       expect(rightSection?.classList.contains('kb-topbar-right')).toBe(true);
++      expect(screen.queryByTestId('topbar-docs-link')).toBeNull();
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++    });
++
++    it('KAN-570: renders host-OS hotkey label (Ctrl+K on Linux/Windows, Cmd+K on macOS) and Documentation Center in Me-Menu', () => {
++      const origNav = globalThis.navigator;
++      try {
++        vi.stubGlobal('navigator', {
++          userAgentData: { platform: 'Linux' },
++          platform: 'Linux x86_64',
++          userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
++        });
++        const { unmount } = render(
++          <QueryClientProvider client={queryClient}>
++            <ThemeProvider>
++              <ShellPanelsProvider>
++                <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++                  <Topbar />
++                </MemoryRouter>
++              </ShellPanelsProvider>
++            </ThemeProvider>
++          </QueryClientProvider>,
++        );
++        expect(screen.getByRole('button', { name: 'System Search (Ctrl+K)' })).toBeDefined();
++        expect(screen.getByText('Ctrl+K')).toBeDefined();
++        unmount();
++
++        vi.stubGlobal('navigator', {
++          userAgentData: { platform: 'macOS' },
++          platform: 'MacIntel',
++          userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
++        });
++        render(
++          <QueryClientProvider client={queryClient}>
++            <ThemeProvider>
++              <ShellPanelsProvider>
++                <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++                  <Topbar />
++                </MemoryRouter>
++              </ShellPanelsProvider>
++            </ThemeProvider>
++          </QueryClientProvider>,
++        );
++        expect(screen.getByRole('button', { name: 'System Search (Cmd+K)' })).toBeDefined();
++        expect(screen.getByText('Cmd+K')).toBeDefined();
++
++        const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
++        act(() => {
++          avatarBtn.click();
++        });
++        const docsMenuItem = screen.getByTestId('topbar-avatar-docs-link');
++        expect(docsMenuItem.textContent).toContain('Documentation Center');
++      } finally {
++        vi.stubGlobal('navigator', origNav);
++      }
+     });
+ 
+     it('invalidates system status queries upon receiving kb:system-status-changed event', () => {
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index 5574544e..cc78e638 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -25,6 +25,7 @@ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
+ import type { EntityIconType } from '../components/entity/EntityAvatar';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
++import { getModKeyLabel } from './shortcuts';
+ import './Topbar.css';
+ 
+ export interface TopbarUser {
+@@ -138,6 +139,7 @@ export function Topbar({
+     showLayoutOverride ??
+     (locationPathname.includes('/issues') &&
+       !/\/issues\/[A-Z0-9]+-[0-9]+/.exec(locationPathname));
++  const modKeyLabel = getModKeyLabel();
+ 
+   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+@@ -305,24 +307,17 @@ export function Topbar({
+         />
+       </div>
+ 
+-      {/* Center: Search Trigger Styled as Input */}
+-      <div className="kb-topbar-center topbar__search">
+-        <button
+-          type="button"
+-          className="kb-search-trigger"
+-          aria-label="Search... (Cmd+K)"
+-          aria-keyshortcuts="Meta+K Control+K"
+-          onClick={onOpenPalette}
+-        >
+-          <div className="kb-search-trigger-content">
+-            <span aria-hidden="true">🔍</span>
+-            <span className="kb-search-trigger-text">Search...</span>
+-          </div>
+-          <kbd className="kb-search-kbd">Cmd+K</kbd>
+-        </button>
+-      </div>
++      {/* Left-adjacent: Layout Switcher Views */}
++      {isIssuesRoute && (
++        <div className="kb-topbar-views">
++          <LayoutSwitcher />
++        </div>
++      )}
++
++      {/* Flexible Spacer */}
++      <div className="kb-topbar-spacer" aria-hidden="true" />
+ 
+-      {/* Right: Header Pills, Layout Switcher & Avatar Menu */}
++      {/* Right: Runtime Alerts, System Search, Notifications Bell & Me-Menu */}
+       <div className="kb-topbar-right topbar__right">
+         <HeaderPills
+           projectId={projectId ?? projectKey}
+@@ -331,17 +326,22 @@ export function Topbar({
+           systemStatus={systemStatus}
+         />
+ 
+-        {isIssuesRoute && <LayoutSwitcher />}
+-
+-        <Link
+-          to="/docs"
+-          className="kb-topbar-docs-btn"
+-          data-testid="topbar-docs-link"
+-          title="Documentation Center"
+-          aria-label="Documentation Center"
+-        >
+-          <span aria-hidden="true">&#128214;</span>
+-        </Link>
++        <div className="kb-topbar-search topbar__search">
++          <button
++            type="button"
++            className="kb-search-trigger"
++            data-testid="topbar-system-search-trigger"
++            aria-label={`System Search (${modKeyLabel})`}
++            aria-keyshortcuts="Control+K Meta+K"
++            onClick={onOpenPalette}
++          >
++            <span className="kb-search-trigger-content">
++              <span aria-hidden="true">🔍</span>
++              <span className="kb-search-trigger-text">System Search</span>
++            </span>
++            <kbd className="kb-search-kbd">{modKeyLabel}</kbd>
++          </button>
++        </div>
+ 
+         <NotificationsBell />
+ 
+@@ -679,7 +679,7 @@ export function Topbar({
+                   <span aria-hidden="true" className="kb-avatar-menu-icon">
+                     📖
+                   </span>
+-                  Documentation
++                  Documentation Center
+                 </span>
+               </Link>
+ 
+diff --git a/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx b/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
+index 8b8e45f0..be73f035 100644
+--- a/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
++++ b/kanban/web/src/app/__tests__/LayoutSwitcherOverflow.test.tsx
+@@ -61,16 +61,20 @@ describe('KAN-376: LayoutSwitcher & Topbar CSS Architecture Specifications', ()
+ 
+   it('Problem 2 spec: verifies Topbar search trigger maintains min-width: 140px and left breadcrumb has min-width: 0 and flex-shrink: 1', () => {
+     // Base .kb-topbar-left has min-width: 0 and flex-shrink: 1
+-    expect(topbarCss).toMatch(/\.kb-topbar-left\s*\{[^}]*min-width:\s*0;[^}]*flex-shrink:\s*1;/);
++    expect(topbarCss).toMatch(/\.kb-topbar-left\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*0 1 auto;[^}]*flex-shrink:\s*1;/);
+ 
+-    // .kb-topbar-center has min-width: 140px across base, 1024px, and 768px
+-    expect(topbarCss).toMatch(/\.kb-topbar-center,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
++    // .kb-topbar-views and .kb-topbar-spacer maintain non-overlapping left-adjacent layout order
++    expect(topbarCss).toMatch(/\.kb-topbar-views\s*\{[^}]*flex:\s*0 0 auto;/);
++    expect(topbarCss).toMatch(/\.kb-topbar-spacer\s*\{[^}]*flex:\s*1 1 0%;/);
++
++    // .kb-topbar-search has min-width: 140px across base, 1024px, and 768px
++    expect(topbarCss).toMatch(/\.kb-topbar-search,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
+ 
+     const media1024 = /@media\s*\(max-width:\s*1024px\)\s*\{([\s\S]*?)(?=\n@media|\n\/\*|$)/.exec(topbarCss);
+-    expect(media1024?.[1]).toMatch(/\.kb-topbar-center,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
++    expect(media1024?.[1]).toMatch(/\.kb-topbar-search,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
+ 
+     const media768 = /@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)(?=\n@media|\n\/\*|$)/.exec(topbarCss);
+-    expect(media768?.[1]).toMatch(/\.kb-topbar-center,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
++    expect(media768?.[1]).toMatch(/\.kb-topbar-search,\s*\.topbar__search\s*\{[^}]*min-width:\s*140px;/);
+   });
+ 
+   it('Problem 2 spec: verifies Breadcrumb styles enforce min-width: 0 and text-overflow: ellipsis for truncation', () => {
+@@ -336,8 +340,8 @@ describe('Topbar & Breadcrumb Integration with LayoutSwitcher (KAN-376)', () =>
+       </QueryClientProvider>,
+     );
+ 
+-    // Search trigger is present with Search... text
+-    expect(screen.getByText('Search...')).toBeDefined();
++    // System Search trigger is present with System Search text
++    expect(screen.getByText('System Search')).toBeDefined();
+ 
+     // Layout switcher radiogroup and mobile button are present
+     expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeDefined();
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+index 0304ece0..9bdb66dc 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+@@ -375,7 +375,7 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
+       { testId: 'topbar-admin-oauth-link', label: 'OAuth 2.1 Clients', path: '/admin/oauth' },
+       { testId: 'topbar-admin-standalone-link', label: 'System Storage, Backups & Deployment', path: '/admin/standalone' },
+       { testId: 'topbar-link-auditor-link', label: 'Diagnostics & Link Inspector', path: '/admin/diagnostics' },
+-      { testId: 'topbar-avatar-docs-link', label: 'Documentation', path: '/docs' },
++      { testId: 'topbar-avatar-docs-link', label: 'Documentation Center', path: '/docs' },
+       { testId: 'topbar-about-link', label: 'About 👍kanban', path: '/about' },
+       { testId: 'topbar-personal-settings-link', label: 'Personal Profile & Security', path: '/settings/profile' },
+       { testId: 'topbar-mcp-studio-link', label: 'Bot Keys & MCP Tools', path: '/settings/mcp' },
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
+index 9270f01c..6efb2db1 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
+@@ -54,11 +54,14 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+         </QueryClientProvider>,
+       );
+ 
+-      // 1. Topbar Header Right Pill provides 1-click global docs access
+-      const topbarDocsPill = screen.getByTestId('topbar-docs-link');
+-      expect(topbarDocsPill).toBeDefined();
+-      expect(topbarDocsPill.getAttribute('href')).toBe('/docs');
+-      expect(topbarDocsPill.getAttribute('title')).toBe('Documentation Center');
++      // 1. Standalone Topbar docs button is removed; Documentation Center lives inside Me-Menu (KAN-570)
++      expect(screen.queryByTestId('topbar-docs-link')).toBeNull();
++      const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
++      fireEvent.click(avatarBtn);
++      const meMenuDocs = screen.getByTestId('topbar-avatar-docs-link');
++      expect(meMenuDocs).toBeDefined();
++      expect(meMenuDocs.getAttribute('href')).toBe('/docs');
++      expect(meMenuDocs.textContent).toContain('Documentation Center');
+ 
+       // 2. Sidebar Footer provides canonical sidebar docs access with active state
+       const sidebarFooterDocs = screen.getByTestId('sidebar-docs-link');
+diff --git a/kanban/web/src/app/shortcuts.test.ts b/kanban/web/src/app/shortcuts.test.ts
+index 08b6f0ea..1da14a30 100644
+--- a/kanban/web/src/app/shortcuts.test.ts
++++ b/kanban/web/src/app/shortcuts.test.ts
+@@ -3,6 +3,8 @@ import {
+   registerShortcut,
+   isEditableElement,
+   matchesCombo,
++  isApplePlatform,
++  getModKeyLabel,
+ } from './shortcuts';
+ 
+ describe('shortcuts', () => {
+@@ -249,4 +251,42 @@ describe('shortcuts', () => {
+       });
+     }
+   });
++
++  it('KAN-570: isApplePlatform and getModKeyLabel detect Apple vs Linux/Windows/ChromeOS/Android/SSR accurately', () => {
++    // Apple platforms
++    expect(isApplePlatform({ userAgentData: { platform: 'macOS' } })).toBe(true);
++    expect(getModKeyLabel({ userAgentData: { platform: 'macOS' } })).toBe('Cmd+K');
++    expect(isApplePlatform({ platform: 'MacIntel' })).toBe(true);
++    expect(getModKeyLabel({ platform: 'MacIntel' })).toBe('Cmd+K');
++    expect(isApplePlatform({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' })).toBe(true);
++    expect(getModKeyLabel({ platform: 'iPad' })).toBe('Cmd+K');
++    expect(getModKeyLabel({ platform: 'iPod' })).toBe('Cmd+K');
++
++    // Non-Apple platforms (Linux, Windows, ChromeOS, Android)
++    expect(isApplePlatform({ userAgentData: { platform: 'Linux' }, platform: 'Linux x86_64' })).toBe(false);
++    expect(getModKeyLabel({ userAgentData: { platform: 'Linux' }, platform: 'Linux x86_64' })).toBe('Ctrl+K');
++    expect(isApplePlatform({ userAgentData: { platform: 'Windows' }, platform: 'Win32' })).toBe(false);
++    expect(getModKeyLabel({ userAgentData: { platform: 'Windows' }, platform: 'Win32' })).toBe('Ctrl+K');
++    expect(getModKeyLabel({ userAgentData: { platform: 'Chrome OS' }, userAgent: 'CrOS x86_64' })).toBe('Ctrl+K');
++    expect(getModKeyLabel({ userAgentData: { platform: 'Android' }, userAgent: 'Mozilla/5.0 (Linux; Android 14)' })).toBe('Ctrl+K');
++
++    // Empty userAgentData.platform falls back to platform / userAgent
++    expect(getModKeyLabel({ userAgentData: { platform: '' }, platform: 'MacIntel' })).toBe('Cmd+K');
++    expect(getModKeyLabel({ userAgentData: { platform: '' }, platform: '', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' })).toBe('Ctrl+K');
++    expect(getModKeyLabel({})).toBe('Ctrl+K');
++
++    // SSR / null navigator
++    expect(isApplePlatform(null)).toBe(false);
++    expect(getModKeyLabel(null)).toBe('Ctrl+K');
++
++    // When navigator is undefined (SSR simulation)
++    const origNav = globalThis.navigator;
++    try {
++      vi.stubGlobal('navigator', undefined);
++      expect(isApplePlatform()).toBe(false);
++      expect(getModKeyLabel()).toBe('Ctrl+K');
++    } finally {
++      vi.stubGlobal('navigator', origNav);
++    }
++  });
+ });
+diff --git a/kanban/web/src/app/shortcuts.ts b/kanban/web/src/app/shortcuts.ts
+index 9169acb4..6cc8e558 100644
+--- a/kanban/web/src/app/shortcuts.ts
++++ b/kanban/web/src/app/shortcuts.ts
+@@ -43,14 +43,53 @@ export function isEditableElement(element: Element | null): boolean {
+   );
+ }
+ 
++export interface NavigatorWithUAData {
++  readonly userAgentData?: { readonly platform?: string | undefined } | undefined;
++  readonly platform?: string | undefined;
++  readonly userAgent?: string | undefined;
++}
++
++const APPLE_PLATFORM_PATTERN = /Mac|iPhone|iPad|iPod/i;
++
++/**
++ * Detects whether the host platform uses Apple Cmd modifier conventions.
++ * Checks `userAgentData.platform`, then `platform`, then `userAgent`.
++ * Defaults to global `navigator` when available; returns `false` on SSR.
++ */
++export function isApplePlatform(nav?: NavigatorWithUAData | null): boolean {
++  const targetNav: NavigatorWithUAData | undefined =
++    nav !== undefined
++      ? (nav ?? undefined)
++      : typeof navigator !== 'undefined'
++        ? navigator
++        : undefined;
++  if (!targetNav) {
++    return false;
++  }
++
++  const uaDataPlatform = targetNav.userAgentData?.platform;
++  const rawPlatform =
++    (uaDataPlatform && uaDataPlatform.length > 0 ? uaDataPlatform : undefined) ??
++    (targetNav.platform && targetNav.platform.length > 0 ? targetNav.platform : undefined) ??
++    targetNav.userAgent ??
++    '';
++
++  return APPLE_PLATFORM_PATTERN.test(rawPlatform);
++}
++
++/**
++ * Returns the host-appropriate primary search hotkey badge (`Cmd+K` on Apple, `Ctrl+K` otherwise).
++ */
++export function getModKeyLabel(nav?: NavigatorWithUAData | null): 'Cmd+K' | 'Ctrl+K' {
++  return isApplePlatform(nav) ? 'Cmd+K' : 'Ctrl+K';
++}
++
+ /**
+  * Normalizes keyboard event to compare against combo string.
+  */
+ export function matchesCombo(event: KeyboardEvent, combo: string): boolean {
+   if (typeof event.key !== 'string' || event.key.length === 0) return false;
+-  const isMac =
+-    typeof navigator !== 'undefined' &&
+-    /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
++  const isMac = isApplePlatform();
+ 
+   const parts = combo
+     .split('+')
+diff --git a/kanban/web/src/features/a11y/kanba226A11y.test.tsx b/kanban/web/src/features/a11y/kanba226A11y.test.tsx
+index 5d4403a4..49718403 100644
+--- a/kanban/web/src/features/a11y/kanba226A11y.test.tsx
++++ b/kanban/web/src/features/a11y/kanba226A11y.test.tsx
+@@ -12,6 +12,7 @@ import { QuickCreateIssueModal } from '../views/QuickCreateIssueModal';
+ import { AccessInspectorPopover } from '../access/AccessInspectorPopover';
+ import { IssueSurfaceRoot } from '../drawer/IssueSurface';
+ import { Topbar } from '../../app/Topbar';
++import { getModKeyLabel } from '../../app/shortcuts';
+ import { DocsTreeNav } from '../docs/DocsTreeNav';
+ import { setOpenerElement, getOpenerElement } from '../drawer/IssueKeyLink';
+ import { useFocusTrap } from '../drawer/useFocusTrap';
+@@ -472,7 +473,7 @@ describe('KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite', () => {
+   });
+ 
+   describe('4. WCAG 2.5.3 Label in Name Parity', () => {
+-    it('Topbar Global Search trigger aria-label starts with visible text "Search..."', () => {
++    it('Topbar System Search trigger aria-label starts with visible text "System Search"', () => {
+       render(
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+@@ -491,13 +492,14 @@ describe('KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite', () => {
+         </QueryClientProvider>
+       );
+ 
+-      const searchBtn = screen.getByRole('button', { name: 'Search... (Cmd+K)' });
++      const expectedLabel = `System Search (${getModKeyLabel()})`;
++      const searchBtn = screen.getByRole('button', { name: expectedLabel });
+       expect(searchBtn).toBeDefined();
+ 
+-      // Accessible name starts with visible text "Search..."
++      // Accessible name starts with visible text "System Search"
+       const visibleText = searchBtn.querySelector('.kb-search-trigger-text')?.textContent;
+-      expect(visibleText).toBe('Search...');
+-      expect(searchBtn.getAttribute('aria-label')).toMatch(/^Search\.\.\./);
++      expect(visibleText).toBe('System Search');
++      expect(searchBtn.getAttribute('aria-label')).toMatch(/^System Search/);
+     });
+ 
+     it('Docs + New Doc button aria-label includes visible text "New Doc"', async () => {
