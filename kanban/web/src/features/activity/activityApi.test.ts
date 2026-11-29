@@ -242,7 +242,7 @@ describe('activityApi', () => {
 
     it('covers preflight fallback response with body error when mutation returns undefined', async () => {
       global.fetch = vi.fn().mockImplementation((url: string) => {
-        if (url.includes('/csrf-preflight')) {
+        if (url.includes('/api/v1/auth/session')) {
           return Promise.resolve({
             ok: false,
             status: 500,
@@ -253,6 +253,112 @@ describe('activityApi', () => {
       });
 
       await expect(createComment('KAN-1', { body_markdown: 'hello' })).rejects.toThrow(ApiProblem);
+    });
+
+    it('retries mutation once after refreshing CSRF token on 403 CSRF_REJECTED (code, error, detail, title)', async () => {
+      for (const payload of [
+        { code: 'CSRF_REJECTED', detail: 'Invalid CSRF token' },
+        { error: 'CSRF_REJECTED' },
+        { detail: 'Missing csrf header' },
+        { title: 'CSRF Validation Failed' },
+      ]) {
+        document.cookie = 'kb_csrf=stale-tok; Path=/';
+        let postCount = 0;
+        global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          if (url === '/api/v1/auth/session') {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve({ csrf_token: 'fresh-tok' }),
+            });
+          }
+          postCount += 1;
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          if (postCount === 1) {
+            expect(headers['X-CSRF-Token']).toBe('stale-tok');
+            return Promise.resolve({
+              ok: false,
+              status: 403,
+              clone: () => ({ json: () => Promise.resolve(payload) }),
+              json: () => Promise.resolve(payload),
+            });
+          }
+          expect(headers['X-CSRF-Token']).toBe('fresh-tok');
+          return Promise.resolve({
+            ok: true,
+            status: 201,
+            json: () => Promise.resolve({ id: 'c-retried', body_markdown: 'ok' }),
+          });
+        });
+
+        const created = await createComment('KAN-1', { body_markdown: 'ok' });
+        expect(created.id).toBe('c-retried');
+        expect(postCount).toBe(2);
+      }
+    });
+
+    it('does not retry 403 when response is null body, non-CSRF, clone json fails, or session refresh yields no token', async () => {
+      document.cookie = 'kb_csrf=valid-tok; Path=/';
+      for (const body of [null, { code: 'INSUFFICIENT_CAPABILITY', detail: 'Forbidden' }]) {
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: false,
+          status: 403,
+          clone: () => ({ json: () => Promise.resolve(body) }),
+          json: () => Promise.resolve(body),
+        });
+        await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
+      }
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        clone: () => ({
+          json: () => Promise.reject(new Error('bad json')),
+        }),
+        json: () => Promise.resolve({ detail: 'bad json' }),
+      });
+
+      await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
+
+      global.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url === '/api/v1/auth/session') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({}),
+          });
+        }
+        return Promise.resolve({
+          ok: false,
+          status: 403,
+          clone: () => ({ json: () => Promise.resolve({ code: 'CSRF_REJECTED' }) }),
+          json: () => Promise.resolve({ code: 'CSRF_REJECTED' }),
+        });
+      });
+      await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
+
+      // Retry when session returns token but retry fetch returns undefined (keeps original 403)
+      let calls = 0;
+      global.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url === '/api/v1/auth/session') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ csrf_token: 'fresh-2' }),
+          });
+        }
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve({
+            ok: false,
+            status: 403,
+            clone: () => ({ json: () => Promise.resolve({ code: 'CSRF_REJECTED' }) }),
+            json: () => Promise.resolve({ code: 'CSRF_REJECTED' }),
+          });
+        }
+        return Promise.resolve(undefined);
+      });
+      await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
     });
   });
 });

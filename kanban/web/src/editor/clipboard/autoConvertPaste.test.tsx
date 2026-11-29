@@ -18,7 +18,19 @@ import {
   defaultUploadAttachment,
   MAX_ATTACHMENT_BYTES,
 } from './autoConvertPaste';
+import { setCsrfToken } from '../../api/client';
+import { ApiProblem } from '../../api/problem';
 import { MarkdownEditor } from '../MarkdownEditor';
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: () => Promise.resolve(body),
+    text: () => Promise.resolve(JSON.stringify(body)),
+  } as unknown as Response;
+}
 
 class PolyfilledClipboardEvent extends Event {
   clipboardData: DataTransfer;
@@ -346,27 +358,40 @@ describe('autoConvertPaste', () => {
     vi.useRealTimers();
   });
 
-  it('defaultUploadAttachment handles successful and failed fetch responses', async () => {
+  it('defaultUploadAttachment handles successful and failed apiFetch responses', async () => {
     const originalFetch = globalThis.fetch;
+    setCsrfToken(null);
+    document.cookie = 'kb_csrf=tok_abc; Path=/';
     try {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ markdown_uri: 'attachment://att_123', id: 'att_123' }),
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        expect(headers['X-CSRF-Token']).toBe('tok_abc');
+        expect(headers['Content-Type']).toBeUndefined();
+        expect(init?.body).toBeInstanceOf(FormData);
+        const fd = init?.body as FormData;
+        expect(fd.get('issue_id')).toBe('issue-uuid-1');
+        return Promise.resolve(
+          makeJsonResponse({ markdown_uri: 'attachment://att_123', id: 'att_123' }, 201),
+        );
       });
 
       const file = new File(['content'], 'test.png', { type: 'image/png' });
-      const res = await defaultUploadAttachment(file, 'KAN');
+      const res = await defaultUploadAttachment(file, 'KAN', 'issue-uuid-1');
       expect(res.id).toBe('att_123');
       expect(res.markdownUri).toBe('attachment://att_123');
 
-      // Test failure response
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 403,
-      });
+      // Test failure response propagates ApiProblem detail
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        makeJsonResponse(
+          { code: 'INSUFFICIENT_CAPABILITY', detail: 'Cannot attach to issue' },
+          403,
+        ),
+      );
 
-      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toThrow('Upload failed with status 403');
+      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toBeInstanceOf(ApiProblem);
     } finally {
+      setCsrfToken(null);
+      document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
       globalThis.fetch = originalFetch;
     }
   });
@@ -540,41 +565,38 @@ describe('autoConvertPaste', () => {
     expect(view.state.doc.textContent).not.toContain('![spec.pdf]');
   });
 
-  it('retrieves CSRF token from meta tag or cookie', async () => {
+  it('bootstraps CSRF from /api/v1/auth/session and retries once on 403 CSRF_REJECTED', async () => {
     const originalFetch = globalThis.fetch;
+    setCsrfToken(null);
+    document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
     try {
-      // 1. Meta tag token
-      const meta = document.createElement('meta');
-      meta.setAttribute('name', 'csrf-token');
-      meta.setAttribute('content', 'meta-secret-token');
-      document.head.appendChild(meta);
-
-      globalThis.fetch = vi.fn().mockImplementation((_url, init: RequestInit) => {
-        const headers = init.headers as Record<string, string>;
-        expect(headers['X-CSRF-Token']).toBe('meta-secret-token');
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ markdown_uri: 'attachment://att_meta', id: 'att_meta' }),
-        });
+      let postCalls = 0;
+      globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === '/api/v1/auth/session') {
+          const tok = postCalls === 0 ? 'initial-tok' : 'refreshed-tok';
+          return Promise.resolve(makeJsonResponse({ csrf_token: tok }, 200));
+        }
+        postCalls += 1;
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        if (postCalls === 1) {
+          expect(headers['X-CSRF-Token']).toBe('initial-tok');
+          return Promise.resolve(
+            makeJsonResponse({ code: 'CSRF_REJECTED', detail: 'CSRF token mismatch' }, 403),
+          );
+        }
+        expect(headers['X-CSRF-Token']).toBe('refreshed-tok');
+        return Promise.resolve(
+          makeJsonResponse({ markdown_uri: 'attachment://att_retried', id: 'att_retried' }, 201),
+        );
       });
 
       const file = new File(['content'], 'test.png', { type: 'image/png' });
-      await defaultUploadAttachment(file, 'KAN');
-      meta.remove();
-
-      // 2. Cookie token
-      document.cookie = 'csrf_token=cookie-secret-token';
-      globalThis.fetch = vi.fn().mockImplementation((_url, init: RequestInit) => {
-        const headers = init.headers as Record<string, string>;
-        expect(headers['X-CSRF-Token']).toBe('cookie-secret-token');
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ markdown_uri: 'attachment://att_cookie', id: 'att_cookie' }),
-        });
-      });
-
-      await defaultUploadAttachment(file, 'KAN');
+      const res = await defaultUploadAttachment(file, 'KAN');
+      expect(res.id).toBe('att_retried');
+      expect(postCalls).toBe(2);
     } finally {
+      setCsrfToken(null);
+      document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
       globalThis.fetch = originalFetch;
     }
   });
@@ -728,90 +750,75 @@ describe('autoConvertPaste', () => {
     const originalFetch = globalThis.fetch;
 
     beforeEach(() => {
-      // Clear cookies and meta tags
-      document.cookie = '';
-      const existingMeta = document.querySelector('meta[name="csrf-token"]');
-      if (existingMeta) {
-        existingMeta.remove();
-      }
+      setCsrfToken(null);
+      document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
+      document.cookie = '__Host-kb_csrf=; Path=/; Max-Age=0';
     });
 
-    it('uploads with meta CSRF token and returns markdown_uri', async () => {
-      const meta = document.createElement('meta');
-      meta.name = 'csrf-token';
-      meta.content = 'meta-csrf-123';
-      document.head.appendChild(meta);
+    it('uploads with kb_csrf cookie token and returns markdown_uri', async () => {
+      document.cookie = 'kb_csrf=kb-csrf-123; Path=/';
 
       let capturedHeaders: Record<string, string> = {};
       globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
         capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ markdown_uri: 'attachment://att_meta', id: 'att_meta' }),
-        } as unknown as Response);
+        return Promise.resolve(
+          makeJsonResponse({ markdown_uri: 'attachment://att_meta', id: 'att_meta' }, 201),
+        );
       });
 
       const file = new File(['png'], 'test.png', { type: 'image/png' });
       const res = await defaultUploadAttachment(file, 'KAN');
 
-      expect(capturedHeaders['X-CSRF-Token']).toBe('meta-csrf-123');
+      expect(capturedHeaders['X-CSRF-Token']).toBe('kb-csrf-123');
       expect(res.markdownUri).toBe('attachment://att_meta');
       expect(res.id).toBe('att_meta');
 
-      meta.remove();
       globalThis.fetch = originalFetch;
     });
 
-    it('uploads with cookie CSRF token and falls back to attachment://id when markdown_uri missing', async () => {
-      document.cookie = 'csrf_token=cookie-csrf-456; path=/';
+    it('uploads with cached CSRF token and falls back to attachment://att_id when markdown_uri missing', async () => {
+      setCsrfToken('host-csrf-456');
 
       let capturedHeaders: Record<string, string> = {};
       globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
         capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ id: 'att_only_id' }),
-        } as unknown as Response);
+        return Promise.resolve(makeJsonResponse({ id: 'only_id' }, 201));
       });
 
       const file = new File(['png'], 'test.png', { type: 'image/png' });
       const res = await defaultUploadAttachment(file, 'KAN');
 
-      expect(capturedHeaders['X-CSRF-Token']).toBe('cookie-csrf-456');
+      expect(capturedHeaders['X-CSRF-Token']).toBe('host-csrf-456');
       expect(res.markdownUri).toBe('attachment://att_only_id');
-      expect(res.id).toBe('att_only_id');
+      expect(res.id).toBe('only_id');
 
       globalThis.fetch = originalFetch;
     });
 
-    it('throws Error on non-ok upload response', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 500,
-      });
+    it('throws ApiProblem on non-ok upload response', async () => {
+      document.cookie = 'kb_csrf=kb-csrf-500; Path=/';
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        makeJsonResponse({ code: 'INTERNAL_ERROR', detail: 'Storage error' }, 500),
+      );
 
       const file = new File(['png'], 'test.png', { type: 'image/png' });
-      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toThrow('Upload failed with status 500');
+      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toMatchObject({
+        status: 500,
+        detail: 'Storage error',
+      });
 
       globalThis.fetch = originalFetch;
     });
 
-    it('handles empty upload response payload and meta tag without content', async () => {
-      const emptyMeta = document.createElement('meta');
-      emptyMeta.name = 'csrf-token';
-      document.head.appendChild(emptyMeta);
-
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({}),
-      });
+    it('handles empty upload response payload gracefully', async () => {
+      document.cookie = 'kb_csrf=kb-csrf-empty; Path=/';
+      globalThis.fetch = vi.fn().mockResolvedValue(makeJsonResponse({}, 201));
 
       const file = new File(['png'], 'test.png', { type: 'image/png' });
       const res = await defaultUploadAttachment(file, 'KAN');
       expect(res.markdownUri).toBe('');
       expect(res.id).toBe('');
 
-      emptyMeta.remove();
       globalThis.fetch = originalFetch;
     });
 
@@ -857,10 +864,10 @@ describe('autoConvertPaste', () => {
     });
 
     it('handles SVG file by extension and default uploadAttachment path in plugin', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ markdown_uri: 'attachment://svg_1', id: 'svg_1' }),
-      });
+      document.cookie = 'kb_csrf=plugin-csrf; Path=/';
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        makeJsonResponse({ markdown_uri: 'attachment://svg_1', id: 'svg_1' }, 201),
+      );
 
       const { doc } = parseMarkdown('Initial');
       let currentDoc = doc;

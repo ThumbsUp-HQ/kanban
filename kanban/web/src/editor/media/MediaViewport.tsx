@@ -80,6 +80,13 @@ export function MediaViewport({
 
   const [transform, setTransform] = useState<TransformState>(INITIAL_TRANSFORM);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const [prevSrc, setPrevSrc] = useState(effectiveSrc);
+  if (effectiveSrc !== prevSrc) {
+    setPrevSrc(effectiveSrc);
+    setHasError(false);
+    setIsLoaded(false);
+  }
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [copyAnnounce, setCopyAnnounce] = useState('');
 
@@ -93,6 +100,10 @@ export function MediaViewport({
   const hasMovedRef = useRef(false);
 
   const resolved = resolveMediaUrl(effectiveSrc, { airGapMode, resolveAttachmentUrl });
+  const downloadHref =
+    resolved.url.startsWith('/api/v1/attachments/') && !resolved.url.includes('download=')
+      ? `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}download=1`
+      : resolved.url;
 
   // Apply CSSOM transform strictly to maintain CSP style-src 'self'
   useEffect(() => {
@@ -248,24 +259,49 @@ export function MediaViewport({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
       >
-        {!isLoaded && (
+        {!isLoaded && !hasError && (
           <div className="media-viewport__skeleton" data-testid={`${testId}-skeleton`}>
             Loading media...
           </div>
         )}
 
-        <img
-          ref={imgRef}
-          src={resolved.url}
-          alt={alt}
-          loading="lazy"
-          decoding="async"
-          className={imgClasses}
-          data-testid={`${testId}-img`}
-          onLoad={() => {
-            setIsLoaded(true);
-          }}
-        />
+        {hasError ? (
+          <div
+            className="media-viewport__error"
+            role="status"
+            data-testid={`${testId}-error`}
+          >
+            <span className="media-viewport__error-text">
+              Unable to render media preview{alt ? ` (${alt})` : ''}.
+            </span>
+            <a
+              download={cleanedFilename}
+              href={downloadHref}
+              className="media-btn media-viewport__error-download"
+              data-testid={`${testId}-error-download`}
+            >
+              Download {cleanedFilename}
+            </a>
+          </div>
+        ) : (
+          <img
+            ref={imgRef}
+            src={resolved.url}
+            alt={alt}
+            loading="lazy"
+            decoding="async"
+            className={imgClasses}
+            data-testid={`${testId}-img`}
+            onLoad={() => {
+              setIsLoaded(true);
+              setHasError(false);
+            }}
+            onError={() => {
+              setIsLoaded(true);
+              setHasError(true);
+            }}
+          />
+        )}
       </div>
 
       {/* Optional Alt text badge */}
@@ -344,7 +380,7 @@ export function MediaViewport({
         {/* Download Media Asset Button */}
         <a
           download={cleanedFilename}
-          href={resolved.url}
+          href={downloadHref}
           className="media-btn"
           aria-label="Download media asset"
           data-testid={`${testId}-download`}

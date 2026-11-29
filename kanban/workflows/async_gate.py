@@ -825,6 +825,26 @@ class GateCoordinator:
                 session, issue, decision.add_links, execution.invoking_principal_id
             )
 
+        # Release any active lease BEFORE mutating issue.state_id so autoflush
+        # does not trigger LEASE_HELD on UPDATE issues while lease row still exists.
+        if to_state is not None and to_state.state_group == "completed":
+            from kanban.api.deps import PrincipalContext  # noqa: PLC0415
+            from kanban.issues.lease_service import release_issue_lease  # noqa: PLC0415
+
+            lease_caller = PrincipalContext(
+                principal_id=execution.invoking_principal_id,
+                workspace_id=execution.workspace_id,
+                is_server_admin=True,
+            )
+            try:
+                await release_issue_lease(session, lease_caller, str(issue.id))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Failed to release lease for completed issue %s: %s",
+                    issue.id,
+                    exc,
+                )
+
         # Set transaction-local execution ID for DB guard trigger and update state
         await session.execute(
             text("SELECT set_config('app.transition_exec_id', :val, true)"),

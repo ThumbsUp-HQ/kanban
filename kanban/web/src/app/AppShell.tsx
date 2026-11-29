@@ -398,25 +398,24 @@ export function AppShell({
           hamburgerButtonRef={hamburgerButtonRef}
         />
 
-        {/* Main Canvas Region */}
-        <main
-          id="main"
-          tabIndex={-1}
-          className="kb-main-canvas"
-          inert={mobileSidebarOpen ? true : undefined}
-          aria-hidden={mobileSidebarOpen ? 'true' : undefined}
-        >
-          {children ?? <Outlet />}
-        </main>
+        {/* Main Canvas Region & Stable Surface Host Anchor for KB-P3-41 Drawer / Split / Full */}
+        <IssueSurfaceSlotsContext.Provider value={issueSurfaceSlots}>
+          <main
+            id="main"
+            tabIndex={-1}
+            className="kb-main-canvas"
+            inert={mobileSidebarOpen ? true : undefined}
+            aria-hidden={mobileSidebarOpen ? 'true' : undefined}
+          >
+            {children ?? <Outlet />}
+          </main>
 
-        {/* Stable Surface Host Anchor for KB-P3-41 Drawer */}
-        <div id="kb-surface-host">
-          <div id="kb-issue-surface-host">
-            <IssueSurfaceSlotsContext.Provider value={issueSurfaceSlots}>
+          <div id="kb-surface-host">
+            <div id="kb-issue-surface-host">
               {!isListSplitHandled && <IssueSurface />}
-            </IssueSurfaceSlotsContext.Provider>
+            </div>
           </div>
-        </div>
+        </IssueSurfaceSlotsContext.Provider>
 
         {/* Stable Semantic Emoji Hint Portal Anchor for KB-P3-31 */}
         <div id="kb-hint-root" />

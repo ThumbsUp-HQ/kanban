@@ -23,6 +23,7 @@ import { detectIdeCodePaste } from './ideWrapperBypass';
 import { isStructuralMarkdown } from './markdownDensity';
 import { ensureTrustedTypesPolicies } from './trustedTypes';
 import { parseMarkdown } from '../parseMarkdown';
+import { apiFetch } from '../../api/client';
 
 export const MAX_ATTACHMENT_BYTES = 26_214_400; // 25 MiB
 
@@ -40,14 +41,18 @@ export interface ConvertedPasteInfo {
   prunedHiddenNodes: number;
 }
 
+export type UploadAttachmentFn = (
+  file: File,
+  projectId: string,
+  issueId?: string,
+) => Promise<{ markdownUri: string; id: string }>;
+
 export interface AutoConvertPasteOptions {
-  projectId?: string;
-  onAnnounce?: (message: string) => void;
-  onConverted?: (info: ConvertedPasteInfo) => void;
-  uploadAttachment?: (
-    file: File,
-    projectId: string,
-  ) => Promise<{ markdownUri: string; id: string }>;
+  projectId?: string | undefined;
+  issueId?: string | undefined;
+  onAnnounce?: ((message: string) => void) | undefined;
+  onConverted?: ((info: ConvertedPasteInfo) => void) | undefined;
+  uploadAttachment?: UploadAttachmentFn | undefined;
 }
 
 function getDomPurify(): typeof DOMPurify {
@@ -59,49 +64,33 @@ function getDomPurify(): typeof DOMPurify {
   return DOMPurify;
 }
 
-function getCsrfToken(): string | null {
-  /* v8 ignore next 3 */
-  if (typeof document === 'undefined') {
-    return null;
-  }
-  const meta = document.querySelector('meta[name="csrf-token"]');
-  if (meta) {
-    const content = meta.getAttribute('content');
-    if (content) {
-      return content;
-    }
-  }
-  const match = /(?:^|;\s*)(?:csrf_token|XSRF-TOKEN|csrftoken)=([^;]+)/.exec(document.cookie);
-  return match?.[1] ? decodeURIComponent(match[1]) : null;
-}
-
 export async function defaultUploadAttachment(
   file: File,
   projectId: string,
+  issueId?: string,
 ): Promise<{ markdownUri: string; id: string }> {
   const formData = new FormData();
   formData.append('file', file);
-
-  const headers: Record<string, string> = {};
-  const csrf = getCsrfToken();
-  if (csrf) {
-    headers['X-CSRF-Token'] = csrf;
+  if (issueId) {
+    formData.append('issue_id', issueId);
   }
 
-  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/attachments`, {
-    method: 'POST',
-    headers,
+  const data = (await apiFetch('POST', '/api/v1/projects/{project_ref}/attachments', {
+    params: { project_ref: projectId },
     body: formData,
-  });
+  })) as { markdown_uri?: string; id?: string };
 
-  if (!res.ok) {
-    throw new Error(`Upload failed with status ${String(res.status)}`);
-  }
+  const id = data.id ?? '';
+  const markdownUri =
+    data.markdown_uri && data.markdown_uri !== ''
+      ? data.markdown_uri
+      : id !== ''
+        ? `attachment://att_${id}`
+        : '';
 
-  const data = (await res.json()) as { markdown_uri?: string; id?: string };
   return {
-    markdownUri: data.markdown_uri ?? (data.id ? `attachment://${data.id}` : ''),
-    id: data.id ?? '',
+    markdownUri,
+    id,
   };
 }
 
@@ -250,7 +239,7 @@ export function handleClipboardPaste(
 
       // Execute upload asynchronously
       const doUpload = options?.uploadAttachment ?? defaultUploadAttachment;
-      void doUpload(targetFile, projectId)
+      void doUpload(targetFile, projectId, options?.issueId)
         .then((result) => {
           const foundPos = findTextPosition(view.state.doc, placeholder);
           /* v8 ignore start */

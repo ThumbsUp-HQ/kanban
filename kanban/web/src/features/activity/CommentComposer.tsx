@@ -35,6 +35,7 @@ export const MAX_COMMENT_BYTES = 262144;
 
 export interface CommentComposerProps {
   readonly issueKey: string;
+  readonly issueId?: string | undefined;
   readonly projectKey: string;
   readonly parentCommentId?: string | null | undefined;
   readonly initialValue?: string | undefined;
@@ -44,6 +45,20 @@ export interface CommentComposerProps {
   readonly onSuccess?: ((comment: CommentResponse) => void) | undefined;
   readonly onCancel?: (() => void) | undefined;
   readonly placeholder?: string | undefined;
+}
+
+function escapeMarkdownAlt(name: string): string {
+  return name.replace(/[[\]]/g, '\\$&');
+}
+
+function isStandaloneSvgXml(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.toLowerCase().endsWith('</svg>')) {
+    return false;
+  }
+  return /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(
+    trimmed,
+  );
 }
 
 export function getUtf8ByteLength(str: string): number {
@@ -86,6 +101,7 @@ export function formatMentionWarning(unauthorized: readonly { readonly handle: s
 
 export function CommentComposer({
   issueKey,
+  issueId,
   projectKey,
   parentCommentId = null,
   initialValue = '',
@@ -99,6 +115,9 @@ export function CommentComposer({
   const [draft, setDraft] = useState(initialValue);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const isUploading = uploadingCount > 0;
 
   // 409 safe-mention warning state
   const [mentionWarning, setMentionWarning] = useState<MentionAccessWarning | null>(null);
@@ -192,8 +211,15 @@ export function CommentComposer({
 
   const insertTextAtCursor = (beforeInsert: string, afterInsert = '', placeholderText = ''): void => {
     const textarea = textareaRef.current;
-    /* v8 ignore next */
-    if (!textarea) return;
+    if (!textarea) {
+      const fallbackText = `${beforeInsert}${placeholderText}${afterInsert}`;
+      setDraft((prev) => {
+        if (!prev) return fallbackText;
+        return prev.endsWith('\n') ? `${prev}${fallbackText}` : `${prev}\n\n${fallbackText}`;
+      });
+      setErrorText(null);
+      return;
+    }
 
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
@@ -302,6 +328,9 @@ export function CommentComposer({
   };
 
   const handleSubmit = async (acknowledgedPrincipals?: readonly string[]): Promise<void> => {
+    if (isUploading) {
+      return;
+    }
     const trimmed = draft.trim();
     if (!trimmed) {
       setErrorText('Comment cannot be empty.');
@@ -359,24 +388,40 @@ export function CommentComposer({
     }
   };
 
-  const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadFileAndInsert = async (file: File): Promise<void> => {
     if (file.size > MAX_ATTACHMENT_BYTES) {
       setErrorText('Attachment exceeds 25 MB limit');
       return;
     }
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    setUploadingCount((c) => c + 1);
+    setErrorText(null);
     try {
-      const result = await defaultUploadAttachment(file, projectKey);
+      const result = await defaultUploadAttachment(file, projectKey, issueId);
       const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
+      const safeAlt = escapeMarkdownAlt(file.name);
       if (isPdf) {
-        insertTextAtCursor(`[${file.name}](${targetUri})`, '', '');
+        insertTextAtCursor(`[${safeAlt}](${targetUri})`, '', '');
       } else {
-        insertTextAtCursor(`![${file.name}](${targetUri})`, '', '');
+        insertTextAtCursor(`![${safeAlt}](${targetUri})`, '', '');
       }
-    } catch {
-      setErrorText('Attachment upload failed');
+    } catch (err: unknown) {
+      if (err instanceof ApiProblem) {
+        const problemMsg = err.detail ?? err.title ?? err.message;
+        setErrorText(problemMsg !== '' ? problemMsg : 'Attachment upload failed');
+      } else {
+        setErrorText('Attachment upload failed');
+      }
+    } finally {
+      setUploadingCount((c) => Math.max(0, c - 1));
+    }
+  };
+
+  const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await uploadFileAndInsert(file);
     } finally {
       e.target.value = '';
     }
@@ -394,23 +439,7 @@ export function CommentComposer({
         f.name.toLowerCase().endsWith('.pdf'),
     );
     if (!file) return;
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      setErrorText('Attachment exceeds 25 MB limit');
-      return;
-    }
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    void defaultUploadAttachment(file, projectKey)
-      .then((result) => {
-        const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
-        if (isPdf) {
-          insertTextAtCursor(`[${file.name}](${targetUri})`, '', '');
-        } else {
-          insertTextAtCursor(`![${file.name}](${targetUri})`, '', '');
-        }
-      })
-      .catch(() => {
-        setErrorText('Attachment upload failed');
-      });
+    void uploadFileAndInsert(file);
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>): void => {
@@ -428,28 +457,23 @@ export function CommentComposer({
       );
       if (file) {
         e.preventDefault();
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          setErrorText('Attachment exceeds 25 MB limit');
-          return;
-        }
-        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-        void defaultUploadAttachment(file, projectKey)
-          .then((result) => {
-            const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
-            if (isPdf) {
-              insertTextAtCursor(`[${file.name}](${targetUri})`, '', '');
-            } else {
-              insertTextAtCursor(`![${file.name}](${targetUri})`, '', '');
-            }
-          })
-          .catch(() => {
-            setErrorText('Attachment upload failed');
-          });
+        void uploadFileAndInsert(file);
         return;
       }
     }
 
-    // 2. Rich HTML paste
+    // 2. Standalone SVG XML paste
+    const plainText = clipboardData.getData('text/plain');
+    if (plainText && isStandaloneSvgXml(plainText)) {
+      e.preventDefault();
+      const svgFile = new File([plainText.trim()], 'pasted-diagram.svg', {
+        type: 'image/svg+xml',
+      });
+      void uploadFileAndInsert(svgFile);
+      return;
+    }
+
+    // 3. Rich HTML paste
     const html = clipboardData.getData('text/html');
     if (html && html.trim() !== '') {
       e.preventDefault();
@@ -703,9 +727,18 @@ export function CommentComposer({
 
       {/* Editor Box */}
       <div
-        className="comment-composer__input-wrapper"
-        onDragOver={(e) => { e.preventDefault(); }}
-        onDrop={handleDrop}
+        className={`comment-composer__input-wrapper${isDragOver ? ' comment-composer__input-wrapper--drag-over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => {
+          setIsDragOver(false);
+        }}
+        onDrop={(e) => {
+          setIsDragOver(false);
+          handleDrop(e);
+        }}
       >
         {isPreview ? (
           <div className="comment-composer__preview" data-testid="comment-preview">
@@ -818,18 +851,34 @@ export function CommentComposer({
       {/* Standard Error Alert */}
       {errorText && (
         <div role="alert" className="comment-composer__error-alert">
-          {errorText}
+          <span className="comment-composer__error-text">{errorText}</span>
+          <button
+            type="button"
+            className="comment-composer__error-dismiss"
+            aria-label="Dismiss error"
+            onClick={() => {
+              setErrorText(null);
+            }}
+          />
         </div>
       )}
 
       {/* Action Footer */}
       <div className="comment-composer__footer">
+        <span
+          className="comment-composer__upload-status"
+          role="status"
+          aria-live="polite"
+          data-testid="comment-upload-status"
+        >
+          {isUploading ? 'Uploading attachment...' : ''}
+        </span>
         {onCancel && (
           <button
             type="button"
             className="composer-cancel-btn"
             onClick={onCancel}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploading}
           >
             Cancel
           </button>
@@ -838,7 +887,7 @@ export function CommentComposer({
           type="button"
           className="composer-submit-btn"
           onClick={() => { void handleSubmit(); }}
-          disabled={isSubmitting}
+          disabled={isSubmitting || isUploading}
         >
           {isSubmitting ? 'Saving...' : isEditing ? 'Save Changes' : parentCommentId ? 'Reply' : 'Comment'}
         </button>

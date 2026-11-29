@@ -51,6 +51,7 @@ export interface MarkdownEditorProps {
   ariaLabel: string;
   testId?: string | undefined;
   projectId?: string | undefined;
+  issueId?: string | undefined;
   objectId?: string | null | undefined;
   enableSparkle?: boolean | undefined;
   onAnnounce?: ((message: string) => void) | undefined;
@@ -74,6 +75,7 @@ export function MarkdownEditor({
   ariaLabel,
   testId = 'markdown-editor',
   projectId = 'KAN',
+  issueId,
   objectId,
   enableSparkle,
   onAnnounce,
@@ -149,6 +151,7 @@ export function MarkdownEditor({
       }),
       autoConvertPastePlugin({
         projectId,
+        issueId: issueId ?? (typeof objectId === 'string' ? objectId : undefined),
         onAnnounce: (msg) => {
           setLiveAnnouncement(msg);
           onAnnounceRef.current?.(msg);
@@ -158,7 +161,7 @@ export function MarkdownEditor({
         },
       }),
     ];
-  }, [surface, projectId, objectId, enableSparkle, handleToggleRaw]);
+  }, [surface, projectId, issueId, objectId, enableSparkle, handleToggleRaw]);
 
   // Initialize and mount ProseMirror EditorView
   useEffect(() => {
@@ -426,7 +429,8 @@ export function MarkdownEditor({
     const isPdf =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     try {
-      const result = await defaultUploadAttachment(file, projectId);
+      const targetIssueId = issueId ?? (typeof objectId === 'string' ? objectId : undefined);
+      const result = await defaultUploadAttachment(file, projectId, targetIssueId);
       const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
       if (isPdf) {
         if (isRawMode) {
@@ -520,7 +524,8 @@ export function MarkdownEditor({
           onAnnounceRef.current?.(msg);
           return;
         }
-        void defaultUploadAttachment(uploadableFile, projectId)
+        const targetIssueId = issueId ?? (typeof objectId === 'string' ? objectId : undefined);
+        void defaultUploadAttachment(uploadableFile, projectId, targetIssueId)
           .then((result) => {
             const isPdf =
               uploadableFile.type === 'application/pdf' ||

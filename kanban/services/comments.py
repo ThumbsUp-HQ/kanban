@@ -243,6 +243,18 @@ def _build_permalink(project_identifier: str, issue_seq: int, comment_id: uuid.U
     return f"/projects/{project_identifier}/issues/{frag}"
 
 
+async def _ensure_issue_not_archived(session: AsyncSession, issue_id: uuid.UUID) -> None:
+    """Reject mutations on archived issues with 409 ISSUE_ARCHIVED."""
+    obj = await session.get(ObjectRecord, issue_id, populate_existing=True)
+    if obj is not None and obj.archived_at is not None:
+        raise ProblemException(
+            code="ISSUE_ARCHIVED",
+            status=409,
+            title="Issue Archived",
+            detail="Archived issues are read-only and cannot be modified",
+        )
+
+
 async def create_comment(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -259,7 +271,9 @@ async def create_comment(
         {GranularPermission.ISSUE_COMMENT.value},
         project_id=issue.project_id,
         object_readable=True,
+        object_id=issue.id,
     )
+    await _ensure_issue_not_archived(session, issue.id)
 
     project = await session.get(Project, issue.project_id)
     if project is None:  # pragma: no cover
@@ -422,6 +436,7 @@ async def list_comments(
         {GranularPermission.ISSUE_VIEW.value},
         project_id=issue.project_id,
         object_readable=True,
+        object_id=issue.id,
     )
 
     project = await session.get(Project, issue.project_id)
@@ -544,6 +559,8 @@ async def update_comment(
             title="Not Comment Author",
             detail="Only the author can edit this comment.",
         )
+
+    await _ensure_issue_not_archived(session, issue.id)
 
     if comment.deleted_at is not None:
         raise ProblemException(
@@ -695,6 +712,8 @@ async def delete_comment(
             detail="Only the author or a project admin can delete this comment.",
         )
 
+    await _ensure_issue_not_archived(session, issue.id)
+
     if comment.deleted_at is None:
         comment.deleted_at = datetime.now(UTC)
         await session.flush()
@@ -745,7 +764,9 @@ async def add_reaction(
         {GranularPermission.ISSUE_COMMENT.value},
         project_id=issue.project_id,
         object_readable=True,
+        object_id=issue.id,
     )
+    await _ensure_issue_not_archived(session, issue.id)
 
     normalized_emoji = _normalize_emoji(emoji)
 
@@ -813,7 +834,9 @@ async def delete_reaction(
         {GranularPermission.ISSUE_COMMENT.value},
         project_id=issue.project_id,
         object_readable=True,
+        object_id=issue.id,
     )
+    await _ensure_issue_not_archived(session, issue.id)
 
     normalized_emoji = _normalize_emoji(emoji)
 

@@ -55,6 +55,9 @@ export interface IssueDetail {
   } | null | undefined;
   etag?: string | undefined;
   capabilities?: string[] | undefined;
+  issue_permissions?: string[] | undefined;
+  editable_fields?: string[] | undefined;
+  archived_at?: string | null | undefined;
   assignees?: AssigneeItem[] | string[] | undefined;
   provenance?: IssueProvenance | undefined;
   start_date?: string | null | undefined;
@@ -93,7 +96,7 @@ export interface IssueSurfaceSlots {
   overflow?: ComponentType<{ issue: IssueDetail; mode: 'drawer' | 'full'; toggleFullScreen: () => void }>;
   rail?: ComponentType<{ issue: IssueDetail }>;
   description?: ComponentType<{ issue: IssueDetail; focusRef: RefObject<HTMLElement | null> }>;
-  activity?: ComponentType<{ issue: IssueDetail }>;
+  activity?: ComponentType<{ issue: IssueDetail; currentUserId?: string | undefined }>;
   workpad?: ComponentType<{ issue: IssueDetail }>;
 }
 

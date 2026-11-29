@@ -1720,3 +1720,82 @@ async def test_gate_worker_runner_real_rls_timeout_sweep(
     )
     assert len(comment_rows) == 1
     assert "⚠️🤖" in comment_rows[0].body_markdown
+
+
+async def test_kan561_done_gate_releases_issue_lease(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Verify GateCoordinator.record_decision releases any active IssueLease when entering completed state."""
+    admin = await make_user("gw_lease_admin", workspace_role="WORKSPACE_ADMIN")
+    proj_id = await make_project("GWL", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    client = as_principal(admin)
+
+    states = await _get_states(api_env.seed, proj_id)
+    todo_id = states.get("To Do") or states["Backlog"]
+    done_id = states["Done"]
+
+    agent_def, _agent_p = await create_agent_definition(
+        api_env.seed,
+        api_env.workspace_id,
+        proj_id,
+        slug="qa-lease-bot",
+        display_name="QA Lease Bot",
+    )
+    hook = await create_agent_hook(
+        api_env.seed,
+        api_env.workspace_id,
+        proj_id,
+        agent_def.id,
+        to_state_id=done_id,
+        from_state_id=None,
+        sort_rank="10",
+        name="gw_lease_release_gate",
+    )
+
+    create_resp = await client.post(
+        "/api/v1/projects/GWL/issues",
+        json={"summary": "Lease release on Done", "state_id": str(todo_id)},
+    )
+    assert create_resp.status_code == 201
+    issue_key = create_resp.json()["key"]
+    issue_id = uuid.UUID(create_resp.json()["id"])
+
+    # Acquire a lease via begin-work before starting transition to Done
+    from kanban.issues.lease_service import get_active_lease
+
+    bw_resp = await client.post(
+        f"/api/v1/issues/{issue_key}/begin-work",
+        json={"plan_markdown": "Testing lease release on completion", "ttl_seconds": 300},
+    )
+    assert bw_resp.status_code == 200, bw_resp.text
+    assert bw_resp.json().get("lease_id")
+    await api_env.seed.rollback()
+    assert await get_active_lease(api_env.seed, issue_id) is not None
+
+    # Trigger async transition to Done -> 202
+    t_resp = await client.post(
+        f"/api/v1/issues/{issue_key}/transitions",
+        json={"to_state": "Done"},
+    )
+    assert t_resp.status_code == 202
+    exec_id = uuid.UUID(t_resp.json()["execution_id"])
+
+    decision = GateDecision(
+        decision="approve",
+        reason_markdown="All checks green.",
+        verdict_sha256=hashlib.sha256(b"v-lease-release").digest(),
+        latency_ms=10,
+        grade="A",
+    )
+    updated_exec = await GateCoordinator.record_decision(api_env.seed, exec_id, hook.id, decision)
+    assert updated_exec.status == "approved"
+    await api_env.seed.commit()
+
+    # Verify issue is Done and no active lease row remains
+    await api_env.seed.rollback()
+    issue_row = (await api_env.seed.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
+    assert issue_row.state_id == done_id
+    assert await get_active_lease(api_env.seed, issue_id) is None

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Issue
+from database.models import Issue, ObjectRecord
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
@@ -29,7 +29,11 @@ from kanban.attachments.sniff import (
     sanitize_content_disposition_filename,
 )
 from kanban.attachments.storage import LocalFilesystemBlobStore
-from kanban.security.granular_permissions import GranularPermission, require_permissions
+from kanban.security.granular_permissions import (
+    GranularPermission,
+    evaluate_granular_permissions,
+    require_permissions,
+)
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
 from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
 from kanban.security.ratelimit.decorator import rate_limited
@@ -69,7 +73,17 @@ def get_attachment_service(request: Request) -> AttachmentService:
             km = load_key_material()
         except Exception:  # noqa: BLE001
             km = None
-    session_hmac_key = km.session_hmac_key if km is not None else b"\x00" * 32
+    if km is not None:
+        session_hmac_key = km.session_hmac_key
+    elif os.environ.get("PYTEST_CURRENT_TEST"):
+        session_hmac_key = b"\x00" * 32
+    else:
+        raise ProblemException(
+            code="KEY_MATERIAL_UNAVAILABLE",
+            status=500,
+            title="Server Configuration Error",
+            detail="Session HMAC key material is not configured",
+        )
 
     service = AttachmentService(blob_store, session_hmac_key)
     request.app.state.attachment_service = service
@@ -187,13 +201,12 @@ async def _read_stream_payload(request: Request) -> bytes:
     return body_bytes
 
 
-async def _verify_upload_permissions(
+async def _verify_project_upload_precheck(
     session: AsyncSession,
     caller: PrincipalContext,
     project_id: uuid.UUID,
-    target_issue_id: uuid.UUID | None,
 ) -> None:
-    """Enforce upload permissions on project and optional issue."""
+    """Enforce project-level upload capability/permission pre-stream before buffering body."""
     caps = await evaluate_capabilities(session, caller, project_id)
     if not (caps & (Capability.COMMENT | Capability.EDIT)):
         raise ProblemException(
@@ -202,6 +215,100 @@ async def _verify_upload_permissions(
             title="Insufficient Capability",
             detail="Uploading attachments requires COMMENT or EDIT capability on target project",
         )
+    perms = await evaluate_granular_permissions(
+        session,
+        caller,
+        caller.workspace_id,
+        project_id=project_id,
+    )
+    allowed_precheck = {
+        GranularPermission.ISSUE_COMMENT.value,
+        GranularPermission.FIELD_ATTACH_FILES.value,
+    }
+    if not (perms & allowed_precheck):
+        missing = sorted(allowed_precheck)
+        raise ProblemException(
+            code="INSUFFICIENT_PERMISSION",
+            status=403,
+            title="Insufficient Permission",
+            detail=f"Missing required permission(s): {', '.join(missing)}",
+            extra={"missing_permissions": missing},
+        )
+
+
+async def _verify_upload_permissions(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_id: uuid.UUID,
+    target_issue_id: uuid.UUID | None,
+) -> None:
+    """Enforce upload permissions on project and optional issue."""
+    if target_issue_id is not None:
+        row = (
+            await session.execute(
+                select(Issue, ObjectRecord)
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .where(
+                    Issue.id == target_issue_id,
+                    Issue.project_id == project_id,
+                    Issue.workspace_id == caller.workspace_id,
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).first()
+        if row is None:
+            not_found()
+        _issue, obj = row
+        issue_caps = await evaluate_capabilities(session, caller, target_issue_id)
+        if Capability.VIEW not in issue_caps:
+            not_found()
+        if obj.archived_at is not None:
+            raise ProblemException(
+                code="ISSUE_ARCHIVED",
+                status=409,
+                title="Issue Archived",
+                detail="Archived issues are read-only and cannot accept attachments",
+            )
+        issue_perms = await evaluate_granular_permissions(
+            session,
+            caller,
+            caller.workspace_id,
+            project_id=project_id,
+            object_id=target_issue_id,
+        )
+        can_comment = (
+            Capability.COMMENT in issue_caps
+            and GranularPermission.ISSUE_COMMENT.value in issue_perms
+        )
+        can_edit_attach = (
+            Capability.EDIT in issue_caps
+            and GranularPermission.FIELD_ATTACH_FILES.value in issue_perms
+        )
+        if not (can_comment or can_edit_attach):
+            if not (issue_caps & (Capability.COMMENT | Capability.EDIT)):
+                raise ProblemException(
+                    code="INSUFFICIENT_CAPABILITY",
+                    status=403,
+                    title="Insufficient Capability",
+                    detail=(
+                        "Uploading attachments requires COMMENT or EDIT capability on target issue"
+                    ),
+                )
+            missing_issue = sorted(
+                {
+                    GranularPermission.ISSUE_COMMENT.value,
+                    GranularPermission.FIELD_ATTACH_FILES.value,
+                }
+            )
+            raise ProblemException(
+                code="INSUFFICIENT_PERMISSION",
+                status=403,
+                title="Insufficient Permission",
+                detail=f"Missing required permission(s): {', '.join(missing_issue)}",
+                extra={"missing_permissions": missing_issue},
+            )
+        return
+
     await require_permissions(
         session,
         caller,
@@ -209,28 +316,15 @@ async def _verify_upload_permissions(
         {GranularPermission.FIELD_ATTACH_FILES.value},
         project_id=project_id,
         object_readable=True,
-        object_id=target_issue_id,
     )
-
-    if target_issue_id is not None:
-        issue_stmt = select(Issue).where(
-            Issue.id == target_issue_id,
-            Issue.project_id == project_id,
-            Issue.workspace_id == caller.workspace_id,
+    proj_caps = await evaluate_capabilities(session, caller, project_id)
+    if Capability.EDIT not in proj_caps:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Uploading project attachments requires EDIT capability",
         )
-        issue = (await session.execute(issue_stmt)).scalar_one_or_none()
-        if issue is None:
-            not_found()
-        issue_caps = await evaluate_capabilities(session, caller, target_issue_id)
-        if Capability.VIEW not in issue_caps:
-            not_found()
-        if not (issue_caps & (Capability.COMMENT | Capability.EDIT)):
-            raise ProblemException(
-                code="INSUFFICIENT_CAPABILITY",
-                status=403,
-                title="Insufficient Capability",
-                detail="Uploading attachments requires COMMENT or EDIT capability on target issue",
-            )
 
 
 @router.post(
@@ -248,6 +342,7 @@ async def upload_attachment(
 ) -> AttachmentResponse:
     """Stream and validate attachment upload with decompression-bomb guards and metadata strip."""
     project = await get_project_or_404(session, caller, project_ref)
+    await _verify_project_upload_precheck(session, caller, project.id)
     body_bytes = await _read_stream_payload(request)
     raw_fn, decl_ct, target_issue_id, raw_bytes = _parse_upload_body(request, body_bytes)
     await _verify_upload_permissions(session, caller, project.id, target_issue_id)
@@ -355,6 +450,7 @@ async def get_attachment_direct(
 
     if attachment.content_type == "image/svg+xml":
         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        headers["Vary"] = "Sec-Fetch-Dest"
         sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
         if sec_dest == "image" and not is_download_requested:
             headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
@@ -440,6 +536,7 @@ async def get_attachment_content(  # noqa: PLR0913, PLR0917
 
     if attachment.content_type == "image/svg+xml":
         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        headers["Vary"] = "Sec-Fetch-Dest"
         sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
         if sec_dest == "image" and not is_download_requested:
             headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'

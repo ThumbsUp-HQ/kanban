@@ -10,8 +10,23 @@ from kanban.api.problems import ProblemException
 
 MAX_ATTACHMENT_BYTES: Final[int] = 26_214_400  # 25 MiB exact
 _SVG_LEN: Final[int] = 4
+_SVG_PREAMBLE_LIMIT: Final[int] = 4096
 _MIN_BOX_HEADER: Final[int] = 12
 _MIN_PDF_HEADER: Final[int] = 8
+_SVG_RELAXED_DECLARED_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "",
+        "text/plain",
+        "application/octet-stream",
+        "text/xml",
+        "application/xml",
+        "image/svg+xml",
+    }
+)
+_BENIGN_SVG_DOCTYPE_RE: Final[re.Pattern[bytes]] = re.compile(
+    rb"^<!doctype\s+svg(?:\s+[^>\[]*)?>",
+    re.IGNORECASE,
+)
 
 ALLOWED_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
     {
@@ -75,24 +90,43 @@ def _sniff_raster(header: bytes) -> str | None:
     return _sniff_avif(header)
 
 
-def _sniff_svg(header: bytes) -> str | None:
-    """Detect SVG markup from header prefix rejecting HTML vectors."""
-    stripped = header.lstrip(b"\xef\xbb\xbf \t\r\n")
-    if stripped.startswith((b"<!DOCTYPE html", b"<html")):
-        return None
+def _strip_svg_preamble(header: bytes) -> bytes | None:
+    """Strip BOM, whitespace, XML decls, comments, and benign DOCTYPE from SVG preamble."""
+    preamble = header[:_SVG_PREAMBLE_LIMIT]
+    if preamble.startswith(b"\xef\xbb\xbf"):
+        preamble = preamble[3:]
 
-    if stripped.startswith(b"<svg") and (
-        len(stripped) == _SVG_LEN or stripped[4:5] in b" \t\r\n>/"
+    while True:
+        preamble = preamble.lstrip(b" \t\r\n")
+        lower = preamble.lower()
+        if not preamble or lower.startswith((b"<!doctype html", b"<html")):
+            return None
+        if lower.startswith(b"<?xml"):
+            end_pi = preamble.find(b"?>")
+            if end_pi == -1:
+                return None
+            preamble = preamble[end_pi + 2 :]
+            continue
+        if preamble.startswith(b"<!--"):
+            end_comment = preamble.find(b"-->")
+            if end_comment == -1:
+                return None
+            preamble = preamble[end_comment + 3 :]
+            continue
+        doctype_match = _BENIGN_SVG_DOCTYPE_RE.match(preamble)
+        if doctype_match is not None:
+            preamble = preamble[doctype_match.end() :]
+            continue
+        return preamble
+
+
+def _sniff_svg(header: bytes) -> str | None:
+    """Detect SVG markup within 4 KiB preamble after stripping safe XML/comment/DOCTYPE prefix."""
+    preamble = _strip_svg_preamble(header)
+    if preamble is not None and preamble.lower().startswith(b"<svg") and (
+        len(preamble) == _SVG_LEN or preamble[4:5] in b" \t\r\n>/"
     ):
         return "image/svg+xml"
-
-    if stripped.startswith(b"<?xml"):
-        prefix = stripped[:2048].lower()
-        if b"<!doctype html" in prefix or b"<html" in prefix:
-            return None
-        if b"<svg" in prefix:
-            return "image/svg+xml"
-
     return None
 
 
@@ -155,22 +189,36 @@ def sniff_media_type(
     # Verify declared Content-Type consistency if provided
     if declared_content_type:
         clean_declared = declared_content_type.strip().lower().split(";")[0]
-        if clean_declared in ALLOWED_MEDIA_TYPES and clean_declared != detected:
-            raise ProblemException(
-                code="MIME_MISMATCH_OR_UNSUPPORTED",
-                status=415,
-                title="Unsupported Media Type",
-                detail=(
-                    f"Declared Content-Type '{clean_declared}' conflicts with detected '{detected}'"
-                ),
-            )
-        if clean_declared not in ALLOWED_MEDIA_TYPES:
-            raise ProblemException(
-                code="MIME_MISMATCH_OR_UNSUPPORTED",
-                status=415,
-                title="Unsupported Media Type",
-                detail=f"Declared Content-Type '{clean_declared}' is unsupported",
-            )
+        is_svg_with_ext = detected == "image/svg+xml" and filename.lower().endswith(".svg")
+        if is_svg_with_ext:
+            if clean_declared not in _SVG_RELAXED_DECLARED_TYPES:
+                raise ProblemException(
+                    code="MIME_MISMATCH_OR_UNSUPPORTED",
+                    status=415,
+                    title="Unsupported Media Type",
+                    detail=(
+                        f"Declared Content-Type '{clean_declared}' conflicts "
+                        f"with detected '{detected}'"
+                    ),
+                )
+        else:
+            if clean_declared in ALLOWED_MEDIA_TYPES and clean_declared != detected:
+                raise ProblemException(
+                    code="MIME_MISMATCH_OR_UNSUPPORTED",
+                    status=415,
+                    title="Unsupported Media Type",
+                    detail=(
+                        f"Declared Content-Type '{clean_declared}' conflicts "
+                        f"with detected '{detected}'"
+                    ),
+                )
+            if clean_declared not in ALLOWED_MEDIA_TYPES:
+                raise ProblemException(
+                    code="MIME_MISMATCH_OR_UNSUPPORTED",
+                    status=415,
+                    title="Unsupported Media Type",
+                    detail=f"Declared Content-Type '{clean_declared}' is unsupported",
+                )
 
     # Verify filename extension consistency if present
     ext = PurePath(filename).suffix.lower()

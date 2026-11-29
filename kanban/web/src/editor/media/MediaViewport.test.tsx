@@ -519,4 +519,23 @@ describe('MediaViewport & Lightbox Components', () => {
     const readout = screen.getByTestId('test-meta-wheel-zoom-readout');
     expect(readout.textContent).toBe('125%');
   });
+
+  it('renders fallback card with ?download=1 link when image fails to load', () => {
+    render(
+      <MediaViewport
+        src="attachment://att_broken_svg"
+        alt="Broken diagram"
+        safeFilename="diagram.svg"
+        testId="test-err"
+      />,
+    );
+
+    const img = screen.getByTestId('test-err-img');
+    fireEvent.error(img);
+
+    const fallback = screen.getByTestId('test-err-error');
+    expect(fallback.textContent).toContain('Unable to render media preview');
+    const dlLink = screen.getByTestId('test-err-error-download');
+    expect(dlLink.getAttribute('href')).toBe('/api/v1/attachments/broken_svg?download=1');
+  });
 });

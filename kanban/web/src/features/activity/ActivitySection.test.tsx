@@ -632,5 +632,46 @@ describe('ActivitySection', () => {
       expect(cssContent).toContain('flex-wrap: wrap');
       expect(cssContent).toContain('min-height: var(--tap-min, 44px)');
     });
+
+    it('KAN-561: keeps CommentComposer active on Done/Cancelled issues and gates archived or VIEW-only issues', async () => {
+      const Wrapper = createWrapper();
+      const doneIssue: IssueDetail = {
+        ...mockIssue,
+        id: '01932e6b-0000-7000-8000-000000000999',
+        state: { id: 'st-done', name: 'Done', group: 'completed' },
+        issue_permissions: ['issue:view', 'issue:comment'],
+        archived_at: null,
+      };
+      const { rerender } = render(
+        <ActivitySection issue={doneIssue} currentUserId="u1" />,
+        { wrapper: Wrapper },
+      );
+      expect(await screen.findByTestId('comment-composer')).toBeDefined();
+      expect(screen.queryByTestId('activity-readonly-banner')).toBeNull();
+
+      // Archived issue -> read-only banner
+      rerender(
+        <ActivitySection
+          issue={{ ...doneIssue, archived_at: '2026-11-20T00:00:00Z' }}
+          currentUserId="u1"
+        />,
+      );
+      expect(screen.queryByTestId('comment-composer')).toBeNull();
+      expect(screen.getByTestId('activity-readonly-banner').textContent).toContain('archived');
+
+      // VIEW-only issue -> read-only banner
+      rerender(
+        <ActivitySection
+          issue={{
+            ...doneIssue,
+            archived_at: null,
+            issue_permissions: ['issue:view'],
+          }}
+          currentUserId="u1"
+        />,
+      );
+      expect(screen.queryByTestId('comment-composer')).toBeNull();
+      expect(screen.getByTestId('activity-readonly-banner').textContent).toContain('read-only');
+    });
   });
 });

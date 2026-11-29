@@ -4,8 +4,9 @@
  * Exposes registerCommentBodyRenderer for future Phase 3C rich extensions.
  */
 
-import React, { type JSX, type ReactNode } from 'react';
+import React, { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
 import { MediaViewport } from '../../editor/media/MediaViewport';
+import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
 import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
 import { resolveMediaUrl } from '../../editor/media/mediaUrlResolver';
 import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
@@ -138,6 +139,49 @@ export function renderInlineContent(text: string, keyPrefix: string): ReactNode[
   }
 
   return nodes;
+}
+
+interface SafeSvgFenceBlockProps {
+  readonly rawSvg: string;
+  readonly testId: string;
+}
+
+function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Element {
+  const initialResult = useMemo(() => createSafeSvgBlobUrl(rawSvg), [rawSvg]);
+  const [svgResult, setSvgResult] = useState(initialResult);
+
+  useEffect(() => {
+    let active = true;
+    const next = createSafeSvgBlobUrl(rawSvg);
+    void Promise.resolve().then(() => {
+      if (active) {
+        setSvgResult(next);
+      }
+    });
+    return () => {
+      active = false;
+      if (next.ok) {
+        next.revoke();
+      }
+    };
+  }, [rawSvg]);
+
+  if (!svgResult.ok) {
+    return (
+      <div className="media-airgap-placeholder" role="alert" data-testid={`${testId}-error`}>
+        <span>Unsafe or invalid SVG ({svgResult.error}): {svgResult.message}</span>
+      </div>
+    );
+  }
+
+  return (
+    <MediaViewport
+      src={svgResult.blobUrl}
+      rawSource={rawSvg}
+      safeFilename="diagram.svg"
+      testId={testId}
+    />
+  );
 }
 
 export function SafeMarkdownPreview({
@@ -315,12 +359,10 @@ export function SafeMarkdownPreview({
           );
         } else if (codeLang === 'svg') {
           const rawSvg = codeLines.join('\n');
-          const dataUri = `data:image/svg+xml;utf8,${encodeURIComponent(rawSvg)}`;
           blocks.push(
-            <MediaViewport
+            <SafeSvgFenceBlock
               key={`svg-${String(blockIdx++)}`}
-              src={dataUri}
-              rawSource={rawSvg}
+              rawSvg={rawSvg}
               testId={`safe-md-svg-${String(blockIdx)}`}
             />,
           );

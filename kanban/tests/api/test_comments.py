@@ -795,3 +795,81 @@ async def test_comments_service_reply_pagination_and_anti_enumeration(
     with pytest.raises(ProblemException) as exc_rx_del:
         await svc_del_rx(api_env.seed, stranger_ctx, c_row, "🚀")
     assert exc_rx_del.value.status == 404
+
+
+async def test_kan561_done_issue_comment_and_archived_409(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Done issues allow comments/reactions; archived issues reject comment mutations with 409."""
+    admin = await make_user("c_admin_561", workspace_role="WORKSPACE_ADMIN")
+    viewer = await make_user("c_viewer_561", workspace_role="WORKSPACE_GUEST")
+    proj_id = await make_project(
+        "CDONE",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
+    )
+    done_state_id = await api_env.seed.scalar(
+        text(
+            "SELECT id FROM workflow_states "
+            "WHERE project_id = :p AND state_group = 'completed' LIMIT 1"
+        ),
+        {"p": proj_id},
+    )
+    assert done_state_id is not None
+
+    admin_client = as_principal(admin)
+    iss_resp = await admin_client.post(
+        "/api/v1/projects/CDONE/issues",
+        json={"summary": "Done issue for comment", "state_id": str(done_state_id)},
+    )
+    assert iss_resp.status_code == 201
+    issue_key = iss_resp.json()["key"]
+
+    viewer_client = as_principal(viewer)
+    done_comment = await viewer_client.post(
+        f"/api/v1/issues/{issue_key}/comments",
+        json={"body_markdown": "Follow-up comment on Done item"},
+    )
+    assert done_comment.status_code == 201, done_comment.text
+    cid = done_comment.json()["id"]
+    etag = done_comment.headers["ETag"]
+
+    rx_put = await viewer_client.put(f"/api/v1/comments/{cid}/reactions/%F0%9F%91%8D")
+    assert rx_put.status_code == 200
+
+    # Archive the Done issue -> all comment/reaction mutations return 409 ISSUE_ARCHIVED
+    admin_client = as_principal(admin)
+    arc_resp = await admin_client.post(f"/api/v1/issues/{issue_key}/archive")
+    assert arc_resp.status_code == 200
+
+    viewer_client = as_principal(viewer)
+    r_create = await viewer_client.post(
+        f"/api/v1/issues/{issue_key}/comments",
+        json={"body_markdown": "Blocked on archived"},
+    )
+    assert r_create.status_code == 409
+    assert r_create.json()["code"] == "ISSUE_ARCHIVED"
+
+    r_patch = await viewer_client.patch(
+        f"/api/v1/comments/{cid}",
+        json={"body_markdown": "Edited on archived"},
+        headers={"If-Match": etag},
+    )
+    assert r_patch.status_code == 409
+    assert r_patch.json()["code"] == "ISSUE_ARCHIVED"
+
+    r_rx_put = await viewer_client.put(f"/api/v1/comments/{cid}/reactions/%F0%9F%9A%80")
+    assert r_rx_put.status_code == 409
+    assert r_rx_put.json()["code"] == "ISSUE_ARCHIVED"
+
+    r_rx_del = await viewer_client.delete(f"/api/v1/comments/{cid}/reactions/%F0%9F%91%8D")
+    assert r_rx_del.status_code == 409
+    assert r_rx_del.json()["code"] == "ISSUE_ARCHIVED"
+
+    admin_client = as_principal(admin)
+    r_del = await admin_client.delete(f"/api/v1/comments/{cid}")
+    assert r_del.status_code == 409
+    assert r_del.json()["code"] == "ISSUE_ARCHIVED"

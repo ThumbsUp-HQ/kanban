@@ -1,0 +1,4163 @@
+diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
+index d56c6bf1..ea6aaf5b 100644
+--- a/deploy/caddy/Caddyfile
++++ b/deploy/caddy/Caddyfile
+@@ -10,7 +10,7 @@
+ 	}
+ 
+ 	header {
+-		Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
++		?Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
+ 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+ 		X-Content-Type-Options "nosniff"
+ 		Referrer-Policy "no-referrer"
+diff --git a/kanban/api/v1/attachments.py b/kanban/api/v1/attachments.py
+index d0dc447d..aa2d5085 100644
+--- a/kanban/api/v1/attachments.py
++++ b/kanban/api/v1/attachments.py
+@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
+ from sqlalchemy import select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-from database.models import Issue
++from database.models import Issue, ObjectRecord
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException, not_found
+ from kanban.api.timing import timing_floor
+@@ -29,7 +29,11 @@ from kanban.attachments.sniff import (
+     sanitize_content_disposition_filename,
+ )
+ from kanban.attachments.storage import LocalFilesystemBlobStore
+-from kanban.security.granular_permissions import GranularPermission, require_permissions
++from kanban.security.granular_permissions import (
++    GranularPermission,
++    evaluate_granular_permissions,
++    require_permissions,
++)
+ from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
+ from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
+ from kanban.security.ratelimit.decorator import rate_limited
+@@ -69,7 +73,17 @@ def get_attachment_service(request: Request) -> AttachmentService:
+             km = load_key_material()
+         except Exception:  # noqa: BLE001
+             km = None
+-    session_hmac_key = km.session_hmac_key if km is not None else b"\x00" * 32
++    if km is not None:
++        session_hmac_key = km.session_hmac_key
++    elif os.environ.get("PYTEST_CURRENT_TEST"):
++        session_hmac_key = b"\x00" * 32
++    else:
++        raise ProblemException(
++            code="KEY_MATERIAL_UNAVAILABLE",
++            status=500,
++            title="Server Configuration Error",
++            detail="Session HMAC key material is not configured",
++        )
+ 
+     service = AttachmentService(blob_store, session_hmac_key)
+     request.app.state.attachment_service = service
+@@ -187,13 +201,12 @@ async def _read_stream_payload(request: Request) -> bytes:
+     return body_bytes
+ 
+ 
+-async def _verify_upload_permissions(
++async def _verify_project_upload_precheck(
+     session: AsyncSession,
+     caller: PrincipalContext,
+     project_id: uuid.UUID,
+-    target_issue_id: uuid.UUID | None,
+ ) -> None:
+-    """Enforce upload permissions on project and optional issue."""
++    """Enforce project-level upload capability/permission pre-stream before buffering body."""
+     caps = await evaluate_capabilities(session, caller, project_id)
+     if not (caps & (Capability.COMMENT | Capability.EDIT)):
+         raise ProblemException(
+@@ -202,35 +215,116 @@ async def _verify_upload_permissions(
+             title="Insufficient Capability",
+             detail="Uploading attachments requires COMMENT or EDIT capability on target project",
+         )
+-    await require_permissions(
++    perms = await evaluate_granular_permissions(
+         session,
+         caller,
+         caller.workspace_id,
+-        {GranularPermission.FIELD_ATTACH_FILES.value},
+         project_id=project_id,
+-        object_readable=True,
+-        object_id=target_issue_id,
+     )
++    allowed_precheck = {
++        GranularPermission.ISSUE_COMMENT.value,
++        GranularPermission.FIELD_ATTACH_FILES.value,
++    }
++    if not (perms & allowed_precheck):
++        missing = sorted(allowed_precheck)
++        raise ProblemException(
++            code="INSUFFICIENT_PERMISSION",
++            status=403,
++            title="Insufficient Permission",
++            detail=f"Missing required permission(s): {', '.join(missing)}",
++            extra={"missing_permissions": missing},
++        )
+ 
++
++async def _verify_upload_permissions(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    project_id: uuid.UUID,
++    target_issue_id: uuid.UUID | None,
++) -> None:
++    """Enforce upload permissions on project and optional issue."""
+     if target_issue_id is not None:
+-        issue_stmt = select(Issue).where(
+-            Issue.id == target_issue_id,
+-            Issue.project_id == project_id,
+-            Issue.workspace_id == caller.workspace_id,
+-        )
+-        issue = (await session.execute(issue_stmt)).scalar_one_or_none()
+-        if issue is None:
++        row = (
++            await session.execute(
++                select(Issue, ObjectRecord)
++                .join(ObjectRecord, ObjectRecord.id == Issue.id)
++                .where(
++                    Issue.id == target_issue_id,
++                    Issue.project_id == project_id,
++                    Issue.workspace_id == caller.workspace_id,
++                    ObjectRecord.deleted_at.is_(None),
++                )
++            )
++        ).first()
++        if row is None:
+             not_found()
++        _issue, obj = row
+         issue_caps = await evaluate_capabilities(session, caller, target_issue_id)
+         if Capability.VIEW not in issue_caps:
+             not_found()
+-        if not (issue_caps & (Capability.COMMENT | Capability.EDIT)):
++        if obj.archived_at is not None:
+             raise ProblemException(
+-                code="INSUFFICIENT_CAPABILITY",
++                code="ISSUE_ARCHIVED",
++                status=409,
++                title="Issue Archived",
++                detail="Archived issues are read-only and cannot accept attachments",
++            )
++        issue_perms = await evaluate_granular_permissions(
++            session,
++            caller,
++            caller.workspace_id,
++            project_id=project_id,
++            object_id=target_issue_id,
++        )
++        can_comment = (
++            Capability.COMMENT in issue_caps
++            and GranularPermission.ISSUE_COMMENT.value in issue_perms
++        )
++        can_edit_attach = (
++            Capability.EDIT in issue_caps
++            and GranularPermission.FIELD_ATTACH_FILES.value in issue_perms
++        )
++        if not (can_comment or can_edit_attach):
++            if not (issue_caps & (Capability.COMMENT | Capability.EDIT)):
++                raise ProblemException(
++                    code="INSUFFICIENT_CAPABILITY",
++                    status=403,
++                    title="Insufficient Capability",
++                    detail=(
++                        "Uploading attachments requires COMMENT or EDIT capability on target issue"
++                    ),
++                )
++            missing_issue = sorted(
++                {
++                    GranularPermission.ISSUE_COMMENT.value,
++                    GranularPermission.FIELD_ATTACH_FILES.value,
++                }
++            )
++            raise ProblemException(
++                code="INSUFFICIENT_PERMISSION",
+                 status=403,
+-                title="Insufficient Capability",
+-                detail="Uploading attachments requires COMMENT or EDIT capability on target issue",
++                title="Insufficient Permission",
++                detail=f"Missing required permission(s): {', '.join(missing_issue)}",
++                extra={"missing_permissions": missing_issue},
+             )
++        return
++
++    await require_permissions(
++        session,
++        caller,
++        caller.workspace_id,
++        {GranularPermission.FIELD_ATTACH_FILES.value},
++        project_id=project_id,
++        object_readable=True,
++    )
++    proj_caps = await evaluate_capabilities(session, caller, project_id)
++    if Capability.EDIT not in proj_caps:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Uploading project attachments requires EDIT capability",
++        )
+ 
+ 
+ @router.post(
+@@ -248,6 +342,7 @@ async def upload_attachment(
+ ) -> AttachmentResponse:
+     """Stream and validate attachment upload with decompression-bomb guards and metadata strip."""
+     project = await get_project_or_404(session, caller, project_ref)
++    await _verify_project_upload_precheck(session, caller, project.id)
+     body_bytes = await _read_stream_payload(request)
+     raw_fn, decl_ct, target_issue_id, raw_bytes = _parse_upload_body(request, body_bytes)
+     await _verify_upload_permissions(session, caller, project.id, target_issue_id)
+@@ -355,6 +450,7 @@ async def get_attachment_direct(
+ 
+     if attachment.content_type == "image/svg+xml":
+         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
++        headers["Vary"] = "Sec-Fetch-Dest"
+         sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
+         if sec_dest == "image" and not is_download_requested:
+             headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
+@@ -440,6 +536,7 @@ async def get_attachment_content(  # noqa: PLR0913, PLR0917
+ 
+     if attachment.content_type == "image/svg+xml":
+         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
++        headers["Vary"] = "Sec-Fetch-Dest"
+         sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
+         if sec_dest == "image" and not is_download_requested:
+             headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
+diff --git a/kanban/attachments/raster.py b/kanban/attachments/raster.py
+index 1f548654..758353b8 100644
+--- a/kanban/attachments/raster.py
++++ b/kanban/attachments/raster.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import asyncio
+ import hashlib
+ import io
++import re
+ import warnings
+ from dataclasses import dataclass
+ from typing import Final
+@@ -16,7 +17,7 @@ from PIL import Image, ImageSequence
+ from kanban.api.problems import ProblemException
+ from kanban.attachments.sniff import MAX_ATTACHMENT_BYTES
+ from kanban.content.svg_dag import SvgSanitizeError
+-from kanban.content.svg_sanitizer import sanitize_svg
++from kanban.content.svg_sanitizer import DEFAULT_MAX_SVG_BYTES, sanitize_svg
+ 
+ MAX_IMAGE_PIXELS: Final[int] = 40_000_000  # 40 MP exact
+ MAX_DIMENSION: Final[int] = 16_384  # 16,384 px max width or height
+@@ -58,10 +59,35 @@ class ProcessedAttachment:
+     blob_sha256: bytes
+ 
+ 
++_SVG_PX_DIM_RE: Final[re.Pattern[str]] = re.compile(
++    r"^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$",
++    re.IGNORECASE,
++)
++
++
++def _parse_svg_px_dimension(raw: str) -> int | None:
++    """Parse numeric or px SVG dimension returning positive integer pixels."""
++    match = _SVG_PX_DIM_RE.match(raw)
++    if match is None:
++        return None
++    val = float(match.group(1))
++    if val <= 0:
++        return None
++    return max(1, round(val))
++
++
+ def _process_svg(raw_bytes: bytes) -> ProcessedAttachment:
+-    """Sanitize SVG XML, enforce byte size, and extract optional dimensions."""
++    """Sanitize SVG XML, enforce 2 MiB byte size, and extract px/viewBox dimensions."""
++    if len(raw_bytes) > DEFAULT_MAX_SVG_BYTES:
++        raise ProblemException(
++            code="PAYLOAD_TOO_LARGE",
++            status=413,
++            title="Payload Too Large",
++            detail=f"SVG attachment exceeds maximum {DEFAULT_MAX_SVG_BYTES} bytes",
++        )
++
+     try:
+-        clean_svg_str = sanitize_svg(raw_bytes, max_bytes=MAX_ATTACHMENT_BYTES)
++        clean_svg_str = sanitize_svg(raw_bytes, max_bytes=DEFAULT_MAX_SVG_BYTES)
+     except SvgSanitizeError as exc:
+         raise ProblemException(
+             code="SVG_UNSAFE",
+@@ -71,24 +97,30 @@ def _process_svg(raw_bytes: bytes) -> ProcessedAttachment:
+         ) from exc
+ 
+     clean_bytes = clean_svg_str.encode("utf-8")
+-    if len(clean_bytes) > MAX_ATTACHMENT_BYTES:
++    if len(clean_bytes) > DEFAULT_MAX_SVG_BYTES:
+         raise ProblemException(
+             code="PAYLOAD_TOO_LARGE",
+             status=413,
+             title="Payload Too Large",
+-            detail="Sanitized SVG exceeds maximum 25 MiB limit",
++            detail=f"Sanitized SVG exceeds maximum {DEFAULT_MAX_SVG_BYTES} bytes",
+         )
+ 
+     pixel_w: int | None = None
+     pixel_h: int | None = None
+     try:
+         root = DefusedET.fromstring(clean_svg_str)
+-        w_str = root.get("width", "").strip()
+-        h_str = root.get("height", "").strip()
+-        if w_str.isdigit() and int(w_str) > 0:
+-            pixel_w = int(w_str)
+-        if h_str.isdigit() and int(h_str) > 0:
+-            pixel_h = int(h_str)
++        pixel_w = _parse_svg_px_dimension(root.get("width", ""))
++        pixel_h = _parse_svg_px_dimension(root.get("height", ""))
++        if pixel_w is None or pixel_h is None:
++            vb_parts = [p for p in re.split(r"[\s,]+", root.get("viewBox", "").strip()) if p]
++            viewbox_parts_count = 4
++            if len(vb_parts) == viewbox_parts_count:
++                vb_w = _parse_svg_px_dimension(vb_parts[2])
++                vb_h = _parse_svg_px_dimension(vb_parts[3])
++                if pixel_w is None and vb_w is not None:
++                    pixel_w = vb_w
++                if pixel_h is None and vb_h is not None:
++                    pixel_h = vb_h
+     except Exception:  # noqa: BLE001, S110
+         pass
+ 
+diff --git a/kanban/attachments/sniff.py b/kanban/attachments/sniff.py
+index c4641492..239df8bc 100644
+--- a/kanban/attachments/sniff.py
++++ b/kanban/attachments/sniff.py
+@@ -10,8 +10,23 @@ from kanban.api.problems import ProblemException
+ 
+ MAX_ATTACHMENT_BYTES: Final[int] = 26_214_400  # 25 MiB exact
+ _SVG_LEN: Final[int] = 4
++_SVG_PREAMBLE_LIMIT: Final[int] = 4096
+ _MIN_BOX_HEADER: Final[int] = 12
+ _MIN_PDF_HEADER: Final[int] = 8
++_SVG_RELAXED_DECLARED_TYPES: Final[frozenset[str]] = frozenset(
++    {
++        "",
++        "text/plain",
++        "application/octet-stream",
++        "text/xml",
++        "application/xml",
++        "image/svg+xml",
++    }
++)
++_BENIGN_SVG_DOCTYPE_RE: Final[re.Pattern[bytes]] = re.compile(
++    rb"^<!doctype\s+svg(?:\s+[^>\[]*)?>",
++    re.IGNORECASE,
++)
+ 
+ ALLOWED_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
+     {
+@@ -75,24 +90,43 @@ def _sniff_raster(header: bytes) -> str | None:
+     return _sniff_avif(header)
+ 
+ 
+-def _sniff_svg(header: bytes) -> str | None:
+-    """Detect SVG markup from header prefix rejecting HTML vectors."""
+-    stripped = header.lstrip(b"\xef\xbb\xbf \t\r\n")
+-    if stripped.startswith((b"<!DOCTYPE html", b"<html")):
+-        return None
++def _strip_svg_preamble(header: bytes) -> bytes | None:
++    """Strip BOM, whitespace, XML decls, comments, and benign DOCTYPE from SVG preamble."""
++    preamble = header[:_SVG_PREAMBLE_LIMIT]
++    if preamble.startswith(b"\xef\xbb\xbf"):
++        preamble = preamble[3:]
+ 
+-    if stripped.startswith(b"<svg") and (
+-        len(stripped) == _SVG_LEN or stripped[4:5] in b" \t\r\n>/"
+-    ):
+-        return "image/svg+xml"
+-
+-    if stripped.startswith(b"<?xml"):
+-        prefix = stripped[:2048].lower()
+-        if b"<!doctype html" in prefix or b"<html" in prefix:
++    while True:
++        preamble = preamble.lstrip(b" \t\r\n")
++        lower = preamble.lower()
++        if not preamble or lower.startswith((b"<!doctype html", b"<html")):
+             return None
+-        if b"<svg" in prefix:
+-            return "image/svg+xml"
++        if lower.startswith(b"<?xml"):
++            end_pi = preamble.find(b"?>")
++            if end_pi == -1:
++                return None
++            preamble = preamble[end_pi + 2 :]
++            continue
++        if preamble.startswith(b"<!--"):
++            end_comment = preamble.find(b"-->")
++            if end_comment == -1:
++                return None
++            preamble = preamble[end_comment + 3 :]
++            continue
++        doctype_match = _BENIGN_SVG_DOCTYPE_RE.match(preamble)
++        if doctype_match is not None:
++            preamble = preamble[doctype_match.end() :]
++            continue
++        return preamble
++
+ 
++def _sniff_svg(header: bytes) -> str | None:
++    """Detect SVG markup within 4 KiB preamble after stripping safe XML/comment/DOCTYPE prefix."""
++    preamble = _strip_svg_preamble(header)
++    if preamble is not None and preamble.lower().startswith(b"<svg") and (
++        len(preamble) == _SVG_LEN or preamble[4:5] in b" \t\r\n>/"
++    ):
++        return "image/svg+xml"
+     return None
+ 
+ 
+@@ -155,22 +189,36 @@ def sniff_media_type(
+     # Verify declared Content-Type consistency if provided
+     if declared_content_type:
+         clean_declared = declared_content_type.strip().lower().split(";")[0]
+-        if clean_declared in ALLOWED_MEDIA_TYPES and clean_declared != detected:
+-            raise ProblemException(
+-                code="MIME_MISMATCH_OR_UNSUPPORTED",
+-                status=415,
+-                title="Unsupported Media Type",
+-                detail=(
+-                    f"Declared Content-Type '{clean_declared}' conflicts with detected '{detected}'"
+-                ),
+-            )
+-        if clean_declared not in ALLOWED_MEDIA_TYPES:
+-            raise ProblemException(
+-                code="MIME_MISMATCH_OR_UNSUPPORTED",
+-                status=415,
+-                title="Unsupported Media Type",
+-                detail=f"Declared Content-Type '{clean_declared}' is unsupported",
+-            )
++        is_svg_with_ext = detected == "image/svg+xml" and filename.lower().endswith(".svg")
++        if is_svg_with_ext:
++            if clean_declared not in _SVG_RELAXED_DECLARED_TYPES:
++                raise ProblemException(
++                    code="MIME_MISMATCH_OR_UNSUPPORTED",
++                    status=415,
++                    title="Unsupported Media Type",
++                    detail=(
++                        f"Declared Content-Type '{clean_declared}' conflicts "
++                        f"with detected '{detected}'"
++                    ),
++                )
++        else:
++            if clean_declared in ALLOWED_MEDIA_TYPES and clean_declared != detected:
++                raise ProblemException(
++                    code="MIME_MISMATCH_OR_UNSUPPORTED",
++                    status=415,
++                    title="Unsupported Media Type",
++                    detail=(
++                        f"Declared Content-Type '{clean_declared}' conflicts "
++                        f"with detected '{detected}'"
++                    ),
++                )
++            if clean_declared not in ALLOWED_MEDIA_TYPES:
++                raise ProblemException(
++                    code="MIME_MISMATCH_OR_UNSUPPORTED",
++                    status=415,
++                    title="Unsupported Media Type",
++                    detail=f"Declared Content-Type '{clean_declared}' is unsupported",
++                )
+ 
+     # Verify filename extension consistency if present
+     ext = PurePath(filename).suffix.lower()
+diff --git a/kanban/content/svg_sanitizer.py b/kanban/content/svg_sanitizer.py
+index 3531ceb5..849856a2 100644
+--- a/kanban/content/svg_sanitizer.py
++++ b/kanban/content/svg_sanitizer.py
+@@ -143,11 +143,47 @@ ALLOWED_SVG_ATTRS: frozenset[str] = frozenset(
+     }
+ )
+ 
+-# Pre-parse scanner pattern rejecting DTD, entity declarations, CDATA, and stylesheets
++# Pre-parse scanner patterns rejecting ENTITY declarations, internal DTD subsets, and non-xml PIs
+ _FORBIDDEN_PREPARSE_PATTERN: re.Pattern[str] = re.compile(
+-    r"<!\s*(?:doctype|entity|\[\s*cdata\s*\[)|\<\?\s*xml-stylesheet",
++    r"<!\s*entity\b|<!\s*doctype\b[^>\[]*\[|<\?(?!xml(?:\s|\?>))",
+     re.IGNORECASE,
+ )
++_BENIGN_SVG_DOCTYPE_PATTERN: re.Pattern[str] = re.compile(
++    r"<!\s*doctype\s+svg(?:\s+[^>\[]*)?>",
++    re.IGNORECASE,
++)
++_ANY_DOCTYPE_PATTERN: re.Pattern[str] = re.compile(r"<!\s*doctype\b", re.IGNORECASE)
++_CSS_HEX_ESCAPE_PATTERN: re.Pattern[str] = re.compile(r"\\([0-9a-fA-F]{1,6})\s?")
++_CSS_CHAR_ESCAPE_PATTERN: re.Pattern[str] = re.compile(r"\\([^\n\r\f])")
++_PRESENTATION_CSS_ATTRS: frozenset[str] = frozenset(
++    {
++        "fill",
++        "stroke",
++        "clip-path",
++        "marker-start",
++        "marker-mid",
++        "marker-end",
++        "color",
++        "font-family",
++        "font-size",
++        "font-weight",
++        "font-style",
++        "stop-color",
++        "stop-opacity",
++        "fill-opacity",
++        "fill-rule",
++        "stroke-width",
++        "stroke-linecap",
++        "stroke-linejoin",
++        "stroke-miterlimit",
++        "stroke-dasharray",
++        "stroke-dashoffset",
++        "stroke-opacity",
++        "opacity",
++        "text-anchor",
++        "dominant-baseline",
++    }
++)
+ 
+ # Valid XML ID pattern per Section 5.4
+ _ID_PATTERN: re.Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
+@@ -299,14 +335,34 @@ def _decode_and_guard_input(svg_input: str | bytes, max_bytes: int) -> tuple[byt
+     return raw_bytes, text
+ 
+ 
++_MAX_UNICODE_CODEPOINT = 0x10FFFF
++
++
++def _decode_css_escapes(val: str) -> str:
++    """Decode CSS hex and character backslash escapes for CSS token inspection."""
++
++    def _replace_hex(match: re.Match[str]) -> str:
++        cp = int(match.group(1), 16)
++        if 0 < cp <= _MAX_UNICODE_CODEPOINT:
++            return chr(cp)
++        return ""
++
++    decoded = _CSS_HEX_ESCAPE_PATTERN.sub(_replace_hex, val)
++    return _CSS_CHAR_ESCAPE_PATTERN.sub(r"\1", decoded)
++
++
+ def _parse_and_validate_xml_root(text: str) -> ET.Element:
+     """Perform pre-parse scan and safe XML parsing with defusedxml."""
+     if _FORBIDDEN_PREPARSE_PATTERN.search(text):
+         raise SvgSanitizeError(ERR_SVG_DTD_OR_ENTITY_FORBIDDEN)
+ 
++    cleaned_text = _BENIGN_SVG_DOCTYPE_PATTERN.sub("", text)
++    if _ANY_DOCTYPE_PATTERN.search(cleaned_text):
++        raise SvgSanitizeError(ERR_SVG_DTD_OR_ENTITY_FORBIDDEN)
++
+     try:
+         root = defusedxml.ElementTree.fromstring(
+-            text,
++            cleaned_text,
+             forbid_dtd=True,
+             forbid_entities=True,
+             forbid_external=True,
+@@ -332,11 +388,12 @@ def _parse_and_validate_xml_root(text: str) -> ET.Element:
+ 
+ 
+ def _prune_disallowed_subtrees(parent: ET.Element) -> int:
+-    """Recursively remove subtrees of non-allowed elements, preserving tail text."""
++    """Recursively remove non-allowed or foreign-namespace subtrees, preserving tail text."""
+     stripped_count = 0
+     for child in list(parent):
+-        _, local_tag = _get_tag_namespace_and_local(child.tag)
+-        if local_tag not in ALLOWED_SVG_ELEMENTS:
++        ns, local_tag = _get_tag_namespace_and_local(child.tag)
++        is_foreign_ns = bool(ns and ns != "http://www.w3.org/2000/svg")
++        if is_foreign_ns or local_tag not in ALLOWED_SVG_ELEMENTS:
+             idx = list(parent).index(child)
+             if child.tail:
+                 if idx > 0:
+@@ -398,26 +455,31 @@ def _sanitize_href_attr(elem: ET.Element, id_map: dict[str, ET.Element]) -> int:
+ 
+ 
+ def _sanitize_paint_attrs(elem: ET.Element, id_map: dict[str, ET.Element]) -> int:
+-    """Validate paint and reference attributes on an element."""
++    """Validate paint and presentation attributes on an element, blocking CSS escapes."""
+     stripped = 0
+-    for paint_attr in _PAINT_REF_ATTRS:
+-        if paint_attr in elem.attrib:
+-            val = elem.attrib[paint_attr].strip()
+-            lower_val = val.lower()
+-            if any(tok in lower_val for tok in _FORBIDDEN_CSS_TOKENS):
+-                del elem.attrib[paint_attr]
+-                stripped += 1
+-                continue
+-            if "url(" in lower_val:
++    for pres_attr in _PRESENTATION_CSS_ATTRS:
++        if pres_attr not in elem.attrib:
++            continue
++        val = elem.attrib[pres_attr].strip()
++        decoded_lower = _decode_css_escapes(val).lower()
++        if any(tok in decoded_lower for tok in _FORBIDDEN_CSS_TOKENS):
++            del elem.attrib[pres_attr]
++            stripped += 1
++            continue
++        if "url(" in decoded_lower:
++            if pres_attr in _PAINT_REF_ATTRS:
+                 match = _URL_REF_PATTERN.match(val)
+                 if match:
+                     ref_target_id = match.group(1)
+                     if ref_target_id not in id_map:
+-                        del elem.attrib[paint_attr]
++                        del elem.attrib[pres_attr]
+                         stripped += 1
+                 else:
+-                    del elem.attrib[paint_attr]
++                    del elem.attrib[pres_attr]
+                     stripped += 1
++            else:
++                del elem.attrib[pres_attr]
++                stripped += 1
+     return stripped
+ 
+ 
+diff --git a/kanban/security/headers.py b/kanban/security/headers.py
+index cfd963a1..aad113b7 100644
+--- a/kanban/security/headers.py
++++ b/kanban/security/headers.py
+@@ -32,7 +32,7 @@ CSP_POLICY: Final[str] = (
+     "script-src 'self'; "
+     "worker-src 'self'; "
+     "style-src 'self'; "
+-    "img-src 'self' blob: data:; "
++    "img-src 'self' blob: data:image/png data:image/webp; "
+     "font-src 'self'; "
+     "connect-src 'self' wss:; "
+     "media-src 'self'; "
+diff --git a/kanban/services/comments.py b/kanban/services/comments.py
+index 79744d55..8cf2b45b 100644
+--- a/kanban/services/comments.py
++++ b/kanban/services/comments.py
+@@ -243,6 +243,18 @@ def _build_permalink(project_identifier: str, issue_seq: int, comment_id: uuid.U
+     return f"/projects/{project_identifier}/issues/{frag}"
+ 
+ 
++async def _ensure_issue_not_archived(session: AsyncSession, issue_id: uuid.UUID) -> None:
++    """Reject mutations on archived issues with 409 ISSUE_ARCHIVED."""
++    obj = await session.get(ObjectRecord, issue_id, populate_existing=True)
++    if obj is not None and obj.archived_at is not None:
++        raise ProblemException(
++            code="ISSUE_ARCHIVED",
++            status=409,
++            title="Issue Archived",
++            detail="Archived issues are read-only and cannot be modified",
++        )
++
++
+ async def create_comment(
+     session: AsyncSession,
+     caller: PrincipalContext,
+@@ -259,7 +271,9 @@ async def create_comment(
+         {GranularPermission.ISSUE_COMMENT.value},
+         project_id=issue.project_id,
+         object_readable=True,
++        object_id=issue.id,
+     )
++    await _ensure_issue_not_archived(session, issue.id)
+ 
+     project = await session.get(Project, issue.project_id)
+     if project is None:  # pragma: no cover
+@@ -422,6 +436,7 @@ async def list_comments(
+         {GranularPermission.ISSUE_VIEW.value},
+         project_id=issue.project_id,
+         object_readable=True,
++        object_id=issue.id,
+     )
+ 
+     project = await session.get(Project, issue.project_id)
+@@ -545,6 +560,8 @@ async def update_comment(
+             detail="Only the author can edit this comment.",
+         )
+ 
++    await _ensure_issue_not_archived(session, issue.id)
++
+     if comment.deleted_at is not None:
+         raise ProblemException(
+             code="COMMENT_DELETED",
+@@ -695,6 +712,8 @@ async def delete_comment(
+             detail="Only the author or a project admin can delete this comment.",
+         )
+ 
++    await _ensure_issue_not_archived(session, issue.id)
++
+     if comment.deleted_at is None:
+         comment.deleted_at = datetime.now(UTC)
+         await session.flush()
+@@ -745,7 +764,9 @@ async def add_reaction(
+         {GranularPermission.ISSUE_COMMENT.value},
+         project_id=issue.project_id,
+         object_readable=True,
++        object_id=issue.id,
+     )
++    await _ensure_issue_not_archived(session, issue.id)
+ 
+     normalized_emoji = _normalize_emoji(emoji)
+ 
+@@ -813,7 +834,9 @@ async def delete_reaction(
+         {GranularPermission.ISSUE_COMMENT.value},
+         project_id=issue.project_id,
+         object_readable=True,
++        object_id=issue.id,
+     )
++    await _ensure_issue_not_archived(session, issue.id)
+ 
+     normalized_emoji = _normalize_emoji(emoji)
+ 
+diff --git a/kanban/services/issues.py b/kanban/services/issues.py
+index dc357799..5df85ebf 100644
+--- a/kanban/services/issues.py
++++ b/kanban/services/issues.py
+@@ -757,7 +757,7 @@ async def serialize_issue(
+     latest_gate_verdict = await resolve_latest_gate_verdict(session, issue)
+ 
+     granular_perms = await evaluate_granular_permissions(
+-        session, caller, issue.workspace_id, issue.project_id
++        session, caller, issue.workspace_id, issue.project_id, object_id=issue.id
+     )
+     issue_perms_list = sorted([p for p in granular_perms if p.startswith("issue:")])
+     editable_fields_list = sorted(
+diff --git a/kanban/tests/api/test_comments.py b/kanban/tests/api/test_comments.py
+index cd8ad279..7f9531f7 100644
+--- a/kanban/tests/api/test_comments.py
++++ b/kanban/tests/api/test_comments.py
+@@ -795,3 +795,81 @@ async def test_comments_service_reply_pagination_and_anti_enumeration(
+     with pytest.raises(ProblemException) as exc_rx_del:
+         await svc_del_rx(api_env.seed, stranger_ctx, c_row, "🚀")
+     assert exc_rx_del.value.status == 404
++
++
++async def test_kan561_done_issue_comment_and_archived_409(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Done issues allow comments/reactions; archived issues reject comment mutations with 409."""
++    admin = await make_user("c_admin_561", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("c_viewer_561", workspace_role="WORKSPACE_GUEST")
++    proj_id = await make_project(
++        "CDONE",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
++    )
++    done_state_id = await api_env.seed.scalar(
++        text(
++            "SELECT id FROM workflow_states "
++            "WHERE project_id = :p AND state_group = 'completed' LIMIT 1"
++        ),
++        {"p": proj_id},
++    )
++    assert done_state_id is not None
++
++    admin_client = as_principal(admin)
++    iss_resp = await admin_client.post(
++        "/api/v1/projects/CDONE/issues",
++        json={"summary": "Done issue for comment", "state_id": str(done_state_id)},
++    )
++    assert iss_resp.status_code == 201
++    issue_key = iss_resp.json()["key"]
++
++    viewer_client = as_principal(viewer)
++    done_comment = await viewer_client.post(
++        f"/api/v1/issues/{issue_key}/comments",
++        json={"body_markdown": "Follow-up comment on Done item"},
++    )
++    assert done_comment.status_code == 201, done_comment.text
++    cid = done_comment.json()["id"]
++    etag = done_comment.headers["ETag"]
++
++    rx_put = await viewer_client.put(f"/api/v1/comments/{cid}/reactions/%F0%9F%91%8D")
++    assert rx_put.status_code == 200
++
++    # Archive the Done issue -> all comment/reaction mutations return 409 ISSUE_ARCHIVED
++    admin_client = as_principal(admin)
++    arc_resp = await admin_client.post(f"/api/v1/issues/{issue_key}/archive")
++    assert arc_resp.status_code == 200
++
++    viewer_client = as_principal(viewer)
++    r_create = await viewer_client.post(
++        f"/api/v1/issues/{issue_key}/comments",
++        json={"body_markdown": "Blocked on archived"},
++    )
++    assert r_create.status_code == 409
++    assert r_create.json()["code"] == "ISSUE_ARCHIVED"
++
++    r_patch = await viewer_client.patch(
++        f"/api/v1/comments/{cid}",
++        json={"body_markdown": "Edited on archived"},
++        headers={"If-Match": etag},
++    )
++    assert r_patch.status_code == 409
++    assert r_patch.json()["code"] == "ISSUE_ARCHIVED"
++
++    r_rx_put = await viewer_client.put(f"/api/v1/comments/{cid}/reactions/%F0%9F%9A%80")
++    assert r_rx_put.status_code == 409
++    assert r_rx_put.json()["code"] == "ISSUE_ARCHIVED"
++
++    r_rx_del = await viewer_client.delete(f"/api/v1/comments/{cid}/reactions/%F0%9F%91%8D")
++    assert r_rx_del.status_code == 409
++    assert r_rx_del.json()["code"] == "ISSUE_ARCHIVED"
++
++    admin_client = as_principal(admin)
++    r_del = await admin_client.delete(f"/api/v1/comments/{cid}")
++    assert r_del.status_code == 409
++    assert r_del.json()["code"] == "ISSUE_ARCHIVED"
+diff --git a/kanban/tests/attachments/test_attachments_api.py b/kanban/tests/attachments/test_attachments_api.py
+index b72c1196..5aa73d43 100644
+--- a/kanban/tests/attachments/test_attachments_api.py
++++ b/kanban/tests/attachments/test_attachments_api.py
+@@ -12,6 +12,8 @@ from PIL import Image
+ from PIL.TiffImagePlugin import IFDRational
+ from sqlalchemy import text
+ 
++from kanban.api.problems import ProblemException
++from kanban.api.v1.attachments import get_attachment_service
+ from kanban.attachments.service import AttachmentService
+ from kanban.attachments.sniff import MAX_ATTACHMENT_BYTES
+ from kanban.attachments.storage import LocalFilesystemBlobStore
+@@ -26,6 +28,7 @@ from kanban.security.ratelimit.pg import PgRateLimiter
+ from kanban.tests.attachments.test_sniff_and_raster import _create_synthetic_png_header
+ from kanban.tests.security.helpers import (
+     add_acl_entry,
++    add_role_binding,
+     rebuild_era,
+ )
+ 
+@@ -779,3 +782,421 @@ async def test_case_11_empty_body_and_content_disposition_upload(
+         )
+     ).scalar_one()
+     assert row_fn == "cd_pic.png"
++
++
++async def test_case_12_kan561_done_issue_comment_svg_upload_and_archived_acls(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    tmp_path: Path,
++) -> None:
++    """Case 12: Done-issue COMMENT-only .svg upload, direct issue ACL, and archived 409/404."""
++    _setup_api_app_state(api_env, tmp_path)
++    admin = await make_user("kan561_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("kan561_viewer", workspace_role="WORKSPACE_GUEST")
++    outsider = await make_user("kan561_outsider", workspace_role="WORKSPACE_GUEST")
++    proj_id = await make_project(
++        "SVG561",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
++    )
++
++    # Create a Done (completed) issue
++    done_state_id = await api_env.seed.scalar(
++        text(
++            "SELECT id FROM workflow_states "
++            "WHERE project_id = :p AND state_group = 'completed' LIMIT 1"
++        ),
++        {"p": proj_id},
++    )
++    assert done_state_id is not None
++
++    admin_client = as_principal(admin)
++    iss_resp = await admin_client.post(
++        "/api/v1/projects/SVG561/issues",
++        json={"summary": "Done SVG target", "state_id": str(done_state_id)},
++    )
++    assert iss_resp.status_code == 201, iss_resp.text
++    issue_data = iss_resp.json()
++    issue_id = uuid.UUID(issue_data["id"])
++    issue_key = issue_data["key"]
++
++    # Grant direct issue ACL Capability.COMMENT to viewer (and verify issue_permissions)
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        issue_id,
++        viewer.id,
++        effect="ALLOW",
++        capability_mask=2,  # COMMENT
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    viewer_client = as_principal(viewer)
++    get_iss = await viewer_client.get(f"/api/v1/issues/{issue_key}?lod=full")
++    assert get_iss.status_code == 200
++    assert "issue:comment" in get_iss.json()["issue_permissions"]
++
++    # Viewer uploads .svg with BOM + XML decl + comment + benign DOCTYPE + text/plain MIME
++    svg_payload = (
++        b"\xef\xbb\xbf"
++        b'<?xml version="1.0" encoding="UTF-8"?>\n'
++        b"<!-- exported diagram -->\n"
++        b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
++        b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
++        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80">'
++        b'<rect width="120" height="80" fill="#2563eb"/>'
++        b"</svg>"
++    )
++    up_resp = await viewer_client.post(
++        "/api/v1/projects/SVG561/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("arch.svg", svg_payload, "text/plain")},
++    )
++    assert up_resp.status_code == 201, up_resp.text
++    att_json = up_resp.json()
++    assert att_json["content_type"] == "image/svg+xml"
++    assert att_json["pixel_width"] == 120
++    assert att_json["pixel_height"] == 80
++
++    # Verify Vary: Sec-Fetch-Dest + CSP sandbox + nosniff + CORP on direct & signed routes
++    direct_resp = await viewer_client.get(
++        f"/api/v1/attachments/{att_json['id']}",
++        headers={"Sec-Fetch-Dest": "image"},
++    )
++    assert direct_resp.status_code == 200
++    assert direct_resp.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
++    assert direct_resp.headers["Vary"] == "Sec-Fetch-Dest"
++    assert direct_resp.headers["X-Content-Type-Options"] == "nosniff"
++    assert direct_resp.headers["Cross-Origin-Resource-Policy"] == "same-origin"
++    assert "inline" in direct_resp.headers["Content-Disposition"]
++
++    signed_doc_resp = await viewer_client.get(
++        att_json["signed_url"],
++        headers={"Sec-Fetch-Dest": "document"},
++    )
++    assert signed_doc_resp.status_code == 200
++    assert signed_doc_resp.headers["Vary"] == "Sec-Fetch-Dest"
++    assert "attachment" in signed_doc_resp.headers["Content-Disposition"]
++
++    # Archive the issue -> outsider gets 404 (anti-enumeration BEFORE archived_at), viewer gets 409
++    admin_client = as_principal(admin)
++    arc_resp = await admin_client.post(f"/api/v1/issues/{issue_key}/archive")
++    assert arc_resp.status_code == 200
++
++    outsider_client = as_principal(outsider)
++    out_arc_up = await outsider_client.post(
++        "/api/v1/projects/SVG561/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("arch.svg", svg_payload, "image/svg+xml")},
++    )
++    assert out_arc_up.status_code == 404
++
++    viewer_client = as_principal(viewer)
++    viewer_arc_up = await viewer_client.post(
++        "/api/v1/projects/SVG561/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("arch.svg", svg_payload, "image/svg+xml")},
++    )
++    assert viewer_arc_up.status_code == 409
++    assert viewer_arc_up.json()["code"] == "ISSUE_ARCHIVED"
++
++
++async def test_case_13_kan561_upload_edges_meta_download_and_raw_query_params(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 13: Raw query params, /meta, ?download=1, oversize 413, and key fail-closed."""
++    _setup_api_app_state(api_env, tmp_path)
++    admin = await make_user("edge_admin", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("edge_member")
++    proj_id = await make_project(
++        "EDGE561",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
++    )
++
++    admin_client = as_principal(admin)
++    iss_resp = await admin_client.post(
++        "/api/v1/projects/EDGE561/issues",
++        json={"summary": "Edge test issue"},
++    )
++    assert iss_resp.status_code == 201
++    issue_id = iss_resp.json()["id"]
++
++    # Raw binary upload with filename and issue_id in query_params
++    im = Image.new("RGB", (20, 20), color="green")
++    buf = io.BytesIO()
++    im.save(buf, format="PNG")
++    member_client = as_principal(member)
++    raw_up = await member_client.post(
++        f"/api/v1/projects/EDGE561/attachments?filename=raw_q.png&issue_id={issue_id}",
++        content=buf.getvalue(),
++        headers={"Content-Type": "image/png"},
++    )
++    assert raw_up.status_code == 201, raw_up.text
++    att_id = raw_up.json()["id"]
++
++    # GET /meta
++    meta_resp = await member_client.get(f"/api/v1/attachments/{att_id}/meta")
++    assert meta_resp.status_code == 200
++    assert meta_resp.json()["original_filename"] == "raw_q.png"
++    assert len(meta_resp.json()["blob_sha256"]) == 64
++
++    # GET ?download=1 forces attachment Content-Disposition even on raster image
++    dl_resp = await member_client.get(f"/api/v1/attachments/{att_id}?download=1")
++    assert dl_resp.status_code == 200
++    assert "attachment" in dl_resp.headers["Content-Disposition"]
++
++    # Oversize stream > MAX_ATTACHMENT_BYTES returns 413
++    oversized = b"\x89PNG\r\n\x1a\n" + (b"\x00" * MAX_ATTACHMENT_BYTES)
++    over_resp = await member_client.post(
++        "/api/v1/projects/EDGE561/attachments",
++        content=oversized,
++        headers={"Content-Type": "image/png"},
++    )
++    assert over_resp.status_code == 413
++    assert over_resp.json()["code"] == "PAYLOAD_TOO_LARGE"
++
++    # Dev HMAC fallback fails closed when key_material and PYTEST_CURRENT_TEST are absent
++    app = api_env.client._transport.app  # type: ignore[attr-defined]
++    saved_svc = app.state.attachment_service
++    saved_km = app.state.key_material
++    saved_bs = app.state.attachment_blob_store
++    try:
++        app.state.attachment_service = None
++        app.state.key_material = None
++        app.state.attachment_blob_store = None
++        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
++        monkeypatch.setenv("KANBAN_ATTACHMENT_DIR", str(tmp_path / "fallback_blobs"))
++        monkeypatch.setattr(
++            "kanban.security.keys.load_key_material",
++            lambda: (_ for _ in ()).throw(RuntimeError("no key material")),
++        )
++        dummy_req = type("DummyReq", (), {"app": app})()
++        with pytest.raises(ProblemException) as exc_km:
++            get_attachment_service(dummy_req)  # type: ignore[arg-type]
++        assert exc_km.value.status == 500
++        assert exc_km.value.code == "KEY_MATERIAL_UNAVAILABLE"
++    finally:
++        app.state.attachment_service = saved_svc
++        app.state.key_material = saved_km
++        app.state.attachment_blob_store = saved_bs
++    assert proj_id is not None
++
++
++async def test_case_14_kan561_attachments_acl_and_serving_branches(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 14: Cover load_key_material, PDF/PNG/SVG serving, and issue ACL edge 403/404."""
++    km, _bs = _setup_api_app_state(api_env, tmp_path)
++    admin = await make_user("c14_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("c14_viewer", workspace_role="WORKSPACE_GUEST")
++    proj_id = await make_project(
++        "C14P",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
++    )
++
++    # 1. load_key_material branch inside get_attachment_service
++    app = api_env.client._transport.app  # type: ignore[attr-defined]
++    saved_svc = app.state.attachment_service
++    saved_km = app.state.key_material
++    saved_bs = app.state.attachment_blob_store
++    try:
++        app.state.attachment_service = None
++        app.state.key_material = None
++        app.state.attachment_blob_store = None
++        monkeypatch.setattr("kanban.security.keys.load_key_material", lambda: km)
++        svc = get_attachment_service(type("DummyReq", (), {"app": app})())  # type: ignore[arg-type]
++        assert svc.session_hmac_key == km.session_hmac_key
++    finally:
++        app.state.attachment_service = saved_svc
++        app.state.key_material = saved_km
++        app.state.attachment_blob_store = saved_bs
++
++    # 2. PDF + PNG direct/signed serving Content-Disposition branches
++    admin_client = as_principal(admin)
++    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
++    pdf_up = await admin_client.post(
++        "/api/v1/projects/C14P/attachments",
++        files={"file": ("report.pdf", pdf_bytes, "application/pdf")},
++    )
++    assert pdf_up.status_code == 201, pdf_up.text
++    pdf_json = pdf_up.json()
++
++    pdf_direct = await admin_client.get(f"/api/v1/attachments/{pdf_json['id']}")
++    assert pdf_direct.status_code == 200
++    assert pdf_direct.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
++    assert "attachment" in pdf_direct.headers["Content-Disposition"]
++
++    pdf_signed = await admin_client.get(pdf_json["signed_url"])
++    assert pdf_signed.status_code == 200
++    assert "attachment" in pdf_signed.headers["Content-Disposition"]
++
++    im = Image.new("RGB", (12, 12), color="red")
++    buf = io.BytesIO()
++    im.save(buf, format="PNG")
++    png_up = await admin_client.post(
++        "/api/v1/projects/C14P/attachments",
++        files={"file": ("tile.png", buf.getvalue(), "image/png")},
++    )
++    assert png_up.status_code == 201
++    png_json = png_up.json()
++
++    png_direct_inline = await admin_client.get(f"/api/v1/attachments/{png_json['id']}")
++    assert png_direct_inline.status_code == 200
++    assert "inline" in png_direct_inline.headers["Content-Disposition"]
++
++    png_signed_dl = await admin_client.get(f"{png_json['signed_url']}&download=1")
++    assert png_signed_dl.status_code == 200
++    assert "attachment" in png_signed_dl.headers["Content-Disposition"]
++
++    # 3. SVG direct fetch without Sec-Fetch-Dest: image defaults to attachment
++    svg_up = await admin_client.post(
++        "/api/v1/projects/C14P/attachments",
++        files={
++            "file": (
++                "card.svg",
++                b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect/></svg>',
++                "image/svg+xml",
++            )
++        },
++    )
++    assert svg_up.status_code == 201
++    svg_default = await admin_client.get(f"/api/v1/attachments/{svg_up.json()['id']}")
++    assert svg_default.status_code == 200
++    assert "attachment" in svg_default.headers["Content-Disposition"]
++
++    # 4. Issue ACL DENY VIEW returns 404 anti-enumeration even for project member
++    iss_resp = await admin_client.post(
++        "/api/v1/projects/C14P/issues",
++        json={"summary": "ACL protected issue"},
++    )
++    assert iss_resp.status_code == 201
++    issue_id = uuid.UUID(iss_resp.json()["id"])
++
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        issue_id,
++        viewer.id,
++        effect="DENY",
++        capability_mask=15,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    viewer_client = as_principal(viewer)
++    denied_up = await viewer_client.post(
++        "/api/v1/projects/C14P/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("shot.png", buf.getvalue(), "image/png")},
++    )
++    assert denied_up.status_code == 404
++
++    # 5. Project-level upload with field:attach_files but explicit DENY EDIT -> 403
++    attach_only_user = await make_user("c14_attach_only")
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        attach_only_user.id,
++        role="MEMBER",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        attach_only_user.id,
++        effect="DENY",
++        capability_mask=4,  # DENY EDIT, retain VIEW | COMMENT
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    attach_client = as_principal(attach_only_user)
++    proj_403 = await attach_client.post(
++        "/api/v1/projects/C14P/attachments",
++        files={"file": ("shot.png", buf.getvalue(), "image/png")},
++    )
++    assert proj_403.status_code == 403
++    assert proj_403.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 6. Pre-stream capability + defense-in-depth granular permission checks -> 403
++    scoped_read_client = as_principal(attach_only_user, scopes=("read",))
++    cap_403 = await scoped_read_client.post(
++        "/api/v1/projects/C14P/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("shot.png", buf.getvalue(), "image/png")},
++    )
++    assert cap_403.status_code == 403
++    assert cap_403.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    async def _only_view_perms(*_args: object, **_kwargs: object) -> set[str]:
++        return {"issue:view"}
++
++    monkeypatch.setattr("kanban.api.v1.attachments.evaluate_granular_permissions", _only_view_perms)
++    precheck_403 = await as_principal(admin).post(
++        "/api/v1/projects/C14P/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("shot.png", buf.getvalue(), "image/png")},
++    )
++    assert precheck_403.status_code == 403
++    assert precheck_403.json()["code"] == "INSUFFICIENT_PERMISSION"
++
++    async def _project_precheck_only(
++        _session: object,
++        _caller: object,
++        _ws_id: object,
++        *,
++        project_id: object = None,
++        object_id: object = None,
++    ) -> set[str]:
++        assert project_id is not None
++        return {"issue:comment"} if object_id is None else {"issue:view"}
++
++    monkeypatch.setattr(
++        "kanban.api.v1.attachments.evaluate_granular_permissions",
++        _project_precheck_only,
++    )
++    issue_perm_403 = await as_principal(admin).post(
++        "/api/v1/projects/C14P/attachments",
++        data={"issue_id": str(issue_id)},
++        files={"file": ("shot.png", buf.getvalue(), "image/png")},
++    )
++    assert issue_perm_403.status_code == 403
++    assert issue_perm_403.json()["code"] == "INSUFFICIENT_PERMISSION"
++    monkeypatch.undo()
++
++    # 7. Raw stream upload with Content-Disposition filename and query issue_id
++    raw_svg = (
++        b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
++        b'<circle cx="4" cy="4" r="3"/></svg>'
++    )
++    raw_up = await as_principal(admin).post(
++        f"/api/v1/projects/C14P/attachments?issue_id={issue_id}",
++        content=raw_svg,
++        headers={
++            "Content-Type": "image/svg+xml",
++            "Content-Disposition": 'attachment; filename="raw_badge.svg"',
++        },
++    )
++    assert raw_up.status_code == 201
++    assert raw_up.json()["content_type"] == "image/svg+xml"
++    raw_meta = await admin_client.get(f"/api/v1/attachments/{raw_up.json()['id']}/meta")
++    assert raw_meta.status_code == 200
++    assert raw_meta.json()["original_filename"] == "raw_badge.svg"
++    assert proj_id is not None
+diff --git a/kanban/tests/attachments/test_sniff_and_raster.py b/kanban/tests/attachments/test_sniff_and_raster.py
+index 181134e1..853ff40b 100644
+--- a/kanban/tests/attachments/test_sniff_and_raster.py
++++ b/kanban/tests/attachments/test_sniff_and_raster.py
+@@ -462,9 +462,9 @@ class TestRasterAndAnimatedProcessing:
+ 
+     @pytest.mark.asyncio
+     async def test_svg_without_dimensions(self) -> None:
+-        """Verify SVG without explicit pixel width/height parses safely with None dimensions."""
++        """Verify SVG without width/height/viewBox returns None, and viewBox/px dims parse."""
+         svg_nodim = (
+-            b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
++            b"<svg xmlns='http://www.w3.org/2000/svg'>"
+             b"<circle cx='50' cy='50' r='40' fill='red'/>"
+             b"</svg>"
+         )
+@@ -473,6 +473,32 @@ class TestRasterAndAnimatedProcessing:
+         assert res.pixel_height is None
+         assert b"<circle" in res.clean_bytes
+ 
++        svg_viewbox = (
++            b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
++            b"<circle cx='50' cy='50' r='40' fill='red'/>"
++            b"</svg>"
++        )
++        res_vb = await sanitize_and_reencode_raster(svg_viewbox, "image/svg+xml")
++        assert res_vb.pixel_width == 100
++        assert res_vb.pixel_height == 100
++
++        svg_px = (
++            b"<svg xmlns='http://www.w3.org/2000/svg' width='120px' height='80.4px'>"
++            b"<rect width='10' height='10'/></svg>"
++        )
++        res_px = await sanitize_and_reencode_raster(svg_px, "image/svg+xml")
++        assert res_px.pixel_width == 120
++        assert res_px.pixel_height == 80
++
++    @pytest.mark.asyncio
++    async def test_svg_max_2mib_payload_rejected(self) -> None:
++        """Verify SVG exceeding 2 MiB DEFAULT_MAX_SVG_BYTES raises 413 PAYLOAD_TOO_LARGE."""
++        huge_svg = b"<svg xmlns='http://www.w3.org/2000/svg'>" + (b" " * 2_097_200) + b"</svg>"
++        with pytest.raises(ProblemException) as exc_info:
++            await sanitize_and_reencode_raster(huge_svg, "image/svg+xml")
++        assert exc_info.value.code == "PAYLOAD_TOO_LARGE"
++        assert exc_info.value.status == 413
++
+     @pytest.mark.asyncio
+     async def test_reencoded_payload_too_large(self, monkeypatch: pytest.MonkeyPatch) -> None:
+         """Verify 413 when re-encoded static or animated output exceeds limit."""
+@@ -644,3 +670,61 @@ class TestAvatarSanitization:
+             sanitize_and_reencode_avatar_sync(b"not-an-image", "image/png")
+         assert exc_info2.value.code == "MIME_MISMATCH_OR_UNSUPPORTED"
+         assert exc_info2.value.status == 415
++
++
++def test_kan561_svg_preamble_and_relaxed_mime_types() -> None:
++    """Verify SVG sniffing skips BOM, XML decl, comments, DOCTYPE and allows relaxed MIMEs."""
++    svg_with_preamble = (
++        b"\xef\xbb\xbf  \n"
++        b'<?xml version="1.0" encoding="UTF-8"?>\n'
++        b"<!-- generator comment -->\n"
++        b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
++        b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
++        b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
++    )
++    for mime in (
++        None,
++        "",
++        "text/plain",
++        "application/octet-stream",
++        "text/xml",
++        "application/xml",
++        "image/svg+xml",
++    ):
++        assert sniff_media_type(svg_with_preamble, mime, "diagram.svg") == "image/svg+xml"
++
++    # Conflicting MIME types must be rejected even with .svg extension
++    for bad_mime in ("image/png", "text/html"):
++        with pytest.raises(ProblemException) as exc_info:
++            sniff_media_type(svg_with_preamble, bad_mime, "diagram.svg")
++        assert exc_info.value.code == "MIME_MISMATCH_OR_UNSUPPORTED"
++        assert exc_info.value.status == 415
++
++    # HTML disguised after XML declaration or comment must be rejected
++    html_after_comment = b"<!-- comment --><!DOCTYPE html><html><svg></svg></html>"
++    with pytest.raises(ProblemException) as exc_html:
++        sniff_media_type(html_after_comment, "image/svg+xml", "fake.svg")
++    assert exc_html.value.code == "MIME_MISMATCH_OR_UNSUPPORTED"
++
++
++@pytest.mark.asyncio
++async def test_kan561_svg_raster_dimensions_and_size_bounds() -> None:
++    """Verify SVG dimension px/viewBox partial fallback, zero dim, and >2 MiB 413 bound."""
++    svg_partial_vb = (
++        b'<svg xmlns="http://www.w3.org/2000/svg" width="64px" viewBox="0 0 120 90">'
++        b'<rect width="64" height="90"/></svg>'
++    )
++    res_partial = await sanitize_and_reencode_raster(svg_partial_vb, "image/svg+xml")
++    assert res_partial.pixel_width == 64
++    assert res_partial.pixel_height == 90
++
++    svg_zero_dim = b'<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>'
++    res_zero = await sanitize_and_reencode_raster(svg_zero_dim, "image/svg+xml")
++    assert res_zero.pixel_width is None
++    assert res_zero.pixel_height is None
++
++    oversized_svg = b'<svg xmlns="http://www.w3.org/2000/svg">' + (b" " * 2_097_200) + b"</svg>"
++    with pytest.raises(ProblemException) as exc_over:
++        await sanitize_and_reencode_raster(oversized_svg, "image/svg+xml")
++    assert exc_over.value.status == 413
++    assert exc_over.value.code == "PAYLOAD_TOO_LARGE"
+diff --git a/kanban/tests/content/corpus/hostile_svgs.json b/kanban/tests/content/corpus/hostile_svgs.json
+index 54aeb840..8a35ca71 100644
+--- a/kanban/tests/content/corpus/hostile_svgs.json
++++ b/kanban/tests/content/corpus/hostile_svgs.json
+@@ -122,10 +122,10 @@
+   {
+     "id": "xxe-cdata-block",
+     "category": "xxe",
+-    "description": "Pre-parse CDATA block attempting parser desynchronization",
+-    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><![CDATA[<script>alert(1)</script>]]></svg>",
+-    "expected_action": "reject",
+-    "expected_error": "SVG_DTD_OR_ENTITY_FORBIDDEN"
++    "description": "CDATA block normalized safely to escaped text without active tags",
++    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><text><![CDATA[<script>alert(1)</script>]]></text></svg>",
++    "expected_action": "strip",
++    "forbidden_output_substrings": ["<![CDATA[", "<script>"]
+   },
+   {
+     "id": "xxe-xml-stylesheet",
+diff --git a/kanban/tests/content/test_svg_sanitizer.py b/kanban/tests/content/test_svg_sanitizer.py
+index 40a11ae8..1483a0d9 100644
+--- a/kanban/tests/content/test_svg_sanitizer.py
++++ b/kanban/tests/content/test_svg_sanitizer.py
+@@ -217,9 +217,26 @@ def test_case_4_security_xxe_and_entity_expansion_forbidden() -> None:
+         sanitize_svg(quadratic_svg)
+     assert exc_info.value.code == ERR_SVG_DTD_OR_ENTITY_FORBIDDEN
+ 
+-    cdata_svg = '<svg xmlns="http://www.w3.org/2000/svg"><![CDATA[test]]></svg>'
++    cdata_svg = '<svg xmlns="http://www.w3.org/2000/svg"><text><![CDATA[<script>alert(1)</script>]]></text></svg>'
++    cleaned_cdata = sanitize_svg(cdata_svg)
++    assert "<![CDATA[" not in cleaned_cdata
++    assert "<script>" not in cleaned_cdata
++    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in cleaned_cdata
++
++    benign_doctype_svg = (
++        '<?xml version="1.0" encoding="UTF-8"?>'
++        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
++        '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
++        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
++        '<rect width="10" height="10"/></svg>'
++    )
++    cleaned_doctype = sanitize_svg(benign_doctype_svg)
++    assert "<rect" in cleaned_doctype
++    assert "<!DOCTYPE" not in cleaned_doctype
++
++    html_doctype_svg = '<!DOCTYPE html><svg xmlns="http://www.w3.org/2000/svg"/>'
+     with pytest.raises(SvgSanitizeError) as exc_info:
+-        sanitize_svg(cdata_svg)
++        sanitize_svg(html_doctype_svg)
+     assert exc_info.value.code == ERR_SVG_DTD_OR_ENTITY_FORBIDDEN
+ 
+     stylesheet_svg = '<?xml-stylesheet type="text/xsl" href="x.xsl"?><svg/>'
+@@ -693,3 +710,31 @@ def test_coverage_edge_cases_attributes_and_expansion() -> None:
+         with pytest.raises(SvgSanitizeError) as exc_info:
+             _parse_and_validate_xml_root("<svg/>")
+         assert exc_info.value.code == ERR_SVG_DTD_OR_ENTITY_FORBIDDEN
++
++
++def test_kan561_foreign_ns_and_css_hex_escape_blocking() -> None:
++    """Foreign namespace elements with colliding local names and CSS hex escapes are stripped."""
++    foreign_ns_svg = (
++        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:evil="http://evil.example">'
++        '<evil:rect width="10" height="10"/>'
++        '<rect id="safe" width="20" height="20"/>'
++        "</svg>"
++    )
++    out = sanitize_svg(foreign_ns_svg)
++    assert 'id="safe"' in out
++    assert "evil" not in out
++
++    css_escape_svg = (
++        '<svg xmlns="http://www.w3.org/2000/svg">'
++        '<rect id="r1" width="10" height="10" '
++        'fill="\\75 rl(https://evil.example/a)" '
++        'stroke="\\000075rl(#r1)" '
++        'color="\\40 import url(https://evil.example/b)"/>'
++        "</svg>"
++    )
++    report = sanitize_svg_with_report(css_escape_svg)
++    assert report.stripped_attrs >= 3
++    assert "fill=" not in report.output_svg
++    assert "stroke=" not in report.output_svg
++    assert "color=" not in report.output_svg
++    assert "evil.example" not in report.output_svg
+diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
+index 36d86a9f..9e10d2e0 100644
+--- a/kanban/tests/security/test_headers.py
++++ b/kanban/tests/security/test_headers.py
+@@ -61,7 +61,7 @@ async def test_security_headers_present_and_manifest_src(dummy_dist: Path) -> No
+             csp = resp.headers.get("content-security-policy")
+             assert csp == CSP_POLICY
+             assert "manifest-src 'self';" in (csp or "")
+-            assert "img-src 'self' blob: data:;" in (csp or "")
++            assert "img-src 'self' blob: data:image/png data:image/webp;" in (csp or "")
+             assert resp.headers.get("x-content-type-options") == "nosniff"
+             assert resp.headers.get("referrer-policy") == "no-referrer"
+             assert resp.headers.get("x-frame-options") == "DENY"
+diff --git a/kanban/tests/workflows/test_async_gate.py b/kanban/tests/workflows/test_async_gate.py
+index 68ac20e1..23104a67 100644
+--- a/kanban/tests/workflows/test_async_gate.py
++++ b/kanban/tests/workflows/test_async_gate.py
+@@ -1720,3 +1720,82 @@ async def test_gate_worker_runner_real_rls_timeout_sweep(
+     )
+     assert len(comment_rows) == 1
+     assert "⚠️🤖" in comment_rows[0].body_markdown
++
++
++async def test_kan561_done_gate_releases_issue_lease(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify GateCoordinator.record_decision releases any active IssueLease when entering completed state."""
++    admin = await make_user("gw_lease_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("GWL", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    states = await _get_states(api_env.seed, proj_id)
++    todo_id = states.get("To Do") or states["Backlog"]
++    done_id = states["Done"]
++
++    agent_def, _agent_p = await create_agent_definition(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        slug="qa-lease-bot",
++        display_name="QA Lease Bot",
++    )
++    hook = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        to_state_id=done_id,
++        from_state_id=None,
++        sort_rank="10",
++        name="gw_lease_release_gate",
++    )
++
++    create_resp = await client.post(
++        "/api/v1/projects/GWL/issues",
++        json={"summary": "Lease release on Done", "state_id": str(todo_id)},
++    )
++    assert create_resp.status_code == 201
++    issue_key = create_resp.json()["key"]
++    issue_id = uuid.UUID(create_resp.json()["id"])
++
++    # Acquire a lease via begin-work before starting transition to Done
++    from kanban.issues.lease_service import get_active_lease
++
++    bw_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/begin-work",
++        json={"plan_markdown": "Testing lease release on completion", "ttl_seconds": 300},
++    )
++    assert bw_resp.status_code == 200, bw_resp.text
++    assert bw_resp.json().get("lease_id")
++    await api_env.seed.rollback()
++    assert await get_active_lease(api_env.seed, issue_id) is not None
++
++    # Trigger async transition to Done -> 202
++    t_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/transitions",
++        json={"to_state": "Done"},
++    )
++    assert t_resp.status_code == 202
++    exec_id = uuid.UUID(t_resp.json()["execution_id"])
++
++    decision = GateDecision(
++        decision="approve",
++        reason_markdown="All checks green.",
++        verdict_sha256=hashlib.sha256(b"v-lease-release").digest(),
++        latency_ms=10,
++        grade="A",
++    )
++    updated_exec = await GateCoordinator.record_decision(api_env.seed, exec_id, hook.id, decision)
++    assert updated_exec.status == "approved"
++    await api_env.seed.commit()
++
++    # Verify issue is Done and no active lease row remains
++    await api_env.seed.rollback()
++    issue_row = (await api_env.seed.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
++    assert issue_row.state_id == done_id
++    assert await get_active_lease(api_env.seed, issue_id) is None
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index f0cdc81a..73c4a8b0 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -398,25 +398,24 @@ export function AppShell({
+           hamburgerButtonRef={hamburgerButtonRef}
+         />
+ 
+-        {/* Main Canvas Region */}
+-        <main
+-          id="main"
+-          tabIndex={-1}
+-          className="kb-main-canvas"
+-          inert={mobileSidebarOpen ? true : undefined}
+-          aria-hidden={mobileSidebarOpen ? 'true' : undefined}
+-        >
+-          {children ?? <Outlet />}
+-        </main>
+-
+-        {/* Stable Surface Host Anchor for KB-P3-41 Drawer */}
+-        <div id="kb-surface-host">
+-          <div id="kb-issue-surface-host">
+-            <IssueSurfaceSlotsContext.Provider value={issueSurfaceSlots}>
++        {/* Main Canvas Region & Stable Surface Host Anchor for KB-P3-41 Drawer / Split / Full */}
++        <IssueSurfaceSlotsContext.Provider value={issueSurfaceSlots}>
++          <main
++            id="main"
++            tabIndex={-1}
++            className="kb-main-canvas"
++            inert={mobileSidebarOpen ? true : undefined}
++            aria-hidden={mobileSidebarOpen ? 'true' : undefined}
++          >
++            {children ?? <Outlet />}
++          </main>
++
++          <div id="kb-surface-host">
++            <div id="kb-issue-surface-host">
+               {!isListSplitHandled && <IssueSurface />}
+-            </IssueSurfaceSlotsContext.Provider>
++            </div>
+           </div>
+-        </div>
++        </IssueSurfaceSlotsContext.Provider>
+ 
+         {/* Stable Semantic Emoji Hint Portal Anchor for KB-P3-31 */}
+         <div id="kb-hint-root" />
+diff --git a/kanban/web/src/editor/MarkdownEditor.tsx b/kanban/web/src/editor/MarkdownEditor.tsx
+index 082ea47e..d7ae908c 100644
+--- a/kanban/web/src/editor/MarkdownEditor.tsx
++++ b/kanban/web/src/editor/MarkdownEditor.tsx
+@@ -51,6 +51,7 @@ export interface MarkdownEditorProps {
+   ariaLabel: string;
+   testId?: string | undefined;
+   projectId?: string | undefined;
++  issueId?: string | undefined;
+   objectId?: string | null | undefined;
+   enableSparkle?: boolean | undefined;
+   onAnnounce?: ((message: string) => void) | undefined;
+@@ -74,6 +75,7 @@ export function MarkdownEditor({
+   ariaLabel,
+   testId = 'markdown-editor',
+   projectId = 'KAN',
++  issueId,
+   objectId,
+   enableSparkle,
+   onAnnounce,
+@@ -149,6 +151,7 @@ export function MarkdownEditor({
+       }),
+       autoConvertPastePlugin({
+         projectId,
++        issueId: issueId ?? (typeof objectId === 'string' ? objectId : undefined),
+         onAnnounce: (msg) => {
+           setLiveAnnouncement(msg);
+           onAnnounceRef.current?.(msg);
+@@ -158,7 +161,7 @@ export function MarkdownEditor({
+         },
+       }),
+     ];
+-  }, [surface, projectId, objectId, enableSparkle, handleToggleRaw]);
++  }, [surface, projectId, issueId, objectId, enableSparkle, handleToggleRaw]);
+ 
+   // Initialize and mount ProseMirror EditorView
+   useEffect(() => {
+@@ -426,7 +429,8 @@ export function MarkdownEditor({
+     const isPdf =
+       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+     try {
+-      const result = await defaultUploadAttachment(file, projectId);
++      const targetIssueId = issueId ?? (typeof objectId === 'string' ? objectId : undefined);
++      const result = await defaultUploadAttachment(file, projectId, targetIssueId);
+       const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
+       if (isPdf) {
+         if (isRawMode) {
+@@ -520,7 +524,8 @@ export function MarkdownEditor({
+           onAnnounceRef.current?.(msg);
+           return;
+         }
+-        void defaultUploadAttachment(uploadableFile, projectId)
++        const targetIssueId = issueId ?? (typeof objectId === 'string' ? objectId : undefined);
++        void defaultUploadAttachment(uploadableFile, projectId, targetIssueId)
+           .then((result) => {
+             const isPdf =
+               uploadableFile.type === 'application/pdf' ||
+diff --git a/kanban/web/src/editor/clipboard/autoConvertPaste.test.tsx b/kanban/web/src/editor/clipboard/autoConvertPaste.test.tsx
+index ca14d45d..65c173cf 100644
+--- a/kanban/web/src/editor/clipboard/autoConvertPaste.test.tsx
++++ b/kanban/web/src/editor/clipboard/autoConvertPaste.test.tsx
+@@ -18,8 +18,20 @@ import {
+   defaultUploadAttachment,
+   MAX_ATTACHMENT_BYTES,
+ } from './autoConvertPaste';
++import { setCsrfToken } from '../../api/client';
++import { ApiProblem } from '../../api/problem';
+ import { MarkdownEditor } from '../MarkdownEditor';
+ 
++function makeJsonResponse(body: unknown, status = 200): Response {
++  return {
++    ok: status >= 200 && status < 300,
++    status,
++    headers: new Headers({ 'content-type': 'application/json' }),
++    json: () => Promise.resolve(body),
++    text: () => Promise.resolve(JSON.stringify(body)),
++  } as unknown as Response;
++}
++
+ class PolyfilledClipboardEvent extends Event {
+   clipboardData: DataTransfer;
+   constructor(
+@@ -346,27 +358,40 @@ describe('autoConvertPaste', () => {
+     vi.useRealTimers();
+   });
+ 
+-  it('defaultUploadAttachment handles successful and failed fetch responses', async () => {
++  it('defaultUploadAttachment handles successful and failed apiFetch responses', async () => {
+     const originalFetch = globalThis.fetch;
++    setCsrfToken(null);
++    document.cookie = 'kb_csrf=tok_abc; Path=/';
+     try {
+-      globalThis.fetch = vi.fn().mockResolvedValue({
+-        ok: true,
+-        json: () => Promise.resolve({ markdown_uri: 'attachment://att_123', id: 'att_123' }),
++      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
++        const headers = (init?.headers ?? {}) as Record<string, string>;
++        expect(headers['X-CSRF-Token']).toBe('tok_abc');
++        expect(headers['Content-Type']).toBeUndefined();
++        expect(init?.body).toBeInstanceOf(FormData);
++        const fd = init?.body as FormData;
++        expect(fd.get('issue_id')).toBe('issue-uuid-1');
++        return Promise.resolve(
++          makeJsonResponse({ markdown_uri: 'attachment://att_123', id: 'att_123' }, 201),
++        );
+       });
+ 
+       const file = new File(['content'], 'test.png', { type: 'image/png' });
+-      const res = await defaultUploadAttachment(file, 'KAN');
++      const res = await defaultUploadAttachment(file, 'KAN', 'issue-uuid-1');
+       expect(res.id).toBe('att_123');
+       expect(res.markdownUri).toBe('attachment://att_123');
+ 
+-      // Test failure response
+-      globalThis.fetch = vi.fn().mockResolvedValue({
+-        ok: false,
+-        status: 403,
+-      });
++      // Test failure response propagates ApiProblem detail
++      globalThis.fetch = vi.fn().mockResolvedValue(
++        makeJsonResponse(
++          { code: 'INSUFFICIENT_CAPABILITY', detail: 'Cannot attach to issue' },
++          403,
++        ),
++      );
+ 
+-      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toThrow('Upload failed with status 403');
++      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toBeInstanceOf(ApiProblem);
+     } finally {
++      setCsrfToken(null);
++      document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
+       globalThis.fetch = originalFetch;
+     }
+   });
+@@ -540,41 +565,38 @@ describe('autoConvertPaste', () => {
+     expect(view.state.doc.textContent).not.toContain('![spec.pdf]');
+   });
+ 
+-  it('retrieves CSRF token from meta tag or cookie', async () => {
++  it('bootstraps CSRF from /api/v1/auth/session and retries once on 403 CSRF_REJECTED', async () => {
+     const originalFetch = globalThis.fetch;
++    setCsrfToken(null);
++    document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
+     try {
+-      // 1. Meta tag token
+-      const meta = document.createElement('meta');
+-      meta.setAttribute('name', 'csrf-token');
+-      meta.setAttribute('content', 'meta-secret-token');
+-      document.head.appendChild(meta);
+-
+-      globalThis.fetch = vi.fn().mockImplementation((_url, init: RequestInit) => {
+-        const headers = init.headers as Record<string, string>;
+-        expect(headers['X-CSRF-Token']).toBe('meta-secret-token');
+-        return Promise.resolve({
+-          ok: true,
+-          json: () => Promise.resolve({ markdown_uri: 'attachment://att_meta', id: 'att_meta' }),
+-        });
++      let postCalls = 0;
++      globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
++        if (url === '/api/v1/auth/session') {
++          const tok = postCalls === 0 ? 'initial-tok' : 'refreshed-tok';
++          return Promise.resolve(makeJsonResponse({ csrf_token: tok }, 200));
++        }
++        postCalls += 1;
++        const headers = (init?.headers ?? {}) as Record<string, string>;
++        if (postCalls === 1) {
++          expect(headers['X-CSRF-Token']).toBe('initial-tok');
++          return Promise.resolve(
++            makeJsonResponse({ code: 'CSRF_REJECTED', detail: 'CSRF token mismatch' }, 403),
++          );
++        }
++        expect(headers['X-CSRF-Token']).toBe('refreshed-tok');
++        return Promise.resolve(
++          makeJsonResponse({ markdown_uri: 'attachment://att_retried', id: 'att_retried' }, 201),
++        );
+       });
+ 
+       const file = new File(['content'], 'test.png', { type: 'image/png' });
+-      await defaultUploadAttachment(file, 'KAN');
+-      meta.remove();
+-
+-      // 2. Cookie token
+-      document.cookie = 'csrf_token=cookie-secret-token';
+-      globalThis.fetch = vi.fn().mockImplementation((_url, init: RequestInit) => {
+-        const headers = init.headers as Record<string, string>;
+-        expect(headers['X-CSRF-Token']).toBe('cookie-secret-token');
+-        return Promise.resolve({
+-          ok: true,
+-          json: () => Promise.resolve({ markdown_uri: 'attachment://att_cookie', id: 'att_cookie' }),
+-        });
+-      });
+-
+-      await defaultUploadAttachment(file, 'KAN');
++      const res = await defaultUploadAttachment(file, 'KAN');
++      expect(res.id).toBe('att_retried');
++      expect(postCalls).toBe(2);
+     } finally {
++      setCsrfToken(null);
++      document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
+       globalThis.fetch = originalFetch;
+     }
+   });
+@@ -728,90 +750,75 @@ describe('autoConvertPaste', () => {
+     const originalFetch = globalThis.fetch;
+ 
+     beforeEach(() => {
+-      // Clear cookies and meta tags
+-      document.cookie = '';
+-      const existingMeta = document.querySelector('meta[name="csrf-token"]');
+-      if (existingMeta) {
+-        existingMeta.remove();
+-      }
++      setCsrfToken(null);
++      document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
++      document.cookie = '__Host-kb_csrf=; Path=/; Max-Age=0';
+     });
+ 
+-    it('uploads with meta CSRF token and returns markdown_uri', async () => {
+-      const meta = document.createElement('meta');
+-      meta.name = 'csrf-token';
+-      meta.content = 'meta-csrf-123';
+-      document.head.appendChild(meta);
++    it('uploads with kb_csrf cookie token and returns markdown_uri', async () => {
++      document.cookie = 'kb_csrf=kb-csrf-123; Path=/';
+ 
+       let capturedHeaders: Record<string, string> = {};
+       globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+         capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+-        return Promise.resolve({
+-          ok: true,
+-          json: () => Promise.resolve({ markdown_uri: 'attachment://att_meta', id: 'att_meta' }),
+-        } as unknown as Response);
++        return Promise.resolve(
++          makeJsonResponse({ markdown_uri: 'attachment://att_meta', id: 'att_meta' }, 201),
++        );
+       });
+ 
+       const file = new File(['png'], 'test.png', { type: 'image/png' });
+       const res = await defaultUploadAttachment(file, 'KAN');
+ 
+-      expect(capturedHeaders['X-CSRF-Token']).toBe('meta-csrf-123');
++      expect(capturedHeaders['X-CSRF-Token']).toBe('kb-csrf-123');
+       expect(res.markdownUri).toBe('attachment://att_meta');
+       expect(res.id).toBe('att_meta');
+ 
+-      meta.remove();
+       globalThis.fetch = originalFetch;
+     });
+ 
+-    it('uploads with cookie CSRF token and falls back to attachment://id when markdown_uri missing', async () => {
+-      document.cookie = 'csrf_token=cookie-csrf-456; path=/';
++    it('uploads with cached CSRF token and falls back to attachment://att_id when markdown_uri missing', async () => {
++      setCsrfToken('host-csrf-456');
+ 
+       let capturedHeaders: Record<string, string> = {};
+       globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+         capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+-        return Promise.resolve({
+-          ok: true,
+-          json: () => Promise.resolve({ id: 'att_only_id' }),
+-        } as unknown as Response);
++        return Promise.resolve(makeJsonResponse({ id: 'only_id' }, 201));
+       });
+ 
+       const file = new File(['png'], 'test.png', { type: 'image/png' });
+       const res = await defaultUploadAttachment(file, 'KAN');
+ 
+-      expect(capturedHeaders['X-CSRF-Token']).toBe('cookie-csrf-456');
++      expect(capturedHeaders['X-CSRF-Token']).toBe('host-csrf-456');
+       expect(res.markdownUri).toBe('attachment://att_only_id');
+-      expect(res.id).toBe('att_only_id');
++      expect(res.id).toBe('only_id');
+ 
+       globalThis.fetch = originalFetch;
+     });
+ 
+-    it('throws Error on non-ok upload response', async () => {
+-      globalThis.fetch = vi.fn().mockResolvedValue({
+-        ok: false,
+-        status: 500,
+-      });
++    it('throws ApiProblem on non-ok upload response', async () => {
++      document.cookie = 'kb_csrf=kb-csrf-500; Path=/';
++      globalThis.fetch = vi.fn().mockResolvedValue(
++        makeJsonResponse({ code: 'INTERNAL_ERROR', detail: 'Storage error' }, 500),
++      );
+ 
+       const file = new File(['png'], 'test.png', { type: 'image/png' });
+-      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toThrow('Upload failed with status 500');
++      await expect(defaultUploadAttachment(file, 'KAN')).rejects.toMatchObject({
++        status: 500,
++        detail: 'Storage error',
++      });
+ 
+       globalThis.fetch = originalFetch;
+     });
+ 
+-    it('handles empty upload response payload and meta tag without content', async () => {
+-      const emptyMeta = document.createElement('meta');
+-      emptyMeta.name = 'csrf-token';
+-      document.head.appendChild(emptyMeta);
+-
+-      globalThis.fetch = vi.fn().mockResolvedValue({
+-        ok: true,
+-        json: () => Promise.resolve({}),
+-      });
++    it('handles empty upload response payload gracefully', async () => {
++      document.cookie = 'kb_csrf=kb-csrf-empty; Path=/';
++      globalThis.fetch = vi.fn().mockResolvedValue(makeJsonResponse({}, 201));
+ 
+       const file = new File(['png'], 'test.png', { type: 'image/png' });
+       const res = await defaultUploadAttachment(file, 'KAN');
+       expect(res.markdownUri).toBe('');
+       expect(res.id).toBe('');
+ 
+-      emptyMeta.remove();
+       globalThis.fetch = originalFetch;
+     });
+ 
+@@ -857,10 +864,10 @@ describe('autoConvertPaste', () => {
+     });
+ 
+     it('handles SVG file by extension and default uploadAttachment path in plugin', async () => {
+-      globalThis.fetch = vi.fn().mockResolvedValue({
+-        ok: true,
+-        json: () => Promise.resolve({ markdown_uri: 'attachment://svg_1', id: 'svg_1' }),
+-      });
++      document.cookie = 'kb_csrf=plugin-csrf; Path=/';
++      globalThis.fetch = vi.fn().mockResolvedValue(
++        makeJsonResponse({ markdown_uri: 'attachment://svg_1', id: 'svg_1' }, 201),
++      );
+ 
+       const { doc } = parseMarkdown('Initial');
+       let currentDoc = doc;
+diff --git a/kanban/web/src/editor/clipboard/autoConvertPaste.ts b/kanban/web/src/editor/clipboard/autoConvertPaste.ts
+index 015117a5..72f750f5 100644
+--- a/kanban/web/src/editor/clipboard/autoConvertPaste.ts
++++ b/kanban/web/src/editor/clipboard/autoConvertPaste.ts
+@@ -23,6 +23,7 @@ import { detectIdeCodePaste } from './ideWrapperBypass';
+ import { isStructuralMarkdown } from './markdownDensity';
+ import { ensureTrustedTypesPolicies } from './trustedTypes';
+ import { parseMarkdown } from '../parseMarkdown';
++import { apiFetch } from '../../api/client';
+ 
+ export const MAX_ATTACHMENT_BYTES = 26_214_400; // 25 MiB
+ 
+@@ -40,14 +41,18 @@ export interface ConvertedPasteInfo {
+   prunedHiddenNodes: number;
+ }
+ 
++export type UploadAttachmentFn = (
++  file: File,
++  projectId: string,
++  issueId?: string,
++) => Promise<{ markdownUri: string; id: string }>;
++
+ export interface AutoConvertPasteOptions {
+-  projectId?: string;
+-  onAnnounce?: (message: string) => void;
+-  onConverted?: (info: ConvertedPasteInfo) => void;
+-  uploadAttachment?: (
+-    file: File,
+-    projectId: string,
+-  ) => Promise<{ markdownUri: string; id: string }>;
++  projectId?: string | undefined;
++  issueId?: string | undefined;
++  onAnnounce?: ((message: string) => void) | undefined;
++  onConverted?: ((info: ConvertedPasteInfo) => void) | undefined;
++  uploadAttachment?: UploadAttachmentFn | undefined;
+ }
+ 
+ function getDomPurify(): typeof DOMPurify {
+@@ -59,49 +64,33 @@ function getDomPurify(): typeof DOMPurify {
+   return DOMPurify;
+ }
+ 
+-function getCsrfToken(): string | null {
+-  /* v8 ignore next 3 */
+-  if (typeof document === 'undefined') {
+-    return null;
+-  }
+-  const meta = document.querySelector('meta[name="csrf-token"]');
+-  if (meta) {
+-    const content = meta.getAttribute('content');
+-    if (content) {
+-      return content;
+-    }
+-  }
+-  const match = /(?:^|;\s*)(?:csrf_token|XSRF-TOKEN|csrftoken)=([^;]+)/.exec(document.cookie);
+-  return match?.[1] ? decodeURIComponent(match[1]) : null;
+-}
+-
+ export async function defaultUploadAttachment(
+   file: File,
+   projectId: string,
++  issueId?: string,
+ ): Promise<{ markdownUri: string; id: string }> {
+   const formData = new FormData();
+   formData.append('file', file);
+-
+-  const headers: Record<string, string> = {};
+-  const csrf = getCsrfToken();
+-  if (csrf) {
+-    headers['X-CSRF-Token'] = csrf;
++  if (issueId) {
++    formData.append('issue_id', issueId);
+   }
+ 
+-  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/attachments`, {
+-    method: 'POST',
+-    headers,
++  const data = (await apiFetch('POST', '/api/v1/projects/{project_ref}/attachments', {
++    params: { project_ref: projectId },
+     body: formData,
+-  });
++  })) as { markdown_uri?: string; id?: string };
+ 
+-  if (!res.ok) {
+-    throw new Error(`Upload failed with status ${String(res.status)}`);
+-  }
++  const id = data.id ?? '';
++  const markdownUri =
++    data.markdown_uri && data.markdown_uri !== ''
++      ? data.markdown_uri
++      : id !== ''
++        ? `attachment://att_${id}`
++        : '';
+ 
+-  const data = (await res.json()) as { markdown_uri?: string; id?: string };
+   return {
+-    markdownUri: data.markdown_uri ?? (data.id ? `attachment://${data.id}` : ''),
+-    id: data.id ?? '',
++    markdownUri,
++    id,
+   };
+ }
+ 
+@@ -250,7 +239,7 @@ export function handleClipboardPaste(
+ 
+       // Execute upload asynchronously
+       const doUpload = options?.uploadAttachment ?? defaultUploadAttachment;
+-      void doUpload(targetFile, projectId)
++      void doUpload(targetFile, projectId, options?.issueId)
+         .then((result) => {
+           const foundPos = findTextPosition(view.state.doc, placeholder);
+           /* v8 ignore start */
+diff --git a/kanban/web/src/editor/media/MediaViewport.css b/kanban/web/src/editor/media/MediaViewport.css
+index 58077f44..635436e0 100644
+--- a/kanban/web/src/editor/media/MediaViewport.css
++++ b/kanban/web/src/editor/media/MediaViewport.css
+@@ -286,3 +286,24 @@
+ .media-lightbox-close:focus-visible {
+   outline: 2px solid var(--focus-ring, #38bdf8);
+ }
++
++.media-viewport__error {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: 10px;
++  padding: 24px 16px;
++  text-align: center;
++  color: var(--fg-secondary);
++  font-size: 13px;
++}
++
++.media-viewport__error-text {
++  color: var(--fg-primary);
++}
++
++.media-viewport__error-download {
++  text-decoration: none;
++  padding: 4px 10px;
++}
+diff --git a/kanban/web/src/editor/media/MediaViewport.test.tsx b/kanban/web/src/editor/media/MediaViewport.test.tsx
+index e8d3a1d5..93e1d554 100644
+--- a/kanban/web/src/editor/media/MediaViewport.test.tsx
++++ b/kanban/web/src/editor/media/MediaViewport.test.tsx
+@@ -519,4 +519,23 @@ describe('MediaViewport & Lightbox Components', () => {
+     const readout = screen.getByTestId('test-meta-wheel-zoom-readout');
+     expect(readout.textContent).toBe('125%');
+   });
++
++  it('renders fallback card with ?download=1 link when image fails to load', () => {
++    render(
++      <MediaViewport
++        src="attachment://att_broken_svg"
++        alt="Broken diagram"
++        safeFilename="diagram.svg"
++        testId="test-err"
++      />,
++    );
++
++    const img = screen.getByTestId('test-err-img');
++    fireEvent.error(img);
++
++    const fallback = screen.getByTestId('test-err-error');
++    expect(fallback.textContent).toContain('Unable to render media preview');
++    const dlLink = screen.getByTestId('test-err-error-download');
++    expect(dlLink.getAttribute('href')).toBe('/api/v1/attachments/broken_svg?download=1');
++  });
+ });
+diff --git a/kanban/web/src/editor/media/MediaViewport.tsx b/kanban/web/src/editor/media/MediaViewport.tsx
+index 8a82a608..d7c192de 100644
+--- a/kanban/web/src/editor/media/MediaViewport.tsx
++++ b/kanban/web/src/editor/media/MediaViewport.tsx
+@@ -80,6 +80,13 @@ export function MediaViewport({
+ 
+   const [transform, setTransform] = useState<TransformState>(INITIAL_TRANSFORM);
+   const [isLoaded, setIsLoaded] = useState(false);
++  const [hasError, setHasError] = useState(false);
++  const [prevSrc, setPrevSrc] = useState(effectiveSrc);
++  if (effectiveSrc !== prevSrc) {
++    setPrevSrc(effectiveSrc);
++    setHasError(false);
++    setIsLoaded(false);
++  }
+   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+   const [copyAnnounce, setCopyAnnounce] = useState('');
+ 
+@@ -93,6 +100,10 @@ export function MediaViewport({
+   const hasMovedRef = useRef(false);
+ 
+   const resolved = resolveMediaUrl(effectiveSrc, { airGapMode, resolveAttachmentUrl });
++  const downloadHref =
++    resolved.url.startsWith('/api/v1/attachments/') && !resolved.url.includes('download=')
++      ? `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}download=1`
++      : resolved.url;
+ 
+   // Apply CSSOM transform strictly to maintain CSP style-src 'self'
+   useEffect(() => {
+@@ -248,24 +259,49 @@ export function MediaViewport({
+         onPointerUp={handlePointerUp}
+         onPointerCancel={handlePointerUp}
+       >
+-        {!isLoaded && (
++        {!isLoaded && !hasError && (
+           <div className="media-viewport__skeleton" data-testid={`${testId}-skeleton`}>
+             Loading media...
+           </div>
+         )}
+ 
+-        <img
+-          ref={imgRef}
+-          src={resolved.url}
+-          alt={alt}
+-          loading="lazy"
+-          decoding="async"
+-          className={imgClasses}
+-          data-testid={`${testId}-img`}
+-          onLoad={() => {
+-            setIsLoaded(true);
+-          }}
+-        />
++        {hasError ? (
++          <div
++            className="media-viewport__error"
++            role="status"
++            data-testid={`${testId}-error`}
++          >
++            <span className="media-viewport__error-text">
++              Unable to render media preview{alt ? ` (${alt})` : ''}.
++            </span>
++            <a
++              download={cleanedFilename}
++              href={downloadHref}
++              className="media-btn media-viewport__error-download"
++              data-testid={`${testId}-error-download`}
++            >
++              Download {cleanedFilename}
++            </a>
++          </div>
++        ) : (
++          <img
++            ref={imgRef}
++            src={resolved.url}
++            alt={alt}
++            loading="lazy"
++            decoding="async"
++            className={imgClasses}
++            data-testid={`${testId}-img`}
++            onLoad={() => {
++              setIsLoaded(true);
++              setHasError(false);
++            }}
++            onError={() => {
++              setIsLoaded(true);
++              setHasError(true);
++            }}
++          />
++        )}
+       </div>
+ 
+       {/* Optional Alt text badge */}
+@@ -344,7 +380,7 @@ export function MediaViewport({
+         {/* Download Media Asset Button */}
+         <a
+           download={cleanedFilename}
+-          href={resolved.url}
++          href={downloadHref}
+           className="media-btn"
+           aria-label="Download media asset"
+           data-testid={`${testId}-download`}
+diff --git a/kanban/web/src/features/activity/ActivitySection.test.tsx b/kanban/web/src/features/activity/ActivitySection.test.tsx
+index 9d729bff..8804c9fd 100644
+--- a/kanban/web/src/features/activity/ActivitySection.test.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.test.tsx
+@@ -632,5 +632,46 @@ describe('ActivitySection', () => {
+       expect(cssContent).toContain('flex-wrap: wrap');
+       expect(cssContent).toContain('min-height: var(--tap-min, 44px)');
+     });
++
++    it('KAN-561: keeps CommentComposer active on Done/Cancelled issues and gates archived or VIEW-only issues', async () => {
++      const Wrapper = createWrapper();
++      const doneIssue: IssueDetail = {
++        ...mockIssue,
++        id: '01932e6b-0000-7000-8000-000000000999',
++        state: { id: 'st-done', name: 'Done', group: 'completed' },
++        issue_permissions: ['issue:view', 'issue:comment'],
++        archived_at: null,
++      };
++      const { rerender } = render(
++        <ActivitySection issue={doneIssue} currentUserId="u1" />,
++        { wrapper: Wrapper },
++      );
++      expect(await screen.findByTestId('comment-composer')).toBeDefined();
++      expect(screen.queryByTestId('activity-readonly-banner')).toBeNull();
++
++      // Archived issue -> read-only banner
++      rerender(
++        <ActivitySection
++          issue={{ ...doneIssue, archived_at: '2026-11-20T00:00:00Z' }}
++          currentUserId="u1"
++        />,
++      );
++      expect(screen.queryByTestId('comment-composer')).toBeNull();
++      expect(screen.getByTestId('activity-readonly-banner').textContent).toContain('archived');
++
++      // VIEW-only issue -> read-only banner
++      rerender(
++        <ActivitySection
++          issue={{
++            ...doneIssue,
++            archived_at: null,
++            issue_permissions: ['issue:view'],
++          }}
++          currentUserId="u1"
++        />,
++      );
++      expect(screen.queryByTestId('comment-composer')).toBeNull();
++      expect(screen.getByTestId('activity-readonly-banner').textContent).toContain('read-only');
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/activity/ActivitySection.tsx b/kanban/web/src/features/activity/ActivitySection.tsx
+index d05d9805..f66f6887 100644
+--- a/kanban/web/src/features/activity/ActivitySection.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.tsx
+@@ -12,6 +12,7 @@ import React, {
+ import { useLocation, useNavigate } from 'react-router';
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import type { IssueDetail } from '../drawer/slots';
++import { hasIssuePermission } from '../drawer/permissions';
+ import { qk } from '../../api/queryKeys';
+ import {
+   type ActivityTab,
+@@ -30,7 +31,7 @@ import './activity.css';
+ 
+ export interface ActivitySectionProps {
+   readonly issue: IssueDetail;
+-  readonly currentUserId?: string;
++  readonly currentUserId?: string | undefined;
+ }
+ 
+ const TABS: readonly {
+@@ -332,12 +333,25 @@ export function ActivitySection({
+         )}
+       </div>
+ 
+-      {/* Comment Composer */}
+-      <CommentComposer
+-        issueKey={issueKey}
+-        projectKey={projectKey}
+-        onSuccess={handleRefresh}
+-      />
++      {/* Comment Composer or Read-Only Banner */}
++      {!issue.archived_at && hasIssuePermission(issue, 'issue:comment') ? (
++        <CommentComposer
++          issueKey={issueKey}
++          issueId={issue.id ?? issue.object_id}
++          projectKey={projectKey}
++          onSuccess={handleRefresh}
++        />
++      ) : (
++        <div
++          className="activity-section__readonly-banner"
++          role="status"
++          data-testid="activity-readonly-banner"
++        >
++          {issue.archived_at
++            ? 'This work item is archived. Comments and attachments are read-only.'
++            : 'You have read-only access and cannot post comments on this work item.'}
++        </div>
++      )}
+     </section>
+   );
+ }
+diff --git a/kanban/web/src/features/activity/CommentComposer.test.tsx b/kanban/web/src/features/activity/CommentComposer.test.tsx
+index 33c8d4da..7a8b0372 100644
+--- a/kanban/web/src/features/activity/CommentComposer.test.tsx
++++ b/kanban/web/src/features/activity/CommentComposer.test.tsx
+@@ -960,5 +960,350 @@ describe('CommentComposer', () => {
+ 
+       uploadSpy.mockRestore();
+     });
++
++    it('KAN-561: supports preview-mode upload, in-flight status, drag-over, SVG XML paste, and dismissible ApiProblem detail', async () => {
++      let resolveUpload!: (v: { markdownUri: string; id: string }) => void;
++      const pendingUpload = new Promise<{ markdownUri: string; id: string }>((resolve) => {
++        resolveUpload = resolve;
++      });
++      const uploadSpy = vi
++        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++        .mockReturnValueOnce(pendingUpload)
++        .mockResolvedValueOnce({ markdownUri: 'attachment://att_svg_xml', id: 'att_svg_xml' })
++        .mockRejectedValueOnce(
++          new ApiProblem(422, { code: 'SVG_UNSAFE', detail: 'Unsafe SVG script stripped' }),
++        );
++
++      render(
++        <CommentComposer
++          issueKey="KAN-561"
++          issueId="01932e6b-0000-7000-8000-000000000561"
++          projectKey="KAN"
++        />,
++      );
++
++      // 1. Toggle to preview mode while uploading; submit is disabled and aria-live status shows
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      expect(screen.getByTestId('comment-preview')).toBeDefined();
++
++      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
++      const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'a[1].svg', {
++        type: 'image/svg+xml',
++      });
++      fireEvent.change(fileInput, { target: { files: [svgFile] } });
++
++      expect(screen.getByTestId('comment-upload-status').textContent).toBe('Uploading attachment...');
++      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Comment' }).disabled).toBe(true);
++      expect(uploadSpy).toHaveBeenCalledWith(
++        svgFile,
++        'KAN',
++        '01932e6b-0000-7000-8000-000000000561',
++      );
++
++      resolveUpload({ markdownUri: 'attachment://att_prev_1', id: 'att_prev_1' });
++
++      // Toggle back to raw textarea and verify escaped alt text was appended even from preview mode
++      await waitFor(() => {
++        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
++      });
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++      expect(textarea.value).toContain('![a\\[1\\].svg](attachment://att_prev_1)');
++
++      // 2. Drag over highlight and drag leave
++      const wrapper = textarea.parentElement;
++      expect(wrapper).not.toBeNull();
++      if (wrapper) {
++        fireEvent.dragOver(wrapper);
++        expect(wrapper.className).toContain('comment-composer__input-wrapper--drag-over');
++        fireEvent.dragLeave(wrapper);
++        expect(wrapper.className).not.toContain('comment-composer__input-wrapper--drag-over');
++      }
++
++      // 3. Paste standalone <svg> XML text uploads as pasted-diagram.svg
++      fireEvent.paste(textarea, {
++        clipboardData: {
++          files: [],
++          types: ['text/plain'],
++          getData: (type: string) =>
++            type === 'text/plain'
++              ? '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
++              : '',
++        },
++      });
++
++      await waitFor(() => {
++        expect(textarea.value).toContain('![pasted-diagram.svg](attachment://att_svg_xml)');
++      });
++
++      // 4. ApiProblem.detail renders in dismissible role="alert" banner
++      fireEvent.change(fileInput, { target: { files: [svgFile] } });
++      const alert = await screen.findByRole('alert');
++      expect(alert.textContent).toContain('Unsafe SVG script stripped');
++      fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
++      expect(screen.queryByRole('alert')).toBeNull();
++
++      uploadSpy.mockRestore();
++    });
++
++    it('KAN-561: covers mobile overflow menu actions and outside-click close', () => {
++      const origWidth = window.innerWidth;
++      try {
++        window.innerWidth = 390;
++        render(<CommentComposer issueKey="KAN-561" projectKey="KAN" />);
++
++        const overflowBtn = screen.getByTestId('composer-overflow-btn');
++        fireEvent.click(overflowBtn);
++        fireEvent.click(screen.getByRole('menuitem', { name: 'Insert code' }));
++
++        fireEvent.click(overflowBtn);
++        fireEvent.click(screen.getByRole('menuitem', { name: 'Insert table' }));
++
++        fireEvent.click(overflowBtn);
++        fireEvent.click(screen.getByRole('menuitem', { name: 'Attach media, SVG, or PDF' }));
++
++        fireEvent.click(overflowBtn);
++        fireEvent.click(screen.getByRole('menuitem', { name: 'Insert Mermaid diagram' }));
++
++        fireEvent.click(overflowBtn);
++        fireEvent.click(screen.getByRole('menuitem', { name: 'Raw markdown source view' }));
++        expect(screen.getByTestId('comment-preview')).toBeDefined();
++
++        fireEvent.click(overflowBtn);
++        fireEvent.mouseDown(document.body);
++        expect(screen.queryByRole('menu')).toBeNull();
++
++        window.innerWidth = 1024;
++        fireEvent(window, new Event('resize'));
++      } finally {
++        window.innerWidth = origWidth;
++      }
++    });
++
++    it('KAN-561: covers preview append with existing draft, PDF upload in preview, and submit guard while uploading', async () => {
++      let resolveUpload!: (v: { markdownUri: string; id: string }) => void;
++      const pendingUpload = new Promise<{ markdownUri: string; id: string }>((resolve) => {
++        resolveUpload = resolve;
++      });
++      const uploadSpy = vi
++        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++        .mockReturnValueOnce(pendingUpload)
++        .mockRejectedValueOnce(new ApiProblem(422, {}));
++
++      render(<CommentComposer issueKey="KAN-561" projectKey="KAN" initialValue="Existing line" />);
++      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++
++      // Start PDF upload via file input and attempt Ctrl+Enter submit while uploading
++      const pdfFile = new File(['%PDF-1.4'], 'spec.pdf', { type: 'application/pdf' });
++      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
++
++      // Switch to preview while upload resolves so insertTextAtCursor takes non-textarea branch on non-empty draft
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      fireEvent.change(fileInput, { target: { files: [pdfFile] } });
++
++      // While uploading, Ctrl+Enter on textarea (switch back first or click disabled button)
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      const ta2 = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++      fireEvent.keyDown(ta2, { key: 'Enter', ctrlKey: true });
++      expect(mockCreateComment).not.toHaveBeenCalled();
++
++      // Switch back to preview before resolving so fallback branch runs on existing draft
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      resolveUpload({ markdownUri: 'attachment://att_pdf_9', id: 'att_pdf_9' });
++      await waitFor(() => {
++        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
++      });
++
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      const ta3 = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++      expect(ta3.value).toContain('Existing line\n\n[spec.pdf](attachment://att_pdf_9)');
++
++      // Empty ApiProblem detail fallback
++      fireEvent.change(fileInput, { target: { files: [pdfFile] } });
++      const alert = await screen.findByRole('alert');
++      expect(alert.textContent).toBeTruthy();
++
++      uploadSpy.mockRestore();
++      expect(textarea).toBeDefined();
++    });
++
++    it('KAN-561: covers attachment >25MB limit, generic upload error, empty markdownUri fallback, and drop/paste ignore branches', async () => {
++      const uploadSpy = vi
++        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++        .mockResolvedValueOnce({ markdownUri: '', id: 'att_fallback_7' })
++        .mockResolvedValueOnce({ markdownUri: 'attachment://att_pdf_ext', id: 'att_pdf_ext' })
++        .mockRejectedValueOnce(new Error('Network offline'));
++
++      render(<CommentComposer issueKey="KAN-561" projectKey="KAN" issueId="iss-561" />);
++      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
++
++      // 1. Oversized file (>25MB) shows limit alert
++      const oversized = { name: 'huge.png', type: 'image/png', size: 26 * 1024 * 1024 } as File;
++      fireEvent.change(fileInput, { target: { files: [oversized] } });
++      const limitAlert = await screen.findByRole('alert');
++      expect(limitAlert.textContent).toContain('25 MB');
++
++      // 2. Empty file input change is a no-op
++      fireEvent.change(fileInput, { target: { files: [] } });
++
++      // 3. Drop with empty files and unsupported file is a no-op
++      const wrapper = textarea.closest('.comment-composer__input-wrapper');
++      expect(wrapper).not.toBeNull();
++      if (wrapper) {
++        fireEvent.dragOver(wrapper, { dataTransfer: { files: [] } });
++        fireEvent.dragLeave(wrapper);
++        fireEvent.drop(wrapper, { dataTransfer: { files: [] } });
++        fireEvent.drop(wrapper, {
++          dataTransfer: { files: [new File(['abc'], 'notes.txt', { type: 'text/plain' })] },
++        });
++      }
++
++      // 4. Empty markdownUri falls back to attachment://${id}
++      const pngFile = new File(['png'], 'shot.png', { type: 'image/png' });
++      fireEvent.change(fileInput, { target: { files: [pngFile] } });
++      await waitFor(() => {
++        expect(textarea.value).toContain('![shot.png](attachment://att_fallback_7)');
++      });
++
++      // 5. Paste .pdf by filename with empty MIME type
++      const pdfNoMime = new File(['%PDF'], 'report.PDF', { type: '' });
++      fireEvent.paste(textarea, {
++        clipboardData: { files: [pdfNoMime], getData: () => '' },
++      });
++      await waitFor(() => {
++        expect(textarea.value).toContain('[report.PDF](attachment://att_pdf_ext)');
++      });
++
++      // 6. Paste unsupported file falls through without upload
++      fireEvent.paste(textarea, {
++        clipboardData: {
++          files: [new File(['x'], 'ignored.bin', { type: 'application/octet-stream' })],
++          getData: () => '',
++        },
++      });
++
++      // 7. Generic non-ApiProblem error fallback
++      fireEvent.change(fileInput, { target: { files: [pngFile] } });
++      const errAlert = await screen.findByRole('alert');
++      expect(errAlert.textContent).toContain('Attachment upload failed');
++
++      uploadSpy.mockRestore();
++    });
++
++    it('KAN-561: covers empty/newline preview insert branches, reply/edit labels, cancel, and 412/generic submit errors', async () => {
++      const uploadSpy = vi
++        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++        .mockResolvedValueOnce({ markdownUri: 'attachment://att_empty', id: 'att_empty' })
++        .mockResolvedValueOnce({ markdownUri: 'attachment://att_nl', id: 'att_nl' });
++      mockCreateComment
++        .mockRejectedValueOnce(new ApiProblem(412, { detail: 'Conflict' }))
++        .mockRejectedValueOnce(new Error(''));
++
++      const onCancel = vi.fn();
++      render(<CommentComposer issueKey="KAN-561" projectKey="KAN" parentCommentId="c-parent" onCancel={onCancel} />);
++
++      expect(screen.getByRole('button', { name: 'Reply' })).toBeDefined();
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++
++      // Empty draft preview insert
++      const fileInput = screen.getByTestId<HTMLInputElement>('comment-file-input');
++      const pngFile = new File(['png'], 'empty.png', { type: 'image/png' });
++      fireEvent.change(fileInput, { target: { files: [pngFile] } });
++      await waitFor(() => {
++        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
++      });
++
++      // Switch to edit mode, append trailing newline, back to preview, upload again (endsWith '\n' branch)
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++      expect(ta.value).toBe('![empty.png](attachment://att_empty)');
++      fireEvent.change(ta, { target: { value: 'line1\n' } });
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      fireEvent.change(fileInput, { target: { files: [pngFile] } });
++      await waitFor(() => {
++        expect(screen.getByTestId('comment-upload-status').textContent).toBe('');
++      });
++
++      // Switch back, verify endsWith('\n') join, submit 412 & generic Error('') & Cancel
++      fireEvent.click(screen.getByTestId('comment-tool-raw'));
++      const taAfter = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++      expect(taAfter.value).toBe('line1\n![empty.png](attachment://att_nl)');
++
++      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
++      expect(await screen.findByText(/edited elsewhere/i)).toBeDefined();
++
++      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
++      expect(await screen.findByText('Failed to submit comment.')).toBeDefined();
++
++      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
++      expect(onCancel).toHaveBeenCalledTimes(1);
++
++      uploadSpy.mockRestore();
++    });
++
++    it('KAN-561: covers visualViewport keyboard inset listener and isEditing ApiProblem error fallback', async () => {
++      const listeners: Record<string, (() => void)[]> = {};
++      const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
++      Object.defineProperty(window, 'visualViewport', {
++        configurable: true,
++        value: {
++          height: 500,
++          addEventListener: (ev: string, fn: () => void) => {
++            listeners[ev] = listeners[ev] ?? [];
++            listeners[ev].push(fn);
++          },
++          removeEventListener: vi.fn(),
++        },
++      });
++      const mockPatchComment = vi.spyOn(
++        await import('./activityApi'),
++        'patchComment',
++      ).mockRejectedValueOnce(new ApiProblem(500, { detail: 'Server error on edit' }));
++
++      try {
++        const { unmount } = render(
++          <CommentComposer
++            issueKey="KAN-561"
++            projectKey="KAN"
++            isEditing={true}
++            commentId="c-edit-1"
++            etag='"etag-1"'
++            initialValue="edited text"
++          />,
++        );
++        for (const fn of listeners.resize ?? []) fn();
++        for (const fn of listeners.scroll ?? []) fn();
++
++        fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
++        expect(await screen.findByText('Server error on edit')).toBeDefined();
++
++        // Click desktop Insert table button and paste non-SVG plain text
++        fireEvent.click(screen.getByRole('button', { name: 'Insert table' }));
++        const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Write a comment' });
++        fireEvent.paste(ta, { clipboardData: { files: [], getData: () => 'plain text not svg' } });
++        fireEvent.change(ta, { target: { value: 'abc\n\n' } });
++        ta.setSelectionRange(5, 5);
++        fireEvent.click(screen.getByRole('button', { name: 'Insert Mermaid diagram' }));
++        ta.setSelectionRange(0, 3);
++        fireEvent.click(screen.getByRole('button', { name: 'Insert link' }));
++
++        const titleSpy = vi
++          .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++          .mockRejectedValueOnce(new ApiProblem(400, { title: 'Title Only Problem' }));
++        const fi = screen.getByTestId<HTMLInputElement>('comment-file-input');
++        fireEvent.change(fi, { target: { files: [new File(['x'], 't.png', { type: 'image/png' })] } });
++        expect(await screen.findByText('Title Only Problem')).toBeDefined();
++        titleSpy.mockRestore();
++        unmount();
++      } finally {
++        mockPatchComment.mockRestore();
++        if (origVv) {
++          Object.defineProperty(window, 'visualViewport', origVv);
++        } else {
++          delete (window as unknown as { visualViewport?: unknown }).visualViewport;
++        }
++      }
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/activity/CommentComposer.tsx b/kanban/web/src/features/activity/CommentComposer.tsx
+index 24d44432..c6283095 100644
+--- a/kanban/web/src/features/activity/CommentComposer.tsx
++++ b/kanban/web/src/features/activity/CommentComposer.tsx
+@@ -35,6 +35,7 @@ export const MAX_COMMENT_BYTES = 262144;
+ 
+ export interface CommentComposerProps {
+   readonly issueKey: string;
++  readonly issueId?: string | undefined;
+   readonly projectKey: string;
+   readonly parentCommentId?: string | null | undefined;
+   readonly initialValue?: string | undefined;
+@@ -46,6 +47,20 @@ export interface CommentComposerProps {
+   readonly placeholder?: string | undefined;
+ }
+ 
++function escapeMarkdownAlt(name: string): string {
++  return name.replace(/[[\]]/g, '\\$&');
++}
++
++function isStandaloneSvgXml(text: string): boolean {
++  const trimmed = text.trim();
++  if (!trimmed.toLowerCase().endsWith('</svg>')) {
++    return false;
++  }
++  return /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(
++    trimmed,
++  );
++}
++
+ export function getUtf8ByteLength(str: string): number {
+   return new TextEncoder().encode(str).length;
+ }
+@@ -86,6 +101,7 @@ export function formatMentionWarning(unauthorized: readonly { readonly handle: s
+ 
+ export function CommentComposer({
+   issueKey,
++  issueId,
+   projectKey,
+   parentCommentId = null,
+   initialValue = '',
+@@ -99,6 +115,9 @@ export function CommentComposer({
+   const [draft, setDraft] = useState(initialValue);
+   const [errorText, setErrorText] = useState<string | null>(null);
+   const [isSubmitting, setIsSubmitting] = useState(false);
++  const [uploadingCount, setUploadingCount] = useState(0);
++  const [isDragOver, setIsDragOver] = useState(false);
++  const isUploading = uploadingCount > 0;
+ 
+   // 409 safe-mention warning state
+   const [mentionWarning, setMentionWarning] = useState<MentionAccessWarning | null>(null);
+@@ -192,8 +211,15 @@ export function CommentComposer({
+ 
+   const insertTextAtCursor = (beforeInsert: string, afterInsert = '', placeholderText = ''): void => {
+     const textarea = textareaRef.current;
+-    /* v8 ignore next */
+-    if (!textarea) return;
++    if (!textarea) {
++      const fallbackText = `${beforeInsert}${placeholderText}${afterInsert}`;
++      setDraft((prev) => {
++        if (!prev) return fallbackText;
++        return prev.endsWith('\n') ? `${prev}${fallbackText}` : `${prev}\n\n${fallbackText}`;
++      });
++      setErrorText(null);
++      return;
++    }
+ 
+     const start = textarea.selectionStart;
+     const end = textarea.selectionEnd;
+@@ -302,6 +328,9 @@ export function CommentComposer({
+   };
+ 
+   const handleSubmit = async (acknowledgedPrincipals?: readonly string[]): Promise<void> => {
++    if (isUploading) {
++      return;
++    }
+     const trimmed = draft.trim();
+     if (!trimmed) {
+       setErrorText('Comment cannot be empty.');
+@@ -359,24 +388,40 @@ export function CommentComposer({
+     }
+   };
+ 
+-  const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
+-    const file = e.target.files?.[0];
+-    if (!file) return;
++  const uploadFileAndInsert = async (file: File): Promise<void> => {
+     if (file.size > MAX_ATTACHMENT_BYTES) {
+       setErrorText('Attachment exceeds 25 MB limit');
+       return;
+     }
+     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
++    setUploadingCount((c) => c + 1);
++    setErrorText(null);
+     try {
+-      const result = await defaultUploadAttachment(file, projectKey);
++      const result = await defaultUploadAttachment(file, projectKey, issueId);
+       const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
++      const safeAlt = escapeMarkdownAlt(file.name);
+       if (isPdf) {
+-        insertTextAtCursor(`[${file.name}](${targetUri})`, '', '');
++        insertTextAtCursor(`[${safeAlt}](${targetUri})`, '', '');
+       } else {
+-        insertTextAtCursor(`![${file.name}](${targetUri})`, '', '');
++        insertTextAtCursor(`![${safeAlt}](${targetUri})`, '', '');
++      }
++    } catch (err: unknown) {
++      if (err instanceof ApiProblem) {
++        const problemMsg = err.detail ?? err.title ?? err.message;
++        setErrorText(problemMsg !== '' ? problemMsg : 'Attachment upload failed');
++      } else {
++        setErrorText('Attachment upload failed');
+       }
+-    } catch {
+-      setErrorText('Attachment upload failed');
++    } finally {
++      setUploadingCount((c) => Math.max(0, c - 1));
++    }
++  };
++
++  const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
++    const file = e.target.files?.[0];
++    if (!file) return;
++    try {
++      await uploadFileAndInsert(file);
+     } finally {
+       e.target.value = '';
+     }
+@@ -394,23 +439,7 @@ export function CommentComposer({
+         f.name.toLowerCase().endsWith('.pdf'),
+     );
+     if (!file) return;
+-    if (file.size > MAX_ATTACHMENT_BYTES) {
+-      setErrorText('Attachment exceeds 25 MB limit');
+-      return;
+-    }
+-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+-    void defaultUploadAttachment(file, projectKey)
+-      .then((result) => {
+-        const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
+-        if (isPdf) {
+-          insertTextAtCursor(`[${file.name}](${targetUri})`, '', '');
+-        } else {
+-          insertTextAtCursor(`![${file.name}](${targetUri})`, '', '');
+-        }
+-      })
+-      .catch(() => {
+-        setErrorText('Attachment upload failed');
+-      });
++    void uploadFileAndInsert(file);
+   };
+ 
+   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+@@ -428,28 +457,23 @@ export function CommentComposer({
+       );
+       if (file) {
+         e.preventDefault();
+-        if (file.size > MAX_ATTACHMENT_BYTES) {
+-          setErrorText('Attachment exceeds 25 MB limit');
+-          return;
+-        }
+-        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+-        void defaultUploadAttachment(file, projectKey)
+-          .then((result) => {
+-            const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
+-            if (isPdf) {
+-              insertTextAtCursor(`[${file.name}](${targetUri})`, '', '');
+-            } else {
+-              insertTextAtCursor(`![${file.name}](${targetUri})`, '', '');
+-            }
+-          })
+-          .catch(() => {
+-            setErrorText('Attachment upload failed');
+-          });
++        void uploadFileAndInsert(file);
+         return;
+       }
+     }
+ 
+-    // 2. Rich HTML paste
++    // 2. Standalone SVG XML paste
++    const plainText = clipboardData.getData('text/plain');
++    if (plainText && isStandaloneSvgXml(plainText)) {
++      e.preventDefault();
++      const svgFile = new File([plainText.trim()], 'pasted-diagram.svg', {
++        type: 'image/svg+xml',
++      });
++      void uploadFileAndInsert(svgFile);
++      return;
++    }
++
++    // 3. Rich HTML paste
+     const html = clipboardData.getData('text/html');
+     if (html && html.trim() !== '') {
+       e.preventDefault();
+@@ -703,9 +727,18 @@ export function CommentComposer({
+ 
+       {/* Editor Box */}
+       <div
+-        className="comment-composer__input-wrapper"
+-        onDragOver={(e) => { e.preventDefault(); }}
+-        onDrop={handleDrop}
++        className={`comment-composer__input-wrapper${isDragOver ? ' comment-composer__input-wrapper--drag-over' : ''}`}
++        onDragOver={(e) => {
++          e.preventDefault();
++          setIsDragOver(true);
++        }}
++        onDragLeave={() => {
++          setIsDragOver(false);
++        }}
++        onDrop={(e) => {
++          setIsDragOver(false);
++          handleDrop(e);
++        }}
+       >
+         {isPreview ? (
+           <div className="comment-composer__preview" data-testid="comment-preview">
+@@ -818,18 +851,34 @@ export function CommentComposer({
+       {/* Standard Error Alert */}
+       {errorText && (
+         <div role="alert" className="comment-composer__error-alert">
+-          {errorText}
++          <span className="comment-composer__error-text">{errorText}</span>
++          <button
++            type="button"
++            className="comment-composer__error-dismiss"
++            aria-label="Dismiss error"
++            onClick={() => {
++              setErrorText(null);
++            }}
++          />
+         </div>
+       )}
+ 
+       {/* Action Footer */}
+       <div className="comment-composer__footer">
++        <span
++          className="comment-composer__upload-status"
++          role="status"
++          aria-live="polite"
++          data-testid="comment-upload-status"
++        >
++          {isUploading ? 'Uploading attachment...' : ''}
++        </span>
+         {onCancel && (
+           <button
+             type="button"
+             className="composer-cancel-btn"
+             onClick={onCancel}
+-            disabled={isSubmitting}
++            disabled={isSubmitting || isUploading}
+           >
+             Cancel
+           </button>
+@@ -838,7 +887,7 @@ export function CommentComposer({
+           type="button"
+           className="composer-submit-btn"
+           onClick={() => { void handleSubmit(); }}
+-          disabled={isSubmitting}
++          disabled={isSubmitting || isUploading}
+         >
+           {isSubmitting ? 'Saving...' : isEditing ? 'Save Changes' : parentCommentId ? 'Reply' : 'Comment'}
+         </button>
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+index b9ae16fc..a2d31ad7 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+@@ -182,5 +182,66 @@ describe('SafeMarkdownPreview', () => {
+       expect(mermaidEl.getAttribute('data-lang')).toBe('mermaid');
+       expect(screen.queryByTestId('mermaid-block-toggle-btn')).toBeNull();
+     });
++
++    it('renders fenced svg blocks via createSafeSvgBlobUrl and handles invalid svg safely', () => {
++      const md = [
++        '```svg',
++        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
++        '```',
++      ].join('\n');
++      render(<SafeMarkdownPreview markdown={md} />);
++      const img = screen.getByTestId('safe-md-svg-0-img');
++      expect(img.getAttribute('src')).toMatch(/^blob:/);
++      expect(img.getAttribute('src')).not.toContain('data:image/svg+xml');
++
++      const badMd = ['```svg', '<svg><unclosed', '```'].join('\n');
++      const { unmount } = render(<SafeMarkdownPreview markdown={badMd} />);
++      expect(screen.getByTestId('safe-md-svg-0-error')).toBeDefined();
++      unmount();
++    });
++
++    it('renders h1 through h6 headings and unmounts valid svg blob safely', () => {
++      const headingsMd = ['# H1', '## H2', '### H3', '#### H4', '##### H5', '###### H6', '```svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>', '```'].join('\n');
++      const { unmount } = render(<SafeMarkdownPreview markdown={headingsMd} />);
++      for (const h of ['H1', 'H2', 'H3', 'H4', 'H5', '######']) {
++        if (h !== '######') expect(screen.getByText(h)).toBeDefined();
++      }
++      expect(screen.getByText('H6')).toBeDefined();
++      unmount();
++    });
++
++    it('switches between ul, ol, headings, plain paragraphs, and pdf/http/unsafe links cleanly', () => {
++      const md = [
++        '- ul item',
++        'plain line right after ul',
++        '- another ul',
++        '1. ol directly after ul',
++        '- ul directly after ol',
++        '# Heading after list',
++        'Para line',
++        '# Heading after para',
++        '[spec.pdf](attachment://att_1) [site](https://example.com) [xss](javascript:alert(1)) ![bad](javascript:alert(2))',
++      ].join('\n');
++      const { container } = render(<SafeMarkdownPreview markdown={md} />);
++      expect(container.querySelectorAll('ul')).toHaveLength(3);
++      expect(container.querySelectorAll('ol')).toHaveLength(1);
++      expect(container.querySelectorAll('h1')).toHaveLength(2);
++      expect(container.querySelector('a[href="https://example.com"]')).not.toBeNull();
++      expect(container.textContent).toContain('plain line right after ul');
++      expect(container.textContent).toContain('xss');
++      expect(container.textContent).toContain('bad');
++
++      try {
++        registerCommentBodyRenderer(() => <span data-testid="custom-r">Custom</span>);
++        render(<SafeMarkdownPreview markdown="hello" />);
++        expect(screen.getByTestId('custom-r')).toBeDefined();
++
++        registerCommentBodyRenderer(() => null);
++        const { container: fb } = render(<SafeMarkdownPreview markdown="fallback text" />);
++        expect(fb.textContent).toContain('fallback text');
++      } finally {
++        registerCommentBodyRenderer(null);
++      }
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+index 3682527a..518d4644 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+@@ -4,8 +4,9 @@
+  * Exposes registerCommentBodyRenderer for future Phase 3C rich extensions.
+  */
+ 
+-import React, { type JSX, type ReactNode } from 'react';
++import React, { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+ import { MediaViewport } from '../../editor/media/MediaViewport';
++import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
+ import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
+ import { resolveMediaUrl } from '../../editor/media/mediaUrlResolver';
+ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
+@@ -140,6 +141,49 @@ export function renderInlineContent(text: string, keyPrefix: string): ReactNode[
+   return nodes;
+ }
+ 
++interface SafeSvgFenceBlockProps {
++  readonly rawSvg: string;
++  readonly testId: string;
++}
++
++function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Element {
++  const initialResult = useMemo(() => createSafeSvgBlobUrl(rawSvg), [rawSvg]);
++  const [svgResult, setSvgResult] = useState(initialResult);
++
++  useEffect(() => {
++    let active = true;
++    const next = createSafeSvgBlobUrl(rawSvg);
++    void Promise.resolve().then(() => {
++      if (active) {
++        setSvgResult(next);
++      }
++    });
++    return () => {
++      active = false;
++      if (next.ok) {
++        next.revoke();
++      }
++    };
++  }, [rawSvg]);
++
++  if (!svgResult.ok) {
++    return (
++      <div className="media-airgap-placeholder" role="alert" data-testid={`${testId}-error`}>
++        <span>Unsafe or invalid SVG ({svgResult.error}): {svgResult.message}</span>
++      </div>
++    );
++  }
++
++  return (
++    <MediaViewport
++      src={svgResult.blobUrl}
++      rawSource={rawSvg}
++      safeFilename="diagram.svg"
++      testId={testId}
++    />
++  );
++}
++
+ export function SafeMarkdownPreview({
+   markdown,
+   className = 'safe-md-preview',
+@@ -315,12 +359,10 @@ export function SafeMarkdownPreview({
+           );
+         } else if (codeLang === 'svg') {
+           const rawSvg = codeLines.join('\n');
+-          const dataUri = `data:image/svg+xml;utf8,${encodeURIComponent(rawSvg)}`;
+           blocks.push(
+-            <MediaViewport
++            <SafeSvgFenceBlock
+               key={`svg-${String(blockIdx++)}`}
+-              src={dataUri}
+-              rawSource={rawSvg}
++              rawSvg={rawSvg}
+               testId={`safe-md-svg-${String(blockIdx)}`}
+             />,
+           );
+diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
+index ba7dd302..72bb561e 100644
+--- a/kanban/web/src/features/activity/activity.css
++++ b/kanban/web/src/features/activity/activity.css
+@@ -715,12 +715,58 @@
+ }
+ 
+ .comment-composer__error-alert {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
+   padding: 8px 12px;
+-  background: rgba(239, 68, 68, 0.1);
+-  border: 1px solid rgba(239, 68, 68, 0.3);
++  background: rgba(239, 68, 68, 0.12);
++  border: 1px solid rgba(239, 68, 68, 0.35);
+   border-radius: var(--radius-md, 6px);
+   font-size: 13px;
+-  color: #f87171;
++  color: var(--danger-fg, #dc2626);
++}
++
++.comment-composer__error-dismiss {
++  background: transparent;
++  border: 1px solid currentColor;
++  border-radius: var(--radius-sm, 4px);
++  color: inherit;
++  cursor: pointer;
++  width: 22px;
++  height: 22px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 0;
++  flex-shrink: 0;
++}
++
++.comment-composer__error-dismiss::before {
++  content: "\00d7";
++  font-size: 14px;
++  line-height: 1;
++}
++
++.comment-composer__input-wrapper--drag-over {
++  outline: 2px dashed var(--accent-primary, #3b82f6);
++  outline-offset: -2px;
++  background: var(--bg-hover, rgba(59, 130, 246, 0.08));
++}
++
++.comment-composer__upload-status {
++  margin-right: auto;
++  font-size: 12px;
++  color: var(--fg-muted, #64748b);
++}
++
++.activity-section__readonly-banner {
++  padding: 10px 14px;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  background: var(--bg-surface-raised);
++  color: var(--fg-secondary);
++  font-size: 13px;
+ }
+ 
+ .comment-composer__footer {
+diff --git a/kanban/web/src/features/activity/activityApi.test.ts b/kanban/web/src/features/activity/activityApi.test.ts
+index 1533054d..d66072cc 100644
+--- a/kanban/web/src/features/activity/activityApi.test.ts
++++ b/kanban/web/src/features/activity/activityApi.test.ts
+@@ -242,7 +242,7 @@ describe('activityApi', () => {
+ 
+     it('covers preflight fallback response with body error when mutation returns undefined', async () => {
+       global.fetch = vi.fn().mockImplementation((url: string) => {
+-        if (url.includes('/csrf-preflight')) {
++        if (url.includes('/api/v1/auth/session')) {
+           return Promise.resolve({
+             ok: false,
+             status: 500,
+@@ -254,5 +254,111 @@ describe('activityApi', () => {
+ 
+       await expect(createComment('KAN-1', { body_markdown: 'hello' })).rejects.toThrow(ApiProblem);
+     });
++
++    it('retries mutation once after refreshing CSRF token on 403 CSRF_REJECTED (code, error, detail, title)', async () => {
++      for (const payload of [
++        { code: 'CSRF_REJECTED', detail: 'Invalid CSRF token' },
++        { error: 'CSRF_REJECTED' },
++        { detail: 'Missing csrf header' },
++        { title: 'CSRF Validation Failed' },
++      ]) {
++        document.cookie = 'kb_csrf=stale-tok; Path=/';
++        let postCount = 0;
++        global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
++          if (url === '/api/v1/auth/session') {
++            return Promise.resolve({
++              ok: true,
++              status: 200,
++              json: () => Promise.resolve({ csrf_token: 'fresh-tok' }),
++            });
++          }
++          postCount += 1;
++          const headers = (init?.headers ?? {}) as Record<string, string>;
++          if (postCount === 1) {
++            expect(headers['X-CSRF-Token']).toBe('stale-tok');
++            return Promise.resolve({
++              ok: false,
++              status: 403,
++              clone: () => ({ json: () => Promise.resolve(payload) }),
++              json: () => Promise.resolve(payload),
++            });
++          }
++          expect(headers['X-CSRF-Token']).toBe('fresh-tok');
++          return Promise.resolve({
++            ok: true,
++            status: 201,
++            json: () => Promise.resolve({ id: 'c-retried', body_markdown: 'ok' }),
++          });
++        });
++
++        const created = await createComment('KAN-1', { body_markdown: 'ok' });
++        expect(created.id).toBe('c-retried');
++        expect(postCount).toBe(2);
++      }
++    });
++
++    it('does not retry 403 when response is null body, non-CSRF, clone json fails, or session refresh yields no token', async () => {
++      document.cookie = 'kb_csrf=valid-tok; Path=/';
++      for (const body of [null, { code: 'INSUFFICIENT_CAPABILITY', detail: 'Forbidden' }]) {
++        global.fetch = vi.fn().mockResolvedValueOnce({
++          ok: false,
++          status: 403,
++          clone: () => ({ json: () => Promise.resolve(body) }),
++          json: () => Promise.resolve(body),
++        });
++        await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
++      }
++
++      global.fetch = vi.fn().mockResolvedValueOnce({
++        ok: false,
++        status: 403,
++        clone: () => ({
++          json: () => Promise.reject(new Error('bad json')),
++        }),
++        json: () => Promise.resolve({ detail: 'bad json' }),
++      });
++
++      await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
++
++      global.fetch = vi.fn().mockImplementation((url: string) => {
++        if (url === '/api/v1/auth/session') {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () => Promise.resolve({}),
++          });
++        }
++        return Promise.resolve({
++          ok: false,
++          status: 403,
++          clone: () => ({ json: () => Promise.resolve({ code: 'CSRF_REJECTED' }) }),
++          json: () => Promise.resolve({ code: 'CSRF_REJECTED' }),
++        });
++      });
++      await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
++
++      // Retry when session returns token but retry fetch returns undefined (keeps original 403)
++      let calls = 0;
++      global.fetch = vi.fn().mockImplementation((url: string) => {
++        if (url === '/api/v1/auth/session') {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () => Promise.resolve({ csrf_token: 'fresh-2' }),
++          });
++        }
++        calls += 1;
++        if (calls === 1) {
++          return Promise.resolve({
++            ok: false,
++            status: 403,
++            clone: () => ({ json: () => Promise.resolve({ code: 'CSRF_REJECTED' }) }),
++            json: () => Promise.resolve({ code: 'CSRF_REJECTED' }),
++          });
++        }
++        return Promise.resolve(undefined);
++      });
++      await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/activity/activityApi.ts b/kanban/web/src/features/activity/activityApi.ts
+index 7f46e97e..d7a13c99 100644
+--- a/kanban/web/src/features/activity/activityApi.ts
++++ b/kanban/web/src/features/activity/activityApi.ts
+@@ -151,40 +151,89 @@ interface MutateInit extends Omit<RequestInit, 'headers'> {
+   headers?: Record<string, string>;
+ }
+ 
+-async function mutateWithCsrf(url: string, init: MutateInit): Promise<Response> {
+-  let csrfToken = getActivityCsrfToken();
++async function refreshCsrfTokenFromSession(): Promise<{
++  token: string | null;
++  preflightOk: boolean;
++  preflightStatus: number;
++  preflightBody: unknown;
++  preflightBodyError: Error | undefined;
++}> {
++  let token: string | null = null;
+   let preflightOk = false;
+   let preflightStatus = 500;
+   let preflightBody: unknown;
+   let preflightBodyError: Error | undefined;
+-
+-  if (!csrfToken) {
++  try {
++    const preflightResponse = await fetch('/api/v1/auth/session', {
++      method: 'GET',
++      headers: { Accept: 'application/json' },
++      credentials: 'same-origin',
++    });
++    preflightOk = preflightResponse.ok;
++    preflightStatus = preflightResponse.status;
+     try {
+-      const preflightResponse = await fetch('/api/v1/auth/session', {
+-        method: 'GET',
+-        headers: { Accept: 'application/json' },
+-        credentials: 'same-origin',
+-      });
+-      preflightOk = preflightResponse.ok;
+-      preflightStatus = preflightResponse.status;
+-      try {
+-        preflightBody = await preflightResponse.json();
+-      } catch (err) {
+-        preflightBodyError = err as Error;
+-      }
+-      const token = (preflightBody as { csrf_token?: string } | undefined)?.csrf_token;
+-      if (token) {
+-        csrfToken = token;
+-        cachedCsrfToken = token;
+-        if (typeof document !== 'undefined') {
+-          document.cookie = `kb_csrf=${encodeURIComponent(token)}; Path=/; SameSite=Lax`;
++      preflightBody = await preflightResponse.json();
++    } catch (err) {
++      preflightBodyError = err as Error;
++    }
++    const fetchedToken = (preflightBody as { csrf_token?: string } | undefined)?.csrf_token;
++    if (fetchedToken) {
++      token = fetchedToken;
++      cachedCsrfToken = fetchedToken;
++      if (typeof document !== 'undefined') {
++        const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
++        if (!isHttps) {
++          document.cookie = `kb_csrf=${encodeURIComponent(fetchedToken)}; Path=/; SameSite=Strict`;
+         }
+-      } else {
+-        csrfToken = getActivityCsrfToken();
+       }
+-    } catch {
+-      // Ignore preflight network failure and proceed with mutation
++    } else {
++      token = getActivityCsrfToken();
++    }
++  } catch {
++    // Ignore preflight network failure and proceed with mutation
++  }
++  return { token, preflightOk, preflightStatus, preflightBody, preflightBodyError };
++}
++
++async function isCsrfRejectedResponse(res: Response): Promise<boolean> {
++  if (res.status !== 403 || typeof res.clone !== 'function') {
++    return false;
++  }
++  try {
++    const body = (await res.clone().json()) as {
++      code?: unknown;
++      error?: unknown;
++      detail?: unknown;
++      title?: unknown;
++    } | null;
++    if (!body || typeof body !== 'object') {
++      return false;
+     }
++    return (
++      body.code === 'CSRF_REJECTED' ||
++      body.error === 'CSRF_REJECTED' ||
++      (typeof body.detail === 'string' && body.detail.toLowerCase().includes('csrf')) ||
++      (typeof body.title === 'string' && body.title.includes('CSRF'))
++    );
++  } catch {
++    return false;
++  }
++}
++
++async function mutateWithCsrf(url: string, init: MutateInit): Promise<Response> {
++  let csrfToken = getActivityCsrfToken();
++  let preflightOk = false;
++  let preflightStatus = 500;
++  let preflightBody: unknown;
++  let preflightBodyError: Error | undefined;
++
++  if (!csrfToken) {
++    const preflight = await refreshCsrfTokenFromSession();
++    csrfToken = preflight.token;
++    preflightOk = preflight.preflightOk;
++    preflightStatus = preflight.preflightStatus;
++    preflightBody = preflight.preflightBody;
++    preflightBodyError = preflight.preflightBodyError;
+   }
+ 
+   const baseHeaders = init.headers ?? {};
+@@ -192,12 +241,30 @@ async function mutateWithCsrf(url: string, init: MutateInit): Promise<Response>
+     ? { ...baseHeaders, 'X-CSRF-Token': csrfToken }
+     : { ...baseHeaders };
+ 
+-  const res = (await fetch(url, {
++  let res = (await fetch(url, {
+     ...init,
+     headers,
+     credentials: 'same-origin',
+   })) as Response | undefined;
+ 
++  if (res !== undefined && (await isCsrfRejectedResponse(res))) {
++    const refreshed = await refreshCsrfTokenFromSession();
++    if (refreshed.token) {
++      const retryHeaders: Record<string, string> = {
++        ...baseHeaders,
++        'X-CSRF-Token': refreshed.token,
++      };
++      const retryRes = (await fetch(url, {
++        ...init,
++        headers: retryHeaders,
++        credentials: 'same-origin',
++      })) as Response | undefined;
++      if (retryRes !== undefined) {
++        res = retryRes;
++      }
++    }
++  }
++
+   if (res !== undefined) {
+     return res;
+   }
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index 6d276244..1c16fb8d 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -1079,6 +1079,47 @@
+   color: var(--fg-primary, #f8fafc);
+ }
+ 
++.surface__description-textarea--drag-over {
++  outline: 2px dashed var(--accent-primary, #3b82f6);
++  outline-offset: -2px;
++  background: var(--bg-hover, rgba(59, 130, 246, 0.08));
++}
++
++.surface__description-error {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  margin-top: 6px;
++  padding: 8px 12px;
++  border-radius: var(--radius-md, 6px);
++  border: 1px solid rgba(239, 68, 68, 0.35);
++  background: rgba(239, 68, 68, 0.12);
++  color: var(--danger-fg, #dc2626);
++  font-size: 13px;
++}
++
++.surface__description-error-dismiss {
++  background: transparent;
++  border: 1px solid currentColor;
++  border-radius: var(--radius-sm, 4px);
++  color: inherit;
++  cursor: pointer;
++  width: 22px;
++  height: 22px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 0;
++  flex-shrink: 0;
++}
++
++.surface__description-error-dismiss::before {
++  content: "\00d7";
++  font-size: 14px;
++  line-height: 1;
++}
++
+ @media (prefers-reduced-motion: reduce) {
+   .surface--drawer,
+   .surface--full,
+diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+index fcf1bb87..fb48784b 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+@@ -8,6 +8,7 @@ import { IssueSurface, IssueSurfaceRoot, normalizeIssueDetail, getIssueAttachmen
+ import { setOpenerElement } from './IssueKeyLink';
+ import { apiClient } from '../../api/client';
+ import { ApiProblem } from '../../api/problem';
++import { qk } from '../../api/queryKeys';
+ import { IssueSurfaceSlotsContext, type IssueDetail } from './slots';
+ import * as breakpoints from '../../styles/breakpoints';
+ import * as autoConvertPasteMod from '../../editor/clipboard/autoConvertPaste';
+@@ -2736,5 +2737,80 @@ describe('IssueSurface', () => {
+       customSlotRender.unmount();
+       getDrawerSpy.mockRestore();
+     });
++
++    it('KAN-561: classifies .svg as image/svg+xml, renders inline MediaViewport, and handles description drop/error', async () => {
++      const issueWithSvg: IssueDetail = {
++        ...validIssue,
++        id: '01932e6b-0000-7000-8000-000000000561',
++        description_markdown: 'Diagram: ![arch.svg](attachment://att_svg_561)',
++      };
++      const atts = getIssueAttachments(issueWithSvg);
++      expect(atts[0]?.contentType).toBe('image/svg+xml');
++
++      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithSvg);
++      const uploadSpy = vi
++        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++        .mockResolvedValueOnce({ markdownUri: 'attachment://att_drop_svg', id: 'att_drop_svg' })
++        .mockRejectedValueOnce(
++          new ApiProblem(422, { code: 'SVG_UNSAFE', detail: 'Rejected unsafe SVG' }),
++        );
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      qc.setQueryData(qk.me(), { id: 'user-561' });
++
++      const activityUserIds: (string | undefined)[] = [];
++      const { unmount } = render(
++        <QueryClientProvider client={qc}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++            <IssueSurfaceSlotsContext.Provider
++              value={{
++                activity: ({ currentUserId }) => {
++                  activityUserIds.push(currentUserId);
++                  return <div data-testid="slot-activity-user">{currentUserId}</div>;
++                },
++              }}
++            >
++              <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
++            </IssueSurfaceSlotsContext.Provider>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('issue-attachment-viewport-svg_561-img')).toBeDefined();
++      });
++      expect(activityUserIds).toContain('user-561');
++
++      // Enter description edit mode and test drag/drop + error banner
++      fireEvent.click(screen.getByTestId('split-edit-btn'));
++      const descArea = screen.getByTestId<HTMLTextAreaElement>('description-editor-raw');
++      fireEvent.dragOver(descArea);
++      expect(descArea.className).toContain('surface__description-textarea--drag-over');
++
++      const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'drop.svg', {
++        type: 'image/svg+xml',
++      });
++      fireEvent.drop(descArea, { dataTransfer: { files: [svgFile] } });
++
++      await waitFor(() => {
++        expect(uploadSpy).toHaveBeenCalledWith(
++          svgFile,
++          'KAN',
++          '01932e6b-0000-7000-8000-000000000561',
++        );
++        expect(descArea.value).toContain('![drop.svg](attachment://att_drop_svg)');
++      });
++
++      // Second drop triggers ApiProblem.detail error banner
++      fireEvent.drop(descArea, { dataTransfer: { files: [svgFile] } });
++      const errBanner = await screen.findByTestId('desc-upload-error');
++      expect(errBanner.textContent).toContain('Rejected unsafe SVG');
++      fireEvent.click(within(errBanner).getByRole('button', { name: 'Dismiss error' }));
++      expect(screen.queryByTestId('desc-upload-error')).toBeNull();
++
++      unmount();
++      uploadSpy.mockRestore();
++      getSpy.mockRestore();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
+index dd14d923..c26bb730 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.tsx
+@@ -52,6 +52,7 @@ import {
+ import { pruneHiddenDom } from '../../editor/clipboard/hiddenDomPruner';
+ import { SanitizedPastePill } from '../../editor/clipboard/SanitizedPastePill';
+ import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
++import { MediaViewport } from '../../editor/media/MediaViewport';
+ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
+ import { fetchComments, type CommentResponse, type CommentList } from '../activity/activityApi';
+ import { copyToClipboard } from '../../utils/clipboard';
+@@ -170,12 +171,14 @@ export function getIssueAttachments(
+           .split('?')[0]) ?? '';
+       if (!cleanId) continue;
+       if (!byId.has(cleanId)) {
+-        const isPdf =
+-          altOrName.toLowerCase().endsWith('.pdf') || rawUri.toLowerCase().endsWith('.pdf');
++        const lowerName = altOrName.toLowerCase();
++        const lowerUri = rawUri.toLowerCase();
++        const isPdf = lowerName.endsWith('.pdf') || lowerUri.endsWith('.pdf');
++        const isSvg = lowerName.endsWith('.svg') || lowerUri.endsWith('.svg');
+         byId.set(cleanId, {
+           id: cleanId,
+           filename: altOrName,
+-          contentType: isPdf ? 'application/pdf' : 'image/png',
++          contentType: isPdf ? 'application/pdf' : isSvg ? 'image/svg+xml' : 'image/png',
+           url: `/api/v1/attachments/${cleanId}?download=1`,
+         });
+       }
+@@ -284,6 +287,8 @@ function IssueSurfaceContent({
+   const [descriptionDraft, setDescriptionDraft] = useState('');
+   const [sanitizedPill, setSanitizedPill] = useState<{ prunedHiddenNodes: number } | null>(null);
+   const [isPreviewDescription, setIsPreviewDescription] = useState(false);
++  const [descUploadError, setDescUploadError] = useState<string | null>(null);
++  const [isDescDragOver, setIsDescDragOver] = useState(false);
+   const descUndoRef = useRef<string | null>(null);
+   const descFileInputRef = useRef<HTMLInputElement | null>(null);
+   const descTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+@@ -444,6 +449,13 @@ function IssueSurfaceContent({
+     staleTime: 30_000,
+   });
+ 
++  const { data: cachedMe } = useQuery<{ id?: string } | null>({
++    queryKey: qk.me(),
++    queryFn: () => Promise.resolve(null),
++    enabled: false,
++  });
++  const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
++
+   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
+ 
+   useRealtimeSubscription([
+@@ -861,27 +873,59 @@ function IssueSurfaceContent({
+       }, 0);
+     };
+ 
+-    const handleDescFileSelected = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+-      const file = e.target.files?.[0];
+-      if (!file) return;
++    const uploadDescFileAndInsert = async (file: File): Promise<void> => {
+       if (file.size > MAX_ATTACHMENT_BYTES) {
++        setDescUploadError('Attachment exceeds 25 MB limit');
+         return;
+       }
++      setDescUploadError(null);
+       const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
++      const proj = currentIssue.project_key;
++      const targetIssueId = currentIssue.id ?? currentIssue.object_id;
+       try {
+-        const proj = currentIssue.project_key;
+-        const result = await defaultUploadAttachment(file, proj);
++        const result = await defaultUploadAttachment(file, proj, targetIssueId);
+         const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
++        const safeAlt = file.name.replace(/[[\]]/g, '\\$&');
+         if (isPdf) {
+-          insertTextInDesc(`[${file.name}](${targetUri})`, '', '');
++          insertTextInDesc(`[${safeAlt}](${targetUri})`, '', '');
+         } else {
+-          insertTextInDesc(`![${file.name}](${targetUri})`, '', '');
++          insertTextInDesc(`![${safeAlt}](${targetUri})`, '', '');
+         }
++      } catch (err: unknown) {
++        if (err instanceof ApiProblem) {
++          const msg = err.detail ?? err.title ?? err.message;
++          setDescUploadError(msg !== '' ? msg : 'Attachment upload failed');
++        } else {
++          setDescUploadError('Attachment upload failed');
++        }
++      }
++    };
++
++    const handleDescFileSelected = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
++      const file = e.target.files?.[0];
++      if (!file) return;
++      try {
++        await uploadDescFileAndInsert(file);
+       } finally {
+         e.target.value = '';
+       }
+     };
+ 
++    const handleDescDrop = (e: React.DragEvent<HTMLTextAreaElement>): void => {
++      e.preventDefault();
++      const files = Array.from(e.dataTransfer.files);
++      if (files.length === 0) return;
++      const file = files.find(
++        (f) =>
++          ALLOWED_IMAGE_MIME_TYPES.has(f.type) ||
++          f.name.toLowerCase().endsWith('.svg') ||
++          f.type === 'application/pdf' ||
++          f.name.toLowerCase().endsWith('.pdf'),
++      );
++      if (!file) return;
++      void uploadDescFileAndInsert(file);
++    };
++
+     const handleDescPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+       const clipboardData = e.clipboardData;
+ 
+@@ -897,21 +941,28 @@ function IssueSurfaceContent({
+         );
+         if (file) {
+           e.preventDefault();
+-          if (file.size > MAX_ATTACHMENT_BYTES) return;
+-          const proj = currentIssue.project_key;
+-          const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+-          void defaultUploadAttachment(file, proj).then((result) => {
+-            const targetUri = result.markdownUri || `attachment://${result.id}`;
+-            if (isPdf) {
+-              insertTextInDesc(`[${file.name}](${targetUri})`, '', '');
+-            } else {
+-              insertTextInDesc(`![${file.name}](${targetUri})`, '', '');
+-            }
+-          });
++          void uploadDescFileAndInsert(file);
+           return;
+         }
+       }
+ 
++      // Check standalone SVG XML text paste
++      const plainText = clipboardData.getData('text/plain');
++      if (
++        plainText &&
++        plainText.trim().toLowerCase().endsWith('</svg>') &&
++        /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(
++          plainText.trim(),
++        )
++      ) {
++        e.preventDefault();
++        const svgFile = new File([plainText.trim()], 'pasted-diagram.svg', {
++          type: 'image/svg+xml',
++        });
++        void uploadDescFileAndInsert(svgFile);
++        return;
++      }
++
+       // Check rich HTML paste
+       const html = clipboardData.getData('text/html');
+       if (html && html.trim() !== '') {
+@@ -1338,7 +1389,7 @@ function IssueSurfaceContent({
+               <textarea
+                 ref={descTextareaRef}
+                 aria-label="Description"
+-                className="surface__description-textarea"
++                className={`surface__description-textarea${isDescDragOver ? ' surface__description-textarea--drag-over' : ''}`}
+                 rows={6}
+                 value={descriptionDraft}
+                 onChange={(e) => {
+@@ -1346,10 +1397,39 @@ function IssueSurfaceContent({
+                 }}
+                 onKeyDown={handleDescKeyDown}
+                 onPaste={handleDescPaste}
++                onDragOver={(e) => {
++                  e.preventDefault();
++                  setIsDescDragOver(true);
++                }}
++                onDragLeave={() => {
++                  setIsDescDragOver(false);
++                }}
++                onDrop={(e) => {
++                  setIsDescDragOver(false);
++                  handleDescDrop(e);
++                }}
+                 data-testid="description-editor-raw"
+               />
+             )}
+ 
++            {descUploadError && (
++              <div
++                role="alert"
++                className="surface__description-error"
++                data-testid="desc-upload-error"
++              >
++                <span>{descUploadError}</span>
++                <button
++                  type="button"
++                  className="surface__description-error-dismiss"
++                  aria-label="Dismiss error"
++                  onClick={() => {
++                    setDescUploadError(null);
++                  }}
++                />
++              </div>
++            )}
++
+             {sanitizedPill && (
+               <SanitizedPastePill
+                 prunedHiddenNodes={sanitizedPill.prunedHiddenNodes}
+@@ -1412,7 +1492,7 @@ function IssueSurfaceContent({
+             )}
+           </div>
+         )}
+-        {ActivitySlot && <ActivitySlot issue={currentIssue} />}
++        {ActivitySlot && <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />}
+         <details className="surface__section split-section" data-testid="split-section-workpad">
+           <summary className="split-section-summary">🤖 Workpad</summary>
+           <div className="split-section-body" data-testid="surface-section-workpad">
+@@ -1906,7 +1986,7 @@ function IssueSurfaceContent({
+                             <textarea
+                               ref={descTextareaRef}
+                               aria-label="Description"
+-                              className="surface__description-textarea"
++                              className={`surface__description-textarea${isDescDragOver ? ' surface__description-textarea--drag-over' : ''}`}
+                               rows={6}
+                               value={descriptionDraft}
+                               onChange={(e) => {
+@@ -1914,10 +1994,39 @@ function IssueSurfaceContent({
+                               }}
+                               onKeyDown={handleDescKeyDown}
+                               onPaste={handleDescPaste}
++                              onDragOver={(e) => {
++                                e.preventDefault();
++                                setIsDescDragOver(true);
++                              }}
++                              onDragLeave={() => {
++                                setIsDescDragOver(false);
++                              }}
++                              onDrop={(e) => {
++                                setIsDescDragOver(false);
++                                handleDescDrop(e);
++                              }}
+                               data-testid="description-editor-raw"
+                             />
+                           )}
+ 
++                          {descUploadError && (
++                            <div
++                              role="alert"
++                              className="surface__description-error"
++                              data-testid="desc-upload-error"
++                            >
++                              <span>{descUploadError}</span>
++                              <button
++                                type="button"
++                                className="surface__description-error-dismiss"
++                                aria-label="Dismiss error"
++                                onClick={() => {
++                                  setDescUploadError(null);
++                                }}
++                              />
++                            </div>
++                          )}
++
+                           {sanitizedPill && (
+                             <SanitizedPastePill
+                               prunedHiddenNodes={sanitizedPill.prunedHiddenNodes}
+@@ -2007,14 +2116,14 @@ function IssueSurfaceContent({
+                                 className="split-attachment-image-card"
+                                 data-testid={`issue-attachment-img-${att.id}`}
+                               >
+-                                <a
+-                                  href={att.url}
+-                                  target="_blank"
+-                                  rel="noopener noreferrer"
+-                                  className="split-attachment-link"
+-                                >
+-                                  🖼 {att.filename}
+-                                </a>
++                                <MediaViewport
++                                  src={`attachment://att_${att.id}`}
++                                  alt={att.filename}
++                                  kind={att.contentType}
++                                  safeFilename={att.filename}
++                                  downloadFilename={att.filename}
++                                  testId={`issue-attachment-viewport-${att.id}`}
++                                />
+                               </div>
+                             ),
+                           )}
+@@ -2061,7 +2170,7 @@ function IssueSurfaceContent({
+                         </button>
+                       </div>
+                       {ActivitySlot ? (
+-                        <ActivitySlot issue={currentIssue} />
++                        <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />
+                       ) : (
+                         <p className="split-empty-hint">No comments or activity yet.</p>
+                       )}
+diff --git a/kanban/web/src/features/drawer/slots.tsx b/kanban/web/src/features/drawer/slots.tsx
+index a68ac173..603306ed 100644
+--- a/kanban/web/src/features/drawer/slots.tsx
++++ b/kanban/web/src/features/drawer/slots.tsx
+@@ -55,6 +55,9 @@ export interface IssueDetail {
+   } | null | undefined;
+   etag?: string | undefined;
+   capabilities?: string[] | undefined;
++  issue_permissions?: string[] | undefined;
++  editable_fields?: string[] | undefined;
++  archived_at?: string | null | undefined;
+   assignees?: AssigneeItem[] | string[] | undefined;
+   provenance?: IssueProvenance | undefined;
+   start_date?: string | null | undefined;
+@@ -93,7 +96,7 @@ export interface IssueSurfaceSlots {
+   overflow?: ComponentType<{ issue: IssueDetail; mode: 'drawer' | 'full'; toggleFullScreen: () => void }>;
+   rail?: ComponentType<{ issue: IssueDetail }>;
+   description?: ComponentType<{ issue: IssueDetail; focusRef: RefObject<HTMLElement | null> }>;
+-  activity?: ComponentType<{ issue: IssueDetail }>;
++  activity?: ComponentType<{ issue: IssueDetail; currentUserId?: string | undefined }>;
+   workpad?: ComponentType<{ issue: IssueDetail }>;
+ }
+ 
+diff --git a/kanban/web/src/features/views/filterBulk.css b/kanban/web/src/features/views/filterBulk.css
+index 075e566b..d909c436 100644
+--- a/kanban/web/src/features/views/filterBulk.css
++++ b/kanban/web/src/features/views/filterBulk.css
+@@ -1087,6 +1087,35 @@
+   margin-bottom: var(--space-2, 8px);
+ }
+ 
++.issues-hidden-peek-banner {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 6px 12px;
++  margin: 4px 12px;
++  border-radius: var(--radius-md, 6px);
++  border: 1px solid var(--border-subtle);
++  background: var(--bg-surface-raised);
++  color: var(--fg-secondary);
++  font-size: 12px;
++}
++
++.issues-hidden-peek-banner__btn {
++  background: var(--bg-surface);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-sm, 4px);
++  color: var(--accent-primary);
++  font-size: 12px;
++  font-weight: 500;
++  padding: 3px 10px;
++  cursor: pointer;
++}
++
++.issues-hidden-peek-banner__btn:hover {
++  background: var(--bg-hover);
++}
++
+ @media (prefers-reduced-motion: reduce) {
+   .swimlane-band-icon,
+   .swimlane-band-toggle,
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 53cab789..183ebfc1 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -3159,5 +3159,38 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       unmount();
+     });
++
++    it('KAN-561: preserves ?peek=<DONE_KEY> when hidden by default filter and reveals via Show all states', async () => {
++      const doneItem: IssueItem = {
++        id: 'iss-done-561',
++        key: 'KAN-561',
++        summary: 'Completed SVG issue',
++        state: { id: 'st-done', name: 'Done', group: 'completed', color_hex: '#10b981' },
++        priority: { slug: 'medium', label: 'Medium', emoji: '🔹' },
++        board_rank: '0|h00099:',
++      };
++      const mixedIssues = [...FIXTURE_12_ISSUES, doneItem];
++      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-561');
++
++      const { unmount } = render(
++        <IssuesWorkspaceRoute
++          projectKey="KAN"
++          initialLayout="list"
++          initialIssues={mixedIssues}
++        />,
++      );
++
++      // ?peek=KAN-561 must NOT be ejected even though Done is hidden by hc:1
++      const banner = await screen.findByTestId('hidden-peek-filter-banner');
++      expect(banner.textContent).toContain('Showing Done item hidden by list filter');
++      expect(new URLSearchParams(window.location.search).get('peek')).toBe('KAN-561');
++
++      // Clicking "Show all states" reveals KAN-561 in the list and hides the banner
++      fireEvent.click(screen.getByTestId('hidden-peek-show-all-btn'));
++      await waitFor(() => {
++        expect(screen.queryByTestId('hidden-peek-filter-banner')).toBeNull();
++      });
++      unmount();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
+index 76dacc58..fa60ea24 100644
+--- a/kanban/web/src/features/views/viewRegistry.tsx
++++ b/kanban/web/src/features/views/viewRegistry.tsx
+@@ -2,7 +2,9 @@ import React, { useState, useMemo, useEffect, useCallback, type ComponentType, t
+ import { useParams } from 'react-router';
+ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+ import { useAuth } from '../auth/AuthContext';
++import { apiClient } from '../../api/client';
+ import { qk } from '../../api/queryKeys';
++import type { IssueDetail } from '../drawer/slots';
+ import { BoardView, type BoardViewProps } from '../board/BoardView.tsx';
+ import type { BoardIssue, BoardWorkflowState, StateGroup } from '../board/boardApi.ts';
+ import { ListView, type IssueSortOption, sortIssuesList } from './ListView';
+@@ -1257,7 +1259,69 @@ export function IssuesWorkspaceRoute({
+     return sortIssuesList(filteredIssues, railSortBy, railSortDir);
+   }, [filteredIssues, railSortBy, railSortDir]);
+ 
+-  // Active peek key for 3-pane split list view (auto-selecting first issue if none specified, unless mobile/landscape or explicitly closed)
++  const [resolvedRemotePeekKey, setResolvedRemotePeekKey] = useState<string | null>(null);
++  const [failedRemotePeekKey, setFailedRemotePeekKey] = useState<string | null>(null);
++
++  const isPeekInAllIssues = Boolean(
++    peekParam && peekParam !== 'none' && issues.some((i) => i.key === peekParam),
++  );
++  const cachedPeekIssue =
++    peekParam && peekParam !== 'none'
++      ? queryClient.getQueryData<IssueDetail>(qk.issue(peekParam))
++      : undefined;
++  const isPeekCachedValid = cachedPeekIssue?.key === peekParam;
++  const isPeekPendingRemote = Boolean(
++    isLiveMode &&
++    layout === 'list' &&
++    peekParam &&
++    peekParam !== 'none' &&
++    !isPeekInAllIssues &&
++    !isPeekCachedValid &&
++    resolvedRemotePeekKey !== peekParam &&
++    failedRemotePeekKey !== peekParam,
++  );
++  const isValidPeekOutsideFilter =
++    isPeekInAllIssues || isPeekCachedValid || resolvedRemotePeekKey === peekParam;
++
++  useEffect(() => {
++    if (
++      !isLiveMode ||
++      layout !== 'list' ||
++      !peekParam ||
++      peekParam === 'none' ||
++      isPeekInAllIssues ||
++      isPeekCachedValid
++    ) {
++      return;
++    }
++    let active = true;
++    const targetKey = peekParam;
++    void apiClient
++      .get('/api/v1/issues/{issue_key}', {
++        params: { issue_key: targetKey },
++        query: { lod: 'full' },
++      })
++      .then((res) => {
++        if (!active) return;
++        const detail = res as unknown as IssueDetail | undefined;
++        if (detail?.key) {
++          queryClient.setQueryData<IssueDetail>(qk.issue(targetKey), detail);
++          setResolvedRemotePeekKey(targetKey);
++        } else {
++          setFailedRemotePeekKey(targetKey);
++        }
++      })
++      .catch(() => {
++        if (active) {
++          setFailedRemotePeekKey(targetKey);
++        }
++      });
++    return () => {
++      active = false;
++    };
++  }, [isLiveMode, layout, peekParam, isPeekInAllIssues, isPeekCachedValid, queryClient]);
++
++  // Active peek key for 3-pane split list view (preserving valid Done items hidden by filter)
+   const activePeekKey = useMemo(() => {
+     const firstRailIssue = sortedRailIssues[0];
+     if (sortedRailIssues.length === 0 || !firstRailIssue) {
+@@ -1279,7 +1343,7 @@ export function IssuesWorkspaceRoute({
+         return null;
+       }
+       const existsInList = sortedRailIssues.some((i) => i.key === peekParam);
+-      if (existsInList) {
++      if (existsInList || isValidPeekOutsideFilter || isPeekPendingRemote) {
+         return peekParam;
+       }
+       if (isMobileViewport || isExplicitlyClosed) {
+@@ -1291,7 +1355,20 @@ export function IssuesWorkspaceRoute({
+       return null;
+     }
+     return firstRailIssue.key;
+-  }, [peekParam, isMobileViewport, closedSplitKey, sortedRailIssues]);
++  }, [
++    peekParam,
++    isMobileViewport,
++    closedSplitKey,
++    sortedRailIssues,
++    isValidPeekOutsideFilter,
++    isPeekPendingRemote,
++  ]);
++
++  const isActivePeekHiddenByFilter = Boolean(
++    activePeekKey &&
++    !sortedRailIssues.some((i) => i.key === activePeekKey) &&
++    isValidPeekOutsideFilter,
++  );
+ 
+   useEffect(() => {
+     const firstRailIssue = sortedRailIssues[0];
+@@ -1301,14 +1378,24 @@ export function IssuesWorkspaceRoute({
+       peekParam &&
+       peekParam !== 'none' &&
+       firstRailIssue &&
+-      !sortedRailIssues.some((i) => i.key === peekParam)
++      !sortedRailIssues.some((i) => i.key === peekParam) &&
++      !isValidPeekOutsideFilter &&
++      !isPeekPendingRemote
+     ) {
+       const firstIssueKey = firstRailIssue.key;
+       queueMicrotask(() => {
+         handleOpenPeek(firstIssueKey);
+       });
+     }
+-  }, [layout, isMobileViewport, peekParam, sortedRailIssues, handleOpenPeek]);
++  }, [
++    layout,
++    isMobileViewport,
++    peekParam,
++    sortedRailIssues,
++    handleOpenPeek,
++    isValidPeekOutsideFilter,
++    isPeekPendingRemote,
++  ]);
+ 
+   return (
+     <QueryClientProvider client={queryClient}>
+@@ -1327,6 +1414,25 @@ export function IssuesWorkspaceRoute({
+             Loading additional issues...
+           </div>
+         )}
++        {layout === 'list' && isActivePeekHiddenByFilter && (
++          <div
++            className="issues-hidden-peek-banner"
++            data-testid="hidden-peek-filter-banner"
++            role="status"
++          >
++            <span className="issues-hidden-peek-banner__text">
++              Showing Done item hidden by list filter
++            </span>
++            <button
++              type="button"
++              className="issues-hidden-peek-banner__btn"
++              data-testid="hidden-peek-show-all-btn"
++              onClick={handleShowAllStates}
++            >
++              Show all states
++            </button>
++          </div>
++        )}
+         {/* 1. Filter and Display Bar */}
+       {layout === 'list' ? (
+         navigatorHeaderMode !== '1col' ? (
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index a0055af2..f50cecb4 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -825,6 +825,26 @@ class GateCoordinator:
+                 session, issue, decision.add_links, execution.invoking_principal_id
+             )
+ 
++        # Release any active lease BEFORE mutating issue.state_id so autoflush
++        # does not trigger LEASE_HELD on UPDATE issues while lease row still exists.
++        if to_state is not None and to_state.state_group == "completed":
++            from kanban.api.deps import PrincipalContext  # noqa: PLC0415
++            from kanban.issues.lease_service import release_issue_lease  # noqa: PLC0415
++
++            lease_caller = PrincipalContext(
++                principal_id=execution.invoking_principal_id,
++                workspace_id=execution.workspace_id,
++                is_server_admin=True,
++            )
++            try:
++                await release_issue_lease(session, lease_caller, str(issue.id))
++            except Exception as exc:  # noqa: BLE001
++                logger.warning(
++                    "Failed to release lease for completed issue %s: %s",
++                    issue.id,
++                    exc,
++                )
++
+         # Set transaction-local execution ID for DB guard trigger and update state
+         await session.execute(
+             text("SELECT set_config('app.transition_exec_id', :val, true)"),

@@ -757,7 +757,7 @@ async def serialize_issue(
     latest_gate_verdict = await resolve_latest_gate_verdict(session, issue)
 
     granular_perms = await evaluate_granular_permissions(
-        session, caller, issue.workspace_id, issue.project_id
+        session, caller, issue.workspace_id, issue.project_id, object_id=issue.id
     )
     issue_perms_list = sorted([p for p in granular_perms if p.startswith("issue:")])
     editable_fields_list = sorted(

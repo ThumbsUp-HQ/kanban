@@ -8,6 +8,7 @@ import { IssueSurface, IssueSurfaceRoot, normalizeIssueDetail, getIssueAttachmen
 import { setOpenerElement } from './IssueKeyLink';
 import { apiClient } from '../../api/client';
 import { ApiProblem } from '../../api/problem';
+import { qk } from '../../api/queryKeys';
 import { IssueSurfaceSlotsContext, type IssueDetail } from './slots';
 import * as breakpoints from '../../styles/breakpoints';
 import * as autoConvertPasteMod from '../../editor/clipboard/autoConvertPaste';
@@ -2735,6 +2736,81 @@ describe('IssueSurface', () => {
       await screen.findByTestId('custom-workpad-slot');
       customSlotRender.unmount();
       getDrawerSpy.mockRestore();
+    });
+
+    it('KAN-561: classifies .svg as image/svg+xml, renders inline MediaViewport, and handles description drop/error', async () => {
+      const issueWithSvg: IssueDetail = {
+        ...validIssue,
+        id: '01932e6b-0000-7000-8000-000000000561',
+        description_markdown: 'Diagram: ![arch.svg](attachment://att_svg_561)',
+      };
+      const atts = getIssueAttachments(issueWithSvg);
+      expect(atts[0]?.contentType).toBe('image/svg+xml');
+
+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithSvg);
+      const uploadSpy = vi
+        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+        .mockResolvedValueOnce({ markdownUri: 'attachment://att_drop_svg', id: 'att_drop_svg' })
+        .mockRejectedValueOnce(
+          new ApiProblem(422, { code: 'SVG_UNSAFE', detail: 'Rejected unsafe SVG' }),
+        );
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(qk.me(), { id: 'user-561' });
+
+      const activityUserIds: (string | undefined)[] = [];
+      const { unmount } = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+            <IssueSurfaceSlotsContext.Provider
+              value={{
+                activity: ({ currentUserId }) => {
+                  activityUserIds.push(currentUserId);
+                  return <div data-testid="slot-activity-user">{currentUserId}</div>;
+                },
+              }}
+            >
+              <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
+            </IssueSurfaceSlotsContext.Provider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('issue-attachment-viewport-svg_561-img')).toBeDefined();
+      });
+      expect(activityUserIds).toContain('user-561');
+
+      // Enter description edit mode and test drag/drop + error banner
+      fireEvent.click(screen.getByTestId('split-edit-btn'));
+      const descArea = screen.getByTestId<HTMLTextAreaElement>('description-editor-raw');
+      fireEvent.dragOver(descArea);
+      expect(descArea.className).toContain('surface__description-textarea--drag-over');
+
+      const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'drop.svg', {
+        type: 'image/svg+xml',
+      });
+      fireEvent.drop(descArea, { dataTransfer: { files: [svgFile] } });
+
+      await waitFor(() => {
+        expect(uploadSpy).toHaveBeenCalledWith(
+          svgFile,
+          'KAN',
+          '01932e6b-0000-7000-8000-000000000561',
+        );
+        expect(descArea.value).toContain('![drop.svg](attachment://att_drop_svg)');
+      });
+
+      // Second drop triggers ApiProblem.detail error banner
+      fireEvent.drop(descArea, { dataTransfer: { files: [svgFile] } });
+      const errBanner = await screen.findByTestId('desc-upload-error');
+      expect(errBanner.textContent).toContain('Rejected unsafe SVG');
+      fireEvent.click(within(errBanner).getByRole('button', { name: 'Dismiss error' }));
+      expect(screen.queryByTestId('desc-upload-error')).toBeNull();
+
+      unmount();
+      uploadSpy.mockRestore();
+      getSpy.mockRestore();
     });
   });
 });
