@@ -16,6 +16,7 @@ A	docs/qa/KAN-570/screenshots/topbar-order-linux-ctrlk-light-1440x900.png
 A	docs/qa/KAN-570/screenshots/topbar-order-macos-cmdk-light-1440x900.png
 A	docs/qa/KAN-570/screenshots/topbar-tablet-768x1024.png
 A	docs/qa/KAN-570/test-results.json
+A	docs/qa/KAN-570/ui-specialist-review.md
 A	docs/qa/KAN-570/unit-test-results.txt
 M	kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts
 M	kanban/web/e2e/access/access-inspector.spec.ts
