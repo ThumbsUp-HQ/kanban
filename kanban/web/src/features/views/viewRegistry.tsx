@@ -1633,7 +1633,8 @@ export function IssuesWorkspaceRoute({
             role="status"
             aria-live="polite"
           >
-            Loading additional issues...
+            <span className="issues-staged-loading-spinner" aria-hidden="true" />
+            <span className="issues-staged-loading-text">Loading additional issues...</span>
           </div>
         )}
         {layout === 'list' && isActivePeekHiddenByFilter && (

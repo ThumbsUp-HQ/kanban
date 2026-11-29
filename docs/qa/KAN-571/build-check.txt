@@ -1,0 +1,37 @@
+=== check_no_dashes ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-571-Floating-Loading-Pill-self-f7c7ecff/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+CHECK_NO_DASHES_EXIT=0
+=== pnpm typecheck ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-571-Floating-Loading-Pill-self-f7c7ecff/kanban/web
+> tsc -b --noEmit
+
+TYPECHECK_EXIT=0
+=== pnpm lint ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-571-Floating-Loading-Pill-self-f7c7ecff/kanban/web
+> eslint . --max-warnings 0
+
+LINT_EXIT=0
+=== pnpm build ===
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-571-Floating-Loading-Pill-self-f7c7ecff/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 776 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.31 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-DygqO0x6.css            714.71 kB │ gzip:  99.88 kB
+dist/assets/index-XKmHmLNp.js           3,304.45 kB │ gzip: 917.18 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.46s
+BUILD_EXIT=0

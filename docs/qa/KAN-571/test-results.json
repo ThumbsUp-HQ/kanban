@@ -1,0 +1,68 @@
+{
+  "ticket": "KAN-571",
+  "status": "PASS",
+  "assertions": {
+    "zeroLayoutShift": {
+      "filterDisplayBarDeltaY": 0,
+      "firstBoardColumnDeltaY": 0
+    },
+    "pillComputed": {
+      "role": "status",
+      "ariaLive": "polite",
+      "position": "fixed",
+      "pointerEvents": "none",
+      "zIndex": "45",
+      "spinnerAriaHidden": "true",
+      "spinnerAnimationName": "kb-staged-loading-spin",
+      "inlineStyleCount": 0,
+      "elementAtCenterIsPill": false
+    },
+    "reducedMotion": {
+      "pillAnimation": "none",
+      "spinnerAnimation": "none"
+    },
+    "bulkBarClearance": {
+      "desktop_1440x900": {
+        "pillZ": "45",
+        "bulkBarZ": "50",
+        "pillBottom": 818.4517211914062,
+        "bulkBarTop": 822,
+        "gapPx": 3.54827880859375,
+        "overflow": false
+      },
+      "mobile_390x844": {
+        "pillBottom": 756,
+        "bulkBarTop": 766,
+        "gapPx": 10,
+        "overflow": false
+      }
+    },
+    "viewports": {
+      "desktop_1440x900": {
+        "overflow": false,
+        "scrollWidth": 1440,
+        "innerWidth": 1440
+      },
+      "tablet_768x1024": {
+        "overflow": false,
+        "scrollWidth": 768,
+        "innerWidth": 768,
+        "withinViewport": true
+      },
+      "mobile_390x844": {
+        "overflow": false,
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "withinViewport": true
+      }
+    }
+  },
+  "screenshots": [
+    "loading-pill-active-light-1440x900.png",
+    "loading-pill-active-dark-1440x900.png",
+    "loading-pill-above-bulk-bar-1440x900.png",
+    "loading-pill-dismissed-after-1440x900.png",
+    "loading-pill-tablet-768x1024.png",
+    "loading-pill-mobile-390x844.png"
+  ]
+}
