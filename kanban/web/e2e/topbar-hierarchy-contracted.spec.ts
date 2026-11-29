@@ -41,8 +41,8 @@ function getKan568Handlers(): MockHandlers {
       icon_emoji: null,
       icon_url: null,
       workspace_id: 'ws-default',
-      workspace_name: 'Default Workspace',
-      workspace_slug: 'default-workspace',
+      workspace_name: 'General',
+      workspace_slug: 'default',
       workspace_icon_type: 'emoji',
       workspace_icon_emoji: '👍',
       workspace_icon_url: null,
@@ -59,8 +59,8 @@ function getKan568Handlers(): MockHandlers {
       icon_emoji: '🛡️',
       icon_url: null,
       workspace_id: 'ws-default',
-      workspace_name: 'Default Workspace',
-      workspace_slug: 'default-workspace',
+      workspace_name: 'General',
+      workspace_slug: 'default',
       workspace_icon_type: 'emoji',
       workspace_icon_emoji: '👍',
       workspace_icon_url: null,
@@ -77,8 +77,8 @@ function getKan568Handlers(): MockHandlers {
       icon_emoji: null,
       icon_url: '/api/v1/projects/MED/icon',
       workspace_id: 'ws-default',
-      workspace_name: 'Default Workspace',
-      workspace_slug: 'default-workspace',
+      workspace_name: 'General',
+      workspace_slug: 'default',
       workspace_icon_type: 'emoji',
       workspace_icon_emoji: '👍',
       workspace_icon_url: null,
@@ -109,8 +109,8 @@ function getKan568Handlers(): MockHandlers {
       json: [
         {
           id: 'ws-default',
-          name: 'Default Workspace',
-          slug: 'default-workspace',
+          name: 'General',
+          slug: 'default',
           is_current: true,
           role: 'WORKSPACE_ADMIN',
           icon_type: 'emoji',
@@ -228,7 +228,7 @@ test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Sw
 
     // 3. Project route expanded before (1440x900)
     await page.goto('/projects/KAN/issues?layout=board');
-    await expect(page.getByTestId('breadcrumb-workspace-link')).toContainText('Default Workspace');
+    await expect(page.getByTestId('breadcrumb-workspace-link')).toContainText('General');
     await expect(page.getByTestId('breadcrumb-project-link')).toContainText('Kanban Platform');
     await expect(page.getByTestId('topbar-project-switcher-btn')).toBeVisible();
 
@@ -243,15 +243,19 @@ test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Sw
     await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('.kb-topbar-expand-btn')).toHaveCount(0);
     await expect(page.getByTestId('breadcrumb-workspace-link')).toHaveCount(0);
+    await page.waitForTimeout(250);
 
     await page.screenshot({
       path: resolve(SCREENSHOTS_DIR, 'topbar-sidebar-contracted-icon-slash-after-1440x900.png'),
     });
 
-    // 5. Click [👍] to re-expand sidebar
+    // 5. Click [👍] to re-expand sidebar and wait for full 256px sidebar paint
     await expandBtn.click();
     await expect(page.getByTestId('breadcrumb-workspace-link')).toBeVisible();
     await expect(page.getByTestId('topbar-expand-sidebar-btn')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Workspace switcher: General/i })).toBeVisible();
+    await page.waitForTimeout(250);
+    await expect(page.locator('.kb-sidebar')).toHaveCSS('width', '256px');
 
     await page.screenshot({
       path: resolve(SCREENSHOTS_DIR, 'topbar-sidebar-reexpanded-after-1440x900.png'),
@@ -341,13 +345,15 @@ test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Sw
 
     // 11. Mobile 390x844
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
     const mobileMetrics = await page.evaluate(() => {
       const mobileBreadcrumb = document.querySelector('.kb-breadcrumb-mobile');
+      const mobileCurrent = mobileBreadcrumb?.querySelector('.kb-breadcrumb-current');
       return {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
         overflow: document.documentElement.scrollWidth > window.innerWidth,
+        mobileBreadcrumbText: mobileCurrent?.textContent ?? '',
         mobileBreadcrumbVisible: mobileBreadcrumb
           ? window.getComputedStyle(mobileBreadcrumb).display !== 'none'
           : false,
@@ -355,6 +361,7 @@ test.describe('KAN-568: Topbar Workspace Hierarchy, Contracted Icon & Project Sw
     });
     expect(mobileMetrics.overflow).toBe(false);
     expect(mobileMetrics.mobileBreadcrumbVisible).toBe(true);
+    expect(mobileMetrics.mobileBreadcrumbText).toBe('Work Items');
 
     await page.screenshot({
       path: resolve(SCREENSHOTS_DIR, 'topbar-mobile-390x844.png'),

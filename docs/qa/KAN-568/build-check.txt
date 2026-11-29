@@ -17,7 +17,7 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             0.50 kB │ gzip:   0.31 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-DPkBWJXT.css            706.95 kB │ gzip:  98.67 kB
-dist/assets/index-_0MS54dt.js           3,288.18 kB │ gzip: 914.09 kB
+dist/assets/index-D_EDIOiO.css            706.98 kB │ gzip:  98.68 kB
+dist/assets/index-B2jYQ-FO.js           3,288.18 kB │ gzip: 914.09 kB
 
-✓ built in 1.67s
+✓ built in 1.36s

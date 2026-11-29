@@ -29,6 +29,7 @@
         "scrollWidth": 390,
         "innerWidth": 390,
         "overflow": false,
+        "mobileBreadcrumbText": "Work Items",
         "mobileBreadcrumbVisible": true
       }
     }

@@ -13,7 +13,7 @@ index 00000000..bad03ebf
 +- Consumes existing Wave 1 (`KAN-565`) `ProjectResponse` owning-workspace fields (`workspace_id`, `workspace_name`, `workspace_slug`, `workspace_icon_type`, `workspace_icon_emoji`, `workspace_icon_url`) and existing `GET /api/v1/workspaces` and `GET /api/v1/projects` contracts.
 diff --git a/docs/qa/KAN-568/build-check.txt b/docs/qa/KAN-568/build-check.txt
 new file mode 100644
-index 00000000..9cd4ee04
+index 00000000..d179d706
 --- /dev/null
 +++ b/docs/qa/KAN-568/build-check.txt
 @@ -0,0 +1,23 @@
@@ -36,10 +36,10 @@ index 00000000..9cd4ee04
 +computing gzip size...
 +dist/index.html                             0.50 kB │ gzip:   0.31 kB
 +dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-+dist/assets/index-DPkBWJXT.css            706.95 kB │ gzip:  98.67 kB
-+dist/assets/index-_0MS54dt.js           3,288.18 kB │ gzip: 914.09 kB
++dist/assets/index-D_EDIOiO.css            706.98 kB │ gzip:  98.68 kB
++dist/assets/index-B2jYQ-FO.js           3,288.18 kB │ gzip: 914.09 kB
 +
-+✓ built in 1.67s
++✓ built in 1.36s
 diff --git a/docs/qa/KAN-568/message-to-reality-checker.md b/docs/qa/KAN-568/message-to-reality-checker.md
 new file mode 100644
 index 00000000..15e76a43
@@ -73,54 +73,54 @@ index 00000000..15e76a43
 +- 3-dot git diff and changed files manifest: `docs/qa/KAN-568/git-diff.patch`, `docs/qa/KAN-568/changed-files-manifest.txt`
 diff --git a/docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png b/docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png
 new file mode 100644
-index 00000000..37f7a9a1
+index 00000000..3e8aac9b
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-mobile-390x844.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png
 new file mode 100644
-index 00000000..7e655442
+index 00000000..280254f4
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-expanded-before-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png
 new file mode 100644
-index 00000000..b71eb9e8
+index 00000000..d0e10e80
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-closed-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-dark-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-dark-1440x900.png
 new file mode 100644
-index 00000000..f49c3d4a
+index 00000000..5fc44641
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-dark-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-light-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-light-1440x900.png
 new file mode 100644
-index 00000000..c6c07e3f
+index 00000000..c82fe6dc
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-open-light-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-project-switcher-selected-after-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-project-switcher-selected-after-1440x900.png
 new file mode 100644
-index 00000000..e89bf55f
+index 00000000..c9958579
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-project-switcher-selected-after-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-sidebar-contracted-icon-slash-after-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-sidebar-contracted-icon-slash-after-1440x900.png
 new file mode 100644
-index 00000000..d64e5bd6
+index 00000000..5362b866
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-sidebar-contracted-icon-slash-after-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-sidebar-reexpanded-after-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-sidebar-reexpanded-after-1440x900.png
 new file mode 100644
-index 00000000..b68bc99c
+index 00000000..d0e10e80
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-sidebar-reexpanded-after-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-tablet-768x1024.png b/docs/qa/KAN-568/screenshots/topbar-tablet-768x1024.png
 new file mode 100644
-index 00000000..ffb3f97d
+index 00000000..6f0b4b1f
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-tablet-768x1024.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-dark-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-dark-1440x900.png
 new file mode 100644
-index 00000000..e62418e4
+index 00000000..d8ce53ad
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-dark-1440x900.png differ
 diff --git a/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-light-1440x900.png b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-light-1440x900.png
 new file mode 100644
-index 00000000..7d225c95
+index 00000000..d7e81b13
 Binary files /dev/null and b/docs/qa/KAN-568/screenshots/topbar-workspace-home-fixed-light-1440x900.png differ
 diff --git a/docs/qa/KAN-568/test-results.json b/docs/qa/KAN-568/test-results.json
 new file mode 100644
-index 00000000..2a23cc49
+index 00000000..28730c6a
 --- /dev/null
 +++ b/docs/qa/KAN-568/test-results.json
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,50 @@
 +{
 +  "ticket": "KAN-568",
 +  "status": "PASS",
@@ -152,6 +152,7 @@ index 00000000..2a23cc49
 +        "scrollWidth": 390,
 +        "innerWidth": 390,
 +        "overflow": false,
++        "mobileBreadcrumbText": "Work Items",
 +        "mobileBreadcrumbVisible": true
 +      }
 +    }
@@ -211,10 +212,10 @@ index 00000000..22d82937
 +-------------------|---------|----------|---------|---------|-------------------
 diff --git a/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts b/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
 new file mode 100644
-index 00000000..590e676d
+index 00000000..a10ae9c2
 --- /dev/null
 +++ b/kanban/web/e2e/topbar-hierarchy-contracted.spec.ts
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,411 @@
 +/**
 + * Playwright E2E & Visual Verification for KAN-568:
 + * Topbar Workspace Identity Unification, Contracted [icon] / Toggle,
@@ -258,8 +259,8 @@ index 00000000..590e676d
 +      icon_emoji: null,
 +      icon_url: null,
 +      workspace_id: 'ws-default',
-+      workspace_name: 'Default Workspace',
-+      workspace_slug: 'default-workspace',
++      workspace_name: 'General',
++      workspace_slug: 'default',
 +      workspace_icon_type: 'emoji',
 +      workspace_icon_emoji: '👍',
 +      workspace_icon_url: null,
@@ -276,8 +277,8 @@ index 00000000..590e676d
 +      icon_emoji: '🛡️',
 +      icon_url: null,
 +      workspace_id: 'ws-default',
-+      workspace_name: 'Default Workspace',
-+      workspace_slug: 'default-workspace',
++      workspace_name: 'General',
++      workspace_slug: 'default',
 +      workspace_icon_type: 'emoji',
 +      workspace_icon_emoji: '👍',
 +      workspace_icon_url: null,
@@ -294,8 +295,8 @@ index 00000000..590e676d
 +      icon_emoji: null,
 +      icon_url: '/api/v1/projects/MED/icon',
 +      workspace_id: 'ws-default',
-+      workspace_name: 'Default Workspace',
-+      workspace_slug: 'default-workspace',
++      workspace_name: 'General',
++      workspace_slug: 'default',
 +      workspace_icon_type: 'emoji',
 +      workspace_icon_emoji: '👍',
 +      workspace_icon_url: null,
@@ -326,8 +327,8 @@ index 00000000..590e676d
 +      json: [
 +        {
 +          id: 'ws-default',
-+          name: 'Default Workspace',
-+          slug: 'default-workspace',
++          name: 'General',
++          slug: 'default',
 +          is_current: true,
 +          role: 'WORKSPACE_ADMIN',
 +          icon_type: 'emoji',
@@ -445,7 +446,7 @@ index 00000000..590e676d
 +
 +    // 3. Project route expanded before (1440x900)
 +    await page.goto('/projects/KAN/issues?layout=board');
-+    await expect(page.getByTestId('breadcrumb-workspace-link')).toContainText('Default Workspace');
++    await expect(page.getByTestId('breadcrumb-workspace-link')).toContainText('General');
 +    await expect(page.getByTestId('breadcrumb-project-link')).toContainText('Kanban Platform');
 +    await expect(page.getByTestId('topbar-project-switcher-btn')).toBeVisible();
 +
@@ -460,15 +461,19 @@ index 00000000..590e676d
 +    await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
 +    await expect(page.locator('.kb-topbar-expand-btn')).toHaveCount(0);
 +    await expect(page.getByTestId('breadcrumb-workspace-link')).toHaveCount(0);
++    await page.waitForTimeout(250);
 +
 +    await page.screenshot({
 +      path: resolve(SCREENSHOTS_DIR, 'topbar-sidebar-contracted-icon-slash-after-1440x900.png'),
 +    });
 +
-+    // 5. Click [👍] to re-expand sidebar
++    // 5. Click [👍] to re-expand sidebar and wait for full 256px sidebar paint
 +    await expandBtn.click();
 +    await expect(page.getByTestId('breadcrumb-workspace-link')).toBeVisible();
 +    await expect(page.getByTestId('topbar-expand-sidebar-btn')).toHaveCount(0);
++    await expect(page.getByRole('button', { name: /Workspace switcher: General/i })).toBeVisible();
++    await page.waitForTimeout(250);
++    await expect(page.locator('.kb-sidebar')).toHaveCSS('width', '256px');
 +
 +    await page.screenshot({
 +      path: resolve(SCREENSHOTS_DIR, 'topbar-sidebar-reexpanded-after-1440x900.png'),
@@ -558,13 +563,15 @@ index 00000000..590e676d
 +
 +    // 11. Mobile 390x844
 +    await page.setViewportSize({ width: 390, height: 844 });
-+    await page.waitForTimeout(100);
++    await page.waitForTimeout(150);
 +    const mobileMetrics = await page.evaluate(() => {
 +      const mobileBreadcrumb = document.querySelector('.kb-breadcrumb-mobile');
++      const mobileCurrent = mobileBreadcrumb?.querySelector('.kb-breadcrumb-current');
 +      return {
 +        scrollWidth: document.documentElement.scrollWidth,
 +        innerWidth: window.innerWidth,
 +        overflow: document.documentElement.scrollWidth > window.innerWidth,
++        mobileBreadcrumbText: mobileCurrent?.textContent ?? '',
 +        mobileBreadcrumbVisible: mobileBreadcrumb
 +          ? window.getComputedStyle(mobileBreadcrumb).display !== 'none'
 +          : false,
@@ -572,6 +579,7 @@ index 00000000..590e676d
 +    });
 +    expect(mobileMetrics.overflow).toBe(false);
 +    expect(mobileMetrics.mobileBreadcrumbVisible).toBe(true);
++    expect(mobileMetrics.mobileBreadcrumbText).toBe('Work Items');
 +
 +    await page.screenshot({
 +      path: resolve(SCREENSHOTS_DIR, 'topbar-mobile-390x844.png'),
@@ -1752,7 +1760,7 @@ index f9fba083..218eace5 100644
  
              <li aria-hidden="true" className="kb-breadcrumb-separator">
 diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
-index 28922a70..df59e574 100644
+index 28922a70..695a3945 100644
 --- a/kanban/web/src/app/Topbar.css
 +++ b/kanban/web/src/app/Topbar.css
 @@ -46,25 +46,6 @@
@@ -1840,6 +1848,25 @@ index 28922a70..df59e574 100644
    .kb-topbar-left .kb-breadcrumb-mobile .kb-breadcrumb-current {
      min-width: 0;
      overflow: hidden;
+@@ -527,7 +519,9 @@
+   }
+ 
+   .kb-topbar-left {
+-    max-width: 75px;
++    flex: 1 1 auto;
++    min-width: 0;
++    max-width: none;
+     gap: 2px;
+   }
+ 
+@@ -538,6 +532,7 @@
+ 
+   .kb-topbar-right,
+   .topbar__right {
++    flex: 0 0 auto;
+     gap: 3px;
+   }
+ 
 diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
 index b8618a10..731eb529 100644
 --- a/kanban/web/src/app/Topbar.test.tsx

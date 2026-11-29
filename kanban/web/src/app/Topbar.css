@@ -519,7 +519,9 @@
   }
 
   .kb-topbar-left {
-    max-width: 75px;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
     gap: 2px;
   }
 
@@ -530,6 +532,7 @@
 
   .kb-topbar-right,
   .topbar__right {
+    flex: 0 0 auto;
     gap: 3px;
   }
 
