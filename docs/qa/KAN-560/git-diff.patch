@@ -48,15 +48,16 @@ index 00000000..7619e5b9
 +✓ built in 1.36s
 diff --git a/docs/qa/KAN-560/changed-files-manifest.txt b/docs/qa/KAN-560/changed-files-manifest.txt
 new file mode 100644
-index 00000000..1c54688c
+index 00000000..02bc00af
 --- /dev/null
 +++ b/docs/qa/KAN-560/changed-files-manifest.txt
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,88 @@
 +A	docs/qa/KAN-560/api-specialist-review.md
 +A	docs/qa/KAN-560/build-check.txt
 +A	docs/qa/KAN-560/changed-files-manifest.txt
 +A	docs/qa/KAN-560/git-diff.patch
 +A	docs/qa/KAN-560/message-to-reality-checker.md
++A	docs/qa/KAN-560/reality-checker-report.md
 +A	docs/qa/KAN-560/screenshots/desktop-f1-help-open-light-1440x900.png
 +A	docs/qa/KAN-560/screenshots/desktop-tab-progression-dark-1440x900.png
 +A	docs/qa/KAN-560/screenshots/desktop-tab-progression-light-1440x900.png
@@ -1104,6 +1105,58 @@ index 00000000..ce652bb5
 +    await expect(modal).toHaveCount(0);
 +  });
 +});
+diff --git a/kanban/web/src/api/__tests__/websudoReplay.test.tsx b/kanban/web/src/api/__tests__/websudoReplay.test.tsx
+index dd0b5492..b75717ba 100644
+--- a/kanban/web/src/api/__tests__/websudoReplay.test.tsx
++++ b/kanban/web/src/api/__tests__/websudoReplay.test.tsx
+@@ -378,6 +378,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
+     });
+ 
+     fireEvent.click(screen.getByTestId('mock-mfa-cancel-btn'));
+@@ -423,6 +424,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
+     });
+ 
+     fireEvent.click(screen.getByTestId('mock-mfa-error-btn'));
+@@ -468,6 +470,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
+     });
+ 
+     fireEvent.click(screen.getByTestId('mock-mfa-success-btn'));
+@@ -505,6 +508,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
+     });
+ 
+     const modal = screen.getByTestId('websudo-stepup-modal');
+@@ -912,6 +916,7 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
+     });
+ 
+     const modal = screen.getByTestId('websudo-stepup-modal');
+@@ -975,6 +980,7 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
+     });
+ 
+     fireEvent.click(screen.getByTestId('mock-mfa-cancel-btn'));
 diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
 index c6682398..433cb660 100644
 --- a/kanban/web/src/app/routes.test.tsx
@@ -2017,6 +2070,37 @@ index 07ee37b4..b49b75de 100644
              data-testid={testId ? `${testId}-popover` : 'field-help-hint-popover'}
              onPointerDown={handlePopupPointerDown}
              onPointerEnter={handlePopupPointerEnter}
+diff --git a/kanban/web/src/components/help/WebSudoModalHost.tsx b/kanban/web/src/components/help/WebSudoModalHost.tsx
+index bc885cfa..61319e76 100644
+--- a/kanban/web/src/components/help/WebSudoModalHost.tsx
++++ b/kanban/web/src/components/help/WebSudoModalHost.tsx
+@@ -1,7 +1,7 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { useState, useEffect, useContext, type JSX } from 'react';
++import React, { useState, useEffect, useLayoutEffect, useContext, type JSX } from 'react';
+ import { QueryClientContext } from '@tanstack/react-query';
+ import { apiClient, registerAal2StepUpHandler } from '../../api/client';
+ import { SecondFactorStep } from '../../features/auth/SecondFactorStep';
+@@ -50,7 +50,7 @@ export function WebSudoModalHost(): JSX.Element | null {
+ 
+   const queryClient = useContext(QueryClientContext) ?? null;
+ 
+-  useEffect(() => {
++  useLayoutEffect(() => {
+     registerAal2StepUpHandler((challenge) => {
+       return new Promise<boolean>((resolve) => {
+         setChallengeId(challenge.challengeId ?? 'aal2-stepup');
+@@ -112,7 +112,7 @@ export function WebSudoModalHost(): JSX.Element | null {
+   };
+ 
+   // Keyboard navigation: Escape key dismissal and Tab focus trapping (KAN-404)
+-  useEffect(() => {
++  useLayoutEffect(() => {
+     if (!isOpen) {
+       return;
+     }
 diff --git a/kanban/web/src/features/about/__tests__/AboutPage.test.tsx b/kanban/web/src/features/about/__tests__/AboutPage.test.tsx
 index 0bb6f123..1c409e46 100644
 --- a/kanban/web/src/features/about/__tests__/AboutPage.test.tsx
@@ -3682,7 +3766,7 @@ index 911c0544..01a3d4f1 100644
        expect(triggerBtn.getAttribute('aria-expanded')).toBe('true');
  
 diff --git a/kanban/web/src/features/drawer/useFocusTrap.test.ts b/kanban/web/src/features/drawer/useFocusTrap.test.ts
-index 14d3feef..ec2b37f5 100644
+index 14d3feef..11b3fc65 100644
 --- a/kanban/web/src/features/drawer/useFocusTrap.test.ts
 +++ b/kanban/web/src/features/drawer/useFocusTrap.test.ts
 @@ -1,7 +1,8 @@
@@ -3860,7 +3944,7 @@ index 14d3feef..ec2b37f5 100644
    it('covers null containerRef and non-Tab keys', () => {
      const { unmount } = renderHook(() => {
        const ref = useRef<HTMLElement | null>(null);
-@@ -183,4 +309,30 @@ describe('useFocusTrap', () => {
+@@ -183,4 +309,62 @@ describe('useFocusTrap', () => {
      container.remove();
      outsideBtn.remove();
    });
@@ -3890,9 +3974,41 @@ index 14d3feef..ec2b37f5 100644
 +    container.remove();
 +    empty.remove();
 +  });
++
++  it('yields Escape and Tab when WebSudo modal backdrop is mounted above a drawer', () => {
++    const container = document.createElement('div');
++    const btn = document.createElement('button');
++    container.appendChild(btn);
++    document.body.appendChild(container);
++    const onEscape = vi.fn();
++
++    const { unmount } = renderHook(() => {
++      const ref = useRef<HTMLElement | null>(container);
++      useFocusTrap(true, ref, { onEscape });
++    });
++
++    const sudoModal = document.createElement('div');
++    sudoModal.className = 'kb-websudo-modal-backdrop';
++    const sudoBtn = document.createElement('button');
++    sudoModal.appendChild(sudoBtn);
++    document.body.appendChild(sudoModal);
++    sudoBtn.focus();
++
++    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
++    window.dispatchEvent(esc);
++    expect(onEscape).not.toHaveBeenCalled();
++
++    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
++    expect(!window.dispatchEvent(tab)).toBe(false);
++    expect(document.activeElement).toBe(sudoBtn);
++
++    sudoModal.remove();
++    unmount();
++    container.remove();
++  });
  });
 diff --git a/kanban/web/src/features/drawer/useFocusTrap.ts b/kanban/web/src/features/drawer/useFocusTrap.ts
-index 39e5087a..11a10fc7 100644
+index 39e5087a..230825d1 100644
 --- a/kanban/web/src/features/drawer/useFocusTrap.ts
 +++ b/kanban/web/src/features/drawer/useFocusTrap.ts
 @@ -1,44 +1,210 @@
@@ -4085,7 +4201,7 @@ index 39e5087a..11a10fc7 100644
 +      if (e.key === 'Escape') {
 +        if (
 +          document.querySelector(
-+            '.kb-help-drawer, .kb-help-drawer-backdrop, .field-help-hint-popover, .emoji-hint-popup',
++            '.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop, .field-help-hint-popover, .emoji-hint-popup',
 +          )
 +        ) {
 +          return;
@@ -4105,7 +4221,7 @@ index 39e5087a..11a10fc7 100644
          return;
        }
 -      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop, .field-help-hint-popover')) {
-+      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop')) {
++      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop')) {
          return;
        }
        const container = containerRef.current;

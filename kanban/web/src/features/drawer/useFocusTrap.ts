@@ -178,7 +178,7 @@ export function useFocusTrap(
       if (e.key === 'Escape') {
         if (
           document.querySelector(
-            '.kb-help-drawer, .kb-help-drawer-backdrop, .field-help-hint-popover, .emoji-hint-popup',
+            '.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop, .field-help-hint-popover, .emoji-hint-popup',
           )
         ) {
           return;
@@ -197,7 +197,7 @@ export function useFocusTrap(
       if (e.key !== 'Tab') {
         return;
       }
-      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop')) {
+      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop')) {
         return;
       }
       const container = containerRef.current;

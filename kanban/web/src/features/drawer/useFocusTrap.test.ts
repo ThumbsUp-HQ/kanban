@@ -335,4 +335,36 @@ describe('useFocusTrap', () => {
     container.remove();
     empty.remove();
   });
+
+  it('yields Escape and Tab when WebSudo modal backdrop is mounted above a drawer', () => {
+    const container = document.createElement('div');
+    const btn = document.createElement('button');
+    container.appendChild(btn);
+    document.body.appendChild(container);
+    const onEscape = vi.fn();
+
+    const { unmount } = renderHook(() => {
+      const ref = useRef<HTMLElement | null>(container);
+      useFocusTrap(true, ref, { onEscape });
+    });
+
+    const sudoModal = document.createElement('div');
+    sudoModal.className = 'kb-websudo-modal-backdrop';
+    const sudoBtn = document.createElement('button');
+    sudoModal.appendChild(sudoBtn);
+    document.body.appendChild(sudoModal);
+    sudoBtn.focus();
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    window.dispatchEvent(esc);
+    expect(onEscape).not.toHaveBeenCalled();
+
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    expect(!window.dispatchEvent(tab)).toBe(false);
+    expect(document.activeElement).toBe(sudoBtn);
+
+    sudoModal.remove();
+    unmount();
+    container.remove();
+  });
 });

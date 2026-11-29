@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, useEffect, useContext, type JSX } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useContext, type JSX } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { apiClient, registerAal2StepUpHandler } from '../../api/client';
 import { SecondFactorStep } from '../../features/auth/SecondFactorStep';
@@ -50,7 +50,7 @@ export function WebSudoModalHost(): JSX.Element | null {
 
   const queryClient = useContext(QueryClientContext) ?? null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     registerAal2StepUpHandler((challenge) => {
       return new Promise<boolean>((resolve) => {
         setChallengeId(challenge.challengeId ?? 'aal2-stepup');
@@ -112,7 +112,7 @@ export function WebSudoModalHost(): JSX.Element | null {
   };
 
   // Keyboard navigation: Escape key dismissal and Tab focus trapping (KAN-404)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) {
       return;
     }

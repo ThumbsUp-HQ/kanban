@@ -12,6 +12,7 @@ A	docs/qa/KAN-560/screenshots/tablet-768x1024.png
 A	docs/qa/KAN-560/ui-specialist-review.md
 A	docs/qa/KAN-560/unit-test-results.txt
 A	kanban/web/e2e/form-tab-order.spec.ts
+M	kanban/web/src/api/__tests__/websudoReplay.test.tsx
 M	kanban/web/src/app/routes.test.tsx
 M	kanban/web/src/components/emoji/EmojiHint.test.tsx
 M	kanban/web/src/components/emoji/EmojiHint.tsx
@@ -19,6 +20,7 @@ M	kanban/web/src/components/help/ErrorHelpHint.tsx
 M	kanban/web/src/components/help/FieldHelpHint.css
 M	kanban/web/src/components/help/FieldHelpHint.test.tsx
 M	kanban/web/src/components/help/FieldHelpHint.tsx
+M	kanban/web/src/components/help/WebSudoModalHost.tsx
 M	kanban/web/src/features/about/__tests__/AboutPage.test.tsx
 M	kanban/web/src/features/access/AgentKillSwitchControl.test.tsx
 M	kanban/web/src/features/access/ManageAccessModal.test.tsx

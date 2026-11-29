@@ -378,6 +378,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
     });
 
     fireEvent.click(screen.getByTestId('mock-mfa-cancel-btn'));
@@ -423,6 +424,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
     });
 
     fireEvent.click(screen.getByTestId('mock-mfa-error-btn'));
@@ -468,6 +470,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
     });
 
     fireEvent.click(screen.getByTestId('mock-mfa-success-btn'));
@@ -505,6 +508,7 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
     });
 
     const modal = screen.getByTestId('websudo-stepup-modal');
@@ -912,6 +916,7 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
     });
 
     const modal = screen.getByTestId('websudo-stepup-modal');
@@ -975,6 +980,7 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+      expect(document.activeElement).toBe(screen.getByTestId('mock-mfa-success-btn'));
     });
 
     fireEvent.click(screen.getByTestId('mock-mfa-cancel-btn'));
