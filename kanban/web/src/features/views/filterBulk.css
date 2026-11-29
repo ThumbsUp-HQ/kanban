@@ -1105,7 +1105,7 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm, 4px);
-  color: var(--accent-primary);
+  color: var(--badge-fg, #2563eb);
   font-size: 12px;
   font-weight: 500;
   padding: 3px 10px;

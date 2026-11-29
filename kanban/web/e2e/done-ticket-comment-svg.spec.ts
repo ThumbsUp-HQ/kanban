@@ -306,8 +306,19 @@ test.describe('KAN-561 Done Ticket Comment + SVG Upload E2E', () => {
     const renderedMedia = page.locator('.activity-section .media-viewport img');
     await expect(renderedMedia.first()).toBeVisible();
 
-    // Ensure outer scroll shows the Done peek banner while detail pane displays comment + SVG
+    // Scroll the split detail pane to Activity + SVG preview while keeping left rail peek banner at top
     await page.evaluate(() => {
+      const splitScrollHost =
+        document.querySelector('.surface--split')?.closest('.issues-split-detail') ??
+        document.querySelector('.surface--split');
+      const activity = document.querySelector('.surface--split .activity-section');
+      if (splitScrollHost instanceof HTMLElement && activity instanceof HTMLElement) {
+        const hostRect = splitScrollHost.getBoundingClientRect();
+        const actRect = activity.getBoundingClientRect();
+        splitScrollHost.scrollTop += actRect.top - hostRect.top - 16;
+      } else if (activity instanceof HTMLElement) {
+        activity.scrollIntoView({ block: 'start' });
+      }
       document.documentElement.scrollTop = 0;
       const mainEl = document.getElementById('main');
       if (mainEl) mainEl.scrollTop = 0;
