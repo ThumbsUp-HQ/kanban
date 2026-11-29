@@ -8,6 +8,7 @@ A	docs/qa/KAN-560/screenshots/desktop-tab-progression-dark-1440x900.png
 A	docs/qa/KAN-560/screenshots/desktop-tab-progression-light-1440x900.png
 A	docs/qa/KAN-560/screenshots/mobile-390x844.png
 A	docs/qa/KAN-560/screenshots/tablet-768x1024.png
+A	docs/qa/KAN-560/ui-specialist-review.md
 A	docs/qa/KAN-560/unit-test-results.txt
 A	kanban/web/e2e/form-tab-order.spec.ts
 M	kanban/web/src/app/routes.test.tsx
