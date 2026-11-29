@@ -63,6 +63,7 @@
   --kb-color-border-subtle: #e5e7eb;
   --kb-color-border-strong: #d1d5db;
   --kb-color-accent: #1d4ed8;
+  --kb-color-primary-light: #2563eb;
 
   /* Sticky Palette (6 Colors per S8.1) */
   --sticky-amber: #fef3c7;
@@ -150,6 +151,7 @@
   --kb-color-border-subtle: #2d333f;
   --kb-color-border-strong: #3f4756;
   --kb-color-accent: #3b82f6;
+  --kb-color-primary-light: #60a5fa;
 
   /* Sticky Palette (Dark Mode Tones) */
   --sticky-amber: #78350f;
@@ -248,6 +250,7 @@
     --kb-color-border-subtle: #2d333f;
     --kb-color-border-strong: #3f4756;
     --kb-color-accent: #3b82f6;
+    --kb-color-primary-light: #60a5fa;
 
     /* Sticky Palette (Dark Mode Tones) */
     --sticky-amber: #78350f;
