@@ -22,6 +22,8 @@
     "lettersAvatar": "KA",
     "emojiAvatar": "🛡️",
     "imageAvatarLoaded": true,
+    "darkStretchedLinkColor": "rgb(249, 250, 251)",
+    "darkPrimaryLinkColor": "rgb(147, 197, 253)",
     "stretchedCardFocusVisible": true,
     "stretchedCardOpensBoard": true,
     "docsSubpillOpensDocs": true,

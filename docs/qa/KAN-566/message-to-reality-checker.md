@@ -24,6 +24,7 @@ Implemented the shared `<EntityAvatar>` and `<EntityIconPicker>` Wave 1 frontend
    - Converted project cards to `<article className="kb-project-card">` with `<h2 className="kb-project-card-title"><Link to="/projects/:id/issues?layout=board" className="kb-project-card-stretched-link">` (`::after` stretched overlay at `z-index: 1`, hover elevation, `:focus-visible` ring on `.kb-project-card`, zero nested `<a>` tags).
    - Elevated secondary sub-pills (`Work Items`, `Board`, `Stickies`, `Docs`, `Custom Fields`) with `position: relative; z-index: 2;` and `min-height: 44px; display: inline-flex; align-items: center;` under `@media (max-width: 767px), (pointer: coarse)`.
    - Added `flex-wrap: wrap;` on `.kb-workspace-home-actions` while keeping `grid-template-columns: auto minmax(0, 1fr);` and `.kb-main-canvas { min-width: 0; min-height: 0; }` intact.
+   - Remediated UI Specialist dark-mode contrast findings in `AppShell.css` and `EntityStory.css`: explicitly set `color: var(--fg-primary)` and `background: var(--bg-canvas)` on `.kb-workspace-home` / `.entity-story`, `color: var(--fg-primary)` on `.kb-project-card`, `.kb-project-card-title`, and `.kb-project-card-stretched-link`, `color: var(--badge-fg, #2563eb)` on `.kb-project-card-primary-link` (`5.17:1` light / `9.96:1` dark), and `background: var(--bg-hover); border: 1px solid var(--border-subtle);` on `.kb-project-card-key`.
 
 ## Automated Verification & Coverage
 - **Ticket Coverage Suite (`docs/qa/KAN-566/unit-test-results.txt`):**
@@ -34,15 +35,15 @@ Implemented the shared `<EntityAvatar>` and `<EntityIconPicker>` Wave 1 frontend
     - `WorkspaceBadge.tsx`: **100% Stmts, 100% Branch, 100% Funcs, 100% Lines**
     - Total across `All files`: **98.47% Stmts, 95.83% Branch, 97.87% Funcs, 99.61% Lines**
 - **Additional Regression & Token Audits:**
-  - `src/styles/tokens.test.ts` (4/4), `src/styles/__tests__/cssTokensAudit.test.ts` (7/7), `Sidebar.test.tsx` (32/32), `Breadcrumb.test.tsx` (5/5), `AvatarCropModal.test.tsx` (13/13), `PersonalSettingsPage.test.tsx` (79/79), `routesDeepCoverage.test.tsx` (23/23), `routesEdgeCoverage.test.tsx` (21/21): **8 test files / 184 tests passed**.
+  - `src/styles/tokens.test.ts` (4/4), `src/styles/__tests__/cssTokensAudit.test.ts` (7/7), `Sidebar.test.tsx` (32/32), `Breadcrumb.test.tsx` (5/5), `AvatarCropModal.test.tsx` (13/13), `PersonalSettingsPage.test.tsx` (79/79), `routesDeepCoverage.test.tsx` (23/23), `routesEdgeCoverage.test.tsx` (21/21): **8 test files / 184 tests passed** (plus post-CSS-fix re-run of `tokens.test.ts`, `cssTokensAudit.test.ts`, and `routes.test.tsx`: **3 test files / 53 tests passed**).
 - **Static & Build Checks (`docs/qa/KAN-566/build-check.txt`):**
   - `uv run python -m scripts.check_no_dashes --all` exited `0`
   - `pnpm --dir kanban/web typecheck` (`tsc -b --noEmit`) exited `0`
   - `pnpm --dir kanban/web lint` (`eslint . --max-warnings 0`) exited `0`
-  - `pnpm --dir kanban/web build` (`tsc -b && vite build`) exited `0` (777 modules transformed)
+  - `pnpm --dir kanban/web build` (`tsc -b && vite build`) exited `0`
 - **Playwright Chromium Verification (`docs/qa/KAN-566/test-results.json` & `docs/qa/KAN-566/screenshots/`):**
   - `E2E_PORT=4186 pnpm --dir kanban/web e2e e2e/entity-avatar-home-cards.spec.ts --project=desktop` exited `0` (`1 passed`, zero CSP violations, zero console errors, zero page errors).
-  - Recorded DOM assertions: `nestedAnchorCount: 0`, `inlineStyleCount: 0`, `hasLightningOnWorkspaceHome: false`, `horizontalOverflow: false` (`1440x900`, `768x1024`, `390x844`), `mobileSubpillMinHeightPx: 44`.
+  - Recorded DOM assertions: `nestedAnchorCount: 0`, `inlineStyleCount: 0`, `hasLightningOnWorkspaceHome: false`, `horizontalOverflow: false` (`1440x900`, `768x1024`, `390x844`), `mobileSubpillMinHeightPx: 44`, `darkStretchedLinkColor: "rgb(249, 250, 251)"`, `darkPrimaryLinkColor: "rgb(147, 197, 253)"`.
   - Captured all 13 required screenshots:
     - `home-cards-light-1440x900.png`
     - `home-cards-dark-1440x900.png`

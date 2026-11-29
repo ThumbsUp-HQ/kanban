@@ -200,10 +200,32 @@ test.describe('KAN-566: EntityAvatar, EntityIconPicker & Workspace Home Cards', 
 
     // 2. Dark Theme 1440x900
     await page.evaluate(() => {
+      localStorage.setItem('kb.theme', 'dark');
+      document.documentElement.dataset.theme = 'dark';
       document.documentElement.setAttribute('data-theme', 'dark');
+    });
+    await page.waitForTimeout(100);
+    const darkColors = await page.evaluate(() => {
+      const stretchedLink = document.querySelector<HTMLElement>('.kb-project-card-stretched-link');
+      const primaryLink = document.querySelector<HTMLElement>('.kb-project-card-primary-link');
+      const card = document.querySelector<HTMLElement>('.kb-project-card');
+      return {
+        dataTheme: document.documentElement.getAttribute('data-theme'),
+        rootFgPrimary: window.getComputedStyle(document.documentElement).getPropertyValue('--fg-primary').trim(),
+        cardBg: card ? window.getComputedStyle(card).backgroundColor : '',
+        stretchedLinkColor: stretchedLink ? window.getComputedStyle(stretchedLink).color : '',
+        primaryLinkColor: primaryLink ? window.getComputedStyle(primaryLink).color : '',
+      };
+    });
+    expect(darkColors, 'Dark theme computed colors').toMatchObject({
+      dataTheme: 'dark',
+      stretchedLinkColor: 'rgb(249, 250, 251)',
+      primaryLinkColor: 'rgb(147, 197, 253)',
     });
     await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-cards-dark-1440x900.png') });
     await page.evaluate(() => {
+      localStorage.setItem('kb.theme', 'light');
+      document.documentElement.dataset.theme = 'light';
       document.documentElement.setAttribute('data-theme', 'light');
     });
 
@@ -357,6 +379,8 @@ test.describe('KAN-566: EntityAvatar, EntityIconPicker & Workspace Home Cards', 
         lettersAvatar: desktopMetrics.kanAvatar,
         emojiAvatar: desktopMetrics.secAvatar,
         imageAvatarLoaded: desktopMetrics.medImgComplete,
+        darkStretchedLinkColor: darkColors.stretchedLinkColor,
+        darkPrimaryLinkColor: darkColors.primaryLinkColor,
         stretchedCardFocusVisible: isStretchedFocused,
         stretchedCardOpensBoard: true,
         docsSubpillOpensDocs: true,

@@ -12,7 +12,7 @@ index 00000000..104fbaa1
 +- **Contract Alignment:** No backend REST endpoints, WebSocket events, database schemas, or MCP tool schemas are added or modified by `KAN-566`. The optional `icon_type`, `icon_emoji`, and `icon_url` fields consumed on Workspace Home project items match the backend contract delivered in Wave 1 (`KAN-565`), and all image URLs are strictly validated client-side via `isSafeEntityIconUrl` (allowing only same-origin `/` relative paths and in-session `blob:` URLs).
 diff --git a/docs/qa/KAN-566/build-check.txt b/docs/qa/KAN-566/build-check.txt
 new file mode 100644
-index 00000000..c24e6584
+index 00000000..9f9eaf36
 --- /dev/null
 +++ b/docs/qa/KAN-566/build-check.txt
 @@ -0,0 +1,29 @@
@@ -34,23 +34,62 @@ index 00000000..c24e6584
 +✓ 777 modules transformed.
 +rendering chunks...
 +computing gzip size...
-+dist/index.html                             0.50 kB │ gzip:   0.30 kB
++dist/index.html                             0.50 kB │ gzip:   0.31 kB
 +dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-+dist/assets/index-CGhCdTzs.css            703.98 kB │ gzip:  98.33 kB
-+dist/assets/index-BuLfKvfh.js           3,279.46 kB │ gzip: 912.19 kB
++dist/assets/index-NUl-LzN0.css            704.20 kB │ gzip:  98.36 kB
++dist/assets/index-BXe6-Q2s.js           3,279.46 kB │ gzip: 912.19 kB
 +
 +[plugin builtin:vite-reporter] 
 +(!) Some chunks are larger than 500 kB after minification. Consider:
 +- Using dynamic import() to code-split the application
 +- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 +- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-+✓ built in 1.37s
++✓ built in 1.67s
+diff --git a/docs/qa/KAN-566/changed-files-manifest.txt b/docs/qa/KAN-566/changed-files-manifest.txt
+new file mode 100644
+index 00000000..11e9513e
+--- /dev/null
++++ b/docs/qa/KAN-566/changed-files-manifest.txt
+@@ -0,0 +1,33 @@
++A	docs/qa/KAN-566/api-specialist-review.md
++A	docs/qa/KAN-566/build-check.txt
++A	docs/qa/KAN-566/message-to-reality-checker.md
++A	docs/qa/KAN-566/screenshots/entity-avatar-image-fallback-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png
++A	docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png
++A	docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png
++A	docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png
++A	docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png
++A	docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png
++A	docs/qa/KAN-566/screenshots/icon-picker-picture-crop-svg-1440x900.png
++A	docs/qa/KAN-566/test-results.json
++A	docs/qa/KAN-566/unit-test-results.txt
++A	kanban/web/e2e/entity-avatar-home-cards.spec.ts
++M	kanban/web/src/app/AppShell.css
++M	kanban/web/src/app/routes.test.tsx
++M	kanban/web/src/app/routes.tsx
++A	kanban/web/src/components/entity/EntityAvatar.css
++A	kanban/web/src/components/entity/EntityAvatar.test.tsx
++A	kanban/web/src/components/entity/EntityAvatar.tsx
++A	kanban/web/src/components/entity/EntityIconPicker.css
++A	kanban/web/src/components/entity/EntityIconPicker.test.tsx
++A	kanban/web/src/components/entity/EntityIconPicker.tsx
++M	kanban/web/src/components/workspace/WorkspaceBadge.test.tsx
++M	kanban/web/src/components/workspace/WorkspaceBadge.tsx
++A	kanban/web/src/dev/EntityStory.css
++A	kanban/web/src/dev/EntityStory.tsx
++M	kanban/web/src/features/settings/AvatarCropModal.tsx
 diff --git a/docs/qa/KAN-566/message-to-reality-checker.md b/docs/qa/KAN-566/message-to-reality-checker.md
 new file mode 100644
-index 00000000..a21d3281
+index 00000000..b38c5e33
 --- /dev/null
 +++ b/docs/qa/KAN-566/message-to-reality-checker.md
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +# Verification Proof Packet - KAN-566 (`[KB-ENTITY-AVATAR-AND-HOME-CARDS]`)
 +
 +## Summary of Changes
@@ -77,6 +116,7 @@ index 00000000..a21d3281
 +   - Converted project cards to `<article className="kb-project-card">` with `<h2 className="kb-project-card-title"><Link to="/projects/:id/issues?layout=board" className="kb-project-card-stretched-link">` (`::after` stretched overlay at `z-index: 1`, hover elevation, `:focus-visible` ring on `.kb-project-card`, zero nested `<a>` tags).
 +   - Elevated secondary sub-pills (`Work Items`, `Board`, `Stickies`, `Docs`, `Custom Fields`) with `position: relative; z-index: 2;` and `min-height: 44px; display: inline-flex; align-items: center;` under `@media (max-width: 767px), (pointer: coarse)`.
 +   - Added `flex-wrap: wrap;` on `.kb-workspace-home-actions` while keeping `grid-template-columns: auto minmax(0, 1fr);` and `.kb-main-canvas { min-width: 0; min-height: 0; }` intact.
++   - Remediated UI Specialist dark-mode contrast findings in `AppShell.css` and `EntityStory.css`: explicitly set `color: var(--fg-primary)` and `background: var(--bg-canvas)` on `.kb-workspace-home` / `.entity-story`, `color: var(--fg-primary)` on `.kb-project-card`, `.kb-project-card-title`, and `.kb-project-card-stretched-link`, `color: var(--badge-fg, #2563eb)` on `.kb-project-card-primary-link` (`5.17:1` light / `9.96:1` dark), and `background: var(--bg-hover); border: 1px solid var(--border-subtle);` on `.kb-project-card-key`.
 +
 +## Automated Verification & Coverage
 +- **Ticket Coverage Suite (`docs/qa/KAN-566/unit-test-results.txt`):**
@@ -87,15 +127,15 @@ index 00000000..a21d3281
 +    - `WorkspaceBadge.tsx`: **100% Stmts, 100% Branch, 100% Funcs, 100% Lines**
 +    - Total across `All files`: **98.47% Stmts, 95.83% Branch, 97.87% Funcs, 99.61% Lines**
 +- **Additional Regression & Token Audits:**
-+  - `src/styles/tokens.test.ts` (4/4), `src/styles/__tests__/cssTokensAudit.test.ts` (7/7), `Sidebar.test.tsx` (32/32), `Breadcrumb.test.tsx` (5/5), `AvatarCropModal.test.tsx` (13/13), `PersonalSettingsPage.test.tsx` (79/79), `routesDeepCoverage.test.tsx` (23/23), `routesEdgeCoverage.test.tsx` (21/21): **8 test files / 184 tests passed**.
++  - `src/styles/tokens.test.ts` (4/4), `src/styles/__tests__/cssTokensAudit.test.ts` (7/7), `Sidebar.test.tsx` (32/32), `Breadcrumb.test.tsx` (5/5), `AvatarCropModal.test.tsx` (13/13), `PersonalSettingsPage.test.tsx` (79/79), `routesDeepCoverage.test.tsx` (23/23), `routesEdgeCoverage.test.tsx` (21/21): **8 test files / 184 tests passed** (plus post-CSS-fix re-run of `tokens.test.ts`, `cssTokensAudit.test.ts`, and `routes.test.tsx`: **3 test files / 53 tests passed**).
 +- **Static & Build Checks (`docs/qa/KAN-566/build-check.txt`):**
 +  - `uv run python -m scripts.check_no_dashes --all` exited `0`
 +  - `pnpm --dir kanban/web typecheck` (`tsc -b --noEmit`) exited `0`
 +  - `pnpm --dir kanban/web lint` (`eslint . --max-warnings 0`) exited `0`
-+  - `pnpm --dir kanban/web build` (`tsc -b && vite build`) exited `0` (777 modules transformed)
++  - `pnpm --dir kanban/web build` (`tsc -b && vite build`) exited `0`
 +- **Playwright Chromium Verification (`docs/qa/KAN-566/test-results.json` & `docs/qa/KAN-566/screenshots/`):**
 +  - `E2E_PORT=4186 pnpm --dir kanban/web e2e e2e/entity-avatar-home-cards.spec.ts --project=desktop` exited `0` (`1 passed`, zero CSP violations, zero console errors, zero page errors).
-+  - Recorded DOM assertions: `nestedAnchorCount: 0`, `inlineStyleCount: 0`, `hasLightningOnWorkspaceHome: false`, `horizontalOverflow: false` (`1440x900`, `768x1024`, `390x844`), `mobileSubpillMinHeightPx: 44`.
++  - Recorded DOM assertions: `nestedAnchorCount: 0`, `inlineStyleCount: 0`, `hasLightningOnWorkspaceHome: false`, `horizontalOverflow: false` (`1440x900`, `768x1024`, `390x844`), `mobileSubpillMinHeightPx: 44`, `darkStretchedLinkColor: "rgb(249, 250, 251)"`, `darkPrimaryLinkColor: "rgb(147, 197, 253)"`.
 +  - Captured all 13 required screenshots:
 +    - `home-cards-light-1440x900.png`
 +    - `home-cards-dark-1440x900.png`
@@ -116,15 +156,15 @@ index 00000000..acf07ec7
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/entity-avatar-image-fallback-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png
 new file mode 100644
-index 00000000..9109915e
+index 00000000..8fa7948c
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-body-click-before-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png
 new file mode 100644
-index 00000000..bbd0054c
+index 00000000..1ce62413
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-body-click-board-after-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png
 new file mode 100644
-index 00000000..2d065a81
+index 00000000..4edcc02f
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-hover-focus-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png b/docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png
 new file mode 100644
@@ -132,27 +172,27 @@ index 00000000..357cea2f
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-card-subpill-docs-click-after-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png b/docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png
 new file mode 100644
-index 00000000..49dfad1d
+index 00000000..7bb649b2
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-dark-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png b/docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png
 new file mode 100644
-index 00000000..9109915e
+index 00000000..8fa7948c
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-light-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png b/docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png
 new file mode 100644
-index 00000000..04d5712e
+index 00000000..23b1d8cf
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-mobile-390x844.png differ
 diff --git a/docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png b/docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png
 new file mode 100644
-index 00000000..859ef4bb
+index 00000000..0575ff2f
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/home-cards-tablet-768x1024.png differ
 diff --git a/docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png
 new file mode 100644
-index 00000000..6175e914
+index 00000000..89e472fa
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-emoji-error-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png
 new file mode 100644
-index 00000000..dc03a193
+index 00000000..f7eebd57
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-emoji-selected-1440x900.png differ
 diff --git a/docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png b/docs/qa/KAN-566/screenshots/icon-picker-letters-1440x900.png
 new file mode 100644
@@ -164,10 +204,10 @@ index 00000000..3760a666
 Binary files /dev/null and b/docs/qa/KAN-566/screenshots/icon-picker-picture-crop-svg-1440x900.png differ
 diff --git a/docs/qa/KAN-566/test-results.json b/docs/qa/KAN-566/test-results.json
 new file mode 100644
-index 00000000..84bf5031
+index 00000000..3b8c1b91
 --- /dev/null
 +++ b/docs/qa/KAN-566/test-results.json
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,37 @@
 +{
 +  "ticket": "KAN-566",
 +  "status": "PASSED",
@@ -192,6 +232,8 @@ index 00000000..84bf5031
 +    "lettersAvatar": "KA",
 +    "emojiAvatar": "🛡️",
 +    "imageAvatarLoaded": true,
++    "darkStretchedLinkColor": "rgb(249, 250, 251)",
++    "darkPrimaryLinkColor": "rgb(147, 197, 253)",
 +    "stretchedCardFocusVisible": true,
 +    "stretchedCardOpensBoard": true,
 +    "docsSubpillOpensDocs": true,
@@ -247,10 +289,10 @@ index 00000000..beb4da79
 +-------------------|---------|----------|---------|---------|-------------------
 diff --git a/kanban/web/e2e/entity-avatar-home-cards.spec.ts b/kanban/web/e2e/entity-avatar-home-cards.spec.ts
 new file mode 100644
-index 00000000..ccacb2ab
+index 00000000..c8e1430f
 --- /dev/null
 +++ b/kanban/web/e2e/entity-avatar-home-cards.spec.ts
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,402 @@
 +/**
 + * Playwright E2E & Visual Verification for KAN-566:
 + * EntityAvatar, EntityIconPicker, and Workspace Home Project Cards.
@@ -453,10 +495,32 @@ index 00000000..ccacb2ab
 +
 +    // 2. Dark Theme 1440x900
 +    await page.evaluate(() => {
++      localStorage.setItem('kb.theme', 'dark');
++      document.documentElement.dataset.theme = 'dark';
 +      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await page.waitForTimeout(100);
++    const darkColors = await page.evaluate(() => {
++      const stretchedLink = document.querySelector<HTMLElement>('.kb-project-card-stretched-link');
++      const primaryLink = document.querySelector<HTMLElement>('.kb-project-card-primary-link');
++      const card = document.querySelector<HTMLElement>('.kb-project-card');
++      return {
++        dataTheme: document.documentElement.getAttribute('data-theme'),
++        rootFgPrimary: window.getComputedStyle(document.documentElement).getPropertyValue('--fg-primary').trim(),
++        cardBg: card ? window.getComputedStyle(card).backgroundColor : '',
++        stretchedLinkColor: stretchedLink ? window.getComputedStyle(stretchedLink).color : '',
++        primaryLinkColor: primaryLink ? window.getComputedStyle(primaryLink).color : '',
++      };
++    });
++    expect(darkColors, 'Dark theme computed colors').toMatchObject({
++      dataTheme: 'dark',
++      stretchedLinkColor: 'rgb(249, 250, 251)',
++      primaryLinkColor: 'rgb(147, 197, 253)',
 +    });
 +    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'home-cards-dark-1440x900.png') });
 +    await page.evaluate(() => {
++      localStorage.setItem('kb.theme', 'light');
++      document.documentElement.dataset.theme = 'light';
 +      document.documentElement.setAttribute('data-theme', 'light');
 +    });
 +
@@ -610,6 +674,8 @@ index 00000000..ccacb2ab
 +        lettersAvatar: desktopMetrics.kanAvatar,
 +        emojiAvatar: desktopMetrics.secAvatar,
 +        imageAvatarLoaded: desktopMetrics.medImgComplete,
++        darkStretchedLinkColor: darkColors.stretchedLinkColor,
++        darkPrimaryLinkColor: darkColors.primaryLinkColor,
 +        stretchedCardFocusVisible: isStretchedFocused,
 +        stretchedCardOpensBoard: true,
 +        docsSubpillOpensDocs: true,
@@ -630,10 +696,27 @@ index 00000000..ccacb2ab
 +  });
 +});
 diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
-index 14124512..22869d7f 100644
+index 14124512..7ce011ae 100644
 --- a/kanban/web/src/app/AppShell.css
 +++ b/kanban/web/src/app/AppShell.css
-@@ -189,6 +189,7 @@
+@@ -165,6 +165,8 @@
+   display: flex;
+   flex-direction: column;
+   gap: 24px;
++  color: var(--fg-primary);
++  background: var(--bg-canvas);
+ }
+ 
+ .kb-workspace-home-header {
+@@ -179,6 +181,7 @@
+   margin: 0 0 6px 0;
+   font-size: 22px;
+   font-weight: 700;
++  color: var(--fg-primary);
+ }
+ 
+ .kb-workspace-home-subtitle {
+@@ -189,6 +192,7 @@
  
  .kb-workspace-home-actions {
    display: flex;
@@ -641,15 +724,17 @@ index 14124512..22869d7f 100644
    gap: 10px;
  }
  
-@@ -221,6 +222,7 @@
+@@ -221,7 +225,9 @@
  }
  
  .kb-project-card {
 +  position: relative;
    background: var(--bg-surface, #1e2025);
++  color: var(--fg-primary);
    border: 1px solid var(--border-subtle, #333842);
    border-radius: 8px;
-@@ -229,18 +231,59 @@
+   padding: 18px;
+@@ -229,18 +235,60 @@
    flex-direction: column;
    justify-content: space-between;
    gap: 14px;
@@ -688,12 +773,13 @@ index 14124512..22869d7f 100644
    font-size: 16px;
    font-weight: 600;
 +  line-height: 1.3;
++  color: var(--fg-primary);
 +  min-width: 0;
 +  overflow-wrap: anywhere;
 +}
 +
 +.kb-project-card-stretched-link {
-+  color: inherit;
++  color: var(--fg-primary);
 +  text-decoration: none;
 +}
 +
@@ -710,15 +796,19 @@ index 14124512..22869d7f 100644
  }
  
  .kb-project-card-key {
-@@ -250,6 +293,7 @@
+@@ -248,8 +296,10 @@
+   font-family: var(--font-mono, monospace);
+   padding: 2px 6px;
    border-radius: 4px;
-   background: var(--bg-surface-raised, #24272f);
+-  background: var(--bg-surface-raised, #24272f);
++  background: var(--bg-hover);
++  border: 1px solid var(--border-subtle);
    color: var(--fg-muted, #94a3b8);
 +  flex-shrink: 0;
  }
  
  .kb-project-card-desc {
-@@ -264,17 +308,39 @@
+@@ -264,17 +314,39 @@
    gap: 8px;
  }
  
@@ -735,8 +825,9 @@ index 14124512..22869d7f 100644
  .kb-project-card-primary-link {
    font-size: 12px;
    font-weight: 600;
-   color: var(--accent-primary);
+-  color: var(--accent-primary);
 -  text-decoration: none;
++  color: var(--badge-fg, #2563eb);
  }
  
  .kb-project-card-secondary-link {
@@ -3142,10 +3233,10 @@ index 3f2a2e92..c21d0a2d 100644
  }
 diff --git a/kanban/web/src/dev/EntityStory.css b/kanban/web/src/dev/EntityStory.css
 new file mode 100644
-index 00000000..16fc65b6
+index 00000000..8a7b8957
 --- /dev/null
 +++ b/kanban/web/src/dev/EntityStory.css
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,48 @@
 +/* EntityStory Styles (KAN-566) - Zero inline styles */
 +
 +.entity-story {
@@ -3154,6 +3245,8 @@ index 00000000..16fc65b6
 +  display: flex;
 +  flex-direction: column;
 +  gap: var(--space-6);
++  color: var(--fg-primary);
++  background-color: var(--bg-canvas);
 +}
 +
 +.entity-story__header h1 {
