@@ -3,6 +3,7 @@ A	docs/qa/KAN-560/build-check.txt
 A	docs/qa/KAN-560/changed-files-manifest.txt
 A	docs/qa/KAN-560/git-diff.patch
 A	docs/qa/KAN-560/message-to-reality-checker.md
+A	docs/qa/KAN-560/reality-checker-report.md
 A	docs/qa/KAN-560/screenshots/desktop-f1-help-open-light-1440x900.png
 A	docs/qa/KAN-560/screenshots/desktop-tab-progression-dark-1440x900.png
 A	docs/qa/KAN-560/screenshots/desktop-tab-progression-light-1440x900.png
