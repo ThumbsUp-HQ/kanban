@@ -121,6 +121,20 @@
   resize: vertical;
 }
 
+[data-theme="dark"] .kb-mcp-copy-prompt-btn {
+  color: var(--kb-color-primary-light, #60a5fa);
+  background: var(--bg-surface-raised, #1f232b);
+  border-color: var(--border-subtle, #2d333f);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-mcp-copy-prompt-btn {
+    color: var(--kb-color-primary-light, #60a5fa);
+    background: var(--bg-surface-raised, #1f232b);
+    border-color: var(--border-subtle, #2d333f);
+  }
+}
+
 .kb-agent-onboarding-warning-banner {
   background: var(--warn-bg, #fef3c7);
   border: 1px solid var(--border-warning, #f59e0b);

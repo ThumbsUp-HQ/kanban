@@ -568,12 +568,32 @@ describe('AgentOnboardingPromptCard component', () => {
       expect(css).toMatch(/\.kb-agent-onboarding-alert-success\s*\{[^}]*color:\s*var\(--ok-fg,\s*#047857\)/);
       expect(css).toMatch(/\[data-theme="dark"\]\s+\.kb-agent-onboarding-alert-success\s*\{[^}]*color:\s*var\(--ok-fg/);
 
-      // Foreign .kb-mcp-copy-prompt-btn rule should not exist in AgentOnboardingPromptCard.css (owned by McpAccessStudio.css)
-      expect(css).not.toContain('.kb-mcp-copy-prompt-btn');
-
       // No forbidden unicode em-dash or en-dash
       expect(css).not.toContain('\u2014');
       expect(css).not.toContain('\u2013');
+    });
+
+    it('asserts [data-theme="dark"] .kb-mcp-copy-prompt-btn uses var(--kb-color-primary-light, #60a5fa) in both AgentOnboardingPromptCard.css and McpAccessStudio.css', () => {
+      const onboardingCssPath = path.resolve(__dirname, '../AgentOnboardingPromptCard.css');
+      const studioCssPath = path.resolve(__dirname, '../McpAccessStudio.css');
+
+      for (const cssPath of [onboardingCssPath, studioCssPath]) {
+        expect(fs.existsSync(cssPath)).toBe(true);
+        const css = fs.readFileSync(cssPath, 'utf8');
+
+        expect(css).toMatch(
+          /\[data-theme="dark"\]\s+\.kb-mcp-copy-prompt-btn\s*\{[^}]*color:\s*var\(--kb-color-primary-light,\s*#60a5fa\)/,
+        );
+        expect(css).toMatch(
+          /\[data-theme="dark"\]\s+\.kb-mcp-copy-prompt-btn\s*\{[^}]*background:\s*var\(--bg-surface-raised,\s*#1f232b\)/,
+        );
+        expect(css).toMatch(
+          /\[data-theme="dark"\]\s+\.kb-mcp-copy-prompt-btn\s*\{[^}]*border-color:\s*var\(--border-subtle,\s*#2d333f\)/,
+        );
+        expect(css).toMatch(
+          /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[^}]*:root:not\(\[data-theme="light"\]\)\s+\.kb-mcp-copy-prompt-btn\s*\{[^}]*color:\s*var\(--kb-color-primary-light,\s*#60a5fa\)/,
+        );
+      }
     });
   });
 

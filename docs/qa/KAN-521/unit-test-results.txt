@@ -1,13 +1,25 @@
-$ pnpm --dir kanban/web exec vitest run src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx src/features/settings/__tests__/McpAccessStudio.test.tsx
+$ cd kanban/web && pnpm vitest run src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan521-b3a813fd/kanban/web
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m/home/adamoutler/kanban/kanban/web[39m
 
- ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (16 tests) 459ms
- ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (56 tests) 3255ms
+ [32m✓[39m src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 442[2mms[22m[39m
 
- Test Files  2 passed (2)
-      Tests  72 passed (72)
-   Start at  14:30:05
-   Duration  5.58s (tests 54%, environment 24%, import 15%, transform 7%)
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m22 passed[39m[22m[90m (22)[39m
+[2m   Start at [22m 00:59:42
+[2m   Duration [22m 1.47s[2m (environment 51%, tests 35%, import 11%, transform 2%, worker 1%)[22m
 
 Exit Code: 0
+$ pnpm --dir kanban/web exec vitest run src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx src/features/settings/__tests__/McpAccessStudio.test.tsx
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m/home/adamoutler/kanban/kanban/web[39m
+
+ [32m✓[39m src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 439[2mms[22m[39m
+ [32m✓[39m src/features/settings/__tests__/McpAccessStudio.test.tsx [2m([22m[2m57 tests[22m[2m)[22m[33m 2763[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+[2m      Tests [22m [1m[32m79 passed[39m[22m[90m (79)[39m
+[2m   Start at [22m 00:59:45
+[2m   Duration [22m 4.68s[2m (tests 55%, environment 23%, import 15%, transform 7%)[22m
+
+Combined Exit Code: 0
