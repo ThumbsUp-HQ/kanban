@@ -5,7 +5,9 @@ M	database/models/projects.py
 M	database/models/spine.py
 A	database/tests/migrations/test_p6_26_entity_icons_and_general_ws_migration.py
 A	docs/qa/KAN-565/build-check.txt
+A	docs/qa/KAN-565/changed-files-manifest.txt
 A	docs/qa/KAN-565/contract-sample.json
+A	docs/qa/KAN-565/git-diff.patch
 A	docs/qa/KAN-565/http-headers-sample.txt
 A	docs/qa/KAN-565/message-to-reality-checker.md
 A	docs/qa/KAN-565/migration-verification.txt

@@ -1560,6 +1560,45 @@ index 00000000..ccb69768
 +
 +✨ openapi-typescript 7.6.1
 +🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-565-Entity-Icon-Backend-self-fd3ab64a/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-1-Engineer-for-KAN-565-Entity-Icon-Backend-self-fd3ab64a/kanban/web/src/api/schema.gen.ts [745.8ms]
+diff --git a/docs/qa/KAN-565/changed-files-manifest.txt b/docs/qa/KAN-565/changed-files-manifest.txt
+new file mode 100644
+index 00000000..2212166c
+--- /dev/null
++++ b/docs/qa/KAN-565/changed-files-manifest.txt
+@@ -0,0 +1,33 @@
++A	database/migrations/sql/p6_26_entity_icons_and_general_ws.down.sql
++A	database/migrations/sql/p6_26_entity_icons_and_general_ws.up.sql
++A	database/migrations/versions/p6_26_entity_icons_and_general_ws.py
++M	database/models/projects.py
++M	database/models/spine.py
++A	database/tests/migrations/test_p6_26_entity_icons_and_general_ws_migration.py
++A	docs/qa/KAN-565/build-check.txt
++A	docs/qa/KAN-565/contract-sample.json
++A	docs/qa/KAN-565/http-headers-sample.txt
++A	docs/qa/KAN-565/message-to-reality-checker.md
++A	docs/qa/KAN-565/migration-verification.txt
++A	docs/qa/KAN-565/screenshots/setup-claim-initial-dark-1440x900.png
++A	docs/qa/KAN-565/screenshots/setup-claim-initial-light-1440x900.png
++A	docs/qa/KAN-565/unit-test-results.txt
++M	kanban/api/middleware/json_limits.py
++M	kanban/api/v1/admin/workspace_settings.py
++M	kanban/api/v1/auth_setup.py
++M	kanban/api/v1/projects.py
++M	kanban/api/v1/schemas/projects.py
++M	kanban/api/v1/workspaces.py
++M	kanban/attachments/raster.py
++M	kanban/auth/setup.py
++A	kanban/content/icon_validator.py
++M	kanban/services/activity.py
++A	kanban/services/entity_icons.py
++M	kanban/services/projects.py
++A	kanban/tests/api/test_entity_icons.py
++M	kanban/tests/auth/test_setup.py
++A	kanban/tests/content/test_icon_validator.py
++M	kanban/web/openapi.json
++M	kanban/web/src/api/schema.gen.ts
++M	kanban/web/src/features/auth/SetupClaimPage.test.tsx
++M	kanban/web/src/features/auth/SetupClaimPage.tsx
 diff --git a/docs/qa/KAN-565/contract-sample.json b/docs/qa/KAN-565/contract-sample.json
 new file mode 100644
 index 00000000..7d206fb3
