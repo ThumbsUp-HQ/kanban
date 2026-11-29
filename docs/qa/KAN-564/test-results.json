@@ -1,0 +1,79 @@
+{
+  "epic": "KAN-564",
+  "status": "PASS",
+  "consoleErrors": 0,
+  "pageErrors": 0,
+  "overflowDesktopPx": 0,
+  "overflowTabletPx": 0,
+  "overflowMobilePx": 0,
+  "workspaceBarHeightPx": 52,
+  "projectBarHeightPx": 52,
+  "workspaceBarDriftPx": 0,
+  "projectBarDriftPx": 0,
+  "topbarBoundingBoxOrderVerified": true,
+  "homeCardBoardNavigationUrl": "http://127.0.0.1:4205/projects/KAN/issues?layout=board",
+  "metrics": {
+    "scroll0": {
+      "workspaceBar": {
+        "top": 0,
+        "height": 52
+      },
+      "projectBar": {
+        "top": 52,
+        "height": 52
+      },
+      "actionBar": {
+        "top": 104,
+        "height": 57
+      },
+      "scrollTop": 0,
+      "scrollHeight": 1501,
+      "clientHeight": 678
+    },
+    "scroll500": {
+      "workspaceBar": {
+        "top": 0,
+        "height": 52
+      },
+      "projectBar": {
+        "top": 52,
+        "height": 52
+      },
+      "actionBar": {
+        "top": 104,
+        "height": 57
+      },
+      "scrollTop": 500,
+      "scrollHeight": 1501,
+      "clientHeight": 678
+    },
+    "topbarBoxes": {
+      "breadcrumbX": 280,
+      "layoutSwitcherX": 691,
+      "systemSearchX": 1111,
+      "bellX": 1334,
+      "meMenuX": 1384
+    },
+    "topbarCleanCheck": {
+      "topbarShieldCount": 0,
+      "topbarDocsCount": 0,
+      "pageHeaderShieldCount": 0,
+      "pageHeaderDocsCount": 0
+    }
+  },
+  "screenshots": [
+    "e2e-01-setup-general-workspace-light-1440x900.png",
+    "e2e-02-home-board-cards-light-1440x900.png",
+    "e2e-02-home-board-cards-dark-1440x900.png",
+    "e2e-03-card-click-board-after-1440x900.png",
+    "e2e-04-sidebar-expanded-scroll0-1440x900.png",
+    "e2e-04-sidebar-expanded-scroll500-1440x900.png",
+    "e2e-05-sidebar-contracted-icon-slash-1440x900.png",
+    "e2e-06-topbar-rearranged-ctrlk-light-1440x900.png",
+    "e2e-06-topbar-rearranged-ctrlk-dark-1440x900.png",
+    "e2e-07-sidebar-shield-access-open-1440x900.png",
+    "e2e-08-memenu-docs-center-open-1440x900.png",
+    "e2e-09-tablet-768x1024.png",
+    "e2e-10-mobile-390x844.png"
+  ]
+}
