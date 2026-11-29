@@ -8,7 +8,7 @@ Implemented a user-resizable split-pane divider, synchronized rail header width 
    - Implemented `computeSplitWidthBounds(containerWidthPx, viewportWidthPx)` enforcing `maxPx = Math.max(260, Math.min(Math.floor(viewportWidthPx * 0.65), Math.floor(containerWidthPx - 428)))` so `minPx <= maxPx` even on narrow tablet viewports.
    - Implemented safe `try/catch` `readStoredSplitWidth()` and `writeStoredSplitWidth()` rejecting corrupt, zero, negative, or non-finite values with `340px` fallback.
 2. **Split-Pane Resizer & Synchronized Header Slider (`kanban/web/src/features/views/viewRegistry.tsx`, `kanban/web/src/features/list/ListView.tsx`, `kanban/web/src/features/list/ListRow.tsx`):**
-   - Registered `--kb-list-split-w: 340px;` in `kanban/web/src/styles/tokens.css`.
+   - Registered `--kb-list-split-w: 340px;` and `--kb-color-primary-light: #60a5fa;` in `kanban/web/src/styles/tokens.css`.
    - Added `ResizeObserver` + window resize tracking in `IssuesWorkspaceRoute` (`kanban/web/src/features/views/viewRegistry.tsx`), updating `--kb-list-split-w` via `useLayoutEffect` and pointer move without overwriting the user's stored preferred width during transient window shrinks.
    - Added `<div role="separator" aria-orientation="vertical" data-testid="split-list-resizer" ...>` with pointer-capture drag, `ArrowLeft`/`ArrowRight` (`+/-24px`, `+/-64px` with `Shift`), `Home`/`End`, and double-click reset to `340px`.
    - Added synchronized `<input type="range" data-testid="issue-rail-width-slider" ...>` inside `.issue-rail-header` in `ListView.tsx` and `title={issue.summary}` tooltips on `.issue-card-summary` (`ListView.tsx`) and `.list-row-summary` (`ListRow.tsx`).
@@ -20,9 +20,8 @@ Implemented a user-resizable split-pane divider, synchronized rail header width 
 
 ## Automated Verification & Coverage
 - **Vitest Coverage (`docs/qa/KAN-558/unit-test-results.txt`):**
-  - 4 test files, 98 tests passed (`splitWidth.test.ts` 6, `ListRow.test.tsx` 7, `ListView.test.tsx` 20, `viewRegistry.test.tsx` 65).
+  - 5 test files, 105 tests passed (`splitWidth.test.ts` 6/6, `cssTokensAudit.test.ts` 7/7, `ListRow.test.tsx` 7/7, `ListView.test.tsx` 20/20, `viewRegistry.test.tsx` 65/65).
   - V8 Coverage across `splitWidth.ts`, `ListView.tsx`, and `ListRow.tsx`: **99.3% Statements, 95.84% Branches, 100% Functions, 99.63% Lines** (all >= 95%).
-  - Note on `src/styles/__tests__/cssTokensAudit.test.ts`: 6/7 tests pass and zero undefined CSS variables exist in `tokens.css` or `listTable.css`; the single failing assertion is pre-existing on `main` (`2b43478a`) for `--kb-color-primary-light` in `features/settings/AgentOnboardingPromptCard.css` and `features/settings/McpAccessStudio.css`.
 - **Build & Static Checks (`docs/qa/KAN-558/build-check.txt`):**
   - `uv run python -m scripts.check_no_dashes --all` exited `0`
   - `pnpm --dir kanban/web typecheck` exited `0`

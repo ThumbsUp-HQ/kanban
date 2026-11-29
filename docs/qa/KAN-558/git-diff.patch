@@ -214,6 +214,238 @@ index 1431c83f..fcf05d44 100644
                </div>
              </div>
            );
+diff --git a/kanban/web/src/features/list/splitWidth.test.ts b/kanban/web/src/features/list/splitWidth.test.ts
+new file mode 100644
+index 00000000..516ea936
+--- /dev/null
++++ b/kanban/web/src/features/list/splitWidth.test.ts
+@@ -0,0 +1,117 @@
++import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
++import {
++  LIST_SPLIT_STORAGE_KEY,
++  LIST_SPLIT_MIN_PX,
++  LIST_SPLIT_DEFAULT_PX,
++  DETAIL_PANE_MIN_PX,
++  SPLIT_RESIZER_WIDTH_PX,
++  computeSplitWidthBounds,
++  clampSplitWidth,
++  readStoredSplitWidth,
++  writeStoredSplitWidth,
++} from './splitWidth';
++
++describe('splitWidth helpers (KAN-558)', () => {
++  beforeEach(() => {
++    localStorage.clear();
++  });
++
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('exports expected sizing constants', () => {
++    expect(LIST_SPLIT_STORAGE_KEY).toBe('kb.listSplitWidthPx');
++    expect(LIST_SPLIT_MIN_PX).toBe(260);
++    expect(LIST_SPLIT_DEFAULT_PX).toBe(340);
++    expect(DETAIL_PANE_MIN_PX).toBe(420);
++    expect(SPLIT_RESIZER_WIDTH_PX).toBe(8);
++  });
++
++  it('computes desktop and narrow-tablet bounds without inverting minPx > maxPx', () => {
++    expect(computeSplitWidthBounds(1440, 1440)).toEqual({
++      minPx: 260,
++      maxPx: 936,
++    });
++    expect(computeSplitWidthBounds(768, 1024)).toEqual({
++      minPx: 260,
++      maxPx: 340,
++    });
++    expect(computeSplitWidthBounds(712, 1024)).toEqual({
++      minPx: 260,
++      maxPx: 284,
++    });
++    expect(computeSplitWidthBounds(500, 1024)).toEqual({
++      minPx: 260,
++      maxPx: 260,
++    });
++    expect(computeSplitWidthBounds(Number.NaN, Number.NaN)).toEqual({
++      minPx: 260,
++      maxPx: 936,
++    });
++  });
++
++  it('clamps widths cleanly including non-finite and inverted bounds', () => {
++    expect(clampSplitWidth(100, { minPx: 260, maxPx: 936 })).toBe(260);
++    expect(clampSplitWidth(1200, { minPx: 260, maxPx: 936 })).toBe(936);
++    expect(clampSplitWidth(542.6, { minPx: 260, maxPx: 936 })).toBe(543);
++    expect(clampSplitWidth(Number.NaN, { minPx: 260, maxPx: 936 })).toBe(340);
++    expect(clampSplitWidth(400, { minPx: 300, maxPx: 260 })).toBe(300);
++  });
++
++  it('reads valid stored widths and falls back to 340 on corrupt/negative/non-finite inputs', () => {
++    expect(readStoredSplitWidth()).toBe(340);
++
++    localStorage.setItem(LIST_SPLIT_STORAGE_KEY, '620');
++    expect(readStoredSplitWidth()).toBe(620);
++
++    localStorage.setItem(LIST_SPLIT_STORAGE_KEY, '  512.4  ');
++    expect(readStoredSplitWidth()).toBe(512);
++
++    for (const invalid of ['', '   ', 'abc', 'NaN', 'Infinity', '-100', '0', '340px']) {
++      localStorage.setItem(LIST_SPLIT_STORAGE_KEY, invalid);
++      expect(readStoredSplitWidth()).toBe(340);
++    }
++  });
++
++  it('writes valid widths and ignores non-positive/non-finite widths or storage exceptions', () => {
++    writeStoredSplitWidth(580.4);
++    expect(localStorage.getItem(LIST_SPLIT_STORAGE_KEY)).toBe('580');
++
++    writeStoredSplitWidth(Number.NaN);
++    writeStoredSplitWidth(0);
++    writeStoredSplitWidth(-50);
++    expect(localStorage.getItem(LIST_SPLIT_STORAGE_KEY)).toBe('580');
++
++    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
++      throw new Error('blocked');
++    });
++    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
++      throw new Error('quota exceeded');
++    });
++
++    expect(readStoredSplitWidth()).toBe(340);
++    expect(() => {
++      writeStoredSplitWidth(450);
++    }).not.toThrow();
++  });
++
++  it('handles environments where window or localStorage is unavailable', () => {
++    const origLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
++    try {
++      Object.defineProperty(window, 'localStorage', {
++        configurable: true,
++        get: () => undefined,
++      });
++      // When window.localStorage is undefined, fallback should still be safe
++      expect(typeof readStoredSplitWidth()).toBe('number');
++      expect(() => {
++        writeStoredSplitWidth(420);
++      }).not.toThrow();
++    } finally {
++      if (origLocalStorage) {
++        Object.defineProperty(window, 'localStorage', origLocalStorage);
++      }
++    }
++  });
++});
+diff --git a/kanban/web/src/features/list/splitWidth.ts b/kanban/web/src/features/list/splitWidth.ts
+new file mode 100644
+index 00000000..251c3bb9
+--- /dev/null
++++ b/kanban/web/src/features/list/splitWidth.ts
+@@ -0,0 +1,103 @@
++/**
++ * Split-pane width bounds and localStorage persistence helpers for the 3-pane
++ * issues list/detail workspace (KAN-558).
++ */
++
++export const LIST_SPLIT_STORAGE_KEY = 'kb.listSplitWidthPx';
++export const LIST_SPLIT_MIN_PX = 260;
++export const LIST_SPLIT_DEFAULT_PX = 340;
++export const DETAIL_PANE_MIN_PX = 420;
++export const SPLIT_RESIZER_WIDTH_PX = 8;
++
++export interface SplitWidthBounds {
++  minPx: number;
++  maxPx: number;
++}
++
++/**
++ * Compute valid [minPx, maxPx] bounds for the left master rail so the detail
++ * pane preserves at least DETAIL_PANE_MIN_PX (420px) + SPLIT_RESIZER_WIDTH_PX (8px)
++ * and the list pane never exceeds 65% of the viewport width.
++ * Guarantees minPx <= maxPx even on narrow tablet viewports.
++ */
++export function computeSplitWidthBounds(
++  containerWidthPx: number,
++  viewportWidthPx: number,
++): SplitWidthBounds {
++  const safeViewport =
++    Number.isFinite(viewportWidthPx) && viewportWidthPx > 0 ? viewportWidthPx : 1440;
++  const safeContainer = Number.isFinite(containerWidthPx) ? containerWidthPx : safeViewport;
++  const viewportCap = Math.floor(safeViewport * 0.65);
++  const detailSafeCap = Math.floor(
++    safeContainer - (DETAIL_PANE_MIN_PX + SPLIT_RESIZER_WIDTH_PX),
++  );
++  const maxPx = Math.max(LIST_SPLIT_MIN_PX, Math.min(viewportCap, detailSafeCap));
++  return {
++    minPx: LIST_SPLIT_MIN_PX,
++    maxPx,
++  };
++}
++
++/**
++ * Clamp a candidate width in pixels to the inclusive [minPx, maxPx] range.
++ */
++export function clampSplitWidth(widthPx: number, bounds: SplitWidthBounds): number {
++  const minPx = Math.min(bounds.minPx, bounds.maxPx);
++  const maxPx = Math.max(bounds.minPx, bounds.maxPx);
++  const candidate = Number.isFinite(widthPx) ? widthPx : LIST_SPLIT_DEFAULT_PX;
++  return Math.round(Math.min(maxPx, Math.max(minPx, candidate)));
++}
++
++function getSafeStorage(): Storage | undefined {
++  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
++    return window.localStorage;
++  }
++  if (typeof localStorage !== 'undefined') {
++    return localStorage;
++  }
++  return undefined;
++}
++
++/**
++ * Read persisted split width from localStorage, falling back to LIST_SPLIT_DEFAULT_PX
++ * on missing, corrupt, negative, zero, or non-finite values.
++ */
++export function readStoredSplitWidth(): number {
++  try {
++    const storage = getSafeStorage();
++    if (!storage) {
++      return LIST_SPLIT_DEFAULT_PX;
++    }
++    const raw = storage.getItem(LIST_SPLIT_STORAGE_KEY);
++    if (raw === null) {
++      return LIST_SPLIT_DEFAULT_PX;
++    }
++    const trimmed = raw.trim();
++    if (trimmed.length === 0) {
++      return LIST_SPLIT_DEFAULT_PX;
++    }
++    const parsed = Number(trimmed);
++    if (!Number.isFinite(parsed) || parsed <= 0) {
++      return LIST_SPLIT_DEFAULT_PX;
++    }
++    return Math.round(parsed);
++  } catch {
++    return LIST_SPLIT_DEFAULT_PX;
++  }
++}
++
++/**
++ * Persist the user's preferred split width in pixels to localStorage.
++ * Ignores non-finite or non-positive values and storage errors.
++ */
++export function writeStoredSplitWidth(px: number): void {
++  if (!Number.isFinite(px) || px <= 0) {
++    return;
++  }
++  try {
++    const storage = getSafeStorage();
++    storage?.setItem(LIST_SPLIT_STORAGE_KEY, String(Math.round(px)));
++  } catch {
++    // Ignore storage quota or private-browsing errors
++  }
++}
 diff --git a/kanban/web/src/features/views/listTable.css b/kanban/web/src/features/views/listTable.css
 index 95004114..15629623 100644
 --- a/kanban/web/src/features/views/listTable.css
@@ -1012,15 +1244,44 @@ index 76dacc58..4154a864 100644
            )}
          </div>
        ) : (
+diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
+index a6fcec17..8931d119 100644
+--- a/kanban/web/src/styles/theme.css
++++ b/kanban/web/src/styles/theme.css
+@@ -63,7 +63,6 @@
+   --kb-color-border-subtle: #e5e7eb;
+   --kb-color-border-strong: #d1d5db;
+   --kb-color-accent: #1d4ed8;
+-  --kb-color-primary-light: #2563eb;
+ 
+   /* Sticky Palette (6 Colors per S8.1) */
+   --sticky-amber: #fef3c7;
+@@ -151,7 +150,6 @@
+   --kb-color-border-subtle: #2d333f;
+   --kb-color-border-strong: #3f4756;
+   --kb-color-accent: #3b82f6;
+-  --kb-color-primary-light: #60a5fa;
+ 
+   /* Sticky Palette (Dark Mode Tones) */
+   --sticky-amber: #78350f;
+@@ -250,7 +248,6 @@
+     --kb-color-border-subtle: #2d333f;
+     --kb-color-border-strong: #3f4756;
+     --kb-color-accent: #3b82f6;
+-    --kb-color-primary-light: #60a5fa;
+ 
+     /* Sticky Palette (Dark Mode Tones) */
+     --sticky-amber: #78350f;
 diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
-index 1082aacf..fdc6b057 100644
+index 1082aacf..cfaae888 100644
 --- a/kanban/web/src/styles/tokens.css
 +++ b/kanban/web/src/styles/tokens.css
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,8 @@
    --card-pad: 16px 18px;          /* Airy internal card padding */
    --card-gap: 12px;               /* Vertical breathing room between cards */
    --list-row-h: 46px;             /* Calm breathable list row height */
 +  --kb-list-split-w: 340px;       /* User-resizable split list rail width (KAN-558) */
++  --kb-color-primary-light: #60a5fa; /* Dark-theme primary accent light token (KAN-521) */
  
    /* Ticket Drawer & Full-Screen Editorial Breathing Room */
    --drawer-w: min(960px, 68vw);   /* 640px spacious prose + 320px properties rail */
