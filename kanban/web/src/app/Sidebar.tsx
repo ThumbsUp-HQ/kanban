@@ -1,7 +1,7 @@
 /**
- * Sidebar Navigation Rail (KB-P3-34, S6.3, KANBA-166, KANBA-167).
- * 256px collapsible navigation rail with [👍] 👍kanban branding,
- * dynamic project list, project creation modal, and accessible keyboard focus trapping.
+ * Sidebar Navigation Rail (KB-P3-34, S6.3, KANBA-166, KANBA-167, KAN-569).
+ * 256px collapsible navigation rail with pinned 52px Workspace & Project headings,
+ * pinned New Work Item action bar, isolated scrollable nav region, and pinned footer.
  */
 
 import React, {
@@ -21,14 +21,18 @@ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
 import { setCsrfToken } from '../api/client';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useSystemStatus } from './useSystemStatus';
-import { WorkspaceBadge } from '../components/workspace/WorkspaceBadge';
+import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+import {
+  useActiveWorkspace,
+  type ActiveProjectWorkspaceMeta,
+  type ActiveWorkspaceInfo,
+} from './useActiveWorkspace';
 import {
   ListTodo,
   Kanban,
   Table2,
   CalendarDays,
   GanttChart,
-  PanelLeftClose,
 } from '../components/icons/KanbanIcons';
 import {
   isTopLevelOverlayOpen,
@@ -41,13 +45,19 @@ export interface WorkspaceNavData {
   id: string;
   name: string;
   slug: string;
-  is_current?: boolean;
-  role?: string | null;
+  is_current?: boolean | undefined;
+  role?: string | null | undefined;
+  icon_type?: EntityIconType | null | undefined;
+  icon_emoji?: string | null | undefined;
+  icon_url?: string | null | undefined;
 }
 
 export interface ProjectNavData {
   key: string;
   name: string;
+  icon_type?: EntityIconType | null | undefined;
+  icon_emoji?: string | null | undefined;
+  icon_url?: string | null | undefined;
   modules_enabled?: boolean | undefined;
   is_project_admin?: boolean | undefined;
   capabilities?: string[] | undefined;
@@ -60,6 +70,10 @@ export interface SidebarProps {
   onToggleCollapse?: (() => void) | undefined;
   projectKey?: string | undefined;
   projectName?: string | undefined;
+  projectIconType?: EntityIconType | null | undefined;
+  projectIconEmoji?: string | null | undefined;
+  projectIconUrl?: string | null | undefined;
+  activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
   modulesEnabled?: boolean | undefined;
   activePath?: string | undefined;
   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
@@ -98,6 +112,13 @@ export function extractProjectKeyFromPath(path: string | undefined | null): stri
   return match?.[1] ?? null;
 }
 
+function normalizeIconType(raw: string | null | undefined): EntityIconType {
+  if (raw === 'emoji' || raw === 'image' || raw === 'letters') {
+    return raw;
+  }
+  return 'letters';
+}
+
 async function fetchWorkspaces(): Promise<WorkspaceNavData[]> {
   try {
     const res = await fetch('/api/v1/workspaces', {
@@ -106,15 +127,32 @@ async function fetchWorkspaces(): Promise<WorkspaceNavData[]> {
       credentials: 'same-origin',
     });
     if (res.ok) {
-      const data = (await res.json()) as WorkspaceNavData[];
+      const data = (await res.json()) as
+        | WorkspaceNavData[]
+        | { items?: WorkspaceNavData[] };
       if (Array.isArray(data)) {
         return data;
+      }
+      if (Array.isArray(data.items)) {
+        return data.items;
       }
     }
   } catch {
     // Offline / unit test fallback
   }
   return [];
+}
+
+interface RawProjectItem {
+  identifier?: string;
+  key?: string;
+  name?: string;
+  icon_type?: EntityIconType | null;
+  icon_emoji?: string | null;
+  icon_url?: string | null;
+  modules_enabled?: boolean;
+  is_project_admin?: boolean;
+  capabilities?: string[];
 }
 
 async function fetchProjects(): Promise<ProjectNavData[]> {
@@ -128,24 +166,8 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
       return [];
     }
     const data = (await res.json()) as
-      | {
-          items?: {
-            identifier?: string;
-            key?: string;
-            name?: string;
-            modules_enabled?: boolean;
-            is_project_admin?: boolean;
-            capabilities?: string[];
-          }[];
-        }
-      | {
-          identifier?: string;
-          key?: string;
-          name?: string;
-          modules_enabled?: boolean;
-          is_project_admin?: boolean;
-          capabilities?: string[];
-        }[];
+      | { items?: RawProjectItem[] }
+      | RawProjectItem[];
     const rawItems = Array.isArray(data) ? data : (data.items ?? []);
     const parsed: ProjectNavData[] = [];
     for (const item of rawItems) {
@@ -154,6 +176,9 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
         parsed.push({
           key,
           name: item.name,
+          icon_type: item.icon_type,
+          icon_emoji: item.icon_emoji,
+          icon_url: item.icon_url,
           modules_enabled: item.modules_enabled ?? true,
           is_project_admin: item.is_project_admin,
           capabilities: item.capabilities,
@@ -167,6 +192,43 @@ async function fetchProjects(): Promise<ProjectNavData[]> {
   }
 }
 
+function handleMenuKeyboardNavigation(
+  e: React.KeyboardEvent,
+  onCloseMenu: () => void,
+  returnFocusTo?: HTMLButtonElement | null,
+): void {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    onCloseMenu();
+    returnFocusTo?.focus();
+    return;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    const dropdown = e.currentTarget as HTMLElement;
+    const items = Array.from(
+      dropdown.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'),
+    );
+    if (items.length === 0) return;
+    if (e.key === 'Home') {
+      items[0]?.focus();
+      return;
+    }
+    if (e.key === 'End') {
+      items[items.length - 1]?.focus();
+      return;
+    }
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    let nextIndex = 0;
+    if (e.key === 'ArrowDown') {
+      nextIndex = currentIndex >= 0 && currentIndex < items.length - 1 ? currentIndex + 1 : 0;
+    } else {
+      nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
+    }
+    items[nextIndex]?.focus();
+  }
+}
+
 export function Sidebar({
   isOpen = true,
   onClose,
@@ -174,6 +236,10 @@ export function Sidebar({
   onToggleCollapse,
   projectKey,
   projectName,
+  projectIconType,
+  projectIconEmoji,
+  projectIconUrl,
+  activeProjectWorkspace,
   modulesEnabled = true,
   activePath: activePathProp,
   triggerButtonRef,
@@ -234,22 +300,40 @@ export function Sidebar({
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceNavData[]>([]);
   const [workspaceDropdownOpen, setWorkspaceDropdownOpen] = useState(false);
+  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
 
   const queryClient = useContext(QueryClientContext);
   const sidebarRef = useRef<HTMLElement>(null);
   const firstItemRef = useRef<HTMLButtonElement>(null);
   const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
+  const workspaceSwitcherBtnRef = useRef<HTMLButtonElement>(null);
+  const projectSwitcherRef = useRef<HTMLDivElement>(null);
+  const projectSwitcherBtnRef = useRef<HTMLButtonElement>(null);
+
+  const resolvedProjectKeyForWorkspace =
+    focusedProjectKey ?? (projectKey && projectKey.length > 0 ? projectKey : undefined);
+
+  const hookWorkspace = useActiveWorkspace({
+    projectKey: resolvedProjectKeyForWorkspace,
+    activeProject: resolvedProjectKeyForWorkspace ? activeProjectWorkspace : undefined,
+    enabled: Boolean(queryClient),
+  });
 
   useEffect(() => {
     let active = true;
-    void fetchWorkspaces().then((data) => {
-      if (active && data.length > 0) {
-        setWorkspaces(data);
-      }
-    });
+    const refreshWorkspaces = (): void => {
+      void fetchWorkspaces().then((data) => {
+        if (active && data.length > 0) {
+          setWorkspaces(data);
+        }
+      });
+    };
+    refreshWorkspaces();
+    window.addEventListener('kb:workspace-updated', refreshWorkspaces);
     return () => {
       active = false;
+      window.removeEventListener('kb:workspace-updated', refreshWorkspaces);
     };
   }, []);
 
@@ -262,18 +346,34 @@ export function Sidebar({
     shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
   });
 
+  useOutsideClickDismiss({
+    isOpen: projectDropdownOpen,
+    refs: [projectSwitcherRef],
+    onDismiss: () => {
+      setProjectDropdownOpen(false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
   useEffect(() => {
-    if (!workspaceDropdownOpen) return;
+    if (!workspaceDropdownOpen && !projectDropdownOpen) return;
     const handleKeyDown = (e: globalThis.KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        setWorkspaceDropdownOpen(false);
+        if (workspaceDropdownOpen) {
+          setWorkspaceDropdownOpen(false);
+          workspaceSwitcherBtnRef.current?.focus();
+        }
+        if (projectDropdownOpen) {
+          setProjectDropdownOpen(false);
+          projectSwitcherBtnRef.current?.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [workspaceDropdownOpen]);
+  }, [workspaceDropdownOpen, projectDropdownOpen]);
 
   const scrimBackdropProps = useBackdropDismiss(
     () => {
@@ -383,31 +483,36 @@ export function Sidebar({
     return result;
   }, [workspaces]);
 
-  const currentWorkspace = useMemo(() => {
-    return (
-      deduplicatedWorkspaces.find((w) => w.is_current) ?? {
-        id: '',
-        name: 'kanban',
-        slug: 'kanban',
+  const activeWorkspace = useMemo<ActiveWorkspaceInfo>(() => {
+    if (!queryClient) {
+      const localCurrent = deduplicatedWorkspaces.find((w) => w.is_current);
+      if (localCurrent && localCurrent.name.trim().length > 0) {
+        return {
+          id: localCurrent.id,
+          name: localCurrent.name,
+          slug: localCurrent.slug || 'default',
+          iconType: normalizeIconType(localCurrent.icon_type),
+          iconEmoji: localCurrent.icon_emoji ?? null,
+          iconUrl: localCurrent.icon_url ?? null,
+        };
       }
-    );
-  }, [deduplicatedWorkspaces]);
+    }
+    return hookWorkspace;
+  }, [queryClient, deduplicatedWorkspaces, hookWorkspace]);
 
   useEffect(() => {
     let active = true;
     const refresh = (): void => {
       void fetchProjects().then((items) => {
-        if (active) {
-          if (items.length > 0) {
-            setFetchedProjects(items);
-          }
+        if (active && items.length > 0) {
+          setFetchedProjects(items);
         }
       });
     };
     refresh();
 
     const handleProjectCreated = (e: Event): void => {
-      const customEvent = e as CustomEvent<{ identifier?: string; key?: string; name?: string; modules_enabled?: boolean } | null | undefined>;
+      const customEvent = e as CustomEvent<RawProjectItem | null | undefined>;
       const detail = customEvent.detail;
       if (detail && typeof detail.name === 'string') {
         const key = detail.identifier ?? detail.key;
@@ -420,6 +525,9 @@ export function Sidebar({
               {
                 key,
                 name: projName,
+                icon_type: detail.icon_type,
+                icon_emoji: detail.icon_emoji,
+                icon_url: detail.icon_url,
                 modules_enabled: detail.modules_enabled ?? true,
               },
             ];
@@ -428,15 +536,20 @@ export function Sidebar({
       }
       refresh();
     };
+    const handleProjectUpdated = (): void => {
+      refresh();
+    };
     const handleOpenCreateProject = (): void => {
       setCreateProjectOpen(true);
     };
 
     window.addEventListener('kb:project-created', handleProjectCreated);
+    window.addEventListener('kb:project-updated', handleProjectUpdated);
     window.addEventListener('kb:open-create-project', handleOpenCreateProject);
     return () => {
       active = false;
       window.removeEventListener('kb:project-created', handleProjectCreated);
+      window.removeEventListener('kb:project-updated', handleProjectUpdated);
       window.removeEventListener('kb:open-create-project', handleOpenCreateProject);
     };
   }, []);
@@ -447,6 +560,9 @@ export function Sidebar({
         ? {
             key: projectKey,
             name: projectName ?? projectKey,
+            icon_type: projectIconType,
+            icon_emoji: projectIconEmoji,
+            icon_url: projectIconUrl,
             modules_enabled: modulesEnabled,
           }
         : null;
@@ -465,6 +581,9 @@ export function Sidebar({
             key: existing.key,
             modules_enabled: modulesEnabled,
             name: projectName ?? existing.name,
+            icon_type: projectIconType ?? existing.icon_type,
+            icon_emoji: projectIconEmoji !== undefined ? projectIconEmoji : existing.icon_emoji,
+            icon_url: projectIconUrl !== undefined ? projectIconUrl : existing.icon_url,
           };
           return copy;
         }
@@ -472,7 +591,44 @@ export function Sidebar({
       return [primary, ...fetchedProjects];
     }
     return fetchedProjects;
-  }, [fetchedProjects, projectKey, projectName, modulesEnabled]);
+  }, [
+    fetchedProjects,
+    projectKey,
+    projectName,
+    projectIconType,
+    projectIconEmoji,
+    projectIconUrl,
+    modulesEnabled,
+  ]);
+
+  const effectiveActiveProjectKey =
+    focusedProjectKey ?? (projectKey && projectKey.length > 0 ? projectKey : null);
+
+  const activeProject = useMemo<ProjectNavData | null>(() => {
+    if (!effectiveActiveProjectKey) {
+      return null;
+    }
+    const found = projectList.find((p) => p.key === effectiveActiveProjectKey);
+    if (found) {
+      return found;
+    }
+    return {
+      key: effectiveActiveProjectKey,
+      name: projectName ?? effectiveActiveProjectKey,
+      icon_type: projectIconType,
+      icon_emoji: projectIconEmoji,
+      icon_url: projectIconUrl,
+      modules_enabled: modulesEnabled,
+    };
+  }, [
+    effectiveActiveProjectKey,
+    projectList,
+    projectName,
+    projectIconType,
+    projectIconEmoji,
+    projectIconUrl,
+    modulesEnabled,
+  ]);
 
   // Focus project helper (auto-collapses non-focused projects in projectList)
   const focusProject = useCallback(
@@ -505,7 +661,7 @@ export function Sidebar({
   const canCreateWorkItem = !isViewer;
   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
 
-  const activeProjectKey = projectList[0]?.key ?? projectKey;
+  const activeProjectKey = activeProject?.key ?? projectList[0]?.key ?? projectKey;
 
   // Toggle desktop collapsed state
   const handleToggleCollapse = useCallback(() => {
@@ -611,37 +767,396 @@ export function Sidebar({
     }
   };
 
-  const handleWorkspaceDropdownKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      setWorkspaceDropdownOpen(false);
-      return;
+  const handleSelectProjectFromSwitcher = (targetKey: string): void => {
+    setProjectDropdownOpen(false);
+    focusProject(targetKey);
+    const targetRoute = `/projects/${targetKey}/issues?layout=board`;
+    if (navigateFn) {
+      navigateFn(targetRoute);
+    /* v8 ignore start */
+    } else if (typeof window !== 'undefined') {
+      window.location.assign(targetRoute);
     }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
-      e.preventDefault();
-      const dropdown = e.currentTarget as HTMLElement;
-      const items = Array.from(
-        dropdown.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'),
-      );
-      if (items.length === 0) return;
-      if (e.key === 'Home') {
-        items[0]?.focus();
-        return;
-      }
-      if (e.key === 'End') {
-        items[items.length - 1]?.focus();
-        return;
-      }
-      const currentIndex = items.indexOf(document.activeElement as HTMLElement);
-      let nextIndex = 0;
-      if (e.key === 'ArrowDown') {
-        nextIndex = currentIndex >= 0 && currentIndex < items.length - 1 ? currentIndex + 1 : 0;
-      } else {
-        nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
-      }
-      items[nextIndex]?.focus();
-    }
+    /* v8 ignore stop */
   };
+
+  const workspaceSection = (
+    <div className="kb-sidebar-section" key="workspace-section">
+      <div className="kb-sidebar-heading">Workspace</div>
+      <nav aria-label="Workspace navigation">
+        <ul className="kb-sidebar-nav-list">
+          <li>
+            <NavLink
+              to="/"
+              className="kb-sidebar-nav-item"
+              aria-current={currentPath === '/' ? 'page' : undefined}
+            >
+              <span className="kb-sidebar-icon" aria-hidden="true">
+                🏠
+              </span>
+              <span>Home</span>
+            </NavLink>
+          </li>
+          {canViewDrafts && (
+            <li>
+              <NavLink
+                to="/drafts"
+                className="kb-sidebar-nav-item"
+                aria-current={currentPath === '/drafts' ? 'page' : undefined}
+              >
+                <span className="kb-sidebar-icon" aria-hidden="true">
+                  📝
+                </span>
+                <span>Drafts</span>
+              </NavLink>
+            </li>
+          )}
+          <li>
+            <NavLink
+              to="/your-work"
+              className="kb-sidebar-nav-item"
+              aria-current={currentPath === '/your-work' ? 'page' : undefined}
+            >
+              <span className="kb-sidebar-icon" aria-hidden="true">
+                👤
+              </span>
+              <span>Your work</span>
+            </NavLink>
+          </li>
+          <li>
+            <NavLink
+              to="/stickies"
+              className="kb-sidebar-nav-item"
+              aria-current={currentPath === '/stickies' ? 'page' : undefined}
+            >
+              <span className="kb-sidebar-icon" aria-hidden="true">
+                🟨
+              </span>
+              <span>Stickies</span>
+            </NavLink>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  );
+
+  const projectsSection = (
+    <div className="kb-sidebar-section" key="projects-section">
+      <div className="kb-sidebar-heading-row">
+        <div className="kb-sidebar-heading">
+          Projects
+        </div>
+        {canCreateProject && (
+          <button
+            type="button"
+            className="kb-sidebar-add-project-btn"
+            aria-label="Create project"
+            title="Create project"
+            onClick={() => {
+              setCreateProjectOpen(true);
+            }}
+          >
+            + Project
+          </button>
+        )}
+      </div>
+      <nav aria-label="Projects navigation">
+        {projectList.length === 0 ? (
+          <div className="kb-sidebar-no-projects" data-testid="sidebar-no-projects">
+            No accessible projects
+          </div>
+        ) : (
+          projectList.map((proj) => {
+            const projModulesEnabled = proj.modules_enabled ?? modulesEnabled;
+            const isProjExpanded =
+              expandedProjects[proj.key] ??
+              (focusedProjectKey ? proj.key === focusedProjectKey : true);
+            return (
+              <div key={proj.key}>
+                <button
+                  type="button"
+                  className="kb-project-expand-row"
+                  aria-label={`Project: ${proj.name}`}
+                  aria-expanded={isProjExpanded}
+                  onClick={() => {
+                    setExpandedProjects((prev) => ({
+                      ...prev,
+                      [proj.key]: !isProjExpanded,
+                    }));
+                  }}
+                >
+                  <span className="kb-project-expand-label">
+                    <EntityAvatar
+                      name={proj.name}
+                      identifier={proj.key}
+                      iconType={proj.icon_type ?? 'letters'}
+                      iconEmoji={proj.icon_emoji}
+                      iconUrl={proj.icon_url}
+                      size="xs"
+                      testId={`sidebar-project-tree-avatar-${proj.key}`}
+                    />
+                    <span className="kb-project-expand-name">{proj.name}</span>
+                  </span>
+                  <span aria-hidden="true">{isProjExpanded ? '▾' : '▸'}</span>
+                </button>
+
+                {isProjExpanded && (
+                  <ul
+                    className="kb-project-subitems"
+                    data-testid={`sidebar-project-tree-${proj.key}`}
+                    onClick={() => {
+                      focusProject(proj.key);
+                    }}
+                  >
+                    <li>
+                      <NavLink
+                        to={`/projects/${proj.key}/issues`}
+                        className="kb-sidebar-nav-item"
+                        aria-current={
+                          currentPath.startsWith(`/projects/${proj.key}/issues`)
+                            ? 'page'
+                            : undefined
+                        }
+                      >
+                        <span className="kb-sidebar-icon" aria-hidden="true">
+                          📋
+                        </span>
+                        <span>Work Items</span>
+                      </NavLink>
+
+                      {/* Project Layout Views (KANBA-174) */}
+                      <ul className="kb-project-views-list" aria-label="Project views">
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/issues?layout=list`}
+                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                              currentLayout === 'list'
+                                ? 'kb-subnav-active'
+                                : ''
+                            }`}
+                            aria-label="Issues view"
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              <ListTodo size={14} />
+                            </span>
+                            <span>📋 Issues</span>
+                          </NavLink>
+                        </li>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/issues?layout=board`}
+                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                              currentLayout === 'board'
+                                ? 'kb-subnav-active'
+                                : ''
+                            }`}
+                            aria-label="Board view"
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              <Kanban size={14} />
+                            </span>
+                            <span>📊 Board</span>
+                          </NavLink>
+                        </li>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/issues?layout=table`}
+                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                              currentLayout === 'table'
+                                ? 'kb-subnav-active'
+                                : ''
+                            }`}
+                            aria-label="Table view"
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              <Table2 size={14} />
+                            </span>
+                            <span>📑 Table</span>
+                          </NavLink>
+                        </li>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/issues?layout=calendar`}
+                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                              currentLayout === 'calendar'
+                                ? 'kb-subnav-active'
+                                : ''
+                            }`}
+                            aria-label="Calendar view"
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              <CalendarDays size={14} />
+                            </span>
+                            <span>📅 Calendar</span>
+                          </NavLink>
+                        </li>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/issues?layout=timeline`}
+                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                              currentLayout === 'timeline'
+                                ? 'kb-subnav-active'
+                                : ''
+                            }`}
+                            aria-label="Timeline view"
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              <GanttChart size={14} />
+                            </span>
+                            <span>📈 Timeline</span>
+                          </NavLink>
+                        </li>
+                      </ul>
+                    </li>
+                    <li>
+                      <NavLink
+                        to={`/projects/${proj.key}/cycles`}
+                        className="kb-sidebar-nav-item"
+                        aria-current={
+                          currentPath.startsWith(`/projects/${proj.key}/cycles`)
+                            ? 'page'
+                            : undefined
+                        }
+                      >
+                        <span className="kb-sidebar-icon" aria-hidden="true">
+                          🔄
+                        </span>
+                        <span>Cycles</span>
+                      </NavLink>
+                    </li>
+
+                    {/* Modules: ABSENT from DOM when projModulesEnabled === false */}
+                    {projModulesEnabled && (
+                      <li>
+                        <NavLink
+                          to={`/projects/${proj.key}/modules`}
+                          className="kb-sidebar-nav-item"
+                          aria-current={
+                            currentPath.startsWith(`/projects/${proj.key}/modules`)
+                              ? 'page'
+                              : undefined
+                          }
+                        >
+                          <span className="kb-sidebar-icon" aria-hidden="true">
+                            🧩
+                          </span>
+                          <span>Modules</span>
+                        </NavLink>
+                      </li>
+                    )}
+
+                    <li>
+                      <NavLink
+                        to={`/projects/${proj.key}/docs`}
+                        className="kb-sidebar-nav-item"
+                        data-testid={`sidebar-project-docs-${proj.key}`}
+                        title={`Project Docs: ${proj.name}`}
+                        aria-current={
+                          currentPath.startsWith(`/projects/${proj.key}/docs`)
+                            ? 'page'
+                            : undefined
+                        }
+                      >
+                        <span className="kb-sidebar-icon" aria-hidden="true">
+                          📄
+                        </span>
+                        <span>Docs</span>
+                      </NavLink>
+                    </li>
+
+                    <li>
+                      <NavLink
+                        to={`/projects/${proj.key}/analytics`}
+                        className="kb-sidebar-nav-item"
+                        data-testid={`sidebar-analytics-${proj.key}`}
+                        aria-current={
+                          currentPath.startsWith(`/projects/${proj.key}/analytics`)
+                            ? 'page'
+                            : undefined
+                        }
+                      >
+                        <span className="kb-sidebar-icon" aria-hidden="true">
+                          📊
+                        </span>
+                        <span>Analytics</span>
+                      </NavLink>
+                    </li>
+                    {(proj.is_project_admin ??
+                      proj.capabilities?.includes('ADMIN') ??
+                      proj.capabilities?.includes('PROJECT_ADMIN') ??
+                      user?.is_server_admin ??
+                      user?.is_workspace_admin ??
+                      (proj.capabilities ?? proj.is_project_admin) === undefined) && (
+                      <>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/settings/workflows`}
+                            className="kb-sidebar-nav-item"
+                            aria-current={
+                              currentPath.startsWith(
+                                `/projects/${proj.key}/settings/workflows`,
+                              )
+                                ? 'page'
+                                : undefined
+                            }
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              🔀
+                            </span>
+                            <span>Workflows</span>
+                          </NavLink>
+                        </li>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/settings/custom-fields`}
+                            className="kb-sidebar-nav-item"
+                            aria-current={
+                              currentPath.startsWith(
+                                `/projects/${proj.key}/settings/custom-fields`,
+                              )
+                                ? 'page'
+                                : undefined
+                            }
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              ⚙️
+                            </span>
+                            <span>Custom Fields</span>
+                          </NavLink>
+                        </li>
+                        <li>
+                          <NavLink
+                            to={`/projects/${proj.key}/settings`}
+                            className="kb-sidebar-nav-item"
+                            data-testid={`sidebar-project-settings-${proj.key}`}
+                            aria-current={
+                              currentPath === `/projects/${proj.key}/settings`
+                                ? 'page'
+                                : undefined
+                            }
+                          >
+                            <span className="kb-sidebar-icon" aria-hidden="true">
+                              ⚙️
+                            </span>
+                            <span>Project Settings</span>
+                          </NavLink>
+                        </li>
+                      </>
+                    )}
+                  </ul>
+                )}
+              </div>
+            );
+          })
+        )}
+      </nav>
+    </div>
+  );
 
   return (
     <>
@@ -656,7 +1171,7 @@ export function Sidebar({
         role={isOpen && isMobileViewport ? 'dialog' : undefined}
         aria-modal={isOpen && isMobileViewport ? 'true' : undefined}
         aria-label="Sidebar navigation"
-        className={`kb-sidebar ${isDesktopCollapsed ? 'kb-sidebar-collapsed' : ''} ${
+        className={`kb-sidebar ${isDesktopCollapsed ? 'kb-sidebar-collapsed kb-sidebar--collapsed' : ''} ${
           isOpen ? 'kb-sidebar-overlay' : ''
         }`}
         onKeyDown={handleMobileKeyDown}
@@ -667,526 +1182,356 @@ export function Sidebar({
           }
         }}
       >
-        {/* Workspace Brand & Switcher & New Item Button */}
-        <div className="kb-sidebar-header">
-          <div className="kb-sidebar-header-row">
-            <div className="kb-workspace-switcher-wrapper" ref={workspaceSwitcherRef}>
-              <button
-                ref={firstItemRef}
-                type="button"
-                className="kb-workspace-switcher"
-                aria-label={`Workspace switcher: ${currentWorkspace.name}`}
-                aria-expanded={workspaceDropdownOpen}
-                aria-haspopup="true"
-                onClick={() => {
-                  setWorkspaceDropdownOpen((prev) => !prev);
-                }}
-              >
-                <span className="kb-workspace-brand">
-                  <WorkspaceBadge name={currentWorkspace.name} />
-                  <span>{currentWorkspace.name}</span>
-                </span>
-                <span aria-hidden="true">▾</span>
-              </button>
+        {/* Row 1: Pinned 52px Workspace Heading (flush with Topbar at y=52px) */}
+        <div
+          className="kb-sidebar-workspace-bar"
+          data-testid="sidebar-workspace-bar"
+          ref={workspaceSwitcherRef}
+        >
+          <button
+            ref={firstItemRef}
+            type="button"
+            className="kb-sidebar-collapse-btn"
+            data-testid="sidebar-collapse-btn"
+            aria-expanded={!isDesktopCollapsed}
+            aria-label="Collapse navigation sidebar"
+            title="Collapse sidebar ([)"
+            onClick={() => {
+              if (isOpen && onClose) {
+                onClose();
+              } else {
+                handleToggleCollapse();
+              }
+            }}
+          >
+            <EntityAvatar
+              name={activeWorkspace.name}
+              iconType={activeWorkspace.iconType}
+              iconEmoji={activeWorkspace.iconEmoji}
+              iconUrl={activeWorkspace.iconUrl}
+              size="md"
+              testId="sidebar-workspace-avatar"
+            />
+          </button>
 
-              {workspaceDropdownOpen && (
-                <div
-                  className="kb-workspace-dropdown"
-                  role="menu"
-                  onKeyDown={handleWorkspaceDropdownKeyDown}
-                >
-                  {deduplicatedWorkspaces.map((ws) => (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      role="menuitem"
-                      className={`kb-workspace-dropdown-item ${
-                        ws.is_current ? 'kb-workspace-dropdown-item-active' : ''
-                      }`}
-                      onClick={() => void handleSwitchWorkspace(ws.id)}
-                    >
-                      <span className="kb-workspace-dropdown-name">
-                        <WorkspaceBadge name={ws.name} size="sm" />
-                        <span>{ws.name}</span>
-                      </span>
-                      {ws.is_current && <span className="kb-workspace-dropdown-check" aria-hidden="true">✓</span>}
-                    </button>
-                  ))}
-                  {deduplicatedWorkspaces.length > 0 && <div className="kb-workspace-dropdown-divider" />}
-                  {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
-                    <NavLink
-                      to="/workspaces/settings"
-                      role="menuitem"
-                      className="kb-workspace-dropdown-item"
-                      onClick={() => {
-                        setWorkspaceDropdownOpen(false);
-                      }}
-                    >
-                      <span className="kb-workspace-dropdown-name">
-                        <span className="kb-sidebar-icon" aria-hidden="true">
-                          ⚙️
-                        </span>
-                        <span>Workspace Settings</span>
-                      </span>
-                    </NavLink>
-                  )}
-                  {canCreateWorkspace && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="kb-workspace-dropdown-create-btn"
-                      onClick={() => {
-                        setWorkspaceDropdownOpen(false);
-                        setCreateWorkspaceOpen(true);
-                      }}
-                    >
-                      <span aria-hidden="true">+</span>
-                      <span>Create New Workspace</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+          <Link
+            to="/"
+            className="kb-sidebar-workspace-home-link"
+            data-testid="sidebar-workspace-home-link"
+            title={activeWorkspace.name}
+          >
+            <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
+          </Link>
 
-            {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
-              <Link
-                to="/workspaces/settings"
-                className="kb-sidebar-workspace-settings-gear"
-                data-testid="sidebar-workspace-settings-gear"
-                aria-label="Workspace Settings"
-                title="Workspace Settings"
-              >
-                <span aria-hidden="true">⚙️</span>
-              </Link>
-            )}
+          {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
+            <Link
+              to="/workspaces/settings"
+              className="kb-sidebar-workspace-settings-gear"
+              data-testid="sidebar-workspace-settings-gear"
+              aria-label="Workspace Settings"
+              title="Workspace Settings"
+            >
+              <span aria-hidden="true">⚙️</span>
+            </Link>
+          )}
 
-            <button
-              type="button"
-              className="kb-sidebar-nav-close-btn"
-              aria-label="Collapse navigation sidebar"
-              title="Collapse sidebar ([)"
-              onClick={() => {
-                if (isOpen && onClose) {
-                  onClose();
-                } else {
-                  handleToggleCollapse();
-                }
+          <button
+            ref={workspaceSwitcherBtnRef}
+            type="button"
+            className="kb-sidebar-workspace-switcher-btn kb-workspace-switcher"
+            data-testid="sidebar-workspace-switcher-btn"
+            aria-haspopup="menu"
+            aria-expanded={workspaceDropdownOpen}
+            aria-label={`Workspace switcher: ${activeWorkspace.name}`}
+            title={`Workspace switcher: ${activeWorkspace.name}`}
+            onClick={() => {
+              setProjectDropdownOpen(false);
+              setWorkspaceDropdownOpen((prev) => !prev);
+            }}
+          >
+            <span aria-hidden="true">▾</span>
+          </button>
+
+          {workspaceDropdownOpen && (
+            <div
+              className="kb-workspace-dropdown"
+              data-testid="sidebar-workspace-dropdown"
+              role="menu"
+              aria-label="Switch workspace"
+              onKeyDown={(e) => {
+                handleMenuKeyboardNavigation(
+                  e,
+                  () => {
+                    setWorkspaceDropdownOpen(false);
+                  },
+                  workspaceSwitcherBtnRef.current,
+                );
               }}
             >
-              <PanelLeftClose size={16} />
-            </button>
-          </div>
+              {deduplicatedWorkspaces.map((ws) => (
+                <button
+                  key={ws.id || ws.slug || ws.name}
+                  type="button"
+                  role="menuitem"
+                  className={`kb-workspace-dropdown-item ${
+                    ws.is_current ? 'kb-workspace-dropdown-item-active' : ''
+                  }`}
+                  onClick={() => void handleSwitchWorkspace(ws.id)}
+                >
+                  <span className="kb-workspace-dropdown-name">
+                    <EntityAvatar
+                      name={ws.name}
+                      iconType={ws.icon_type ?? 'letters'}
+                      iconEmoji={ws.icon_emoji}
+                      iconUrl={ws.icon_url}
+                      size="sm"
+                      testId={`sidebar-workspace-dropdown-avatar-${ws.id || ws.slug}`}
+                    />
+                    <span>{ws.name}</span>
+                  </span>
+                  {ws.is_current && (
+                    <span className="kb-workspace-dropdown-check" aria-hidden="true">
+                      ✓
+                    </span>
+                  )}
+                </button>
+              ))}
+              {deduplicatedWorkspaces.length > 0 && (
+                <div className="kb-workspace-dropdown-divider" />
+              )}
+              {Boolean(user?.is_workspace_admin ?? user?.is_server_admin) && (
+                <NavLink
+                  to="/workspaces/settings"
+                  role="menuitem"
+                  className="kb-workspace-dropdown-item"
+                  onClick={() => {
+                    setWorkspaceDropdownOpen(false);
+                  }}
+                >
+                  <span className="kb-workspace-dropdown-name">
+                    <span className="kb-sidebar-icon" aria-hidden="true">
+                      ⚙️
+                    </span>
+                    <span>Workspace Settings</span>
+                  </span>
+                </NavLink>
+              )}
+              {canCreateWorkspace && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="kb-workspace-dropdown-create-btn"
+                  onClick={() => {
+                    setWorkspaceDropdownOpen(false);
+                    setCreateWorkspaceOpen(true);
+                  }}
+                >
+                  <span aria-hidden="true">+</span>
+                  <span>Create New Workspace</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
-          {canCreateWorkItem && (
+        {/* Row 2: Pinned 52px Project Heading */}
+        <div
+          className="kb-sidebar-project-bar"
+          data-testid="sidebar-project-bar"
+          ref={projectSwitcherRef}
+        >
+          {activeProject ? (
+            <>
+              <Link
+                to={`/projects/${activeProject.key}/issues?layout=board`}
+                className="kb-sidebar-project-link"
+                data-testid="sidebar-project-link"
+                title={activeProject.name}
+              >
+                <EntityAvatar
+                  name={activeProject.name}
+                  identifier={activeProject.key}
+                  iconType={activeProject.icon_type ?? 'letters'}
+                  iconEmoji={activeProject.icon_emoji}
+                  iconUrl={activeProject.icon_url}
+                  size="md"
+                  testId="sidebar-project-avatar"
+                />
+                <span className="kb-sidebar-project-name">{activeProject.name}</span>
+              </Link>
+              <button
+                ref={projectSwitcherBtnRef}
+                type="button"
+                className="kb-sidebar-project-switcher-btn"
+                data-testid="sidebar-project-switcher-btn"
+                aria-haspopup="menu"
+                aria-expanded={projectDropdownOpen}
+                aria-label="Switch project"
+                title="Switch project"
+                onClick={() => {
+                  setWorkspaceDropdownOpen(false);
+                  setProjectDropdownOpen((prev) => !prev);
+                }}
+              >
+                <span aria-hidden="true">▾</span>
+              </button>
+            </>
+          ) : (
+            <button
+              ref={projectSwitcherBtnRef}
+              type="button"
+              className="kb-sidebar-project-select-btn"
+              data-testid="sidebar-project-switcher-btn"
+              aria-haspopup="menu"
+              aria-expanded={projectDropdownOpen}
+              aria-label="Select a project"
+              onClick={() => {
+                setWorkspaceDropdownOpen(false);
+                setProjectDropdownOpen((prev) => !prev);
+              }}
+            >
+              <span className="kb-sidebar-project-select-label">Select a project</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+          )}
+
+          {projectDropdownOpen && (
+            <div
+              className="kb-project-dropdown"
+              data-testid="sidebar-project-dropdown"
+              role="menu"
+              aria-label="Switch project"
+              onKeyDown={(e) => {
+                handleMenuKeyboardNavigation(
+                  e,
+                  () => {
+                    setProjectDropdownOpen(false);
+                  },
+                  projectSwitcherBtnRef.current,
+                );
+              }}
+            >
+              {projectList.map((proj) => {
+                const isSelected = activeProject?.key === proj.key;
+                return (
+                  <button
+                    key={proj.key}
+                    type="button"
+                    role="menuitem"
+                    className={`kb-project-dropdown-item ${
+                      isSelected ? 'kb-project-dropdown-item-active' : ''
+                    }`}
+                    data-testid={`sidebar-project-dropdown-item-${proj.key}`}
+                    onClick={() => {
+                      handleSelectProjectFromSwitcher(proj.key);
+                    }}
+                  >
+                    <span className="kb-project-dropdown-name">
+                      <EntityAvatar
+                        name={proj.name}
+                        identifier={proj.key}
+                        iconType={proj.icon_type ?? 'letters'}
+                        iconEmoji={proj.icon_emoji}
+                        iconUrl={proj.icon_url}
+                        size="sm"
+                        testId={`sidebar-project-dropdown-avatar-${proj.key}`}
+                      />
+                      <span>{proj.name}</span>
+                    </span>
+                    {isSelected && (
+                      <span className="kb-project-dropdown-check" aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {projectList.length === 0 && !canCreateProject && (
+                <div className="kb-project-dropdown-empty">No accessible projects</div>
+              )}
+              {projectList.length > 0 && canCreateProject && (
+                <div className="kb-workspace-dropdown-divider" />
+              )}
+              {canCreateProject && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="kb-project-dropdown-create-btn"
+                  data-testid="sidebar-project-dropdown-create-btn"
+                  onClick={() => {
+                    setProjectDropdownOpen(false);
+                    setCreateProjectOpen(true);
+                  }}
+                >
+                  <span aria-hidden="true">+</span>
+                  <span>Create Project</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Row 3: Pinned New Work Item Action Bar */}
+        {canCreateWorkItem && (
+          <div className="kb-sidebar-action-bar" data-testid="sidebar-action-bar">
             <button
               type="button"
               className="kb-new-item-btn"
+              data-testid="sidebar-new-item-btn"
               onClick={handleCreateIssue}
             >
               <span aria-hidden="true">+</span>
               <span>New work item</span>
             </button>
+          </div>
+        )}
+
+        {/* Row 4: Isolated Scrollable Navigation Region */}
+        <div className="kb-sidebar-scroll-region" data-testid="sidebar-scroll-region">
+          {activeProject ? (
+            <>
+              {projectsSection}
+              {workspaceSection}
+            </>
+          ) : (
+            <>
+              {workspaceSection}
+              {projectsSection}
+            </>
           )}
         </div>
 
-        {/* Workspace Section */}
-        <div className="kb-sidebar-section">
-          <div className="kb-sidebar-heading">Workspace</div>
-          <nav aria-label="Workspace navigation">
-            <ul className="kb-sidebar-nav-list">
-              <li>
-                <NavLink
-                  to="/"
-                  className="kb-sidebar-nav-item"
-                  aria-current={currentPath === '/' ? 'page' : undefined}
-                >
-                  <span className="kb-sidebar-icon" aria-hidden="true">
-                    🏠
-                  </span>
-                  <span>Home</span>
-                </NavLink>
-              </li>
-              {canViewDrafts && (
-                <li>
-                  <NavLink
-                    to="/drafts"
-                    className="kb-sidebar-nav-item"
-                    aria-current={currentPath === '/drafts' ? 'page' : undefined}
-                  >
-                    <span className="kb-sidebar-icon" aria-hidden="true">
-                      📝
-                    </span>
-                    <span>Drafts</span>
-                  </NavLink>
-                </li>
-              )}
-              <li>
-                <NavLink
-                  to="/your-work"
-                  className="kb-sidebar-nav-item"
-                  aria-current={currentPath === '/your-work' ? 'page' : undefined}
-                >
-                  <span className="kb-sidebar-icon" aria-hidden="true">
-                    👤
-                  </span>
-                  <span>Your work</span>
-                </NavLink>
-              </li>
-              <li>
-                <NavLink
-                  to="/stickies"
-                  className="kb-sidebar-nav-item"
-                  aria-current={currentPath === '/stickies' ? 'page' : undefined}
-                >
-                  <span className="kb-sidebar-icon" aria-hidden="true">
-                    🟨
-                  </span>
-                  <span>Stickies</span>
-                </NavLink>
-              </li>
-            </ul>
-          </nav>
-        </div>
-
-        {/* Projects Section */}
-        <div className="kb-sidebar-section">
-          <div className="kb-sidebar-heading-row">
-            <div className="kb-sidebar-heading">
-              Projects
-            </div>
-            {canCreateProject && (
-              <button
-                type="button"
-                className="kb-sidebar-add-project-btn"
-                aria-label="Create project"
-                title="Create project"
-                onClick={() => {
-                  setCreateProjectOpen(true);
-                }}
-              >
-                + Project
-              </button>
-            )}
-          </div>
-          <nav aria-label="Projects navigation">
-            {projectList.length === 0 ? (
-              <div className="kb-sidebar-no-projects" data-testid="sidebar-no-projects">
-                No accessible projects
-              </div>
-            ) : (
-              projectList.map((proj) => {
-              const projModulesEnabled = proj.modules_enabled ?? modulesEnabled;
-              const isProjExpanded =
-                expandedProjects[proj.key] ??
-                (focusedProjectKey ? proj.key === focusedProjectKey : true);
-              return (
-                <div key={proj.key}>
-                  <button
-                    type="button"
-                    className="kb-project-expand-row"
-                    aria-label={`Project: ${proj.name}`}
-                    aria-expanded={isProjExpanded}
-                    onClick={() => {
-                      setExpandedProjects((prev) => ({
-                        ...prev,
-                        [proj.key]: !isProjExpanded,
-                      }));
-                    }}
-                  >
-                    <span className="kb-project-expand-label">
-                      <span aria-hidden="true">⚡</span>
-                      <span>{proj.name}</span>
-                    </span>
-                    <span aria-hidden="true">{isProjExpanded ? '▾' : '▸'}</span>
-                  </button>
-
-                  {isProjExpanded && (
-                    <ul
-                      className="kb-project-subitems"
-                      data-testid={`sidebar-project-tree-${proj.key}`}
-                      onClick={() => {
-                        focusProject(proj.key);
-                      }}
-                    >
-                      <li>
-                        <NavLink
-                          to={`/projects/${proj.key}/issues`}
-                          className="kb-sidebar-nav-item"
-                          aria-current={
-                            currentPath.startsWith(`/projects/${proj.key}/issues`)
-                              ? 'page'
-                              : undefined
-                          }
-                        >
-                          <span className="kb-sidebar-icon" aria-hidden="true">
-                            📋
-                          </span>
-                          <span>Work Items</span>
-                        </NavLink>
-
-                        {/* Project Layout Views (KANBA-174) */}
-                        <ul className="kb-project-views-list" aria-label="Project views">
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/issues?layout=list`}
-                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                                currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                                currentLayout === 'list'
-                                  ? 'kb-subnav-active'
-                                  : ''
-                              }`}
-                              aria-label="Issues view"
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                <ListTodo size={14} />
-                              </span>
-                              <span>📋 Issues</span>
-                            </NavLink>
-                          </li>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/issues?layout=board`}
-                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                                currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                                currentLayout === 'board'
-                                  ? 'kb-subnav-active'
-                                  : ''
-                              }`}
-                              aria-label="Board view"
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                <Kanban size={14} />
-                              </span>
-                              <span>📊 Board</span>
-                            </NavLink>
-                          </li>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/issues?layout=table`}
-                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                                currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                                currentLayout === 'table'
-                                  ? 'kb-subnav-active'
-                                  : ''
-                              }`}
-                              aria-label="Table view"
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                <Table2 size={14} />
-                              </span>
-                              <span>📑 Table</span>
-                            </NavLink>
-                          </li>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/issues?layout=calendar`}
-                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                                currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                                currentLayout === 'calendar'
-                                  ? 'kb-subnav-active'
-                                  : ''
-                              }`}
-                              aria-label="Calendar view"
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                <CalendarDays size={14} />
-                              </span>
-                              <span>📅 Calendar</span>
-                            </NavLink>
-                          </li>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/issues?layout=timeline`}
-                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                                currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                                currentLayout === 'timeline'
-                                  ? 'kb-subnav-active'
-                                  : ''
-                              }`}
-                              aria-label="Timeline view"
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                <GanttChart size={14} />
-                              </span>
-                              <span>📈 Timeline</span>
-                            </NavLink>
-                          </li>
-                        </ul>
-                      </li>
-                      <li>
-                        <NavLink
-                          to={`/projects/${proj.key}/cycles`}
-                          className="kb-sidebar-nav-item"
-                          aria-current={
-                            currentPath.startsWith(`/projects/${proj.key}/cycles`)
-                              ? 'page'
-                              : undefined
-                          }
-                        >
-                          <span className="kb-sidebar-icon" aria-hidden="true">
-                            🔄
-                          </span>
-                          <span>Cycles</span>
-                        </NavLink>
-                      </li>
-
-                      {/* Modules: ABSENT from DOM when projModulesEnabled === false */}
-                      {projModulesEnabled && (
-                        <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/modules`}
-                            className="kb-sidebar-nav-item"
-                            aria-current={
-                              currentPath.startsWith(`/projects/${proj.key}/modules`)
-                                ? 'page'
-                                : undefined
-                            }
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              🧩
-                            </span>
-                            <span>Modules</span>
-                          </NavLink>
-                        </li>
-                      )}
-
-                      <li>
-                        <NavLink
-                          to={`/projects/${proj.key}/docs`}
-                          className="kb-sidebar-nav-item"
-                          data-testid={`sidebar-project-docs-${proj.key}`}
-                          title={`Project Docs: ${proj.name}`}
-                          aria-current={
-                            currentPath.startsWith(`/projects/${proj.key}/docs`)
-                              ? 'page'
-                              : undefined
-                          }
-                        >
-                          <span className="kb-sidebar-icon" aria-hidden="true">
-                            📄
-                          </span>
-                          <span>Docs</span>
-                        </NavLink>
-                      </li>
-
-                      <li>
-                        <NavLink
-                          to={`/projects/${proj.key}/analytics`}
-                          className="kb-sidebar-nav-item"
-                          data-testid={`sidebar-analytics-${proj.key}`}
-                          aria-current={
-                            currentPath.startsWith(`/projects/${proj.key}/analytics`)
-                              ? 'page'
-                              : undefined
-                          }
-                        >
-                          <span className="kb-sidebar-icon" aria-hidden="true">
-                            📊
-                          </span>
-                          <span>Analytics</span>
-                        </NavLink>
-                      </li>
-                      {(proj.is_project_admin ??
-                        proj.capabilities?.includes('ADMIN') ??
-                        proj.capabilities?.includes('PROJECT_ADMIN') ??
-                        user?.is_server_admin ??
-                        user?.is_workspace_admin ??
-                        (proj.capabilities ?? proj.is_project_admin) === undefined) && (
-                        <>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/settings/workflows`}
-                              className="kb-sidebar-nav-item"
-                              aria-current={
-                                currentPath.startsWith(
-                                  `/projects/${proj.key}/settings/workflows`,
-                                )
-                                  ? 'page'
-                                  : undefined
-                              }
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                🔀
-                              </span>
-                              <span>Workflows</span>
-                            </NavLink>
-                          </li>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/settings/custom-fields`}
-                              className="kb-sidebar-nav-item"
-                              aria-current={
-                                currentPath.startsWith(
-                                  `/projects/${proj.key}/settings/custom-fields`,
-                                )
-                                  ? 'page'
-                                  : undefined
-                              }
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                ⚙️
-                              </span>
-                              <span>Custom Fields</span>
-                            </NavLink>
-                          </li>
-                          <li>
-                            <NavLink
-                              to={`/projects/${proj.key}/settings`}
-                              className="kb-sidebar-nav-item"
-                              data-testid={`sidebar-project-settings-${proj.key}`}
-                              aria-current={
-                                currentPath === `/projects/${proj.key}/settings`
-                                  ? 'page'
-                                  : undefined
-                              }
-                            >
-                              <span className="kb-sidebar-icon" aria-hidden="true">
-                                ⚙️
-                              </span>
-                              <span>Project Settings</span>
-                            </NavLink>
-                          </li>
-                        </>
-                      )}
-                    </ul>
-                  )}
-                </div>
-              );
-            })
-            )}
-          </nav>
-
-          <div className="kb-sidebar-footer">
-            <NavLink
-              to="/docs"
-              className="kb-sidebar-about-link"
-              data-testid="sidebar-docs-link"
-              title="Documentation Center"
-              aria-current={
-                currentPath === '/docs' ||
-                currentPath.startsWith('/docs/') ||
-                currentPath.startsWith('/help')
-                  ? 'page'
-                  : undefined
-              }
-            >
-              <span className="kb-sidebar-icon" aria-hidden="true">
-                📖
-              </span>
-              <span>Docs</span>
-            </NavLink>
-            <Link
-              to="/about"
-              className="kb-sidebar-about-link"
-              data-testid="sidebar-about-link"
-              title="About 👍kanban"
-            >
-              <span className="kb-sidebar-icon" aria-hidden="true">
-                ℹ️
-              </span>
-              <span className="kb-sidebar-about-version">v{systemVersion}</span>
-            </Link>
-          </div>
+        {/* Pinned Bottom Footer */}
+        <div className="kb-sidebar-footer" data-testid="sidebar-footer">
+          <NavLink
+            to="/docs"
+            className="kb-sidebar-about-link"
+            data-testid="sidebar-docs-link"
+            title="Documentation Center"
+            aria-current={
+              currentPath === '/docs' ||
+              currentPath.startsWith('/docs/') ||
+              currentPath.startsWith('/help')
+                ? 'page'
+                : undefined
+            }
+          >
+            <span className="kb-sidebar-icon" aria-hidden="true">
+              📖
+            </span>
+            <span>Docs</span>
+          </NavLink>
+          <Link
+            to="/about"
+            className="kb-sidebar-about-link"
+            data-testid="sidebar-about-link"
+            title="About 👍kanban"
+          >
+            <span className="kb-sidebar-icon" aria-hidden="true">
+              ℹ️
+            </span>
+            <span className="kb-sidebar-about-version">v{systemVersion}</span>
+          </Link>
         </div>
       </aside>
 

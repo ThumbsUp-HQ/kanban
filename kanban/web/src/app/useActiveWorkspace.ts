@@ -13,10 +13,20 @@
  * `kb:workspace-updated`, and `kb:project-updated`.
  */
 
-import { useEffect, useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useContext, useEffect, useMemo } from 'react';
+import {
+  QueryClient,
+  QueryClientContext,
+  useQuery,
+} from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
 import type { EntityIconType } from '../components/entity/EntityAvatar';
+
+let fallbackClient: QueryClient | null = null;
+function getFallbackQueryClient(): QueryClient {
+  fallbackClient ??= new QueryClient();
+  return fallbackClient;
+}
 
 export interface WorkspaceListItem {
   id: string;
@@ -126,14 +136,19 @@ export function useActiveWorkspace(
   options: UseActiveWorkspaceOptions = {},
 ): ActiveWorkspaceInfo {
   const { projectKey, activeProject, enabled = true } = options;
-  const queryClient = useQueryClient();
+  const contextClient = useContext(QueryClientContext);
+  const queryClient = contextClient ?? getFallbackQueryClient();
+  const isQueryEnabled = enabled && Boolean(contextClient);
 
-  const workspacesQuery = useQuery<WorkspaceListItem[]>({
-    queryKey: qk.workspaces(),
-    queryFn: ({ signal }) => fetchWorkspaceList(signal),
-    enabled,
-    staleTime: 60000,
-  });
+  const workspacesQuery = useQuery<WorkspaceListItem[]>(
+    {
+      queryKey: qk.workspaces(),
+      queryFn: ({ signal }) => fetchWorkspaceList(signal),
+      enabled: isQueryEnabled,
+      staleTime: 60000,
+    },
+    queryClient,
+  );
 
   const hasManagedProjectMeta = activeProject !== undefined;
   const hasExplicitProjectMeta = Boolean(
@@ -142,14 +157,18 @@ export function useActiveWorkspace(
         firstNonEmpty(activeProject.workspace_id) !== null),
   );
 
-  const projectQuery = useQuery<ActiveProjectWorkspaceMeta | null>({
-    queryKey: ['active-workspace', 'project', projectKey ?? ''],
-    queryFn: ({ signal }) => fetchProjectMeta(projectKey ?? '', signal),
-    enabled: enabled && Boolean(projectKey) && !hasManagedProjectMeta,
-    staleTime: 60000,
-  });
+  const projectQuery = useQuery<ActiveProjectWorkspaceMeta | null>(
+    {
+      queryKey: ['active-workspace', 'project', projectKey ?? ''],
+      queryFn: ({ signal }) => fetchProjectMeta(projectKey ?? '', signal),
+      enabled: isQueryEnabled && Boolean(projectKey) && !hasManagedProjectMeta,
+      staleTime: 60000,
+    },
+    queryClient,
+  );
 
   useEffect(() => {
+    if (!contextClient) return;
     const handleWorkspaceChange = (): void => {
       void queryClient.invalidateQueries({ queryKey: qk.workspaces() });
       void queryClient.invalidateQueries({ queryKey: qk.projects() });
@@ -182,7 +201,7 @@ export function useActiveWorkspace(
       window.removeEventListener('kb:workspace-updated', handleWorkspaceChange);
       window.removeEventListener('kb:project-updated', handleProjectUpdate);
     };
-  }, [queryClient, projectKey]);
+  }, [contextClient, queryClient, projectKey]);
 
   return useMemo<ActiveWorkspaceInfo>(() => {
     const workspaces = workspacesQuery.data ?? [];

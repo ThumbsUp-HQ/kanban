@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Sidebar,
   sanitizeSidebarState,
@@ -31,8 +32,9 @@ describe('Sidebar', () => {
       </MemoryRouter>,
     );
 
-    // Workspace branding with WorkspaceBadge
-    expect(screen.getByTestId('workspace-badge')).toBeDefined();
+    // Workspace branding with EntityAvatar inside collapse button and sibling workspace home link
+    expect(screen.getByTestId('sidebar-workspace-avatar')).toBeDefined();
+    expect(screen.getByTestId('sidebar-workspace-home-link')).toBeDefined();
     expect(screen.queryByText('[👍]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Collapse navigation sidebar' })).toBeDefined();
     expect(screen.getByText('+')).toBeDefined();
@@ -876,7 +878,7 @@ describe('Sidebar', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Envelope Project')).toBeDefined();
+      expect(screen.getAllByText('Envelope Project').length).toBeGreaterThan(0);
     });
 
     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
@@ -890,7 +892,7 @@ describe('Sidebar', () => {
     }
 
     await waitFor(() => {
-      expect(screen.getByText('Envelope Project')).toBeDefined();
+      expect(screen.getAllByText('Envelope Project').length).toBeGreaterThan(0);
     });
   });
 
@@ -1402,7 +1404,7 @@ describe('Sidebar', () => {
       </MemoryRouter>,
     );
     await waitFor(() => {
-      expect(screen.getByText('Existing Kanban')).toBeDefined();
+      expect(screen.getAllByText('Existing Kanban').length).toBeGreaterThan(0);
     });
     uMerge();
     fetchSpy2.mockRestore();
@@ -1485,5 +1487,372 @@ describe('Sidebar', () => {
       homeLink.click();
     });
     expect(onCloseSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji', async () => {
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'ws-eng',
+                  name: 'Engineering Core',
+                  slug: 'eng-core',
+                  is_current: true,
+                  icon_type: 'emoji',
+                  icon_emoji: '🚀',
+                },
+                {
+                  id: 'ws-ops',
+                  name: 'Operations',
+                  slug: 'ops',
+                  is_current: false,
+                  icon_type: 'letters',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects/KAN')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              identifier: 'KAN',
+              name: 'Kanban Platform',
+              icon_type: 'emoji',
+              icon_emoji: '🧩',
+              workspace_id: 'ws-eng',
+              workspace_name: 'Engineering Core',
+              workspace_slug: 'eng-core',
+              workspace_icon_type: 'emoji',
+              workspace_icon_emoji: '🚀',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  identifier: 'KAN',
+                  name: 'Kanban Platform',
+                  icon_type: 'emoji',
+                  icon_emoji: '🧩',
+                  modules_enabled: true,
+                },
+                {
+                  identifier: 'SEC',
+                  name: 'Security Vault',
+                  icon_type: 'image',
+                  icon_url: '/api/v1/projects/SEC/icon',
+                  modules_enabled: true,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board']}>
+          <Sidebar projectKey="KAN" projectName="Kanban Platform" modulesEnabled={true} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-workspace-home-link').textContent).toContain('Engineering Core');
+    });
+
+    const aside = container.querySelector('aside.kb-sidebar');
+    expect(aside).not.toBeNull();
+    const children = Array.from(aside?.children ?? []);
+    expect(children[0]?.getAttribute('data-testid')).toBe('sidebar-workspace-bar');
+    expect(children[1]?.getAttribute('data-testid')).toBe('sidebar-project-bar');
+    expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-action-bar');
+    expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
+    expect(children[4]?.getAttribute('data-testid')).toBe('sidebar-footer');
+
+    // Zero nested interactives, zero inline styles, zero hardcoded lightning emoji
+    expect(aside?.querySelectorAll('a button, button a').length).toBe(0);
+    expect(aside?.querySelectorAll('[style]').length).toBe(0);
+    expect(aside?.textContent.includes('⚡')).toBe(false);
+
+    // Workspace bar controls
+    const collapseBtn = screen.getByTestId('sidebar-collapse-btn');
+    expect(collapseBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(collapseBtn.querySelector('[data-testid="sidebar-workspace-avatar"]')?.textContent).toContain('🚀');
+    expect(screen.getByTestId('sidebar-workspace-home-link').getAttribute('href')).toBe('/');
+
+    // Project bar controls
+    const projectLink = screen.getByTestId('sidebar-project-link');
+    expect(projectLink.getAttribute('href')).toBe('/projects/KAN/issues?layout=board');
+    expect(projectLink.textContent).toContain('Kanban Platform');
+    expect(screen.getByTestId('sidebar-project-avatar').textContent).toContain('🧩');
+
+    // Open project switcher dropdown, test keyboard nav, outside click, and project switch
+    const projSwitcherBtn = screen.getByTestId('sidebar-project-switcher-btn');
+    fireEvent.click(projSwitcherBtn);
+    const projMenu = screen.getByTestId('sidebar-project-dropdown');
+    expect(projMenu).toBeDefined();
+    expect(screen.getByTestId('sidebar-project-dropdown-item-KAN').textContent).toContain('✓');
+    expect(screen.getByTestId('sidebar-project-dropdown-item-SEC').textContent).toContain('Security Vault');
+
+    const menuItems = Array.from(projMenu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    fireEvent.keyDown(projMenu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(menuItems[0]);
+    fireEvent.keyDown(projMenu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(menuItems[1]);
+    fireEvent.keyDown(projMenu, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(menuItems[0]);
+    fireEvent.keyDown(projMenu, { key: 'End' });
+    expect(document.activeElement).toBe(menuItems[menuItems.length - 1]);
+    fireEvent.keyDown(projMenu, { key: 'Home' });
+    expect(document.activeElement).toBe(menuItems[0]);
+    fireEvent.keyDown(projMenu, { key: 'Escape' });
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+
+    // Outside click dismisses project dropdown
+    fireEvent.click(projSwitcherBtn);
+    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
+    fireEvent.mouseDown(document.body);
+    fireEvent.mouseUp(document.body);
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+
+    // Click Create Project from project dropdown
+    fireEvent.click(projSwitcherBtn);
+    fireEvent.click(screen.getByTestId('sidebar-project-dropdown-create-btn'));
+    expect(screen.getByTestId('create-project-modal')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Select SEC from project dropdown
+    fireEvent.click(projSwitcherBtn);
+    fireEvent.click(screen.getByTestId('sidebar-project-dropdown-item-SEC'));
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+
+    // Global Escape closes project dropdown too
+    fireEvent.click(projSwitcherBtn);
+    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+
+    // Workspace & project update events trigger refresh cleanly
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:workspace-updated'));
+      window.dispatchEvent(new CustomEvent('kb:project-updated'));
+    });
+  });
+
+  it('KAN-569: renders calm "Select a project" state on Workspace Home when no active project is selected', async () => {
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: 'ws-1',
+                name: 'Unknown Icon WS',
+                slug: 'unknown-icon',
+                is_current: true,
+                icon_type: 'unknown-type',
+              },
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar activePath="/" />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-workspace-home-link').textContent).toContain('Unknown Icon WS');
+    });
+
+    const selectProjBtn = screen.getByRole('button', { name: 'Select a project' });
+    expect(selectProjBtn).toBeDefined();
+    expect(screen.queryByTestId('sidebar-project-link')).toBeNull();
+
+    // Open dropdown with 0 projects -> shows + Create Project
+    fireEvent.click(selectProjBtn);
+    expect(screen.getByTestId('sidebar-project-dropdown-create-btn')).toBeDefined();
+    unmount();
+
+    // Viewer with 0 projects -> shows non-interactive "No accessible projects" in dropdown
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar
+          activePath="/"
+          user={{ is_workspace_admin: false, is_server_admin: false, workspace_role: 'VIEWER' }}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
+    const dropdown = screen.getByTestId('sidebar-project-dropdown');
+    expect(dropdown.textContent).toContain('No accessible projects');
+  });
+
+  it('KAN-569: covers workspace dropdown keyboard navigation, matchMedia/resize viewport listeners, and direct project icon props', () => {
+    let mqlListener: ((e: MediaQueryListEvent) => void) | null = null;
+    const origMatchMediaDescriptor = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => {
+        const mql = {
+          matches: query.includes('1279px'),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: (_ev: string, cb: (e: MediaQueryListEvent) => void) => {
+            mqlListener = cb;
+          },
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        };
+        return mql;
+      }),
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/projects/CUSTOM/issues']}>
+        <Sidebar
+          isOpen={true}
+          projectKey="CUSTOM"
+          projectName="Custom Icon Project"
+          projectIconType="emoji"
+          projectIconEmoji="🎯"
+          user={{ is_workspace_admin: true, is_server_admin: false }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('sidebar-project-avatar').textContent).toContain('🎯');
+
+    // Trigger matchMedia change & window resize
+    act(() => {
+      mqlListener?.({ matches: false } as MediaQueryListEvent);
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    // Open workspace dropdown and exercise keyboard navigation + non-escape global key
+    const wsSwitcherBtn = screen.getByTestId('sidebar-workspace-switcher-btn');
+    fireEvent.click(wsSwitcherBtn);
+    const wsMenu = screen.getByTestId('sidebar-workspace-dropdown');
+    fireEvent.keyDown(window, { key: 'a' });
+    fireEvent.keyDown(wsMenu, { key: 'a' });
+    fireEvent.keyDown(wsMenu, { key: 'ArrowDown' });
+    fireEvent.keyDown(wsMenu, { key: 'ArrowUp' });
+    fireEvent.keyDown(wsMenu, { key: 'End' });
+    fireEvent.keyDown(wsMenu, { key: 'Home' });
+    fireEvent.keyDown(wsMenu, { key: 'Escape' });
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+
+    unmount();
+    if (origMatchMediaDescriptor) {
+      Object.defineProperty(window, 'matchMedia', origMatchMediaDescriptor);
+    } else {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
+  it('KAN-569: covers image/letters workspace icon types, empty menu keyboard guard, and project icon merging', async () => {
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: 'ws-img',
+                name: 'Image WS',
+                slug: 'img-ws',
+                is_current: true,
+                icon_type: 'image',
+                icon_url: '/api/v1/workspaces/ws-img/icon',
+              },
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  identifier: 'KAN',
+                  name: 'Kanban Platform',
+                  icon_type: 'letters',
+                  modules_enabled: true,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <Sidebar
+          projectKey="KAN"
+          projectName="Kanban Platform"
+          projectIconType="image"
+          projectIconEmoji={null}
+          projectIconUrl="/api/v1/projects/KAN/icon"
+        />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-workspace-home-link').textContent).toContain('Image WS');
+    });
+    expect(screen.getByTestId('sidebar-workspace-avatar').getAttribute('data-icon-mode')).toBe('image');
+    expect(screen.getByTestId('sidebar-project-avatar').getAttribute('data-icon-mode')).toBe('image');
+    unmount();
+
+    // Empty menu (0 projects, viewer) ArrowDown guard
+    vi.restoreAllMocks();
+    vi.spyOn(window, 'fetch').mockImplementation(() =>
+      Promise.resolve(new Response('[]', { status: 200 })),
+    );
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar
+          activePath="/"
+          user={{ is_workspace_admin: false, is_server_admin: false, workspace_role: 'VIEWER' }}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Select a project' }));
+    const emptyProjMenu = screen.getByTestId('sidebar-project-dropdown');
+    fireEvent.keyDown(emptyProjMenu, { key: 'ArrowDown' });
   });
 });

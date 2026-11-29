@@ -70,7 +70,7 @@ describe('routes and AppShell integration', () => {
     );
 
     // Sidebar items
-    expect(screen.getByRole('button', { name: /Workspace switcher: kanban/i })).toBeDefined();
+    expect(screen.getByRole('button', { name: /Workspace switcher: General/i })).toBeDefined();
     expect(screen.getByRole('link', { name: /Work Items/ })).toBeDefined();
     expect(screen.getByRole('link', { name: /Cycles/ })).toBeDefined();
     expect(screen.getByRole('link', { name: /Modules/ })).toBeDefined();

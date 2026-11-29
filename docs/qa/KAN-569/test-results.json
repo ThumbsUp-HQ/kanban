@@ -1,0 +1,113 @@
+{
+  "ticket": "KAN-569",
+  "status": "PASS",
+  "assertions": {
+    "scrollTop0": {
+      "workspaceBar": {
+        "top": 0,
+        "height": 52
+      },
+      "projectBar": {
+        "top": 52,
+        "height": 52
+      },
+      "topbar": {
+        "top": 0,
+        "height": 52
+      },
+      "scrollTop": 0,
+      "scrollHeight": 1391,
+      "clientHeight": 678,
+      "nestedInteractiveCount": 0,
+      "lightningCount": 0,
+      "inlineStyleCount": 0
+    },
+    "scrollTop500Light": {
+      "workspaceBar": {
+        "top": 0,
+        "height": 52
+      },
+      "projectBar": {
+        "top": 52,
+        "height": 52
+      },
+      "topbar": {
+        "top": 0,
+        "height": 52
+      },
+      "scrollTop": 500,
+      "scrollHeight": 1391,
+      "clientHeight": 678,
+      "nestedInteractiveCount": 0,
+      "lightningCount": 0,
+      "inlineStyleCount": 0
+    },
+    "scrollTop500Dark": {
+      "workspaceBar": {
+        "top": 0,
+        "height": 52
+      },
+      "projectBar": {
+        "top": 52,
+        "height": 52
+      },
+      "topbar": {
+        "top": 0,
+        "height": 52
+      },
+      "scrollTop": 500,
+      "scrollHeight": 1391,
+      "clientHeight": 678,
+      "nestedInteractiveCount": 0,
+      "lightningCount": 0,
+      "inlineStyleCount": 0
+    },
+    "workspaceBar": {
+      "top": 0,
+      "height": 52
+    },
+    "projectBar": {
+      "top": 52,
+      "height": 52
+    },
+    "topbar": {
+      "top": 0,
+      "height": 52
+    },
+    "driftPx": 0,
+    "nestedInteractiveCount": 0,
+    "lightningCount": 0,
+    "inlineStyleCount": 0,
+    "mobileTouchTargetMinPx": 44,
+    "mobileDrawerHeaders": {
+      "workspaceBarTop": 0,
+      "workspaceBarHeight": 52,
+      "projectBarTop": 52,
+      "projectBarHeight": 52
+    },
+    "workspaceHomeNoProjectHeaders": {
+      "workspaceBar": {
+        "top": 0,
+        "height": 52
+      },
+      "projectBar": {
+        "top": 52,
+        "height": 52
+      }
+    }
+  },
+  "screenshots": [
+    "sidebar-scroll-top-0-light-1440x900.png",
+    "sidebar-scroll-top-0-dark-1440x900.png",
+    "sidebar-scroll-top-500-light-1440x900.png",
+    "sidebar-scroll-top-500-dark-1440x900.png",
+    "sidebar-workspace-home-no-project-1440x900.png",
+    "sidebar-workspace-switcher-open-1440x900.png",
+    "sidebar-project-switcher-open-1440x900.png",
+    "sidebar-avatar-collapse-before-1440x900.png",
+    "sidebar-avatar-collapse-after-1440x900.png",
+    "mobile-drawer-closed-390x844.png",
+    "mobile-drawer-open-390x844.png",
+    "tablet-drawer-open-768x1024.png"
+  ]
+}

@@ -1,0 +1,330 @@
+=== COVERAGE: Sidebar.tsx ===
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web
+> vitest run --coverage src/app/Sidebar.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web
+      Coverage enabled with v8
+
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-569: renders calm "Select a project" state on Workspace Home when no active project is selected
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/Sidebar.test.tsx (36 tests) 5321ms
+   ✓ Sidebar (36)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 479ms
+     ✓ sets aria-current on active workspace and project subitem links 822ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 338ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 401ms
+     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 329ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 329ms
+
+ Test Files  1 passed (1)
+      Tests  36 passed (36)
+   Start at  12:24:26
+   Duration  6.83s (tests 83%, environment 11%, import 4%, transform 2%, worker 1%)
+
+ % Coverage report from v8
+-------------|---------|----------|---------|---------|-------------------
+File         | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------|---------|----------|---------|---------|-------------------
+All files    |   98.93 |    95.48 |    98.9 |   99.71 |                   
+ Sidebar.tsx |   98.93 |    95.48 |    98.9 |   99.71 | 1549              
+-------------|---------|----------|---------|---------|-------------------
+
+=== UNIT REGRESSION SUITES ===
+
+> @kanban/web@0.1.0 test /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web
+> vitest run src/app/AppShell.test.tsx src/app/routes.test.tsx src/styles/tokens.test.ts src/styles/__tests__/cssTokensAudit.test.ts src/app/__tests__/MenuConsolidation_KAN362.test.tsx src/app/__tests__/MenuConsolidation_KAN363.test.tsx src/app/__tests__/MenuConsolidation_KAN364.test.tsx src/app/__tests__/AboutNavigation.test.tsx src/features/a11y/wcag22FullReview.test.tsx src/app/useActiveWorkspace.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 21ms
+ ✓ src/styles/tokens.test.ts (4 tests) 16ms
+ ✓ src/app/useActiveWorkspace.test.tsx (8 tests) 191ms
+stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > PersonalSettingsPage renders muted footer link to /about
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["userPreferences"]
+
+ ✓ src/app/__tests__/AboutNavigation.test.tsx (5 tests) 690ms
+   ✓ About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) (5)
+     ✓ Topbar renders ℹ️ About 👍kanban menu item above final logout divider 413ms
+Not implemented: Window's scrollTo() method
+ ✓ src/features/a11y/wcag22FullReview.test.tsx (10 tests) 1174ms
+   ✓ WCAG 2.2 AA Full Review and Remediation Suite (KAN-315) (10)
+     ✓ Problem 1: ARIA Semantics and Keyboard Traversal in Topbar, CommandPalette, and Sidebar (4)
+       ✓ Topbar theme options render inside role="group" with role="menuitemradio" and aria-checked 443ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN364.test.tsx (7 tests) 1253ms
+   ✓ Menu & Navigation Consolidation Suite - KAN-364 (7)
+     ✓ 1. Sidebar project tree expands with clear, high-density hierarchy without vertical bloat (2)
+       ✓ renders project tree with high-density hierarchy and enables layout switching via Topbar without tree bloat 623ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 975ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > focuses #main when skip link is clicked
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/AppShell.test.tsx (11 tests) 1957ms
+   ✓ AppShell (11)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 662ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 336ms
+     ✓ toggles sidebar collapse state via [ shortcut and header buttons 316ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > opens CommandPalette with Ctrl/Cmd+K even from a focused input
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 1469ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders various project routes, auth routes, and dev story routes
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)
+TypeError: Cannot read properties of undefined (reading 'toLowerCase')
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/issueFilterCookie.ts:399:23
+    at Array.filter (<anonymous>)
+    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
+    at updateMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+    at Object.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
+    at Object.react_stack_bottom_frame (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22) {
+  [stack]: [Getter/Setter],
+  [message]: "Cannot read properties of undefined (reading 'toLowerCase')"
+}
+
+The above error occurred in the <StateFilterPopover> component.
+
+React will try to recreate this component tree from scratch using the error boundary you provided, RenderErrorBoundary.
+
+React Router caught the following error during render TypeError: Cannot read properties of undefined (reading 'toLowerCase')
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/issueFilterCookie.ts:399:23
+    at Array.filter (<anonymous>)
+    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
+    at updateMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+    at Object.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
+    at Object.react_stack_bottom_frame (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-3-Engineer-for-KAN-569-Pinned-Sidebar-Shell-self-9f778be8/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > closes StandaloneStatusRoute and navigates back on Close click
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders TableView when layout=table in search params
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectCyclesView supports start and end dates and displays error banner on failure
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectModulesView displays error banner on failure and renders module description
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > Strict RBAC Route Guards (KANBA-209) > gates /admin/standalone behind SERVER_ADMIN and AAL2
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+Not implemented: navigation to another Document
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+No routes matched location "/settings/mcp?scope=custom&project=OVERRIDE" 
+No routes matched location "/settings/mcp?scope=project&project=PRJ" 
+
+ ✓ src/app/routes.test.tsx (42 tests) 4810ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 773ms
+     ✓ renders various project routes, auth routes, and dev story routes 776ms
+   ✓ IssuesWorkspaceRoute (27)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 362ms
+
+ Test Files  10 passed (10)
+      Tests  144 passed (144)
+   Start at  12:24:34
+   Duration  8.25s (tests 35%, environment 34%, import 20%, transform 11%)
+
+
+=== PLAYWRIGHT E2E: workspace-project-nav-shell.spec.ts ===
+[WebServer] [plugin builtin:vite-reporter] 
+[WebServer] (!) Some chunks are larger than 500 kB after minification. Consider:
+[WebServer] - Using dynamic import() to code-split the application
+[WebServer] - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+[WebServer] - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+
+Running 1 test using 1 worker
+
+  ✓  1 [desktop] › e2e/workspace-project-nav-shell.spec.ts:271:3 › KAN-569: Pinned 52px Workspace & Project Headings + Scroll Isolation › captures all 12 visual proofs and asserts pinned geometry, switchers, collapse, and mobile touch targets (3.5s)
+
+  1 passed (38.4s)

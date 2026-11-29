@@ -471,6 +471,10 @@ export function AppShell({
           onToggleCollapse={toggleSidebarCollapse}
           projectKey={isInsideProject ? activeProjectKey : undefined}
           projectName={isInsideProject ? projectName : undefined}
+          projectIconType={isInsideProject ? resolvedProjectIconType : undefined}
+          projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
+          projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
+          activeProjectWorkspace={isInsideProject ? activeProjectWorkspace : undefined}
           modulesEnabled={modulesEnabled}
           triggerButtonRef={hamburgerButtonRef}
           user={currentUser}
