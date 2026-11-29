@@ -1,0 +1,12 @@
+cassette_version: 1
+matcher: {}
+simulated_ttft_ms: 4.0
+usage:
+  prompt_tokens: 48
+  completion_tokens: 18
+tool_script:
+  - call:
+      tool: kanban_validation_ping
+      args:
+        echo_nonce: "{{challenge_nonce}}"
+        probe_status: ready

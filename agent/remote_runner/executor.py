@@ -63,7 +63,12 @@ class RunnerJobExecutor:
         """Execute assigned job according to agent_spec, enforcing :ro repos and zero-shell."""
         agent_spec = dispatch.agent_spec or {}
         harness_kind = str(agent_spec.get("harness_kind") or "in_app_sdk")
-        repo_access_mode = str(agent_spec.get("repo_access_mode") or "none")
+        execution_mode = str(agent_spec.get("execution_mode") or "transition")
+        repo_access_mode = (
+            "none"
+            if execution_mode == "validation_probe"
+            else str(agent_spec.get("repo_access_mode") or "none")
+        )
 
         # 1. Ephemeral MCP token isolation in mutable bytearray (zeroed in finally)
         token_ba = bytearray(dispatch.ephemeral_mcp_token.encode("ascii"))

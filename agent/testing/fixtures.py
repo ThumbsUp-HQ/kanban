@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import math
 import random
@@ -27,11 +29,14 @@ from agent.providers.base import (
     CLIRunResult,
     CompletionRequest,
     EmbedBatchRequest,
+    EmittedToolCall,
     HealthStatus,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    ToolCallRequest,
     ToolCallStep,
+    ToolProbeResult,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -69,6 +74,28 @@ TModel = TypeVar("TModel", bound=BaseModel)
 MAX_CASSETTE_BYTES: int = 1_048_576  # 1 MiB
 
 _SCHEMA_PATH: Path = Path(__file__).parent / "cassette.schema.json"
+_RE_CHALLENGE_NONCE: re.Pattern[str] = re.compile(
+    r"(?:challenge_nonce|echo_nonce)\s*[:=]\s*[\"']?([A-Za-z0-9_-]{8,128})[\"']?"
+)
+
+
+def _extract_challenge_nonce(text: str, metadata: dict[str, str] | None = None) -> str | None:
+    if metadata and metadata.get("challenge_nonce"):
+        return metadata["challenge_nonce"]
+    match = _RE_CHALLENGE_NONCE.search(text)
+    return match.group(1) if match else None
+
+
+def _substitute_challenge_nonce(value: Any, nonce: str | None) -> Any:  # noqa: ANN401
+    if nonce is None:
+        return value
+    if isinstance(value, str):
+        return value.replace("{{challenge_nonce}}", nonce)
+    if isinstance(value, dict):
+        return {k: _substitute_challenge_nonce(v, nonce) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_substitute_challenge_nonce(item, nonce) for item in value]
+    return value
 
 
 class CassetteError(ProviderError):
@@ -533,6 +560,57 @@ class FixtureLLMProvider:
             return _resp(ChatMessage(role="assistant", content="", tool_calls=(call,)), "")
         return _resp(ChatMessage(role="assistant", content="done"), "done")
 
+    async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:
+        """Replay single-turn tool_script from matching cassette with nonce substitution."""
+        cas = self._find_matching_cassette(
+            model=req.model,
+            prompt=req.prompt,
+            metadata=req.metadata,
+        )
+        self.call_log.append(
+            {
+                "method": "probe_tool_call",
+                "request": req.model_dump(),
+                "matched_matcher": cas.matcher.model_dump(),
+            }
+        )
+        await self._simulate_latency(cas.simulated_ttft_ms)
+        self._raise_fault(cas, req.ttft_deadline_ms)
+
+        usage_p = cas.usage.prompt_tokens if cas.usage else 0
+        usage_c = cas.usage.completion_tokens if cas.usage else 0
+        nonce = _extract_challenge_nonce(req.prompt, req.metadata)
+
+        if cas.tool_script:
+            emitted = tuple(
+                EmittedToolCall(
+                    id=f"fixture-{idx}",
+                    name=step.call.tool,
+                    arguments=dict(_substitute_challenge_nonce(step.call.args, nonce)),
+                )
+                for idx, step in enumerate(cas.tool_script)
+            )
+            return ToolProbeResult(
+                tool_calls=emitted,
+                aborted_early=True,
+                ttft_ms=cas.simulated_ttft_ms,
+                total_latency_ms=cas.simulated_ttft_ms + 1.0,
+                prompt_tokens=usage_p,
+                completion_tokens=usage_c,
+                done_reason="tool_calls",
+            )
+
+        return ToolProbeResult(
+            tool_calls=(),
+            aborted_early=False,
+            ttft_ms=cas.simulated_ttft_ms,
+            total_latency_ms=cas.simulated_ttft_ms + 1.0,
+            prompt_tokens=usage_p,
+            completion_tokens=usage_c,
+            raw_content="no tool called",
+            done_reason="stop",
+        )
+
     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
         """Replay or generate deterministic L2-normalized vector embeddings."""
         cas = self._find_matching_cassette(
@@ -584,15 +662,19 @@ class FixtureCLIRunner:
     def __init__(
         self,
         cassettes: Sequence[Cassette | Path | str] | Cassette | Path | str,
+        *,
+        on_tool_call: Callable[[str, dict[str, Any], dict[str, str] | None], Any] | None = None,
     ) -> None:
         """Initialize CLI runner with one or more cassettes."""
         self.call_log: list[dict[str, Any]] = []
         self._cassettes: list[Cassette] = []
+        self._on_tool_call = on_tool_call
         self.received_argv: tuple[str, ...] | None = None
         self.received_stdin: bytes | None = None
         self.received_env_keys: tuple[str, ...] | None = None
         self.mount_spec: object | None = None
         self.received_env: dict[str, str] | None = None
+        self.was_cancelled: bool = False
 
         items: Sequence[Cassette | Path | str] = (
             [cassettes] if isinstance(cassettes, (Cassette, Path, str)) else cassettes
@@ -629,7 +711,7 @@ class FixtureCLIRunner:
         msg = f"No cassette matched CLI request (argv={argv!r}, stdin_str={stdin_str!r})"
         raise CassetteMismatchError(msg)
 
-    async def run(
+    async def run(  # noqa: C901
         self,
         req: CLIRunRequest,
         *,
@@ -654,35 +736,50 @@ class FixtureCLIRunner:
             }
         )
 
-        if cas.fault is not None:
-            if cas.fault.kind == "timeout":
-                msg = f"Simulated CLI execution timeout ({cas.simulated_ttft_ms}ms)"
-                raise ProviderTimeout(msg)
-            if cas.fault.kind == "malformed_stdout":
-                return CLIRunResult(
-                    stdout=b"INVALID MALFORMED NON-JSON GARBAGE \xff\xfe",
-                    stderr=b"warning: non-json payload\n",
-                    exit_code=0,
-                    duration_ms=cas.simulated_ttft_ms,
-                )
+        try:
+            if cas.tool_script and self._on_tool_call is not None:
+                challenge_nonce = _extract_challenge_nonce(stdin_str)
+                for step in cas.tool_script:
+                    args = dict(_substitute_challenge_nonce(step.call.args, challenge_nonce))
+                    maybe_awaitable = self._on_tool_call(step.call.tool, args, env)
+                    if inspect.isawaitable(maybe_awaitable):
+                        await maybe_awaitable
 
-        if cas.cli_result is not None:
-            stdout_text = cas.cli_result.stdout
-            if "verdict_nonce" in stdout_text or "{{nonce}}" in stdout_text:
-                nonce_match = re.search(r"verdict_nonce:\s*([0-9a-fA-F]+)", stdin_str)
-                if nonce_match:
-                    nonce = nonce_match.group(1)
-                    stdout_text = (
-                        stdout_text.replace("{{verdict_nonce}}", nonce)
-                        .replace("{{nonce}}", nonce)
-                        .replace("<verdict_nonce>", nonce)
+            if cas.simulated_ttft_ms > 0.0 and cas.tool_script:
+                await asyncio.sleep(cas.simulated_ttft_ms / 1000.0)
+
+            if cas.fault is not None:
+                if cas.fault.kind == "timeout":
+                    msg = f"Simulated CLI execution timeout ({cas.simulated_ttft_ms}ms)"
+                    raise ProviderTimeout(msg)
+                if cas.fault.kind == "malformed_stdout":
+                    return CLIRunResult(
+                        stdout=b"INVALID MALFORMED NON-JSON GARBAGE \xff\xfe",
+                        stderr=b"warning: non-json payload\n",
+                        exit_code=0,
+                        duration_ms=cas.simulated_ttft_ms,
                     )
-            return CLIRunResult(
-                stdout=stdout_text.encode("utf-8"),
-                stderr=cas.cli_result.stderr.encode("utf-8"),
-                exit_code=cas.cli_result.exit_code,
-                duration_ms=cas.cli_result.duration_ms,
-            )
+
+            if cas.cli_result is not None:
+                stdout_text = cas.cli_result.stdout
+                if "verdict_nonce" in stdout_text or "{{nonce}}" in stdout_text:
+                    nonce_match = re.search(r"verdict_nonce:\s*([0-9a-fA-F]+)", stdin_str)
+                    if nonce_match:
+                        nonce = nonce_match.group(1)
+                        stdout_text = (
+                            stdout_text.replace("{{verdict_nonce}}", nonce)
+                            .replace("{{nonce}}", nonce)
+                            .replace("<verdict_nonce>", nonce)
+                        )
+                return CLIRunResult(
+                    stdout=stdout_text.encode("utf-8"),
+                    stderr=cas.cli_result.stderr.encode("utf-8"),
+                    exit_code=cas.cli_result.exit_code,
+                    duration_ms=cas.cli_result.duration_ms,
+                )
+        except asyncio.CancelledError:
+            self.was_cancelled = True
+            raise
 
         msg = f"Cassette '{cas}' has neither cli_result nor supported fault"
         raise CassetteMismatchError(msg)

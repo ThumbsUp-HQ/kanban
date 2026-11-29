@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import uuid  # noqa: TC003  # Runtime import required for Pydantic type annotations
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
@@ -16,9 +16,10 @@ from sqlalchemy.ext.asyncio import (
 
 from kanban.security.mcp_keys import introspect_subject_token
 from kanban.security.service_auth import verify_internal_service_auth
+from kanban.security.validation_mcp_tokens import VALIDATION_TOKEN_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
 
 router = APIRouter(tags=["internal-mcp"])
 
@@ -32,6 +33,7 @@ class McpIntrospectRequest(BaseModel):
     surface: str | None = None
     consume_call: bool = False
     tool_name: str | None = None
+    tool_arguments: dict[str, Any] | None = None
 
 
 class McpIntrospectResponse(BaseModel):
@@ -76,7 +78,7 @@ async def verify_internal_auth(request: Request) -> None:
     )
 
 
-async def get_internal_session(request: Request) -> AsyncIterator[AsyncSession]:
+async def get_internal_session(request: Request) -> AsyncGenerator[AsyncSession, None]:
     """Yield database session for internal introspection."""
     session_factory = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
@@ -103,21 +105,36 @@ async def get_internal_session(request: Request) -> AsyncIterator[AsyncSession]:
 async def introspect_token(
     request: Request,
     body: McpIntrospectRequest,
-    session: Annotated[AsyncSession, Depends(get_internal_session)],
 ) -> McpIntrospectResponse:
-    """Introspect bearer token digest against database and return active state."""
-    result = await introspect_subject_token(
-        session,
-        token=body.token,
-        surface=body.surface,
-        consume_call=body.consume_call,
-        tool_name=body.tool_name,
-    )
-    if body.consume_call:
-        sf = getattr(request.app.state, "session_factory", None)
-        engine = getattr(sf, "_engine", None) if sf is not None else None
-        if isinstance(engine, AsyncEngine):
-            await session.commit()
+    """Introspect bearer token digest against database or validation store."""
+    if body.token.startswith(VALIDATION_TOKEN_PREFIX):
+        result = await introspect_subject_token(
+            None,
+            token=body.token,
+            surface=body.surface,
+            consume_call=body.consume_call,
+            tool_name=body.tool_name,
+            tool_arguments=body.tool_arguments,
+        )
+    else:
+        session_gen = get_internal_session(request)
+        session: AsyncSession = await anext(session_gen)
+        try:
+            result = await introspect_subject_token(
+                session,
+                token=body.token,
+                surface=body.surface,
+                consume_call=body.consume_call,
+                tool_name=body.tool_name,
+                tool_arguments=body.tool_arguments,
+            )
+            if body.consume_call:
+                sf = getattr(request.app.state, "session_factory", None)
+                engine = getattr(sf, "_engine", None) if sf is not None else None
+                if isinstance(engine, AsyncEngine):
+                    await session.commit()
+        finally:
+            await session_gen.aclose()
 
     expires_str = None
     if result.expires_at is not None:

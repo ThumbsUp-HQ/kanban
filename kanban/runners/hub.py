@@ -356,7 +356,7 @@ class RunnerWssHub:
         cancel_frame = JobCancelFrame(job_id=job_id, reason=reason)
         if runner is not None:
             with contextlib.suppress(Exception):
-                await self._send_frame(runner.websocket, cancel_frame)
+                await asyncio.shield(self._send_frame(runner.websocket, cancel_frame))
             runner.active_jobs.discard(job_id)
         fut = self._pending_jobs.pop(job_id, None)
         self._job_to_runner.pop(job_id, None)
@@ -482,7 +482,7 @@ class RunnerWssHub:
                 reason="timeout" if isinstance(err, TimeoutError) else "cancelled",
             )
             with contextlib.suppress(Exception):
-                await self._send_frame(runner.websocket, cancel_frame)
+                await asyncio.shield(self._send_frame(runner.websocket, cancel_frame))
             raise
         finally:
             runner.active_jobs.discard(job_id)

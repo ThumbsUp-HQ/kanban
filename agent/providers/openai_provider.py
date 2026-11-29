@@ -22,12 +22,16 @@ from agent.providers.base import (
     ChatTurnResponse,
     CompletionRequest,
     EmbedBatchRequest,
+    EmittedToolCall,
     HealthStatus,
     LLMProvider,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
     ToolCallingProvider,
+    ToolCallRequest,
+    ToolProbeResult,
+    ToolProbingProvider,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -258,7 +262,7 @@ def _raise_ttft_timeout(ttft_ms: float, deadline: int) -> NoReturn:
     raise ProviderTimeout(msg, code="TIMEOUT")
 
 
-class OpenAIProvider(LLMProvider, ToolCallingProvider):
+class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     """Vendor-neutral LLM provider adapter for OpenAI and compatible inference endpoints."""
 
     def __init__(
@@ -542,6 +546,171 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider):
             total_latency_ms=latency_ms,
             prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
             completion_tokens=resp.usage.completion_tokens if resp.usage else 0,
+        )
+
+    async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:  # noqa: C901, PLR0912, PLR0915
+        """Stream a single turn with tools and abort immediately on first tool call."""
+        if req.model not in self._settings.model_allowlist:
+            msg = f"Model '{req.model}' is not in allowlist"
+            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+
+        messages: list[dict[str, str]] = []
+        if req.system_prompt:
+            messages.append({"role": "system", "content": req.system_prompt})
+        messages.append({"role": "user", "content": req.prompt})
+
+        kwargs: dict[str, Any] = {
+            "model": req.model,
+            "messages": messages,
+            "store": False,
+            "temperature": req.temperature,
+            "max_tokens": min(req.max_output_tokens, 256),
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": dereference_json_schema(t.parameters),
+                    },
+                }
+                for t in req.tools
+            ],
+        }
+
+        t0 = time.perf_counter()
+        ttft_ms: float | None = None
+        first_chunk = True
+        prompt_tokens = 0
+        completion_tokens = 0
+        raw_content_parts: list[str] = []
+        done_reason: str | None = None
+        aborted_early = False
+        acc: dict[int, dict[str, Any]] = {}
+        stream: Any = None
+
+        try:
+            async with asyncio.timeout(
+                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
+            ):
+                stream = await self._client.chat.completions.create(**kwargs)
+                try:
+                    async for chunk in stream:
+                        if first_chunk:
+                            ttft_ms = (time.perf_counter() - t0) * 1000.0
+                            first_chunk = False
+                        if getattr(chunk, "usage", None) is not None:
+                            prompt_tokens = chunk.usage.prompt_tokens or 0
+                            completion_tokens = chunk.usage.completion_tokens or 0
+                        if not getattr(chunk, "choices", None):
+                            continue
+                        choice = chunk.choices[0]
+                        delta = choice.delta
+                        if getattr(delta, "refusal", None):
+                            raise ProviderRefusal(
+                                self._scrub(str(delta.refusal)), code="REFUSAL"
+                            )
+                        if getattr(delta, "content", None):
+                            raw_content_parts.append(delta.content)
+
+                        break_outer = False
+                        for tc_delta in getattr(delta, "tool_calls", None) or ():
+                            idx = getattr(tc_delta, "index", 0)
+                            if idx is None:
+                                idx = 0
+                            if idx > 0 and 0 in acc:
+                                aborted_early = True
+                                break_outer = True
+                                break
+                            entry = acc.setdefault(
+                                idx,
+                                {"id": None, "name": "", "args_parts": [], "args_bytes": 0},
+                            )
+                            tc_id = getattr(tc_delta, "id", None)
+                            if isinstance(tc_id, str) and tc_id:
+                                entry["id"] = tc_id
+                            fn = getattr(tc_delta, "function", None)
+                            if fn is not None:
+                                fn_name = getattr(fn, "name", None)
+                                if isinstance(fn_name, str) and fn_name:
+                                    entry["name"] += fn_name
+                                fn_args = getattr(fn, "arguments", None)
+                                if isinstance(fn_args, str) and fn_args:
+                                    entry["args_bytes"] += len(fn_args.encode("utf-8"))
+                                    if entry["args_bytes"] > _MAX_TOOL_ARGS_BYTES:
+                                        msg = "OpenAI tool call arguments too large"
+                                        raise ProviderProtocolError(
+                                            msg, code="TOOL_ARGS_TOO_LARGE"
+                                        )
+                                    entry["args_parts"].append(fn_args)
+
+                        if break_outer:
+                            break
+
+                        if 0 in acc and acc[0]["name"]:
+                            joined_0 = "".join(acc[0]["args_parts"]).strip()
+                            if joined_0.startswith("{") and joined_0.endswith("}"):
+                                with contextlib.suppress(json.JSONDecodeError):
+                                    parsed_0 = json.loads(joined_0)
+                                    if isinstance(parsed_0, dict):
+                                        aborted_early = True
+                                        break
+
+                        fr = getattr(choice, "finish_reason", None)
+                        if fr is not None:
+                            done_reason = str(fr)
+                            if fr == "tool_calls" and acc:
+                                aborted_early = True
+                                break
+                finally:
+                    if stream is not None and hasattr(stream, "aclose"):
+                        with contextlib.suppress(Exception):
+                            await stream.aclose()
+        except Exception as exc:
+            if isinstance(exc, openai.APIStatusError) and exc.status_code == 400:  # noqa: PLR2004
+                err_lower = str(exc).lower()
+                if any(
+                    marker in err_lower
+                    for marker in ("tool", "function", "unsupported", "not support")
+                ):
+                    raise ProviderPolicyError(
+                        self._scrub(str(exc)), code="TOOL_CALLING_UNSUPPORTED"
+                    ) from exc
+            self._map_and_raise(exc)
+
+        emitted: list[EmittedToolCall] = []
+        for idx in sorted(acc):
+            entry = acc[idx]
+            name = str(entry["name"])
+            raw_args = "".join(entry["args_parts"])
+            try:
+                parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+            except json.JSONDecodeError as err:
+                msg = "OpenAI tool call arguments are malformed JSON"
+                raise ProviderProtocolError(msg, code="PROTOCOL_ERROR") from err
+            if not isinstance(parsed_args, dict):
+                msg = "OpenAI tool call arguments are not an object"
+                raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
+            emitted.append(
+                EmittedToolCall(
+                    id=entry["id"] if isinstance(entry["id"], str) else None,
+                    name=name,
+                    arguments=parsed_args,
+                )
+            )
+
+        total_latency_ms = (time.perf_counter() - t0) * 1000.0
+        return ToolProbeResult(
+            tool_calls=tuple(emitted),
+            aborted_early=aborted_early,
+            ttft_ms=ttft_ms if ttft_ms is not None else total_latency_ms,
+            total_latency_ms=total_latency_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            raw_content="".join(raw_content_parts),
+            done_reason=done_reason,
         )
 
     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:

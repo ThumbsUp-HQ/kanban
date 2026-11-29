@@ -19,13 +19,21 @@ from agent.providers.base import (
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    ToolCallRequest,
+    ToolProbeResult,
+    ToolProbingProvider,
 )
 from agent.providers.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerState,
     is_availability_failure,
 )
-from agent.providers.errors import AllProvidersUnavailable, EgressDenied, ProviderTimeout
+from agent.providers.errors import (
+    AllProvidersUnavailable,
+    EgressDenied,
+    ProviderPolicyError,
+    ProviderTimeout,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -289,6 +297,59 @@ class ProviderRouter:
             st = self._breakers.get_state(self.workspace_id, cid)
             self._record_trace(cid, "success", st.value, resp.ttft_ms)
             return resp
+
+        msg = "All candidate providers failed in residency tier"
+        if last_err is not None:
+            raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER") from last_err
+        raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+
+    async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:
+        """Probe single-turn streaming tool calling with same-residency failover."""
+        self.last_route_trace = []
+        eligible = self._get_eligible_candidates()
+        last_err: BaseException | None = None
+        saw_probing_candidate = False
+
+        for candidate in eligible:
+            cid = candidate.provider_config_id
+            if not self._is_candidate_available(cid):
+                continue
+            if not isinstance(candidate.provider, ToolProbingProvider):
+                st = self._breakers.get_state(self.workspace_id, cid)
+                self._record_trace(cid, "skipped_unsupported", st.value)
+                continue
+
+            saw_probing_candidate = True
+            try:
+                if req.ttft_deadline_ms is not None:
+                    timeout_s = req.ttft_deadline_ms / 1000.0
+                    try:
+                        async with asyncio.timeout(timeout_s):
+                            resp = await candidate.provider.probe_tool_call(req)
+                    except TimeoutError as err:
+                        msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
+                        raise ProviderTimeout(msg, code="TIMEOUT") from err
+                else:
+                    resp = await candidate.provider.probe_tool_call(req)
+            except Exception as err:
+                last_err = err
+                st = self._breakers.get_state(self.workspace_id, cid)
+                if not is_availability_failure(err):
+                    self._record_trace(cid, "policy_or_content_error", st.value)
+                    raise
+                self._breakers.record_failure(self.workspace_id, cid, err)
+                new_st = self._breakers.get_state(self.workspace_id, cid)
+                self._record_trace(cid, "failure", new_st.value)
+                continue
+
+            self._breakers.record_success(self.workspace_id, cid)
+            st = self._breakers.get_state(self.workspace_id, cid)
+            self._record_trace(cid, "success", st.value, resp.ttft_ms)
+            return resp
+
+        if not saw_probing_candidate and last_err is None:
+            msg = "No eligible candidate provider implements ToolProbingProvider"
+            raise ProviderPolicyError(msg, code="TOOL_CALLING_UNSUPPORTED")
 
         msg = "All candidate providers failed in residency tier"
         if last_err is not None:

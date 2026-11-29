@@ -18,7 +18,12 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 from starlette.responses import JSONResponse, Response
 
-from mcp.auth import SCOPE_REQUIREMENTS, McpAuthContext, hash_mcp_api_key
+from mcp.auth import (
+    RESERVED_VALIDATION_PREFIX,
+    SCOPE_REQUIREMENTS,
+    McpAuthContext,
+    hash_mcp_api_key,
+)
 from mcp.context import (
     McpRequestContext,
     reset_current_mcp_context,
@@ -40,8 +45,10 @@ if TYPE_CHECKING:
     from mcp.settings import McpSettings
 
 __all__ = [
+    "KANBAN_VALIDATION_PING_SPEC",
     "PROTOCOL_VERSION",
     "SUPPORTED_PROTOCOL_VERSIONS",
+    "VALIDATION_CANARY_TOOL_NAME",
     "InMemorySessionStore",
     "McpProtocolHandler",
     "Session",
@@ -53,6 +60,33 @@ __all__ = [
 PROTOCOL_VERSION: Final[str] = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS: Final[frozenset[str]] = frozenset(
     {"2025-11-25", "2025-06-18", "2025-03-26"}
+)
+
+VALIDATION_CANARY_TOOL_NAME: Final[str] = "kanban_validation_ping"
+KANBAN_VALIDATION_PING_SPEC: Final[ToolSpec] = ToolSpec(
+    name=VALIDATION_CANARY_TOOL_NAME,
+    description=(
+        "Single-use validation canary ping tool. Call once with echo_nonce and "
+        "probe_status='ready' to verify MCP tool-calling connectivity."
+    ),
+    surface=Surface.AGENT,
+    input_schema={
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["echo_nonce", "probe_status"],
+        "properties": {
+            "echo_nonce": {
+                "type": "string",
+                "minLength": 16,
+                "maxLength": 128,
+            },
+            "probe_status": {
+                "type": "string",
+                "enum": ["ready"],
+            },
+        },
+    },
+    handler=lambda args: {"status": "ok", "tool": VALIDATION_CANARY_TOOL_NAME, "args": args},
 )
 
 EPHEMERAL_SURFACE_READ_ONLY_TOOLS: Final[dict[Surface, frozenset[str]]] = {
@@ -385,7 +419,8 @@ class McpProtocolHandler:
 
         current_token_sha256 = getattr(request.state, "mcp_token_sha256", None)
         if current_token_sha256 is None and subject_token:
-            current_token_sha256 = hash_mcp_api_key(subject_token)
+            with contextlib.suppress(UnicodeEncodeError):
+                current_token_sha256 = hash_mcp_api_key(subject_token)
 
         conn_scope = getattr(request.state, "connection_scope", None)
         if conn_scope is None:
@@ -425,32 +460,56 @@ class McpProtocolHandler:
         ):
             return Response("Session bound to different scope or expired", status_code=404)
 
-        caller_scopes = getattr(request.state, "mcp_scopes", None)
-        if caller_scopes is None and "x-kb-scopes" in request.headers:
-            caller_scopes = frozenset(
-                s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
-            )
-
         mcp_auth = getattr(request.state, "mcp_auth", None)
         auth_context = mcp_auth
-        aal_level = getattr(mcp_auth, "aal_level", 2) if mcp_auth else 2
-        if "x-kb-aal-level" in request.headers:
-            with contextlib.suppress(ValueError):
-                aal_level = int(request.headers["x-kb-aal-level"])
-        token_kind = getattr(mcp_auth, "token_kind", "api_key") if mcp_auth else "api_key"
-        if auth_context is None:
-            auth_context = McpAuthContext(
-                token=subject_token or "",
-                token_sha256=current_token_sha256 or b"",
-                surface=self.surface,
-                scopes=caller_scopes or frozenset(),
-                aal_level=aal_level,
-                token_kind=token_kind,
+        token_kind = getattr(mcp_auth, "token_kind", None) if mcp_auth else None
+        is_validation_ctx = token_kind == "validation" or bool(  # noqa: S105
+            subject_token and subject_token.startswith(RESERVED_VALIDATION_PREFIX)
+        )
+        if is_validation_ctx:
+            token_kind = "validation"  # noqa: S105
+            aal_level = 1
+            caller_scopes = (
+                mcp_auth.scopes
+                if mcp_auth is not None
+                else frozenset({"agent:read"})
             )
-        elif "x-kb-aal-level" in request.headers:
-            with contextlib.suppress(ValueError):
-                header_aal = int(request.headers["x-kb-aal-level"])
-                auth_context = replace(auth_context, aal_level=header_aal)
+            if auth_context is None:
+                auth_context = McpAuthContext(
+                    token=subject_token or "",
+                    token_sha256=current_token_sha256 or b"",
+                    surface=self.surface,
+                    scopes=caller_scopes,
+                    aal_level=1,
+                    token_kind="validation",  # noqa: S106
+                    capability_mask=1,
+                    read_only=True,
+                    allowed_tools=frozenset({VALIDATION_CANARY_TOOL_NAME}),
+                )
+        else:
+            caller_scopes = getattr(request.state, "mcp_scopes", None)
+            if caller_scopes is None and "x-kb-scopes" in request.headers:
+                caller_scopes = frozenset(
+                    s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
+                )
+            aal_level = getattr(mcp_auth, "aal_level", 2) if mcp_auth else 2
+            if "x-kb-aal-level" in request.headers:
+                with contextlib.suppress(ValueError):
+                    aal_level = int(request.headers["x-kb-aal-level"])
+            token_kind = getattr(mcp_auth, "token_kind", "api_key") if mcp_auth else "api_key"
+            if auth_context is None:
+                auth_context = McpAuthContext(
+                    token=subject_token or "",
+                    token_sha256=current_token_sha256 or b"",
+                    surface=self.surface,
+                    scopes=caller_scopes or frozenset(),
+                    aal_level=aal_level,
+                    token_kind=token_kind,
+                )
+            elif "x-kb-aal-level" in request.headers:
+                with contextlib.suppress(ValueError):
+                    header_aal = int(request.headers["x-kb-aal-level"])
+                    auth_context = replace(auth_context, aal_level=header_aal)
 
         if method == "tools/call":
             from kanban.security.ratelimit import MCP_TOOLS_CALL_RATE_LIMIT, make_key  # noqa: PLC0415
@@ -696,6 +755,22 @@ class McpProtocolHandler:
         caller_scopes: frozenset[str] | None = None,
         auth_context: McpAuthContext | None = None,
     ) -> JSONResponse:
+        if auth_context is not None and auth_context.token_kind == "validation":  # noqa: S105
+            validation_tools: list[dict[str, Any]] = [
+                {
+                    "name": KANBAN_VALIDATION_PING_SPEC.name,
+                    "description": KANBAN_VALIDATION_PING_SPEC.description,
+                    "inputSchema": KANBAN_VALIDATION_PING_SPEC.input_schema,
+                }
+            ]
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"tools": validation_tools},
+                }
+            )
+
         specs = self.registry.list_specs()
 
         if caller_scopes is not None:
@@ -794,6 +869,144 @@ class McpProtocolHandler:
             )
         return str(params["name"]), arguments
 
+    async def _handle_validation_tools_call(
+        self,
+        req_id: object,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        auth_context: McpAuthContext,
+    ) -> JSONResponse:
+        """Handle tools/call for single-use kb_agt_val_* validation tokens."""
+        res_data: dict[str, Any] | None = None
+        if self.internal_client is not None:
+            try:
+                raw_res = await self.internal_client.request(
+                    "POST",
+                    "/internal/v1/mcp/introspect",
+                    json_data={
+                        "token": auth_context.token,
+                        "surface": self.surface.value,
+                        "consume_call": True,
+                        "tool_name": tool_name,
+                        "tool_arguments": arguments,
+                    },
+                )
+                res_data = raw_res if isinstance(raw_res, dict) else None
+            except Exception:  # noqa: BLE001
+                err = KbMcpError(
+                    code=McpErrorCode.UPSTREAM_UNAVAILABLE,
+                    message="Internal token consumption service unavailable",
+                )
+                return JSONResponse(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "content": [{"type": "text", "text": err.to_yaml()}],
+                            "isError": True,
+                        },
+                    }
+                )
+        else:
+            from kanban.security.validation_mcp_tokens import (  # noqa: PLC0415
+                get_validation_probe_store,
+            )
+
+            outcome = get_validation_probe_store().consume_and_record(
+                auth_context.token,
+                tool_name=tool_name,
+                arguments=arguments,
+                surface=self.surface.value,
+            )
+            res_data = {
+                "active": outcome.active,
+                "reason": outcome.reason,
+                "calls_used": outcome.calls_used,
+                "max_calls": outcome.max_calls,
+            }
+
+        if not isinstance(res_data, dict) or not res_data.get("active"):
+            reason = (
+                res_data.get("reason")
+                if isinstance(res_data, dict)
+                else "TOKEN_EXPIRED_OR_REVOKED"
+            )
+            if reason == "VALIDATION_CALL_CAP_EXCEEDED":
+                err = KbMcpError(
+                    code=McpErrorCode.VALIDATION_CALL_CAP_EXCEEDED,
+                    message="Validation token call budget exceeded (max_calls=1)",
+                    allowed_tools=[VALIDATION_CANARY_TOOL_NAME],
+                )
+            elif reason == "VALIDATION_TOOL_FORBIDDEN":
+                err = KbMcpError(
+                    code=McpErrorCode.VALIDATION_TOOL_FORBIDDEN,
+                    message=f"Tool '{tool_name}' is forbidden on validation token",
+                    hint=f"Validation tokens allow only '{VALIDATION_CANARY_TOOL_NAME}'.",
+                    allowed_tools=[VALIDATION_CANARY_TOOL_NAME],
+                )
+            elif reason == "TOKEN_EXPIRED_OR_REVOKED":
+                err = KbMcpError(
+                    code=McpErrorCode.TOKEN_EXPIRED_OR_REVOKED,
+                    message="Validation token has expired or was revoked",
+                )
+            else:
+                err = KbMcpError(
+                    code=McpErrorCode.UNAUTHENTICATED,
+                    message="Validation token is invalid or inactive",
+                )
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": err.to_yaml()}],
+                        "isError": True,
+                    },
+                }
+            )
+
+        min_nonce_len = 16
+        max_nonce_len = 128
+
+        def _raise_nonce_len() -> None:
+            raise KbMcpError(
+                McpErrorCode.VALIDATION_FAILED,
+                "Parameter 'echo_nonce' must be between 16 and 128 characters",
+                field="echo_nonce",
+            )
+
+        try:
+            self._validate_tool_arguments_schema(KANBAN_VALIDATION_PING_SPEC, arguments)
+            nonce_val = arguments.get("echo_nonce")
+            if not isinstance(nonce_val, str) or not (
+                min_nonce_len <= len(nonce_val) <= max_nonce_len
+            ):
+                _raise_nonce_len()
+        except KbMcpError as val_err:
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": val_err.to_yaml()}],
+                        "isError": True,
+                    },
+                }
+            )
+
+        text_result = dump_yaml({"status": "ok", "tool": VALIDATION_CANARY_TOOL_NAME})
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": text_result}],
+                    "isError": False,
+                },
+            }
+        )
+
     async def _handle_tools_call(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         self,
         req_id: object,
@@ -812,6 +1025,14 @@ class McpProtocolHandler:
             return validated
 
         tool_name, arguments = validated
+
+        if auth_context is not None and auth_context.token_kind == "validation":  # noqa: S105
+            return await self._handle_validation_tools_call(
+                req_id,
+                tool_name,
+                arguments,
+                auth_context=auth_context,
+            )
 
         spec = self.registry.get(tool_name)
 

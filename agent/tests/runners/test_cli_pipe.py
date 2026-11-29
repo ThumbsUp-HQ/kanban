@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
@@ -782,3 +784,85 @@ async def test_cli_pipe_harness_ctx_yaml_parsing_branches() -> None:
     assert harness.last_metadata is not None
     assert harness.last_metadata.whiteout_count == 1
     ctx.destroy()
+
+
+@pytest.mark.asyncio
+async def test_nsjail_argv_excludes_raw_ephemeral_token_and_passes_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify KANBAN_EPHEMERAL_MCP_TOKEN value never appears in nsjail argv or run metadata."""
+    monkeypatch.setattr(
+        "agent.runners.cli_pipe.probe_nsjail_userns",
+        lambda *_args, **_kwargs: SandboxProbeResult(available=True),
+    )
+    faked_launcher = FakedExecLauncher(
+        exit_code=0,
+        stdout=(
+            b'{\n  "schema": "kb-transition-verdict/v1",\n'
+            b'  "nonce": "00000000000000000000000000000000",\n'
+            b'  "decision": "approve",\n  "reason_markdown": "OK",\n'
+            b'  "field_updates": {},\n  "add_labels": [],\n  "add_links": []\n}\n'
+        ),
+    )
+    runner = NsjailCLISubprocessRunner(launcher=faked_launcher)
+    harness = CliPipeHarness(runner=runner)
+
+    secret_token = "kb_agt_val_SecretCanaryTokenValue123456"
+    ctx = RenderedContext(
+        yaml_bytes=b"dummy",
+        sha256="abc",
+        delimiter="<<<DELIM>>>",
+        verdict_nonce="0" * 32,
+        ephemeral_token=bytearray(secret_token.encode("ascii")),
+        allowed_mutable_fields=frozenset(),
+    )
+    try:
+        await harness.run(
+            ctx,
+            {"cli_binary_allowlist_id": "agy", "cli_args_json": ["-p"]},
+        )
+    finally:
+        ctx.destroy()
+
+    assert len(faked_launcher.recorded_calls) == 1
+    recorded_argv = faked_launcher.recorded_calls[0]["argv"]
+    recorded_env = faked_launcher.recorded_calls[0]["env"]
+    assert "--env" in recorded_argv
+    assert "KANBAN_EPHEMERAL_MCP_TOKEN" in recorded_argv
+    for arg in recorded_argv:
+        assert secret_token not in arg
+        assert "KANBAN_EPHEMERAL_MCP_TOKEN=" not in arg
+    assert recorded_env["KANBAN_EPHEMERAL_MCP_TOKEN"] == secret_token
+    assert harness.last_metadata is not None
+    for arg in harness.last_metadata.argv:
+        assert secret_token not in arg
+
+
+@pytest.mark.asyncio
+async def test_exec_process_sigkills_process_group_on_cancel_and_timeout() -> None:
+    """Verify _exec_process sends SIGKILL to process group on CancelledError and TimeoutError."""
+    runner = NsjailCLISubprocessRunner()
+
+    # 1. CancelledError kills sleeping subprocess group immediately
+    task = asyncio.create_task(
+        runner._exec_process(  # noqa: SLF001
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdin_bytes=b"",
+            timeout_s=10.0,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+    )
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    # 2. TimeoutError under single asyncio.timeout raises GateTimeoutError promptly
+    with pytest.raises(GateTimeoutError):
+        await runner._exec_process(  # noqa: SLF001
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdin_bytes=b"",
+            timeout_s=0.15,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+

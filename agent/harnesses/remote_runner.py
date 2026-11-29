@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -38,47 +40,55 @@ class RemoteRunnerHarness(Harness):
             return self._hub
         return get_global_hub()
 
-    async def run(self, ctx: RenderedContext, agent_def: object) -> bytes:
-        """Dispatch transition context to remote runner pool and return stdout bytes."""
-        workspace_id = getattr(agent_def, "workspace_id", None)
-        if workspace_id is None:
-            raw_ws = getattr(ctx, "workspace_id", None)
-            workspace_id = raw_ws if isinstance(raw_ws, uuid.UUID) else uuid.UUID(int=0)
+    async def run(
+        self,
+        ctx: RenderedContext,
+        agent_def: object,
+        *,
+        stop_event: asyncio.Event | None = None,
+        execution_mode: str | None = None,
+    ) -> bytes:
+        """Dispatch transition or validation probe context to remote runner pool."""
 
-        pool_slug = getattr(agent_def, "remote_runner_pool_slug", None)
-        if not pool_slug and isinstance(agent_def, dict):
-            pool_slug = agent_def.get("remote_runner_pool_slug")
+        def _get_field(name: str, default: Any = None) -> Any:
+            val = (
+                agent_def.get(name)
+                if isinstance(agent_def, dict)
+                else getattr(agent_def, name, None)
+            )
+            return val if val is not None else default
+
+        resolved_mode = execution_mode or _get_field("execution_mode")
+        is_validation_probe = resolved_mode == "validation_probe" or stop_event is not None
+
+        raw_ws = _get_field("workspace_id")
+        if raw_ws is None:
+            raw_ws = getattr(ctx, "workspace_id", None)
+        if raw_ws is None:
+            if is_validation_probe:
+                ws_err = "workspace_id is required for validation_probe"
+                raise ValueError(ws_err)
+            workspace_id = uuid.UUID(int=0)
+        elif isinstance(raw_ws, uuid.UUID):
+            workspace_id = raw_ws
+        else:
+            workspace_id = uuid.UUID(str(raw_ws))
+
+        pool_slug = _get_field("remote_runner_pool_slug")
         if not pool_slug:
             err_msg = "Agent definition must specify remote_runner_pool_slug"
             raise ValueError(err_msg)
 
-        timeout_ms = getattr(agent_def, "timeout_ms", None)
-        if timeout_ms is None and isinstance(agent_def, dict):
-            timeout_ms = agent_def.get("timeout_ms")
-        if timeout_ms is None:
-            timeout_ms = 60_000
-
+        timeout_ms = _get_field("timeout_ms", 60_000)
         timeout_s = float(timeout_ms) / 1000.0
 
-        cli_args = getattr(agent_def, "cli_args_json", None)
-        if cli_args is None and isinstance(agent_def, dict):
-            cli_args = agent_def.get("cli_args_json") or agent_def.get("cli_args")
+        cli_args = _get_field("cli_args_json")
         if cli_args is None:
-            cli_args = getattr(agent_def, "cli_args", [])
+            cli_args = _get_field("cli_args", [])
 
-        mcp_tools = getattr(agent_def, "mcp_allowed_tools", None)
-        if mcp_tools is None and isinstance(agent_def, dict):
-            mcp_tools = agent_def.get("mcp_allowed_tools")
-        if mcp_tools is None:
-            mcp_tools = []
+        mcp_tools = _get_field("mcp_allowed_tools", [])
 
-        def _get_field(name: str, default: Any = None) -> Any:
-            if isinstance(agent_def, dict):
-                val = agent_def.get(name)
-                return val if val is not None else default
-            return getattr(agent_def, name, default)
-
-        agent_spec = {
+        agent_spec: dict[str, Any] = {
             "harness_mode": "remote_runner",
             "harness_kind": (
                 "cli_pipe"
@@ -93,12 +103,20 @@ class RemoteRunnerHarness(Harness):
             "model_id": _get_field("model_id"),
             "cli_binary_allowlist_id": _get_field("cli_binary_allowlist_id"),
             "cli_args": list(cli_args) if isinstance(cli_args, (list, tuple)) else [],
-            "repo_access_mode": _get_field("repo_access_mode", "none"),
+            "repo_access_mode": (
+                "none" if is_validation_probe else _get_field("repo_access_mode", "none")
+            ),
             "repo_slug": _get_field("repo_slug") or "default",
-            "mcp_allowed_tools": list(mcp_tools) if isinstance(mcp_tools, (list, tuple)) else [],
+            "mcp_allowed_tools": (
+                ["kanban_validation_ping"]
+                if is_validation_probe
+                else (list(mcp_tools) if isinstance(mcp_tools, (list, tuple)) else [])
+            ),
             "system_instructions_md": _get_field("system_instructions_md", ""),
             "timeout_ms": timeout_ms,
         }
+        if is_validation_probe:
+            agent_spec["execution_mode"] = "validation_probe"
 
         context_yaml_b64 = base64.b64encode(ctx.yaml_bytes).decode("ascii")
         raw_token = getattr(ctx, "ephemeral_token", None)
@@ -116,7 +134,7 @@ class RemoteRunnerHarness(Harness):
         else:
             ephemeral_token_str = ""
 
-        repo_context = getattr(ctx, "repo_context", None)
+        repo_context = None if is_validation_probe else getattr(ctx, "repo_context", None)
         head_commit = getattr(repo_context, "head_commit", None) if repo_context else None
 
         execution_id = getattr(ctx, "execution_id", None) or str(uuid.uuid4())
@@ -130,6 +148,32 @@ class RemoteRunnerHarness(Harness):
             "ephemeral_mcp_token": ephemeral_token_str,
             "head_commit": head_commit,
         }
+
+        if stop_event is not None:
+            dispatch_task = asyncio.create_task(
+                self.hub.dispatch_job(
+                    workspace_id=workspace_id,
+                    pool_slug=str(pool_slug),
+                    job_spec=job_spec,
+                    timeout_s=timeout_s,
+                )
+            )
+            event_task = asyncio.create_task(stop_event.wait())
+            done, _ = await asyncio.wait(
+                {dispatch_task, event_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if event_task in done:
+                await self.hub.cancel_job(job_id, reason="validation_canary_satisfied")
+                if not dispatch_task.done():
+                    dispatch_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await dispatch_task
+                return b""
+            event_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await event_task
+            return await dispatch_task
 
         return await self.hub.dispatch_job(
             workspace_id=workspace_id,

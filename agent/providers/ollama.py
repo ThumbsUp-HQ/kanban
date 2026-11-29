@@ -29,12 +29,16 @@ from agent.providers.base import (
     ChatTurnResponse,
     CompletionRequest,
     EmbedBatchRequest,
+    EmittedToolCall,
     HealthStatus,
     LLMProvider,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
     ToolCallingProvider,
+    ToolCallRequest,
+    ToolProbeResult,
+    ToolProbingProvider,
 )
 from agent.providers.errors import (
     ProviderHTTPError,
@@ -281,7 +285,51 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     return out
 
 
-class OllamaProvider(LLMProvider, ToolCallingProvider):
+def _parse_probe_tool_calls(raw: object) -> tuple[EmittedToolCall, ...]:  # noqa: C901
+    """Parse structured Ollama tool_calls for probing, enforcing size/count/type caps."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        msg = "Ollama tool_calls is not a list"
+        raise ProviderProtocolError(msg)
+    if len(raw) > _MAX_TOOL_CALLS:
+        msg = f"Ollama returned {len(raw)} tool calls (max {_MAX_TOOL_CALLS})"
+        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+    calls: list[EmittedToolCall] = []
+    for item in raw:
+        fn = item.get("function") if isinstance(item, dict) else None
+        if not isinstance(fn, dict):
+            msg = "Ollama tool call missing function object"
+            raise ProviderProtocolError(msg)
+        name = fn.get("name")
+        if not isinstance(name, str) or not name:
+            msg = "Ollama tool call missing tool name"
+            raise ProviderProtocolError(msg)
+        args = fn.get("arguments", {})
+        if isinstance(args, str):
+            if len(args.encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
+                msg = "Ollama tool call arguments too large"
+                raise ProviderProtocolError(msg)
+            try:
+                args = json.loads(args)
+            except json.JSONDecodeError as err:
+                msg = "Ollama tool call arguments are malformed JSON"
+                raise ProviderProtocolError(msg) from err
+        if not isinstance(args, dict):
+            msg = "Ollama tool call arguments are not an object"
+            raise ProviderProtocolError(msg)
+        call_id = item.get("id")
+        calls.append(
+            EmittedToolCall(
+                id=call_id if isinstance(call_id, str) else None,
+                name=name,
+                arguments=args,
+            )
+        )
+    return tuple(calls)
+
+
+class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     """Provider adapter communicating with local or remote Ollama daemon."""
 
     _message_to_wire = staticmethod(_message_to_wire)
@@ -617,6 +665,183 @@ class OllamaProvider(LLMProvider, ToolCallingProvider):
             total_latency_ms=latency_ms,
             prompt_tokens=int(data.get("prompt_eval_count", 0)),
             completion_tokens=int(data.get("eval_count", 0)),
+        )
+
+    async def probe_tool_call(  # noqa: C901, PLR0912, PLR0915
+        self,
+        req: ToolCallRequest,
+    ) -> ToolProbeResult:
+        """Stream /api/chat with tools and abort immediately when tool_calls arrive."""
+        self._verify_model_allowed(req.model)
+        effective_num_ctx = self._resolve_num_ctx(req.num_ctx, req.max_output_tokens)
+        url, headers, extensions = await self._resolve_target("/api/chat")
+
+        messages: list[dict[str, str]] = []
+        if req.system_prompt:
+            messages.append({"role": "system", "content": req.system_prompt})
+        messages.append({"role": "user", "content": req.prompt})
+
+        payload: dict[str, Any] = {
+            "model": req.model,
+            "messages": messages,
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": clean_ollama_schema(t.parameters),
+                    },
+                }
+                for t in req.tools
+            ],
+            "options": {
+                "temperature": req.temperature,
+                "num_predict": min(req.max_output_tokens, 256),
+                "num_ctx": effective_num_ctx,
+            },
+            "stream": True,
+            "keep_alive": self._settings.keep_alive,
+        }
+        if req.think is not None:
+            payload["think"] = req.think
+
+        t0 = time.perf_counter()
+        deadline_s = req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
+        first_chunk = True
+        ttft_ms: float | None = None
+        total_bytes = 0
+        raw_content_parts: list[str] = []
+        prompt_tokens = 0
+        completion_tokens = 0
+        done_reason: str | None = None
+
+        try:
+            async with asyncio.timeout(deadline_s):
+                while True:
+                    req_timeout = (
+                        max(deadline_s - (time.perf_counter() - t0), 0.001)
+                        if deadline_s is not None
+                        else None
+                    )
+                    async with self._client.stream(
+                        "POST",
+                        url,
+                        json=payload,
+                        headers=headers,
+                        extensions=extensions,
+                        timeout=req_timeout,
+                    ) as response:
+                        if response.status_code >= _HTTP_REDIRECT_MIN:
+                            await response.aread()
+                            if response.status_code == _HTTP_BAD_REQUEST:
+                                body_lower = _safe_body(response).lower()
+                                if (
+                                    "think" in payload
+                                    and "think" in body_lower
+                                    and "tool" not in body_lower
+                                ):
+                                    del payload["think"]
+                                    continue
+                                if "tool" in body_lower or "does not support" in body_lower:
+                                    msg = (
+                                        f"Ollama model '{req.model}' does not support tool "
+                                        f"calling: {_safe_body(response)}"
+                                    )
+                                    raise ProviderPolicyError(msg, code="TOOL_CALLING_UNSUPPORTED")
+                            self._handle_error_response(response)
+
+                        async for line in response.aiter_lines():
+                            line_bytes = len(line.encode())
+                            total_bytes += line_bytes
+                            if line_bytes > _MAX_LINE_BYTES:
+                                msg = (
+                                    f"Ollama line size ({line_bytes} B) exceeds "
+                                    f"limit ({_MAX_LINE_BYTES} B)"
+                                )
+                                raise ProviderProtocolError(msg, code="LINE_TOO_LARGE")
+                            if total_bytes > _MAX_STREAM_BYTES:
+                                msg = (
+                                    f"Ollama total stream size exceeds "
+                                    f"limit ({_MAX_STREAM_BYTES} B)"
+                                )
+                                raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
+
+                            if not line.strip():
+                                continue
+
+                            if first_chunk:
+                                ttft_ms = (time.perf_counter() - t0) * 1000.0
+                                deadline_ms = req.ttft_deadline_ms
+                                if deadline_ms is not None and ttft_ms > deadline_ms:
+                                    msg = f"TTFT SLA breached: {ttft_ms:.1f}ms > {deadline_ms}ms"
+                                    raise ProviderTimeout(msg, code="TIMEOUT")
+                                first_chunk = False
+
+                            try:
+                                data = json.loads(line)
+                            except json.JSONDecodeError as err:
+                                msg = f"Failed to parse Ollama NDJSON line: {line}"
+                                raise ProviderProtocolError(msg, code="PROTOCOL_ERROR") from err
+                            if not isinstance(data, dict):
+                                msg = "Ollama stream chunk is not a JSON object"
+                                raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
+
+                            if "prompt_eval_count" in data:
+                                prompt_tokens = int(data["prompt_eval_count"])
+                            if "eval_count" in data:
+                                completion_tokens = int(data["eval_count"])
+                            if data.get("done_reason") is not None:
+                                done_reason = str(data["done_reason"])
+
+                            m = data.get("message")
+                            if m is not None and not isinstance(m, dict):
+                                msg = "Ollama message is not an object"
+                                raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
+                            if isinstance(m, dict):
+                                content_piece = m.get("content")
+                                if isinstance(content_piece, str) and content_piece:
+                                    raw_content_parts.append(content_piece)
+                                raw_tool_calls = m.get("tool_calls")
+                                if raw_tool_calls:
+                                    emitted = _parse_probe_tool_calls(raw_tool_calls)
+                                    aborted_early = not bool(data.get("done", False))
+                                    await response.aclose()
+                                    total_ms = (time.perf_counter() - t0) * 1000.0
+                                    return ToolProbeResult(
+                                        tool_calls=emitted,
+                                        aborted_early=aborted_early,
+                                        ttft_ms=ttft_ms if ttft_ms is not None else total_ms,
+                                        total_latency_ms=total_ms,
+                                        prompt_tokens=prompt_tokens,
+                                        completion_tokens=completion_tokens,
+                                        raw_content="".join(raw_content_parts),
+                                        done_reason=done_reason,
+                                    )
+                    break
+        except TimeoutError as err:
+            msg = f"Ollama probe request timed out: {err}"
+            raise ProviderTimeout(msg, code="TIMEOUT") from err
+        except httpx.TimeoutException as err:
+            msg = f"Ollama probe request timed out: {err}"
+            raise ProviderTimeout(msg, code="TIMEOUT") from err
+        except httpx.ConnectError as err:
+            msg = f"Failed to connect to Ollama: {err}"
+            raise ProviderUnavailable(msg) from err
+        except httpx.RequestError as err:
+            msg = f"Ollama HTTP request failed: {err}"
+            raise ProviderProtocolError(msg) from err
+
+        total_latency_ms = (time.perf_counter() - t0) * 1000.0
+        return ToolProbeResult(
+            tool_calls=(),
+            aborted_early=False,
+            ttft_ms=ttft_ms if ttft_ms is not None else total_latency_ms,
+            total_latency_ms=total_latency_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            raw_content="".join(raw_content_parts),
+            done_reason=done_reason,
         )
 
     async def stream_complete(
