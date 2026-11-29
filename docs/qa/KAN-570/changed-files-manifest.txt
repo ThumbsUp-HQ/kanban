@@ -1,5 +1,7 @@
 A	docs/qa/KAN-570/api-specialist-review.md
 A	docs/qa/KAN-570/build-check.txt
+A	docs/qa/KAN-570/changed-files-manifest.txt
+A	docs/qa/KAN-570/git-diff.patch
 A	docs/qa/KAN-570/message-to-reality-checker.md
 A	docs/qa/KAN-570/screenshots/memenu-closed-1440x900.png
 A	docs/qa/KAN-570/screenshots/memenu-open-docs-center-after-1440x900.png
@@ -16,6 +18,7 @@ A	docs/qa/KAN-570/screenshots/topbar-tablet-768x1024.png
 A	docs/qa/KAN-570/test-results.json
 A	docs/qa/KAN-570/unit-test-results.txt
 M	kanban/web/e2e/a11y/kanba-226-screenshots.spec.ts
+M	kanban/web/e2e/access/access-inspector.spec.ts
 A	kanban/web/e2e/topbar-rearrange-search-shield-docs.spec.ts
 M	kanban/web/src/app/AppShell.tsx
 M	kanban/web/src/app/HeaderPills.test.tsx
