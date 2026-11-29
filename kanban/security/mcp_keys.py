@@ -708,14 +708,84 @@ async def revoke_mcp_api_key(
     return key
 
 
-async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0915
-    session: AsyncSession,
+async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917
+    session: AsyncSession | None,
     token: str,
     surface: str | None = None,
     consume_call: bool = False,  # noqa: FBT001, FBT002
     tool_name: str | None = None,
+    tool_arguments: dict[str, Any] | None = None,
 ) -> McpIntrospectionResult:
     """Introspect bearer token digest against database and verify active state."""
+    from kanban.security.validation_mcp_tokens import (  # noqa: PLC0415
+        VALIDATION_TOKEN_PREFIX,
+        get_validation_probe_store,
+    )
+
+    if token.startswith(VALIDATION_TOKEN_PREFIX):
+        store = get_validation_probe_store()
+        if consume_call:
+            if tool_name is None:
+                return McpIntrospectionResult(active=False, reason="VALIDATION_TOOL_FORBIDDEN")
+            outcome = store.consume_and_record(
+                token,
+                tool_name=tool_name,
+                arguments=tool_arguments,
+                surface=surface,
+            )
+        else:
+            outcome = store.introspect(token, surface=surface)
+
+        if not outcome.active:
+            return McpIntrospectionResult(
+                active=False,
+                key_id=outcome.probe_id,
+                principal_id=outcome.principal_id,
+                workspace_id=outcome.workspace_id,
+                reason=outcome.reason,
+                calls_used=outcome.calls_used,
+                max_calls=outcome.max_calls,
+            )
+
+        from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+
+        val_res = McpIntrospectionResult(
+            active=True,
+            key_id=outcome.probe_id,
+            principal_id=outcome.principal_id,
+            workspace_id=outcome.workspace_id,
+            surface="agent",
+            scopes=["agent:read"],
+            token_kind="validation",  # noqa: S106
+            scope_tier="validation",
+            allowed_tools=outcome.allowed_tools,
+            disabled_tools=[],
+            calls_used=outcome.calls_used,
+            max_calls=outcome.max_calls,
+            expires_at=outcome.expires_at,
+            capability_mask=1,
+        )
+        ws_allow = frozenset({outcome.workspace_id}) if outcome.workspace_id else frozenset()
+        object.__setattr__(
+            val_res,
+            "credential_boundary",
+            CredentialBoundary(
+                scope_tier="validation",
+                surface="agent",
+                workspace_allowlist=ws_allow,
+                project_allowlist=frozenset(),
+                capability_mask=1,
+                allowed_tools=frozenset(outcome.allowed_tools or ()),
+                allowed_cidrs=(),
+                has_aal2_provenance=False,
+            ),
+        )
+        return val_res
+
+    if session is None:
+        msg = "Database session is required for persistent token introspection"
+        raise RuntimeError(msg)
+
     if token.startswith(("kb_agt_eph_", "kb_eat_")):
         from kanban.security.ephemeral_mcp_tokens import (  # noqa: PLC0415
             introspect_and_consume_ephemeral_token,

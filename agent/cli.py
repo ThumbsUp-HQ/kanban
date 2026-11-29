@@ -29,6 +29,10 @@ from agent.cli_commands.validate_sticky_promo import (
     configure_validate_sticky_promo_parser,
     handle_validate_sticky_promo,
 )
+from agent.cli_commands.validate_tool_call import (
+    configure_validate_tool_call_parser,
+    handle_validate_tool_call,
+)
 from agent.cli_commands.validate_transition import (
     configure_validate_transition_parser,
     handle_validate_transition,
@@ -258,6 +262,16 @@ register_subcommand(
         help="Validate transition gate interceptor across in_app_sdk, cli_pipe and remote_runner",
         configure_parser=configure_validate_transition_parser,
         handler=handle_validate_transition,
+    )
+)
+
+# Register validate-tool-call subcommand
+register_subcommand(
+    SubcommandSpec(
+        name="validate-tool-call",
+        help="Validate single-turn canary tool-calling support across providers and CLI harnesses",
+        configure_parser=configure_validate_tool_call_parser,
+        handler=handle_validate_tool_call,
     )
 )
 

@@ -40,6 +40,7 @@ __all__ = [
     "DEFAULT_CACHE_TTL_S",
     "MAX_CACHE_ENTRIES",
     "RESERVED_EPHEMERAL_PREFIX",
+    "RESERVED_VALIDATION_PREFIX",
     "SCOPE_REQUIREMENTS",
     "SURFACE_PREFIXES",
     "IntrospectionCache",
@@ -58,6 +59,7 @@ SURFACE_PREFIXES: Final[dict[Surface, str]] = {
 }
 
 RESERVED_EPHEMERAL_PREFIX: Final[str] = "kb_agt_eph_"
+RESERVED_VALIDATION_PREFIX: Final[str] = "kb_agt_val_"
 
 DEFAULT_CACHE_TTL_S: Final[float] = 15.0
 MAX_CACHE_ENTRIES: Final[int] = 5000
@@ -65,6 +67,7 @@ MAX_CACHE_ENTRIES: Final[int] = 5000
 SCOPE_REQUIREMENTS: Final[dict[str, frozenset[str]]] = {
     # Agent surface tools
     "ping_agent": frozenset({"agent:read"}),
+    "kanban_validation_ping": frozenset({"agent:read"}),
     "search_tickets": frozenset({"agent:read"}),
     "read_ticket": frozenset({"agent:read"}),
     "create_ticket": frozenset({"agent:write"}),
@@ -145,6 +148,7 @@ class McpAuthContext:
     allowed_cidrs: list[str] | None = None
     disabled_tools: frozenset[str] | None = None
     aal_level: int = 2
+    read_only: bool = False
     credential_boundary: Any | None = None
 
 
@@ -375,8 +379,14 @@ class McpAuthMiddleware:
             await resp(scope, receive, send)
             return
 
-        # Ephemeral agent key reservation and surface check (KB-P4-13)
-        if token.startswith(RESERVED_EPHEMERAL_PREFIX):
+        # Validation canary key reservation and surface check (KAN-556)
+        is_validation_token = token.startswith(RESERVED_VALIDATION_PREFIX)
+        if is_validation_token:
+            if surface != Surface.AGENT:
+                resp = JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
+                await resp(scope, receive, send)
+                return
+        elif token.startswith(RESERVED_EPHEMERAL_PREFIX):
             if surface == Surface.ADMIN:
                 resp = JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
                 await resp(scope, receive, send)
@@ -392,7 +402,14 @@ class McpAuthMiddleware:
                     await resp(scope, receive, send)
                     return
 
-        digest = hash_mcp_api_key(token)
+        try:
+            digest = hash_mcp_api_key(token)
+        except UnicodeEncodeError:
+            resp = self._unauthorized_response(
+                surface, req_scope=req_scope, headers=headers, scope=scope
+            )
+            await resp(scope, receive, send)
+            return
 
         # Workload Identity Federation JWT access token fast path (KB-AUTH-OIDC-EXCHANGE-01)
         if token.startswith("eyJ"):
@@ -545,12 +562,9 @@ class McpAuthMiddleware:
                 finally:
                     reset_log_user(user_ctx_token)
 
-        # Check positive introspection cache (bypassed for ephemeral tokens)
-        intro_result = (
-            None
-            if token.startswith(RESERVED_EPHEMERAL_PREFIX)
-            else self.cache.get(surface.value, digest)
-        )
+        # Check positive introspection cache (bypassed for ephemeral and validation tokens)
+        bypass_cache = token.startswith((RESERVED_EPHEMERAL_PREFIX, RESERVED_VALIDATION_PREFIX))
+        intro_result = None if bypass_cache else self.cache.get(surface.value, digest)
         if intro_result is None:
             # Perform introspection call via internal_client
             client = self.internal_client
@@ -608,7 +622,7 @@ class McpAuthMiddleware:
                     resp = JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
                     await resp(scope, receive, send)
                     return
-                if reason == "EPHEMERAL_CALL_BUDGET_EXCEEDED":
+                if reason in ("EPHEMERAL_CALL_BUDGET_EXCEEDED", "VALIDATION_CALL_CAP_EXCEEDED"):
                     intro_result = res_data
                 else:
                     resp = self._unauthorized_response(
@@ -617,8 +631,8 @@ class McpAuthMiddleware:
                     await resp(scope, receive, send)
                     return
             else:
-                # Cache positive active result for 15 seconds (NEVER cache ephemeral tokens)
-                if not token.startswith(RESERVED_EPHEMERAL_PREFIX):
+                # Cache positive active result for 15s (NEVER cache ephemeral/validation tokens)
+                if not bypass_cache:
                     self.cache.set(surface.value, digest, res_data, ttl_s=DEFAULT_CACHE_TTL_S)
                 intro_result = res_data
 
@@ -680,11 +694,18 @@ class McpAuthMiddleware:
         )
         disabled_tools_list = intro_result.get("disabled_tools")
         disabled_tools_set = frozenset(disabled_tools_list) if disabled_tools_list else frozenset()
-        token_kind = (
-            "ephemeral"
-            if token.startswith(RESERVED_EPHEMERAL_PREFIX)
-            else intro_result.get("token_kind", "api_key")
-        )
+        is_val = is_validation_token or intro_result.get("token_kind") == "validation"
+        if is_val:
+            token_kind = "validation"  # noqa: S105
+            scopes_list = ["agent:read"]
+            allowed_tools_set = frozenset({"kanban_validation_ping"})
+            disabled_tools_set = frozenset()
+        else:
+            token_kind = (
+                "ephemeral"
+                if token.startswith(RESERVED_EPHEMERAL_PREFIX)
+                else intro_result.get("token_kind", "api_key")
+            )
         allowed_projects_raw = intro_result.get("allowed_projects")
         allowed_projects = (
             [str(p) for p in allowed_projects_raw]
@@ -697,9 +718,10 @@ class McpAuthMiddleware:
             if isinstance(allowed_project_keys_raw, list)
             else None
         )
-        aal = int(intro_result.get("aal_level", 2))
+        aal = 1 if is_val else int(intro_result.get("aal_level", 2))
         cap_mask_raw = intro_result.get("capability_mask")
-        cap_mask = int(cap_mask_raw) if cap_mask_raw is not None else 255
+        cap_mask = 1 if is_val else (int(cap_mask_raw) if cap_mask_raw is not None else 255)
+        read_only = bool(is_val or token_kind == "ephemeral")  # noqa: S105
         allowed_cidrs_tuple = tuple(str(c) for c in (allowed_cidrs or ()))
 
         ws_set: set[uuid.UUID] = set()
@@ -744,7 +766,9 @@ class McpAuthMiddleware:
             or intro_result.get("token_kind") == "ephemeral"
         )
         resolved_scope_tier = (
-            "ephemeral" if is_eph else (intro_result.get("scope_tier") or "workspace")
+            "validation"
+            if is_val
+            else ("ephemeral" if is_eph else (intro_result.get("scope_tier") or "workspace"))
         )
 
         from mcp.scoping import CredentialBoundary  # noqa: PLC0415
@@ -796,6 +820,7 @@ class McpAuthMiddleware:
             ),
             capability_mask=cap_mask,
             allowed_cidrs=allowed_cidrs,
+            read_only=read_only,
             credential_boundary=cred_boundary,
         )
 

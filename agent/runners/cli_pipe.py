@@ -26,6 +26,7 @@ from kanban.sandbox.probe import (
     probe_nsjail_userns,
 )
 from kanban.security.scrubber import scrub_text
+from kanban.security.validation_mcp_tokens import zeroize_bytearray
 
 if TYPE_CHECKING:
     from agent.context.transition_context import RenderedContext
@@ -140,8 +141,10 @@ class NsjailCLISubprocessRunner:
             "HOME": "/tmp",  # noqa: S108
             "LANG": "C.UTF-8",
         }
-        if env and "KANBAN_EPHEMERAL_MCP_TOKEN" in env:
-            clean_env["KANBAN_EPHEMERAL_MCP_TOKEN"] = env["KANBAN_EPHEMERAL_MCP_TOKEN"]
+        token_ba: bytearray | None = None
+        if env and "KANBAN_EPHEMERAL_MCP_TOKEN" in env and env["KANBAN_EPHEMERAL_MCP_TOKEN"]:
+            token_ba = bytearray(env["KANBAN_EPHEMERAL_MCP_TOKEN"].encode("utf-8"))
+            clean_env["KANBAN_EPHEMERAL_MCP_TOKEN"] = bytes(token_ba).decode("utf-8")
 
         # Write mount configuration to a secure 0600 temp file if provided
         config_file_path: Path | None = None
@@ -154,6 +157,7 @@ class NsjailCLISubprocessRunner:
                 config_file_path.write_text(mount_spec, encoding="utf-8")
             except Exception:
                 config_file_path.unlink(missing_ok=True)
+                zeroize_bytearray(token_ba)
                 raise
 
         nsjail_argv: list[str] = [
@@ -174,8 +178,8 @@ class NsjailCLISubprocessRunner:
         ]
 
         if "KANBAN_EPHEMERAL_MCP_TOKEN" in clean_env:
-            token_val = clean_env["KANBAN_EPHEMERAL_MCP_TOKEN"]
-            nsjail_argv.extend(["--env", f"KANBAN_EPHEMERAL_MCP_TOKEN={token_val}"])
+            # Pass var name only (never '=value') so the secret stays out of argv and cmdline.
+            nsjail_argv.extend(["--env", "KANBAN_EPHEMERAL_MCP_TOKEN"])
 
         if config_file_path is not None:
             nsjail_argv.extend(["--config", str(config_file_path)])
@@ -203,6 +207,8 @@ class NsjailCLISubprocessRunner:
                     env=clean_env,
                 )
         finally:
+            clean_env.pop("KANBAN_EPHEMERAL_MCP_TOKEN", None)
+            zeroize_bytearray(token_ba)
             if config_file_path is not None:
                 config_file_path.unlink(missing_ok=True)
 
@@ -214,7 +220,7 @@ class NsjailCLISubprocessRunner:
             duration_ms=duration_ms,
         )
 
-    async def _exec_process(
+    async def _exec_process(  # noqa: C901
         self,
         argv: list[str],
         *,
@@ -253,22 +259,36 @@ class NsjailCLISubprocessRunner:
                     await proc.stdin.drain()
                     proc.stdin.close()
 
+        pgid = proc.pid
         try:
-            _, stdout, stderr = await asyncio.wait_for(
-                asyncio.gather(
+            async with asyncio.timeout(timeout_s):
+                _, stdout, stderr = await asyncio.gather(
                     _feed_stdin(),
                     _read_stream(proc.stdout, cap_stdout),
                     _read_stream(proc.stderr, cap_stderr),
-                ),
-                timeout=timeout_s,
-            )
-            await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+                )
+                await proc.wait()
         except TimeoutError as err:
-            with contextlib.suppress(OSError):
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            await proc.wait()
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(pgid, signal.SIGKILL)
+                with contextlib.suppress(OSError):
+                    await proc.wait()
             msg = "GATE_TIMEOUT"
             raise GateTimeoutError(msg) from err
+        except asyncio.CancelledError:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(pgid, signal.SIGKILL)
+                with contextlib.suppress(OSError):
+                    await proc.wait()
+            raise
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(pgid, signal.SIGKILL)
+                with contextlib.suppress(OSError):
+                    await proc.wait()
 
         return proc.returncode if proc.returncode is not None else 0, stdout, stderr
 
@@ -292,14 +312,27 @@ class CliPipeHarness:
         agent_def: object,
         *,
         repo_context: object = None,
+        stop_event: asyncio.Event | None = None,
+        execution_mode: str | None = None,
     ) -> bytes:
         """Execute agent invocation and return raw stdout bytes."""
         # Step 1 - Runtime Policy Gate (KB-P5-16)
         validated = assert_runtime_argv(agent_def)  # type: ignore[arg-type]
 
         # Step 2 - Determine if read-only repo snapshot is required
-        repo_access_mode = getattr(agent_def, "repo_access_mode", None) or (
-            agent_def.get("repo_access_mode") if isinstance(agent_def, dict) else None
+        resolved_mode = execution_mode or (
+            agent_def.get("execution_mode")
+            if isinstance(agent_def, dict)
+            else getattr(agent_def, "execution_mode", None)
+        )
+        is_validation_probe = resolved_mode == "validation_probe" or stop_event is not None
+        repo_access_mode = (
+            "none"
+            if is_validation_probe
+            else (
+                getattr(agent_def, "repo_access_mode", None)
+                or (agent_def.get("repo_access_mode") if isinstance(agent_def, dict) else None)
+            )
         )
         resolved_repo_ctx = (
             repo_context
@@ -329,20 +362,19 @@ class CliPipeHarness:
         # Step 3 - Stage repo snapshot if mode is ro_vfs_mount
         mount_spec: str | None = None
         whiteout_count = 0
-        token_str = ""
+        token_ba: bytearray | None = None
+        env: dict[str, str] = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": "/tmp",  # noqa: S108
+            "LANG": "C.UTF-8",
+        }
 
         try:
             if getattr(ctx, "ephemeral_token", None):
-                token_bytes = bytes(ctx.ephemeral_token)
-                token_str = token_bytes.decode("utf-8", errors="replace")
-
-            env: dict[str, str] = {
-                "PATH": "/usr/local/bin:/usr/bin:/bin",
-                "HOME": "/tmp",  # noqa: S108
-                "LANG": "C.UTF-8",
-            }
-            if token_str:
-                env["KANBAN_EPHEMERAL_MCP_TOKEN"] = token_str
+                token_ba = bytearray(ctx.ephemeral_token)
+                env["KANBAN_EPHEMERAL_MCP_TOKEN"] = bytes(token_ba).decode(
+                    "utf-8", errors="replace"
+                )
 
             timeout_ms = (
                 getattr(agent_def, "timeout_ms", None)
@@ -350,6 +382,7 @@ class CliPipeHarness:
                 or 30_000
             )
             timeout_s = float(timeout_ms) / 1000.0
+            start_t = time.monotonic()
 
             try:
                 if repo_access_mode == "ro_vfs_mount" and resolved_repo_ctx:
@@ -374,7 +407,35 @@ class CliPipeHarness:
                         timeout_s=timeout_s,
                         env_keys=("KANBAN_EPHEMERAL_MCP_TOKEN",),
                     )
-                    result = await self.runner.run(req, mount_spec=mount_spec, env=env)
+                    if stop_event is not None:
+                        run_task = asyncio.create_task(
+                            self.runner.run(req, mount_spec=None, env=env)
+                        )
+                        event_task = asyncio.create_task(stop_event.wait())
+                        done, _ = await asyncio.wait(
+                            {run_task, event_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if event_task in done:
+                            if not run_task.done():
+                                run_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
+                                await run_task
+                            self.last_metadata = CliPipeRunMetadata(
+                                argv=validated.argv,
+                                exit_code=0,
+                                duration_ms=(time.monotonic() - start_t) * 1000.0,
+                                stdout_bytes_len=0,
+                                stderr_bytes_len=0,
+                                whiteout_count=0,
+                            )
+                            return b""
+                        event_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await event_task
+                        result = await run_task
+                    else:
+                        result = await self.runner.run(req, mount_spec=mount_spec, env=env)
             except (TimeoutError, ProviderTimeout) as err:
                 msg = "GATE_TIMEOUT"
                 raise GateTimeoutError(msg) from err
@@ -413,6 +474,5 @@ class CliPipeHarness:
 
             return result.stdout
         finally:
-            # Securely zero out ephemeral token string representation
-            if token_str:
-                del token_str
+            env.pop("KANBAN_EPHEMERAL_MCP_TOKEN", None)
+            zeroize_bytearray(token_ba)

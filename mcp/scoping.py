@@ -532,6 +532,7 @@ def enforce_connection_scope_on_tool_call(
 TOOL_REQUIRED_CAPABILITIES: Final[dict[str, Capability]] = {
     # Agent surface tools
     "ping_agent": Capability.VIEW,
+    "kanban_validation_ping": Capability.VIEW,
     "search_tickets": Capability.VIEW,
     "read_ticket": Capability.VIEW,
     "create_ticket": Capability.EDIT,

@@ -57,6 +57,7 @@ __all__ = [
     "CompletionRequest",
     "EgressDenied",
     "EmbedBatchRequest",
+    "EmittedToolCall",
     "HealthStatus",
     "LLMProvider",
     "ProviderError",
@@ -71,9 +72,12 @@ __all__ = [
     "StreamChunk",
     "StructuredRequest",
     "StructuredResponse",
+    "ToolCallRequest",
     "ToolCallStep",
     "ToolCallingProvider",
     "ToolDefinition",
+    "ToolProbeResult",
+    "ToolProbingProvider",
 ]
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -385,6 +389,67 @@ class ToolCallingProvider(Protocol):
 
     async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
         """Execute one chat turn; tool calls come only from structured fields."""
+        ...
+
+
+class ToolCallRequest(BaseModel):
+    """Request DTO for single-turn streaming tool-call probing with early abort."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    model: str
+    prompt: str
+    tools: tuple[ToolDefinition, ...] = Field(min_length=1)
+    system_prompt: str | None = None
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    max_output_tokens: int = Field(default=256, ge=1, le=256)
+    num_ctx: StrictInt | None = Field(default=None, ge=2048, le=262_144)
+    think: bool | None = None
+    ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
+    metadata: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_num_ctx(self) -> ToolCallRequest:
+        if self.num_ctx is not None and self.num_ctx <= self.max_output_tokens:
+            msg = (
+                f"num_ctx ({self.num_ctx}) must be greater than "
+                f"max_output_tokens ({self.max_output_tokens})"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class EmittedToolCall(BaseModel):
+    """Single structured tool call emitted by a provider during a probe."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str | None = None
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolProbeResult(BaseModel):
+    """Result DTO of a single-turn streaming tool-call probe."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tool_calls: tuple[EmittedToolCall, ...] = ()
+    aborted_early: bool = False
+    ttft_ms: float | None = None
+    total_latency_ms: float
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    raw_content: str = ""
+    done_reason: str | None = None
+
+
+@runtime_checkable
+class ToolProbingProvider(Protocol):
+    """Provider supporting single-turn streaming tool-call probing with early abort."""
+
+    async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:
+        """Stream one turn with declared tools and abort immediately on first tool call."""
         ...
 
 

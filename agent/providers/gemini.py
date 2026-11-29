@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import ipaddress
 import json
 import time
@@ -22,12 +23,16 @@ from agent.providers.base import (
     ChatTurnResponse,
     CompletionRequest,
     EmbedBatchRequest,
+    EmittedToolCall,
     HealthStatus,
     LLMProvider,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
     ToolCallingProvider,
+    ToolCallRequest,
+    ToolProbeResult,
+    ToolProbingProvider,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -297,7 +302,7 @@ class GeminiSettings(BaseModel):
         return self
 
 
-class GeminiProvider(LLMProvider, ToolCallingProvider):
+class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     """Google Gemini LLM provider adapter wrapping google-genai SDK."""
 
     def __init__(
@@ -658,6 +663,123 @@ class GeminiProvider(LLMProvider, ToolCallingProvider):
             total_latency_ms=latency_ms,
             prompt_tokens=(usage.prompt_token_count or 0) if usage else 0,
             completion_tokens=(usage.candidates_token_count or 0) if usage else 0,
+        )
+
+    async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:  # noqa: C901, PLR0912, PLR0915
+        """Stream a single turn with tools and abort immediately on first function_call."""
+        if req.model not in self._settings.model_allowlist:
+            msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
+            raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+        _check_custom_base_url(self._settings.base_url)
+
+        config = types.GenerateContentConfig(
+            temperature=req.temperature,
+            max_output_tokens=min(req.max_output_tokens, 256),
+            safety_settings=self._build_safety_settings(),
+            system_instruction=req.system_prompt or None,
+            tools=[
+                types.Tool(
+                    function_declarations=[
+                        types.FunctionDeclaration(
+                            name=t.name,
+                            description=t.description,
+                            parameters_json_schema=clean_gemini_schema(t.parameters),
+                        )
+                        for t in req.tools
+                    ]
+                )
+            ],
+        )
+        if req.think is False:
+            config.thinking_config = types.ThinkingConfig(thinking_budget=0)
+
+        t0 = time.monotonic()
+        first_chunk = True
+        ttft_ms: float | None = None
+        prompt_tokens = 0
+        completion_tokens = 0
+        raw_content_parts: list[str] = []
+        done_reason: str | None = None
+        emitted: list[EmittedToolCall] = []
+        aborted_early = False
+        stream: Any = None
+
+        try:
+            async with asyncio.timeout(
+                req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
+            ):
+                stream = await self._client.aio.models.generate_content_stream(
+                    model=req.model,
+                    contents=req.prompt,
+                    config=config,
+                )
+                try:
+                    async for chunk in stream:
+                        self._check_safety(chunk)
+                        if first_chunk:
+                            ttft_ms = (time.monotonic() - t0) * 1000.0
+                            first_chunk = False
+                        if getattr(chunk, "usage_metadata", None) is not None:
+                            prompt_tokens = chunk.usage_metadata.prompt_token_count or 0
+                            completion_tokens = chunk.usage_metadata.candidates_token_count or 0
+
+                        parts: list[types.Part] = []
+                        if chunk.candidates and chunk.candidates[0].content:
+                            parts = list(chunk.candidates[0].content.parts or [])
+                            fr = chunk.candidates[0].finish_reason
+                            if fr is not None:
+                                done_reason = str(getattr(fr, "value", fr)).lower()
+
+                        for part in parts:
+                            if part.text and not getattr(part, "thought", False):
+                                raw_content_parts.append(part.text)
+                            fc = getattr(part, "function_call", None)
+                            if fc is not None:
+                                if len(emitted) >= _MAX_TOOL_CALLS:
+                                    msg = f"Gemini returned > {_MAX_TOOL_CALLS} tool calls"
+                                    raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+                                args = dict(fc.args) if fc.args is not None else {}
+                                if len(json.dumps(args).encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
+                                    msg = "Gemini tool call arguments too large"
+                                    raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
+                                emitted.append(
+                                    EmittedToolCall(
+                                        id=fc.id,
+                                        name=fc.name or "",
+                                        arguments=args,
+                                    )
+                                )
+
+                        if emitted:
+                            aborted_early = True
+                            break
+                finally:
+                    if stream is not None and hasattr(stream, "aclose"):
+                        with contextlib.suppress(Exception):
+                            await stream.aclose()
+        except Exception as exc:
+            if isinstance(exc, errors.APIError) and int(exc.code or 0) == 400:  # noqa: PLR2004
+                err_lower = (exc.message or str(exc)).lower()
+                if any(
+                    marker in err_lower
+                    for marker in ("tool", "function", "unsupported", "not support")
+                ):
+                    raise ProviderPolicyError(
+                        self._redact(exc.message or str(exc)),
+                        code="TOOL_CALLING_UNSUPPORTED",
+                    ) from exc
+            raise self._translate_error(exc) from exc
+
+        total_latency_ms = (time.monotonic() - t0) * 1000.0
+        return ToolProbeResult(
+            tool_calls=tuple(emitted),
+            aborted_early=aborted_early,
+            ttft_ms=ttft_ms if ttft_ms is not None else total_latency_ms,
+            total_latency_ms=total_latency_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            raw_content="".join(raw_content_parts),
+            done_reason=done_reason,
         )
 
     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:

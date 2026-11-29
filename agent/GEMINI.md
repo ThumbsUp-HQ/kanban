@@ -388,6 +388,22 @@ Deterministic Exit Codes:
 - `1` (`ExitCode.RUNTIME_ERROR`): Missing flags, unreadable files, missing cassette, or runtime infrastructure failure.
 - `2` (`ExitCode.SCHEMA_OR_POLICY_VIOLATION`): Malformed agent stdout, invalid verdict schema, nonce mismatch, forged candidates, or reject verdict with `--require-approve`.
 
+## Canary Tool-Call Validation (`kanban-agent validate-tool-call`, KAN-556)
+
+The `kanban-agent validate-tool-call` subcommand executes a zero-workspace-data single-turn canary probe verifying structured tool-calling capability and immediate execution abort across `fixture`, `ollama`, `openai`, `gemini`, `router`, and `cli_pipe` runtimes:
+
+- Canary Tool Contract (`agent.validation.canary`):
+  - Tool name: `kanban_validation_ping` with strict `$defs`-free JSON Schema (`additionalProperties: false`, required `echo_nonce` 16..128 chars, `probe_status: "ready"`).
+  - Per-run 128-bit `challenge_nonce = secrets.token_urlsafe(16)` verified in constant time via `hmac.compare_digest`.
+  - Deterministic validation codes: `TOOL_NOT_CALLED`, `MULTIPLE_TOOLS_CALLED`, `WRONG_TOOL_CALLED`, `SCHEMA_INVALID`, `NONCE_MISMATCH`, and `TOOL_CALLING_UNSUPPORTED`.
+- Provider Streaming Abort (`ToolProbingProvider.probe_tool_call`):
+  - `OpenAIProvider`, `OllamaProvider`, `GeminiProvider`, `ProviderRouter`, and `FixtureLLMProvider` stream single-turn probes (`max_output_tokens <= 256`) and immediately close the stream (`aborted_early=True`) upon receiving the first tool call.
+- Single-Use Validation Tokens (`kb_agt_val_*`):
+  - In-memory `ValidationProbeStore` (`kanban.security.validation_mcp_tokens`) mints single-call (`max_calls=1`, TTL <= 25s) tokens stored strictly as SHA-256 digests, valid only on `/mcp/agent`, bypassing `IntrospectionCache`, and immediately revoking + signaling `result_event` on first `tools/call` (triggering immediate `SIGKILL` of `cli_pipe` process groups or `hub.cancel_job` on `remote_runner`).
+- Exit Codes & Scrubbing:
+  - `0` (`ExitCode.OK`), `2` (`ExitCode.SCHEMA_OR_POLICY_VIOLATION`), `1` (`ExitCode.RUNTIME_ERROR`). Raw challenge nonces and `kb_agt_val_*` tokens are scrubbed from all rendered report sections.
+
+
 
 
 
