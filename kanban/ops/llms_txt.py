@@ -296,10 +296,17 @@ read_ticket -> begin_work -> transition_ticket(KEY, "Done") or complete_work(ide
 - Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
 - The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
 - complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
+- Gate Wiring Map (4 Steps -> /docs/scripted-workflows-and-transition-helpers):
+  1. AI Provider (/admin/ai): probe models, timeout_ms up to 600000 ms, Ollama num_ctx 2048..262144 (default 65536).
+  2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror + refresh.
+  3. Agent Definition (/admin/agents): select repo_access_mode + read tools, run :validate.
+  4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed).
 - Self-guiding error codes:
   - LEASE_STALE: your begin_work lease expired; call begin_work again, then retry.
-  - GATE_REJECTED: the gate returned passed=false; read the comment, fix the work, retry.
-  - GATE_TIMEOUT: the gate did not answer in time; retry the same call.
+  - GATE_REJECTED: genuine QA veto (🛑🤖, increments rework_rejection_streak); read comment, fix work, retry.
+  - REWORK_LOOP_LIMIT_EXCEEDED: 3 consecutive 🛑🤖 vetoes tripped breaker; requires human transition or reset-rework-breaker.
+  - GATE_TIMEOUT: gate exceeded deadline (decision="timed_out", outcome_kind="timeout", system_error=false, posts 🛑🤖 timeout header, fails closed, rework_rejection_streak unchanged); retry same call.
+  - system_error=true (⚠️🤖): non-timeout runtime/harness fault (decision="error", outcome_kind="system_error", rework_rejection_streak unchanged); inspect comment and retry.
   - CAPABILITY_MISSING: your token lacks the required scope; ask an admin to grant it.
 
 ### 2. How to Create & Approach Tickets (kanban-ticket Rules)

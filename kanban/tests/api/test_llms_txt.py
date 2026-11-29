@@ -132,6 +132,18 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
         # Verify /llms-full.txt reference
         assert "/llms-full.txt" in body_text
 
+        # Verify KAN-563 gate wiring map and error vs veto semantics
+        assert "/docs/scripted-workflows-and-transition-helpers" in body_text
+        assert "600000" in body_text
+        assert "num_ctx" in body_text
+        assert "GATE_REJECTED" in body_text
+        assert "REWORK_LOOP_LIMIT_EXCEEDED" in body_text
+        assert "system_error=false" in body_text
+        assert "system_error=true" in body_text
+        assert "rework_rejection_streak" in body_text
+        assert "\u26a0\ufe0f\U0001f916" in body_text
+        assert "\U0001f6d1\U0001f916" in body_text
+
         # 2. HEAD /llms.txt
         head_res = await client.head("/llms.txt")
         assert head_res.status_code == 200

@@ -270,3 +270,31 @@ def test_feature_comparison_day2_clean_and_synced() -> None:
     assert "Synaptic Hybrid Vector Search" in all_feature_rows
     assert "Multi-Card OIDC & LDAPS" not in all_feature_rows
     assert "Core Kanban & Issues" not in all_feature_rows
+
+
+def test_kan_563_config_env_vars_and_manifest_sync() -> None:
+    """Assert KAN-563 env vars and updated gate/num_ctx documentation are synced in manifest."""
+    config_refs = sync_wiki_bundle.build_configuration_reference()
+    env_keys = {item["key"] for item in config_refs["environment_variables"]}
+    for expected_key in (
+        "KANBAN_REPO_MIRROR_DIR",
+        "KANBAN_GIT_MIRRORS_DIR",
+        "KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS",
+        "KANBAN_OLLAMA_NUM_CTX",
+    ):
+        assert expected_key in env_keys, f"Missing {expected_key} in configuration reference"
+
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    manifest_path = (
+        repo_root / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
+    )
+    manifest_text = manifest_path.read_text(encoding="utf-8")
+    assert "KANBAN_REPO_MIRROR_DIR" in manifest_text
+    assert "KANBAN_OLLAMA_NUM_CTX" in manifest_text
+    assert "4-Step" in manifest_text
+    assert "600,000" in manifest_text or "600000" in manifest_text
+    assert "repo_view_image" in manifest_text
+    assert "provider-num-ctx-input" in manifest_text
+    assert "agent_interceptor" in manifest_text
+    assert "\u2014" not in manifest_text
+    assert "\u2013" not in manifest_text

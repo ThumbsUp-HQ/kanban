@@ -83,6 +83,10 @@ def test_build_config_chapter_structure() -> None:
     assert chapter["slug"] == "configuration-value-reference"
     assert chapter["order"] == 35
     assert "DATABASE_URL" in chapter["content"]
+    assert "KANBAN_REPO_MIRROR_DIR" in chapter["content"]
+    assert "KANBAN_GIT_MIRRORS_DIR" in chapter["content"]
+    assert "KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS" in chapter["content"]
+    assert "KANBAN_OLLAMA_NUM_CTX" in chapter["content"]
     assert "nsjail" in chapter["content"]
     assert "SERVER_ADMIN" in chapter["content"]
 

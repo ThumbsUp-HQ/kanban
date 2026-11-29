@@ -2272,5 +2272,224 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         expect(onClose).toHaveBeenCalledTimes(2);
       });
     });
+
+    describe('KAN-563: Ollama Context Window (num_ctx) Field & Validation', () => {
+      it('renders num_ctx field ONLY when providerKind is ollama and never emits num_ctx for openai or gemini', async () => {
+        const createSpy = vi.spyOn(aiApi, 'createAiProvider').mockResolvedValue({
+          ...mockExistingProvider,
+          id: 'prov-new-1',
+        });
+
+        render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={null}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        // Expand Advanced Settings
+        fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
+
+        // Default is openai -> num_ctx hidden
+        expect(screen.queryByTestId('provider-num-ctx-input')).toBeNull();
+        expect(screen.queryByTestId('provider-num-ctx-help')).toBeNull();
+
+        // Switch to gemini -> num_ctx still hidden
+        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'gemini' } });
+        expect(screen.queryByTestId('provider-num-ctx-input')).toBeNull();
+
+        // Switch to ollama -> num_ctx appears with default 65536
+        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'ollama' } });
+        const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
+        expect(numCtxInput.value).toBe('65536');
+        expect(numCtxInput.getAttribute('style')).toBeNull();
+        expect(numCtxInput.getAttribute('aria-describedby')).toBe('provider-num-ctx-hint');
+        expect(screen.getByTestId('provider-num-ctx-help')).toBeDefined();
+
+        // FieldHelpHint must be sibling of label, never nested inside <label>
+        const label = document.querySelector('label[for="provider-num-ctx-input"]');
+        expect(label).not.toBeNull();
+        expect(label?.querySelector('[data-testid="provider-num-ctx-help"]')).toBeNull();
+
+        // Switch back to openai and submit -> num_ctx is hidden and omitted from payload
+        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'openai' } });
+        expect(screen.queryByTestId('provider-num-ctx-input')).toBeNull();
+
+        fireEvent.change(screen.getByTestId('provider-key-input'), {
+          target: { value: 'sk-openai-test-key' },
+        });
+        fireEvent.click(screen.getByTestId('save-provider-btn'));
+
+        await waitFor(() => {
+          expect(createSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              provider_kind: 'openai',
+              settings: { timeout_ms: 30000 },
+            }),
+          );
+        });
+      });
+
+      it('hydrates num_ctx from provider settings, allows typing without mid-keystroke snapping, and saves updated num_ctx', async () => {
+        const ollamaWithNumCtx: ProviderConfigPublic = {
+          ...mockProviderLocalTier,
+          settings: { timeout_ms: 60000, num_ctx: 32768 },
+        };
+        const updateSpy = vi.spyOn(aiApi, 'updateAiProvider').mockResolvedValue(ollamaWithNumCtx);
+
+        render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={ollamaWithNumCtx}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
+        const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
+        expect(numCtxInput.value).toBe('32768');
+
+        // Typing partial value must not snap mid-keystroke
+        fireEvent.change(numCtxInput, { target: { value: '13' } });
+        expect(numCtxInput.value).toBe('13');
+
+        fireEvent.change(numCtxInput, { target: { value: '131072' } });
+        expect(numCtxInput.value).toBe('131072');
+
+        fireEvent.click(screen.getByTestId('save-provider-btn'));
+
+        await waitFor(() => {
+          expect(updateSpy).toHaveBeenCalledWith(
+            'prov-local-1',
+            expect.objectContaining({
+              settings: { timeout_ms: 60000, num_ctx: 131072 },
+            }),
+          );
+        });
+      });
+
+      it('preserves existing num_ctx without modification and omits num_ctx when unmodified on ollama without base num_ctx', async () => {
+        const ollamaWithNumCtx: ProviderConfigPublic = {
+          ...mockProviderLocalTier,
+          settings: { timeout_ms: 45000, num_ctx: 16384 },
+        };
+        const updateSpy = vi.spyOn(aiApi, 'updateAiProvider').mockResolvedValue(ollamaWithNumCtx);
+
+        const { unmount } = render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={ollamaWithNumCtx}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        fireEvent.click(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(updateSpy).toHaveBeenCalledWith(
+            'prov-local-1',
+            expect.objectContaining({
+              settings: { timeout_ms: 45000, num_ctx: 16384 },
+            }),
+          );
+        });
+        unmount();
+
+        // Editing an ollama provider without base num_ctx and without modifying num_ctx
+        updateSpy.mockClear();
+        render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={mockProviderLocalTier}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        fireEvent.click(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(updateSpy).toHaveBeenCalledWith(
+            'prov-local-1',
+            expect.objectContaining({
+              settings: { timeout_ms: 30000 },
+            }),
+          );
+        });
+      });
+
+      it('validates num_ctx integer range [2048, 262144] and cross-field constraint num_ctx > maxTokens', async () => {
+        const updateSpy = vi.spyOn(aiApi, 'updateAiProvider').mockResolvedValue(mockProviderLocalTier);
+
+        render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={mockProviderLocalTier}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
+        const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
+        const maxTokensInput = screen.getByTestId<HTMLInputElement>('provider-max-tokens-input');
+
+        // Below 2048
+        fireEvent.change(numCtxInput, { target: { value: '1024' } });
+        fireEvent.submit(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('provider-editor-error').textContent).toBe(
+            'Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.',
+          );
+        });
+
+        // Above 262144
+        fireEvent.change(numCtxInput, { target: { value: '300000' } });
+        fireEvent.submit(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('provider-editor-error').textContent).toBe(
+            'Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.',
+          );
+        });
+
+        // Empty string
+        fireEvent.change(numCtxInput, { target: { value: '' } });
+        fireEvent.submit(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('provider-editor-error').textContent).toBe(
+            'Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.',
+          );
+        });
+
+        // Equal to maxTokens (8192 <= 8192) -> cross-field error
+        fireEvent.change(maxTokensInput, { target: { value: '8192' } });
+        fireEvent.change(numCtxInput, { target: { value: '8192' } });
+        fireEvent.submit(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('provider-editor-error').textContent).toBe(
+            'Context window (num_ctx) must be greater than Max Tokens.',
+          );
+        });
+
+        // Valid num_ctx > maxTokens succeeds
+        fireEvent.change(numCtxInput, { target: { value: '16384' } });
+        fireEvent.submit(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(updateSpy).toHaveBeenCalledWith(
+            'prov-local-1',
+            expect.objectContaining({
+              settings: { timeout_ms: 30000, max_tokens: 8192, num_ctx: 16384 },
+            }),
+          );
+        });
+      });
+    });
   });
 });

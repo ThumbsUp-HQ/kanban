@@ -340,6 +340,35 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
                 "default": "/etc/kanban/certs/client.crt",
                 "description": "Client cert for outbound mTLS remote repository runners.",
             },
+            {
+                "key": "KANBAN_REPO_MIRROR_DIR",
+                "type": "string (filesystem path)",
+                "default": "/var/lib/kanban/data/git-mirrors",
+                "description": "Primary root directory for read-only project bare Git mirrors.",
+            },
+            {
+                "key": "KANBAN_GIT_MIRRORS_DIR",
+                "type": "string (filesystem path)",
+                "default": "/var/lib/kanban/data/git-mirrors",
+                "description": "Fallback alias directory for bare Git mirror storage.",
+            },
+            {
+                "key": "KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS",
+                "type": "enum (0, 1)",
+                "default": "0",
+                "description": (
+                    "Permit local file:// bare mirrors in gate worker tests "
+                    "(set 1 only in test harnesses)."
+                ),
+            },
+            {
+                "key": "KANBAN_OLLAMA_NUM_CTX",
+                "type": "integer (2048..262144)",
+                "default": "65536",
+                "description": (
+                    "Default Ollama context window (num_ctx) when omitted from provider settings."
+                ),
+            },
         ],
         "custom_field_tiers": [
             {

@@ -145,6 +145,10 @@ function AiProviderEditorContent({
   const [maxTokens, setMaxTokens] = useState<number>(initialMaxTokens);
   const [maxTokensModified, setMaxTokensModified] = useState<boolean>(false);
 
+  const initialNumCtx = typeof provider?.settings.num_ctx === 'number' ? provider.settings.num_ctx : 65536;
+  const [numCtx, setNumCtx] = useState<string>(String(initialNumCtx));
+  const [numCtxModified, setNumCtxModified] = useState<boolean>(false);
+
   const initialMtlsCert = typeof provider?.settings.mtls_client_cert_pem === 'string' ? provider.settings.mtls_client_cert_pem : '';
   const [mtlsCertPem, setMtlsCertPem] = useState<string>(initialMtlsCert);
 
@@ -210,7 +214,8 @@ function AiProviderEditorContent({
         timeoutMs !== 30000 ||
         temperatureModified ||
         topPModified ||
-        maxTokensModified
+        maxTokensModified ||
+        (providerKind === 'ollama' && numCtxModified)
       );
     }
     const initialModelAllowlist = provider.model_allowlist.join(', ');
@@ -226,6 +231,7 @@ function AiProviderEditorContent({
       temperatureModified ||
       topPModified ||
       maxTokensModified ||
+      (providerKind === 'ollama' && numCtxModified) ||
       mtlsCertPem !== initialMtlsCert
     );
   }, [
@@ -245,6 +251,7 @@ function AiProviderEditorContent({
     temperatureModified,
     topPModified,
     maxTokensModified,
+    numCtxModified,
     clearExistingKey,
     residencyTier,
     initialResidency,
@@ -465,6 +472,20 @@ function AiProviderEditorContent({
       return;
     }
 
+    let parsedNumCtx = 65536;
+    if (providerKind === 'ollama') {
+      const trimmedNumCtx = numCtx.trim();
+      parsedNumCtx = /^-?\d+$/.test(trimmedNumCtx) ? Number(trimmedNumCtx) : NaN;
+      if (!Number.isInteger(parsedNumCtx) || parsedNumCtx < 2048 || parsedNumCtx > 262144) {
+        setError('Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.');
+        return;
+      }
+      if (parsedNumCtx <= maxTokens) {
+        setError('Context window (num_ctx) must be greater than Max Tokens.');
+        return;
+      }
+    }
+
     try {
       setIsSaving(true);
       setError(null);
@@ -482,6 +503,12 @@ function AiProviderEditorContent({
         }
         if (maxTokensModified || (baseSettings && 'max_tokens' in baseSettings)) {
           s.max_tokens = maxTokens;
+        }
+        if (
+          providerKind === 'ollama' &&
+          (numCtxModified || (baseSettings && 'num_ctx' in baseSettings))
+        ) {
+          s.num_ctx = parsedNumCtx;
         }
         if (mtlsCertPem.trim()) {
           s.mtls_client_cert_pem = mtlsCertPem.trim();
@@ -1090,6 +1117,42 @@ function AiProviderEditorContent({
                 />
                 <span className="kb-form-hint">Output generation token limit.</span>
               </div>
+
+              {providerKind === 'ollama' && (
+                <div className="kb-form-group">
+                  <div className="kb-form-label-row">
+                    <label htmlFor="provider-num-ctx-input" className="kb-form-label">
+                      <span>Context Window (num_ctx)</span>
+                    </label>
+                    <FieldHelpHint
+                      title="Context Window (num_ctx)"
+                      summary="Total prompt, tool, and output token window requested from the Ollama provider. Must exceed Max Tokens."
+                      defaultValue="65536 tokens"
+                      validValues={['2048 to 262144 tokens (must exceed Max Tokens)']}
+                      docHref="/docs/multi-provider-ai-engine-and-runners#sampling-parameters"
+                      testId="provider-num-ctx-help"
+                    />
+                  </div>
+                  <input
+                    id="provider-num-ctx-input"
+                    type="number"
+                    min="2048"
+                    max="262144"
+                    step="1024"
+                    className="kb-form-input"
+                    value={numCtx}
+                    onChange={(e) => {
+                      setNumCtx(e.target.value);
+                      setNumCtxModified(true);
+                    }}
+                    data-testid="provider-num-ctx-input"
+                    aria-describedby="provider-num-ctx-hint"
+                  />
+                  <span id="provider-num-ctx-hint" className="kb-form-hint">
+                    Total context window tokens (2,048 to 262,144; default 65,536).
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="kb-form-group kb-form-group--mt12">
