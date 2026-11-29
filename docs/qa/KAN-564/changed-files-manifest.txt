@@ -5,10 +5,12 @@ A	database/migrations/versions/p6_26_entity_icons_and_general_ws.py
 M	database/models/projects.py
 M	database/models/spine.py
 A	database/tests/migrations/test_p6_26_entity_icons_and_general_ws_migration.py
+A	docs/qa/KAN-564/api-specialist-review.md
 A	docs/qa/KAN-564/build-check.txt
 A	docs/qa/KAN-564/changed-files-manifest.txt
 A	docs/qa/KAN-564/git-diff.patch
 A	docs/qa/KAN-564/message-to-reality-checker.md
+A	docs/qa/KAN-564/reality-checker-report.md
 A	docs/qa/KAN-564/screenshots/e2e-01-setup-general-workspace-light-1440x900.png
 A	docs/qa/KAN-564/screenshots/e2e-02-home-board-cards-dark-1440x900.png
 A	docs/qa/KAN-564/screenshots/e2e-02-home-board-cards-light-1440x900.png
@@ -23,6 +25,7 @@ A	docs/qa/KAN-564/screenshots/e2e-08-memenu-docs-center-open-1440x900.png
 A	docs/qa/KAN-564/screenshots/e2e-09-tablet-768x1024.png
 A	docs/qa/KAN-564/screenshots/e2e-10-mobile-390x844.png
 A	docs/qa/KAN-564/test-results.json
+A	docs/qa/KAN-564/ui-specialist-review.md
 A	docs/qa/KAN-564/unit-test-results.txt
 A	docs/qa/KAN-565/api-specialist-review.md
 A	docs/qa/KAN-565/build-check.txt
