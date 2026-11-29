@@ -14,8 +14,6 @@
   --card-pad: 16px 18px;          /* Airy internal card padding */
   --card-gap: 12px;               /* Vertical breathing room between cards */
   --list-row-h: 46px;             /* Calm breathable list row height */
-  --kb-list-split-w: 340px;       /* User-resizable split list rail width (KAN-558) */
-  --kb-color-primary-light: #60a5fa; /* Dark-theme primary accent light token (KAN-521) */
 
   /* Ticket Drawer & Full-Screen Editorial Breathing Room */
   --drawer-w: min(960px, 68vw);   /* 640px spacious prose + 320px properties rail */
@@ -53,4 +51,5 @@
   --popover-top: 0px;
   --popover-left: 0px;
   --card-state-accent: #60a5fa;
+  --kb-list-split-w: 340px;
 }
