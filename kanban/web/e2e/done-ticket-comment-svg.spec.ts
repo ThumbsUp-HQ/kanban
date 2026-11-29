@@ -29,7 +29,6 @@ const ATT_SVG_ID = '56100000-0000-7000-8000-000000000999';
 
 function createMocks(): { handlers: MockHandlers } {
   const comments: Record<string, unknown>[] = [];
-  const uploadedAttachments: Record<string, unknown>[] = [];
 
   const doneIssue = {
     id: DONE_ISSUE_OBJ_ID,
@@ -38,8 +37,7 @@ function createMocks(): { handlers: MockHandlers } {
     project_key: 'KAN',
     project_name: 'Platform Core',
     summary: 'Allow comments and .svg uploads on Done tickets',
-    description_markdown:
-      'Done ticket comment + sanitized `.svg` inline verification.\n\n![Architecture Preview](attachment://att_56100000-0000-7000-8000-000000000999)',
+    description_markdown: 'Done ticket ready for verification comments and sanitized .svg uploads.',
     priority: {
       id: 'prio-high',
       slug: 'high',
@@ -74,7 +72,7 @@ function createMocks(): { handlers: MockHandlers } {
     ],
     labels: [],
     dependencies: [],
-    attachments: uploadedAttachments,
+    attachments: [],
     created_at: '2026-11-28T10:00:00Z',
     updated_at: '2026-11-29T00:00:00Z',
     etag: '"etag-kan-561"',
@@ -189,9 +187,6 @@ function createMocks(): { handlers: MockHandlers } {
         signed_url: `/api/v1/attachments/${ATT_SVG_ID}/content`,
         expires_in: 300,
       };
-      if (uploadedAttachments.length === 0) {
-        uploadedAttachments.push(att);
-      }
       return { status: 201, json: att };
     },
     'GET /api/v1/attachments/:id': {
@@ -306,18 +301,21 @@ test.describe('KAN-561 Done Ticket Comment + SVG Upload E2E', () => {
     const renderedMedia = page.locator('.activity-section .media-viewport img');
     await expect(renderedMedia.first()).toBeVisible();
 
-    // Scroll the split detail pane to Activity + SVG preview while keeping left rail peek banner at top
+    // Scroll the split detail pane container to Activity + SVG preview while keeping peek banner visible
     await page.evaluate(() => {
-      const splitScrollHost =
-        document.querySelector('.surface--split')?.closest('.issues-split-detail') ??
-        document.querySelector('.surface--split');
       const activity = document.querySelector('.surface--split .activity-section');
-      if (splitScrollHost instanceof HTMLElement && activity instanceof HTMLElement) {
-        const hostRect = splitScrollHost.getBoundingClientRect();
-        const actRect = activity.getBoundingClientRect();
-        splitScrollHost.scrollTop += actRect.top - hostRect.top - 16;
-      } else if (activity instanceof HTMLElement) {
-        activity.scrollIntoView({ block: 'start' });
+      if (activity instanceof HTMLElement) {
+        let host: HTMLElement | null = activity.parentElement;
+        while (host && host !== document.body && host.id !== 'main') {
+          const oy = getComputedStyle(host).overflowY;
+          if ((oy === 'auto' || oy === 'scroll') && host.scrollHeight > host.clientHeight + 4) {
+            const hostRect = host.getBoundingClientRect();
+            const actRect = activity.getBoundingClientRect();
+            host.scrollTop += actRect.top - hostRect.top - 16;
+            break;
+          }
+          host = host.parentElement;
+        }
       }
       document.documentElement.scrollTop = 0;
       const mainEl = document.getElementById('main');

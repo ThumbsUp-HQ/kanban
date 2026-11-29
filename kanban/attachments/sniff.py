@@ -123,8 +123,10 @@ def _strip_svg_preamble(header: bytes) -> bytes | None:
 def _sniff_svg(header: bytes) -> str | None:
     """Detect SVG markup within 4 KiB preamble after stripping safe XML/comment/DOCTYPE prefix."""
     preamble = _strip_svg_preamble(header)
-    if preamble is not None and preamble.lower().startswith(b"<svg") and (
-        len(preamble) == _SVG_LEN or preamble[4:5] in b" \t\r\n>/"
+    if (
+        preamble is not None
+        and preamble.lower().startswith(b"<svg")
+        and (len(preamble) == _SVG_LEN or preamble[4:5] in b" \t\r\n>/")
     ):
         return "image/svg+xml"
     return None

@@ -1089,6 +1089,7 @@
 
 .issues-hidden-peek-banner {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

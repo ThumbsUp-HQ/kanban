@@ -170,6 +170,73 @@ kanban/workflows/async_gate.py      517     64    138     29    83%   70-73, 106
 TOTAL                              2692    630    998    125    73%
 
 ============================================================
+KAN-561 POST-RUFF-FORMAT SNIFF & SANITIZER VERIFICATION
+============================================================
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-A-Engineer-for-KAN-561-Done-Comment---SVG-Upload-self-29e510dc/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-A-Engineer-for-KAN-561-Done-Comment---SVG-Upload-self-29e510dc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 53 items
+
+kanban/tests/attachments/test_sniff_and_raster.py::TestSniffMediaType::test_sniff_valid_formats PASSED [  1%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestSniffMediaType::test_magic_byte_spoofing_rejections PASSED [  3%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterSanitizationAndReencode::test_exif_gps_strip_roundtrip PASSED [  5%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterSanitizationAndReencode::test_decompression_bomb_rejection PASSED [  7%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterSanitizationAndReencode::test_dimensions_check_within_limits PASSED [  9%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterSanitizationAndReencode::test_svg_sanitization PASSED [ 11%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestFilesystemBlobStore::test_atomic_store_and_permissions PASSED [ 13%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestFilesystemBlobStore::test_traversal_rejection PASSED [ 15%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestSignedUrls::test_signed_url_flow PASSED [ 16%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestFilenameSanitization::test_sanitize_original_filename PASSED [ 18%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestFilenameSanitization::test_sanitize_content_disposition_filename PASSED [ 20%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestFilenameSanitization::test_filename_sanitization_edge_cases PASSED [ 22%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestSniffEdgeCases::test_sniff_avif_brands PASSED [ 24%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestSniffEdgeCases::test_sniff_svg_variants PASSED [ 26%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestSniffEdgeCases::test_sniff_mismatch_and_unsupported PASSED [ 28%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_animated_gif_roundtrip PASSED [ 30%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_animated_area_exceeded PASSED [ 32%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_format_conversions_and_modes PASSED [ 33%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_svg_without_dimensions PASSED [ 35%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_svg_max_2mib_payload_rejected PASSED [ 37%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_reencoded_payload_too_large PASSED [ 39%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestRasterAndAnimatedProcessing::test_invalid_image_payloads PASSED [ 41%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestStorageAndSigningEdgeCases::test_blob_store_error_branches PASSED [ 43%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestStorageAndSigningEdgeCases::test_signing_exception_handling PASSED [ 45%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestAvatarSanitization::test_avatar_sanitization_png_and_jpeg PASSED [ 47%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestAvatarSanitization::test_avatar_downscales_oversized_images PASSED [ 49%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestAvatarSanitization::test_avatar_webp_and_palette_modes PASSED [ 50%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestAvatarSanitization::test_avatar_animated_rejected PASSED [ 52%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestAvatarSanitization::test_avatar_dimension_and_pixel_bounds_exceeded PASSED [ 54%]
+kanban/tests/attachments/test_sniff_and_raster.py::TestAvatarSanitization::test_avatar_unsupported_type_and_corrupt_payload PASSED [ 56%]
+kanban/tests/attachments/test_sniff_and_raster.py::test_kan561_svg_preamble_and_relaxed_mime_types PASSED [ 58%]
+kanban/tests/attachments/test_sniff_and_raster.py::test_kan561_svg_raster_dimensions_and_size_bounds PASSED [ 60%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_1_positive_clean_diagram PASSED [ 62%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_2_security_active_content_strip PASSED [ 64%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_3_security_external_ssrf_and_tracking_pixel PASSED [ 66%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_4_security_xxe_and_entity_expansion_forbidden PASSED [ 67%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_5_security_use_cycle_detected PASSED [ 69%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_6_boundary_use_depth_cap PASSED [ 71%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_7_boundary_use_expansion_cap PASSED [ 73%]
+kanban/tests/content/test_svg_sanitizer.py::test_case_8_boundary_size_encoding_and_duplicate_ids PASSED [ 75%]
+kanban/tests/content/test_svg_sanitizer.py::test_hostile_svg_corpus_audit PASSED [ 77%]
+kanban/tests/content/test_svg_sanitizer.py::test_excessive_viewbox_coordinates_rejected PASSED [ 79%]
+kanban/tests/content/test_svg_sanitizer.py::test_excessive_width_height_coordinates_rejected PASSED [ 81%]
+kanban/tests/content/test_svg_sanitizer.py::test_xml_nesting_depth_cap_exceeded PASSED [ 83%]
+kanban/tests/content/test_svg_sanitizer.py::test_xml_raw_element_count_cap_exceeded PASSED [ 84%]
+kanban/tests/content/test_svg_sanitizer.py::test_malformed_xml_syntax_raises PASSED [ 86%]
+kanban/tests/content/test_svg_sanitizer.py::test_unicode_surrogate_and_invisible_chars PASSED [ 88%]
+kanban/tests/content/test_svg_sanitizer.py::test_invalid_id_format_stripped_safely PASSED [ 90%]
+kanban/tests/content/test_svg_sanitizer.py::test_foreign_attribute_stripped PASSED [ 92%]
+kanban/tests/content/test_svg_sanitizer.py::test_bytes_input_handled_identically PASSED [ 94%]
+kanban/tests/content/test_svg_sanitizer.py::test_coverage_edge_cases_encoding_and_dimensions PASSED [ 96%]
+kanban/tests/content/test_svg_sanitizer.py::test_coverage_edge_cases_attributes_and_expansion PASSED [ 98%]
+kanban/tests/content/test_svg_sanitizer.py::test_kan561_foreign_ns_and_css_hex_escape_blocking PASSED [100%]
+
+============================== 53 passed in 6.03s ==============================
+
+============================================================
 KAN-561 FRONTEND VITEST + V8 COVERAGE RESULTS
 ============================================================
 
@@ -1879,17 +1946,56 @@ All files          |   99.55 |       95 |     100 |   99.65 |
 -------------------|---------|----------|---------|---------|-------------------
 
 ============================================================
-KAN-561 PLAYWRIGHT E2E RESULTS (E2E_PORT=4179)
+KAN-561 POST-REBASE VIEWREGISTRY & CSS LAYOUT VERIFICATION
+============================================================
+      Tests 72 passed (78)
+   Start at 02:24:20
+   Duration 13.12s
+
+ ❯ src/features/views/viewRegistry.test.tsx 61/66
+
+ Test Files 2 passed (3)
+      Tests 73 passed (78)
+   Start at 02:24:20
+   Duration 13.32s
+
+ ❯ src/features/views/viewRegistry.test.tsx 63/66
+
+ Test Files 2 passed (3)
+      Tests 75 passed (78)
+   Start at 02:24:20
+   Duration 13.52s
+ ✓ src/features/views/viewRegistry.test.tsx (66 tests) 11731ms
+   ✓ viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2) (66)
+     ✓ IssuesWorkspaceRoute: creates a new issue via QuickCreateIssueModal and updates state/priority via field popover 858ms
+     ✓ IssuesWorkspaceRoute: handles multi-select, batch archive, and batch delete in BulkActionBar 467ms
+     ✓ IssuesWorkspaceRoute: filters by Priority, Assignee (unassigned and alice), Cycle, Module, Due Date 1164ms
+     ✓ IssuesWorkspaceRoute: tests state filter Active preset, alice assignee, and select-all 420ms
+     ✓ IssuesWorkspaceRoute: covers handleToggleSelect 100 cap and unassigned I shortcut 1765ms
+     ✓ Live Mode API Wiring & Board State Normalization (KANBA-164) (21)
+       ✓ creates, updates, and bulk-operates on issues in live mode via REST endpoints 527ms
+       ✓ covers opening, cancelling, and saving custom view via SaveViewModal in IssuesWorkspaceRoute 362ms
+     ✓ KAN-44 Mobile & Touch View Routing Tests (18)
+       ✓ exercises Swimlane with groupBy=priority, live mode transitions, WIP override, and batch update 402ms
+
+ Test Files  3 passed (3)
+      Tests  78 passed (78)
+   Start at  02:24:20
+   Duration  13.60s (tests 76%, environment 16%, import 5%, transform 2%)
+
+
+============================================================
+KAN-561 POST-REBASE PLAYWRIGHT E2E RESULTS (E2E_PORT=4179)
 ============================================================
 
 Running 6 tests using 6 workers
 
-  -  1 [tablet-portrait] › e2e/done-ticket-comment-svg.spec.ts:260:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 01-split-pane-done-svg-light-dark: preserves ?peek on Done ticket, uploads SVG, submits comment
-  -  6 [mobile] › e2e/done-ticket-comment-svg.spec.ts:260:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 01-split-pane-done-svg-light-dark: preserves ?peek on Done ticket, uploads SVG, submits comment
-  ✓  2 [desktop] › e2e/done-ticket-comment-svg.spec.ts:359:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 02-drawer-and-responsive-done-svg: renders Done comment + SVG across Drawer, Tablet, Mobile (2.1s)
-  ✓  4 [tablet-portrait] › e2e/done-ticket-comment-svg.spec.ts:359:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 02-drawer-and-responsive-done-svg: renders Done comment + SVG across Drawer, Tablet, Mobile (2.0s)
-  ✓  5 [mobile] › e2e/done-ticket-comment-svg.spec.ts:359:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 02-drawer-and-responsive-done-svg: renders Done comment + SVG across Drawer, Tablet, Mobile (2.1s)
-  ✓  3 [desktop] › e2e/done-ticket-comment-svg.spec.ts:260:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 01-split-pane-done-svg-light-dark: preserves ?peek on Done ticket, uploads SVG, submits comment (2.4s)
+  -  4 [tablet-portrait] › e2e/done-ticket-comment-svg.spec.ts:255:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 01-split-pane-done-svg-light-dark: preserves ?peek on Done ticket, uploads SVG, submits comment
+  -  5 [mobile] › e2e/done-ticket-comment-svg.spec.ts:255:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 01-split-pane-done-svg-light-dark: preserves ?peek on Done ticket, uploads SVG, submits comment
+  ✓  1 [desktop] › e2e/done-ticket-comment-svg.spec.ts:368:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 02-drawer-and-responsive-done-svg: renders Done comment + SVG across Drawer, Tablet, Mobile (1.7s)
+  ✓  2 [tablet-portrait] › e2e/done-ticket-comment-svg.spec.ts:368:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 02-drawer-and-responsive-done-svg: renders Done comment + SVG across Drawer, Tablet, Mobile (1.8s)
+  ✓  3 [mobile] › e2e/done-ticket-comment-svg.spec.ts:368:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 02-drawer-and-responsive-done-svg: renders Done comment + SVG across Drawer, Tablet, Mobile (1.8s)
+  ✓  6 [desktop] › e2e/done-ticket-comment-svg.spec.ts:255:3 › KAN-561 Done Ticket Comment + SVG Upload E2E › 01-split-pane-done-svg-light-dark: preserves ?peek on Done ticket, uploads SVG, submits comment (2.0s)
 
   2 skipped
-  4 passed (39.9s)
+  4 passed (38.3s)

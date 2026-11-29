@@ -1,4 +1,5 @@
-=== ruff check kanban/ ===
+=== ruff format --check & ruff check ===
+695 files already formatted
 All checks passed!
 === mypy ===
 Success: no issues found in 13 source files
@@ -18,15 +19,14 @@ Success: no issues found in 13 source files
 Contracts
 ---------
 
-Analyzed 1231 files, 4630 dependencies.
+Analyzed 1240 files, 4688 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (57 ignored imports)
+mcp forbidden from importing database KEPT (61 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 === check_no_dashes ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Wave-A-Engineer-for-KAN-561-Done-Comment---SVG-Upload-self-29e510dc/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 === zero inline JSX styles in diff ===
 ZERO_INLINE_STYLES_IN_DIFF
 === pnpm typecheck ===
@@ -46,17 +46,12 @@ ZERO_INLINE_STYLES_IN_DIFF
 
 vite v8.3.8 building client environment for production...
 transforming...
-✓ 767 modules transformed.
+✓ 770 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                             0.50 kB │ gzip:   0.31 kB
+dist/index.html                             0.50 kB │ gzip:   0.30 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-Q7Nt5545.css            689.54 kB │ gzip:  96.19 kB
-dist/assets/index-CmpEBhW5.js           3,230.00 kB │ gzip: 895.63 kB
+dist/assets/index-J7xH-THU.css            692.87 kB │ gzip:  96.71 kB
+dist/assets/index-Bg6gdv4g.js           3,238.87 kB │ gzip: 898.66 kB
 
-[plugin builtin:vite-reporter] 
-(!) Some chunks are larger than 500 kB after minification. Consider:
-- Using dynamic import() to code-split the application
-- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
-- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.41s
+✓ built in 1.48s
