@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import React from 'react';
+import { MemoryRouter, useNavigate } from 'react-router';
 
 vi.mock('../drawer-rail/railApi', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('../drawer-rail/railApi');
@@ -3392,6 +3393,80 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       });
 
       expect(layoutEl.style.getPropertyValue('--kb-list-split-w')).toBe('620px');
+
+      unmount();
+    });
+  });
+
+  describe('KAN-572: Board & Swimlane Active Card Highlight Sync', () => {
+    it('syncs boardActiveKey with router ?peek= navigation and clears when peek is removed', async () => {
+      function ClearPeekHarness(): React.JSX.Element {
+        const navigate = useNavigate();
+        return (
+          <button
+            type="button"
+            data-testid="test-clear-peek-btn"
+            onClick={() => {
+              void navigate('/projects/KAN/issues?layout=board');
+            }}
+          >
+            Clear Peek
+          </button>
+        );
+      }
+
+      const firstKey = FIXTURE_12_ISSUES[0]?.key ?? 'KAN-142';
+      const secondKey = FIXTURE_12_ISSUES[1]?.key ?? 'KAN-143';
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={[`/projects/KAN/issues?layout=board&peek=${firstKey}`]}>
+          <ClearPeekHarness />
+          <IssuesWorkspaceRoute
+            projectKey="KAN"
+            initialLayout="board"
+            initialIssues={FIXTURE_12_ISSUES}
+          />
+        </MemoryRouter>,
+      );
+
+      const firstCard = await screen.findByTestId(`board-card-${firstKey}`);
+      expect(firstCard.classList.contains('board-card--active')).toBe(true);
+      expect(firstCard.getAttribute('data-active')).toBe('true');
+      expect(firstCard.getAttribute('aria-current')).toBe('true');
+
+      // Clicking second card updates active state
+      const secondCard = screen.getByTestId(`board-card-${secondKey}`);
+      fireEvent.click(secondCard);
+      await waitFor(() => {
+        expect(secondCard.classList.contains('board-card--active')).toBe(true);
+        expect(firstCard.classList.contains('board-card--active')).toBe(false);
+      });
+
+      // Router navigation clearing ?peek= clears boardActiveKey
+      fireEvent.click(screen.getByTestId('test-clear-peek-btn'));
+      await waitFor(() => {
+        expect(secondCard.classList.contains('board-card--active')).toBe(false);
+        expect(secondCard.getAttribute('data-active')).toBeNull();
+      });
+
+      unmount();
+    });
+
+    it('highlights active swimlane card when ?peek= is set in 2D swimlane layout', () => {
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=board&sub_group_by=priority&peek=KAN-142');
+      const { unmount } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="board"
+          initialIssues={FIXTURE_12_ISSUES}
+        />,
+      );
+
+      const swimlaneCard = document.querySelector('[data-issue-key="KAN-142"]');
+      expect(swimlaneCard).not.toBeNull();
+      expect(swimlaneCard?.classList.contains('swimlane-card--active')).toBe(true);
+      expect(swimlaneCard?.getAttribute('data-active')).toBe('true');
+      expect(swimlaneCard?.getAttribute('aria-current')).toBe('true');
 
       unmount();
     });

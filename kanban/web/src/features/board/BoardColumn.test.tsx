@@ -290,4 +290,29 @@ describe('BoardColumn Component', () => {
     expect(container.querySelector('.board-column-header-left')).toBeDefined();
     expect(container.querySelector('.board-column-header-right')).toBeDefined();
   });
+
+  it('threads activeKey to matching BoardCard and moves or clears active state (KAN-572)', () => {
+    const issues = generateIssues(3);
+    const { rerender } = render(
+      <BoardColumn state={baseState} issues={issues} activeKey="KAN-2" />,
+    );
+
+    const card1 = screen.getByTestId('board-card-KAN-1');
+    const card2 = screen.getByTestId('board-card-KAN-2');
+    const card3 = screen.getByTestId('board-card-KAN-3');
+
+    expect(card1.classList.contains('board-card--active')).toBe(false);
+    expect(card2.classList.contains('board-card--active')).toBe(true);
+    expect(card2.getAttribute('data-active')).toBe('true');
+    expect(card2.getAttribute('aria-current')).toBe('true');
+    expect(card3.classList.contains('board-card--active')).toBe(false);
+
+    rerender(<BoardColumn state={baseState} issues={issues} activeKey="KAN-1" />);
+    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(true);
+    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
+
+    rerender(<BoardColumn state={baseState} issues={issues} activeKey={null} />);
+    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(false);
+    expect(screen.getByTestId('board-card-KAN-1').getAttribute('aria-current')).toBeNull();
+  });
 });

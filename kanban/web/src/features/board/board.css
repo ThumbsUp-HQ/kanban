@@ -283,7 +283,11 @@
   gap: var(--space-2, 8px);
   cursor: grab;
   user-select: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  backface-visibility: hidden;
+  transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+    transform 150ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 150ms ease;
   outline: none;
 }
 
@@ -292,10 +296,56 @@
   outline-offset: 2px;
 }
 
-.board-card:hover {
-  border-color: var(--border-strong);
-  border-left-color: var(--card-state-accent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+@media (hover: hover) and (pointer: fine) {
+  .board-card:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
+    transform: translate3d(0, -2px, 0);
+    border-color: var(--border-strong);
+    border-left-color: var(--card-state-accent);
+    box-shadow: var(--shadow-md);
+  }
+
+  .board-card.board-card--active:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
+    border-color: var(--accent-primary);
+    border-left-color: var(--accent-primary);
+  }
+}
+
+.board-card.board-card--active {
+  background: var(--bg-surface-selected);
+  border-color: var(--accent-primary);
+  border-left-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--accent-primary), var(--shadow-sm);
+}
+
+[data-theme='dark'] .board-card.board-card--active .board-card-key {
+  color: var(--kb-color-primary-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .board-card.board-card--active .board-card-key {
+    color: var(--kb-color-primary-light);
+  }
+}
+
+@keyframes kb-board-card-flip-y {
+  0% {
+    transform: perspective(900px) rotateY(0deg) scale(1);
+  }
+  49.9% {
+    transform: perspective(900px) rotateY(90deg) scale(0.985);
+  }
+  50% {
+    transform: perspective(900px) rotateY(-90deg) scale(0.985);
+  }
+  100% {
+    transform: perspective(900px) rotateY(0deg) scale(1);
+  }
+}
+
+.board-card.board-card--flipping:not([data-dragging='true']) {
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: kb-board-card-flip-y 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Card State Group Accents (KAN-383) */
@@ -347,6 +397,7 @@
 
 .board-card[data-dragging='true'] {
   opacity: 0.4;
+  transform: none;
 }
 
 .board-card[data-drop-target='top'] {
@@ -715,6 +766,15 @@
 
 @media (prefers-reduced-motion: reduce) {
   .board-card,
+  .board-card--flipping,
+  .board-card:hover {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
   .board-card-wrapper,
   .board-column,
   .board-card-state-btn,

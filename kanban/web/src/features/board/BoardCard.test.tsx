@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   draggable,
@@ -295,7 +295,9 @@ describe('BoardCard Component', () => {
     // 2. Standard left-click (button 0 without modifiers) calls preventDefault and opens peek drawer
     const leftClickEv = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
     const preventDefaultSpy = vi.spyOn(leftClickEv, 'preventDefault');
-    keyLink.dispatchEvent(leftClickEv);
+    act(() => {
+      keyLink.dispatchEvent(leftClickEv);
+    });
     expect(preventDefaultSpy).toHaveBeenCalled();
     expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
 
@@ -422,6 +424,154 @@ describe('BoardCard Component', () => {
       );
 
       expect(canDragFn?.()).toBe(false);
+    });
+  });
+
+  describe('Card Flip Animation & Active Highlight (KAN-572)', () => {
+    it('triggers immediate onOpenPeek and board-card--flipping on card click, anchor click, and Enter, then clears on animationEnd', () => {
+      const onOpenPeek = vi.fn();
+      render(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+
+      const card = screen.getByTestId('board-card-KAN-142');
+      const keyLink = screen.getByTestId('board-card-key-KAN-142');
+      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
+
+      expect(card.className).not.toContain('board-card--flipping');
+
+      // 1. Card body click
+      fireEvent.click(card);
+      expect(onOpenPeek).toHaveBeenCalledTimes(1);
+      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+      expect(card.className).toContain('board-card--flipping');
+
+      // Child animationEnd bubbling does NOT clear flipping prematurely
+      fireEvent.animationEnd(summaryLink);
+      expect(card.className).toContain('board-card--flipping');
+
+      // Self animationEnd clears flipping
+      fireEvent.animationEnd(card);
+      expect(card.className).not.toContain('board-card--flipping');
+
+      // 2. Anchor click (key & summary)
+      onOpenPeek.mockClear();
+      fireEvent.click(keyLink);
+      expect(onOpenPeek).toHaveBeenCalledTimes(1);
+      expect(card.className).toContain('board-card--flipping');
+      fireEvent.animationEnd(card);
+      expect(card.className).not.toContain('board-card--flipping');
+
+      onOpenPeek.mockClear();
+      fireEvent.click(summaryLink);
+      expect(onOpenPeek).toHaveBeenCalledTimes(1);
+      expect(card.className).toContain('board-card--flipping');
+      fireEvent.animationEnd(card);
+      expect(card.className).not.toContain('board-card--flipping');
+
+      // 3. Enter keydown
+      onOpenPeek.mockClear();
+      fireEvent.keyDown(card, { key: 'Enter' });
+      expect(onOpenPeek).toHaveBeenCalledTimes(1);
+      expect(card.className).toContain('board-card--flipping');
+      fireEvent.animationEnd(card);
+      expect(card.className).not.toContain('board-card--flipping');
+    });
+
+    it('suppresses flip animation when isDragging is true or prefers-reduced-motion is reduce', () => {
+      const onOpenPeek = vi.fn();
+      const origMatchMediaDesc = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+
+      try {
+        // 1. Dragging guard
+        const { rerender } = render(
+          <BoardCard
+            issue={baseIssue}
+            stateGroup="started"
+            isDragging={true}
+            onOpenPeek={onOpenPeek}
+          />,
+        );
+        const card = screen.getByTestId('board-card-KAN-142');
+        fireEvent.click(card);
+        expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+        expect(card.className).not.toContain('board-card--flipping');
+
+        // 2. Reduced motion guard
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          writable: true,
+          value: vi.fn().mockImplementation((query: string) => ({
+            matches: query === '(prefers-reduced-motion: reduce)',
+            media: query,
+            onchange: null,
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+          })),
+        });
+
+        onOpenPeek.mockClear();
+        rerender(
+          <BoardCard
+            issue={baseIssue}
+            stateGroup="started"
+            isDragging={false}
+            onOpenPeek={onOpenPeek}
+          />,
+        );
+        fireEvent.keyDown(card, { key: 'Enter' });
+        expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+        expect(card.className).not.toContain('board-card--flipping');
+      } finally {
+        if (origMatchMediaDesc) {
+          Object.defineProperty(window, 'matchMedia', origMatchMediaDesc);
+        } else {
+          Reflect.deleteProperty(window, 'matchMedia');
+        }
+      }
+    });
+
+    it('applies board-card--active, data-active="true", and aria-current="true" only when isActive is true', () => {
+      const { rerender } = render(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+        />,
+      );
+
+      const card = screen.getByTestId('board-card-KAN-142');
+      expect(card.className).not.toContain('board-card--active');
+      expect(card.getAttribute('data-active')).toBeNull();
+      expect(card.getAttribute('aria-current')).toBeNull();
+
+      rerender(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          isActive={true}
+        />,
+      );
+      expect(card.className).toContain('board-card--active');
+      expect(card.getAttribute('data-active')).toBe('true');
+      expect(card.getAttribute('aria-current')).toBe('true');
+
+      rerender(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          isActive={false}
+        />,
+      );
+      expect(card.className).not.toContain('board-card--active');
+      expect(card.getAttribute('data-active')).toBeNull();
+      expect(card.getAttribute('aria-current')).toBeNull();
     });
   });
 });

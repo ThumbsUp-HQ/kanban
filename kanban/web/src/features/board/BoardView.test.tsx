@@ -1099,4 +1099,94 @@ describe('BoardView Component', () => {
       expect(cancelSpy).toHaveBeenCalledWith('exec-123');
     });
   });
+
+  it('threads activeKey to matching BoardCard, switches active card, and preserves DnD monitor behavior (KAN-572)', async () => {
+    const moveSpy = vi.spyOn(boardApiModule, 'moveIssueApi').mockResolvedValue({
+      issue_key: 'KAN-1',
+      state_id: 'st-progress',
+      board_rank: 'rank-new',
+      rebalance_scheduled: false,
+    });
+
+    let capturedMonitor: MonitorArgs | null = null;
+    const mockMonitor: typeof monitorForElements = (args) => {
+      capturedMonitor = args;
+      return () => {
+        /* cleanup */
+      };
+    };
+
+    const issues: BoardIssue[] = [
+      { id: 'i1', key: 'KAN-1', summary: 'Item 1', state_id: 'st-todo', board_rank: '01' },
+      { id: 'i2', key: 'KAN-2', summary: 'Item 2', state_id: 'st-progress', board_rank: '02' },
+    ];
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={issues}
+          activeKey="KAN-1"
+          monitorFactory={mockMonitor}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(true);
+    expect(screen.getByTestId('board-card-KAN-1').getAttribute('data-active')).toBe('true');
+    expect(screen.getByTestId('board-card-KAN-1').getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={issues}
+          activeKey="KAN-2"
+          monitorFactory={mockMonitor}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(false);
+    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(true);
+
+    // Drag start + drop still function cleanly while activeKey is set
+    act(() => {
+      capturedMonitor?.onDragStart?.({
+        source: { data: { type: 'card', issueKey: 'KAN-2' } },
+      } as never);
+    });
+    expect(screen.getByTestId('board-card-KAN-2').getAttribute('data-dragging')).toBe('true');
+
+    act(() => {
+      capturedMonitor?.onDrop?.({
+        source: { data: { type: 'card', issueKey: 'KAN-1' } },
+        location: { current: { dropTargets: [{ data: { type: 'column', stateId: 'st-progress' } }] } },
+      } as never);
+    });
+
+    await waitFor(() => {
+      expect(moveSpy).toHaveBeenCalledTimes(1);
+    });
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={issues}
+          activeKey={null}
+          monitorFactory={mockMonitor}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
+  });
 });
