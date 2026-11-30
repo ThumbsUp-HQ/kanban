@@ -1,9 +1,13 @@
+M	README.md
+A	docs/qa/KAN-574/api-specialist-review.md
 A	docs/qa/KAN-574/build-check.txt
 A	docs/qa/KAN-574/changed-files-manifest.txt
 A	docs/qa/KAN-574/contract-sample.json
 A	docs/qa/KAN-574/git-diff.patch
 A	docs/qa/KAN-574/message-to-reality-checker.md
+A	docs/qa/KAN-574/reality-checker-report.md
 A	docs/qa/KAN-574/screenshots/openapi-projects-autocomplete-1440x900.png
+A	docs/qa/KAN-574/ui-specialist-review.md
 A	docs/qa/KAN-574/unit-test-results.txt
 M	kanban/api/v1/projects.py
 M	kanban/api/v1/schemas/projects.py
@@ -15,4 +19,3 @@ M	kanban/tests/api/test_workspaces_api.py
 M	kanban/tests/test_feature_comparison_parity.py
 M	kanban/web/openapi.json
 M	kanban/web/src/api/schema.gen.ts
-M	README.md
