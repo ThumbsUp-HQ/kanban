@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -72,7 +72,7 @@ export function useBackdropDismiss(
     backdropRef: options?.backdropRef,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     optionsRef.current = {
       enabled,
       onDismiss,
@@ -99,7 +99,7 @@ export function useBackdropDismiss(
     }, 0);
   }, [clearPendingReset]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) {
       clearPendingReset();
       originRef.current = 'idle';

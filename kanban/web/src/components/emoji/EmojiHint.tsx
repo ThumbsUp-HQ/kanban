@@ -73,7 +73,7 @@ export function EmojiHint({
 
   const [hintState, setHintState] = useState(() => ctrl.getState());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return ctrl.subscribe(setHintState);
   }, [ctrl]);
 

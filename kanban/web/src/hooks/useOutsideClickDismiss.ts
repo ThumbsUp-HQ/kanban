@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 
 export interface UseOutsideClickDismissOptions {
@@ -34,7 +34,7 @@ export function useOutsideClickDismiss({
     shouldIgnoreTarget,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestRef.current = {
       refs,
       excludeRefs,
@@ -43,7 +43,7 @@ export function useOutsideClickDismiss({
     };
   }, [refs, excludeRefs, onDismiss, shouldIgnoreTarget]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     startedOutsideRef.current = false;
     if (!isOpen) return;
 
