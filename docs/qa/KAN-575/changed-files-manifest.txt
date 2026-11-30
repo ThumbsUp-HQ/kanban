@@ -1,3 +1,4 @@
+M	database/tests/test_p1_01_baseline.py
 A	docs/qa/KAN-575/api-specialist-review.md
 A	docs/qa/KAN-575/build-check.txt
 A	docs/qa/KAN-575/changed-files-manifest.txt
@@ -39,6 +40,7 @@ A	kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
 A	kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
 A	kanban/web/src/components/entity/switcherApi.ts
 A	kanban/web/src/components/entity/useInPlaceCombobox.ts
+M	kanban/web/src/features/a11y/wcag22FullReview.test.tsx
 M	kanban/web/src/features/views/useIssueKeyboardMap.test.tsx
 M	kanban/web/src/features/views/useIssueKeyboardMap.ts
 M	kanban/web/src/styles/tokens.css
