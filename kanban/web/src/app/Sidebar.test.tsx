@@ -511,17 +511,17 @@ describe('Sidebar', () => {
       fireEvent.click(switcherBtn);
     });
     expect(switcherBtn.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('menu')).toBeDefined();
+    expect(screen.getByRole('listbox')).toBeDefined();
     expect(screen.getByText('Design Systems WS')).toBeDefined();
 
     // Click "+ Create New Workspace" in dropdown
-    const createWsBtn = screen.getByRole('menuitem', { name: /Create New Workspace/ });
+    const createWsBtn = screen.getByRole('option', { name: /Create New Workspace/ });
     act(() => {
       fireEvent.click(createWsBtn);
     });
 
     // Dropdown closes and CreateWorkspaceModal opens
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Create New Workspace' })).toBeDefined();
 
     // Close modal
@@ -535,12 +535,12 @@ describe('Sidebar', () => {
     act(() => {
       fireEvent.click(switcherBtn);
     });
-    const targetWsBtn = screen.getByRole('menuitem', { name: /Design Systems WS/ });
+    const targetWsBtn = screen.getByRole('option', { name: /Design Systems WS/ });
     act(() => {
       fireEvent.click(targetWsBtn);
     });
     await waitFor(() => {
-      expect(screen.queryByRole('menu')).toBeNull();
+      expect(screen.queryByRole('listbox')).toBeNull();
     });
   });
 
@@ -683,12 +683,12 @@ describe('Sidebar', () => {
     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
     fireEvent.click(switcherBtn);
 
-    const wsSettingsLink = screen.getByRole('menuitem', { name: /Workspace Settings/i });
+    const wsSettingsLink = screen.getByRole('option', { name: /Workspace Settings/i });
     expect(wsSettingsLink).toBeDefined();
 
     // Clicking Workspace Settings closes dropdown
     fireEvent.click(wsSettingsLink);
-    expect(screen.queryByRole('menuitem', { name: /Workspace Settings/i })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Workspace Settings/i })).toBeNull();
 
     // Dispatch kb:project-created custom event
     act(() => {
@@ -783,14 +783,14 @@ describe('Sidebar', () => {
     fireEvent.click(switcherBtn);
 
     // Click workspace item if available
-    const items = screen.getAllByRole('menuitem');
+    const items = screen.getAllByRole('option');
     const firstItem = items[0];
     if (firstItem) {
       act(() => {
         fireEvent.click(firstItem);
       });
       await waitFor(() => {
-        expect(screen.queryByRole('menu')).toBeNull();
+        expect(screen.queryByRole('listbox')).toBeNull();
       });
     }
   });
@@ -886,14 +886,14 @@ describe('Sidebar', () => {
     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
     fireEvent.click(switcherBtn);
 
-    const items = screen.getAllByRole('menuitem');
+    const items = screen.getAllByRole('option');
     const firstItem = items[0];
     if (firstItem) {
       act(() => {
         fireEvent.click(firstItem);
       });
       await waitFor(() => {
-        expect(screen.queryByRole('menu')).toBeNull();
+        expect(screen.queryByRole('listbox')).toBeNull();
       });
     }
 
@@ -939,7 +939,7 @@ describe('Sidebar', () => {
 
     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
     fireEvent.click(switcherBtn);
-    const items = screen.getAllByRole('menuitem');
+    const items = screen.getAllByRole('option');
     const firstMenuItem = items[0];
     if (firstMenuItem) {
       act(() => {
@@ -986,14 +986,14 @@ describe('Sidebar', () => {
 
     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
     fireEvent.click(switcherBtn);
-    const items = screen.getAllByRole('menuitem');
+    const items = screen.getAllByRole('option');
     const firstItem = items[0];
     if (firstItem) {
       act(() => {
         fireEvent.click(firstItem);
       });
       await waitFor(() => {
-        expect(screen.queryByRole('menu')).toBeNull();
+        expect(screen.queryByRole('listbox')).toBeNull();
       });
     }
   });
@@ -1027,14 +1027,14 @@ describe('Sidebar', () => {
     // Test workspace switch
     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
     fireEvent.click(switcherBtn);
-    const menuItems = screen.getAllByRole('menuitem');
+    const menuItems = screen.getAllByRole('option');
     const firstWs = menuItems[0];
     if (firstWs) {
       act(() => {
         fireEvent.click(firstWs);
       });
       await waitFor(() => {
-        expect(screen.queryByRole('menu')).toBeNull();
+        expect(screen.queryByRole('listbox')).toBeNull();
       });
     }
 
@@ -1111,21 +1111,21 @@ describe('Sidebar', () => {
     act(() => {
       switcherBtn.click();
     });
-    expect(screen.getByRole('menu')).toBeDefined();
+    expect(screen.getByRole('listbox')).toBeDefined();
 
     // Escape key
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('listbox')).toBeNull();
 
     // Outside click
     act(() => {
       switcherBtn.click();
     });
-    expect(screen.getByRole('menu')).toBeDefined();
+    expect(screen.getByRole('listbox')).toBeDefined();
     fireEvent.mouseDown(document.body);
-    expect(screen.getByRole('menu')).toBeDefined();
+    expect(screen.getByRole('listbox')).toBeDefined();
     fireEvent.mouseUp(document.body);
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('listbox')).toBeNull();
 
     unmount();
     fetchSpy.mockRestore();
@@ -1321,7 +1321,7 @@ describe('Sidebar', () => {
     });
 
     // Click "+ Create New Workspace"
-    const createWsBtn = screen.getByRole('menuitem', { name: /Create New Workspace/i });
+    const createWsBtn = screen.getByRole('option', { name: /Create New Workspace/i });
     act(() => {
       createWsBtn.click();
     });
@@ -1661,23 +1661,21 @@ describe('Sidebar', () => {
     // Open project switcher dropdown, test keyboard nav, outside click, and project switch
     const projSwitcherBtn = screen.getByTestId('sidebar-project-switcher-btn');
     fireEvent.click(projSwitcherBtn);
+    const projCombo = screen.getByTestId('sidebar-project-combobox-input');
     const projMenu = screen.getByTestId('sidebar-project-dropdown');
-    expect(projMenu).toBeDefined();
+    expect(projMenu.getAttribute('role')).toBe('listbox');
     expect(screen.getByTestId('sidebar-project-dropdown-item-KAN').textContent).toContain('✓');
     expect(screen.getByTestId('sidebar-project-dropdown-item-SEC').textContent).toContain('Security Vault');
 
-    const menuItems = Array.from(projMenu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-    fireEvent.keyDown(projMenu, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(menuItems[0]);
-    fireEvent.keyDown(projMenu, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(menuItems[1]);
-    fireEvent.keyDown(projMenu, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(menuItems[0]);
-    fireEvent.keyDown(projMenu, { key: 'End' });
-    expect(document.activeElement).toBe(menuItems[menuItems.length - 1]);
-    fireEvent.keyDown(projMenu, { key: 'Home' });
-    expect(document.activeElement).toBe(menuItems[0]);
-    fireEvent.keyDown(projMenu, { key: 'Escape' });
+    const menuItems = Array.from(projMenu.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[0]?.id);
+    fireEvent.keyDown(projCombo, { key: 'ArrowDown' });
+    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[1]?.id);
+    fireEvent.keyDown(projCombo, { key: 'ArrowUp' });
+    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[0]?.id);
+    fireEvent.keyDown(projCombo, { key: 'ArrowUp' });
+    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[menuItems.length - 1]?.id);
+    fireEvent.keyDown(projCombo, { key: 'Escape' });
     expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
 
     // Outside click dismisses project dropdown
@@ -1814,14 +1812,13 @@ describe('Sidebar', () => {
     // Open workspace dropdown and exercise keyboard navigation + non-escape global key
     const wsSwitcherBtn = screen.getByTestId('sidebar-workspace-switcher-btn');
     fireEvent.click(wsSwitcherBtn);
-    const wsMenu = screen.getByTestId('sidebar-workspace-dropdown');
+    const wsCombo = screen.getByTestId('sidebar-workspace-combobox-input');
+    expect(screen.getByTestId('sidebar-workspace-dropdown').getAttribute('role')).toBe('listbox');
     fireEvent.keyDown(window, { key: 'a' });
-    fireEvent.keyDown(wsMenu, { key: 'a' });
-    fireEvent.keyDown(wsMenu, { key: 'ArrowDown' });
-    fireEvent.keyDown(wsMenu, { key: 'ArrowUp' });
-    fireEvent.keyDown(wsMenu, { key: 'End' });
-    fireEvent.keyDown(wsMenu, { key: 'Home' });
-    fireEvent.keyDown(wsMenu, { key: 'Escape' });
+    fireEvent.keyDown(wsCombo, { key: 'a' });
+    fireEvent.keyDown(wsCombo, { key: 'ArrowDown' });
+    fireEvent.keyDown(wsCombo, { key: 'ArrowUp' });
+    fireEvent.keyDown(wsCombo, { key: 'Escape' });
     expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
 
     unmount();
@@ -1995,5 +1992,327 @@ describe('Sidebar', () => {
     } finally {
       unregister();
     }
+  });
+
+  it('KAN-575: Shift+W expands collapsed sidebar and re-collapses on Escape; Shift+P opens transient project switcher on Workspace Home /', async () => {
+    vi.stubGlobal('innerWidth', 1440);
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: 'ws-1', name: 'Default Workspace', slug: 'default', is_current: true },
+              { id: 'ws-2', name: 'General', slug: 'general', is_current: false },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                { identifier: 'S101DL', name: 'Site 101' },
+                { identifier: 'A543BL', name: 'Branch 543' },
+              ],
+              has_more: false,
+              total_count: 2,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    const onExpand = vi.fn();
+    const onCollapse = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar
+          activePath="/"
+          isCollapsed={true}
+          onExpandSidebar={onExpand}
+          onCollapseSidebar={onCollapse}
+        />
+      </MemoryRouter>,
+    );
+
+    // Wait for initial projects preload
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Project: Site 101' })).toBeDefined();
+    });
+
+    // 1. Trigger kb:open-workspace-switcher while collapsed -> expands and focuses combobox
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+    });
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    const wsCombo = screen.getByTestId<HTMLInputElement>('sidebar-workspace-combobox-input');
+    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
+
+    // Pressing Escape without switching calls onCollapse
+    fireEvent.keyDown(wsCombo, { key: 'Escape' });
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+
+    // 2. Trigger kb:open-project-switcher on Workspace Home / -> mounts transient project combobox
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    const projCombo = screen.getByTestId<HTMLInputElement>('sidebar-project-combobox-input');
+    expect(projCombo.value).toBe('');
+    expect(screen.getByTestId('sidebar-project-dropdown-item-S101DL')).toBeDefined();
+    expect(screen.getByTestId('sidebar-project-dropdown-item-A543BL')).toBeDefined();
+
+    // Type 'S10' -> filters to S101DL, press Enter -> navigates & closes transient bar
+    fireEvent.change(projCombo, { target: { value: 'S10' } });
+    expect(screen.queryByTestId('sidebar-project-dropdown-item-A543BL')).toBeNull();
+    fireEvent.keyDown(projCombo, { key: 'Enter' });
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('KAN-575: covers Sidebar mobile hotkey open/escape, toggle close, blur, and remote workspace/project autocomplete', async () => {
+    vi.useFakeTimers();
+    const manyWorkspaces = Array.from({ length: 205 }, (_, i) => ({
+      id: `ws-${String(i)}`,
+      name: `Workspace ${String(i)}`,
+      slug: `ws-${String(i)}`,
+      is_current: i === 0,
+    }));
+    const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces?q=')) {
+        return Promise.resolve(
+          new Response(JSON.stringify([{ id: 'ws-204', name: 'Workspace 204', slug: 'ws-204' }]), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(new Response(JSON.stringify(manyWorkspaces), { status: 200 }));
+      }
+      if (url.includes('/api/v1/projects/autocomplete?q=')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [{ identifier: 'REM1', name: 'Remote Project 1' }], has_more: false, total_count: 1 }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [{ identifier: 'KAN', name: 'Kanban Platform' }], has_more: true, total_count: 600 }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    vi.stubGlobal('innerWidth', 390);
+    const onRequestMobileOpen = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <div>
+          <Sidebar
+            isOpen={false}
+            onClose={onClose}
+            onRequestMobileOpen={onRequestMobileOpen}
+            projectKey="KAN"
+            projectName="Kanban Platform"
+          />
+          <button type="button" data-testid="outside-btn-sidebar">
+            Outside
+          </button>
+        </div>
+      </MemoryRouter>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    // Mobile Shift+W calls onRequestMobileOpen & Escape closes mobile overlay
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+    });
+    expect(onRequestMobileOpen).toHaveBeenCalledTimes(1);
+    const wsCombo = screen.getByTestId('sidebar-workspace-combobox-input');
+    fireEvent.change(wsCombo, { target: { value: '204' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/workspaces?q=204'), expect.anything());
+    fireEvent.keyDown(wsCombo, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Mobile Shift+P opens sidebar project combobox and blurs on outside button
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    const projCombo = screen.getByTestId('sidebar-project-combobox-input');
+    fireEvent.change(projCombo, { target: { value: 'REM' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/projects/autocomplete?q=REM'), expect.anything());
+    fireEvent.blur(projCombo, { relatedTarget: screen.getByTestId('outside-btn-sidebar') });
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+
+    // Toggle close via switcher buttons
+    const wsBtn = screen.getByTestId('sidebar-workspace-switcher-btn');
+    fireEvent.click(wsBtn);
+    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
+    fireEvent.mouseDown(wsBtn);
+    fireEvent.click(wsBtn);
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+
+    const projBtn = screen.getByTestId('sidebar-project-switcher-btn');
+    fireEvent.click(projBtn);
+    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
+    fireEvent.mouseDown(projBtn);
+    fireEvent.click(projBtn);
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+
+    // Switching open workspace <-> project via switcher buttons closes the other
+    fireEvent.click(wsBtn);
+    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
+    fireEvent.click(projBtn);
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
+    fireEvent.click(wsBtn);
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
+
+    // Hotkey cross-close on mobile
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+    });
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
+
+    // Desktop Shift+P is skipped when visible topbar-project-switcher-btn exists
+    vi.stubGlobal('innerWidth', 1440);
+    const fakeTopbarBtn = document.createElement('button');
+    fakeTopbarBtn.setAttribute('data-testid', 'topbar-project-switcher-btn');
+    document.body.appendChild(fakeTopbarBtn);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+    document.body.removeChild(fakeTopbarBtn);
+
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    fetchSpy.mockRestore();
+  });
+
+  it('KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('innerWidth', 1440);
+    localStorage.setItem('kb.sidebar', 'collapsed');
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar activePath="/" />
+      </MemoryRouter>,
+    );
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+    });
+    expect(localStorage.getItem('kb.sidebar')).toBe('open');
+    const wsExpandInput = screen.getByTestId<HTMLInputElement>('sidebar-workspace-combobox-input');
+    const sidebarEl = screen.getByLabelText('Sidebar navigation');
+    // Cover transitionend (non-width no-op + width refocus after focus lost) & timer fallback
+    wsExpandInput.blur();
+    act(() => {
+      const paddingEv = new Event('transitionend', { bubbles: false });
+      Object.defineProperty(paddingEv, 'propertyName', { value: 'padding' });
+      sidebarEl.dispatchEvent(paddingEv);
+      const widthEv = new Event('transitionend', { bubbles: false });
+      Object.defineProperty(widthEv, 'propertyName', { value: 'width' });
+      sidebarEl.dispatchEvent(widthEv);
+      vi.advanceTimersByTime(200);
+    });
+    expect(document.activeElement).toBe(wsExpandInput);
+    fireEvent.keyDown(wsExpandInput, { key: 'Escape' });
+    expect(localStorage.getItem('kb.sidebar')).toBe('collapsed');
+
+    // Also cover project combobox refocus inside expanded sidebar when unfocused
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    const projExpandInput = screen.getByTestId<HTMLInputElement>('sidebar-project-combobox-input');
+    projExpandInput.blur();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(document.activeElement).toBe(projExpandInput);
+    fireEvent.keyDown(projExpandInput, { key: 'Escape' });
+    localStorage.removeItem('kb.sidebar');
+    unmount();
+    vi.useRealTimers();
+
+    const onClose = vi.fn();
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(JSON.stringify([{ id: 'ws-a', name: 'Workspace A', slug: 'ws-a', is_current: true }]), { status: 200 }),
+        );
+      }
+      if (url.includes('/switch')) {
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+      }
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <Sidebar
+          isOpen={true}
+          onClose={onClose}
+          projectKey="KAN"
+          projectName="Kanban"
+          user={{ is_workspace_admin: true }}
+        />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-workspace-switcher-btn')).toBeDefined();
+    });
+    fireEvent.mouseDown(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    fireEvent.blur(screen.getByTestId('sidebar-workspace-combobox-input'), {
+      relatedTarget: document.body,
+    });
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    fireEvent.click(screen.getByTestId('sidebar-workspace-settings-option'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    const wsItem = screen.queryByTestId('sidebar-workspace-dropdown-item-ws-a');
+    if (wsItem) {
+      fireEvent.click(wsItem);
+      expect(onClose).toHaveBeenCalledTimes(2);
+    }
+
+    fireEvent.mouseDown(screen.getByTestId('sidebar-project-switcher-btn'));
+    fireEvent.click(screen.getByTestId('sidebar-project-switcher-btn'));
+    fireEvent.click(screen.getByTestId('sidebar-project-dropdown-create-btn'));
+    expect(screen.getByTestId('create-project-modal')).toBeDefined();
+    vi.unstubAllGlobals();
   });
 });

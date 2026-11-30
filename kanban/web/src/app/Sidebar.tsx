@@ -22,6 +22,16 @@ import { setCsrfToken } from '../api/client';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useSystemStatus } from './useSystemStatus';
 import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
+import {
+  useInPlaceCombobox,
+  type InPlaceComboboxAction,
+  type InPlaceComboboxItem,
+} from '../components/entity/useInPlaceCombobox';
+import {
+  fetchProjectsForSwitcher,
+  fetchWorkspacesForSwitcher,
+} from '../components/entity/switcherApi';
 import {
   useActiveWorkspace,
   type ActiveProjectWorkspaceMeta,
@@ -69,8 +79,11 @@ export interface ProjectNavData {
 export interface SidebarProps {
   isOpen?: boolean | undefined;
   onClose?: (() => void) | undefined;
+  onRequestMobileOpen?: (() => void) | undefined;
   isCollapsed?: boolean | undefined;
   onToggleCollapse?: (() => void) | undefined;
+  onExpandSidebar?: (() => void) | undefined;
+  onCollapseSidebar?: (() => void) | undefined;
   projectKey?: string | undefined;
   projectId?: string | undefined;
   projectName?: string | undefined;
@@ -123,30 +136,6 @@ function normalizeIconType(raw: string | null | undefined): EntityIconType {
   return 'letters';
 }
 
-async function fetchWorkspaces(): Promise<WorkspaceNavData[]> {
-  try {
-    const res = await fetch('/api/v1/workspaces', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-    });
-    if (res.ok) {
-      const data = (await res.json()) as
-        | WorkspaceNavData[]
-        | { items?: WorkspaceNavData[] };
-      if (Array.isArray(data)) {
-        return data;
-      }
-      if (Array.isArray(data.items)) {
-        return data.items;
-      }
-    }
-  } catch {
-    // Offline / unit test fallback
-  }
-  return [];
-}
-
 interface RawProjectItem {
   id?: string;
   identifier?: string;
@@ -160,86 +149,14 @@ interface RawProjectItem {
   capabilities?: string[];
 }
 
-async function fetchProjects(): Promise<ProjectNavData[]> {
-  try {
-    const res = await fetch('/api/v1/projects', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-    });
-    if (!res.ok) {
-      return [];
-    }
-    const data = (await res.json()) as
-      | { items?: RawProjectItem[] }
-      | RawProjectItem[];
-    const rawItems = Array.isArray(data) ? data : (data.items ?? []);
-    const parsed: ProjectNavData[] = [];
-    for (const item of rawItems) {
-      const key = item.identifier ?? item.key;
-      if (typeof key === 'string' && key.length > 0 && typeof item.name === 'string') {
-        parsed.push({
-          id: typeof item.id === 'string' ? item.id : undefined,
-          key,
-          name: item.name,
-          icon_type: item.icon_type,
-          icon_emoji: item.icon_emoji,
-          icon_url: item.icon_url,
-          modules_enabled: item.modules_enabled ?? true,
-          is_project_admin: item.is_project_admin,
-          capabilities: item.capabilities,
-        });
-      }
-    }
-    return parsed;
-  } catch {
-    // Offline or unmocked unit test environment
-    return [];
-  }
-}
-
-function handleMenuKeyboardNavigation(
-  e: React.KeyboardEvent,
-  onCloseMenu: () => void,
-  returnFocusTo?: HTMLButtonElement | null,
-): void {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    onCloseMenu();
-    returnFocusTo?.focus();
-    return;
-  }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
-    e.preventDefault();
-    const dropdown = e.currentTarget as HTMLElement;
-    const items = Array.from(
-      dropdown.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'),
-    );
-    if (items.length === 0) return;
-    if (e.key === 'Home') {
-      items[0]?.focus();
-      return;
-    }
-    if (e.key === 'End') {
-      items[items.length - 1]?.focus();
-      return;
-    }
-    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
-    let nextIndex = 0;
-    if (e.key === 'ArrowDown') {
-      nextIndex = currentIndex >= 0 && currentIndex < items.length - 1 ? currentIndex + 1 : 0;
-    } else {
-      nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
-    }
-    items[nextIndex]?.focus();
-  }
-}
-
 export function Sidebar({
   isOpen = true,
   onClose,
+  onRequestMobileOpen,
   isCollapsed: isCollapsedProp,
   onToggleCollapse,
+  onExpandSidebar,
+  onCollapseSidebar,
   projectKey,
   projectId,
   projectName,
@@ -305,10 +222,20 @@ export function Sidebar({
 
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [fetchedProjects, setFetchedProjects] = useState<ProjectNavData[]>([]);
+  const [projectsHasMore, setProjectsHasMore] = useState(false);
+  const [remoteProjects, setRemoteProjects] = useState<ProjectNavData[] | null>(null);
+  const [projectLiveQuery, setProjectLiveQuery] = useState<{ q: string; dirty: boolean }>({
+    q: '',
+    dirty: false,
+  });
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceNavData[]>([]);
-  const [workspaceDropdownOpen, setWorkspaceDropdownOpen] = useState(false);
-  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
+  const [remoteWorkspaces, setRemoteWorkspaces] = useState<WorkspaceNavData[] | null>(null);
+  const [workspaceLiveQuery, setWorkspaceLiveQuery] = useState<{ q: string; dirty: boolean }>({
+    q: '',
+    dirty: false,
+  });
+  const [transientProjectSwitcherOpen, setTransientProjectSwitcherOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
 
   const queryClient = useContext(QueryClientContext);
@@ -316,8 +243,16 @@ export function Sidebar({
   const firstItemRef = useRef<HTMLButtonElement>(null);
   const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
   const workspaceSwitcherBtnRef = useRef<HTMLButtonElement>(null);
+  const workspaceInputRef = useRef<HTMLInputElement>(null);
+  const workspaceListRef = useRef<HTMLDivElement>(null);
   const projectSwitcherRef = useRef<HTMLDivElement>(null);
   const projectSwitcherBtnRef = useRef<HTMLButtonElement>(null);
+  const projectInputRef = useRef<HTMLInputElement>(null);
+  const projectListRef = useRef<HTMLDivElement>(null);
+
+  const autoExpandedByHotkeyRef = useRef<'workspace' | 'project' | null>(null);
+  const autoOpenedMobileByHotkeyRef = useRef<'workspace' | 'project' | null>(null);
+  const suppressNextMobileAutoFocusRef = useRef(false);
 
   const resolvedProjectKeyForWorkspace =
     focusedProjectKey ?? (projectKey && projectKey.length > 0 ? projectKey : undefined);
@@ -331,7 +266,7 @@ export function Sidebar({
   useEffect(() => {
     let active = true;
     const refreshWorkspaces = (): void => {
-      void fetchWorkspaces().then((data) => {
+      void fetchWorkspacesForSwitcher().then((data) => {
         if (active && data.length > 0) {
           setWorkspaces(data);
         }
@@ -345,44 +280,6 @@ export function Sidebar({
     };
   }, []);
 
-  useOutsideClickDismiss({
-    isOpen: workspaceDropdownOpen,
-    refs: [workspaceSwitcherRef],
-    onDismiss: () => {
-      setWorkspaceDropdownOpen(false);
-    },
-    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
-  });
-
-  useOutsideClickDismiss({
-    isOpen: projectDropdownOpen,
-    refs: [projectSwitcherRef],
-    onDismiss: () => {
-      setProjectDropdownOpen(false);
-    },
-    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
-  });
-
-  useEffect(() => {
-    if (!workspaceDropdownOpen && !projectDropdownOpen) return;
-    const handleKeyDown = (e: globalThis.KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (workspaceDropdownOpen) {
-          setWorkspaceDropdownOpen(false);
-          workspaceSwitcherBtnRef.current?.focus();
-        }
-        if (projectDropdownOpen) {
-          setProjectDropdownOpen(false);
-          projectSwitcherBtnRef.current?.focus();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [workspaceDropdownOpen, projectDropdownOpen]);
-
   const scrimBackdropProps = useBackdropDismiss(
     () => {
       onClose?.();
@@ -395,8 +292,7 @@ export function Sidebar({
     },
   );
 
-  const handleSwitchWorkspace = async (targetId: string): Promise<void> => {
-    setWorkspaceDropdownOpen(false);
+  const handleSwitchWorkspace = useCallback(async (targetId: string): Promise<void> => {
     try {
       const csrfToken = await ensureSessionCsrfToken();
       const headers: Record<string, string> = {
@@ -426,12 +322,13 @@ export function Sidebar({
         );
 
         // Re-fetch workspaces and projects in new workspace
-        const updatedWorkspaces = await fetchWorkspaces();
+        const updatedWorkspaces = await fetchWorkspacesForSwitcher();
         if (updatedWorkspaces.length > 0) {
           setWorkspaces(updatedWorkspaces);
         }
-        const updatedProjects = await fetchProjects();
-        setFetchedProjects(updatedProjects);
+        const updatedProjectsResult = await fetchProjectsForSwitcher({ limit: 500 });
+        setFetchedProjects(updatedProjectsResult.items);
+        setProjectsHasMore(updatedProjectsResult.hasMore);
 
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
@@ -439,7 +336,7 @@ export function Sidebar({
           );
         }
 
-        const firstProj = updatedProjects[0];
+        const firstProj = updatedProjectsResult.items[0];
         const targetRoute =
           firstProj !== undefined
             ? `/projects/${firstProj.key}/issues`
@@ -455,7 +352,7 @@ export function Sidebar({
     } catch {
       // Ignore
     }
-  };
+  }, [queryClient, navigateFn]);
 
   const handleWorkspaceCreated = (created: CreatedWorkspace): void => {
     setWorkspaces((prev) => [
@@ -511,9 +408,12 @@ export function Sidebar({
   useEffect(() => {
     let active = true;
     const refresh = (): void => {
-      void fetchProjects().then((items) => {
-        if (active && items.length > 0) {
-          setFetchedProjects(items);
+      void fetchProjectsForSwitcher({ limit: 500 }).then((result) => {
+        if (active) {
+          setProjectsHasMore(result.hasMore);
+          if (result.items.length > 0) {
+            setFetchedProjects(result.items);
+          }
         }
       });
     };
@@ -699,6 +599,10 @@ export function Sidebar({
   // Mobile overlay focus trap and Escape handler
   useEffect(() => {
     if (!isOpen) return;
+    if (suppressNextMobileAutoFocusRef.current) {
+      suppressNextMobileAutoFocusRef.current = false;
+      return;
+    }
 
     // Focus first focusable item on mobile open
     const timer = setTimeout(() => {
@@ -765,18 +669,423 @@ export function Sidebar({
     }
   };
 
-  const handleSelectProjectFromSwitcher = (targetKey: string): void => {
-    setProjectDropdownOpen(false);
-    focusProject(targetKey);
-    const targetRoute = `/projects/${targetKey}/issues?layout=board`;
-    if (navigateFn) {
-      navigateFn(targetRoute);
-    /* v8 ignore start */
-    } else if (typeof window !== 'undefined') {
-      window.location.assign(targetRoute);
+  const handleSelectProjectFromSwitcher = useCallback(
+    (targetKey: string): void => {
+      setTransientProjectSwitcherOpen(false);
+      focusProject(targetKey);
+      if (isOpen && onClose) {
+        onClose();
+      }
+      const targetRoute = `/projects/${targetKey}/issues?layout=board`;
+      if (navigateFn) {
+        navigateFn(targetRoute);
+      /* v8 ignore start */
+      } else if (typeof window !== 'undefined') {
+        window.location.assign(targetRoute);
+      }
+      /* v8 ignore stop */
+    },
+    [focusProject, isOpen, onClose, navigateFn],
+  );
+
+  const effectiveWorkspacesForCombobox = useMemo<readonly WorkspaceNavData[]>(() => {
+    if (
+      deduplicatedWorkspaces.length >= 200 &&
+      workspaceLiveQuery.dirty &&
+      workspaceLiveQuery.q.length > 0 &&
+      remoteWorkspaces !== null
+    ) {
+      return remoteWorkspaces;
     }
-    /* v8 ignore stop */
-  };
+    return deduplicatedWorkspaces;
+  }, [deduplicatedWorkspaces, workspaceLiveQuery, remoteWorkspaces]);
+
+  const workspaceComboboxItems = useMemo<readonly InPlaceComboboxItem[]>(
+    () =>
+      effectiveWorkspacesForCombobox.map((ws) => ({
+        id: ws.id || ws.slug || ws.name,
+        name: ws.name,
+        secondaryKey: ws.slug || ws.id,
+        isCurrent: Boolean(ws.is_current),
+        iconType: ws.icon_type ?? 'letters',
+        iconEmoji: ws.icon_emoji,
+        iconUrl: ws.icon_url,
+      })),
+    [effectiveWorkspacesForCombobox],
+  );
+
+  const workspaceFooterActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
+    const actions: InPlaceComboboxAction[] = [];
+    if (isWorkspaceOrServerAdmin) {
+      actions.push({
+        id: 'workspace-settings',
+        label: 'Workspace Settings',
+        icon: '⚙️',
+        testId: 'sidebar-workspace-settings-option',
+        onSelect: () => {
+          if (isOpen && onClose) {
+            onClose();
+          }
+          if (navigateFn) {
+            navigateFn('/workspaces/settings');
+          /* v8 ignore start */
+          } else if (typeof window !== 'undefined') {
+            window.location.assign('/workspaces/settings');
+          }
+          /* v8 ignore stop */
+        },
+      });
+    }
+    if (canCreateWorkspace) {
+      actions.push({
+        id: 'create-workspace',
+        label: 'Create New Workspace',
+        icon: '+',
+        testId: 'sidebar-workspace-create-option',
+        kind: 'create',
+        onSelect: () => {
+          setCreateWorkspaceOpen(true);
+        },
+      });
+    }
+    return actions;
+  }, [isWorkspaceOrServerAdmin, canCreateWorkspace, isOpen, onClose, navigateFn]);
+
+  const handleWorkspaceQueryChange = useCallback((q: string, dirty: boolean): void => {
+    setWorkspaceLiveQuery({ q, dirty });
+  }, []);
+
+  const restoreCollapsedIfNeeded = useCallback(
+    (kind: 'workspace' | 'project', reason: string): void => {
+      if (reason === 'escape') {
+        if (autoExpandedByHotkeyRef.current === kind) {
+          autoExpandedByHotkeyRef.current = null;
+          if (onCollapseSidebar) {
+            onCollapseSidebar();
+          } else {
+            setLocalCollapsed('collapsed');
+            try {
+              localStorage.setItem(SIDEBAR_STORAGE_KEY, 'collapsed');
+            } catch {
+              // Ignore storage errors
+            }
+          }
+        }
+        if (autoOpenedMobileByHotkeyRef.current === kind) {
+          autoOpenedMobileByHotkeyRef.current = null;
+          onClose?.();
+        }
+      } else {
+        if (autoExpandedByHotkeyRef.current === kind) {
+          autoExpandedByHotkeyRef.current = null;
+        }
+        if (autoOpenedMobileByHotkeyRef.current === kind) {
+          autoOpenedMobileByHotkeyRef.current = null;
+        }
+      }
+    },
+    [onCollapseSidebar, onClose],
+  );
+
+  const workspaceCombobox = useInPlaceCombobox({
+    items: workspaceComboboxItems,
+    footerActions: workspaceFooterActions,
+    anchorRef: workspaceSwitcherRef,
+    listRef: workspaceListRef,
+    inputRef: workspaceInputRef,
+    onSelectItem: (item) => {
+      if (isOpen && onClose) {
+        onClose();
+      }
+      void handleSwitchWorkspace(item.id);
+    },
+    onQueryChange: handleWorkspaceQueryChange,
+    onCloseComplete: (reason) => {
+      setRemoteWorkspaces(null);
+      setWorkspaceLiveQuery({ q: '', dirty: false });
+      restoreCollapsedIfNeeded('workspace', reason);
+    },
+  });
+
+  const effectiveProjectsForCombobox = useMemo<readonly ProjectNavData[]>(() => {
+    if (
+      projectsHasMore &&
+      projectLiveQuery.dirty &&
+      projectLiveQuery.q.length > 0 &&
+      remoteProjects !== null
+    ) {
+      return remoteProjects;
+    }
+    return projectList;
+  }, [projectsHasMore, projectLiveQuery, remoteProjects, projectList]);
+
+  const projectComboboxItems = useMemo<readonly InPlaceComboboxItem[]>(
+    () =>
+      effectiveProjectsForCombobox.map((proj) => ({
+        id: proj.key,
+        name: proj.name,
+        secondaryKey: proj.key,
+        isCurrent: activeProject?.key === proj.key,
+        iconType: proj.icon_type ?? 'letters',
+        iconEmoji: proj.icon_emoji,
+        iconUrl: proj.icon_url,
+      })),
+    [effectiveProjectsForCombobox, activeProject?.key],
+  );
+
+  const projectFooterActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
+    if (!canCreateProject) {
+      return [];
+    }
+    return [
+      {
+        id: 'create-project',
+        label: 'Create Project',
+        icon: '+',
+        testId: 'sidebar-project-dropdown-create-btn',
+        kind: 'create',
+        onSelect: () => {
+          setCreateProjectOpen(true);
+        },
+      },
+    ];
+  }, [canCreateProject]);
+
+  const handleProjectQueryChange = useCallback((q: string, dirty: boolean): void => {
+    setProjectLiveQuery({ q, dirty });
+  }, []);
+
+  const projectCombobox = useInPlaceCombobox({
+    items: projectComboboxItems,
+    footerActions: projectFooterActions,
+    anchorRef: projectSwitcherRef,
+    listRef: projectListRef,
+    inputRef: projectInputRef,
+    onSelectItem: (item) => {
+      handleSelectProjectFromSwitcher(item.secondaryKey);
+    },
+    onQueryChange: handleProjectQueryChange,
+    onCloseComplete: (reason) => {
+      setRemoteProjects(null);
+      setProjectLiveQuery({ q: '', dirty: false });
+      setTransientProjectSwitcherOpen(false);
+      restoreCollapsedIfNeeded('project', reason);
+    },
+  });
+
+  useEffect(() => {
+    if (
+      !workspaceCombobox.isOpen ||
+      deduplicatedWorkspaces.length < 200 ||
+      !workspaceLiveQuery.dirty ||
+      workspaceLiveQuery.q.length === 0
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void fetchWorkspacesForSwitcher({
+        q: workspaceLiveQuery.q,
+        limit: 200,
+        signal: controller.signal,
+      })
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setRemoteWorkspaces(items);
+          }
+        })
+        .catch(() => {
+          // Ignore aborted / offline requests
+        });
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    workspaceCombobox.isOpen,
+    deduplicatedWorkspaces.length,
+    workspaceLiveQuery,
+  ]);
+
+  useEffect(() => {
+    if (
+      !projectCombobox.isOpen ||
+      !projectsHasMore ||
+      !projectLiveQuery.dirty ||
+      projectLiveQuery.q.length === 0
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void fetchProjectsForSwitcher({
+        q: projectLiveQuery.q,
+        limit: 500,
+        signal: controller.signal,
+      })
+        .then((result) => {
+          if (!controller.signal.aborted) {
+            setRemoteProjects(result.items);
+          }
+        })
+        .catch(() => {
+          // Ignore aborted / offline requests
+        });
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [projectCombobox.isOpen, projectsHasMore, projectLiveQuery]);
+
+  useOutsideClickDismiss({
+    isOpen: workspaceCombobox.isOpen,
+    refs: [workspaceSwitcherRef],
+    onDismiss: () => {
+      workspaceCombobox.close('outside', false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
+  useOutsideClickDismiss({
+    isOpen: projectCombobox.isOpen,
+    refs: [projectSwitcherRef],
+    onDismiss: () => {
+      projectCombobox.close('outside', false);
+    },
+    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+  });
+
+  useEffect(() => {
+    if (!workspaceCombobox.isOpen && !projectCombobox.isOpen) return;
+    const handleGlobalEscape = (e: globalThis.KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        if (workspaceCombobox.isOpen) {
+          workspaceCombobox.close('escape', true);
+        }
+        if (projectCombobox.isOpen) {
+          projectCombobox.close('escape', true);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalEscape);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalEscape);
+    };
+  }, [workspaceCombobox, projectCombobox]);
+
+  useEffect(() => {
+    const expandSidebarForHotkey = (kind: 'workspace' | 'project'): void => {
+      if (isMobileViewport && !isOpen) {
+        suppressNextMobileAutoFocusRef.current = true;
+        autoOpenedMobileByHotkeyRef.current = kind;
+        onRequestMobileOpen?.();
+      } else if (!isMobileViewport && isDesktopCollapsed) {
+        autoExpandedByHotkeyRef.current = kind;
+        if (onExpandSidebar) {
+          onExpandSidebar();
+        } else {
+          handleToggleCollapse();
+        }
+      }
+    };
+
+    const handleOpenWorkspaceHotkey = (): void => {
+      const prevFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (projectCombobox.isOpen) {
+        projectCombobox.close('toggle', false);
+      }
+      expandSidebarForHotkey('workspace');
+      workspaceCombobox.open(
+        activeWorkspace.name,
+        prevFocus ?? workspaceSwitcherBtnRef.current,
+      );
+    };
+
+    const handleOpenProjectHotkey = (): void => {
+      const hasVisibleTopbarSwitcher =
+        typeof window !== 'undefined' &&
+        window.innerWidth > 767 &&
+        document.querySelector('[data-testid="topbar-project-switcher-btn"]') !== null;
+      if (hasVisibleTopbarSwitcher) {
+        return;
+      }
+      const prevFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (workspaceCombobox.isOpen) {
+        workspaceCombobox.close('toggle', false);
+      }
+      if (!activeProject) {
+        setTransientProjectSwitcherOpen(true);
+      }
+      expandSidebarForHotkey('project');
+      projectCombobox.open(
+        activeProject ? activeProject.name : '',
+        prevFocus ?? projectSwitcherBtnRef.current,
+      );
+    };
+
+    window.addEventListener('kb:open-workspace-switcher', handleOpenWorkspaceHotkey);
+    window.addEventListener('kb:open-project-switcher', handleOpenProjectHotkey);
+    return () => {
+      window.removeEventListener('kb:open-workspace-switcher', handleOpenWorkspaceHotkey);
+      window.removeEventListener('kb:open-project-switcher', handleOpenProjectHotkey);
+    };
+  }, [
+    workspaceCombobox,
+    projectCombobox,
+    isMobileViewport,
+    isOpen,
+    isDesktopCollapsed,
+    onRequestMobileOpen,
+    onExpandSidebar,
+    handleToggleCollapse,
+    activeWorkspace.name,
+    activeProject,
+  ]);
+
+  useEffect(() => {
+    if (isDesktopCollapsed || (isMobileViewport && !isOpen)) {
+      return;
+    }
+    const focusVisibleInput = (): void => {
+      const targetInput = workspaceCombobox.isOpen
+        ? workspaceInputRef.current
+        : projectCombobox.isOpen
+          ? projectInputRef.current
+          : null;
+      if (targetInput && document.activeElement !== targetInput) {
+        targetInput.focus();
+        if (document.activeElement === targetInput) {
+          targetInput.select();
+          targetInput.scrollLeft = 0;
+        }
+      }
+    };
+    focusVisibleInput();
+    const timerFast = setTimeout(focusVisibleInput, 20);
+    const timerAfterTransition = setTimeout(focusVisibleInput, 180);
+    const sidebarEl = sidebarRef.current;
+    const handleTransitionEnd = (e: TransitionEvent): void => {
+      if (e.target === sidebarEl && e.propertyName === 'width') {
+        focusVisibleInput();
+      }
+    };
+    sidebarEl?.addEventListener('transitionend', handleTransitionEnd);
+    return () => {
+      clearTimeout(timerFast);
+      clearTimeout(timerAfterTransition);
+      sidebarEl?.removeEventListener('transitionend', handleTransitionEnd);
+    };
+  }, [
+    isDesktopCollapsed,
+    isMobileViewport,
+    isOpen,
+    workspaceCombobox.isOpen,
+    projectCombobox.isOpen,
+  ]);
 
   const handleOpenWorkspaceAccess = (): void => {
     const activeTargetKey = focusedProjectKey ?? projectKey;
@@ -1281,228 +1590,242 @@ export function Sidebar({
             />
           </button>
 
-          <Link
-            to="/"
-            className="kb-sidebar-workspace-home-link"
-            data-testid="sidebar-workspace-home-link"
-            title={activeWorkspace.name}
-          >
-            <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
-          </Link>
+          {workspaceCombobox.isOpen ? (
+            <div
+              className="kb-sidebar-workspace-home-link"
+              data-testid="sidebar-workspace-combobox-slot"
+            >
+              <input
+                ref={workspaceInputRef}
+                type="text"
+                role="combobox"
+                className="kb-switcher-combobox-input"
+                data-testid="sidebar-workspace-combobox-input"
+                aria-label={`Workspace switcher: ${activeWorkspace.name}`}
+                aria-expanded={workspaceCombobox.isOpen}
+                aria-haspopup="listbox"
+                aria-autocomplete="list"
+                aria-controls={workspaceCombobox.listboxId}
+                aria-activedescendant={workspaceCombobox.activeOptionId}
+                value={workspaceCombobox.inputValue}
+                placeholder={activeWorkspace.name}
+                onChange={(e) => {
+                  workspaceCombobox.handleInputChange(e.target.value);
+                }}
+                onKeyDown={workspaceCombobox.handleInputKeyDown}
+                onBlur={(e) => {
+                  const next = e.relatedTarget;
+                  if (
+                    next instanceof Node &&
+                    !workspaceSwitcherRef.current?.contains(next)
+                  ) {
+                    workspaceCombobox.close('blur', false);
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            <Link
+              to="/"
+              className="kb-sidebar-workspace-home-link"
+              data-testid="sidebar-workspace-home-link"
+              title={activeWorkspace.name}
+            >
+              <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
+            </Link>
+          )}
 
           <button
             ref={workspaceSwitcherBtnRef}
             type="button"
             className="kb-sidebar-workspace-switcher-btn kb-workspace-switcher"
             data-testid="sidebar-workspace-switcher-btn"
-            aria-haspopup="menu"
-            aria-expanded={workspaceDropdownOpen}
+            aria-haspopup="listbox"
+            aria-expanded={workspaceCombobox.isOpen}
             aria-label={`Workspace switcher: ${activeWorkspace.name}`}
             title={`Workspace switcher: ${activeWorkspace.name}`}
+            onMouseDown={(e) => {
+              if (workspaceCombobox.isOpen) {
+                e.preventDefault();
+              }
+            }}
             onClick={() => {
-              setProjectDropdownOpen(false);
-              setWorkspaceDropdownOpen((prev) => !prev);
+              if (projectCombobox.isOpen) {
+                projectCombobox.close('toggle', false);
+              }
+              if (workspaceCombobox.isOpen) {
+                workspaceCombobox.close('toggle', false);
+              } else {
+                workspaceCombobox.open(
+                  activeWorkspace.name,
+                  workspaceSwitcherBtnRef.current,
+                );
+              }
             }}
           >
             <span aria-hidden="true">▾</span>
           </button>
 
-          {workspaceDropdownOpen && (
-            <div
-              className="kb-workspace-dropdown"
-              data-testid="sidebar-workspace-dropdown"
-              role="menu"
-              aria-label="Switch workspace"
-              onKeyDown={(e) => {
-                handleMenuKeyboardNavigation(
-                  e,
-                  () => {
-                    setWorkspaceDropdownOpen(false);
-                  },
-                  workspaceSwitcherBtnRef.current,
-                );
+          {workspaceCombobox.isOpen && (
+            <InPlaceSwitcherDropdown
+              listRef={workspaceListRef}
+              listboxId={workspaceCombobox.listboxId}
+              ariaLabel="Switch workspace"
+              testId="sidebar-workspace-dropdown"
+              showMoreTestId="sidebar-workspace-dropdown-show-more-option"
+              options={workspaceCombobox.options}
+              activeIndex={workspaceCombobox.activeIndex}
+              shouldScroll={workspaceCombobox.shouldScroll}
+              query={workspaceCombobox.inputValue}
+              isFilterDirty={workspaceCombobox.isFilterDirty}
+              emptyMessage="No matching workspaces"
+              getItemTestId={(item) =>
+                `sidebar-workspace-dropdown-item-${item.secondaryKey || item.id}`
+              }
+              onHoverIndex={workspaceCombobox.setActiveIndex}
+              onSelectItem={(item) => {
+                workspaceCombobox.close('select', false);
+                if (isOpen && onClose) {
+                  onClose();
+                }
+                void handleSwitchWorkspace(item.id);
               }}
-            >
-              {deduplicatedWorkspaces.map((ws) => (
-                <button
-                  key={ws.id || ws.slug || ws.name}
-                  type="button"
-                  role="menuitem"
-                  className={`kb-workspace-dropdown-item ${
-                    ws.is_current ? 'kb-workspace-dropdown-item-active' : ''
-                  }`}
-                  onClick={() => void handleSwitchWorkspace(ws.id)}
-                >
-                  <span className="kb-workspace-dropdown-name">
-                    <EntityAvatar
-                      name={ws.name}
-                      iconType={ws.icon_type ?? 'letters'}
-                      iconEmoji={ws.icon_emoji}
-                      iconUrl={ws.icon_url}
-                      size="sm"
-                      testId={`sidebar-workspace-dropdown-avatar-${ws.id || ws.slug}`}
-                    />
-                    <span>{ws.name}</span>
-                  </span>
-                  {ws.is_current && (
-                    <span className="kb-workspace-dropdown-check" aria-hidden="true">
-                      ✓
-                    </span>
-                  )}
-                </button>
-              ))}
-              {deduplicatedWorkspaces.length > 0 && (
-                <div className="kb-workspace-dropdown-divider" />
-              )}
-              {isWorkspaceOrServerAdmin && (
-                <NavLink
-                  to="/workspaces/settings"
-                  role="menuitem"
-                  className="kb-workspace-dropdown-item"
-                  onClick={() => {
-                    setWorkspaceDropdownOpen(false);
-                  }}
-                >
-                  <span className="kb-workspace-dropdown-name">
-                    <span className="kb-sidebar-icon" aria-hidden="true">
-                      ⚙️
-                    </span>
-                    <span>Workspace Settings</span>
-                  </span>
-                </NavLink>
-              )}
-              {canCreateWorkspace && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="kb-workspace-dropdown-create-btn"
-                  onClick={() => {
-                    setWorkspaceDropdownOpen(false);
-                    setCreateWorkspaceOpen(true);
-                  }}
-                >
-                  <span aria-hidden="true">+</span>
-                  <span>Create New Workspace</span>
-                </button>
-              )}
-            </div>
+              onShowMore={workspaceCombobox.expandAll}
+              onSelectAction={(action) => {
+                workspaceCombobox.close('select', false);
+                action.onSelect();
+              }}
+            />
           )}
         </div>
 
-        {/* Row 2: Pinned 52px Project Heading (only when an active project is selected) */}
-        {activeProject && (
+        {/* Row 2: Pinned 52px Project Heading (when active project selected or transient Shift+P open) */}
+        {(activeProject !== null || transientProjectSwitcherOpen) && (
           <div
             className="kb-sidebar-project-bar"
             data-testid="sidebar-project-bar"
             ref={projectSwitcherRef}
           >
-            <Link
-              to={`/projects/${activeProject.key}/issues?layout=board`}
-              className="kb-sidebar-project-link"
-              data-testid="sidebar-project-link"
-              title={activeProject.name}
-            >
-              <EntityAvatar
-                name={activeProject.name}
-                identifier={activeProject.key}
-                iconType={activeProject.icon_type ?? 'letters'}
-                iconEmoji={activeProject.icon_emoji}
-                iconUrl={activeProject.icon_url}
-                size="md"
-                testId="sidebar-project-avatar"
-              />
-              <span className="kb-sidebar-project-name">{activeProject.name}</span>
-            </Link>
+            {projectCombobox.isOpen ? (
+              <div
+                className="kb-sidebar-project-link"
+                data-testid="sidebar-project-combobox-slot"
+              >
+                <EntityAvatar
+                  name={activeProject ? activeProject.name : 'Switch project'}
+                  identifier={activeProject?.key}
+                  iconType={activeProject ? (activeProject.icon_type ?? 'letters') : 'emoji'}
+                  iconEmoji={activeProject ? activeProject.icon_emoji : '📁'}
+                  iconUrl={activeProject?.icon_url}
+                  size="md"
+                  testId="sidebar-project-avatar"
+                />
+                <input
+                  ref={projectInputRef}
+                  type="text"
+                  role="combobox"
+                  className="kb-switcher-combobox-input"
+                  data-testid="sidebar-project-combobox-input"
+                  aria-label="Switch project"
+                  aria-expanded={projectCombobox.isOpen}
+                  aria-haspopup="listbox"
+                  aria-autocomplete="list"
+                  aria-controls={projectCombobox.listboxId}
+                  aria-activedescendant={projectCombobox.activeOptionId}
+                  value={projectCombobox.inputValue}
+                  placeholder={activeProject ? activeProject.name : 'Switch to project...'}
+                  onChange={(e) => {
+                    projectCombobox.handleInputChange(e.target.value);
+                  }}
+                  onKeyDown={projectCombobox.handleInputKeyDown}
+                  onBlur={(e) => {
+                    const next = e.relatedTarget;
+                    if (
+                      next instanceof Node &&
+                      !projectSwitcherRef.current?.contains(next)
+                    ) {
+                      projectCombobox.close('blur', false);
+                    }
+                  }}
+                />
+              </div>
+            ) : activeProject ? (
+              <Link
+                to={`/projects/${activeProject.key}/issues?layout=board`}
+                className="kb-sidebar-project-link"
+                data-testid="sidebar-project-link"
+                title={activeProject.name}
+              >
+                <EntityAvatar
+                  name={activeProject.name}
+                  identifier={activeProject.key}
+                  iconType={activeProject.icon_type ?? 'letters'}
+                  iconEmoji={activeProject.icon_emoji}
+                  iconUrl={activeProject.icon_url}
+                  size="md"
+                  testId="sidebar-project-avatar"
+                />
+                <span className="kb-sidebar-project-name">{activeProject.name}</span>
+              </Link>
+            ) : null}
             <button
               ref={projectSwitcherBtnRef}
               type="button"
               className="kb-sidebar-project-switcher-btn"
               data-testid="sidebar-project-switcher-btn"
-              aria-haspopup="menu"
-              aria-expanded={projectDropdownOpen}
+              aria-haspopup="listbox"
+              aria-expanded={projectCombobox.isOpen}
               aria-label="Switch project"
               title="Switch project"
+              onMouseDown={(e) => {
+                if (projectCombobox.isOpen) {
+                  e.preventDefault();
+                }
+              }}
               onClick={() => {
-                setWorkspaceDropdownOpen(false);
-                setProjectDropdownOpen((prev) => !prev);
+                if (workspaceCombobox.isOpen) {
+                  workspaceCombobox.close('toggle', false);
+                }
+                if (projectCombobox.isOpen) {
+                  projectCombobox.close('toggle', false);
+                } else {
+                  projectCombobox.open(
+                    activeProject ? activeProject.name : '',
+                    projectSwitcherBtnRef.current,
+                  );
+                }
               }}
             >
               <span aria-hidden="true">▾</span>
             </button>
 
-            {projectDropdownOpen && (
-              <div
-                className="kb-project-dropdown"
-                data-testid="sidebar-project-dropdown"
-                role="menu"
-                aria-label="Switch project"
-                onKeyDown={(e) => {
-                  handleMenuKeyboardNavigation(
-                    e,
-                    () => {
-                      setProjectDropdownOpen(false);
-                    },
-                    projectSwitcherBtnRef.current,
-                  );
+            {projectCombobox.isOpen && (
+              <InPlaceSwitcherDropdown
+                listRef={projectListRef}
+                listboxId={projectCombobox.listboxId}
+                ariaLabel="Switch project"
+                testId="sidebar-project-dropdown"
+                showMoreTestId="sidebar-project-dropdown-show-more-option"
+                options={projectCombobox.options}
+                activeIndex={projectCombobox.activeIndex}
+                shouldScroll={projectCombobox.shouldScroll}
+                query={projectCombobox.inputValue}
+                isFilterDirty={projectCombobox.isFilterDirty}
+                emptyMessage="No accessible projects"
+                getItemTestId={(item) =>
+                  `sidebar-project-dropdown-item-${item.secondaryKey}`
+                }
+                onHoverIndex={projectCombobox.setActiveIndex}
+                onSelectItem={(item) => {
+                  projectCombobox.close('select', false);
+                  handleSelectProjectFromSwitcher(item.secondaryKey);
                 }}
-              >
-                {projectList.map((proj) => {
-                  const isSelected = activeProject.key === proj.key;
-                  return (
-                    <button
-                      key={proj.key}
-                      type="button"
-                      role="menuitem"
-                      className={`kb-project-dropdown-item ${
-                        isSelected ? 'kb-project-dropdown-item-active' : ''
-                      }`}
-                      data-testid={`sidebar-project-dropdown-item-${proj.key}`}
-                      onClick={() => {
-                        handleSelectProjectFromSwitcher(proj.key);
-                      }}
-                    >
-                      <span className="kb-project-dropdown-name">
-                        <EntityAvatar
-                          name={proj.name}
-                          identifier={proj.key}
-                          iconType={proj.icon_type ?? 'letters'}
-                          iconEmoji={proj.icon_emoji}
-                          iconUrl={proj.icon_url}
-                          size="sm"
-                          testId={`sidebar-project-dropdown-avatar-${proj.key}`}
-                        />
-                        <span>{proj.name}</span>
-                      </span>
-                      {isSelected && (
-                        <span className="kb-project-dropdown-check" aria-hidden="true">
-                          ✓
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-                {projectList.length === 0 && !canCreateProject && (
-                  <div className="kb-project-dropdown-empty">No accessible projects</div>
-                )}
-                {projectList.length > 0 && canCreateProject && (
-                  <div className="kb-workspace-dropdown-divider" />
-                )}
-                {canCreateProject && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="kb-project-dropdown-create-btn"
-                    data-testid="sidebar-project-dropdown-create-btn"
-                    onClick={() => {
-                      setProjectDropdownOpen(false);
-                      setCreateProjectOpen(true);
-                    }}
-                  >
-                    <span aria-hidden="true">+</span>
-                    <span>Create Project</span>
-                  </button>
-                )}
-              </div>
+                onShowMore={projectCombobox.expandAll}
+                onSelectAction={(action) => {
+                  projectCombobox.close('select', false);
+                  action.onSelect();
+                }}
+              />
             )}
           </div>
         )}

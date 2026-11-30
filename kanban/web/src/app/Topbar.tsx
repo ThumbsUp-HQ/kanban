@@ -88,6 +88,7 @@ export interface TopbarProps {
   projectIconEmoji?: string | null | undefined;
   projectIconUrl?: string | null | undefined;
   projects?: readonly BreadcrumbProjectItem[] | undefined;
+  projectsHasMore?: boolean | undefined;
   onCreateProject?: (() => void) | undefined;
   currentSection?: string | undefined;
   issueCount?: number | null | undefined;
@@ -125,6 +126,7 @@ export function Topbar({
   projectIconEmoji,
   projectIconUrl,
   projects,
+  projectsHasMore,
   onCreateProject,
   currentSection = 'Work Items',
   issueCount,
@@ -339,6 +341,7 @@ export function Topbar({
           projectIconEmoji={projectIconEmoji}
           projectIconUrl={projectIconUrl}
           projects={projects}
+          projectsHasMore={projectsHasMore}
           canCreateProject={canCreateProject}
           onCreateProject={onCreateProject}
           currentSection={currentSection}

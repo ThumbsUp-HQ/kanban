@@ -289,4 +289,41 @@ describe('shortcuts', () => {
       vi.stubGlobal('navigator', origNav);
     }
   });
+
+  it('KAN-575: rejects unexpected modifiers on Mod, Shift+W/Shift+P, and single-key shortcuts while preserving ?', () => {
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'W', shiftKey: true }), 'Shift+W')).toBe(true);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'P', shiftKey: true }), 'Shift+P')).toBe(true);
+
+    // Ctrl/Cmd/Alt must never trigger Shift+W, Shift+P, or plain W/P/C
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true }), 'Shift+W')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'W', ctrlKey: true, shiftKey: true }), 'Shift+W')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'w', metaKey: true }), 'Shift+W')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'w', altKey: true }), 'Shift+W')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true }), 'Shift+P')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'P', metaKey: true, shiftKey: true }), 'Shift+P')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'p', altKey: true }), 'Shift+P')).toBe(false);
+
+    // Shift+C / Shift+P must not misfire plain 'C' / 'P'
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'C', shiftKey: true }), 'C')).toBe(false);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'c' }), 'C')).toBe(true);
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'P', shiftKey: true }), 'p')).toBe(false);
+
+    // Mod+K rejects unexpected Shift/Alt or simultaneous Ctrl+Meta
+    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    expect(
+      matchesCombo(
+        new KeyboardEvent('keydown', { key: 'K', metaKey: isMac, ctrlKey: !isMac, shiftKey: true }),
+        'Mod+K',
+      ),
+    ).toBe(false);
+    expect(
+      matchesCombo(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true }),
+        'Mod+K',
+      ),
+    ).toBe(false);
+
+    // '?' produced via Shift+/ still matches '?'
+    expect(matchesCombo(new KeyboardEvent('keydown', { key: '?', shiftKey: true }), '?')).toBe(true);
+  });
 });

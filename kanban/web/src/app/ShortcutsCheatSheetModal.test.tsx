@@ -21,6 +21,10 @@ describe('ShortcutsCheatSheetModal', () => {
     expect(screen.getByText('Actions')).toBeDefined();
 
     expect(screen.getByText('Open command palette & hybrid search')).toBeDefined();
+    expect(screen.getByText('Shift+W')).toBeDefined();
+    expect(screen.getByText('Switch workspace')).toBeDefined();
+    expect(screen.getByText('Shift+P')).toBeDefined();
+    expect(screen.getByText('Switch project')).toBeDefined();
     expect(screen.getByText('Toggle sidebar navigation rail')).toBeDefined();
     expect(screen.getByText('Quick create new work item')).toBeDefined();
   });

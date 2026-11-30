@@ -1198,11 +1198,11 @@ describe('Phase 5 Branch Coverage Booster', () => {
       });
 
       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
-      const secWsItem = screen.getByRole('menuitem', { name: /Sec WS/i });
+      const secWsItem = screen.getByRole('option', { name: /Sec WS/i });
       fireEvent.click(secWsItem);
 
       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
-      fireEvent.click(screen.getByRole('menuitem', { name: /Create New Workspace/i }));
+      fireEvent.click(screen.getByRole('option', { name: /Create New Workspace/i }));
       expect(screen.getByRole('dialog', { name: 'Create New Workspace' })).toBeDefined();
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -1895,7 +1895,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
       fireEvent.mouseUp(document.body);
 
       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
-      fireEvent.click(screen.getByRole('menuitem', { name: /Create New Workspace/i }));
+      fireEvent.click(screen.getByRole('option', { name: /Create New Workspace/i }));
       fireEvent.change(screen.getByLabelText(/Workspace Name/i), {
         target: { value: 'New WS' },
       });

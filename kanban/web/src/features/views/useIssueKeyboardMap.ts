@@ -281,7 +281,7 @@ export function useIssueKeyboardMap({
         return;
       }
 
-      if (lowerKey === 'p') {
+      if (lowerKey === 'p' && !e.shiftKey) {
         e.preventDefault();
         onOpenFieldPopover?.('priority', activeIssue, anchorRect);
         return;

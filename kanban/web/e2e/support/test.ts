@@ -104,6 +104,7 @@ export async function testGuardFixture(
       },
     },
     'GET /api/v1/projects': { json: [] },
+    'GET /api/v1/projects/autocomplete': { json: { items: [], has_more: false, total_count: 0 } },
     'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
     'GET /api/v1/media-proxy': {
       status: 200,

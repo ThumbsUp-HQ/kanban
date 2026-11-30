@@ -171,6 +171,50 @@ export async function mockApi(page: Page, handlers: MockHandlers): Promise<MockR
       }
     }
 
+    if (!matched && method === 'GET' && pathname === '/api/v1/projects/autocomplete' && handlers['GET /api/v1/projects']) {
+      matched = true;
+      const legacyHandler = handlers['GET /api/v1/projects'];
+      const reqObj: MockRequest = {
+        method,
+        path: pathname,
+        body,
+        headers,
+        params: {},
+      };
+      const legacyResponse = typeof legacyHandler === 'function' ? legacyHandler(reqObj) : legacyHandler;
+      const legacyPayload =
+        legacyResponse.json !== undefined
+          ? legacyResponse.json
+          : typeof legacyResponse === 'object' &&
+              !('body' in legacyResponse) &&
+              !('status' in legacyResponse)
+            ? legacyResponse
+            : [];
+      const rawItems = Array.isArray(legacyPayload)
+        ? legacyPayload
+        : (legacyPayload as { items?: unknown[] }).items ?? [];
+      const qFilter = url.searchParams.get('q')?.trim().toLowerCase() ?? '';
+      const filtered = qFilter
+        ? rawItems.filter((item) => {
+            if (!item || typeof item !== 'object') return false;
+            const rec = item as { name?: unknown; identifier?: unknown; key?: unknown };
+            const name = typeof rec.name === 'string' ? rec.name.toLowerCase() : '';
+            const ident = typeof rec.identifier === 'string' ? rec.identifier.toLowerCase() : '';
+            const key = typeof rec.key === 'string' ? rec.key.toLowerCase() : '';
+            return name.includes(qFilter) || ident.includes(qFilter) || key.includes(qFilter);
+          })
+        : rawItems;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          items: filtered,
+          has_more: false,
+          total_count: filtered.length,
+        }),
+      });
+    }
+
     if (!matched) {
       recorder.unmatchedCalls.push({ method, path: pathname });
       await route.fulfill({

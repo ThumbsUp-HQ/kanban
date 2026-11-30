@@ -25,6 +25,8 @@ interface ShortcutEntry {
 function getShortcutsList(modKeyLabel: 'Cmd+K' | 'Ctrl+K'): readonly ShortcutEntry[] {
   return [
     { combo: modKeyLabel, description: 'Open command palette & hybrid search', category: 'Navigation' },
+    { combo: 'Shift+W', description: 'Switch workspace', category: 'Navigation' },
+    { combo: 'Shift+P', description: 'Switch project', category: 'Navigation' },
     { combo: '[', description: 'Toggle sidebar navigation rail', category: 'Navigation' },
     { combo: '?', description: 'Open keyboard shortcuts cheat sheet', category: 'Navigation' },
     { combo: 'Esc', description: 'Close open dialog, drawer, or palette', category: 'Navigation' },

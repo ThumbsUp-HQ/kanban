@@ -9,7 +9,8 @@
   padding: 0;
   box-sizing: border-box;
   overflow: hidden;
-  transition: width 160ms ease, min-width 160ms ease, padding 160ms ease, visibility 160ms ease;
+  visibility: visible;
+  transition: width 160ms ease, min-width 160ms ease, padding 160ms ease;
   z-index: 20;
 }
 
@@ -33,6 +34,7 @@
 /* Row 1: Pinned 52px Workspace Heading */
 .kb-sidebar-workspace-bar {
   position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: var(--space-2, 8px);
