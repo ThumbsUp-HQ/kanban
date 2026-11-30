@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.bootstrap import _to_asyncpg_kwargs, bootstrap_cluster
+from database.bootstrap import BOOTSTRAP_DIR, _to_asyncpg_kwargs, bootstrap_cluster
 from database.testing.pg_harness import build_dsn
 from database.tests.conftest import bind_ctx
 
@@ -103,31 +103,53 @@ async def test_04_security_kanban_app_restrictions(app_session: AsyncSession) ->
 
 
 async def test_05_security_bootstrap_attribute_reassertion() -> None:
-    """Verify bootstrap_cluster downgrades pre-existing compromised roles."""
+    """Verify bootstrap_cluster downgrades compromised roles without xdist RLS races."""
     socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
     user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
     superuser_dsn = build_dsn(database="postgres", host=socket_dir, user=user)
+    roles_sql = (BOOTSTRAP_DIR / "roles.sql").read_text(encoding="utf-8")
 
-    # Artificially grant BYPASSRLS to kanban_app
+    # 1. Verify kanban_app BYPASSRLS downgrade inside an uncommitted MVCC transaction
+    # so concurrent pytest-xdist workers never observe kanban_app with BYPASSRLS=true.
     conn = await asyncpg.connect(user=user, database="postgres", host=socket_dir)
     try:
-        await conn.execute("ALTER ROLE kanban_app BYPASSRLS")
-        compromised = await conn.fetchval(
-            "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'kanban_app'"
+        tx = conn.transaction()
+        await tx.start()
+        try:
+            await conn.execute("ALTER ROLE kanban_app BYPASSRLS")
+            compromised = await conn.fetchval(
+                "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'kanban_app'"
+            )
+            assert compromised is True
+            await conn.execute(roles_sql)
+            downgraded = await conn.fetchval(
+                "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'kanban_app'"
+            )
+            assert downgraded is False
+        finally:
+            await tx.rollback()
+
+        # 2. Verify end-to-end bootstrap_cluster() downgrades NOLOGIN kb_infra_owner CREATEDB
+        await conn.execute("ALTER ROLE kb_infra_owner CREATEDB")
+        infra_compromised = await conn.fetchval(
+            "SELECT rolcreatedb FROM pg_roles WHERE rolname = 'kb_infra_owner'"
         )
-        assert compromised is True
+        assert infra_compromised is True
     finally:
         await conn.close()
 
-    # Re-run bootstrap_cluster
     await bootstrap_cluster(superuser_dsn)
 
     conn = await asyncpg.connect(user=user, database="postgres", host=socket_dir)
     try:
-        reasserted = await conn.fetchval(
+        infra_reasserted = await conn.fetchval(
+            "SELECT rolcreatedb FROM pg_roles WHERE rolname = 'kb_infra_owner'"
+        )
+        app_reasserted = await conn.fetchval(
             "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'kanban_app'"
         )
-        assert reasserted is False
+        assert infra_reasserted is False
+        assert app_reasserted is False
     finally:
         await conn.close()
 

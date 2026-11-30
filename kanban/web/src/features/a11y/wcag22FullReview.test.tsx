@@ -215,30 +215,30 @@ describe('WCAG 2.2 AA Full Review and Remediation Suite (KAN-315)', () => {
         fireEvent.click(switcher);
       }
 
-      const dropdown = screen.getByRole('menu');
+      const combobox = screen.getByRole('combobox', { name: /Workspace switcher/i });
+      const dropdown = screen.getByRole('listbox', { name: /Switch workspace/i });
       expect(dropdown).toBeDefined();
 
-      const menuItems = dropdown.querySelectorAll<HTMLElement>('[role="menuitem"]');
-      expect(menuItems.length).toBeGreaterThan(0);
+      const optionItems = dropdown.querySelectorAll<HTMLElement>('[role="option"]');
+      expect(optionItems.length).toBeGreaterThan(0);
 
       // Checkmark in active item must have aria-hidden="true"
-      const checkmark = dropdown.querySelector('.kb-workspace-dropdown-check');
+      const checkmark = dropdown.querySelector('.kb-switcher-option-check');
       if (checkmark) {
         expect(checkmark.getAttribute('aria-hidden')).toBe('true');
       }
 
-      // Keyboard navigation with ArrowDown, Home, End
-      fireEvent.keyDown(dropdown, { key: 'ArrowDown' });
-      fireEvent.keyDown(dropdown, { key: 'End' });
-      expect(document.activeElement).toBe(menuItems[menuItems.length - 1]);
+      // Keyboard navigation with ArrowDown, ArrowUp updates aria-activedescendant while keeping focus on combobox
+      fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+      expect(combobox.getAttribute('aria-activedescendant')).toBeTruthy();
 
-      fireEvent.keyDown(dropdown, { key: 'Home' });
-      expect(document.activeElement).toBe(menuItems[0]);
+      fireEvent.keyDown(combobox, { key: 'ArrowUp' });
+      expect(combobox.getAttribute('aria-activedescendant')).toBeTruthy();
 
       // Escape closes dropdown
-      fireEvent.keyDown(dropdown, { key: 'Escape' });
+      fireEvent.keyDown(combobox, { key: 'Escape' });
       await waitFor(() => {
-        expect(screen.queryByRole('menu')).toBeNull();
+        expect(screen.queryByRole('listbox', { name: /Switch workspace/i })).toBeNull();
       });
     });
   });
