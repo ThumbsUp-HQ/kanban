@@ -1,0 +1,83 @@
+{
+  "projects_autocomplete_q_S10": {
+    "request": "GET /api/v1/projects/autocomplete?q=S10",
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "01a229bb-4418-7e00-8716-802544e63dd2",
+          "workspace_id": "01a229bb-4403-73d6-a54a-006b3dfa3ad2",
+          "identifier": "S101DL",
+          "name": "S101DL Delivery Line",
+          "icon_type": "letters",
+          "icon_emoji": null,
+          "icon_url": null
+        },
+        {
+          "id": "01a229bb-441e-7fa9-9a44-2ffae524944c",
+          "workspace_id": "01a229bb-4403-73d6-a54a-006b3dfa3ad2",
+          "identifier": "S102DL",
+          "name": "S102DL Delivery Line",
+          "icon_type": "letters",
+          "icon_emoji": null,
+          "icon_url": null
+        },
+        {
+          "id": "01a229bb-4421-7ac7-9ce9-9c8c4181dea8",
+          "workspace_id": "01a229bb-4403-73d6-a54a-006b3dfa3ad2",
+          "identifier": "S103DL",
+          "name": "S103DL Delivery Line",
+          "icon_type": "letters",
+          "icon_emoji": null,
+          "icon_url": null
+        }
+      ],
+      "has_more": false,
+      "total_count": 3
+    }
+  },
+  "workspaces_q_G": {
+    "request": "GET /api/v1/workspaces?q=G",
+    "status": 200,
+    "body": [
+      {
+        "id": "01a229bb-4406-79d4-8ce7-43a7c9330065",
+        "name": "Engineering",
+        "slug": "engineering",
+        "is_current": false,
+        "role": "SERVER_ADMIN",
+        "icon_type": "letters",
+        "icon_emoji": null,
+        "icon_url": null
+      },
+      {
+        "id": "01a229bb-4403-73d6-a54a-006b3dfa3ad2",
+        "name": "General",
+        "slug": "general",
+        "is_current": true,
+        "role": "SERVER_ADMIN",
+        "icon_type": "letters",
+        "icon_emoji": null,
+        "icon_url": null
+      }
+    ]
+  },
+  "single_query_scale_proof_155_projects": {
+    "limit_150": {
+      "request": "GET /api/v1/projects/autocomplete?limit=150",
+      "status": 200,
+      "returned_count": 150,
+      "total_count": 155,
+      "has_more": true,
+      "project_select_sql_count": 1
+    },
+    "limit_200": {
+      "request": "GET /api/v1/projects/autocomplete?limit=200",
+      "status": 200,
+      "returned_count": 155,
+      "total_count": 155,
+      "has_more": false,
+      "project_select_sql_count": 1
+    }
+  }
+}

@@ -1,0 +1,81 @@
+=== CMD: make check ===
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+3253 files already formatted
+uv run mypy
+Success: no issues found in 1421 source files
+uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1248 files, 4759 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (61 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 88 migrations valid. Single head: p6_26_entity_icons_and_general_ws
+MAKE_CHECK_EXIT=0
+
+=== CMD: pnpm --dir kanban/web check:api ===
+
+> @kanban/web@0.1.0 check:api /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/kanban/web
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/kanban/web/src/api/schema.gen.ts [676.3ms]
+CHECK_API_EXIT=0
+
+=== CMD: pnpm --dir kanban/web typecheck ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/kanban/web
+> tsc -b --noEmit
+
+TYPECHECK_EXIT=0
+
+=== CMD: pnpm --dir kanban/web lint ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/kanban/web
+> eslint . --max-warnings 0
+
+LINT_EXIT=0
+
+=== CMD: pnpm --dir kanban/web build ===
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 776 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.31 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-DwGJvzb7.css            715.66 kB │ gzip: 100.17 kB
+dist/assets/index-KkzSX8bf.js           3,305.98 kB │ gzip: 917.78 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.39s
+BUILD_EXIT=0

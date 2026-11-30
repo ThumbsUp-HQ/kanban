@@ -1,0 +1,30 @@
+=== CMD: uv run coverage run -m pytest kanban/tests/api/test_projects.py kanban/tests/api/test_workspaces_api.py kanban/tests/api/test_entity_icons.py kanban/tests/api/test_workspace_settings.py kanban/tests/test_export_openapi.py kanban/tests/test_feature_comparison_parity.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/subagent-Engineer-for-KAN-574-Switcher-Autocomplete-API-self-3bd73b2a
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 73 items
+
+kanban/tests/api/test_projects.py ...................                    [ 26%]
+kanban/tests/api/test_workspaces_api.py ...........                      [ 41%]
+kanban/tests/api/test_entity_icons.py .......                            [ 50%]
+kanban/tests/api/test_workspace_settings.py ..............               [ 69%]
+kanban/tests/test_export_openapi.py ...............                      [ 90%]
+kanban/tests/test_feature_comparison_parity.py .......                   [100%]
+
+======================== 73 passed in 170.30s (0:02:50) ========================
+PYTEST_EXIT=0
+
+=== CMD: uv run coverage report -m --include="kanban/api/v1/projects.py,kanban/services/projects.py,kanban/api/v1/schemas/projects.py,kanban/api/v1/workspaces.py,kanban/services/query_filter.py" ===
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+kanban/api/v1/projects.py             111      3      2      1    96%   291, 296-297
+kanban/api/v1/schemas/projects.py      97      0      2      0   100%
+kanban/api/v1/workspaces.py           362     15    110     30    90%   244, 304, 350, 353, 362, 378, 387, 416-417, 442, 446, 468->exit, 525, 537->540, 549->565, 557, 771->786, 779->786, 786->788, 788->790, 790->792, 792->794, 794->796, 796->798, 798->800, 800->802, 802->804, 804->806, 806->809, 809->823, 899, 1056
+kanban/services/projects.py           243      3     74      2    98%   320, 514-518
+kanban/services/query_filter.py        19      0      8      0   100%
+-------------------------------------------------------------------------------
+TOTAL                                 832     21    196     33    95%
+COVERAGE_EXIT=0

@@ -1,0 +1,1493 @@
+diff --git a/README.md b/README.md
+index d7e6e021..1bedfa36 100644
+--- a/README.md
++++ b/README.md
+@@ -173,7 +173,7 @@ flowchart LR
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+ | **`database/`** | 92 SQLAlchemy 2.0 models, 88 Alembic single-head migrations / SQL up files, Universal Object Graph, SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+-| **`kanban/`** | FastAPI app (`299` paths, `403` operations, `394` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
++| **`kanban/`** | FastAPI app (`300` paths, `404` operations, `396` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools; 24 standard suite), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` LOD YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Sparkle FIM (`<150ms` p95), `cli_pipe` & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, zero-shell `execve`, `kanban-agent validate-*` offline test workbench |
+ 
+diff --git a/kanban/api/v1/projects.py b/kanban/api/v1/projects.py
+index 8d8519a3..3b3dd586 100644
+--- a/kanban/api/v1/projects.py
++++ b/kanban/api/v1/projects.py
+@@ -13,6 +13,7 @@ from kanban.api.problems import not_found
+ from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.projects import (
+     ModuleDefaultsPut,
++    ProjectAutocompleteResponse,
+     ProjectCreate,
+     ProjectList,
+     ProjectMemberAdd,
+@@ -68,6 +69,21 @@ async def list_projects(
+     return await svc.list_projects(session, caller, cursor=cursor, limit=limit)
+ 
+ 
++@router.get(
++    "/autocomplete",
++    response_model=ProjectAutocompleteResponse,
++    summary="Autocomplete readable projects",
++)
++async def autocomplete_projects(
++    caller: Caller,
++    session: Session,
++    q: Annotated[str | None, Query(max_length=120)] = None,
++    limit: Annotated[int, Query(ge=1, le=500)] = 200,
++) -> ProjectAutocompleteResponse:
++    """Return lightweight RLS-visible projects matching optional substring ``q``."""
++    return await svc.autocomplete_projects(session, caller, q=q, limit=limit)
++
++
+ @router.get("/{project_ref}", response_model=ProjectResponse, summary="Get a project")
+ async def get_project(project_ref: str, caller: Caller, session: Session) -> ProjectResponse:
+     """Return detailed project metadata.
+diff --git a/kanban/api/v1/schemas/projects.py b/kanban/api/v1/schemas/projects.py
+index 830bb46b..01482c23 100644
+--- a/kanban/api/v1/schemas/projects.py
++++ b/kanban/api/v1/schemas/projects.py
+@@ -224,3 +224,42 @@ class ProjectList(BaseModel):
+     next_cursor: str | None = Field(
+         default=None, description="Opaque keyset cursor for fetching the next page"
+     )
++
++
++class ProjectAutocompleteItem(BaseModel):
++    """Lightweight project item returned by ``GET /api/v1/projects/autocomplete``."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    id: uuid.UUID = Field(description="Unique project UUID identifier")
++    workspace_id: uuid.UUID = Field(description="Owning workspace UUID")
++    identifier: str = Field(description="Project uppercase identifier slug (e.g. KAN)")
++    name: str = Field(description="Project human-readable display name")
++    icon_type: Literal["letters", "emoji", "image"] = Field(
++        default="letters",
++        description="Project icon mode ('letters', 'emoji', or 'image')",
++    )
++    icon_emoji: str | None = Field(
++        default=None,
++        description="Single grapheme emoji when icon_type is 'emoji'",
++    )
++    icon_url: str | None = Field(
++        default=None,
++        description="Cache-busted icon endpoint URL when icon_type is 'image'",
++    )
++
++
++class ProjectAutocompleteResponse(BaseModel):
++    """Response payload for ``GET /api/v1/projects/autocomplete``."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    items: list[ProjectAutocompleteItem] = Field(
++        description="Matching projects visible to the calling principal"
++    )
++    has_more: bool = Field(
++        description="Whether additional matching projects exist beyond the returned items"
++    )
++    total_count: int = Field(
++        description="Total number of matching projects visible to the calling principal"
++    )
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index c219e183..70dd9247 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -7,9 +7,9 @@ from __future__ import annotations
+ import logging
+ import re
+ import uuid
+-from typing import TYPE_CHECKING, Annotated, Literal, Self
++from typing import TYPE_CHECKING, Annotated, Literal, Protocol, Self
+ 
+-from fastapi import APIRouter, Depends, Request, Response, status
++from fastapi import APIRouter, Depends, Query, Request, Response, status
+ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+ from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # FastAPI dependency
+@@ -55,6 +55,7 @@ from kanban.services.entity_icons import (
+     read_icon_stream,
+     resolve_icon_fields,
+ )
++from kanban.services.query_filter import build_ilike_substring_pattern
+ 
+ if TYPE_CHECKING:
+     from kanban.auth.sessions.service import SessionService
+@@ -139,6 +140,57 @@ class SwitchWorkspaceResponse(BaseModel):
+     csrf_token: str | None = None
+ 
+ 
++class _WorkspaceRow(Protocol):
++    """Minimal workspace row shape returned by SQL queries."""
++
++    id: uuid.UUID
++    name: str
++    slug: str
++
++
++def _row_to_workspace_response(
++    row: _WorkspaceRow,
++    *,
++    is_current: bool,
++    role: str | None = None,
++) -> WorkspaceResponse:
++    """Build a ``WorkspaceResponse`` from a workspace DB row."""
++    ws_id = row.id
++    icon_type = coerce_icon_type(getattr(row, "icon_type", "letters"))
++    return WorkspaceResponse(
++        id=ws_id,
++        name=row.name,
++        slug=row.slug,
++        is_current=is_current,
++        role=role,
++        icon_type=icon_type,
++        icon_emoji=getattr(row, "icon_emoji", None),
++        icon_url=build_entity_icon_url(
++            "workspaces",
++            ws_id,
++            icon_type,
++            getattr(row, "icon_sha256", None),
++        ),
++    )
++
++
++async def _fetch_current_workspace_row(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    pattern: str | None,
++) -> _WorkspaceRow | None:
++    """Fetch current workspace row when present and matching optional ``pattern``."""
++    sql = (
++        "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
++        "FROM workspaces WHERE id = :ws_id"
++    )
++    params: dict[str, object] = {"ws_id": workspace_id}
++    if pattern is not None:
++        sql += " AND (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\')"
++        params["pat"] = pattern
++    return (await session.execute(text(sql), params)).first()
++
++
+ @router.get(
+     "",
+     response_model=list[WorkspaceResponse],
+@@ -148,93 +200,50 @@ async def list_workspaces_endpoint(
+     caller: Annotated[PrincipalContext, Depends(get_principal)],
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+     request: Request,
++    q: Annotated[str | None, Query(max_length=120)] = None,
++    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+ ) -> list[WorkspaceResponse]:
+     """List all workspaces accessible to the authenticated principal."""
++    pattern = build_ilike_substring_pattern(q)
++    boundary = caller.credential_boundary
++    current_allowed = boundary is None or boundary.allows_workspace(caller.workspace_id)
+     session_factory = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+-        res = await session.execute(
+-            text(
+-                "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
+-                "FROM workspaces WHERE id = :ws_id"
+-            ),
+-            {"ws_id": caller.workspace_id},
++        if not current_allowed or limit <= 0:
++            return []
++        row = await _fetch_current_workspace_row(session, caller.workspace_id, pattern)
++        return [_row_to_workspace_response(row, is_current=True)] if row else []
++
++    list_sql = (
++        "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256 "
++        "FROM kb_auth_list_user_workspaces(:p_id)"
++    )
++    list_params: dict[str, object] = {"p_id": caller.principal_id}
++    if pattern is not None:
++        list_sql += (
++            " WHERE (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\') "
++            "ORDER BY name ASC, slug ASC, id ASC"
+         )
+-        row = res.first()
+-        if row:
+-            icon_type = coerce_icon_type(getattr(row, "icon_type", "letters"))
+-            icon_emoji = getattr(row, "icon_emoji", None)
+-            icon_sha256 = getattr(row, "icon_sha256", None)
+-            return [
+-                WorkspaceResponse(
+-                    id=row.id,
+-                    name=row.name,
+-                    slug=row.slug,
+-                    is_current=True,
+-                    icon_type=icon_type,
+-                    icon_emoji=icon_emoji,
+-                    icon_url=build_entity_icon_url("workspaces", row.id, icon_type, icon_sha256),
+-                )
+-            ]
+-        return []
++        list_params["pat"] = pattern
+ 
+-    res = await session.execute(
+-        text(
+-            "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256 "
+-            "FROM kb_auth_list_user_workspaces(:p_id)"
+-        ),
+-        {"p_id": caller.principal_id},
+-    )
+-    workspaces = [
+-        WorkspaceResponse(
+-            id=row.id,
+-            name=row.name,
+-            slug=row.slug,
++    res = await session.execute(text(list_sql), list_params)
++    workspaces: list[WorkspaceResponse] = [
++        _row_to_workspace_response(
++            row,
+             is_current=(row.id == caller.workspace_id),
+             role=row.role,
+-            icon_type=coerce_icon_type(getattr(row, "icon_type", "letters")),
+-            icon_emoji=getattr(row, "icon_emoji", None),
+-            icon_url=build_entity_icon_url(
+-                "workspaces",
+-                row.id,
+-                coerce_icon_type(getattr(row, "icon_type", "letters")),
+-                getattr(row, "icon_sha256", None),
+-            ),
+         )
+         for row in res.fetchall()
++        if boundary is None or boundary.allows_workspace(row.id)
+     ]
+ 
+     found_ids = {w.id for w in workspaces}
+-    if caller.workspace_id not in found_ids:
+-        curr_row = (
+-            await session.execute(
+-                text(
+-                    "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
+-                    "FROM workspaces WHERE id = :ws_id"
+-                ),
+-                {"ws_id": caller.workspace_id},
+-            )
+-        ).first()
++    if caller.workspace_id not in found_ids and current_allowed:
++        curr_row = await _fetch_current_workspace_row(session, caller.workspace_id, pattern)
+         if curr_row:
+-            icon_type = coerce_icon_type(getattr(curr_row, "icon_type", "letters"))
+-            icon_emoji = getattr(curr_row, "icon_emoji", None)
+-            icon_sha256 = getattr(curr_row, "icon_sha256", None)
+-            workspaces.insert(
+-                0,
+-                WorkspaceResponse(
+-                    id=curr_row.id,
+-                    name=curr_row.name,
+-                    slug=curr_row.slug,
+-                    is_current=True,
+-                    role=None,
+-                    icon_type=icon_type,
+-                    icon_emoji=icon_emoji,
+-                    icon_url=build_entity_icon_url(
+-                        "workspaces", curr_row.id, icon_type, icon_sha256
+-                    ),
+-                ),
+-            )
++            workspaces.insert(0, _row_to_workspace_response(curr_row, is_current=True, role=None))
+ 
+-    return workspaces
++    return workspaces[:limit]
+ 
+ 
+ @router.post(
+diff --git a/kanban/services/projects.py b/kanban/services/projects.py
+index cd04eff9..a03b21cf 100644
+--- a/kanban/services/projects.py
++++ b/kanban/services/projects.py
+@@ -22,12 +22,22 @@ import uuid
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Final
+ 
+-from sqlalchemy import delete, func, select, text
++from sqlalchemy import and_, delete, func, or_, select, text
+ from sqlalchemy.exc import IntegrityError
+ 
+-from database.models import Module, Project, ProjectModuleDefault, Workspace, WorkspaceSettings
++from database.models import (
++    Module,
++    ObjectKind,
++    ObjectRecord,
++    Project,
++    ProjectModuleDefault,
++    Workspace,
++    WorkspaceSettings,
++)
+ from kanban.api.problems import ProblemException, not_found
+ from kanban.api.v1.schemas.projects import (
++    ProjectAutocompleteItem,
++    ProjectAutocompleteResponse,
+     ProjectList,
+     ProjectMemberAdd,
+     ProjectMemberResponse,
+@@ -43,7 +53,12 @@ from kanban.security.permissions import (
+     require_capability,
+ )
+ from kanban.services.activity import ActivityEventType, JSONValue, record_activity
+-from kanban.services.entity_icons import build_entity_icon_url, resolve_icon_fields
++from kanban.services.entity_icons import (
++    build_entity_icon_url,
++    coerce_icon_type,
++    resolve_icon_fields,
++)
++from kanban.services.query_filter import build_ilike_substring_pattern
+ from kanban.workflows.default_hooks import materialize_default_workflow_hooks
+ 
+ if TYPE_CHECKING:
+@@ -339,6 +354,92 @@ async def list_projects(
+     )
+ 
+ 
++async def autocomplete_projects(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    *,
++    q: str | None = None,
++    limit: int = 200,
++) -> ProjectAutocompleteResponse:
++    """Return lightweight RLS-visible projects matching optional substring ``q`` in one query."""
++    pattern = build_ilike_substring_pattern(q)
++
++    boundary = caller.credential_boundary
++    if boundary is not None and not boundary.project_allowlist and boundary.scope_tier == "project":
++        return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
++
++    total_count_col = func.count().over().label("total_count")
++    stmt = (
++        select(
++            Project.id,
++            Project.workspace_id,
++            Project.identifier,
++            Project.name,
++            Project.icon_type,
++            Project.icon_emoji,
++            Project.icon_sha256,
++            total_count_col,
++        )
++        .join(
++            ObjectRecord,
++            and_(
++                ObjectRecord.id == Project.id,
++                ObjectRecord.object_type == ObjectKind.PROJECT,
++            ),
++        )
++        .where(
++            Project.workspace_id == caller.workspace_id,
++            ObjectRecord.deleted_at.is_(None),
++        )
++    )
++
++    if caller.ephemeral_project_id is not None:
++        stmt = stmt.where(Project.id == caller.ephemeral_project_id)
++
++    if boundary is not None and boundary.project_allowlist:
++        stmt = stmt.where(Project.id.in_(boundary.project_allowlist))
++
++    if pattern is not None:
++        stmt = stmt.where(
++            or_(
++                Project.name.ilike(pattern, escape="\\"),
++                Project.identifier.ilike(pattern, escape="\\"),
++            )
++        )
++
++    stmt = stmt.order_by(Project.name.asc(), Project.identifier.asc(), Project.id.asc()).limit(
++        limit
++    )
++
++    rows = (await session.execute(stmt)).all()
++    if not rows:
++        return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
++
++    total_count = int(rows[0].total_count)
++    items = [
++        ProjectAutocompleteItem(
++            id=row.id,
++            workspace_id=row.workspace_id,
++            identifier=row.identifier,
++            name=row.name,
++            icon_type=coerce_icon_type(row.icon_type),
++            icon_emoji=row.icon_emoji,
++            icon_url=build_entity_icon_url(
++                "projects",
++                row.id,
++                coerce_icon_type(row.icon_type),
++                row.icon_sha256,
++            ),
++        )
++        for row in rows
++    ]
++    return ProjectAutocompleteResponse(
++        items=items,
++        has_more=total_count > len(items),
++        total_count=total_count,
++    )
++
++
+ async def _ensure_modules_can_disable(session: AsyncSession, project_id: uuid.UUID) -> None:
+     """Verify that no active modules belong to the project before disabling."""
+     module_count = (
+diff --git a/kanban/services/query_filter.py b/kanban/services/query_filter.py
+new file mode 100644
+index 00000000..a3e64c64
+--- /dev/null
++++ b/kanban/services/query_filter.py
+@@ -0,0 +1,39 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Shared query parameter validation and SQL ILIKE substring escaping helpers."""
++
++from __future__ import annotations
++
++from kanban.api.problems import ProblemException
++
++_SURROGATE_MIN = 0xD800
++_SURROGATE_MAX = 0xDFFF
++
++
++def reject_lone_surrogates(value: str) -> None:
++    """Reject UTF-16 lone surrogate code points (0xD800-0xDFFF) before UTF-8 encoding."""
++    for ch in value:
++        if _SURROGATE_MIN <= ord(ch) <= _SURROGATE_MAX:
++            raise ProblemException(
++                code="INVALID_UTF8_SURROGATE",
++                status=422,
++                title="Invalid UTF-8 Surrogate",
++                detail="Query parameter contains invalid UTF-16 lone surrogate code points.",
++            )
++
++
++def escape_ilike_literal(value: str) -> str:
++    """Escape SQL LIKE/ILIKE metacharacters (backslash first, then percent and underscore)."""
++    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
++
++
++def build_ilike_substring_pattern(q: str | None) -> str | None:
++    """Validate and trim ``q``, returning an escaped ``%...%`` ILIKE pattern or ``None``."""
++    if q is None:
++        return None
++    reject_lone_surrogates(q)
++    clean_q = q.strip()
++    if not clean_q:
++        return None
++    escaped = escape_ilike_literal(clean_q)
++    return f"%{escaped}%"
+diff --git a/kanban/tests/api/test_projects.py b/kanban/tests/api/test_projects.py
+index 26fe0e17..5b8cb941 100644
+--- a/kanban/tests/api/test_projects.py
++++ b/kanban/tests/api/test_projects.py
+@@ -752,3 +752,357 @@ async def test_skip_loaded_sequences_end_to_end_rest(
+     m_res = await mem_client.get("/api/v1/projects/SAFE")
+     assert m_res.status_code == 200
+     assert m_res.json()["project_role"] == "MEMBER"
++
++
++async def test_project_autocomplete_user_story_dataset_and_routing(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    contract_recorder: ContractRecorder,
++) -> None:
++    """Case 7 (KAN-574): Exact 5-project substring matching and /autocomplete route ordering."""
++    from kanban.tests.security.helpers import create_project, rebuild_era  # noqa: PLC0415
++
++    admin = await make_user("auto_admin", workspace_role="WORKSPACE_ADMIN")
++    dataset = [
++        ("S101DL", "S101DL Delivery Line"),
++        ("S102DL", "S102DL Delivery Line"),
++        ("S103DL", "S103DL Delivery Line"),
++        ("S111DL", "S111DL Express Line"),
++        ("A543BL", "A543BL Bulk Line"),
++    ]
++    for ident, name in dataset:
++        await create_project(
++            api_env.seed,
++            api_env.workspace_id,
++            identifier=ident,
++            name=name,
++            created_by_id=admin.id,
++        )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    client = as_principal(admin)
++
++    # 1. ?q=S and ?q=s -> S101DL, S102DL, S103DL, S111DL
++    for q_val in ("S", "s"):
++        res_s = await client.get("/api/v1/projects/autocomplete", params={"q": q_val})
++        assert res_s.status_code == 200, res_s.text
++        body_s = res_s.json()
++        assert [item["identifier"] for item in body_s["items"]] == [
++            "S101DL",
++            "S102DL",
++            "S103DL",
++            "S111DL",
++        ]
++        assert body_s["total_count"] == 4
++        assert body_s["has_more"] is False
++
++    # 2. ?q=S10 -> S101DL, S102DL, S103DL
++    res_s10 = await client.get("/api/v1/projects/autocomplete", params={"q": "S10"})
++    contract_recorder.record("autocomplete_projects_200", res_s10.request, res_s10)
++    assert res_s10.status_code == 200
++    assert [item["identifier"] for item in res_s10.json()["items"]] == [
++        "S101DL",
++        "S102DL",
++        "S103DL",
++    ]
++
++    # 3. ?q=B -> A543BL
++    res_b = await client.get("/api/v1/projects/autocomplete", params={"q": "B"})
++    assert res_b.status_code == 200
++    assert [item["identifier"] for item in res_b.json()["items"]] == ["A543BL"]
++
++    # 4. ?q=L -> all 5 (sorted alphabetically by name, identifier, id)
++    res_l = await client.get("/api/v1/projects/autocomplete", params={"q": "L"})
++    assert res_l.status_code == 200
++    assert [item["identifier"] for item in res_l.json()["items"]] == [
++        "A543BL",
++        "S101DL",
++        "S102DL",
++        "S103DL",
++        "S111DL",
++    ]
++
++    # 5. Whitespace-only q treated as unfiltered
++    res_ws = await client.get("/api/v1/projects/autocomplete", params={"q": "   "})
++    assert res_ws.status_code == 200
++    assert res_ws.json()["total_count"] == 5
++
++    # 6. No match -> empty items, total_count=0, has_more=False
++    res_empty = await client.get("/api/v1/projects/autocomplete", params={"q": "ZZZ999"})
++    assert res_empty.status_code == 200
++    assert res_empty.json() == {"items": [], "has_more": False, "total_count": 0}
++
++
++async def test_project_autocomplete_155_projects_single_query_and_pagination(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 8 (KAN-574): 155 projects execute in 1 SQL SELECT query with accurate has_more."""
++    from sqlalchemy import event  # noqa: PLC0415
++
++    from kanban.tests.security.helpers import create_project, rebuild_era  # noqa: PLC0415
++
++    admin = await make_user("bulk_admin", workspace_role="WORKSPACE_ADMIN")
++    for idx in range(155):
++        ident = f"P{idx:03d}X"
++        await create_project(
++            api_env.seed,
++            api_env.workspace_id,
++            identifier=ident,
++            name=f"Bulk Project {idx:03d}",
++            created_by_id=admin.id,
++        )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    client = as_principal(admin)
++    transport = getattr(client, "_transport", None)
++    app = getattr(transport, "app", None)
++    assert app is not None
++    app_engine = getattr(app.state.session_factory, "_engine", None)
++    assert app_engine is not None
++    sync_engine = app_engine.sync_engine
++
++    executed_project_selects: list[str] = []
++
++    def _on_cursor_execute(*args: object) -> None:
++        statement = str(args[2])
++        normalized = " ".join(statement.split())
++        if "SELECT " in normalized.upper() and "FROM projects" in normalized:
++            executed_project_selects.append(normalized)
++
++    event.listen(sync_engine, "before_cursor_execute", _on_cursor_execute)
++    try:
++        res_150 = await client.get("/api/v1/projects/autocomplete", params={"limit": 150})
++        assert res_150.status_code == 200, res_150.text
++        body_150 = res_150.json()
++        assert len(body_150["items"]) == 150
++        assert body_150["total_count"] == 155
++        assert body_150["has_more"] is True
++        assert len(executed_project_selects) == 1
++
++        executed_project_selects.clear()
++        res_200 = await client.get("/api/v1/projects/autocomplete", params={"limit": 200})
++        assert res_200.status_code == 200, res_200.text
++        body_200 = res_200.json()
++        assert len(body_200["items"]) == 155
++        assert body_200["total_count"] == 155
++        assert body_200["has_more"] is False
++        assert len(executed_project_selects) == 1
++    finally:
++        event.remove(sync_engine, "before_cursor_execute", _on_cursor_execute)
++
++
++async def test_project_autocomplete_rls_soft_delete_icons_and_escaping(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 9 (KAN-574): RLS isolation, soft-delete exclusion, icons, and wildcard escaping."""
++    from kanban.tests.security.helpers import (  # noqa: PLC0415
++        add_role_binding,
++        create_project,
++        create_workspace,
++        rebuild_era,
++    )
++
++    admin = await make_user("sec_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("sec_viewer")
++
++    p_letters = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="PCT1",
++        name="100% Real_Project\\Alpha",
++        created_by_id=admin.id,
++    )
++    p_emoji = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="EMO1",
++        name="Emoji Rocket Project",
++        created_by_id=admin.id,
++    )
++    p_image = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="IMG1",
++        name="Image Icon Project",
++        created_by_id=admin.id,
++    )
++    p_deleted = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="DEL1",
++        name="Soft Deleted Project",
++        created_by_id=admin.id,
++    )
++
++    # Customize emoji & image icon columns directly on p_emoji and p_image
++    sha_bytes = bytes.fromhex("ab" * 32)
++    await api_env.seed.execute(
++        text("UPDATE projects SET icon_type = 'emoji', icon_emoji = '🚀' WHERE id = :pid"),
++        {"pid": p_emoji},
++    )
++    await api_env.seed.execute(
++        text(
++            "UPDATE projects SET icon_type = 'image', icon_emoji = NULL, "
++            "icon_storage_key = :skey, icon_content_type = 'image/png', icon_sha256 = :sha "
++            "WHERE id = :pid"
++        ),
++        {
++            "pid": p_image,
++            "skey": f"sha256/ab/ab/{'ab' * 32}",
++            "sha": sha_bytes,
++        },
++    )
++    await api_env.seed.execute(
++        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = :pid"),
++        {"pid": p_deleted},
++    )
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        viewer.id,
++        role="VIEWER",
++        scope_type="project",
++        project_id=p_emoji,
++    )
++
++    ws_b = await create_workspace(api_env.seed, name="Other Isolated WS")
++    await create_project(
++        api_env.seed,
++        ws_b,
++        identifier="OTHER1",
++        name="Other Workspace Project",
++        created_by_id=admin.id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await rebuild_era(api_env.seed, ws_b)
++    await api_env.seed.commit()
++
++    client = as_principal(admin)
++    res_all = await client.get("/api/v1/projects/autocomplete")
++    assert res_all.status_code == 200
++    items_by_id = {item["id"]: item for item in res_all.json()["items"]}
++    assert str(p_deleted) not in items_by_id
++    assert set(items_by_id) == {str(p_letters), str(p_emoji), str(p_image)}
++    assert items_by_id[str(p_letters)]["icon_type"] == "letters"
++    assert items_by_id[str(p_letters)]["icon_url"] is None
++    assert items_by_id[str(p_emoji)]["icon_type"] == "emoji"
++    assert items_by_id[str(p_emoji)]["icon_emoji"] == "🚀"
++    assert items_by_id[str(p_image)]["icon_type"] == "image"
++    assert items_by_id[str(p_image)]["icon_url"] == f"/api/v1/projects/{p_image}/icon?v={'ab' * 6}"
++
++    # Verify literal wildcard escaping for percent, underscore, and backslash
++    for wild in ("%", "_", "\\"):
++        res_wild = await client.get("/api/v1/projects/autocomplete", params={"q": wild})
++        assert res_wild.status_code == 200
++        assert [i["id"] for i in res_wild.json()["items"]] == [str(p_letters)]
++
++    viewer_client = as_principal(viewer)
++    res_viewer = await viewer_client.get("/api/v1/projects/autocomplete")
++    assert res_viewer.status_code == 200
++    assert [i["id"] for i in res_viewer.json()["items"]] == [str(p_emoji)]
++
++
++async def test_project_autocomplete_boundary_bounds_and_surrogates(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 10 (KAN-574): CredentialBoundary, query bounds, and lone surrogate rejection."""
++    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
++    from kanban.api.problems import ProblemException  # noqa: PLC0415
++    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
++    from kanban.services.projects import autocomplete_projects  # noqa: PLC0415
++    from kanban.services.query_filter import build_ilike_substring_pattern  # noqa: PLC0415
++    from kanban.tests.security.helpers import create_project, rebuild_era  # noqa: PLC0415
++
++    admin = await make_user("bnd_admin", workspace_role="WORKSPACE_ADMIN")
++    p_one = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="BND1",
++        name="Boundary One",
++        created_by_id=admin.id,
++    )
++    p_two = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="BND2",
++        name="Boundary Two",
++        created_by_id=admin.id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # 1. CredentialBoundary project_allowlist
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("agent:read",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            workspace_allowlist=frozenset({admin.workspace_id}),
++            project_allowlist=frozenset({p_two}),
++        ),
++    )
++    res_bound = await api_env.client.get("/api/v1/projects/autocomplete")
++    assert res_bound.status_code == 200
++    assert res_bound.json()["total_count"] == 1
++    assert [i["id"] for i in res_bound.json()["items"]] == [str(p_two)]
++
++    # 2. CredentialBoundary project-tier with empty allowlist
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("agent:read",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            workspace_allowlist=frozenset({admin.workspace_id}),
++            project_allowlist=frozenset(),
++        ),
++    )
++    res_empty = await api_env.client.get("/api/v1/projects/autocomplete")
++    assert res_empty.status_code == 200
++    assert res_empty.json() == {"items": [], "has_more": False, "total_count": 0}
++
++    # 3. Ephemeral project pin
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("agent:read",),
++        ephemeral_project_id=p_one,
++    )
++    res_eph = await api_env.client.get("/api/v1/projects/autocomplete")
++    assert res_eph.status_code == 200
++    assert [i["id"] for i in res_eph.json()["items"]] == [str(p_one)]
++
++    # 4. Query param bounds validation
++    client = as_principal(admin)
++    res_l0 = await client.get("/api/v1/projects/autocomplete", params={"limit": 0})
++    assert res_l0.status_code == 422
++    res_l501 = await client.get("/api/v1/projects/autocomplete", params={"limit": 501})
++    assert res_l501.status_code == 422
++    res_q121 = await client.get("/api/v1/projects/autocomplete", params={"q": "x" * 121})
++    assert res_q121.status_code == 422
++
++    # 5. UTF-16 lone surrogates rejected with 422 INVALID_UTF8_SURROGATE before SQL
++    for bad_q in ("\ud800", "abc\udfffxyz"):
++        with pytest.raises(ProblemException) as exc_pat:
++            build_ilike_substring_pattern(bad_q)
++        assert exc_pat.value.status == 422
++        assert exc_pat.value.code == "INVALID_UTF8_SURROGATE"
++
++        with pytest.raises(ProblemException) as exc_svc:
++            await autocomplete_projects(
++                api_env.seed,
++                PrincipalContext(principal_id=admin.id, workspace_id=admin.workspace_id),
++                q=bad_q,
++            )
++        assert exc_svc.value.status == 422
++        assert exc_svc.value.code == "INVALID_UTF8_SURROGATE"
+diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
+index a3c7f188..3359b8d1 100644
+--- a/kanban/tests/api/test_workspaces_api.py
++++ b/kanban/tests/api/test_workspaces_api.py
+@@ -964,3 +964,170 @@ async def test_case_9_multi_workspace_switch_roundtrip_project_creation(  # noqa
+         assert "MEMPRJ" in items_a
+         assert "ALPHAP2" in items_a
+         assert "BETAPRJ" not in items_a
++
++
++@pytest.mark.asyncio
++async def test_case_9_workspaces_substring_autocomplete_limit_and_escaping(
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++) -> None:
++    """Case 9 (KAN-574): Workspace substring filter, limit, and wildcard escaping."""
++    ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
++
++    ws_general = uuid.uuid4()
++    ws_alpha = uuid.uuid4()
++    ws_beta = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO workspaces (id, slug, name) VALUES "
++            "(:id_g, :slug_g, 'General'), "
++            "(:id_a, :slug_a, 'Alpha_100%'), "
++            "(:id_b, :slug_b, 'Beta\\Lab')"
++        ),
++        {
++            "id_g": ws_general,
++            "slug_g": f"general-{ws_general.hex[:6]}",
++            "id_a": ws_alpha,
++            "slug_a": f"alpha-100-{ws_alpha.hex[:6]}",
++            "id_b": ws_beta,
++            "slug_b": f"beta-lab-{ws_beta.hex[:6]}",
++        },
++    )
++
++    agent_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
++            "VALUES (:id, 'AGENT', :ws_id, 'Switcher Agent', 'ACTIVE')"
++        ),
++        {"id": agent_id, "ws_id": ws_id},
++    )
++
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        await _login_and_elevate(client, session_service, db_session, admin_id, ws_id, aal_level=2)
++
++        for q_val in ("G", "general"):
++            res_g = await client.get("/api/v1/workspaces", params={"q": q_val})
++            assert res_g.status_code == 200, res_g.text
++            g_ids = [w["id"] for w in res_g.json()]
++            assert str(ws_general) in g_ids
++            assert str(ws_alpha) not in g_ids
++
++        res_none = await client.get("/api/v1/workspaces", params={"q": "zz-no-match-999"})
++        assert res_none.status_code == 200
++        assert res_none.json() == []
++
++        res_lim = await client.get("/api/v1/workspaces", params={"limit": 1})
++        assert res_lim.status_code == 200
++        assert len(res_lim.json()) == 1
++
++        # Verify literal wildcard escaping for percent, underscore, and backslash
++        for wild, expected_id in (("%", ws_alpha), ("_", ws_alpha), ("\\", ws_beta)):
++            res_w = await client.get("/api/v1/workspaces", params={"q": wild})
++            assert res_w.status_code == 200
++            assert [w["id"] for w in res_w.json()] == [str(expected_id)]
++
++        assert (await client.get("/api/v1/workspaces", params={"limit": 0})).status_code == 422
++        assert (await client.get("/api/v1/workspaces", params={"limit": 501})).status_code == 422
++        assert (await client.get("/api/v1/workspaces", params={"q": "a" * 121})).status_code == 422
++
++        client.cookies.clear()
++        await _login_and_elevate(client, session_service, db_session, agent_id, ws_id, aal_level=1)
++        res_agent_nomatch = await client.get("/api/v1/workspaces", params={"q": "zz-no-match-999"})
++        assert res_agent_nomatch.status_code == 200
++        assert res_agent_nomatch.json() == []
++
++        res_agent_match = await client.get(
++            "/api/v1/workspaces", params={"q": "Primary Engineering"}
++        )
++        assert res_agent_match.status_code == 200
++        assert [w["id"] for w in res_agent_match.json()] == [str(ws_id)]
++
++
++@pytest.mark.asyncio
++async def test_case_10_workspaces_boundary_fallback_and_surrogates(
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++) -> None:
++    """Case 10 (KAN-574): CredentialBoundary, fallback mode, and lone surrogate rejection."""
++    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
++
++    ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
++    ws_general = uuid.uuid4()
++    await db_session.execute(
++        text("INSERT INTO workspaces (id, slug, name) VALUES (:id_g, :slug_g, 'General')"),
++        {"id_g": ws_general, "slug_g": f"general-{ws_general.hex[:6]}"},
++    )
++    agent_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
++            "VALUES (:id, 'AGENT', :ws_id, 'Fallback Agent', 'ACTIVE')"
++        ),
++        {"id": agent_id, "ws_id": ws_id},
++    )
++
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++    req = Request(scope={"type": "http", "app": app, "path": "/api/v1/workspaces", "headers": []})
++
++    bounded_caller = PrincipalContext(
++        principal_id=admin_id,
++        workspace_id=ws_id,
++        aal_level=2,
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            workspace_allowlist=frozenset({ws_id}),
++        ),
++    )
++    bounded_list = await list_workspaces_endpoint(
++        caller=bounded_caller, session=db_session, request=req
++    )
++    assert [w.id for w in bounded_list] == [ws_id]
++
++    disallowed_agent_caller = PrincipalContext(
++        principal_id=agent_id,
++        workspace_id=ws_id,
++        aal_level=1,
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            workspace_allowlist=frozenset({uuid.uuid4()}),
++        ),
++    )
++    assert (
++        await list_workspaces_endpoint(
++            caller=disallowed_agent_caller, session=db_session, request=req
++        )
++        == []
++    )
++
++    app.state.session_factory = None
++    assert (
++        await list_workspaces_endpoint(
++            caller=disallowed_agent_caller, session=db_session, request=req
++        )
++        == []
++    )
++    assert (
++        await list_workspaces_endpoint(
++            caller=bounded_caller, session=db_session, request=req, q="zz-no-match-999"
++        )
++        == []
++    )
++    matched_fb = await list_workspaces_endpoint(
++        caller=bounded_caller, session=db_session, request=req, q="Primary"
++    )
++    assert [w.id for w in matched_fb] == [ws_id]
++
++    with pytest.raises(ProblemException) as exc_surr:
++        await list_workspaces_endpoint(
++            caller=bounded_caller, session=db_session, request=req, q="\ud800"
++        )
++    assert exc_surr.value.status == 422
++    assert exc_surr.value.code == "INVALID_UTF8_SURROGATE"
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 9857db3f..0e256c9f 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -178,16 +178,16 @@ def test_codebase_metrics_parity() -> None:
+     )
+     schemas_count = len(openapi.get("components", {}).get("schemas", {}))
+ 
+-    assert paths_count == 299
+-    assert ops_count == 403
+-    assert schemas_count == 394
++    assert paths_count == 300
++    assert ops_count == 404
++    assert schemas_count == 396
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "92 SQLAlchemy 2.0 models" in readme_text
+     assert "88 Alembic single-head migrations" in readme_text
+-    assert "299" in readme_text
+-    assert "403" in readme_text
+-    assert "394" in readme_text
++    assert "300" in readme_text
++    assert "404" in readme_text
++    assert "396" in readme_text
+ 
+ 
+ def test_wiki_manifest_synchronization() -> None:
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index 3320e28c..a8c3a262 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -14631,6 +14631,108 @@
+         "title": "ProblemDetails",
+         "type": "object"
+       },
++      "ProjectAutocompleteItem": {
++        "additionalProperties": false,
++        "description": "Lightweight project item returned by ``GET /api/v1/projects/autocomplete``.",
++        "properties": {
++          "icon_emoji": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Single grapheme emoji when icon_type is 'emoji'",
++            "title": "Icon Emoji"
++          },
++          "icon_type": {
++            "default": "letters",
++            "description": "Project icon mode ('letters', 'emoji', or 'image')",
++            "enum": [
++              "letters",
++              "emoji",
++              "image"
++            ],
++            "title": "Icon Type",
++            "type": "string"
++          },
++          "icon_url": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Cache-busted icon endpoint URL when icon_type is 'image'",
++            "title": "Icon Url"
++          },
++          "id": {
++            "description": "Unique project UUID identifier",
++            "format": "uuid",
++            "title": "Id",
++            "type": "string"
++          },
++          "identifier": {
++            "description": "Project uppercase identifier slug (e.g. KAN)",
++            "title": "Identifier",
++            "type": "string"
++          },
++          "name": {
++            "description": "Project human-readable display name",
++            "title": "Name",
++            "type": "string"
++          },
++          "workspace_id": {
++            "description": "Owning workspace UUID",
++            "format": "uuid",
++            "title": "Workspace Id",
++            "type": "string"
++          }
++        },
++        "required": [
++          "id",
++          "workspace_id",
++          "identifier",
++          "name"
++        ],
++        "title": "ProjectAutocompleteItem",
++        "type": "object"
++      },
++      "ProjectAutocompleteResponse": {
++        "additionalProperties": false,
++        "description": "Response payload for ``GET /api/v1/projects/autocomplete``.",
++        "properties": {
++          "has_more": {
++            "description": "Whether additional matching projects exist beyond the returned items",
++            "title": "Has More",
++            "type": "boolean"
++          },
++          "items": {
++            "description": "Matching projects visible to the calling principal",
++            "items": {
++              "$ref": "#/components/schemas/ProjectAutocompleteItem"
++            },
++            "title": "Items",
++            "type": "array"
++          },
++          "total_count": {
++            "description": "Total number of matching projects visible to the calling principal",
++            "title": "Total Count",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "items",
++          "has_more",
++          "total_count"
++        ],
++        "title": "ProjectAutocompleteResponse",
++        "type": "object"
++      },
+       "ProjectBlueprint": {
+         "additionalProperties": false,
+         "description": "Declarative specification of a project configuration.",
+@@ -23703,9 +23805,9 @@
+   },
+   "info": {
+     "title": "\ud83d\udc4dkanban API",
+-    "version": "0.2.2359",
+-    "x-build-commit": "41495d218114",
+-    "x-openapi-bundle-hash": "3ef70dbf852f2e54c3cfbbae70da39c826e6883a59f2763d99a0155f1fd1f5c5"
++    "version": "0.2.2417",
++    "x-build-commit": "e8897965e162",
++    "x-openapi-bundle-hash": "0e63ca639881208bf5e6a9661c551dac17401369790caa6c1012f3e7ece3896e"
+   },
+   "openapi": "3.1.0",
+   "paths": {
+@@ -40634,6 +40736,87 @@
+         ]
+       }
+     },
++    "/api/v1/projects/autocomplete": {
++      "get": {
++        "description": "Return lightweight RLS-visible projects matching optional substring ``q``.",
++        "operationId": "autocomplete_projects_api_v1_projects_autocomplete_get",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "q",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "maxLength": 120,
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Q"
++            }
++          },
++          {
++            "in": "query",
++            "name": "limit",
++            "required": false,
++            "schema": {
++              "default": 200,
++              "maximum": 500,
++              "minimum": 1,
++              "title": "Limit",
++              "type": "integer"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ProjectAutocompleteResponse"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "401": {
++            "content": {
++              "application/problem+json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ProblemDetails"
++                }
++              }
++            },
++            "description": "Unauthorized - authentication required"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "security": [
++          {
++            "SessionCookieAuth": []
++          },
++          {
++            "BearerTokenAuth": []
++          }
++        ],
++        "summary": "Autocomplete readable projects",
++        "tags": [
++          "projects"
++        ]
++      }
++    },
+     "/api/v1/projects/{project_ref}": {
+       "get": {
+         "description": "Return detailed project metadata.\n\nReturns jitter-equalized 404 response when absent or unreadable to prevent enumeration.",
+@@ -47789,6 +47972,37 @@
+       "get": {
+         "description": "List all workspaces accessible to the authenticated principal.",
+         "operationId": "list_workspaces_endpoint_api_v1_workspaces_get",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "q",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "maxLength": 120,
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Q"
++            }
++          },
++          {
++            "in": "query",
++            "name": "limit",
++            "required": false,
++            "schema": {
++              "default": 200,
++              "maximum": 500,
++              "minimum": 1,
++              "title": "Limit",
++              "type": "integer"
++            }
++          }
++        ],
+         "responses": {
+           "200": {
+             "content": {
+@@ -47813,6 +48027,16 @@
+               }
+             },
+             "description": "Unauthorized - authentication required"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
+           }
+         },
+         "security": [
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index 12abb76d..5d7dc2c9 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -4163,6 +4163,26 @@ export interface paths {
+         patch?: never;
+         trace?: never;
+     };
++    "/api/v1/projects/autocomplete": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /**
++         * Autocomplete readable projects
++         * @description Return lightweight RLS-visible projects matching optional substring ``q``.
++         */
++        get: operations["autocomplete_projects_api_v1_projects_autocomplete_get"];
++        put?: never;
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/api/v1/projects/{project_ref}": {
+         parameters: {
+             query?: never;
+@@ -13200,6 +13220,72 @@ export interface components {
+         } & {
+             [key: string]: unknown;
+         };
++        /**
++         * ProjectAutocompleteItem
++         * @description Lightweight project item returned by ``GET /api/v1/projects/autocomplete``.
++         */
++        ProjectAutocompleteItem: {
++            /**
++             * Icon Emoji
++             * @description Single grapheme emoji when icon_type is 'emoji'
++             */
++            icon_emoji?: string | null;
++            /**
++             * Icon Type
++             * @description Project icon mode ('letters', 'emoji', or 'image')
++             * @default letters
++             * @enum {string}
++             */
++            icon_type: "letters" | "emoji" | "image";
++            /**
++             * Icon Url
++             * @description Cache-busted icon endpoint URL when icon_type is 'image'
++             */
++            icon_url?: string | null;
++            /**
++             * Id
++             * Format: uuid
++             * @description Unique project UUID identifier
++             */
++            id: string;
++            /**
++             * Identifier
++             * @description Project uppercase identifier slug (e.g. KAN)
++             */
++            identifier: string;
++            /**
++             * Name
++             * @description Project human-readable display name
++             */
++            name: string;
++            /**
++             * Workspace Id
++             * Format: uuid
++             * @description Owning workspace UUID
++             */
++            workspace_id: string;
++        };
++        /**
++         * ProjectAutocompleteResponse
++         * @description Response payload for ``GET /api/v1/projects/autocomplete``.
++         */
++        ProjectAutocompleteResponse: {
++            /**
++             * Has More
++             * @description Whether additional matching projects exist beyond the returned items
++             */
++            has_more: boolean;
++            /**
++             * Items
++             * @description Matching projects visible to the calling principal
++             */
++            items: components["schemas"]["ProjectAutocompleteItem"][];
++            /**
++             * Total Count
++             * @description Total number of matching projects visible to the calling principal
++             */
++            total_count: number;
++        };
+         /**
+          * ProjectBlueprint
+          * @description Declarative specification of a project configuration.
+@@ -27785,6 +27871,47 @@ export interface operations {
+             };
+         };
+     };
++    autocomplete_projects_api_v1_projects_autocomplete_get: {
++        parameters: {
++            query?: {
++                q?: string | null;
++                limit?: number;
++            };
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ProjectAutocompleteResponse"];
++                };
++            };
++            /** @description Unauthorized - authentication required */
++            401: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/problem+json": components["schemas"]["ProblemDetails"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
+     get_project_api_v1_projects__project_ref__get: {
+         parameters: {
+             query?: never;
+@@ -31978,7 +32105,10 @@ export interface operations {
+     };
+     list_workspaces_endpoint_api_v1_workspaces_get: {
+         parameters: {
+-            query?: never;
++            query?: {
++                q?: string | null;
++                limit?: number;
++            };
+             header?: never;
+             path?: never;
+             cookie?: never;
+@@ -32003,6 +32133,15 @@ export interface operations {
+                     "application/problem+json": components["schemas"]["ProblemDetails"];
+                 };
+             };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
+         };
+     };
+     create_workspace_endpoint_api_v1_workspaces_post: {
