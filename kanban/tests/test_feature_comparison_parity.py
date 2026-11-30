@@ -178,16 +178,16 @@ def test_codebase_metrics_parity() -> None:
     )
     schemas_count = len(openapi.get("components", {}).get("schemas", {}))
 
-    assert paths_count == 299
-    assert ops_count == 403
-    assert schemas_count == 394
+    assert paths_count == 300
+    assert ops_count == 404
+    assert schemas_count == 396
 
     readme_text = README_PATH.read_text(encoding="utf-8")
     assert "92 SQLAlchemy 2.0 models" in readme_text
     assert "88 Alembic single-head migrations" in readme_text
-    assert "299" in readme_text
-    assert "403" in readme_text
-    assert "394" in readme_text
+    assert "300" in readme_text
+    assert "404" in readme_text
+    assert "396" in readme_text
 
 
 def test_wiki_manifest_synchronization() -> None:

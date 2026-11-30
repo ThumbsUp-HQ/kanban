@@ -14631,6 +14631,108 @@
         "title": "ProblemDetails",
         "type": "object"
       },
+      "ProjectAutocompleteItem": {
+        "additionalProperties": false,
+        "description": "Lightweight project item returned by ``GET /api/v1/projects/autocomplete``.",
+        "properties": {
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Single grapheme emoji when icon_type is 'emoji'",
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "default": "letters",
+            "description": "Project icon mode ('letters', 'emoji', or 'image')",
+            "enum": [
+              "letters",
+              "emoji",
+              "image"
+            ],
+            "title": "Icon Type",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cache-busted icon endpoint URL when icon_type is 'image'",
+            "title": "Icon Url"
+          },
+          "id": {
+            "description": "Unique project UUID identifier",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "identifier": {
+            "description": "Project uppercase identifier slug (e.g. KAN)",
+            "title": "Identifier",
+            "type": "string"
+          },
+          "name": {
+            "description": "Project human-readable display name",
+            "title": "Name",
+            "type": "string"
+          },
+          "workspace_id": {
+            "description": "Owning workspace UUID",
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "identifier",
+          "name"
+        ],
+        "title": "ProjectAutocompleteItem",
+        "type": "object"
+      },
+      "ProjectAutocompleteResponse": {
+        "additionalProperties": false,
+        "description": "Response payload for ``GET /api/v1/projects/autocomplete``.",
+        "properties": {
+          "has_more": {
+            "description": "Whether additional matching projects exist beyond the returned items",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Matching projects visible to the calling principal",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAutocompleteItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total_count": {
+            "description": "Total number of matching projects visible to the calling principal",
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "has_more",
+          "total_count"
+        ],
+        "title": "ProjectAutocompleteResponse",
+        "type": "object"
+      },
       "ProjectBlueprint": {
         "additionalProperties": false,
         "description": "Declarative specification of a project configuration.",
@@ -23703,9 +23805,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2359",
-    "x-build-commit": "41495d218114",
-    "x-openapi-bundle-hash": "3ef70dbf852f2e54c3cfbbae70da39c826e6883a59f2763d99a0155f1fd1f5c5"
+    "version": "0.2.2417",
+    "x-build-commit": "e8897965e162",
+    "x-openapi-bundle-hash": "0e63ca639881208bf5e6a9661c551dac17401369790caa6c1012f3e7ece3896e"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -40634,6 +40736,87 @@
         ]
       }
     },
+    "/api/v1/projects/autocomplete": {
+      "get": {
+        "description": "Return lightweight RLS-visible projects matching optional substring ``q``.",
+        "operationId": "autocomplete_projects_api_v1_projects_autocomplete_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAutocompleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Autocomplete readable projects",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_ref}": {
       "get": {
         "description": "Return detailed project metadata.\n\nReturns jitter-equalized 404 response when absent or unreadable to prevent enumeration.",
@@ -47789,6 +47972,37 @@
       "get": {
         "description": "List all workspaces accessible to the authenticated principal.",
         "operationId": "list_workspaces_endpoint_api_v1_workspaces_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -47813,6 +48027,16 @@
               }
             },
             "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [

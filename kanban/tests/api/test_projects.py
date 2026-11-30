@@ -752,3 +752,357 @@ async def test_skip_loaded_sequences_end_to_end_rest(
     m_res = await mem_client.get("/api/v1/projects/SAFE")
     assert m_res.status_code == 200
     assert m_res.json()["project_role"] == "MEMBER"
+
+
+async def test_project_autocomplete_user_story_dataset_and_routing(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    contract_recorder: ContractRecorder,
+) -> None:
+    """Case 7 (KAN-574): Exact 5-project substring matching and /autocomplete route ordering."""
+    from kanban.tests.security.helpers import create_project, rebuild_era  # noqa: PLC0415
+
+    admin = await make_user("auto_admin", workspace_role="WORKSPACE_ADMIN")
+    dataset = [
+        ("S101DL", "S101DL Delivery Line"),
+        ("S102DL", "S102DL Delivery Line"),
+        ("S103DL", "S103DL Delivery Line"),
+        ("S111DL", "S111DL Express Line"),
+        ("A543BL", "A543BL Bulk Line"),
+    ]
+    for ident, name in dataset:
+        await create_project(
+            api_env.seed,
+            api_env.workspace_id,
+            identifier=ident,
+            name=name,
+            created_by_id=admin.id,
+        )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await api_env.seed.commit()
+
+    client = as_principal(admin)
+
+    # 1. ?q=S and ?q=s -> S101DL, S102DL, S103DL, S111DL
+    for q_val in ("S", "s"):
+        res_s = await client.get("/api/v1/projects/autocomplete", params={"q": q_val})
+        assert res_s.status_code == 200, res_s.text
+        body_s = res_s.json()
+        assert [item["identifier"] for item in body_s["items"]] == [
+            "S101DL",
+            "S102DL",
+            "S103DL",
+            "S111DL",
+        ]
+        assert body_s["total_count"] == 4
+        assert body_s["has_more"] is False
+
+    # 2. ?q=S10 -> S101DL, S102DL, S103DL
+    res_s10 = await client.get("/api/v1/projects/autocomplete", params={"q": "S10"})
+    contract_recorder.record("autocomplete_projects_200", res_s10.request, res_s10)
+    assert res_s10.status_code == 200
+    assert [item["identifier"] for item in res_s10.json()["items"]] == [
+        "S101DL",
+        "S102DL",
+        "S103DL",
+    ]
+
+    # 3. ?q=B -> A543BL
+    res_b = await client.get("/api/v1/projects/autocomplete", params={"q": "B"})
+    assert res_b.status_code == 200
+    assert [item["identifier"] for item in res_b.json()["items"]] == ["A543BL"]
+
+    # 4. ?q=L -> all 5 (sorted alphabetically by name, identifier, id)
+    res_l = await client.get("/api/v1/projects/autocomplete", params={"q": "L"})
+    assert res_l.status_code == 200
+    assert [item["identifier"] for item in res_l.json()["items"]] == [
+        "A543BL",
+        "S101DL",
+        "S102DL",
+        "S103DL",
+        "S111DL",
+    ]
+
+    # 5. Whitespace-only q treated as unfiltered
+    res_ws = await client.get("/api/v1/projects/autocomplete", params={"q": "   "})
+    assert res_ws.status_code == 200
+    assert res_ws.json()["total_count"] == 5
+
+    # 6. No match -> empty items, total_count=0, has_more=False
+    res_empty = await client.get("/api/v1/projects/autocomplete", params={"q": "ZZZ999"})
+    assert res_empty.status_code == 200
+    assert res_empty.json() == {"items": [], "has_more": False, "total_count": 0}
+
+
+async def test_project_autocomplete_155_projects_single_query_and_pagination(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Case 8 (KAN-574): 155 projects execute in 1 SQL SELECT query with accurate has_more."""
+    from sqlalchemy import event  # noqa: PLC0415
+
+    from kanban.tests.security.helpers import create_project, rebuild_era  # noqa: PLC0415
+
+    admin = await make_user("bulk_admin", workspace_role="WORKSPACE_ADMIN")
+    for idx in range(155):
+        ident = f"P{idx:03d}X"
+        await create_project(
+            api_env.seed,
+            api_env.workspace_id,
+            identifier=ident,
+            name=f"Bulk Project {idx:03d}",
+            created_by_id=admin.id,
+        )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await api_env.seed.commit()
+
+    client = as_principal(admin)
+    transport = getattr(client, "_transport", None)
+    app = getattr(transport, "app", None)
+    assert app is not None
+    app_engine = getattr(app.state.session_factory, "_engine", None)
+    assert app_engine is not None
+    sync_engine = app_engine.sync_engine
+
+    executed_project_selects: list[str] = []
+
+    def _on_cursor_execute(*args: object) -> None:
+        statement = str(args[2])
+        normalized = " ".join(statement.split())
+        if "SELECT " in normalized.upper() and "FROM projects" in normalized:
+            executed_project_selects.append(normalized)
+
+    event.listen(sync_engine, "before_cursor_execute", _on_cursor_execute)
+    try:
+        res_150 = await client.get("/api/v1/projects/autocomplete", params={"limit": 150})
+        assert res_150.status_code == 200, res_150.text
+        body_150 = res_150.json()
+        assert len(body_150["items"]) == 150
+        assert body_150["total_count"] == 155
+        assert body_150["has_more"] is True
+        assert len(executed_project_selects) == 1
+
+        executed_project_selects.clear()
+        res_200 = await client.get("/api/v1/projects/autocomplete", params={"limit": 200})
+        assert res_200.status_code == 200, res_200.text
+        body_200 = res_200.json()
+        assert len(body_200["items"]) == 155
+        assert body_200["total_count"] == 155
+        assert body_200["has_more"] is False
+        assert len(executed_project_selects) == 1
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _on_cursor_execute)
+
+
+async def test_project_autocomplete_rls_soft_delete_icons_and_escaping(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Case 9 (KAN-574): RLS isolation, soft-delete exclusion, icons, and wildcard escaping."""
+    from kanban.tests.security.helpers import (  # noqa: PLC0415
+        add_role_binding,
+        create_project,
+        create_workspace,
+        rebuild_era,
+    )
+
+    admin = await make_user("sec_admin", workspace_role="WORKSPACE_ADMIN")
+    viewer = await make_user("sec_viewer")
+
+    p_letters = await create_project(
+        api_env.seed,
+        api_env.workspace_id,
+        identifier="PCT1",
+        name="100% Real_Project\\Alpha",
+        created_by_id=admin.id,
+    )
+    p_emoji = await create_project(
+        api_env.seed,
+        api_env.workspace_id,
+        identifier="EMO1",
+        name="Emoji Rocket Project",
+        created_by_id=admin.id,
+    )
+    p_image = await create_project(
+        api_env.seed,
+        api_env.workspace_id,
+        identifier="IMG1",
+        name="Image Icon Project",
+        created_by_id=admin.id,
+    )
+    p_deleted = await create_project(
+        api_env.seed,
+        api_env.workspace_id,
+        identifier="DEL1",
+        name="Soft Deleted Project",
+        created_by_id=admin.id,
+    )
+
+    # Customize emoji & image icon columns directly on p_emoji and p_image
+    sha_bytes = bytes.fromhex("ab" * 32)
+    await api_env.seed.execute(
+        text("UPDATE projects SET icon_type = 'emoji', icon_emoji = '🚀' WHERE id = :pid"),
+        {"pid": p_emoji},
+    )
+    await api_env.seed.execute(
+        text(
+            "UPDATE projects SET icon_type = 'image', icon_emoji = NULL, "
+            "icon_storage_key = :skey, icon_content_type = 'image/png', icon_sha256 = :sha "
+            "WHERE id = :pid"
+        ),
+        {
+            "pid": p_image,
+            "skey": f"sha256/ab/ab/{'ab' * 32}",
+            "sha": sha_bytes,
+        },
+    )
+    await api_env.seed.execute(
+        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = :pid"),
+        {"pid": p_deleted},
+    )
+    await add_role_binding(
+        api_env.seed,
+        api_env.workspace_id,
+        viewer.id,
+        role="VIEWER",
+        scope_type="project",
+        project_id=p_emoji,
+    )
+
+    ws_b = await create_workspace(api_env.seed, name="Other Isolated WS")
+    await create_project(
+        api_env.seed,
+        ws_b,
+        identifier="OTHER1",
+        name="Other Workspace Project",
+        created_by_id=admin.id,
+    )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await rebuild_era(api_env.seed, ws_b)
+    await api_env.seed.commit()
+
+    client = as_principal(admin)
+    res_all = await client.get("/api/v1/projects/autocomplete")
+    assert res_all.status_code == 200
+    items_by_id = {item["id"]: item for item in res_all.json()["items"]}
+    assert str(p_deleted) not in items_by_id
+    assert set(items_by_id) == {str(p_letters), str(p_emoji), str(p_image)}
+    assert items_by_id[str(p_letters)]["icon_type"] == "letters"
+    assert items_by_id[str(p_letters)]["icon_url"] is None
+    assert items_by_id[str(p_emoji)]["icon_type"] == "emoji"
+    assert items_by_id[str(p_emoji)]["icon_emoji"] == "🚀"
+    assert items_by_id[str(p_image)]["icon_type"] == "image"
+    assert items_by_id[str(p_image)]["icon_url"] == f"/api/v1/projects/{p_image}/icon?v={'ab' * 6}"
+
+    # Verify literal wildcard escaping for percent, underscore, and backslash
+    for wild in ("%", "_", "\\"):
+        res_wild = await client.get("/api/v1/projects/autocomplete", params={"q": wild})
+        assert res_wild.status_code == 200
+        assert [i["id"] for i in res_wild.json()["items"]] == [str(p_letters)]
+
+    viewer_client = as_principal(viewer)
+    res_viewer = await viewer_client.get("/api/v1/projects/autocomplete")
+    assert res_viewer.status_code == 200
+    assert [i["id"] for i in res_viewer.json()["items"]] == [str(p_emoji)]
+
+
+async def test_project_autocomplete_boundary_bounds_and_surrogates(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Case 10 (KAN-574): CredentialBoundary, query bounds, and lone surrogate rejection."""
+    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
+    from kanban.api.problems import ProblemException  # noqa: PLC0415
+    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+    from kanban.services.projects import autocomplete_projects  # noqa: PLC0415
+    from kanban.services.query_filter import build_ilike_substring_pattern  # noqa: PLC0415
+    from kanban.tests.security.helpers import create_project, rebuild_era  # noqa: PLC0415
+
+    admin = await make_user("bnd_admin", workspace_role="WORKSPACE_ADMIN")
+    p_one = await create_project(
+        api_env.seed,
+        api_env.workspace_id,
+        identifier="BND1",
+        name="Boundary One",
+        created_by_id=admin.id,
+    )
+    p_two = await create_project(
+        api_env.seed,
+        api_env.workspace_id,
+        identifier="BND2",
+        name="Boundary Two",
+        created_by_id=admin.id,
+    )
+    await rebuild_era(api_env.seed, api_env.workspace_id)
+    await api_env.seed.commit()
+
+    # 1. CredentialBoundary project_allowlist
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("agent:read",),
+        credential_boundary=CredentialBoundary(
+            scope_tier="workspace",
+            workspace_allowlist=frozenset({admin.workspace_id}),
+            project_allowlist=frozenset({p_two}),
+        ),
+    )
+    res_bound = await api_env.client.get("/api/v1/projects/autocomplete")
+    assert res_bound.status_code == 200
+    assert res_bound.json()["total_count"] == 1
+    assert [i["id"] for i in res_bound.json()["items"]] == [str(p_two)]
+
+    # 2. CredentialBoundary project-tier with empty allowlist
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("agent:read",),
+        credential_boundary=CredentialBoundary(
+            scope_tier="project",
+            workspace_allowlist=frozenset({admin.workspace_id}),
+            project_allowlist=frozenset(),
+        ),
+    )
+    res_empty = await api_env.client.get("/api/v1/projects/autocomplete")
+    assert res_empty.status_code == 200
+    assert res_empty.json() == {"items": [], "has_more": False, "total_count": 0}
+
+    # 3. Ephemeral project pin
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("agent:read",),
+        ephemeral_project_id=p_one,
+    )
+    res_eph = await api_env.client.get("/api/v1/projects/autocomplete")
+    assert res_eph.status_code == 200
+    assert [i["id"] for i in res_eph.json()["items"]] == [str(p_one)]
+
+    # 4. Query param bounds validation
+    client = as_principal(admin)
+    res_l0 = await client.get("/api/v1/projects/autocomplete", params={"limit": 0})
+    assert res_l0.status_code == 422
+    res_l501 = await client.get("/api/v1/projects/autocomplete", params={"limit": 501})
+    assert res_l501.status_code == 422
+    res_q121 = await client.get("/api/v1/projects/autocomplete", params={"q": "x" * 121})
+    assert res_q121.status_code == 422
+
+    # 5. UTF-16 lone surrogates rejected with 422 INVALID_UTF8_SURROGATE before SQL
+    for bad_q in ("\ud800", "abc\udfffxyz"):
+        with pytest.raises(ProblemException) as exc_pat:
+            build_ilike_substring_pattern(bad_q)
+        assert exc_pat.value.status == 422
+        assert exc_pat.value.code == "INVALID_UTF8_SURROGATE"
+
+        with pytest.raises(ProblemException) as exc_svc:
+            await autocomplete_projects(
+                api_env.seed,
+                PrincipalContext(principal_id=admin.id, workspace_id=admin.workspace_id),
+                q=bad_q,
+            )
+        assert exc_svc.value.status == 422
+        assert exc_svc.value.code == "INVALID_UTF8_SURROGATE"

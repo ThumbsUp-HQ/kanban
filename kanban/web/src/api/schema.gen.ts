@@ -4163,6 +4163,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/autocomplete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Autocomplete readable projects
+         * @description Return lightweight RLS-visible projects matching optional substring ``q``.
+         */
+        get: operations["autocomplete_projects_api_v1_projects_autocomplete_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_ref}": {
         parameters: {
             query?: never;
@@ -13199,6 +13219,72 @@ export interface components {
             }[] | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ProjectAutocompleteItem
+         * @description Lightweight project item returned by ``GET /api/v1/projects/autocomplete``.
+         */
+        ProjectAutocompleteItem: {
+            /**
+             * Icon Emoji
+             * @description Single grapheme emoji when icon_type is 'emoji'
+             */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @description Project icon mode ('letters', 'emoji', or 'image')
+             * @default letters
+             * @enum {string}
+             */
+            icon_type: "letters" | "emoji" | "image";
+            /**
+             * Icon Url
+             * @description Cache-busted icon endpoint URL when icon_type is 'image'
+             */
+            icon_url?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             * @description Unique project UUID identifier
+             */
+            id: string;
+            /**
+             * Identifier
+             * @description Project uppercase identifier slug (e.g. KAN)
+             */
+            identifier: string;
+            /**
+             * Name
+             * @description Project human-readable display name
+             */
+            name: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             * @description Owning workspace UUID
+             */
+            workspace_id: string;
+        };
+        /**
+         * ProjectAutocompleteResponse
+         * @description Response payload for ``GET /api/v1/projects/autocomplete``.
+         */
+        ProjectAutocompleteResponse: {
+            /**
+             * Has More
+             * @description Whether additional matching projects exist beyond the returned items
+             */
+            has_more: boolean;
+            /**
+             * Items
+             * @description Matching projects visible to the calling principal
+             */
+            items: components["schemas"]["ProjectAutocompleteItem"][];
+            /**
+             * Total Count
+             * @description Total number of matching projects visible to the calling principal
+             */
+            total_count: number;
         };
         /**
          * ProjectBlueprint
@@ -27785,6 +27871,47 @@ export interface operations {
             };
         };
     };
+    autocomplete_projects_api_v1_projects_autocomplete_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAutocompleteResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_api_v1_projects__project_ref__get: {
         parameters: {
             query?: never;
@@ -31978,7 +32105,10 @@ export interface operations {
     };
     list_workspaces_endpoint_api_v1_workspaces_get: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -32001,6 +32131,15 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -224,3 +224,42 @@ class ProjectList(BaseModel):
     next_cursor: str | None = Field(
         default=None, description="Opaque keyset cursor for fetching the next page"
     )
+
+
+class ProjectAutocompleteItem(BaseModel):
+    """Lightweight project item returned by ``GET /api/v1/projects/autocomplete``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID = Field(description="Unique project UUID identifier")
+    workspace_id: uuid.UUID = Field(description="Owning workspace UUID")
+    identifier: str = Field(description="Project uppercase identifier slug (e.g. KAN)")
+    name: str = Field(description="Project human-readable display name")
+    icon_type: Literal["letters", "emoji", "image"] = Field(
+        default="letters",
+        description="Project icon mode ('letters', 'emoji', or 'image')",
+    )
+    icon_emoji: str | None = Field(
+        default=None,
+        description="Single grapheme emoji when icon_type is 'emoji'",
+    )
+    icon_url: str | None = Field(
+        default=None,
+        description="Cache-busted icon endpoint URL when icon_type is 'image'",
+    )
+
+
+class ProjectAutocompleteResponse(BaseModel):
+    """Response payload for ``GET /api/v1/projects/autocomplete``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ProjectAutocompleteItem] = Field(
+        description="Matching projects visible to the calling principal"
+    )
+    has_more: bool = Field(
+        description="Whether additional matching projects exist beyond the returned items"
+    )
+    total_count: int = Field(
+        description="Total number of matching projects visible to the calling principal"
+    )

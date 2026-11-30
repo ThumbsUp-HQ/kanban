@@ -964,3 +964,170 @@ async def test_case_9_multi_workspace_switch_roundtrip_project_creation(  # noqa
         assert "MEMPRJ" in items_a
         assert "ALPHAP2" in items_a
         assert "BETAPRJ" not in items_a
+
+
+@pytest.mark.asyncio
+async def test_case_9_workspaces_substring_autocomplete_limit_and_escaping(
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+) -> None:
+    """Case 9 (KAN-574): Workspace substring filter, limit, and wildcard escaping."""
+    ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
+
+    ws_general = uuid.uuid4()
+    ws_alpha = uuid.uuid4()
+    ws_beta = uuid.uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO workspaces (id, slug, name) VALUES "
+            "(:id_g, :slug_g, 'General'), "
+            "(:id_a, :slug_a, 'Alpha_100%'), "
+            "(:id_b, :slug_b, 'Beta\\Lab')"
+        ),
+        {
+            "id_g": ws_general,
+            "slug_g": f"general-{ws_general.hex[:6]}",
+            "id_a": ws_alpha,
+            "slug_a": f"alpha-100-{ws_alpha.hex[:6]}",
+            "id_b": ws_beta,
+            "slug_b": f"beta-lab-{ws_beta.hex[:6]}",
+        },
+    )
+
+    agent_id = uuid.uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
+            "VALUES (:id, 'AGENT', :ws_id, 'Switcher Agent', 'ACTIVE')"
+        ),
+        {"id": agent_id, "ws_id": ws_id},
+    )
+
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        await _login_and_elevate(client, session_service, db_session, admin_id, ws_id, aal_level=2)
+
+        for q_val in ("G", "general"):
+            res_g = await client.get("/api/v1/workspaces", params={"q": q_val})
+            assert res_g.status_code == 200, res_g.text
+            g_ids = [w["id"] for w in res_g.json()]
+            assert str(ws_general) in g_ids
+            assert str(ws_alpha) not in g_ids
+
+        res_none = await client.get("/api/v1/workspaces", params={"q": "zz-no-match-999"})
+        assert res_none.status_code == 200
+        assert res_none.json() == []
+
+        res_lim = await client.get("/api/v1/workspaces", params={"limit": 1})
+        assert res_lim.status_code == 200
+        assert len(res_lim.json()) == 1
+
+        # Verify literal wildcard escaping for percent, underscore, and backslash
+        for wild, expected_id in (("%", ws_alpha), ("_", ws_alpha), ("\\", ws_beta)):
+            res_w = await client.get("/api/v1/workspaces", params={"q": wild})
+            assert res_w.status_code == 200
+            assert [w["id"] for w in res_w.json()] == [str(expected_id)]
+
+        assert (await client.get("/api/v1/workspaces", params={"limit": 0})).status_code == 422
+        assert (await client.get("/api/v1/workspaces", params={"limit": 501})).status_code == 422
+        assert (await client.get("/api/v1/workspaces", params={"q": "a" * 121})).status_code == 422
+
+        client.cookies.clear()
+        await _login_and_elevate(client, session_service, db_session, agent_id, ws_id, aal_level=1)
+        res_agent_nomatch = await client.get("/api/v1/workspaces", params={"q": "zz-no-match-999"})
+        assert res_agent_nomatch.status_code == 200
+        assert res_agent_nomatch.json() == []
+
+        res_agent_match = await client.get(
+            "/api/v1/workspaces", params={"q": "Primary Engineering"}
+        )
+        assert res_agent_match.status_code == 200
+        assert [w["id"] for w in res_agent_match.json()] == [str(ws_id)]
+
+
+@pytest.mark.asyncio
+async def test_case_10_workspaces_boundary_fallback_and_surrogates(
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+) -> None:
+    """Case 10 (KAN-574): CredentialBoundary, fallback mode, and lone surrogate rejection."""
+    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+
+    ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
+    ws_general = uuid.uuid4()
+    await db_session.execute(
+        text("INSERT INTO workspaces (id, slug, name) VALUES (:id_g, :slug_g, 'General')"),
+        {"id_g": ws_general, "slug_g": f"general-{ws_general.hex[:6]}"},
+    )
+    agent_id = uuid.uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
+            "VALUES (:id, 'AGENT', :ws_id, 'Fallback Agent', 'ACTIVE')"
+        ),
+        {"id": agent_id, "ws_id": ws_id},
+    )
+
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+    req = Request(scope={"type": "http", "app": app, "path": "/api/v1/workspaces", "headers": []})
+
+    bounded_caller = PrincipalContext(
+        principal_id=admin_id,
+        workspace_id=ws_id,
+        aal_level=2,
+        credential_boundary=CredentialBoundary(
+            scope_tier="workspace",
+            workspace_allowlist=frozenset({ws_id}),
+        ),
+    )
+    bounded_list = await list_workspaces_endpoint(
+        caller=bounded_caller, session=db_session, request=req
+    )
+    assert [w.id for w in bounded_list] == [ws_id]
+
+    disallowed_agent_caller = PrincipalContext(
+        principal_id=agent_id,
+        workspace_id=ws_id,
+        aal_level=1,
+        credential_boundary=CredentialBoundary(
+            scope_tier="workspace",
+            workspace_allowlist=frozenset({uuid.uuid4()}),
+        ),
+    )
+    assert (
+        await list_workspaces_endpoint(
+            caller=disallowed_agent_caller, session=db_session, request=req
+        )
+        == []
+    )
+
+    app.state.session_factory = None
+    assert (
+        await list_workspaces_endpoint(
+            caller=disallowed_agent_caller, session=db_session, request=req
+        )
+        == []
+    )
+    assert (
+        await list_workspaces_endpoint(
+            caller=bounded_caller, session=db_session, request=req, q="zz-no-match-999"
+        )
+        == []
+    )
+    matched_fb = await list_workspaces_endpoint(
+        caller=bounded_caller, session=db_session, request=req, q="Primary"
+    )
+    assert [w.id for w in matched_fb] == [ws_id]
+
+    with pytest.raises(ProblemException) as exc_surr:
+        await list_workspaces_endpoint(
+            caller=bounded_caller, session=db_session, request=req, q="\ud800"
+        )
+    assert exc_surr.value.status == 422
+    assert exc_surr.value.code == "INVALID_UTF8_SURROGATE"

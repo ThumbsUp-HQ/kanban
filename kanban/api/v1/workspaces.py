@@ -7,9 +7,9 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from typing import TYPE_CHECKING, Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, Self
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # FastAPI dependency
@@ -55,6 +55,7 @@ from kanban.services.entity_icons import (
     read_icon_stream,
     resolve_icon_fields,
 )
+from kanban.services.query_filter import build_ilike_substring_pattern
 
 if TYPE_CHECKING:
     from kanban.auth.sessions.service import SessionService
@@ -139,6 +140,57 @@ class SwitchWorkspaceResponse(BaseModel):
     csrf_token: str | None = None
 
 
+class _WorkspaceRow(Protocol):
+    """Minimal workspace row shape returned by SQL queries."""
+
+    id: uuid.UUID
+    name: str
+    slug: str
+
+
+def _row_to_workspace_response(
+    row: _WorkspaceRow,
+    *,
+    is_current: bool,
+    role: str | None = None,
+) -> WorkspaceResponse:
+    """Build a ``WorkspaceResponse`` from a workspace DB row."""
+    ws_id = row.id
+    icon_type = coerce_icon_type(getattr(row, "icon_type", "letters"))
+    return WorkspaceResponse(
+        id=ws_id,
+        name=row.name,
+        slug=row.slug,
+        is_current=is_current,
+        role=role,
+        icon_type=icon_type,
+        icon_emoji=getattr(row, "icon_emoji", None),
+        icon_url=build_entity_icon_url(
+            "workspaces",
+            ws_id,
+            icon_type,
+            getattr(row, "icon_sha256", None),
+        ),
+    )
+
+
+async def _fetch_current_workspace_row(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    pattern: str | None,
+) -> _WorkspaceRow | None:
+    """Fetch current workspace row when present and matching optional ``pattern``."""
+    sql = (
+        "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
+        "FROM workspaces WHERE id = :ws_id"
+    )
+    params: dict[str, object] = {"ws_id": workspace_id}
+    if pattern is not None:
+        sql += " AND (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\')"
+        params["pat"] = pattern
+    return (await session.execute(text(sql), params)).first()
+
+
 @router.get(
     "",
     response_model=list[WorkspaceResponse],
@@ -148,93 +200,50 @@ async def list_workspaces_endpoint(
     caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
     request: Request,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> list[WorkspaceResponse]:
     """List all workspaces accessible to the authenticated principal."""
+    pattern = build_ilike_substring_pattern(q)
+    boundary = caller.credential_boundary
+    current_allowed = boundary is None or boundary.allows_workspace(caller.workspace_id)
     session_factory = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
-        res = await session.execute(
-            text(
-                "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
-                "FROM workspaces WHERE id = :ws_id"
-            ),
-            {"ws_id": caller.workspace_id},
-        )
-        row = res.first()
-        if row:
-            icon_type = coerce_icon_type(getattr(row, "icon_type", "letters"))
-            icon_emoji = getattr(row, "icon_emoji", None)
-            icon_sha256 = getattr(row, "icon_sha256", None)
-            return [
-                WorkspaceResponse(
-                    id=row.id,
-                    name=row.name,
-                    slug=row.slug,
-                    is_current=True,
-                    icon_type=icon_type,
-                    icon_emoji=icon_emoji,
-                    icon_url=build_entity_icon_url("workspaces", row.id, icon_type, icon_sha256),
-                )
-            ]
-        return []
+        if not current_allowed or limit <= 0:
+            return []
+        row = await _fetch_current_workspace_row(session, caller.workspace_id, pattern)
+        return [_row_to_workspace_response(row, is_current=True)] if row else []
 
-    res = await session.execute(
-        text(
-            "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256 "
-            "FROM kb_auth_list_user_workspaces(:p_id)"
-        ),
-        {"p_id": caller.principal_id},
+    list_sql = (
+        "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256 "
+        "FROM kb_auth_list_user_workspaces(:p_id)"
     )
-    workspaces = [
-        WorkspaceResponse(
-            id=row.id,
-            name=row.name,
-            slug=row.slug,
+    list_params: dict[str, object] = {"p_id": caller.principal_id}
+    if pattern is not None:
+        list_sql += (
+            " WHERE (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\') "
+            "ORDER BY name ASC, slug ASC, id ASC"
+        )
+        list_params["pat"] = pattern
+
+    res = await session.execute(text(list_sql), list_params)
+    workspaces: list[WorkspaceResponse] = [
+        _row_to_workspace_response(
+            row,
             is_current=(row.id == caller.workspace_id),
             role=row.role,
-            icon_type=coerce_icon_type(getattr(row, "icon_type", "letters")),
-            icon_emoji=getattr(row, "icon_emoji", None),
-            icon_url=build_entity_icon_url(
-                "workspaces",
-                row.id,
-                coerce_icon_type(getattr(row, "icon_type", "letters")),
-                getattr(row, "icon_sha256", None),
-            ),
         )
         for row in res.fetchall()
+        if boundary is None or boundary.allows_workspace(row.id)
     ]
 
     found_ids = {w.id for w in workspaces}
-    if caller.workspace_id not in found_ids:
-        curr_row = (
-            await session.execute(
-                text(
-                    "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
-                    "FROM workspaces WHERE id = :ws_id"
-                ),
-                {"ws_id": caller.workspace_id},
-            )
-        ).first()
+    if caller.workspace_id not in found_ids and current_allowed:
+        curr_row = await _fetch_current_workspace_row(session, caller.workspace_id, pattern)
         if curr_row:
-            icon_type = coerce_icon_type(getattr(curr_row, "icon_type", "letters"))
-            icon_emoji = getattr(curr_row, "icon_emoji", None)
-            icon_sha256 = getattr(curr_row, "icon_sha256", None)
-            workspaces.insert(
-                0,
-                WorkspaceResponse(
-                    id=curr_row.id,
-                    name=curr_row.name,
-                    slug=curr_row.slug,
-                    is_current=True,
-                    role=None,
-                    icon_type=icon_type,
-                    icon_emoji=icon_emoji,
-                    icon_url=build_entity_icon_url(
-                        "workspaces", curr_row.id, icon_type, icon_sha256
-                    ),
-                ),
-            )
+            workspaces.insert(0, _row_to_workspace_response(curr_row, is_current=True, role=None))
 
-    return workspaces
+    return workspaces[:limit]
 
 
 @router.post(

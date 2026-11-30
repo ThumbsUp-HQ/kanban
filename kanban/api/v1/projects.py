@@ -13,6 +13,7 @@ from kanban.api.problems import not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.projects import (
     ModuleDefaultsPut,
+    ProjectAutocompleteResponse,
     ProjectCreate,
     ProjectList,
     ProjectMemberAdd,
@@ -66,6 +67,21 @@ async def list_projects(
     Uses keyset cursor pagination.
     """
     return await svc.list_projects(session, caller, cursor=cursor, limit=limit)
+
+
+@router.get(
+    "/autocomplete",
+    response_model=ProjectAutocompleteResponse,
+    summary="Autocomplete readable projects",
+)
+async def autocomplete_projects(
+    caller: Caller,
+    session: Session,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> ProjectAutocompleteResponse:
+    """Return lightweight RLS-visible projects matching optional substring ``q``."""
+    return await svc.autocomplete_projects(session, caller, q=q, limit=limit)
 
 
 @router.get("/{project_ref}", response_model=ProjectResponse, summary="Get a project")

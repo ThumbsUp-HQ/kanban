@@ -22,12 +22,22 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 
-from database.models import Module, Project, ProjectModuleDefault, Workspace, WorkspaceSettings
+from database.models import (
+    Module,
+    ObjectKind,
+    ObjectRecord,
+    Project,
+    ProjectModuleDefault,
+    Workspace,
+    WorkspaceSettings,
+)
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.projects import (
+    ProjectAutocompleteItem,
+    ProjectAutocompleteResponse,
     ProjectList,
     ProjectMemberAdd,
     ProjectMemberResponse,
@@ -43,7 +53,12 @@ from kanban.security.permissions import (
     require_capability,
 )
 from kanban.services.activity import ActivityEventType, JSONValue, record_activity
-from kanban.services.entity_icons import build_entity_icon_url, resolve_icon_fields
+from kanban.services.entity_icons import (
+    build_entity_icon_url,
+    coerce_icon_type,
+    resolve_icon_fields,
+)
+from kanban.services.query_filter import build_ilike_substring_pattern
 from kanban.workflows.default_hooks import materialize_default_workflow_hooks
 
 if TYPE_CHECKING:
@@ -336,6 +351,92 @@ async def list_projects(
     return ProjectList(
         items=[await serialize_project(session, caller, p, workspace=workspace) for p in page],
         next_cursor=next_cursor,
+    )
+
+
+async def autocomplete_projects(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    *,
+    q: str | None = None,
+    limit: int = 200,
+) -> ProjectAutocompleteResponse:
+    """Return lightweight RLS-visible projects matching optional substring ``q`` in one query."""
+    pattern = build_ilike_substring_pattern(q)
+
+    boundary = caller.credential_boundary
+    if boundary is not None and not boundary.project_allowlist and boundary.scope_tier == "project":
+        return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
+
+    total_count_col = func.count().over().label("total_count")
+    stmt = (
+        select(
+            Project.id,
+            Project.workspace_id,
+            Project.identifier,
+            Project.name,
+            Project.icon_type,
+            Project.icon_emoji,
+            Project.icon_sha256,
+            total_count_col,
+        )
+        .join(
+            ObjectRecord,
+            and_(
+                ObjectRecord.id == Project.id,
+                ObjectRecord.object_type == ObjectKind.PROJECT,
+            ),
+        )
+        .where(
+            Project.workspace_id == caller.workspace_id,
+            ObjectRecord.deleted_at.is_(None),
+        )
+    )
+
+    if caller.ephemeral_project_id is not None:
+        stmt = stmt.where(Project.id == caller.ephemeral_project_id)
+
+    if boundary is not None and boundary.project_allowlist:
+        stmt = stmt.where(Project.id.in_(boundary.project_allowlist))
+
+    if pattern is not None:
+        stmt = stmt.where(
+            or_(
+                Project.name.ilike(pattern, escape="\\"),
+                Project.identifier.ilike(pattern, escape="\\"),
+            )
+        )
+
+    stmt = stmt.order_by(Project.name.asc(), Project.identifier.asc(), Project.id.asc()).limit(
+        limit
+    )
+
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
+
+    total_count = int(rows[0].total_count)
+    items = [
+        ProjectAutocompleteItem(
+            id=row.id,
+            workspace_id=row.workspace_id,
+            identifier=row.identifier,
+            name=row.name,
+            icon_type=coerce_icon_type(row.icon_type),
+            icon_emoji=row.icon_emoji,
+            icon_url=build_entity_icon_url(
+                "projects",
+                row.id,
+                coerce_icon_type(row.icon_type),
+                row.icon_sha256,
+            ),
+        )
+        for row in rows
+    ]
+    return ProjectAutocompleteResponse(
+        items=items,
+        has_more=total_count > len(items),
+        total_count=total_count,
     )
 
 
