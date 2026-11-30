@@ -1,0 +1,5178 @@
+diff --git a/kanban/web/e2e/inline-combobox-switcher.spec.ts b/kanban/web/e2e/inline-combobox-switcher.spec.ts
+new file mode 100644
+index 00000000..69484a8c
+--- /dev/null
++++ b/kanban/web/e2e/inline-combobox-switcher.spec.ts
+@@ -0,0 +1,586 @@
++/**
++ * Playwright E2E & Visual Proof for KAN-575:
++ * In-Place WAI-ARIA 1.2 Combobox Workspace & Project Switchers with
++ * 0px Layout Shift, Viewport-Fit Truncation, <mark> Substring Filtering, & Hotkeys.
++ */
++
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from './support/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const QA_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-575');
++const SCREENSHOTS_DIR = resolve(QA_DIR, 'screenshots');
++
++interface ProjectSeed {
++  id: string;
++  workspace_id: string;
++  identifier: string;
++  name: string;
++  icon_type: 'letters' | 'emoji' | 'image';
++  icon_emoji: string | null;
++  icon_url: string | null;
++  modules_enabled: boolean;
++  is_project_admin: boolean;
++  capabilities: string[];
++}
++
++function buildProjectCatalog(): ProjectSeed[] {
++  const base: ProjectSeed[] = [
++    {
++      id: '01a1e706-8153-72a8-a253-2f44444546bc',
++      workspace_id: 'ws-default',
++      identifier: 'KAN',
++      name: 'Kanban Platform',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849f1001',
++      workspace_id: 'ws-default',
++      identifier: 'S101DL',
++      name: 'Site 101 Delivery',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849f1002',
++      workspace_id: 'ws-default',
++      identifier: 'S102DL',
++      name: 'Site 102 Delivery',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849f1003',
++      workspace_id: 'ws-default',
++      identifier: 'S103DL',
++      name: 'Site 103 Delivery',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849f1004',
++      workspace_id: 'ws-default',
++      identifier: 'S111DL',
++      name: 'Site 111 Delivery',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1ec27-bd50-79c5-8e0e-8384849f1005',
++      workspace_id: 'ws-default',
++      identifier: 'A543BL',
++      name: 'Alpha 543 Build',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++  ];
++
++  for (let i = 1; i <= 32; i++) {
++    const num = String(i).padStart(2, '0');
++    base.push({
++      id: `01a1ec27-bd50-79c5-8e0e-8384849f20${num}`,
++      workspace_id: 'ws-default',
++      identifier: `PRJ${num}`,
++      name: `Archive Module ${num}`,
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++      modules_enabled: true,
++      is_project_admin: false,
++      capabilities: ['EDIT', 'VIEW'],
++    });
++  }
++
++  return base;
++}
++
++function createKan575Handlers(): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const meAdmin = {
++    ...meAdam,
++    id: 'user-adam',
++    handle: '@adam',
++    display_name: 'Adam Outler',
++    email: 'adam@example.com',
++    is_server_admin: true,
++    is_workspace_admin: true,
++    workspace_role: 'WORKSPACE_ADMIN',
++  };
++
++  let activeWorkspaceId = 'ws-default';
++  const workspaces = [
++    {
++      id: 'ws-default',
++      name: 'Default Workspace',
++      slug: 'default',
++      role: 'WORKSPACE_ADMIN',
++      icon_type: 'letters',
++      icon_emoji: null,
++      icon_url: null,
++    },
++    {
++      id: 'ws-general',
++      name: 'General',
++      slug: 'general',
++      role: 'WORKSPACE_ADMIN',
++      icon_type: 'emoji',
++      icon_emoji: '👍',
++      icon_url: null,
++    },
++  ];
++
++  const projects = buildProjectCatalog();
++
++  const getWorkspacesPayload = () =>
++    workspaces.map((ws) => ({
++      ...ws,
++      is_current: ws.id === activeWorkspaceId,
++    }));
++
++  const getActiveWorkspace = () =>
++    workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0];
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: meAdmin },
++    'GET /api/v1/auth/me': { json: meAdmin },
++    'GET /api/v1/me': { json: meAdmin },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: meAdmin,
++        csrf_token: 'csrf-token-kan-575',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': () => ({ json: getWorkspacesPayload() }),
++    'GET /api/v1/workspaces/current': () => {
++      const ws = getActiveWorkspace();
++      return {
++        json: {
++          ...ws,
++          is_current: true,
++        },
++      };
++    },
++    'GET /api/v1/workspaces/:wsId': (req) => {
++      const ws =
++        workspaces.find((w) => w.id === req.params.wsId) ?? getActiveWorkspace();
++      return {
++        json: {
++          ...ws,
++          is_current: ws?.id === activeWorkspaceId,
++        },
++      };
++    },
++    'POST /api/v1/workspaces/:wsId/switch': (req) => {
++      if (req.params.wsId) {
++        activeWorkspaceId = req.params.wsId;
++      }
++      return {
++        json: { csrf_token: 'csrf-token-kan-575-switched' },
++      };
++    },
++    'GET /api/v1/projects/autocomplete': {
++      json: {
++        items: projects,
++        has_more: false,
++        total_count: projects.length,
++      },
++    },
++    'GET /api/v1/projects': {
++      json: {
++        items: projects,
++      },
++    },
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      const found = projects.find((p) => p.identifier === key) ?? projects[0];
++      const ws = getActiveWorkspace();
++      return {
++        json: {
++          ...projectKan,
++          ...found,
++          key: found?.identifier ?? key,
++          workspace_id: ws?.id ?? 'ws-default',
++          workspace_name: ws?.name ?? 'Default Workspace',
++          workspace_slug: ws?.slug ?? 'default',
++          workspace_icon_type: ws?.icon_type ?? 'letters',
++          workspace_icon_emoji: ws?.icon_emoji ?? null,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: {
++        items: [
++          { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++          { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++          { id: 'state-done', name: 'Done', group: 'completed' },
++        ],
++      },
++    },
++    'GET /api/v1/projects/:key/docs': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs/tree': { json: [] },
++    'GET /api/v1/docs/:doc_ref/tree': { json: [] },
++    'GET /api/v1/projects/:key/pages': { json: { items: [] } },
++    'GET /api/v1/projects/:key/views': { json: { items: [] } },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++    'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++    'GET /api/v1/projects/:key/members': { json: { items: [] } },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/issues': { json: issuesKan },
++  };
++}
++
++async function setTopbarTheme(
++  page: import('@playwright/test').Page,
++  themeName: 'Light' | 'Dark',
++): Promise<void> {
++  await page.getByTestId('topbar-avatar-button').click();
++  await page.getByRole('menuitemradio', { name: new RegExp(themeName, 'i') }).click();
++  await expect(page.locator('html')).toHaveAttribute('data-theme', themeName.toLowerCase());
++}
++
++test.describe('KAN-575: Inline WAI-ARIA 1.2 Combobox Entity Switchers', () => {
++  test('verifies zero-jump font parity, viewport-fit truncation, <mark> filter, hotkeys & captures 10 proofs', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(90000);
++
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++    await mockApi(page, createKan575Handlers());
++
++    // 1. Desktop 1440x900 Light: Closed Workspace Switcher Baseline
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/projects/KAN/issues?layout=board');
++    await expect(page.getByTestId('sidebar-workspace-home-link')).toContainText('Default Workspace');
++    await expect(page.getByTestId('breadcrumb-project-link')).toContainText('Kanban Platform');
++
++    const closedMetrics = await page.evaluate(() => {
++      const wsBar = document.querySelector('[data-testid="sidebar-workspace-bar"]');
++      const wsName = document.querySelector('.kb-sidebar-workspace-name');
++      const wsLink = document.querySelector('[data-testid="sidebar-workspace-home-link"]');
++      const projBar = document.querySelector('.kb-breadcrumb-project-split');
++      const projSpan = document.querySelector('[data-testid="breadcrumb-project-link"] > span:last-child');
++      const wsStyle = wsName ? getComputedStyle(wsName) : null;
++      const wsLinkStyle = wsLink ? getComputedStyle(wsLink) : null;
++      const projStyle = projSpan ? getComputedStyle(projSpan) : null;
++      return {
++        wsBarHeight: wsBar?.getBoundingClientRect().height ?? 0,
++        wsFontSize: wsLinkStyle?.fontSize ?? '',
++        wsFontWeight: wsLinkStyle?.fontWeight ?? '',
++        wsFontFamily: wsStyle?.fontFamily ?? '',
++        projSplitHeight: projBar?.getBoundingClientRect().height ?? 0,
++        projFontSize: projStyle?.fontSize ?? '',
++        projFontWeight: projStyle?.fontWeight ?? '',
++      };
++    });
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-switcher-closed-before-light-1440x900.png'),
++    });
++
++    // 2. Open Workspace Switcher via button -> 0px shift, exact font parity, full text selected, unfiltered list
++    await page.getByTestId('sidebar-workspace-switcher-btn').click();
++    const wsInput = page.getByTestId('sidebar-workspace-combobox-input');
++    await expect(wsInput).toBeVisible();
++    await expect(wsInput).toBeFocused();
++    await expect(page.getByTestId('sidebar-workspace-dropdown')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-dropdown-item-default')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-dropdown-item-general')).toBeVisible();
++
++    const openWsMetrics = await page.evaluate(() => {
++      const wsBar = document.querySelector('[data-testid="sidebar-workspace-bar"]');
++      const input = document.querySelector<HTMLInputElement>('[data-testid="sidebar-workspace-combobox-input"]');
++      const style = input ? getComputedStyle(input) : null;
++      return {
++        wsBarHeight: wsBar?.getBoundingClientRect().height ?? 0,
++        fontSize: style?.fontSize ?? '',
++        fontWeight: style?.fontWeight ?? '',
++        fontFamily: style?.fontFamily ?? '',
++        selectionStart: input?.selectionStart ?? -1,
++        selectionEnd: input?.selectionEnd ?? -1,
++        valueLength: input?.value.length ?? 0,
++      };
++    });
++
++    expect(Math.abs(openWsMetrics.wsBarHeight - closedMetrics.wsBarHeight)).toBeLessThanOrEqual(0.5);
++    expect(openWsMetrics.fontSize).toBe(closedMetrics.wsFontSize);
++    expect(openWsMetrics.fontWeight).toBe(closedMetrics.wsFontWeight);
++    expect(openWsMetrics.fontFamily).toBe(closedMetrics.wsFontFamily);
++    expect(openWsMetrics.selectionStart).toBe(0);
++    expect(openWsMetrics.selectionEnd).toBe(openWsMetrics.valueLength);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-switcher-open-selected-light-1440x900.png'),
++    });
++
++    // 3. Dark Mode Workspace Switcher
++    await page.keyboard.press('Escape');
++    await expect(page.getByTestId('sidebar-workspace-dropdown')).toHaveCount(0);
++    await setTopbarTheme(page, 'Dark');
++    await page.getByTestId('sidebar-workspace-switcher-btn').click();
++    await expect(page.getByTestId('sidebar-workspace-dropdown')).toBeVisible();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-switcher-open-selected-dark-1440x900.png'),
++    });
++
++    await page.keyboard.press('Escape');
++    await setTopbarTheme(page, 'Light');
++
++    // 4. Open Topbar Project Switcher (1440x900 Light) -> 0px shift + truncated with Show more + zero scrollbar
++    await page.getByTestId('topbar-project-switcher-btn').click();
++    const topbarInput = page.getByTestId('topbar-project-combobox-input');
++    await expect(topbarInput).toBeVisible();
++    await expect(topbarInput).toBeFocused();
++    const topbarMenu = page.getByTestId('topbar-project-switcher-menu');
++    await expect(topbarMenu).toBeVisible();
++
++    const topbarOpenMetrics = await page.evaluate(() => {
++      const split = document.querySelector('.kb-breadcrumb-project-split');
++      const input = document.querySelector<HTMLInputElement>('[data-testid="topbar-project-combobox-input"]');
++      const menu = document.querySelector('[data-testid="topbar-project-switcher-menu"]');
++      const inputStyle = input ? getComputedStyle(input) : null;
++      const menuStyle = menu ? getComputedStyle(menu) : null;
++      return {
++        projSplitHeight: split?.getBoundingClientRect().height ?? 0,
++        fontSize: inputStyle?.fontSize ?? '',
++        fontWeight: inputStyle?.fontWeight ?? '',
++        selectionStart: input?.selectionStart ?? -1,
++        selectionEnd: input?.selectionEnd ?? -1,
++        valueLength: input?.value.length ?? 0,
++        overflowY: menuStyle?.overflowY ?? '',
++        scrollHeight: menu?.scrollHeight ?? 0,
++        clientHeight: menu?.clientHeight ?? 0,
++      };
++    });
++
++    expect(Math.abs(topbarOpenMetrics.projSplitHeight - closedMetrics.projSplitHeight)).toBeLessThanOrEqual(1);
++    expect(topbarOpenMetrics.fontSize).toBe(closedMetrics.projFontSize);
++    expect(topbarOpenMetrics.fontWeight).toBe(closedMetrics.projFontWeight);
++    expect(topbarOpenMetrics.selectionStart).toBe(0);
++    expect(topbarOpenMetrics.selectionEnd).toBe(topbarOpenMetrics.valueLength);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'topbar-project-switcher-open-light-1440x900.png'),
++    });
++
++    // 5. Truncation proof on 1440x900 with 38 seeded projects
++    const showMoreBtn = page.getByTestId('topbar-project-switcher-show-more-option');
++    await expect(showMoreBtn).toBeVisible();
++    await expect(showMoreBtn).toContainText(/Show more \(\d+ more\)\.\.\./);
++    expect(topbarOpenMetrics.overflowY).toBe('hidden');
++    expect(topbarOpenMetrics.scrollHeight).toBeLessThanOrEqual(topbarOpenMetrics.clientHeight + 1);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-switcher-truncated-show-more-1440x900.png'),
++    });
++
++    // 6. Click "Show more..." -> expands to full 38 projects with overflow-y: auto
++    await showMoreBtn.click();
++    await expect(page.getByTestId('topbar-project-switcher-item-PRJ32')).toBeAttached();
++    const expandedOverflow = await topbarMenu.evaluate((el) => getComputedStyle(el).overflowY);
++    expect(expandedOverflow).toBe('auto');
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-switcher-expanded-show-all-1440x900.png'),
++    });
++
++    // 7. Substring filtering: "S10" -> S101DL..S103DL with <mark>, "B" -> A543BL, "L" -> all 5
++    await topbarInput.fill('S10');
++    await expect(page.getByTestId('topbar-project-switcher-item-S101DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S102DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S103DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S111DL')).toHaveCount(0);
++    await expect(page.getByTestId('topbar-project-switcher-item-A543BL')).toHaveCount(0);
++    const s10Marks = await topbarMenu.locator('mark.kb-switcher-match').count();
++    expect(s10Marks).toBeGreaterThanOrEqual(3);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-switcher-filter-s10-mark-1440x900.png'),
++    });
++
++    await topbarInput.fill('B');
++    await expect(page.getByTestId('topbar-project-switcher-item-A543BL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S101DL')).toHaveCount(0);
++
++    await topbarInput.fill('L');
++    await expect(page.getByTestId('topbar-project-switcher-item-S101DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S102DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S103DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-S111DL')).toBeVisible();
++    await expect(page.getByTestId('topbar-project-switcher-item-A543BL')).toBeVisible();
++
++    await topbarInput.fill('ZZZ_NO_MATCH');
++    await expect(topbarMenu.locator('.kb-switcher-empty')).toContainText('No matching projects');
++    await expect(topbarMenu.locator('[role="status"]')).toHaveCount(0);
++
++    await page.keyboard.press('Escape');
++    await expect(topbarMenu).toHaveCount(0);
++
++    // 8. Short viewport 1440x360 -> Sidebar project switcher triggers minimum 5 items fallback with overflow-y: auto
++    await page.setViewportSize({ width: 1440, height: 360 });
++    await page.getByTestId('sidebar-project-switcher-btn').click();
++    const sidebarProjMenu = page.getByTestId('sidebar-project-dropdown');
++    await expect(sidebarProjMenu).toBeVisible();
++    const shortMetrics = await page.evaluate(() => {
++      const menu = document.querySelector('[data-testid="sidebar-project-dropdown"]');
++      const entityCount = menu?.querySelectorAll('[data-testid^="sidebar-project-dropdown-item-"]').length ?? 0;
++      const showMoreCount = menu?.querySelectorAll('[data-testid="sidebar-project-dropdown-show-more-option"]').length ?? 0;
++      const rect = menu?.getBoundingClientRect();
++      return {
++        entityCount,
++        showMoreCount,
++        overflowY: menu ? getComputedStyle(menu).overflowY : '',
++        bottomWithinViewport: rect ? rect.bottom <= window.innerHeight + 1 : false,
++      };
++    });
++    expect(shortMetrics.entityCount + shortMetrics.showMoreCount).toBeGreaterThanOrEqual(5);
++    expect(shortMetrics.overflowY).toBe('auto');
++    expect(shortMetrics.bottomWithinViewport).toBe(true);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-switcher-short-viewport-min5-1440x360.png'),
++    });
++    await page.keyboard.press('Escape');
++
++    // 9. Hotkeys: Ctrl+W/Ctrl+P do not trigger, Shift+W expands collapsed sidebar + Escape re-collapses, Shift+W -> "G" -> Enter switches to General
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.getByTestId('sidebar-collapse-btn').click();
++    await expect(page.locator('.kb-sidebar')).toHaveCSS('width', '0px');
++
++    await page.keyboard.press('Control+w');
++    await expect(page.getByTestId('sidebar-workspace-dropdown')).toHaveCount(0);
++    await page.keyboard.press('Control+p');
++    await expect(page.getByTestId('topbar-project-switcher-menu')).toHaveCount(0);
++
++    // Shift+W auto-expands collapsed sidebar, Escape re-collapses
++    await page.keyboard.press('Shift+W');
++    await expect(page.getByTestId('sidebar-workspace-combobox-input')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-combobox-input')).toBeFocused();
++    await expect(page.getByTestId('sidebar-workspace-dropdown')).toBeVisible();
++    await page.keyboard.press('Escape');
++    await expect(page.getByTestId('sidebar-workspace-dropdown')).toHaveCount(0);
++    await expect(page.locator('.kb-sidebar')).toHaveCSS('width', '0px');
++
++    // Shift+W -> type "G" -> Enter -> switches workspace to General
++    await page.keyboard.press('Shift+W');
++    const wsHotkeyInput = page.getByTestId('sidebar-workspace-combobox-input');
++    await expect(wsHotkeyInput).toBeFocused();
++    await wsHotkeyInput.fill('G');
++    await expect(page.getByTestId('sidebar-workspace-dropdown-item-general')).toBeVisible();
++    await expect(page.getByTestId('sidebar-workspace-dropdown-item-default')).toHaveCount(0);
++    await page.keyboard.press('Enter');
++
++    await expect(page.getByTestId('sidebar-workspace-home-link')).toContainText('General');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'workspace-switched-general-after-1440x900.png'),
++    });
++
++    // 9b. Shift+P on Workspace Home / opens transient project switcher and switches to S101DL
++    await page.goto('/');
++    await expect(page.getByTestId('breadcrumb-current-section')).toHaveText('Workspace Home');
++    await page.keyboard.press('Shift+P');
++    const homeProjInput = page.getByTestId('sidebar-project-combobox-input');
++    await expect(homeProjInput).toBeVisible();
++    await expect(homeProjInput).toBeFocused();
++    await homeProjInput.fill('S10');
++    await expect(page.getByTestId('sidebar-project-dropdown-item-S101DL')).toBeVisible();
++    await page.keyboard.press('Enter');
++    await expect(page).toHaveURL(/\/projects\/S101DL\/issues\?layout=board/);
++
++    // 10. Mobile 390x844 coarse/narrow viewport switcher proof
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.getByRole('button', { name: 'Open navigation' }).click();
++    await expect(page.getByTestId('sidebar-project-switcher-btn')).toBeVisible();
++    await page.getByTestId('sidebar-project-switcher-btn').click();
++    const mobileProjInput = page.getByTestId('sidebar-project-combobox-input');
++    await expect(mobileProjInput).toBeVisible();
++    await expect(page.getByTestId('sidebar-project-dropdown')).toBeVisible();
++
++    const mobileMetrics = await page.evaluate(() => {
++      const input = document.querySelector('[data-testid="sidebar-project-combobox-input"]');
++      const staticSlot = document.querySelector('[data-testid="sidebar-project-combobox-slot"]');
++      const opt = document.querySelector('[data-testid="sidebar-project-dropdown-item-KAN"]');
++      return {
++        inputFontSize: input ? getComputedStyle(input).fontSize : '',
++        slotFontSize: staticSlot ? getComputedStyle(staticSlot).fontSize : '',
++        optionHeight: opt?.getBoundingClientRect().height ?? 0,
++        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
++      };
++    });
++    expect(mobileMetrics.inputFontSize).toBe(mobileMetrics.slotFontSize);
++    expect(mobileMetrics.optionHeight).toBeGreaterThanOrEqual(44);
++    expect(mobileMetrics.horizontalOverflow).toBe(false);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'switcher-mobile-390x844.png'),
++    });
++
++    writeFileSync(
++      resolve(QA_DIR, 'test-results.json'),
++      JSON.stringify(
++        {
++          ticket: 'KAN-575',
++          closedMetrics,
++          openWsMetrics,
++          topbarOpenMetrics,
++          shortMetrics,
++          mobileMetrics,
++          screenshots: [
++            'workspace-switcher-closed-before-light-1440x900.png',
++            'workspace-switcher-open-selected-light-1440x900.png',
++            'workspace-switcher-open-selected-dark-1440x900.png',
++            'topbar-project-switcher-open-light-1440x900.png',
++            'project-switcher-truncated-show-more-1440x900.png',
++            'project-switcher-expanded-show-all-1440x900.png',
++            'project-switcher-short-viewport-min5-1440x360.png',
++            'switcher-mobile-390x844.png',
++            'project-switcher-filter-s10-mark-1440x900.png',
++            'workspace-switched-general-after-1440x900.png',
++          ],
++        },
++        null,
++        2,
++      ),
++    );
++  });
++});
+diff --git a/kanban/web/e2e/support/mockApi.ts b/kanban/web/e2e/support/mockApi.ts
+index a461f21e..3afb03ef 100644
+--- a/kanban/web/e2e/support/mockApi.ts
++++ b/kanban/web/e2e/support/mockApi.ts
+@@ -171,6 +171,50 @@ export async function mockApi(page: Page, handlers: MockHandlers): Promise<MockR
+       }
+     }
+ 
++    if (!matched && method === 'GET' && pathname === '/api/v1/projects/autocomplete' && handlers['GET /api/v1/projects']) {
++      matched = true;
++      const legacyHandler = handlers['GET /api/v1/projects'];
++      const reqObj: MockRequest = {
++        method,
++        path: pathname,
++        body,
++        headers,
++        params: {},
++      };
++      const legacyResponse = typeof legacyHandler === 'function' ? legacyHandler(reqObj) : legacyHandler;
++      const legacyPayload =
++        legacyResponse.json !== undefined
++          ? legacyResponse.json
++          : typeof legacyResponse === 'object' &&
++              !('body' in legacyResponse) &&
++              !('status' in legacyResponse)
++            ? legacyResponse
++            : [];
++      const rawItems = Array.isArray(legacyPayload)
++        ? legacyPayload
++        : (legacyPayload as { items?: unknown[] }).items ?? [];
++      const qFilter = url.searchParams.get('q')?.trim().toLowerCase() ?? '';
++      const filtered = qFilter
++        ? rawItems.filter((item) => {
++            if (!item || typeof item !== 'object') return false;
++            const rec = item as { name?: unknown; identifier?: unknown; key?: unknown };
++            const name = typeof rec.name === 'string' ? rec.name.toLowerCase() : '';
++            const ident = typeof rec.identifier === 'string' ? rec.identifier.toLowerCase() : '';
++            const key = typeof rec.key === 'string' ? rec.key.toLowerCase() : '';
++            return name.includes(qFilter) || ident.includes(qFilter) || key.includes(qFilter);
++          })
++        : rawItems;
++      await route.fulfill({
++        status: 200,
++        contentType: 'application/json',
++        body: JSON.stringify({
++          items: filtered,
++          has_more: false,
++          total_count: filtered.length,
++        }),
++      });
++    }
++
+     if (!matched) {
+       recorder.unmatchedCalls.push({ method, path: pathname });
+       await route.fulfill({
+diff --git a/kanban/web/e2e/support/test.ts b/kanban/web/e2e/support/test.ts
+index 5ae9a3a6..dc14a02d 100644
+--- a/kanban/web/e2e/support/test.ts
++++ b/kanban/web/e2e/support/test.ts
+@@ -104,6 +104,7 @@ export async function testGuardFixture(
+       },
+     },
+     'GET /api/v1/projects': { json: [] },
++    'GET /api/v1/projects/autocomplete': { json: { items: [], has_more: false, total_count: 0 } },
+     'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
+     'GET /api/v1/media-proxy': {
+       status: 200,
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index f5a07a81..c139a148 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -622,4 +622,37 @@ describe('AppShell', () => {
+       expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
+     });
+   });
++
++  it('KAN-575: Shift+W opens Workspace switcher, Shift+P opens Project switcher, and Ctrl+W/Cmd+P do not trigger', () => {
++    localStorage.removeItem('kb.sidebar');
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++            <AppShell projectKey="KAN" projectName="Kanban Platform" />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    // Ctrl+W / Meta+P must NOT open switchers
++    fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++    fireEvent.keyDown(window, { key: 'p', metaKey: true });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++
++    // Shift+W opens sidebar workspace combobox
++    fireEvent.keyDown(window, { key: 'W', shiftKey: true });
++    expect(screen.getByTestId('sidebar-workspace-combobox-input')).toBeDefined();
++    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
++    fireEvent.keyDown(screen.getByTestId('sidebar-workspace-combobox-input'), { key: 'Escape' });
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++
++    // Shift+P opens topbar project combobox when inside project
++    fireEvent.keyDown(window, { key: 'P', shiftKey: true });
++    expect(screen.getByTestId('topbar-project-combobox-input')).toBeDefined();
++    expect(screen.getByTestId('topbar-project-switcher-menu')).toBeDefined();
++    fireEvent.keyDown(screen.getByTestId('topbar-project-combobox-input'), { key: 'Escape' });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index ecf73c03..4be8dc3a 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -41,6 +41,8 @@ import { useSessionGuard } from '../features/auth/useSessionGuard';
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../api/queryKeys';
+ import { apiFetch } from '../api/client';
++import { fetchProjectsForSwitcher } from '../components/entity/switcherApi';
++import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import {
+   BRAND_TITLE,
+   formatDocumentTitle,
+@@ -251,39 +253,17 @@ export function AppShell({
+     enabled: !isPublicRoute && isAuthReady,
+   });
+ 
++  const [projectsHasMore, setProjectsHasMore] = useState(false);
++
+   const projectsQuery = useQuery<
+     (BreadcrumbProjectItem & { id?: string | undefined; capabilities?: string[] | undefined })[]
+   >({
+     queryKey: qk.projects(),
+     queryFn: async ({ signal }) => {
+       try {
+-        const res = await fetch('/api/v1/projects', {
+-          method: 'GET',
+-          headers: { Accept: 'application/json' },
+-          credentials: 'same-origin',
+-          signal,
+-        });
+-        if (!res.ok) {
+-          return [];
+-        }
+-        const data = (await res.json()) as
+-          | {
+-              items?: (BreadcrumbProjectItem & {
+-                id?: string | undefined;
+-                capabilities?: string[] | undefined;
+-              })[];
+-            }
+-          | (BreadcrumbProjectItem & {
+-              id?: string | undefined;
+-              capabilities?: string[] | undefined;
+-            })[];
+-        const items = Array.isArray(data) ? data : (data.items ?? []);
+-        return items.filter(
+-          (item) =>
+-            typeof item.identifier === 'string' &&
+-            item.identifier.length > 0 &&
+-            typeof item.name === 'string',
+-        );
++        const result = await fetchProjectsForSwitcher({ limit: 500, signal });
++        setProjectsHasMore(result.hasMore);
++        return result.items;
+       } catch {
+         return [];
+       }
+@@ -445,6 +425,35 @@ export function AppShell({
+       { allowInInputs: false },
+     );
+ 
++    const hasModalDialogOpen = (): boolean =>
++      isTopLevelOverlayOpen() ||
++      (typeof document !== 'undefined' &&
++        document.querySelector('dialog[open], [role="dialog"]:not(.kb-sidebar-overlay)') !== null);
++
++    const unregisterSwitchWorkspace = registerShortcut(
++      'Shift+W',
++      (e) => {
++        if (hasModalDialogOpen()) return;
++        e.preventDefault();
++        window.dispatchEvent(
++          new CustomEvent('kb:open-workspace-switcher', { bubbles: true }),
++        );
++      },
++      { allowInInputs: false },
++    );
++
++    const unregisterSwitchProject = registerShortcut(
++      'Shift+P',
++      (e) => {
++        if (hasModalDialogOpen()) return;
++        e.preventDefault();
++        window.dispatchEvent(
++          new CustomEvent('kb:open-project-switcher', { bubbles: true }),
++        );
++      },
++      { allowInInputs: false },
++    );
++
+     const handleOpenShortcuts = (): void => {
+       setShortcutsModalOpen(true);
+     };
+@@ -455,6 +464,8 @@ export function AppShell({
+       unregisterSidebar();
+       unregisterCreate();
+       unregisterCheat();
++      unregisterSwitchWorkspace();
++      unregisterSwitchProject();
+       window.removeEventListener('kb:open-shortcuts', handleOpenShortcuts);
+     };
+   }, [toggleSidebarCollapse]);
+@@ -495,8 +506,11 @@ export function AppShell({
+         <Sidebar
+           isOpen={mobileSidebarOpen}
+           onClose={() => { setMobileSidebarOpen(false); }}
++          onRequestMobileOpen={() => { setMobileSidebarOpen(true); }}
+           isCollapsed={isSidebarCollapsed}
+           onToggleCollapse={toggleSidebarCollapse}
++          onExpandSidebar={() => { setIsSidebarCollapsed(false); }}
++          onCollapseSidebar={() => { setIsSidebarCollapsed(true); }}
+           projectKey={isInsideProject ? activeProjectKey : undefined}
+           projectId={isInsideProject ? (projectId ?? activeListedProject?.id) : undefined}
+           projectName={isInsideProject ? projectName : undefined}
+@@ -527,6 +541,7 @@ export function AppShell({
+           projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
+           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
+           projects={projectsQuery.data}
++          projectsHasMore={projectsHasMore}
+           currentSection={computedSection}
+           issueCount={issueCount}
+           accessManifest={accessManifest}
+diff --git a/kanban/web/src/app/Breadcrumb.css b/kanban/web/src/app/Breadcrumb.css
+index 1f691038..772c7d0c 100644
+--- a/kanban/web/src/app/Breadcrumb.css
++++ b/kanban/web/src/app/Breadcrumb.css
+@@ -119,6 +119,7 @@
+ .kb-breadcrumb-project-link {
+   padding: 3px 6px;
+   border-radius: var(--radius-sm);
++  line-height: 1.3;
+ }
+ 
+ .kb-breadcrumb-project-link span {
+@@ -128,6 +129,14 @@
+   white-space: nowrap;
+ }
+ 
++.kb-breadcrumb-combobox-menu {
++  top: calc(100% + 6px);
++  left: 0;
++  right: auto;
++  min-width: 240px;
++  max-width: min(340px, calc(100vw - 32px));
++}
++
+ .kb-breadcrumb-link:hover,
+ .kb-breadcrumb-link:focus-visible {
+   background: var(--bg-hover);
+diff --git a/kanban/web/src/app/Breadcrumb.test.tsx b/kanban/web/src/app/Breadcrumb.test.tsx
+index 4aaf1b1c..9b09d3bf 100644
+--- a/kanban/web/src/app/Breadcrumb.test.tsx
++++ b/kanban/web/src/app/Breadcrumb.test.tsx
+@@ -33,7 +33,7 @@ describe('Breadcrumb (KAN-568)', () => {
+     expect(projectLink.textContent).toContain('Kanban Platform');
+ 
+     const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
+-    expect(switcherBtn.getAttribute('aria-haspopup')).toBe('menu');
++    expect(switcherBtn.getAttribute('aria-haspopup')).toBe('listbox');
+     expect(switcherBtn.getAttribute('aria-expanded')).toBe('false');
+     expect(projectLink.querySelector('button')).toBeNull();
+     expect(switcherBtn.querySelector('a')).toBeNull();
+@@ -121,8 +121,14 @@ describe('Breadcrumb (KAN-568)', () => {
+     fireEvent.click(switcherBtn);
+     expect(switcherBtn.getAttribute('aria-expanded')).toBe('true');
+ 
++    const combobox = screen.getByTestId<HTMLInputElement>('topbar-project-combobox-input');
++    expect(combobox.getAttribute('role')).toBe('combobox');
++    expect(combobox.getAttribute('aria-expanded')).toBe('true');
++    expect(combobox.getAttribute('aria-autocomplete')).toBe('list');
++    expect(combobox.value).toBe('Kanban Platform');
++
+     const menu = screen.getByTestId('topbar-project-switcher-menu');
+-    expect(menu).toBeDefined();
++    expect(menu.getAttribute('role')).toBe('listbox');
+ 
+     const kanItem = screen.getByTestId('topbar-project-switcher-item-KAN');
+     const secItem = screen.getByTestId('topbar-project-switcher-item-SEC');
+@@ -131,20 +137,17 @@ describe('Breadcrumb (KAN-568)', () => {
+     expect(secItem.textContent).toContain('Security Core');
+     expect(createBtn.textContent).toContain('Create Project');
+ 
+-    // Keyboard navigation: ArrowDown, ArrowUp, End, ArrowDown wrap, Home, ArrowUp wrap, Escape
+-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+-    expect(document.activeElement).toBe(secItem);
+-    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+-    expect(document.activeElement).toBe(kanItem);
+-    fireEvent.keyDown(menu, { key: 'End' });
+-    expect(document.activeElement).toBe(createBtn);
+-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+-    expect(document.activeElement).toBe(kanItem);
+-    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+-    expect(document.activeElement).toBe(createBtn);
+-    fireEvent.keyDown(menu, { key: 'Home' });
+-    expect(document.activeElement).toBe(kanItem);
+-    fireEvent.keyDown(menu, { key: 'Escape' });
++    // Keyboard navigation on combobox: ArrowDown, ArrowUp, Enter, Escape
++    expect(combobox.getAttribute('aria-activedescendant')).toBe(kanItem.id);
++    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
++    expect(combobox.getAttribute('aria-activedescendant')).toBe(secItem.id);
++    fireEvent.keyDown(combobox, { key: 'ArrowUp' });
++    expect(combobox.getAttribute('aria-activedescendant')).toBe(kanItem.id);
++    fireEvent.keyDown(combobox, { key: 'ArrowUp' });
++    expect(combobox.getAttribute('aria-activedescendant')).toBe(createBtn.id);
++    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
++    expect(combobox.getAttribute('aria-activedescendant')).toBe(kanItem.id);
++    fireEvent.keyDown(combobox, { key: 'Escape' });
+     expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+     expect(document.activeElement).toBe(switcherBtn);
+ 
+@@ -292,4 +295,95 @@ describe('Breadcrumb (KAN-568)', () => {
+     expect(mobileEl).not.toBeNull();
+     expect(mobileEl?.querySelector('.kb-breadcrumb-current')).toBeNull();
+   });
++
++  it('KAN-575: opens inline combobox on kb:open-project-switcher, filters with <mark>, triggers debounced autocomplete when hasMore=true, and closes on blur', () => {
++    vi.useFakeTimers();
++    const fetchSpy = vi.spyOn(window, 'fetch').mockResolvedValue(
++      new Response(
++        JSON.stringify({
++          items: [{ identifier: 'S101DL', name: 'Site 101', icon_type: 'letters' }],
++          has_more: false,
++          total_count: 1,
++        }),
++        { status: 200 },
++      ),
++    );
++
++    render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <div>
++          <Breadcrumb
++            workspaceName="General"
++            projectKey="KAN"
++            projectName="Kanban Platform"
++            projects={[
++              { identifier: 'KAN', name: 'Kanban Platform' },
++              { identifier: 'S101DL', name: 'Site 101' },
++            ]}
++            projectsHasMore={true}
++            currentSection="Work Items"
++          />
++          <button type="button" data-testid="outside-focus-target">
++            Outside
++          </button>
++        </div>
++      </MemoryRouter>,
++    );
++
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++
++    const combobox = screen.getByTestId<HTMLInputElement>('topbar-project-combobox-input');
++    expect(combobox.value).toBe('Kanban Platform');
++    expect(screen.getByTestId('topbar-project-switcher-item-S101DL')).toBeDefined();
++
++    fireEvent.change(combobox, { target: { value: 'S10' } });
++    act(() => {
++      vi.advanceTimersByTime(150);
++    });
++    expect(fetchSpy).toHaveBeenCalledWith(
++      expect.stringContaining('/api/v1/projects/autocomplete?q=S10&limit=500'),
++      expect.anything(),
++    );
++
++    const marks = screen.getByTestId('topbar-project-switcher-menu').querySelectorAll('mark.kb-switcher-match');
++    expect(marks.length).toBeGreaterThan(0);
++
++    // Blur to external focus target closes combobox
++    const outsideBtn = screen.getByTestId('outside-focus-target');
++    fireEvent.blur(combobox, { relatedTarget: outsideBtn });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++
++    // Toggle close via switcher button mouseDown + click
++    const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
++    fireEvent.click(switcherBtn);
++    expect(screen.getByTestId('topbar-project-switcher-menu')).toBeDefined();
++    fireEvent.mouseDown(switcherBtn);
++    fireEvent.click(switcherBtn);
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++
++    // kb:open-project-switcher is ignored by Breadcrumb on <=767px mobile
++    vi.stubGlobal('innerWidth', 390);
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++    vi.unstubAllGlobals();
++
++    vi.useRealTimers();
++    fetchSpy.mockRestore();
++  });
++
++  it('KAN-575: Breadcrumb ignores kb:open-project-switcher when projectKey is omitted', () => {
++    render(
++      <MemoryRouter>
++        <Breadcrumb workspaceName="General" currentSection="Workspace Home" />
++      </MemoryRouter>,
++    );
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/app/Breadcrumb.tsx b/kanban/web/src/app/Breadcrumb.tsx
+index d9619346..5d46c2cc 100644
+--- a/kanban/web/src/app/Breadcrumb.tsx
++++ b/kanban/web/src/app/Breadcrumb.tsx
+@@ -1,20 +1,27 @@
+ /**
+- * Topbar Breadcrumb Navigation (KB-P3-34, S6.3, KAN-568).
++ * Topbar Breadcrumb Navigation (KB-P3-34, S6.3, KAN-568, KAN-575).
+  * Semantic accessible breadcrumb with workspace identity/expand toggle,
+- * split project link + project switcher dropdown, section label,
+- * count badge, and mobile back button. Zero inline styles.
++ * split project link + in-place WAI-ARIA 1.2 combobox project switcher,
++ * section label, count badge, and mobile back button. Zero inline styles.
+  */
+ 
+ import React, {
++  useCallback,
+   useEffect,
+   useMemo,
+   useRef,
+   useState,
+   type JSX,
+-  type KeyboardEvent,
+ } from 'react';
+ import { Link, useNavigate } from 'react-router';
+ import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
++import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
++import {
++  useInPlaceCombobox,
++  type InPlaceComboboxAction,
++  type InPlaceComboboxItem,
++} from '../components/entity/useInPlaceCombobox';
++import { fetchProjectsForSwitcher } from '../components/entity/switcherApi';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+ import './Breadcrumb.css';
+@@ -40,6 +47,7 @@ export interface BreadcrumbProps {
+   projectIconEmoji?: string | null | undefined;
+   projectIconUrl?: string | null | undefined;
+   projects?: readonly BreadcrumbProjectItem[] | undefined;
++  projectsHasMore?: boolean | undefined;
+   canCreateProject?: boolean | undefined;
+   onCreateProject?: (() => void) | undefined;
+   currentSection?: string | undefined;
+@@ -62,6 +70,7 @@ export function Breadcrumb({
+   projectIconEmoji,
+   projectIconUrl,
+   projects,
++  projectsHasMore = false,
+   canCreateProject = false,
+   onCreateProject,
+   currentSection = 'Work Items',
+@@ -71,10 +80,12 @@ export function Breadcrumb({
+   className,
+ }: BreadcrumbProps): JSX.Element {
+   const navigate = useNavigate();
+-  const [switcherOpen, setSwitcherOpen] = useState(false);
+   const switcherWrapperRef = useRef<HTMLLIElement>(null);
+   const switcherBtnRef = useRef<HTMLButtonElement>(null);
+-  const switcherMenuRef = useRef<HTMLDivElement>(null);
++  const inputRef = useRef<HTMLInputElement>(null);
++  const listRef = useRef<HTMLDivElement>(null);
++  const [remoteProjects, setRemoteProjects] = useState<readonly BreadcrumbProjectItem[] | null>(null);
++  const [liveQuery, setLiveQuery] = useState<{ q: string; dirty: boolean }>({ q: '', dirty: false });
+ 
+   const isWorkspaceOmitted = workspaceName === undefined;
+   const resolvedWorkspaceName = isWorkspaceOmitted ? 'General' : workspaceName;
+@@ -89,7 +100,7 @@ export function Breadcrumb({
+ 
+   const resolvedProjectName = projectName ?? projectKey ?? '';
+ 
+-  const menuProjects = useMemo<readonly BreadcrumbProjectItem[]>(() => {
++  const baseProjects = useMemo<readonly BreadcrumbProjectItem[]>(() => {
+     if (projects && projects.length > 0) {
+       return projects;
+     }
+@@ -107,87 +118,151 @@ export function Breadcrumb({
+     return [];
+   }, [projects, projectKey, resolvedProjectName, projectIconType, projectIconEmoji, projectIconUrl]);
+ 
++  const effectiveProjects = useMemo<readonly BreadcrumbProjectItem[]>(() => {
++    if (projectsHasMore && liveQuery.dirty && liveQuery.q.length > 0 && remoteProjects !== null) {
++      return remoteProjects;
++    }
++    return baseProjects;
++  }, [projectsHasMore, liveQuery, remoteProjects, baseProjects]);
++
++  const comboboxItems = useMemo<readonly InPlaceComboboxItem[]>(
++    () =>
++      effectiveProjects.map((proj) => ({
++        id: proj.identifier,
++        name: proj.name,
++        secondaryKey: proj.identifier,
++        isCurrent: proj.identifier === projectKey,
++        iconType: proj.icon_type ?? 'letters',
++        iconEmoji: proj.icon_emoji,
++        iconUrl: proj.icon_url,
++      })),
++    [effectiveProjects, projectKey],
++  );
++
+   const showCreateProject = Boolean(onCreateProject) || canCreateProject;
+ 
++  const handleSelectProject = useCallback(
++    (item: InPlaceComboboxItem): void => {
++      void navigate(`/projects/${item.secondaryKey}/issues?layout=board`);
++    },
++    [navigate],
++  );
++
++  const handleCreateProjectClick = useCallback((): void => {
++    if (onCreateProject) {
++      onCreateProject();
++    } else if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:open-create-project', { bubbles: true }));
++    }
++  }, [onCreateProject]);
++
++  const footerActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
++    if (!showCreateProject) {
++      return [];
++    }
++    return [
++      {
++        id: 'create-project',
++        label: 'Create Project',
++        icon: '+',
++        testId: 'topbar-project-switcher-create-btn',
++        kind: 'create',
++        onSelect: handleCreateProjectClick,
++      },
++    ];
++  }, [showCreateProject, handleCreateProjectClick]);
++
++  const handleQueryChange = useCallback((q: string, dirty: boolean): void => {
++    setLiveQuery({ q, dirty });
++  }, []);
++
++  const combobox = useInPlaceCombobox({
++    items: comboboxItems,
++    footerActions,
++    anchorRef: switcherWrapperRef,
++    listRef,
++    inputRef,
++    onSelectItem: handleSelectProject,
++    onQueryChange: handleQueryChange,
++    onCloseComplete: () => {
++      setRemoteProjects(null);
++      setLiveQuery({ q: '', dirty: false });
++    },
++  });
++
++  useEffect(() => {
++    if (!combobox.isOpen || !projectsHasMore || !liveQuery.dirty || liveQuery.q.length === 0) {
++      return;
++    }
++    const controller = new AbortController();
++    const timer = setTimeout(() => {
++      void fetchProjectsForSwitcher({
++        q: liveQuery.q,
++        limit: 500,
++        signal: controller.signal,
++      })
++        .then((result) => {
++          if (!controller.signal.aborted) {
++            setRemoteProjects(
++              result.items.map((p) => ({
++                identifier: p.identifier,
++                name: p.name,
++                icon_type: p.icon_type,
++                icon_emoji: p.icon_emoji,
++                icon_url: p.icon_url,
++              })),
++            );
++          }
++        })
++        .catch(() => {
++          // Ignore aborted / offline requests
++        });
++    }, 120);
++
++    return () => {
++      clearTimeout(timer);
++      controller.abort();
++    };
++  }, [combobox.isOpen, projectsHasMore, liveQuery]);
++
+   useOutsideClickDismiss({
+-    isOpen: switcherOpen,
++    isOpen: combobox.isOpen,
+     refs: [switcherWrapperRef],
+     onDismiss: () => {
+-      setSwitcherOpen(false);
++      combobox.close('outside', false);
+     },
+     shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+   });
+ 
+   useEffect(() => {
+-    if (!switcherOpen) return;
+-
+-    const firstItem = switcherMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+-    firstItem?.focus();
+-
++    if (!combobox.isOpen) return;
+     const handleGlobalKeyDown = (e: globalThis.KeyboardEvent): void => {
+       if (e.key === 'Escape') {
+         e.preventDefault();
+-        setSwitcherOpen(false);
+-        switcherBtnRef.current?.focus();
++        combobox.close('escape', true);
+       }
+     };
+     window.addEventListener('keydown', handleGlobalKeyDown);
+     return () => {
+       window.removeEventListener('keydown', handleGlobalKeyDown);
+     };
+-  }, [switcherOpen]);
+-
+-  const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
+-    if (e.key === 'Escape') {
+-      e.preventDefault();
+-      setSwitcherOpen(false);
+-      switcherBtnRef.current?.focus();
+-      return;
+-    }
++  }, [combobox]);
+ 
+-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+-      e.preventDefault();
+-      if (!switcherMenuRef.current) return;
+-      const items = Array.from(
+-        switcherMenuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+-      );
+-      if (items.length === 0) return;
+-
+-      if (e.key === 'Home') {
+-        items[0]?.focus();
+-        return;
+-      }
+-      if (e.key === 'End') {
+-        items[items.length - 1]?.focus();
++  useEffect(() => {
++    const handleOpenHotkey = (): void => {
++      if (!projectKey) return;
++      if (typeof window !== 'undefined' && window.innerWidth <= 767) {
+         return;
+       }
+-
+-      const currentIdx = items.indexOf(document.activeElement as HTMLElement);
+-      const nextIdx =
+-        e.key === 'ArrowDown'
+-          ? currentIdx >= 0 && currentIdx < items.length - 1
+-            ? currentIdx + 1
+-            : 0
+-          : currentIdx > 0
+-            ? currentIdx - 1
+-            : items.length - 1;
+-      items[nextIdx]?.focus();
+-    }
+-  };
+-
+-  const handleSelectProject = (identifier: string): void => {
+-    setSwitcherOpen(false);
+-    void navigate(`/projects/${identifier}/issues?layout=board`);
+-  };
+-
+-  const handleCreateProjectClick = (): void => {
+-    setSwitcherOpen(false);
+-    if (onCreateProject) {
+-      onCreateProject();
+-    } else if (typeof window !== 'undefined') {
+-      window.dispatchEvent(new CustomEvent('kb:open-create-project', { bubbles: true }));
+-    }
+-  };
++      const prevFocus =
++        document.activeElement instanceof HTMLElement ? document.activeElement : null;
++      combobox.open(resolvedProjectName, prevFocus ?? switcherBtnRef.current);
++    };
++    window.addEventListener('kb:open-project-switcher', handleOpenHotkey);
++    return () => {
++      window.removeEventListener('kb:open-project-switcher', handleOpenHotkey);
++    };
++  }, [projectKey, resolvedProjectName, combobox]);
+ 
+   const handleBack = (): void => {
+     if (onBack) {
+@@ -197,6 +272,9 @@ export function Breadcrumb({
+     }
+   };
+ 
++  const sizerDisplayValue =
++    combobox.inputValue.length > 0 ? combobox.inputValue : resolvedProjectName;
++
+   return (
+     <nav
+       aria-label="Breadcrumb"
+@@ -262,105 +340,125 @@ export function Breadcrumb({
+               className="kb-breadcrumb-item kb-breadcrumb-project-wrapper"
+             >
+               <div className="kb-breadcrumb-project-split">
+-                <Link
+-                  to={`/projects/${projectKey}/issues?layout=board`}
+-                  className="kb-breadcrumb-link kb-breadcrumb-project-link"
+-                  data-testid="breadcrumb-project-link"
+-                >
+-                  <EntityAvatar
+-                    name={resolvedProjectName}
+-                    identifier={projectKey}
+-                    iconType={projectIconType ?? 'letters'}
+-                    iconEmoji={projectIconEmoji}
+-                    iconUrl={projectIconUrl}
+-                    size="sm"
+-                    testId="breadcrumb-project-avatar"
+-                  />
+-                  <span>{resolvedProjectName}</span>
+-                </Link>
++                {combobox.isOpen ? (
++                  <div
++                    className="kb-breadcrumb-link kb-breadcrumb-project-link"
++                    data-testid="breadcrumb-project-combobox-slot"
++                  >
++                    <EntityAvatar
++                      name={resolvedProjectName}
++                      identifier={projectKey}
++                      iconType={projectIconType ?? 'letters'}
++                      iconEmoji={projectIconEmoji}
++                      iconUrl={projectIconUrl}
++                      size="sm"
++                      testId="breadcrumb-project-avatar"
++                    />
++                    <span
++                      className="kb-breadcrumb-combobox-sizer"
++                      data-value={sizerDisplayValue}
++                    >
++                      <input
++                        ref={inputRef}
++                        type="text"
++                        role="combobox"
++                        className="kb-switcher-combobox-input"
++                        data-testid="topbar-project-combobox-input"
++                        aria-label="Switch project"
++                        aria-expanded={combobox.isOpen}
++                        aria-haspopup="listbox"
++                        aria-autocomplete="list"
++                        aria-controls={combobox.listboxId}
++                        aria-activedescendant={combobox.activeOptionId}
++                        value={combobox.inputValue}
++                        placeholder={resolvedProjectName}
++                        onChange={(e) => {
++                          combobox.handleInputChange(e.target.value);
++                        }}
++                        onKeyDown={combobox.handleInputKeyDown}
++                        onBlur={(e) => {
++                          const next = e.relatedTarget;
++                          if (
++                            next instanceof Node &&
++                            !switcherWrapperRef.current?.contains(next)
++                          ) {
++                            combobox.close('blur', false);
++                          }
++                        }}
++                      />
++                    </span>
++                  </div>
++                ) : (
++                  <Link
++                    to={`/projects/${projectKey}/issues?layout=board`}
++                    className="kb-breadcrumb-link kb-breadcrumb-project-link"
++                    data-testid="breadcrumb-project-link"
++                  >
++                    <EntityAvatar
++                      name={resolvedProjectName}
++                      identifier={projectKey}
++                      iconType={projectIconType ?? 'letters'}
++                      iconEmoji={projectIconEmoji}
++                      iconUrl={projectIconUrl}
++                      size="sm"
++                      testId="breadcrumb-project-avatar"
++                    />
++                    <span>{resolvedProjectName}</span>
++                  </Link>
++                )}
+                 <button
+                   ref={switcherBtnRef}
+                   type="button"
+                   className="kb-breadcrumb-project-switcher-btn"
+                   data-testid="topbar-project-switcher-btn"
+-                  aria-haspopup="menu"
+-                  aria-expanded={switcherOpen}
++                  aria-haspopup="listbox"
++                  aria-expanded={combobox.isOpen}
+                   aria-label="Switch project"
++                  onMouseDown={(e) => {
++                    if (combobox.isOpen) {
++                      e.preventDefault();
++                    }
++                  }}
+                   onClick={() => {
+-                    setSwitcherOpen((prev) => !prev);
++                    if (combobox.isOpen) {
++                      combobox.close('toggle', false);
++                    } else {
++                      combobox.open(resolvedProjectName, switcherBtnRef.current);
++                    }
+                   }}
+                 >
+                   <span aria-hidden="true">▾</span>
+                 </button>
+               </div>
+ 
+-              {switcherOpen && (
+-                <div
+-                  ref={switcherMenuRef}
+-                  className="kb-breadcrumb-project-menu"
+-                  role="menu"
+-                  aria-label="Switch project"
+-                  data-testid="topbar-project-switcher-menu"
+-                  onKeyDown={handleMenuKeyDown}
+-                >
+-                  {menuProjects.map((proj) => {
+-                    const isActive = proj.identifier === projectKey;
+-                    return (
+-                      <button
+-                        key={proj.identifier}
+-                        type="button"
+-                        role="menuitem"
+-                        data-testid={`topbar-project-switcher-item-${proj.identifier}`}
+-                        className={`kb-breadcrumb-project-menu-item ${
+-                          isActive ? 'kb-breadcrumb-project-menu-item--active' : ''
+-                        }`}
+-                        onClick={() => {
+-                          handleSelectProject(proj.identifier);
+-                        }}
+-                      >
+-                        <span className="kb-breadcrumb-project-menu-label">
+-                          <EntityAvatar
+-                            name={proj.name}
+-                            identifier={proj.identifier}
+-                            iconType={proj.icon_type ?? 'letters'}
+-                            iconEmoji={proj.icon_emoji}
+-                            iconUrl={proj.icon_url}
+-                            size="sm"
+-                          />
+-                          <span className="kb-breadcrumb-project-menu-name">
+-                            {proj.name}
+-                          </span>
+-                        </span>
+-                        {isActive && (
+-                          <span
+-                            className="kb-breadcrumb-project-menu-check"
+-                            aria-hidden="true"
+-                          >
+-                            ✓
+-                          </span>
+-                        )}
+-                      </button>
+-                    );
+-                  })}
+-
+-                  {showCreateProject && (
+-                    <>
+-                      {menuProjects.length > 0 && (
+-                        <div className="kb-breadcrumb-project-menu-divider" />
+-                      )}
+-                      <button
+-                        type="button"
+-                        role="menuitem"
+-                        data-testid="topbar-project-switcher-create-btn"
+-                        className="kb-breadcrumb-project-menu-item kb-breadcrumb-project-menu-create"
+-                        onClick={handleCreateProjectClick}
+-                      >
+-                        <span aria-hidden="true">+</span>
+-                        <span>Create Project</span>
+-                      </button>
+-                    </>
+-                  )}
+-                </div>
++              {combobox.isOpen && (
++                <InPlaceSwitcherDropdown
++                  listRef={listRef}
++                  listboxId={combobox.listboxId}
++                  ariaLabel="Switch project"
++                  testId="topbar-project-switcher-menu"
++                  showMoreTestId="topbar-project-switcher-show-more-option"
++                  className="kb-breadcrumb-combobox-menu"
++                  options={combobox.options}
++                  activeIndex={combobox.activeIndex}
++                  shouldScroll={combobox.shouldScroll}
++                  query={combobox.inputValue}
++                  isFilterDirty={combobox.isFilterDirty}
++                  emptyMessage="No matching projects"
++                  getItemTestId={(item) =>
++                    `topbar-project-switcher-item-${item.secondaryKey}`
++                  }
++                  onHoverIndex={combobox.setActiveIndex}
++                  onSelectItem={(item) => {
++                    combobox.close('select', false);
++                    handleSelectProject(item);
++                  }}
++                  onShowMore={combobox.expandAll}
++                  onSelectAction={(action) => {
++                    combobox.close('select', false);
++                    action.onSelect();
++                  }}
++                />
+               )}
+             </li>
+ 
+diff --git a/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx b/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
+index 6cbe051a..377511e3 100644
+--- a/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
++++ b/kanban/web/src/app/ShortcutsCheatSheetModal.test.tsx
+@@ -21,6 +21,10 @@ describe('ShortcutsCheatSheetModal', () => {
+     expect(screen.getByText('Actions')).toBeDefined();
+ 
+     expect(screen.getByText('Open command palette & hybrid search')).toBeDefined();
++    expect(screen.getByText('Shift+W')).toBeDefined();
++    expect(screen.getByText('Switch workspace')).toBeDefined();
++    expect(screen.getByText('Shift+P')).toBeDefined();
++    expect(screen.getByText('Switch project')).toBeDefined();
+     expect(screen.getByText('Toggle sidebar navigation rail')).toBeDefined();
+     expect(screen.getByText('Quick create new work item')).toBeDefined();
+   });
+diff --git a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
+index 15ab0635..7c1c89d1 100644
+--- a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
++++ b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
+@@ -25,6 +25,8 @@ interface ShortcutEntry {
+ function getShortcutsList(modKeyLabel: 'Cmd+K' | 'Ctrl+K'): readonly ShortcutEntry[] {
+   return [
+     { combo: modKeyLabel, description: 'Open command palette & hybrid search', category: 'Navigation' },
++    { combo: 'Shift+W', description: 'Switch workspace', category: 'Navigation' },
++    { combo: 'Shift+P', description: 'Switch project', category: 'Navigation' },
+     { combo: '[', description: 'Toggle sidebar navigation rail', category: 'Navigation' },
+     { combo: '?', description: 'Open keyboard shortcuts cheat sheet', category: 'Navigation' },
+     { combo: 'Esc', description: 'Close open dialog, drawer, or palette', category: 'Navigation' },
+diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
+index 51f33b9b..d6729ca5 100644
+--- a/kanban/web/src/app/Sidebar.css
++++ b/kanban/web/src/app/Sidebar.css
+@@ -9,7 +9,8 @@
+   padding: 0;
+   box-sizing: border-box;
+   overflow: hidden;
+-  transition: width 160ms ease, min-width 160ms ease, padding 160ms ease, visibility 160ms ease;
++  visibility: visible;
++  transition: width 160ms ease, min-width 160ms ease, padding 160ms ease;
+   z-index: 20;
+ }
+ 
+@@ -33,6 +34,7 @@
+ /* Row 1: Pinned 52px Workspace Heading */
+ .kb-sidebar-workspace-bar {
+   position: relative;
++  z-index: 30;
+   display: flex;
+   align-items: center;
+   gap: var(--space-2, 8px);
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 93319aaf..4268c2ab 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -511,17 +511,17 @@ describe('Sidebar', () => {
+       fireEvent.click(switcherBtn);
+     });
+     expect(switcherBtn.getAttribute('aria-expanded')).toBe('true');
+-    expect(screen.getByRole('menu')).toBeDefined();
++    expect(screen.getByRole('listbox')).toBeDefined();
+     expect(screen.getByText('Design Systems WS')).toBeDefined();
+ 
+     // Click "+ Create New Workspace" in dropdown
+-    const createWsBtn = screen.getByRole('menuitem', { name: /Create New Workspace/ });
++    const createWsBtn = screen.getByRole('option', { name: /Create New Workspace/ });
+     act(() => {
+       fireEvent.click(createWsBtn);
+     });
+ 
+     // Dropdown closes and CreateWorkspaceModal opens
+-    expect(screen.queryByRole('menu')).toBeNull();
++    expect(screen.queryByRole('listbox')).toBeNull();
+     expect(screen.getByRole('dialog', { name: 'Create New Workspace' })).toBeDefined();
+ 
+     // Close modal
+@@ -535,12 +535,12 @@ describe('Sidebar', () => {
+     act(() => {
+       fireEvent.click(switcherBtn);
+     });
+-    const targetWsBtn = screen.getByRole('menuitem', { name: /Design Systems WS/ });
++    const targetWsBtn = screen.getByRole('option', { name: /Design Systems WS/ });
+     act(() => {
+       fireEvent.click(targetWsBtn);
+     });
+     await waitFor(() => {
+-      expect(screen.queryByRole('menu')).toBeNull();
++      expect(screen.queryByRole('listbox')).toBeNull();
+     });
+   });
+ 
+@@ -683,12 +683,12 @@ describe('Sidebar', () => {
+     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
+     fireEvent.click(switcherBtn);
+ 
+-    const wsSettingsLink = screen.getByRole('menuitem', { name: /Workspace Settings/i });
++    const wsSettingsLink = screen.getByRole('option', { name: /Workspace Settings/i });
+     expect(wsSettingsLink).toBeDefined();
+ 
+     // Clicking Workspace Settings closes dropdown
+     fireEvent.click(wsSettingsLink);
+-    expect(screen.queryByRole('menuitem', { name: /Workspace Settings/i })).toBeNull();
++    expect(screen.queryByRole('option', { name: /Workspace Settings/i })).toBeNull();
+ 
+     // Dispatch kb:project-created custom event
+     act(() => {
+@@ -783,14 +783,14 @@ describe('Sidebar', () => {
+     fireEvent.click(switcherBtn);
+ 
+     // Click workspace item if available
+-    const items = screen.getAllByRole('menuitem');
++    const items = screen.getAllByRole('option');
+     const firstItem = items[0];
+     if (firstItem) {
+       act(() => {
+         fireEvent.click(firstItem);
+       });
+       await waitFor(() => {
+-        expect(screen.queryByRole('menu')).toBeNull();
++        expect(screen.queryByRole('listbox')).toBeNull();
+       });
+     }
+   });
+@@ -886,14 +886,14 @@ describe('Sidebar', () => {
+     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
+     fireEvent.click(switcherBtn);
+ 
+-    const items = screen.getAllByRole('menuitem');
++    const items = screen.getAllByRole('option');
+     const firstItem = items[0];
+     if (firstItem) {
+       act(() => {
+         fireEvent.click(firstItem);
+       });
+       await waitFor(() => {
+-        expect(screen.queryByRole('menu')).toBeNull();
++        expect(screen.queryByRole('listbox')).toBeNull();
+       });
+     }
+ 
+@@ -939,7 +939,7 @@ describe('Sidebar', () => {
+ 
+     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
+     fireEvent.click(switcherBtn);
+-    const items = screen.getAllByRole('menuitem');
++    const items = screen.getAllByRole('option');
+     const firstMenuItem = items[0];
+     if (firstMenuItem) {
+       act(() => {
+@@ -986,14 +986,14 @@ describe('Sidebar', () => {
+ 
+     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
+     fireEvent.click(switcherBtn);
+-    const items = screen.getAllByRole('menuitem');
++    const items = screen.getAllByRole('option');
+     const firstItem = items[0];
+     if (firstItem) {
+       act(() => {
+         fireEvent.click(firstItem);
+       });
+       await waitFor(() => {
+-        expect(screen.queryByRole('menu')).toBeNull();
++        expect(screen.queryByRole('listbox')).toBeNull();
+       });
+     }
+   });
+@@ -1027,14 +1027,14 @@ describe('Sidebar', () => {
+     // Test workspace switch
+     const switcherBtn = screen.getByRole('button', { name: /Workspace switcher:/i });
+     fireEvent.click(switcherBtn);
+-    const menuItems = screen.getAllByRole('menuitem');
++    const menuItems = screen.getAllByRole('option');
+     const firstWs = menuItems[0];
+     if (firstWs) {
+       act(() => {
+         fireEvent.click(firstWs);
+       });
+       await waitFor(() => {
+-        expect(screen.queryByRole('menu')).toBeNull();
++        expect(screen.queryByRole('listbox')).toBeNull();
+       });
+     }
+ 
+@@ -1111,21 +1111,21 @@ describe('Sidebar', () => {
+     act(() => {
+       switcherBtn.click();
+     });
+-    expect(screen.getByRole('menu')).toBeDefined();
++    expect(screen.getByRole('listbox')).toBeDefined();
+ 
+     // Escape key
+     fireEvent.keyDown(window, { key: 'Escape' });
+-    expect(screen.queryByRole('menu')).toBeNull();
++    expect(screen.queryByRole('listbox')).toBeNull();
+ 
+     // Outside click
+     act(() => {
+       switcherBtn.click();
+     });
+-    expect(screen.getByRole('menu')).toBeDefined();
++    expect(screen.getByRole('listbox')).toBeDefined();
+     fireEvent.mouseDown(document.body);
+-    expect(screen.getByRole('menu')).toBeDefined();
++    expect(screen.getByRole('listbox')).toBeDefined();
+     fireEvent.mouseUp(document.body);
+-    expect(screen.queryByRole('menu')).toBeNull();
++    expect(screen.queryByRole('listbox')).toBeNull();
+ 
+     unmount();
+     fetchSpy.mockRestore();
+@@ -1321,7 +1321,7 @@ describe('Sidebar', () => {
+     });
+ 
+     // Click "+ Create New Workspace"
+-    const createWsBtn = screen.getByRole('menuitem', { name: /Create New Workspace/i });
++    const createWsBtn = screen.getByRole('option', { name: /Create New Workspace/i });
+     act(() => {
+       createWsBtn.click();
+     });
+@@ -1661,23 +1661,21 @@ describe('Sidebar', () => {
+     // Open project switcher dropdown, test keyboard nav, outside click, and project switch
+     const projSwitcherBtn = screen.getByTestId('sidebar-project-switcher-btn');
+     fireEvent.click(projSwitcherBtn);
++    const projCombo = screen.getByTestId('sidebar-project-combobox-input');
+     const projMenu = screen.getByTestId('sidebar-project-dropdown');
+-    expect(projMenu).toBeDefined();
++    expect(projMenu.getAttribute('role')).toBe('listbox');
+     expect(screen.getByTestId('sidebar-project-dropdown-item-KAN').textContent).toContain('✓');
+     expect(screen.getByTestId('sidebar-project-dropdown-item-SEC').textContent).toContain('Security Vault');
+ 
+-    const menuItems = Array.from(projMenu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+-    fireEvent.keyDown(projMenu, { key: 'ArrowDown' });
+-    expect(document.activeElement).toBe(menuItems[0]);
+-    fireEvent.keyDown(projMenu, { key: 'ArrowDown' });
+-    expect(document.activeElement).toBe(menuItems[1]);
+-    fireEvent.keyDown(projMenu, { key: 'ArrowUp' });
+-    expect(document.activeElement).toBe(menuItems[0]);
+-    fireEvent.keyDown(projMenu, { key: 'End' });
+-    expect(document.activeElement).toBe(menuItems[menuItems.length - 1]);
+-    fireEvent.keyDown(projMenu, { key: 'Home' });
+-    expect(document.activeElement).toBe(menuItems[0]);
+-    fireEvent.keyDown(projMenu, { key: 'Escape' });
++    const menuItems = Array.from(projMenu.querySelectorAll<HTMLElement>('[role="option"]'));
++    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[0]?.id);
++    fireEvent.keyDown(projCombo, { key: 'ArrowDown' });
++    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[1]?.id);
++    fireEvent.keyDown(projCombo, { key: 'ArrowUp' });
++    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[0]?.id);
++    fireEvent.keyDown(projCombo, { key: 'ArrowUp' });
++    expect(projCombo.getAttribute('aria-activedescendant')).toBe(menuItems[menuItems.length - 1]?.id);
++    fireEvent.keyDown(projCombo, { key: 'Escape' });
+     expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
+ 
+     // Outside click dismisses project dropdown
+@@ -1814,14 +1812,13 @@ describe('Sidebar', () => {
+     // Open workspace dropdown and exercise keyboard navigation + non-escape global key
+     const wsSwitcherBtn = screen.getByTestId('sidebar-workspace-switcher-btn');
+     fireEvent.click(wsSwitcherBtn);
+-    const wsMenu = screen.getByTestId('sidebar-workspace-dropdown');
++    const wsCombo = screen.getByTestId('sidebar-workspace-combobox-input');
++    expect(screen.getByTestId('sidebar-workspace-dropdown').getAttribute('role')).toBe('listbox');
+     fireEvent.keyDown(window, { key: 'a' });
+-    fireEvent.keyDown(wsMenu, { key: 'a' });
+-    fireEvent.keyDown(wsMenu, { key: 'ArrowDown' });
+-    fireEvent.keyDown(wsMenu, { key: 'ArrowUp' });
+-    fireEvent.keyDown(wsMenu, { key: 'End' });
+-    fireEvent.keyDown(wsMenu, { key: 'Home' });
+-    fireEvent.keyDown(wsMenu, { key: 'Escape' });
++    fireEvent.keyDown(wsCombo, { key: 'a' });
++    fireEvent.keyDown(wsCombo, { key: 'ArrowDown' });
++    fireEvent.keyDown(wsCombo, { key: 'ArrowUp' });
++    fireEvent.keyDown(wsCombo, { key: 'Escape' });
+     expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+ 
+     unmount();
+@@ -1996,4 +1993,326 @@ describe('Sidebar', () => {
+       unregister();
+     }
+   });
++
++  it('KAN-575: Shift+W expands collapsed sidebar and re-collapses on Escape; Shift+P opens transient project switcher on Workspace Home /', async () => {
++    vi.stubGlobal('innerWidth', 1440);
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([
++              { id: 'ws-1', name: 'Default Workspace', slug: 'default', is_current: true },
++              { id: 'ws-2', name: 'General', slug: 'general', is_current: false },
++            ]),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [
++                { identifier: 'S101DL', name: 'Site 101' },
++                { identifier: 'A543BL', name: 'Branch 543' },
++              ],
++              has_more: false,
++              total_count: 2,
++            }),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 200 }));
++    });
++
++    const onExpand = vi.fn();
++    const onCollapse = vi.fn();
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <Sidebar
++          activePath="/"
++          isCollapsed={true}
++          onExpandSidebar={onExpand}
++          onCollapseSidebar={onCollapse}
++        />
++      </MemoryRouter>,
++    );
++
++    // Wait for initial projects preload
++    await waitFor(() => {
++      expect(screen.getByRole('button', { name: 'Project: Site 101' })).toBeDefined();
++    });
++
++    // 1. Trigger kb:open-workspace-switcher while collapsed -> expands and focuses combobox
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++    });
++    expect(onExpand).toHaveBeenCalledTimes(1);
++    const wsCombo = screen.getByTestId<HTMLInputElement>('sidebar-workspace-combobox-input');
++    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
++
++    // Pressing Escape without switching calls onCollapse
++    fireEvent.keyDown(wsCombo, { key: 'Escape' });
++    expect(onCollapse).toHaveBeenCalledTimes(1);
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++
++    // 2. Trigger kb:open-project-switcher on Workspace Home / -> mounts transient project combobox
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    const projCombo = screen.getByTestId<HTMLInputElement>('sidebar-project-combobox-input');
++    expect(projCombo.value).toBe('');
++    expect(screen.getByTestId('sidebar-project-dropdown-item-S101DL')).toBeDefined();
++    expect(screen.getByTestId('sidebar-project-dropdown-item-A543BL')).toBeDefined();
++
++    // Type 'S10' -> filters to S101DL, press Enter -> navigates & closes transient bar
++    fireEvent.change(projCombo, { target: { value: 'S10' } });
++    expect(screen.queryByTestId('sidebar-project-dropdown-item-A543BL')).toBeNull();
++    fireEvent.keyDown(projCombo, { key: 'Enter' });
++    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
++    vi.unstubAllGlobals();
++  });
++
++  it('KAN-575: covers Sidebar mobile hotkey open/escape, toggle close, blur, and remote workspace/project autocomplete', async () => {
++    vi.useFakeTimers();
++    const manyWorkspaces = Array.from({ length: 205 }, (_, i) => ({
++      id: `ws-${String(i)}`,
++      name: `Workspace ${String(i)}`,
++      slug: `ws-${String(i)}`,
++      is_current: i === 0,
++    }));
++    const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces?q=')) {
++        return Promise.resolve(
++          new Response(JSON.stringify([{ id: 'ws-204', name: 'Workspace 204', slug: 'ws-204' }]), { status: 200 }),
++        );
++      }
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(new Response(JSON.stringify(manyWorkspaces), { status: 200 }));
++      }
++      if (url.includes('/api/v1/projects/autocomplete?q=')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ items: [{ identifier: 'REM1', name: 'Remote Project 1' }], has_more: false, total_count: 1 }),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ items: [{ identifier: 'KAN', name: 'Kanban Platform' }], has_more: true, total_count: 600 }),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 200 }));
++    });
++
++    vi.stubGlobal('innerWidth', 390);
++    const onRequestMobileOpen = vi.fn();
++    const onClose = vi.fn();
++
++    render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <div>
++          <Sidebar
++            isOpen={false}
++            onClose={onClose}
++            onRequestMobileOpen={onRequestMobileOpen}
++            projectKey="KAN"
++            projectName="Kanban Platform"
++          />
++          <button type="button" data-testid="outside-btn-sidebar">
++            Outside
++          </button>
++        </div>
++      </MemoryRouter>,
++    );
++
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(10);
++    });
++
++    // Mobile Shift+W calls onRequestMobileOpen & Escape closes mobile overlay
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++    });
++    expect(onRequestMobileOpen).toHaveBeenCalledTimes(1);
++    const wsCombo = screen.getByTestId('sidebar-workspace-combobox-input');
++    fireEvent.change(wsCombo, { target: { value: '204' } });
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(150);
++    });
++    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/workspaces?q=204'), expect.anything());
++    fireEvent.keyDown(wsCombo, { key: 'Escape' });
++    expect(onClose).toHaveBeenCalledTimes(1);
++
++    // Mobile Shift+P opens sidebar project combobox and blurs on outside button
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    const projCombo = screen.getByTestId('sidebar-project-combobox-input');
++    fireEvent.change(projCombo, { target: { value: 'REM' } });
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(150);
++    });
++    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/projects/autocomplete?q=REM'), expect.anything());
++    fireEvent.blur(projCombo, { relatedTarget: screen.getByTestId('outside-btn-sidebar') });
++    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
++
++    // Toggle close via switcher buttons
++    const wsBtn = screen.getByTestId('sidebar-workspace-switcher-btn');
++    fireEvent.click(wsBtn);
++    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
++    fireEvent.mouseDown(wsBtn);
++    fireEvent.click(wsBtn);
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++
++    const projBtn = screen.getByTestId('sidebar-project-switcher-btn');
++    fireEvent.click(projBtn);
++    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
++    fireEvent.mouseDown(projBtn);
++    fireEvent.click(projBtn);
++    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
++
++    // Switching open workspace <-> project via switcher buttons closes the other
++    fireEvent.click(wsBtn);
++    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
++    fireEvent.click(projBtn);
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
++    fireEvent.click(wsBtn);
++    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
++    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
++
++    // Hotkey cross-close on mobile
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++    expect(screen.getByTestId('sidebar-project-dropdown')).toBeDefined();
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++    });
++    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
++    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
++
++    // Desktop Shift+P is skipped when visible topbar-project-switcher-btn exists
++    vi.stubGlobal('innerWidth', 1440);
++    const fakeTopbarBtn = document.createElement('button');
++    fakeTopbarBtn.setAttribute('data-testid', 'topbar-project-switcher-btn');
++    document.body.appendChild(fakeTopbarBtn);
++    fireEvent.keyDown(window, { key: 'Escape' });
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    expect(screen.queryByTestId('sidebar-project-dropdown')).toBeNull();
++    document.body.removeChild(fakeTopbarBtn);
++
++    vi.useRealTimers();
++    vi.unstubAllGlobals();
++    fetchSpy.mockRestore();
++  });
++
++  it('KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option', async () => {
++    vi.useFakeTimers();
++    vi.stubGlobal('innerWidth', 1440);
++    localStorage.setItem('kb.sidebar', 'collapsed');
++    const { unmount } = render(
++      <MemoryRouter initialEntries={['/']}>
++        <Sidebar activePath="/" />
++      </MemoryRouter>,
++    );
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++    });
++    expect(localStorage.getItem('kb.sidebar')).toBe('open');
++    const wsExpandInput = screen.getByTestId<HTMLInputElement>('sidebar-workspace-combobox-input');
++    const sidebarEl = screen.getByLabelText('Sidebar navigation');
++    // Cover transitionend (non-width no-op + width refocus after focus lost) & timer fallback
++    wsExpandInput.blur();
++    act(() => {
++      const paddingEv = new Event('transitionend', { bubbles: false });
++      Object.defineProperty(paddingEv, 'propertyName', { value: 'padding' });
++      sidebarEl.dispatchEvent(paddingEv);
++      const widthEv = new Event('transitionend', { bubbles: false });
++      Object.defineProperty(widthEv, 'propertyName', { value: 'width' });
++      sidebarEl.dispatchEvent(widthEv);
++      vi.advanceTimersByTime(200);
++    });
++    expect(document.activeElement).toBe(wsExpandInput);
++    fireEvent.keyDown(wsExpandInput, { key: 'Escape' });
++    expect(localStorage.getItem('kb.sidebar')).toBe('collapsed');
++
++    // Also cover project combobox refocus inside expanded sidebar when unfocused
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    const projExpandInput = screen.getByTestId<HTMLInputElement>('sidebar-project-combobox-input');
++    projExpandInput.blur();
++    act(() => {
++      vi.advanceTimersByTime(200);
++    });
++    expect(document.activeElement).toBe(projExpandInput);
++    fireEvent.keyDown(projExpandInput, { key: 'Escape' });
++    localStorage.removeItem('kb.sidebar');
++    unmount();
++    vi.useRealTimers();
++
++    const onClose = vi.fn();
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(JSON.stringify([{ id: 'ws-a', name: 'Workspace A', slug: 'ws-a', is_current: true }]), { status: 200 }),
++        );
++      }
++      if (url.includes('/switch')) {
++        return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
++      }
++      return Promise.resolve(new Response('[]', { status: 200 }));
++    });
++    render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <Sidebar
++          isOpen={true}
++          onClose={onClose}
++          projectKey="KAN"
++          projectName="Kanban"
++          user={{ is_workspace_admin: true }}
++        />
++      </MemoryRouter>,
++    );
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-workspace-switcher-btn')).toBeDefined();
++    });
++    fireEvent.mouseDown(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    fireEvent.blur(screen.getByTestId('sidebar-workspace-combobox-input'), {
++      relatedTarget: document.body,
++    });
++    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
++
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    fireEvent.click(screen.getByTestId('sidebar-workspace-settings-option'));
++    expect(onClose).toHaveBeenCalledTimes(1);
++
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    const wsItem = screen.queryByTestId('sidebar-workspace-dropdown-item-ws-a');
++    if (wsItem) {
++      fireEvent.click(wsItem);
++      expect(onClose).toHaveBeenCalledTimes(2);
++    }
++
++    fireEvent.mouseDown(screen.getByTestId('sidebar-project-switcher-btn'));
++    fireEvent.click(screen.getByTestId('sidebar-project-switcher-btn'));
++    fireEvent.click(screen.getByTestId('sidebar-project-dropdown-create-btn'));
++    expect(screen.getByTestId('create-project-modal')).toBeDefined();
++    vi.unstubAllGlobals();
++  });
+ });
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 683c8a60..0562b7ff 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -22,6 +22,16 @@ import { setCsrfToken } from '../api/client';
+ import { QueryClientContext } from '@tanstack/react-query';
+ import { useSystemStatus } from './useSystemStatus';
+ import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
++import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
++import {
++  useInPlaceCombobox,
++  type InPlaceComboboxAction,
++  type InPlaceComboboxItem,
++} from '../components/entity/useInPlaceCombobox';
++import {
++  fetchProjectsForSwitcher,
++  fetchWorkspacesForSwitcher,
++} from '../components/entity/switcherApi';
+ import {
+   useActiveWorkspace,
+   type ActiveProjectWorkspaceMeta,
+@@ -69,8 +79,11 @@ export interface ProjectNavData {
+ export interface SidebarProps {
+   isOpen?: boolean | undefined;
+   onClose?: (() => void) | undefined;
++  onRequestMobileOpen?: (() => void) | undefined;
+   isCollapsed?: boolean | undefined;
+   onToggleCollapse?: (() => void) | undefined;
++  onExpandSidebar?: (() => void) | undefined;
++  onCollapseSidebar?: (() => void) | undefined;
+   projectKey?: string | undefined;
+   projectId?: string | undefined;
+   projectName?: string | undefined;
+@@ -123,30 +136,6 @@ function normalizeIconType(raw: string | null | undefined): EntityIconType {
+   return 'letters';
+ }
+ 
+-async function fetchWorkspaces(): Promise<WorkspaceNavData[]> {
+-  try {
+-    const res = await fetch('/api/v1/workspaces', {
+-      method: 'GET',
+-      headers: { Accept: 'application/json' },
+-      credentials: 'same-origin',
+-    });
+-    if (res.ok) {
+-      const data = (await res.json()) as
+-        | WorkspaceNavData[]
+-        | { items?: WorkspaceNavData[] };
+-      if (Array.isArray(data)) {
+-        return data;
+-      }
+-      if (Array.isArray(data.items)) {
+-        return data.items;
+-      }
+-    }
+-  } catch {
+-    // Offline / unit test fallback
+-  }
+-  return [];
+-}
+-
+ interface RawProjectItem {
+   id?: string;
+   identifier?: string;
+@@ -160,86 +149,14 @@ interface RawProjectItem {
+   capabilities?: string[];
+ }
+ 
+-async function fetchProjects(): Promise<ProjectNavData[]> {
+-  try {
+-    const res = await fetch('/api/v1/projects', {
+-      method: 'GET',
+-      headers: { Accept: 'application/json' },
+-      credentials: 'same-origin',
+-    });
+-    if (!res.ok) {
+-      return [];
+-    }
+-    const data = (await res.json()) as
+-      | { items?: RawProjectItem[] }
+-      | RawProjectItem[];
+-    const rawItems = Array.isArray(data) ? data : (data.items ?? []);
+-    const parsed: ProjectNavData[] = [];
+-    for (const item of rawItems) {
+-      const key = item.identifier ?? item.key;
+-      if (typeof key === 'string' && key.length > 0 && typeof item.name === 'string') {
+-        parsed.push({
+-          id: typeof item.id === 'string' ? item.id : undefined,
+-          key,
+-          name: item.name,
+-          icon_type: item.icon_type,
+-          icon_emoji: item.icon_emoji,
+-          icon_url: item.icon_url,
+-          modules_enabled: item.modules_enabled ?? true,
+-          is_project_admin: item.is_project_admin,
+-          capabilities: item.capabilities,
+-        });
+-      }
+-    }
+-    return parsed;
+-  } catch {
+-    // Offline or unmocked unit test environment
+-    return [];
+-  }
+-}
+-
+-function handleMenuKeyboardNavigation(
+-  e: React.KeyboardEvent,
+-  onCloseMenu: () => void,
+-  returnFocusTo?: HTMLButtonElement | null,
+-): void {
+-  if (e.key === 'Escape') {
+-    e.preventDefault();
+-    onCloseMenu();
+-    returnFocusTo?.focus();
+-    return;
+-  }
+-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+-    e.preventDefault();
+-    const dropdown = e.currentTarget as HTMLElement;
+-    const items = Array.from(
+-      dropdown.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'),
+-    );
+-    if (items.length === 0) return;
+-    if (e.key === 'Home') {
+-      items[0]?.focus();
+-      return;
+-    }
+-    if (e.key === 'End') {
+-      items[items.length - 1]?.focus();
+-      return;
+-    }
+-    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+-    let nextIndex = 0;
+-    if (e.key === 'ArrowDown') {
+-      nextIndex = currentIndex >= 0 && currentIndex < items.length - 1 ? currentIndex + 1 : 0;
+-    } else {
+-      nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
+-    }
+-    items[nextIndex]?.focus();
+-  }
+-}
+-
+ export function Sidebar({
+   isOpen = true,
+   onClose,
++  onRequestMobileOpen,
+   isCollapsed: isCollapsedProp,
+   onToggleCollapse,
++  onExpandSidebar,
++  onCollapseSidebar,
+   projectKey,
+   projectId,
+   projectName,
+@@ -305,10 +222,20 @@ export function Sidebar({
+ 
+   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+   const [fetchedProjects, setFetchedProjects] = useState<ProjectNavData[]>([]);
++  const [projectsHasMore, setProjectsHasMore] = useState(false);
++  const [remoteProjects, setRemoteProjects] = useState<ProjectNavData[] | null>(null);
++  const [projectLiveQuery, setProjectLiveQuery] = useState<{ q: string; dirty: boolean }>({
++    q: '',
++    dirty: false,
++  });
+   const [createProjectOpen, setCreateProjectOpen] = useState(false);
+   const [workspaces, setWorkspaces] = useState<WorkspaceNavData[]>([]);
+-  const [workspaceDropdownOpen, setWorkspaceDropdownOpen] = useState(false);
+-  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
++  const [remoteWorkspaces, setRemoteWorkspaces] = useState<WorkspaceNavData[] | null>(null);
++  const [workspaceLiveQuery, setWorkspaceLiveQuery] = useState<{ q: string; dirty: boolean }>({
++    q: '',
++    dirty: false,
++  });
++  const [transientProjectSwitcherOpen, setTransientProjectSwitcherOpen] = useState(false);
+   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+ 
+   const queryClient = useContext(QueryClientContext);
+@@ -316,8 +243,16 @@ export function Sidebar({
+   const firstItemRef = useRef<HTMLButtonElement>(null);
+   const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
+   const workspaceSwitcherBtnRef = useRef<HTMLButtonElement>(null);
++  const workspaceInputRef = useRef<HTMLInputElement>(null);
++  const workspaceListRef = useRef<HTMLDivElement>(null);
+   const projectSwitcherRef = useRef<HTMLDivElement>(null);
+   const projectSwitcherBtnRef = useRef<HTMLButtonElement>(null);
++  const projectInputRef = useRef<HTMLInputElement>(null);
++  const projectListRef = useRef<HTMLDivElement>(null);
++
++  const autoExpandedByHotkeyRef = useRef<'workspace' | 'project' | null>(null);
++  const autoOpenedMobileByHotkeyRef = useRef<'workspace' | 'project' | null>(null);
++  const suppressNextMobileAutoFocusRef = useRef(false);
+ 
+   const resolvedProjectKeyForWorkspace =
+     focusedProjectKey ?? (projectKey && projectKey.length > 0 ? projectKey : undefined);
+@@ -331,7 +266,7 @@ export function Sidebar({
+   useEffect(() => {
+     let active = true;
+     const refreshWorkspaces = (): void => {
+-      void fetchWorkspaces().then((data) => {
++      void fetchWorkspacesForSwitcher().then((data) => {
+         if (active && data.length > 0) {
+           setWorkspaces(data);
+         }
+@@ -345,44 +280,6 @@ export function Sidebar({
+     };
+   }, []);
+ 
+-  useOutsideClickDismiss({
+-    isOpen: workspaceDropdownOpen,
+-    refs: [workspaceSwitcherRef],
+-    onDismiss: () => {
+-      setWorkspaceDropdownOpen(false);
+-    },
+-    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+-  });
+-
+-  useOutsideClickDismiss({
+-    isOpen: projectDropdownOpen,
+-    refs: [projectSwitcherRef],
+-    onDismiss: () => {
+-      setProjectDropdownOpen(false);
+-    },
+-    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
+-  });
+-
+-  useEffect(() => {
+-    if (!workspaceDropdownOpen && !projectDropdownOpen) return;
+-    const handleKeyDown = (e: globalThis.KeyboardEvent): void => {
+-      if (e.key === 'Escape') {
+-        if (workspaceDropdownOpen) {
+-          setWorkspaceDropdownOpen(false);
+-          workspaceSwitcherBtnRef.current?.focus();
+-        }
+-        if (projectDropdownOpen) {
+-          setProjectDropdownOpen(false);
+-          projectSwitcherBtnRef.current?.focus();
+-        }
+-      }
+-    };
+-    window.addEventListener('keydown', handleKeyDown);
+-    return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
+-    };
+-  }, [workspaceDropdownOpen, projectDropdownOpen]);
+-
+   const scrimBackdropProps = useBackdropDismiss(
+     () => {
+       onClose?.();
+@@ -395,8 +292,7 @@ export function Sidebar({
+     },
+   );
+ 
+-  const handleSwitchWorkspace = async (targetId: string): Promise<void> => {
+-    setWorkspaceDropdownOpen(false);
++  const handleSwitchWorkspace = useCallback(async (targetId: string): Promise<void> => {
+     try {
+       const csrfToken = await ensureSessionCsrfToken();
+       const headers: Record<string, string> = {
+@@ -426,12 +322,13 @@ export function Sidebar({
+         );
+ 
+         // Re-fetch workspaces and projects in new workspace
+-        const updatedWorkspaces = await fetchWorkspaces();
++        const updatedWorkspaces = await fetchWorkspacesForSwitcher();
+         if (updatedWorkspaces.length > 0) {
+           setWorkspaces(updatedWorkspaces);
+         }
+-        const updatedProjects = await fetchProjects();
+-        setFetchedProjects(updatedProjects);
++        const updatedProjectsResult = await fetchProjectsForSwitcher({ limit: 500 });
++        setFetchedProjects(updatedProjectsResult.items);
++        setProjectsHasMore(updatedProjectsResult.hasMore);
+ 
+         if (typeof window !== 'undefined') {
+           window.dispatchEvent(
+@@ -439,7 +336,7 @@ export function Sidebar({
+           );
+         }
+ 
+-        const firstProj = updatedProjects[0];
++        const firstProj = updatedProjectsResult.items[0];
+         const targetRoute =
+           firstProj !== undefined
+             ? `/projects/${firstProj.key}/issues`
+@@ -455,7 +352,7 @@ export function Sidebar({
+     } catch {
+       // Ignore
+     }
+-  };
++  }, [queryClient, navigateFn]);
+ 
+   const handleWorkspaceCreated = (created: CreatedWorkspace): void => {
+     setWorkspaces((prev) => [
+@@ -511,9 +408,12 @@ export function Sidebar({
+   useEffect(() => {
+     let active = true;
+     const refresh = (): void => {
+-      void fetchProjects().then((items) => {
+-        if (active && items.length > 0) {
+-          setFetchedProjects(items);
++      void fetchProjectsForSwitcher({ limit: 500 }).then((result) => {
++        if (active) {
++          setProjectsHasMore(result.hasMore);
++          if (result.items.length > 0) {
++            setFetchedProjects(result.items);
++          }
+         }
+       });
+     };
+@@ -699,6 +599,10 @@ export function Sidebar({
+   // Mobile overlay focus trap and Escape handler
+   useEffect(() => {
+     if (!isOpen) return;
++    if (suppressNextMobileAutoFocusRef.current) {
++      suppressNextMobileAutoFocusRef.current = false;
++      return;
++    }
+ 
+     // Focus first focusable item on mobile open
+     const timer = setTimeout(() => {
+@@ -765,18 +669,423 @@ export function Sidebar({
+     }
+   };
+ 
+-  const handleSelectProjectFromSwitcher = (targetKey: string): void => {
+-    setProjectDropdownOpen(false);
+-    focusProject(targetKey);
+-    const targetRoute = `/projects/${targetKey}/issues?layout=board`;
+-    if (navigateFn) {
+-      navigateFn(targetRoute);
+-    /* v8 ignore start */
+-    } else if (typeof window !== 'undefined') {
+-      window.location.assign(targetRoute);
++  const handleSelectProjectFromSwitcher = useCallback(
++    (targetKey: string): void => {
++      setTransientProjectSwitcherOpen(false);
++      focusProject(targetKey);
++      if (isOpen && onClose) {
++        onClose();
++      }
++      const targetRoute = `/projects/${targetKey}/issues?layout=board`;
++      if (navigateFn) {
++        navigateFn(targetRoute);
++      /* v8 ignore start */
++      } else if (typeof window !== 'undefined') {
++        window.location.assign(targetRoute);
++      }
++      /* v8 ignore stop */
++    },
++    [focusProject, isOpen, onClose, navigateFn],
++  );
++
++  const effectiveWorkspacesForCombobox = useMemo<readonly WorkspaceNavData[]>(() => {
++    if (
++      deduplicatedWorkspaces.length >= 200 &&
++      workspaceLiveQuery.dirty &&
++      workspaceLiveQuery.q.length > 0 &&
++      remoteWorkspaces !== null
++    ) {
++      return remoteWorkspaces;
+     }
+-    /* v8 ignore stop */
+-  };
++    return deduplicatedWorkspaces;
++  }, [deduplicatedWorkspaces, workspaceLiveQuery, remoteWorkspaces]);
++
++  const workspaceComboboxItems = useMemo<readonly InPlaceComboboxItem[]>(
++    () =>
++      effectiveWorkspacesForCombobox.map((ws) => ({
++        id: ws.id || ws.slug || ws.name,
++        name: ws.name,
++        secondaryKey: ws.slug || ws.id,
++        isCurrent: Boolean(ws.is_current),
++        iconType: ws.icon_type ?? 'letters',
++        iconEmoji: ws.icon_emoji,
++        iconUrl: ws.icon_url,
++      })),
++    [effectiveWorkspacesForCombobox],
++  );
++
++  const workspaceFooterActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
++    const actions: InPlaceComboboxAction[] = [];
++    if (isWorkspaceOrServerAdmin) {
++      actions.push({
++        id: 'workspace-settings',
++        label: 'Workspace Settings',
++        icon: '⚙️',
++        testId: 'sidebar-workspace-settings-option',
++        onSelect: () => {
++          if (isOpen && onClose) {
++            onClose();
++          }
++          if (navigateFn) {
++            navigateFn('/workspaces/settings');
++          /* v8 ignore start */
++          } else if (typeof window !== 'undefined') {
++            window.location.assign('/workspaces/settings');
++          }
++          /* v8 ignore stop */
++        },
++      });
++    }
++    if (canCreateWorkspace) {
++      actions.push({
++        id: 'create-workspace',
++        label: 'Create New Workspace',
++        icon: '+',
++        testId: 'sidebar-workspace-create-option',
++        kind: 'create',
++        onSelect: () => {
++          setCreateWorkspaceOpen(true);
++        },
++      });
++    }
++    return actions;
++  }, [isWorkspaceOrServerAdmin, canCreateWorkspace, isOpen, onClose, navigateFn]);
++
++  const handleWorkspaceQueryChange = useCallback((q: string, dirty: boolean): void => {
++    setWorkspaceLiveQuery({ q, dirty });
++  }, []);
++
++  const restoreCollapsedIfNeeded = useCallback(
++    (kind: 'workspace' | 'project', reason: string): void => {
++      if (reason === 'escape') {
++        if (autoExpandedByHotkeyRef.current === kind) {
++          autoExpandedByHotkeyRef.current = null;
++          if (onCollapseSidebar) {
++            onCollapseSidebar();
++          } else {
++            setLocalCollapsed('collapsed');
++            try {
++              localStorage.setItem(SIDEBAR_STORAGE_KEY, 'collapsed');
++            } catch {
++              // Ignore storage errors
++            }
++          }
++        }
++        if (autoOpenedMobileByHotkeyRef.current === kind) {
++          autoOpenedMobileByHotkeyRef.current = null;
++          onClose?.();
++        }
++      } else {
++        if (autoExpandedByHotkeyRef.current === kind) {
++          autoExpandedByHotkeyRef.current = null;
++        }
++        if (autoOpenedMobileByHotkeyRef.current === kind) {
++          autoOpenedMobileByHotkeyRef.current = null;
++        }
++      }
++    },
++    [onCollapseSidebar, onClose],
++  );
++
++  const workspaceCombobox = useInPlaceCombobox({
++    items: workspaceComboboxItems,
++    footerActions: workspaceFooterActions,
++    anchorRef: workspaceSwitcherRef,
++    listRef: workspaceListRef,
++    inputRef: workspaceInputRef,
++    onSelectItem: (item) => {
++      if (isOpen && onClose) {
++        onClose();
++      }
++      void handleSwitchWorkspace(item.id);
++    },
++    onQueryChange: handleWorkspaceQueryChange,
++    onCloseComplete: (reason) => {
++      setRemoteWorkspaces(null);
++      setWorkspaceLiveQuery({ q: '', dirty: false });
++      restoreCollapsedIfNeeded('workspace', reason);
++    },
++  });
++
++  const effectiveProjectsForCombobox = useMemo<readonly ProjectNavData[]>(() => {
++    if (
++      projectsHasMore &&
++      projectLiveQuery.dirty &&
++      projectLiveQuery.q.length > 0 &&
++      remoteProjects !== null
++    ) {
++      return remoteProjects;
++    }
++    return projectList;
++  }, [projectsHasMore, projectLiveQuery, remoteProjects, projectList]);
++
++  const projectComboboxItems = useMemo<readonly InPlaceComboboxItem[]>(
++    () =>
++      effectiveProjectsForCombobox.map((proj) => ({
++        id: proj.key,
++        name: proj.name,
++        secondaryKey: proj.key,
++        isCurrent: activeProject?.key === proj.key,
++        iconType: proj.icon_type ?? 'letters',
++        iconEmoji: proj.icon_emoji,
++        iconUrl: proj.icon_url,
++      })),
++    [effectiveProjectsForCombobox, activeProject?.key],
++  );
++
++  const projectFooterActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
++    if (!canCreateProject) {
++      return [];
++    }
++    return [
++      {
++        id: 'create-project',
++        label: 'Create Project',
++        icon: '+',
++        testId: 'sidebar-project-dropdown-create-btn',
++        kind: 'create',
++        onSelect: () => {
++          setCreateProjectOpen(true);
++        },
++      },
++    ];
++  }, [canCreateProject]);
++
++  const handleProjectQueryChange = useCallback((q: string, dirty: boolean): void => {
++    setProjectLiveQuery({ q, dirty });
++  }, []);
++
++  const projectCombobox = useInPlaceCombobox({
++    items: projectComboboxItems,
++    footerActions: projectFooterActions,
++    anchorRef: projectSwitcherRef,
++    listRef: projectListRef,
++    inputRef: projectInputRef,
++    onSelectItem: (item) => {
++      handleSelectProjectFromSwitcher(item.secondaryKey);
++    },
++    onQueryChange: handleProjectQueryChange,
++    onCloseComplete: (reason) => {
++      setRemoteProjects(null);
++      setProjectLiveQuery({ q: '', dirty: false });
++      setTransientProjectSwitcherOpen(false);
++      restoreCollapsedIfNeeded('project', reason);
++    },
++  });
++
++  useEffect(() => {
++    if (
++      !workspaceCombobox.isOpen ||
++      deduplicatedWorkspaces.length < 200 ||
++      !workspaceLiveQuery.dirty ||
++      workspaceLiveQuery.q.length === 0
++    ) {
++      return;
++    }
++    const controller = new AbortController();
++    const timer = setTimeout(() => {
++      void fetchWorkspacesForSwitcher({
++        q: workspaceLiveQuery.q,
++        limit: 200,
++        signal: controller.signal,
++      })
++        .then((items) => {
++          if (!controller.signal.aborted) {
++            setRemoteWorkspaces(items);
++          }
++        })
++        .catch(() => {
++          // Ignore aborted / offline requests
++        });
++    }, 120);
++    return () => {
++      clearTimeout(timer);
++      controller.abort();
++    };
++  }, [
++    workspaceCombobox.isOpen,
++    deduplicatedWorkspaces.length,
++    workspaceLiveQuery,
++  ]);
++
++  useEffect(() => {
++    if (
++      !projectCombobox.isOpen ||
++      !projectsHasMore ||
++      !projectLiveQuery.dirty ||
++      projectLiveQuery.q.length === 0
++    ) {
++      return;
++    }
++    const controller = new AbortController();
++    const timer = setTimeout(() => {
++      void fetchProjectsForSwitcher({
++        q: projectLiveQuery.q,
++        limit: 500,
++        signal: controller.signal,
++      })
++        .then((result) => {
++          if (!controller.signal.aborted) {
++            setRemoteProjects(result.items);
++          }
++        })
++        .catch(() => {
++          // Ignore aborted / offline requests
++        });
++    }, 120);
++    return () => {
++      clearTimeout(timer);
++      controller.abort();
++    };
++  }, [projectCombobox.isOpen, projectsHasMore, projectLiveQuery]);
++
++  useOutsideClickDismiss({
++    isOpen: workspaceCombobox.isOpen,
++    refs: [workspaceSwitcherRef],
++    onDismiss: () => {
++      workspaceCombobox.close('outside', false);
++    },
++    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
++  });
++
++  useOutsideClickDismiss({
++    isOpen: projectCombobox.isOpen,
++    refs: [projectSwitcherRef],
++    onDismiss: () => {
++      projectCombobox.close('outside', false);
++    },
++    shouldIgnoreTarget: () => isTopLevelOverlayOpen(),
++  });
++
++  useEffect(() => {
++    if (!workspaceCombobox.isOpen && !projectCombobox.isOpen) return;
++    const handleGlobalEscape = (e: globalThis.KeyboardEvent): void => {
++      if (e.key === 'Escape') {
++        if (workspaceCombobox.isOpen) {
++          workspaceCombobox.close('escape', true);
++        }
++        if (projectCombobox.isOpen) {
++          projectCombobox.close('escape', true);
++        }
++      }
++    };
++    window.addEventListener('keydown', handleGlobalEscape);
++    return () => {
++      window.removeEventListener('keydown', handleGlobalEscape);
++    };
++  }, [workspaceCombobox, projectCombobox]);
++
++  useEffect(() => {
++    const expandSidebarForHotkey = (kind: 'workspace' | 'project'): void => {
++      if (isMobileViewport && !isOpen) {
++        suppressNextMobileAutoFocusRef.current = true;
++        autoOpenedMobileByHotkeyRef.current = kind;
++        onRequestMobileOpen?.();
++      } else if (!isMobileViewport && isDesktopCollapsed) {
++        autoExpandedByHotkeyRef.current = kind;
++        if (onExpandSidebar) {
++          onExpandSidebar();
++        } else {
++          handleToggleCollapse();
++        }
++      }
++    };
++
++    const handleOpenWorkspaceHotkey = (): void => {
++      const prevFocus =
++        document.activeElement instanceof HTMLElement ? document.activeElement : null;
++      if (projectCombobox.isOpen) {
++        projectCombobox.close('toggle', false);
++      }
++      expandSidebarForHotkey('workspace');
++      workspaceCombobox.open(
++        activeWorkspace.name,
++        prevFocus ?? workspaceSwitcherBtnRef.current,
++      );
++    };
++
++    const handleOpenProjectHotkey = (): void => {
++      const hasVisibleTopbarSwitcher =
++        typeof window !== 'undefined' &&
++        window.innerWidth > 767 &&
++        document.querySelector('[data-testid="topbar-project-switcher-btn"]') !== null;
++      if (hasVisibleTopbarSwitcher) {
++        return;
++      }
++      const prevFocus =
++        document.activeElement instanceof HTMLElement ? document.activeElement : null;
++      if (workspaceCombobox.isOpen) {
++        workspaceCombobox.close('toggle', false);
++      }
++      if (!activeProject) {
++        setTransientProjectSwitcherOpen(true);
++      }
++      expandSidebarForHotkey('project');
++      projectCombobox.open(
++        activeProject ? activeProject.name : '',
++        prevFocus ?? projectSwitcherBtnRef.current,
++      );
++    };
++
++    window.addEventListener('kb:open-workspace-switcher', handleOpenWorkspaceHotkey);
++    window.addEventListener('kb:open-project-switcher', handleOpenProjectHotkey);
++    return () => {
++      window.removeEventListener('kb:open-workspace-switcher', handleOpenWorkspaceHotkey);
++      window.removeEventListener('kb:open-project-switcher', handleOpenProjectHotkey);
++    };
++  }, [
++    workspaceCombobox,
++    projectCombobox,
++    isMobileViewport,
++    isOpen,
++    isDesktopCollapsed,
++    onRequestMobileOpen,
++    onExpandSidebar,
++    handleToggleCollapse,
++    activeWorkspace.name,
++    activeProject,
++  ]);
++
++  useEffect(() => {
++    if (isDesktopCollapsed || (isMobileViewport && !isOpen)) {
++      return;
++    }
++    const focusVisibleInput = (): void => {
++      const targetInput = workspaceCombobox.isOpen
++        ? workspaceInputRef.current
++        : projectCombobox.isOpen
++          ? projectInputRef.current
++          : null;
++      if (targetInput && document.activeElement !== targetInput) {
++        targetInput.focus();
++        if (document.activeElement === targetInput) {
++          targetInput.select();
++          targetInput.scrollLeft = 0;
++        }
++      }
++    };
++    focusVisibleInput();
++    const timerFast = setTimeout(focusVisibleInput, 20);
++    const timerAfterTransition = setTimeout(focusVisibleInput, 180);
++    const sidebarEl = sidebarRef.current;
++    const handleTransitionEnd = (e: TransitionEvent): void => {
++      if (e.target === sidebarEl && e.propertyName === 'width') {
++        focusVisibleInput();
++      }
++    };
++    sidebarEl?.addEventListener('transitionend', handleTransitionEnd);
++    return () => {
++      clearTimeout(timerFast);
++      clearTimeout(timerAfterTransition);
++      sidebarEl?.removeEventListener('transitionend', handleTransitionEnd);
++    };
++  }, [
++    isDesktopCollapsed,
++    isMobileViewport,
++    isOpen,
++    workspaceCombobox.isOpen,
++    projectCombobox.isOpen,
++  ]);
+ 
+   const handleOpenWorkspaceAccess = (): void => {
+     const activeTargetKey = focusedProjectKey ?? projectKey;
+@@ -1281,228 +1590,242 @@ export function Sidebar({
+             />
+           </button>
+ 
+-          <Link
+-            to="/"
+-            className="kb-sidebar-workspace-home-link"
+-            data-testid="sidebar-workspace-home-link"
+-            title={activeWorkspace.name}
+-          >
+-            <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
+-          </Link>
++          {workspaceCombobox.isOpen ? (
++            <div
++              className="kb-sidebar-workspace-home-link"
++              data-testid="sidebar-workspace-combobox-slot"
++            >
++              <input
++                ref={workspaceInputRef}
++                type="text"
++                role="combobox"
++                className="kb-switcher-combobox-input"
++                data-testid="sidebar-workspace-combobox-input"
++                aria-label={`Workspace switcher: ${activeWorkspace.name}`}
++                aria-expanded={workspaceCombobox.isOpen}
++                aria-haspopup="listbox"
++                aria-autocomplete="list"
++                aria-controls={workspaceCombobox.listboxId}
++                aria-activedescendant={workspaceCombobox.activeOptionId}
++                value={workspaceCombobox.inputValue}
++                placeholder={activeWorkspace.name}
++                onChange={(e) => {
++                  workspaceCombobox.handleInputChange(e.target.value);
++                }}
++                onKeyDown={workspaceCombobox.handleInputKeyDown}
++                onBlur={(e) => {
++                  const next = e.relatedTarget;
++                  if (
++                    next instanceof Node &&
++                    !workspaceSwitcherRef.current?.contains(next)
++                  ) {
++                    workspaceCombobox.close('blur', false);
++                  }
++                }}
++              />
++            </div>
++          ) : (
++            <Link
++              to="/"
++              className="kb-sidebar-workspace-home-link"
++              data-testid="sidebar-workspace-home-link"
++              title={activeWorkspace.name}
++            >
++              <span className="kb-sidebar-workspace-name">{activeWorkspace.name}</span>
++            </Link>
++          )}
+ 
+           <button
+             ref={workspaceSwitcherBtnRef}
+             type="button"
+             className="kb-sidebar-workspace-switcher-btn kb-workspace-switcher"
+             data-testid="sidebar-workspace-switcher-btn"
+-            aria-haspopup="menu"
+-            aria-expanded={workspaceDropdownOpen}
++            aria-haspopup="listbox"
++            aria-expanded={workspaceCombobox.isOpen}
+             aria-label={`Workspace switcher: ${activeWorkspace.name}`}
+             title={`Workspace switcher: ${activeWorkspace.name}`}
++            onMouseDown={(e) => {
++              if (workspaceCombobox.isOpen) {
++                e.preventDefault();
++              }
++            }}
+             onClick={() => {
+-              setProjectDropdownOpen(false);
+-              setWorkspaceDropdownOpen((prev) => !prev);
++              if (projectCombobox.isOpen) {
++                projectCombobox.close('toggle', false);
++              }
++              if (workspaceCombobox.isOpen) {
++                workspaceCombobox.close('toggle', false);
++              } else {
++                workspaceCombobox.open(
++                  activeWorkspace.name,
++                  workspaceSwitcherBtnRef.current,
++                );
++              }
+             }}
+           >
+             <span aria-hidden="true">▾</span>
+           </button>
+ 
+-          {workspaceDropdownOpen && (
+-            <div
+-              className="kb-workspace-dropdown"
+-              data-testid="sidebar-workspace-dropdown"
+-              role="menu"
+-              aria-label="Switch workspace"
+-              onKeyDown={(e) => {
+-                handleMenuKeyboardNavigation(
+-                  e,
+-                  () => {
+-                    setWorkspaceDropdownOpen(false);
+-                  },
+-                  workspaceSwitcherBtnRef.current,
+-                );
++          {workspaceCombobox.isOpen && (
++            <InPlaceSwitcherDropdown
++              listRef={workspaceListRef}
++              listboxId={workspaceCombobox.listboxId}
++              ariaLabel="Switch workspace"
++              testId="sidebar-workspace-dropdown"
++              showMoreTestId="sidebar-workspace-dropdown-show-more-option"
++              options={workspaceCombobox.options}
++              activeIndex={workspaceCombobox.activeIndex}
++              shouldScroll={workspaceCombobox.shouldScroll}
++              query={workspaceCombobox.inputValue}
++              isFilterDirty={workspaceCombobox.isFilterDirty}
++              emptyMessage="No matching workspaces"
++              getItemTestId={(item) =>
++                `sidebar-workspace-dropdown-item-${item.secondaryKey || item.id}`
++              }
++              onHoverIndex={workspaceCombobox.setActiveIndex}
++              onSelectItem={(item) => {
++                workspaceCombobox.close('select', false);
++                if (isOpen && onClose) {
++                  onClose();
++                }
++                void handleSwitchWorkspace(item.id);
+               }}
+-            >
+-              {deduplicatedWorkspaces.map((ws) => (
+-                <button
+-                  key={ws.id || ws.slug || ws.name}
+-                  type="button"
+-                  role="menuitem"
+-                  className={`kb-workspace-dropdown-item ${
+-                    ws.is_current ? 'kb-workspace-dropdown-item-active' : ''
+-                  }`}
+-                  onClick={() => void handleSwitchWorkspace(ws.id)}
+-                >
+-                  <span className="kb-workspace-dropdown-name">
+-                    <EntityAvatar
+-                      name={ws.name}
+-                      iconType={ws.icon_type ?? 'letters'}
+-                      iconEmoji={ws.icon_emoji}
+-                      iconUrl={ws.icon_url}
+-                      size="sm"
+-                      testId={`sidebar-workspace-dropdown-avatar-${ws.id || ws.slug}`}
+-                    />
+-                    <span>{ws.name}</span>
+-                  </span>
+-                  {ws.is_current && (
+-                    <span className="kb-workspace-dropdown-check" aria-hidden="true">
+-                      ✓
+-                    </span>
+-                  )}
+-                </button>
+-              ))}
+-              {deduplicatedWorkspaces.length > 0 && (
+-                <div className="kb-workspace-dropdown-divider" />
+-              )}
+-              {isWorkspaceOrServerAdmin && (
+-                <NavLink
+-                  to="/workspaces/settings"
+-                  role="menuitem"
+-                  className="kb-workspace-dropdown-item"
+-                  onClick={() => {
+-                    setWorkspaceDropdownOpen(false);
+-                  }}
+-                >
+-                  <span className="kb-workspace-dropdown-name">
+-                    <span className="kb-sidebar-icon" aria-hidden="true">
+-                      ⚙️
+-                    </span>
+-                    <span>Workspace Settings</span>
+-                  </span>
+-                </NavLink>
+-              )}
+-              {canCreateWorkspace && (
+-                <button
+-                  type="button"
+-                  role="menuitem"
+-                  className="kb-workspace-dropdown-create-btn"
+-                  onClick={() => {
+-                    setWorkspaceDropdownOpen(false);
+-                    setCreateWorkspaceOpen(true);
+-                  }}
+-                >
+-                  <span aria-hidden="true">+</span>
+-                  <span>Create New Workspace</span>
+-                </button>
+-              )}
+-            </div>
++              onShowMore={workspaceCombobox.expandAll}
++              onSelectAction={(action) => {
++                workspaceCombobox.close('select', false);
++                action.onSelect();
++              }}
++            />
+           )}
+         </div>
+ 
+-        {/* Row 2: Pinned 52px Project Heading (only when an active project is selected) */}
+-        {activeProject && (
++        {/* Row 2: Pinned 52px Project Heading (when active project selected or transient Shift+P open) */}
++        {(activeProject !== null || transientProjectSwitcherOpen) && (
+           <div
+             className="kb-sidebar-project-bar"
+             data-testid="sidebar-project-bar"
+             ref={projectSwitcherRef}
+           >
+-            <Link
+-              to={`/projects/${activeProject.key}/issues?layout=board`}
+-              className="kb-sidebar-project-link"
+-              data-testid="sidebar-project-link"
+-              title={activeProject.name}
+-            >
+-              <EntityAvatar
+-                name={activeProject.name}
+-                identifier={activeProject.key}
+-                iconType={activeProject.icon_type ?? 'letters'}
+-                iconEmoji={activeProject.icon_emoji}
+-                iconUrl={activeProject.icon_url}
+-                size="md"
+-                testId="sidebar-project-avatar"
+-              />
+-              <span className="kb-sidebar-project-name">{activeProject.name}</span>
+-            </Link>
++            {projectCombobox.isOpen ? (
++              <div
++                className="kb-sidebar-project-link"
++                data-testid="sidebar-project-combobox-slot"
++              >
++                <EntityAvatar
++                  name={activeProject ? activeProject.name : 'Switch project'}
++                  identifier={activeProject?.key}
++                  iconType={activeProject ? (activeProject.icon_type ?? 'letters') : 'emoji'}
++                  iconEmoji={activeProject ? activeProject.icon_emoji : '📁'}
++                  iconUrl={activeProject?.icon_url}
++                  size="md"
++                  testId="sidebar-project-avatar"
++                />
++                <input
++                  ref={projectInputRef}
++                  type="text"
++                  role="combobox"
++                  className="kb-switcher-combobox-input"
++                  data-testid="sidebar-project-combobox-input"
++                  aria-label="Switch project"
++                  aria-expanded={projectCombobox.isOpen}
++                  aria-haspopup="listbox"
++                  aria-autocomplete="list"
++                  aria-controls={projectCombobox.listboxId}
++                  aria-activedescendant={projectCombobox.activeOptionId}
++                  value={projectCombobox.inputValue}
++                  placeholder={activeProject ? activeProject.name : 'Switch to project...'}
++                  onChange={(e) => {
++                    projectCombobox.handleInputChange(e.target.value);
++                  }}
++                  onKeyDown={projectCombobox.handleInputKeyDown}
++                  onBlur={(e) => {
++                    const next = e.relatedTarget;
++                    if (
++                      next instanceof Node &&
++                      !projectSwitcherRef.current?.contains(next)
++                    ) {
++                      projectCombobox.close('blur', false);
++                    }
++                  }}
++                />
++              </div>
++            ) : activeProject ? (
++              <Link
++                to={`/projects/${activeProject.key}/issues?layout=board`}
++                className="kb-sidebar-project-link"
++                data-testid="sidebar-project-link"
++                title={activeProject.name}
++              >
++                <EntityAvatar
++                  name={activeProject.name}
++                  identifier={activeProject.key}
++                  iconType={activeProject.icon_type ?? 'letters'}
++                  iconEmoji={activeProject.icon_emoji}
++                  iconUrl={activeProject.icon_url}
++                  size="md"
++                  testId="sidebar-project-avatar"
++                />
++                <span className="kb-sidebar-project-name">{activeProject.name}</span>
++              </Link>
++            ) : null}
+             <button
+               ref={projectSwitcherBtnRef}
+               type="button"
+               className="kb-sidebar-project-switcher-btn"
+               data-testid="sidebar-project-switcher-btn"
+-              aria-haspopup="menu"
+-              aria-expanded={projectDropdownOpen}
++              aria-haspopup="listbox"
++              aria-expanded={projectCombobox.isOpen}
+               aria-label="Switch project"
+               title="Switch project"
++              onMouseDown={(e) => {
++                if (projectCombobox.isOpen) {
++                  e.preventDefault();
++                }
++              }}
+               onClick={() => {
+-                setWorkspaceDropdownOpen(false);
+-                setProjectDropdownOpen((prev) => !prev);
++                if (workspaceCombobox.isOpen) {
++                  workspaceCombobox.close('toggle', false);
++                }
++                if (projectCombobox.isOpen) {
++                  projectCombobox.close('toggle', false);
++                } else {
++                  projectCombobox.open(
++                    activeProject ? activeProject.name : '',
++                    projectSwitcherBtnRef.current,
++                  );
++                }
+               }}
+             >
+               <span aria-hidden="true">▾</span>
+             </button>
+ 
+-            {projectDropdownOpen && (
+-              <div
+-                className="kb-project-dropdown"
+-                data-testid="sidebar-project-dropdown"
+-                role="menu"
+-                aria-label="Switch project"
+-                onKeyDown={(e) => {
+-                  handleMenuKeyboardNavigation(
+-                    e,
+-                    () => {
+-                      setProjectDropdownOpen(false);
+-                    },
+-                    projectSwitcherBtnRef.current,
+-                  );
++            {projectCombobox.isOpen && (
++              <InPlaceSwitcherDropdown
++                listRef={projectListRef}
++                listboxId={projectCombobox.listboxId}
++                ariaLabel="Switch project"
++                testId="sidebar-project-dropdown"
++                showMoreTestId="sidebar-project-dropdown-show-more-option"
++                options={projectCombobox.options}
++                activeIndex={projectCombobox.activeIndex}
++                shouldScroll={projectCombobox.shouldScroll}
++                query={projectCombobox.inputValue}
++                isFilterDirty={projectCombobox.isFilterDirty}
++                emptyMessage="No accessible projects"
++                getItemTestId={(item) =>
++                  `sidebar-project-dropdown-item-${item.secondaryKey}`
++                }
++                onHoverIndex={projectCombobox.setActiveIndex}
++                onSelectItem={(item) => {
++                  projectCombobox.close('select', false);
++                  handleSelectProjectFromSwitcher(item.secondaryKey);
+                 }}
+-              >
+-                {projectList.map((proj) => {
+-                  const isSelected = activeProject.key === proj.key;
+-                  return (
+-                    <button
+-                      key={proj.key}
+-                      type="button"
+-                      role="menuitem"
+-                      className={`kb-project-dropdown-item ${
+-                        isSelected ? 'kb-project-dropdown-item-active' : ''
+-                      }`}
+-                      data-testid={`sidebar-project-dropdown-item-${proj.key}`}
+-                      onClick={() => {
+-                        handleSelectProjectFromSwitcher(proj.key);
+-                      }}
+-                    >
+-                      <span className="kb-project-dropdown-name">
+-                        <EntityAvatar
+-                          name={proj.name}
+-                          identifier={proj.key}
+-                          iconType={proj.icon_type ?? 'letters'}
+-                          iconEmoji={proj.icon_emoji}
+-                          iconUrl={proj.icon_url}
+-                          size="sm"
+-                          testId={`sidebar-project-dropdown-avatar-${proj.key}`}
+-                        />
+-                        <span>{proj.name}</span>
+-                      </span>
+-                      {isSelected && (
+-                        <span className="kb-project-dropdown-check" aria-hidden="true">
+-                          ✓
+-                        </span>
+-                      )}
+-                    </button>
+-                  );
+-                })}
+-                {projectList.length === 0 && !canCreateProject && (
+-                  <div className="kb-project-dropdown-empty">No accessible projects</div>
+-                )}
+-                {projectList.length > 0 && canCreateProject && (
+-                  <div className="kb-workspace-dropdown-divider" />
+-                )}
+-                {canCreateProject && (
+-                  <button
+-                    type="button"
+-                    role="menuitem"
+-                    className="kb-project-dropdown-create-btn"
+-                    data-testid="sidebar-project-dropdown-create-btn"
+-                    onClick={() => {
+-                      setProjectDropdownOpen(false);
+-                      setCreateProjectOpen(true);
+-                    }}
+-                  >
+-                    <span aria-hidden="true">+</span>
+-                    <span>Create Project</span>
+-                  </button>
+-                )}
+-              </div>
++                onShowMore={projectCombobox.expandAll}
++                onSelectAction={(action) => {
++                  projectCombobox.close('select', false);
++                  action.onSelect();
++                }}
++              />
+             )}
+           </div>
+         )}
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index 19029a6f..975ba0e0 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -88,6 +88,7 @@ export interface TopbarProps {
+   projectIconEmoji?: string | null | undefined;
+   projectIconUrl?: string | null | undefined;
+   projects?: readonly BreadcrumbProjectItem[] | undefined;
++  projectsHasMore?: boolean | undefined;
+   onCreateProject?: (() => void) | undefined;
+   currentSection?: string | undefined;
+   issueCount?: number | null | undefined;
+@@ -125,6 +126,7 @@ export function Topbar({
+   projectIconEmoji,
+   projectIconUrl,
+   projects,
++  projectsHasMore,
+   onCreateProject,
+   currentSection = 'Work Items',
+   issueCount,
+@@ -339,6 +341,7 @@ export function Topbar({
+           projectIconEmoji={projectIconEmoji}
+           projectIconUrl={projectIconUrl}
+           projects={projects}
++          projectsHasMore={projectsHasMore}
+           canCreateProject={canCreateProject}
+           onCreateProject={onCreateProject}
+           currentSection={currentSection}
+diff --git a/kanban/web/src/app/phase5CoverageBooster.test.tsx b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+index 1552fe96..f5d7ebbb 100644
+--- a/kanban/web/src/app/phase5CoverageBooster.test.tsx
++++ b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+@@ -1198,11 +1198,11 @@ describe('Phase 5 Branch Coverage Booster', () => {
+       });
+ 
+       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
+-      const secWsItem = screen.getByRole('menuitem', { name: /Sec WS/i });
++      const secWsItem = screen.getByRole('option', { name: /Sec WS/i });
+       fireEvent.click(secWsItem);
+ 
+       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
+-      fireEvent.click(screen.getByRole('menuitem', { name: /Create New Workspace/i }));
++      fireEvent.click(screen.getByRole('option', { name: /Create New Workspace/i }));
+       expect(screen.getByRole('dialog', { name: 'Create New Workspace' })).toBeDefined();
+       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+ 
+@@ -1895,7 +1895,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
+       fireEvent.mouseUp(document.body);
+ 
+       fireEvent.click(screen.getByRole('button', { name: /Workspace switcher/i }));
+-      fireEvent.click(screen.getByRole('menuitem', { name: /Create New Workspace/i }));
++      fireEvent.click(screen.getByRole('option', { name: /Create New Workspace/i }));
+       fireEvent.change(screen.getByLabelText(/Workspace Name/i), {
+         target: { value: 'New WS' },
+       });
+diff --git a/kanban/web/src/app/shortcuts.test.ts b/kanban/web/src/app/shortcuts.test.ts
+index 1da14a30..58b53901 100644
+--- a/kanban/web/src/app/shortcuts.test.ts
++++ b/kanban/web/src/app/shortcuts.test.ts
+@@ -289,4 +289,41 @@ describe('shortcuts', () => {
+       vi.stubGlobal('navigator', origNav);
+     }
+   });
++
++  it('KAN-575: rejects unexpected modifiers on Mod, Shift+W/Shift+P, and single-key shortcuts while preserving ?', () => {
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'W', shiftKey: true }), 'Shift+W')).toBe(true);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'P', shiftKey: true }), 'Shift+P')).toBe(true);
++
++    // Ctrl/Cmd/Alt must never trigger Shift+W, Shift+P, or plain W/P/C
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true }), 'Shift+W')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'W', ctrlKey: true, shiftKey: true }), 'Shift+W')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'w', metaKey: true }), 'Shift+W')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'w', altKey: true }), 'Shift+W')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true }), 'Shift+P')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'P', metaKey: true, shiftKey: true }), 'Shift+P')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'p', altKey: true }), 'Shift+P')).toBe(false);
++
++    // Shift+C / Shift+P must not misfire plain 'C' / 'P'
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'C', shiftKey: true }), 'C')).toBe(false);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'c' }), 'C')).toBe(true);
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: 'P', shiftKey: true }), 'p')).toBe(false);
++
++    // Mod+K rejects unexpected Shift/Alt or simultaneous Ctrl+Meta
++    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
++    expect(
++      matchesCombo(
++        new KeyboardEvent('keydown', { key: 'K', metaKey: isMac, ctrlKey: !isMac, shiftKey: true }),
++        'Mod+K',
++      ),
++    ).toBe(false);
++    expect(
++      matchesCombo(
++        new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true }),
++        'Mod+K',
++      ),
++    ).toBe(false);
++
++    // '?' produced via Shift+/ still matches '?'
++    expect(matchesCombo(new KeyboardEvent('keydown', { key: '?', shiftKey: true }), '?')).toBe(true);
++  });
+ });
+diff --git a/kanban/web/src/app/shortcuts.ts b/kanban/web/src/app/shortcuts.ts
+index 6cc8e558..94aa6b8b 100644
+--- a/kanban/web/src/app/shortcuts.ts
++++ b/kanban/web/src/app/shortcuts.ts
+@@ -119,18 +119,28 @@ export function matchesCombo(event: KeyboardEvent, combo: string): boolean {
+   }
+ 
+   if (reqMod) {
+-    const hasMod = isMac ? event.metaKey : event.ctrlKey;
+-    if (!hasMod) {
++    const hasExpectedMod = isMac
++      ? event.metaKey && !event.ctrlKey
++      : event.ctrlKey && !event.metaKey;
++    if (!hasExpectedMod) {
++      return false;
++    }
++    if (reqAlt !== event.altKey || reqShift !== event.shiftKey) {
+       return false;
+     }
+   } else {
+-    if (reqCtrl && !event.ctrlKey) return false;
+-    if (reqMeta && !event.metaKey) return false;
++    if (
++      reqCtrl !== event.ctrlKey ||
++      reqMeta !== event.metaKey ||
++      reqAlt !== event.altKey
++    ) {
++      return false;
++    }
++    if (/^[a-z0-9]$/i.test(targetKey) && reqShift !== event.shiftKey) {
++      return false;
++    }
+   }
+ 
+-  if (reqShift && !event.shiftKey) return false;
+-  if (reqAlt && !event.altKey) return false;
+-
+   // Compare key
+   const eventKey = event.key.toLowerCase();
+   if (targetKey && eventKey !== targetKey) {
+diff --git a/kanban/web/src/components/entity/InPlaceEntitySwitcher.css b/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
+new file mode 100644
+index 00000000..af3eed2d
+--- /dev/null
++++ b/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
+@@ -0,0 +1,240 @@
++/* Shared In-Place WAI-ARIA 1.2 Combobox & Listbox Switcher Styles (KAN-575) */
++
++.kb-switcher-combobox-slot {
++  display: inline-flex;
++  align-items: center;
++  min-width: 0;
++  flex: 1 1 auto;
++  box-sizing: border-box;
++}
++
++.kb-switcher-combobox-input {
++  display: block;
++  width: 100%;
++  min-width: 0;
++  flex: 1 1 auto;
++  font-family: inherit;
++  font-size: inherit;
++  font-weight: inherit;
++  line-height: inherit;
++  letter-spacing: inherit;
++  height: 1.3em;
++  padding: 0;
++  margin: 0;
++  border: 0;
++  border-radius: var(--radius-xs);
++  background: transparent;
++  color: var(--fg-primary);
++  outline: none;
++  box-sizing: border-box;
++  user-select: text;
++  -webkit-user-select: text;
++}
++
++.kb-switcher-combobox-input:focus,
++.kb-switcher-combobox-input:focus-visible {
++  outline: none;
++  box-shadow: inset 0 -1px 0 var(--focus-ring);
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  input.kb-switcher-combobox-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"]) {
++    font-size: inherit;
++  }
++}
++
++.kb-breadcrumb-combobox-sizer {
++  display: inline-grid;
++  align-items: center;
++  min-width: 2ch;
++  max-width: 100%;
++  overflow: hidden;
++  font-family: inherit;
++  font-size: inherit;
++  font-weight: inherit;
++  line-height: 1.3;
++  letter-spacing: inherit;
++}
++
++.kb-breadcrumb-combobox-sizer::after {
++  content: attr(data-value) " ";
++  grid-area: 1 / 1;
++  visibility: hidden;
++  white-space: pre;
++  font: inherit;
++  letter-spacing: inherit;
++  line-height: 1.3;
++  height: 1.3em;
++  min-width: 0;
++  overflow: hidden;
++  pointer-events: none;
++}
++
++.kb-breadcrumb-combobox-sizer > .kb-switcher-combobox-input {
++  grid-area: 1 / 1;
++  width: 100%;
++  min-width: 0;
++}
++
++.kb-switcher-listbox {
++  position: absolute;
++  top: calc(100% + 4px);
++  left: var(--space-2);
++  right: var(--space-2);
++  max-height: var(--kb-switcher-max-h, calc(100dvh - 120px));
++  background: var(--bg-surface-raised);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md);
++  box-shadow: var(--shadow-lg);
++  padding: var(--space-1);
++  z-index: 400;
++  box-sizing: border-box;
++  display: flex;
++  flex-direction: column;
++  gap: 0;
++  overscroll-behavior: contain;
++}
++
++.kb-switcher-listbox--fit {
++  overflow-y: hidden;
++  overflow-x: hidden;
++}
++
++.kb-switcher-listbox--scroll {
++  overflow-y: auto;
++  overflow-x: hidden;
++}
++
++.kb-switcher-option {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2);
++  width: 100%;
++  min-height: 36px;
++  height: 36px;
++  padding: 0 10px;
++  border: none;
++  border-radius: var(--radius-sm);
++  background: transparent;
++  color: var(--fg-secondary);
++  font-size: 13px;
++  font-weight: 500;
++  text-align: left;
++  cursor: pointer;
++  box-sizing: border-box;
++  flex-shrink: 0;
++  user-select: none;
++}
++
++.kb-switcher-option:hover,
++.kb-switcher-option--active {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++  box-shadow: inset 2px 0 0 var(--accent-primary);
++}
++
++.kb-switcher-option--current {
++  background: var(--bg-surface-selected);
++  color: var(--fg-primary);
++  font-weight: 600;
++}
++
++.kb-switcher-option--current.kb-switcher-option--active {
++  background: var(--bg-hover);
++  box-shadow: inset 2px 0 0 var(--accent-primary);
++}
++
++.kb-switcher-option--create {
++  color: var(--kb-color-primary-light);
++  font-weight: 600;
++}
++
++.kb-switcher-show-more {
++  color: var(--kb-color-primary-light);
++  font-size: 12px;
++  font-weight: 600;
++  justify-content: flex-start;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.kb-switcher-option-main {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  min-width: 0;
++  flex: 1 1 auto;
++}
++
++.kb-switcher-option-name {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.kb-switcher-option-key {
++  font-family: var(--font-mono);
++  font-size: 11px;
++  color: var(--badge-fg);
++  background: var(--badge-bg);
++  border-radius: var(--radius-xs);
++  padding: 1px 4px;
++  flex-shrink: 0;
++}
++
++.kb-switcher-option-icon {
++  width: 20px;
++  text-align: center;
++  flex-shrink: 0;
++}
++
++.kb-switcher-option-check {
++  color: var(--kb-color-primary-light);
++  font-size: 12px;
++  font-weight: 700;
++  flex-shrink: 0;
++}
++
++.kb-switcher-divider {
++  height: 1px;
++  background: var(--border-subtle);
++  margin: 4px 0;
++  flex-shrink: 0;
++}
++
++.kb-switcher-empty {
++  padding: 8px 10px;
++  font-size: 12px;
++  color: var(--fg-muted);
++}
++
++.kb-switcher-sr-only {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border: 0;
++}
++
++.kb-switcher-match {
++  background: var(--warn-bg);
++  color: var(--warn-fg);
++  border-radius: var(--radius-xs);
++  padding: 0 1px;
++  font-weight: 700;
++  box-decoration-break: clone;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-switcher-option {
++    min-height: var(--tap-min);
++    height: var(--tap-min);
++  }
++}
+diff --git a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
+new file mode 100644
+index 00000000..c45ea900
+--- /dev/null
++++ b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
+@@ -0,0 +1,506 @@
++import React, { useRef } from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, act } from '@testing-library/react';
++import {
++  splitHighlightedMatch,
++  useInPlaceCombobox,
++  type InPlaceComboboxItem,
++  type InPlaceComboboxAction,
++} from './useInPlaceCombobox';
++import { InPlaceSwitcherDropdown } from './InPlaceSwitcherDropdown';
++import {
++  fetchProjectsForSwitcher,
++  fetchWorkspacesForSwitcher,
++} from './switcherApi';
++
++function buildItems(count: number): InPlaceComboboxItem[] {
++  const items: InPlaceComboboxItem[] = [
++    { id: '1', name: 'Site Alpha', secondaryKey: 'S101DL', isCurrent: true },
++    { id: '2', name: 'Site Beta', secondaryKey: 'S102DL' },
++    { id: '3', name: 'Site Gamma', secondaryKey: 'S103DL' },
++    { id: '4', name: 'Site Delta', secondaryKey: 'S111DL' },
++    { id: '5', name: 'Branch Ops', secondaryKey: 'A543BL' },
++  ];
++  for (let i = 6; i <= count; i++) {
++    items.push({
++      id: String(i),
++      name: `Extra Project ${String(i)}`,
++      secondaryKey: `EXT${String(i)}`,
++    });
++  }
++  return items;
++}
++
++interface HarnessProps {
++  items: readonly InPlaceComboboxItem[];
++  footerActions?: readonly InPlaceComboboxAction[];
++  initialTitle?: string;
++  onSelectItem?: (item: InPlaceComboboxItem) => void;
++  onQueryChange?: (q: string, dirty: boolean) => void;
++  onCloseComplete?: (reason: string) => void;
++}
++
++function ComboboxHarness({
++  items,
++  footerActions = [],
++  initialTitle = 'Site Alpha',
++  onSelectItem = vi.fn(),
++  onQueryChange,
++  onCloseComplete,
++}: HarnessProps) {
++  const anchorRef = useRef<HTMLDivElement>(null);
++  const listRef = useRef<HTMLDivElement>(null);
++  const inputRef = useRef<HTMLInputElement>(null);
++  const triggerRef = useRef<HTMLButtonElement>(null);
++
++  const combobox = useInPlaceCombobox({
++    items,
++    footerActions,
++    anchorRef,
++    listRef,
++    inputRef,
++    onSelectItem,
++    onQueryChange,
++    onCloseComplete,
++  });
++
++  return (
++    <div>
++      <div ref={anchorRef} data-testid="harness-anchor">
++        {combobox.isOpen ? (
++          <input
++            ref={inputRef}
++            type="text"
++            role="combobox"
++            data-testid="harness-input"
++            aria-expanded={combobox.isOpen}
++            aria-haspopup="listbox"
++            aria-autocomplete="list"
++            aria-controls={combobox.listboxId}
++            aria-activedescendant={combobox.activeOptionId}
++            value={combobox.inputValue}
++            onChange={(e) => {
++              combobox.handleInputChange(e.target.value);
++            }}
++            onKeyDown={combobox.handleInputKeyDown}
++          />
++        ) : (
++          <span data-testid="harness-static-title">{initialTitle}</span>
++        )}
++        <button
++          ref={triggerRef}
++          type="button"
++          data-testid="harness-trigger"
++          aria-expanded={combobox.isOpen}
++          onMouseDown={(e) => {
++            if (combobox.isOpen) e.preventDefault();
++          }}
++          onClick={() => {
++            if (combobox.isOpen) {
++              combobox.close('toggle', false);
++            } else {
++              combobox.open(initialTitle, triggerRef.current);
++            }
++          }}
++        >
++          ▾
++        </button>
++        {combobox.isOpen && (
++          <InPlaceSwitcherDropdown
++            listRef={listRef}
++            listboxId={combobox.listboxId}
++            ariaLabel="Test switcher"
++            testId="harness-listbox"
++            options={combobox.options}
++            activeIndex={combobox.activeIndex}
++            shouldScroll={combobox.shouldScroll}
++            query={combobox.inputValue}
++            isFilterDirty={combobox.isFilterDirty}
++            emptyMessage="No matching projects"
++            getItemTestId={(item) => `harness-item-${item.secondaryKey}`}
++            onHoverIndex={combobox.setActiveIndex}
++            onSelectItem={(item) => {
++              combobox.close('select', false);
++              onSelectItem(item);
++            }}
++            onShowMore={combobox.expandAll}
++            onSelectAction={(action) => {
++              combobox.close('select', false);
++              action.onSelect();
++            }}
++          />
++        )}
++      </div>
++      <button type="button" data-testid="outside-btn">
++        Outside
++      </button>
++    </div>
++  );
++}
++
++describe('InPlaceSwitcherDropdown & useInPlaceCombobox (KAN-575)', () => {
++  const originalInnerHeight = window.innerHeight;
++  const originalInnerWidth = window.innerWidth;
++
++  beforeEach(() => {
++    vi.restoreAllMocks();
++    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true, writable: true });
++    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true, writable: true });
++  });
++
++  afterEach(() => {
++    Object.defineProperty(window, 'innerHeight', {
++      value: originalInnerHeight,
++      configurable: true,
++      writable: true,
++    });
++    Object.defineProperty(window, 'innerWidth', {
++      value: originalInnerWidth,
++      configurable: true,
++      writable: true,
++    });
++  });
++
++  it('splitHighlightedMatch slices safely without regex or innerHTML', () => {
++    expect(splitHighlightedMatch('Kanban Platform', 'ban', false)).toEqual([
++      { text: 'Kanban Platform', isMatch: false },
++    ]);
++    expect(splitHighlightedMatch('Kanban Platform', '   ', true)).toEqual([
++      { text: 'Kanban Platform', isMatch: false },
++    ]);
++    expect(splitHighlightedMatch('S101DL', 's10', true)).toEqual([
++      { text: 'S10', isMatch: true },
++      { text: '1DL', isMatch: false },
++    ]);
++    expect(splitHighlightedMatch('Kanban Platform', 'ban', true)).toEqual([
++      { text: 'Kan', isMatch: false },
++      { text: 'ban', isMatch: true },
++      { text: ' Platform', isMatch: false },
++    ]);
++    expect(splitHighlightedMatch('Kanban', 'xyz', true)).toEqual([
++      { text: 'Kanban', isMatch: false },
++    ]);
++    // Length-changing Unicode lowercase guard (Turkish capital I with dot)
++    expect(splitHighlightedMatch('İstanbul', 'ist', true)).toEqual([
++      { text: 'İstanbul', isMatch: false },
++    ]);
++  });
++
++  it('opens with full pre-selected unfiltered list and filters case-insensitively with <mark>', () => {
++    const onSelect = vi.fn();
++    const onQueryChange = vi.fn();
++    render(
++      <ComboboxHarness
++        items={buildItems(6)}
++        onSelectItem={onSelect}
++        onQueryChange={onQueryChange}
++        footerActions={[
++          { id: 'create', label: 'Create Project', icon: '+', testId: 'harness-create', kind: 'create', onSelect: vi.fn() },
++        ]}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    const input = screen.getByTestId<HTMLInputElement>('harness-input');
++    expect(input.value).toBe('Site Alpha');
++    expect(document.activeElement).toBe(input);
++    expect(input.selectionStart).toBe(0);
++    expect(input.selectionEnd).toBe('Site Alpha'.length);
++
++    // Unfiltered initial list shows all 6 items despite prefilled 'Site Alpha'
++    expect(screen.getByTestId('harness-item-A543BL')).toBeDefined();
++    expect(screen.getByTestId('harness-item-EXT6')).toBeDefined();
++    expect(screen.getByTestId('harness-listbox').classList.contains('kb-switcher-listbox--fit')).toBe(true);
++
++    // Filter 'S10' -> S101DL, S102DL, S103DL with <mark>
++    fireEvent.change(input, { target: { value: 'S10' } });
++    expect(screen.getByTestId('harness-item-S101DL')).toBeDefined();
++    expect(screen.getByTestId('harness-item-S102DL')).toBeDefined();
++    expect(screen.getByTestId('harness-item-S103DL')).toBeDefined();
++    expect(screen.queryByTestId('harness-item-S111DL')).toBeNull();
++    expect(screen.queryByTestId('harness-item-A543BL')).toBeNull();
++    const marks = screen.getByTestId('harness-listbox').querySelectorAll('mark.kb-switcher-match');
++    expect(marks.length).toBeGreaterThanOrEqual(3);
++    expect(marks[0]?.textContent).toBe('S10');
++
++    // Filter 'B' -> A543BL
++    fireEvent.change(input, { target: { value: 'B' } });
++    expect(screen.getByTestId('harness-item-A543BL')).toBeDefined();
++    expect(screen.queryByTestId('harness-item-S101DL')).toBeNull();
++
++    // Filter 'L' -> all 5 key-matching items
++    fireEvent.change(input, { target: { value: 'L' } });
++    expect(screen.getByTestId('harness-item-S101DL')).toBeDefined();
++    expect(screen.getByTestId('harness-item-A543BL')).toBeDefined();
++
++    // Empty filter match shows visible presentation message inside listbox & live status outside listbox
++    fireEvent.change(input, { target: { value: 'ZZZ_NO_MATCH' } });
++    const listboxEl = screen.getByTestId('harness-listbox');
++    expect(listboxEl.querySelector('[role="status"]')).toBeNull();
++    expect(listboxEl.textContent).toContain('No matching projects');
++    expect(screen.getByRole('status').textContent).toBe('No matching projects');
++  });
++
++  it('truncates cleanly to viewport fit with Show more, handles ultra-short 360px min-5 fallback, and mobile coarse rows', () => {
++    const items = buildItems(30);
++    Object.defineProperty(window, 'innerHeight', { value: 450, configurable: true, writable: true });
++
++    const { unmount } = render(
++      <ComboboxHarness
++        items={items}
++        footerActions={[
++          { id: 'create', label: 'Create Project', icon: '+', testId: 'harness-create', kind: 'create', onSelect: vi.fn() },
++        ]}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    const listbox = screen.getByTestId('harness-listbox');
++    expect(listbox.classList.contains('kb-switcher-listbox--fit')).toBe(true);
++    const showMore = screen.getByTestId('harness-listbox-show-more-option');
++    expect(showMore.textContent).toMatch(/Show more \(\d+ more\)\.\.\./);
++    expect(screen.queryByTestId('harness-item-EXT30')).toBeNull();
++
++    // Expand via Enter on Show more option
++    const input = screen.getByTestId('harness-input');
++    const options = Array.from(listbox.querySelectorAll('[role="option"]'));
++    const showMoreIdx = options.indexOf(showMore);
++    for (let i = 0; i < showMoreIdx; i++) {
++      fireEvent.keyDown(input, { key: 'ArrowDown' });
++    }
++    expect(input.getAttribute('aria-activedescendant')).toBe(showMore.id);
++    fireEvent.keyDown(input, { key: 'Enter' });
++
++    expect(screen.getByTestId('harness-item-EXT30')).toBeDefined();
++    expect(listbox.classList.contains('kb-switcher-listbox--scroll')).toBe(true);
++    unmount();
++
++    // Ultra-short 1440x360 viewport with anchor bottom=56 and list top=0 -> exercises anchorRect fallback
++    Object.defineProperty(window, 'innerHeight', { value: 360, configurable: true, writable: true });
++    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
++      if (this.dataset.testid === 'harness-anchor') {
++        return { top: 100, bottom: 140, left: 0, right: 240, width: 240, height: 40, x: 0, y: 100, toJSON: () => ({}) };
++      }
++      return { top: 0, bottom: 0, left: 0, right: 240, width: 240, height: 0, x: 0, y: 0, toJSON: () => ({}) };
++    });
++    const { unmount: unmountShort } = render(
++      <ComboboxHarness
++        items={items}
++        footerActions={[
++          { id: 'create', label: 'Create Project', icon: '+', testId: 'harness-create', kind: 'create', onSelect: vi.fn() },
++        ]}
++      />,
++    );
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    const shortListbox = screen.getByTestId('harness-listbox');
++    expect(shortListbox.classList.contains('kb-switcher-listbox--scroll')).toBe(true);
++    const entityOptions = shortListbox.querySelectorAll('[data-testid^="harness-item-"]');
++    expect(entityOptions.length).toBeGreaterThanOrEqual(4);
++    expect(shortListbox.style.getPropertyValue('--kb-switcher-max-h')).toMatch(/^\d+px$/);
++    unmountShort();
++
++    // Mobile 390x844 coarse pointer
++    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
++    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true, writable: true });
++    render(<ComboboxHarness items={items} />);
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    expect(screen.getByTestId('harness-listbox-show-more-option')).toBeDefined();
++  });
++
++  it('handles ArrowUp/ArrowDown wrap, hover, action select, IME guard, toggle close, and Escape focus restore', () => {
++    const onSelect = vi.fn();
++    const onAction = vi.fn();
++    const onCloseComplete = vi.fn();
++
++    render(
++      <ComboboxHarness
++        items={buildItems(2).slice(0, 2)}
++        onSelectItem={onSelect}
++        onCloseComplete={onCloseComplete}
++        footerActions={[
++          { id: 'settings', label: 'Settings', icon: '⚙️', testId: 'harness-settings', onSelect: onAction },
++        ]}
++      />,
++    );
++
++    const trigger = screen.getByTestId('harness-trigger');
++    fireEvent.click(trigger);
++    const input = screen.getByTestId('harness-input');
++    const opt0 = screen.getByTestId('harness-item-S101DL');
++    const opt1 = screen.getByTestId('harness-item-S102DL');
++    const actionOpt = screen.getByTestId('harness-settings');
++
++    // ArrowUp wraps to footer action, ArrowDown wraps back to 0
++    fireEvent.keyDown(input, { key: 'ArrowUp' });
++    expect(input.getAttribute('aria-activedescendant')).toBe(actionOpt.id);
++    fireEvent.keyDown(input, { key: 'ArrowDown' });
++    expect(input.getAttribute('aria-activedescendant')).toBe(opt0.id);
++
++    // Mouse hover updates activeIndex
++    fireEvent.mouseEnter(opt1);
++    expect(input.getAttribute('aria-activedescendant')).toBe(opt1.id);
++
++    // IME composition keydown is ignored
++    const imeEv = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
++    Object.defineProperty(imeEv, 'isComposing', { value: true });
++    act(() => {
++      input.dispatchEvent(imeEv);
++    });
++    expect(onSelect).not.toHaveBeenCalled();
++
++    // Enter selects highlighted item
++    fireEvent.keyDown(input, { key: 'Enter' });
++    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ secondaryKey: 'S102DL' }));
++    expect(screen.queryByTestId('harness-listbox')).toBeNull();
++
++    // Reopen and press Enter on action
++    fireEvent.click(trigger);
++    const input2 = screen.getByTestId('harness-input');
++    fireEvent.keyDown(input2, { key: 'ArrowUp' });
++    fireEvent.keyDown(input2, { key: 'Enter' });
++    expect(onAction).toHaveBeenCalledTimes(1);
++
++    // Reopen and toggle closed via trigger click
++    fireEvent.click(trigger);
++    expect(screen.getByTestId('harness-listbox')).toBeDefined();
++    fireEvent.mouseDown(trigger);
++    fireEvent.click(trigger);
++    expect(screen.queryByTestId('harness-listbox')).toBeNull();
++
++    // Reopen and Escape restores focus to trigger
++    fireEvent.click(trigger);
++    fireEvent.keyDown(screen.getByTestId('harness-input'), { key: 'Escape' });
++    expect(document.activeElement).toBe(trigger);
++    expect(onCloseComplete).toHaveBeenLastCalledWith('escape');
++  });
++
++  it('covers mouseDown/mouseEnter/click on Show more and actions, scrollIntoView on Arrow nav, and empty options guards', async () => {
++    const items = buildItems(30);
++    const onAction = vi.fn();
++    Object.defineProperty(window, 'innerHeight', { value: 450, configurable: true, writable: true });
++
++    const scrollSpy = vi.fn();
++    HTMLElement.prototype.scrollIntoView = scrollSpy;
++
++    const { unmount } = render(
++      <ComboboxHarness
++        items={items}
++        footerActions={[
++          { id: 'create', label: 'Create Project', icon: '+', testId: 'harness-create', kind: 'create', onSelect: onAction },
++        ]}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 25));
++    });
++
++    const listbox = screen.getByTestId('harness-listbox');
++    const input = screen.getByTestId('harness-input');
++    const showMore = screen.getByTestId('harness-listbox-show-more-option');
++    const createOpt = screen.getByTestId('harness-create');
++
++    fireEvent.mouseDown(listbox);
++    fireEvent.mouseDown(screen.getByTestId('harness-item-S101DL'));
++    fireEvent.mouseDown(showMore);
++    fireEvent.mouseEnter(showMore);
++    fireEvent.mouseDown(createOpt);
++    fireEvent.mouseEnter(createOpt);
++
++    // Keyboard nav triggers scrollIntoView
++    fireEvent.keyDown(input, { key: 'ArrowDown' });
++    expect(scrollSpy).toHaveBeenCalled();
++
++    // Blur focus away from input before clicking Show more so expandAll refocuses input
++    screen.getByTestId('outside-btn').focus();
++    fireEvent.click(showMore);
++    expect(screen.getByTestId('harness-item-EXT30')).toBeDefined();
++    expect(document.activeElement).toBe(input);
++
++    // Clicking footer action closes and triggers callback
++    fireEvent.click(screen.getByTestId('harness-create'));
++    expect(onAction).toHaveBeenCalledTimes(1);
++    unmount();
++
++    // Empty options list guards ArrowDown/ArrowUp/Enter safely
++    render(<ComboboxHarness items={[]} initialTitle="None" />);
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    const emptyInput = screen.getByTestId('harness-input');
++    fireEvent.keyDown(emptyInput, { key: 'ArrowDown' });
++    fireEvent.keyDown(emptyInput, { key: 'ArrowUp' });
++    fireEvent.keyDown(emptyInput, { key: 'Enter' });
++    expect(screen.getByRole('status').textContent).toBe('No matching projects');
++  });
++
++  it('switcherApi fetches autocomplete, falls back gracefully to /api/v1/projects, and handles workspaces', async () => {
++    const fetchSpy = vi.spyOn(window, 'fetch');
++
++    // 1. Autocomplete happy path with has_more
++    fetchSpy.mockResolvedValueOnce(
++      new Response(
++        JSON.stringify({
++          items: [{ id: 'p1', identifier: 'S101DL', name: 'Site 101', icon_type: 'letters' }],
++          has_more: true,
++          total_count: 600,
++        }),
++        { status: 200 },
++      ),
++    );
++    const res1 = await fetchProjectsForSwitcher({ limit: 500 });
++    expect(res1.hasMore).toBe(true);
++    expect(res1.totalCount).toBe(600);
++    expect(res1.items[0]?.identifier).toBe('S101DL');
++
++    // 2. Autocomplete array envelope
++    fetchSpy.mockResolvedValueOnce(
++      new Response(JSON.stringify([{ key: 'ARR', name: 'Array Proj' }]), { status: 200 }),
++    );
++    const resArr = await fetchProjectsForSwitcher({ q: 'ARR', limit: 500 });
++    expect(resArr.items[0]?.key).toBe('ARR');
++
++    // 3. Autocomplete 404 falls back to /api/v1/projects
++    fetchSpy
++      .mockResolvedValueOnce(new Response('Not found', { status: 404 }))
++      .mockResolvedValueOnce(
++        new Response(JSON.stringify([{ identifier: 'FB', name: 'Fallback Proj' }]), { status: 200 }),
++      );
++    const resFallback = await fetchProjectsForSwitcher();
++    expect(resFallback.items[0]?.identifier).toBe('FB');
++    expect(resFallback.hasMore).toBe(false);
++
++    // 4. Autocomplete throws non-abort error + fallback fails
++    fetchSpy
++      .mockRejectedValueOnce(new Error('network'))
++      .mockResolvedValueOnce(new Response('err', { status: 500 }));
++    const resErr = await fetchProjectsForSwitcher();
++    expect(resErr.items).toEqual([]);
++
++    // 5. Query with non-ok autocomplete returns empty without calling /api/v1/projects
++    fetchSpy.mockResolvedValueOnce(new Response('err', { status: 500 }));
++    const resQueryErr = await fetchProjectsForSwitcher({ q: 'S10' });
++    expect(resQueryErr.items).toEqual([]);
++
++    // 6. AbortError propagates cleanly
++    const abortErr = new DOMException('Aborted', 'AbortError');
++    fetchSpy.mockRejectedValueOnce(abortErr);
++    await expect(fetchProjectsForSwitcher({ q: 'x' })).rejects.toThrow('Aborted');
++
++    // 7. Workspaces array, envelope, error, and abort
++    fetchSpy.mockResolvedValueOnce(
++      new Response(JSON.stringify([{ id: 'w1', name: 'General', slug: 'general', is_current: true }]), { status: 200 }),
++    );
++    expect((await fetchWorkspacesForSwitcher())[0]?.name).toBe('General');
++
++    fetchSpy.mockResolvedValueOnce(
++      new Response(JSON.stringify({ items: [{ id: 'w2', name: 'Beta', slug: 'beta' }] }), { status: 200 }),
++    );
++    expect((await fetchWorkspacesForSwitcher({ q: 'Be' }))[0]?.name).toBe('Beta');
++
++    fetchSpy.mockResolvedValueOnce(new Response('err', { status: 500 }));
++    expect(await fetchWorkspacesForSwitcher()).toEqual([]);
++
++    fetchSpy.mockRejectedValueOnce(abortErr);
++    await expect(fetchWorkspacesForSwitcher({ q: 'x' })).rejects.toThrow('Aborted');
++  });
++});
+diff --git a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+new file mode 100644
+index 00000000..5d96e8a6
+--- /dev/null
++++ b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+@@ -0,0 +1,253 @@
++/**
++ * Shared WAI-ARIA 1.2 In-Place Switcher Dropdown Listbox (KAN-575).
++ * Renders entity options with <mark> substring highlights, dynamic
++ * "Show more (N more)..." truncation option, and footer action options
++ * with zero nested interactive elements and zero inline styles.
++ */
++
++import React, { type JSX, type RefObject } from 'react';
++import { EntityAvatar } from './EntityAvatar';
++import {
++  splitHighlightedMatch,
++  type ComboboxOptionEntry,
++  type InPlaceComboboxAction,
++  type InPlaceComboboxItem,
++} from './useInPlaceCombobox';
++import './InPlaceEntitySwitcher.css';
++
++export interface InPlaceSwitcherDropdownProps<T extends InPlaceComboboxItem> {
++  listRef: RefObject<HTMLDivElement | null>;
++  listboxId: string;
++  ariaLabel: string;
++  testId: string;
++  className?: string | undefined;
++  options: readonly ComboboxOptionEntry<T>[];
++  activeIndex: number;
++  shouldScroll: boolean;
++  query: string;
++  isFilterDirty: boolean;
++  emptyMessage?: string | undefined;
++  showMoreTestId?: string | undefined;
++  getItemTestId: (item: T) => string;
++  onHoverIndex: (index: number) => void;
++  onSelectItem: (item: T) => void;
++  onShowMore: () => void;
++  onSelectAction: (action: InPlaceComboboxAction) => void;
++}
++
++function renderHighlightedSegments(
++  text: string,
++  query: string,
++  isFilterDirty: boolean,
++): JSX.Element {
++  const segments = splitHighlightedMatch(text, query, isFilterDirty);
++  return (
++    <>
++      {segments.map((seg, idx) =>
++        seg.isMatch ? (
++          <mark key={`${String(idx)}-${seg.text}`} className="kb-switcher-match">
++            {seg.text}
++          </mark>
++        ) : (
++          <React.Fragment key={`${String(idx)}-${seg.text}`}>
++            {seg.text}
++          </React.Fragment>
++        ),
++      )}
++    </>
++  );
++}
++
++export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
++  listRef,
++  listboxId,
++  ariaLabel,
++  testId,
++  className,
++  options,
++  activeIndex,
++  shouldScroll,
++  query,
++  isFilterDirty,
++  emptyMessage = 'No matching items',
++  showMoreTestId,
++  getItemTestId,
++  onHoverIndex,
++  onSelectItem,
++  onShowMore,
++  onSelectAction,
++}: InPlaceSwitcherDropdownProps<T>): JSX.Element {
++  const itemOptions = options.filter(
++    (o): o is Extract<ComboboxOptionEntry<T>, { type: 'item' }> => o.type === 'item',
++  );
++  const showMoreEntry = options.find(
++    (o): o is Extract<ComboboxOptionEntry<T>, { type: 'show-more' }> =>
++      o.type === 'show-more',
++  );
++  const actionOptions = options.filter(
++    (o): o is Extract<ComboboxOptionEntry<T>, { type: 'action' }> =>
++      o.type === 'action',
++  );
++
++  const hasEntitiesOrEmpty = itemOptions.length > 0 || isFilterDirty;
++  const resolvedShowMoreTestId = showMoreTestId ?? `${testId}-show-more-option`;
++
++  let runningIndex = 0;
++
++  return (
++    <>
++      <div
++        ref={listRef}
++        id={listboxId}
++        role="listbox"
++        aria-label={ariaLabel}
++        data-testid={testId}
++        className={`kb-switcher-listbox ${
++          shouldScroll ? 'kb-switcher-listbox--scroll' : 'kb-switcher-listbox--fit'
++        } ${className ?? ''}`}
++        onMouseDown={(e) => {
++          e.preventDefault();
++        }}
++      >
++      {itemOptions.map((entry) => {
++        const optionIdx = runningIndex++;
++        const isHighlighted = optionIdx === activeIndex;
++        const { item } = entry;
++        const isCurrent = Boolean(item.isCurrent);
++        const showSecondaryKey =
++          Boolean(item.secondaryKey) &&
++          item.secondaryKey.toLowerCase() !== item.name.toLowerCase();
++
++        return (
++          <div
++            key={entry.id}
++            id={entry.id}
++            role="option"
++            aria-selected={isCurrent}
++            data-testid={getItemTestId(item)}
++            className={`kb-switcher-option ${
++              isCurrent ? 'kb-switcher-option--current' : ''
++            } ${isHighlighted ? 'kb-switcher-option--active' : ''}`}
++            onMouseDown={(e) => {
++              e.preventDefault();
++            }}
++            onMouseEnter={() => {
++              onHoverIndex(optionIdx);
++            }}
++            onClick={() => {
++              onSelectItem(item);
++            }}
++          >
++            <span className="kb-switcher-option-main">
++              <EntityAvatar
++                name={item.name}
++                identifier={item.secondaryKey || undefined}
++                iconType={item.iconType ?? 'letters'}
++                iconEmoji={item.iconEmoji}
++                iconUrl={item.iconUrl}
++                size="sm"
++              />
++              <span className="kb-switcher-option-name">
++                {renderHighlightedSegments(item.name, query, isFilterDirty)}
++              </span>
++              {showSecondaryKey && (
++                <span className="kb-switcher-option-key">
++                  {renderHighlightedSegments(item.secondaryKey, query, isFilterDirty)}
++                </span>
++              )}
++            </span>
++            {isCurrent && (
++              <span className="kb-switcher-option-check" aria-hidden="true">
++                ✓
++              </span>
++            )}
++          </div>
++        );
++      })}
++
++      {itemOptions.length === 0 && (
++        <div role="presentation" className="kb-switcher-empty">
++          {emptyMessage}
++        </div>
++      )}
++
++      {showMoreEntry && (
++        (() => {
++          const showMoreIdx = runningIndex++;
++          const isHighlighted = showMoreIdx === activeIndex;
++          return (
++            <div
++              key={showMoreEntry.id}
++              id={showMoreEntry.id}
++              role="option"
++              aria-selected={false}
++              data-testid={resolvedShowMoreTestId}
++              className={`kb-switcher-option kb-switcher-show-more ${
++                isHighlighted ? 'kb-switcher-option--active' : ''
++              }`}
++              onMouseDown={(e) => {
++                e.preventDefault();
++              }}
++              onMouseEnter={() => {
++                onHoverIndex(showMoreIdx);
++              }}
++              onClick={onShowMore}
++            >
++              <span>
++                {`Show more (${String(showMoreEntry.remainingCount)} more)...`}
++              </span>
++            </div>
++          );
++        })()
++      )}
++
++      {actionOptions.length > 0 && hasEntitiesOrEmpty && (
++        <div
++          role="presentation"
++          aria-hidden="true"
++          className="kb-switcher-divider"
++        />
++      )}
++
++      {actionOptions.map((entry) => {
++        const actionIdx = runningIndex++;
++        const isHighlighted = actionIdx === activeIndex;
++        const { action } = entry;
++        return (
++          <div
++            key={entry.id}
++            id={entry.id}
++            role="option"
++            aria-selected={false}
++            data-testid={action.testId}
++            className={`kb-switcher-option ${
++              action.kind === 'create' ? 'kb-switcher-option--create' : ''
++            } ${isHighlighted ? 'kb-switcher-option--active' : ''}`}
++            onMouseDown={(e) => {
++              e.preventDefault();
++            }}
++            onMouseEnter={() => {
++              onHoverIndex(actionIdx);
++            }}
++            onClick={() => {
++              onSelectAction(action);
++            }}
++          >
++            <span className="kb-switcher-option-main">
++              {action.icon && (
++                <span className="kb-switcher-option-icon" aria-hidden="true">
++                  {action.icon}
++                </span>
++              )}
++              <span className="kb-switcher-option-name">{action.label}</span>
++            </span>
++          </div>
++        );
++      })}
++      </div>
++      <div role="status" aria-live="polite" className="kb-switcher-sr-only">
++        {itemOptions.length === 0 ? emptyMessage : ''}
++      </div>
++    </>
++  );
++}
+diff --git a/kanban/web/src/components/entity/switcherApi.ts b/kanban/web/src/components/entity/switcherApi.ts
+new file mode 100644
+index 00000000..d5e4d5ef
+--- /dev/null
++++ b/kanban/web/src/components/entity/switcherApi.ts
+@@ -0,0 +1,184 @@
++/**
++ * Shared Project & Workspace Switcher Autocomplete Fetch Helpers (KAN-575).
++ * Consumes KAN-574 endpoints (`GET /api/v1/projects/autocomplete` &
++ * `GET /api/v1/workspaces`) with graceful fallback to `/api/v1/projects`.
++ */
++
++import type { EntityIconType } from './EntityAvatar';
++
++export interface SwitcherProjectRecord {
++  id?: string | undefined;
++  workspace_id?: string | undefined;
++  identifier: string;
++  key: string;
++  name: string;
++  icon_type?: EntityIconType | null | undefined;
++  icon_emoji?: string | null | undefined;
++  icon_url?: string | null | undefined;
++  modules_enabled?: boolean | undefined;
++  is_project_admin?: boolean | undefined;
++  capabilities?: string[] | undefined;
++}
++
++export interface SwitcherProjectsResult {
++  items: SwitcherProjectRecord[];
++  hasMore: boolean;
++  totalCount: number;
++}
++
++export interface SwitcherWorkspaceRecord {
++  id: string;
++  name: string;
++  slug: string;
++  is_current?: boolean | undefined;
++  role?: string | null | undefined;
++  icon_type?: EntityIconType | null | undefined;
++  icon_emoji?: string | null | undefined;
++  icon_url?: string | null | undefined;
++}
++
++interface RawProjectRecord {
++  id?: string;
++  workspace_id?: string;
++  identifier?: string;
++  key?: string;
++  name?: string;
++  icon_type?: EntityIconType | null;
++  icon_emoji?: string | null;
++  icon_url?: string | null;
++  modules_enabled?: boolean;
++  is_project_admin?: boolean;
++  capabilities?: string[];
++}
++
++function normalizeProjectItems(rawItems: readonly RawProjectRecord[]): SwitcherProjectRecord[] {
++  const parsed: SwitcherProjectRecord[] = [];
++  for (const item of rawItems) {
++    const slug = item.identifier ?? item.key;
++    if (typeof slug === 'string' && slug.length > 0 && typeof item.name === 'string') {
++      parsed.push({
++        id: typeof item.id === 'string' ? item.id : undefined,
++        workspace_id: typeof item.workspace_id === 'string' ? item.workspace_id : undefined,
++        identifier: slug,
++        key: slug,
++        name: item.name,
++        icon_type: item.icon_type,
++        icon_emoji: item.icon_emoji,
++        icon_url: item.icon_url,
++        modules_enabled: item.modules_enabled ?? true,
++        is_project_admin: item.is_project_admin,
++        capabilities: item.capabilities,
++      });
++    }
++  }
++  return parsed;
++}
++
++export async function fetchProjectsForSwitcher(options?: {
++  q?: string | undefined;
++  limit?: number | undefined;
++  signal?: AbortSignal | undefined;
++}): Promise<SwitcherProjectsResult> {
++  const limit = options?.limit ?? 500;
++  const trimmedQ = options?.q?.trim() ?? '';
++  const params = new URLSearchParams();
++  if (trimmedQ.length > 0) {
++    params.set('q', trimmedQ);
++  }
++  params.set('limit', String(limit));
++  const autocompleteUrl = `/api/v1/projects/autocomplete?${params.toString()}`;
++
++  const init: RequestInit = {
++    method: 'GET',
++    headers: { Accept: 'application/json' },
++    credentials: 'same-origin',
++    ...(options?.signal ? { signal: options.signal } : {}),
++  };
++
++  try {
++    const autoRes = await fetch(autocompleteUrl, init);
++    if (autoRes.ok) {
++      const data = (await autoRes.json()) as
++        | { items?: RawProjectRecord[]; has_more?: boolean; total_count?: number }
++        | RawProjectRecord[]
++        | null;
++      if (Array.isArray(data)) {
++        const items = normalizeProjectItems(data);
++        return { items, hasMore: false, totalCount: items.length };
++      }
++      if (data && typeof data === 'object' && Array.isArray(data.items)) {
++        const items = normalizeProjectItems(data.items);
++        return {
++          items,
++          hasMore: Boolean(data.has_more),
++          totalCount: typeof data.total_count === 'number' ? data.total_count : items.length,
++        };
++      }
++    }
++  } catch (err) {
++    if (err instanceof DOMException && err.name === 'AbortError') {
++      throw err;
++    }
++  }
++
++  if (trimmedQ.length > 0) {
++    return { items: [], hasMore: false, totalCount: 0 };
++  }
++
++  try {
++    const res = await fetch('/api/v1/projects', init);
++    if (!res.ok) {
++      return { items: [], hasMore: false, totalCount: 0 };
++    }
++    const data = (await res.json()) as
++      | { items?: RawProjectRecord[] }
++      | RawProjectRecord[];
++    const rawItems = Array.isArray(data) ? data : (data.items ?? []);
++    const items = normalizeProjectItems(rawItems);
++    return { items, hasMore: false, totalCount: items.length };
++  } catch (err) {
++    if (err instanceof DOMException && err.name === 'AbortError') {
++      throw err;
++    }
++    return { items: [], hasMore: false, totalCount: 0 };
++  }
++}
++
++export async function fetchWorkspacesForSwitcher(options?: {
++  q?: string | undefined;
++  limit?: number | undefined;
++  signal?: AbortSignal | undefined;
++}): Promise<SwitcherWorkspaceRecord[]> {
++  const trimmedQ = options?.q?.trim() ?? '';
++  const url =
++    trimmedQ.length > 0
++      ? `/api/v1/workspaces?q=${encodeURIComponent(trimmedQ)}&limit=${String(options?.limit ?? 200)}`
++      : '/api/v1/workspaces';
++
++  try {
++    const res = await fetch(url, {
++      method: 'GET',
++      headers: { Accept: 'application/json' },
++      credentials: 'same-origin',
++      ...(options?.signal ? { signal: options.signal } : {}),
++    });
++    if (!res.ok) {
++      return [];
++    }
++    const data = (await res.json()) as
++      | SwitcherWorkspaceRecord[]
++      | { items?: SwitcherWorkspaceRecord[] };
++    if (Array.isArray(data)) {
++      return data;
++    }
++    if (Array.isArray(data.items)) {
++      return data.items;
++    }
++    return [];
++  } catch (err) {
++    if (err instanceof DOMException && err.name === 'AbortError') {
++      throw err;
++    }
++    return [];
++  }
++}
+diff --git a/kanban/web/src/components/entity/useInPlaceCombobox.ts b/kanban/web/src/components/entity/useInPlaceCombobox.ts
+new file mode 100644
+index 00000000..8ac9ec8d
+--- /dev/null
++++ b/kanban/web/src/components/entity/useInPlaceCombobox.ts
+@@ -0,0 +1,422 @@
++/**
++ * Shared WAI-ARIA 1.2 In-Place Combobox Hook (KAN-575).
++ * Manages inline edit state, unfiltered initial list, dynamic viewport-fit
++ * truncation, safe substring highlight slicing, and keyboard navigation.
++ */
++
++import {
++  useCallback,
++  useEffect,
++  useId,
++  useLayoutEffect,
++  useMemo,
++  useRef,
++  useState,
++  type KeyboardEvent,
++  type RefObject,
++} from 'react';
++import type { EntityIconType } from './EntityAvatar';
++
++export interface InPlaceComboboxItem {
++  id: string;
++  name: string;
++  secondaryKey: string;
++  isCurrent?: boolean | undefined;
++  iconType?: EntityIconType | null | undefined;
++  iconEmoji?: string | null | undefined;
++  iconUrl?: string | null | undefined;
++}
++
++export interface InPlaceComboboxAction {
++  id: string;
++  label: string;
++  icon?: string | undefined;
++  testId?: string | undefined;
++  kind?: 'default' | 'create' | undefined;
++  onSelect: () => void;
++}
++
++export interface HighlightedSegment {
++  readonly text: string;
++  readonly isMatch: boolean;
++}
++
++/**
++ * Safely splits text into matched and unmatched segments without regex or innerHTML.
++ */
++export function splitHighlightedMatch(
++  text: string,
++  query: string,
++  isFilterDirty: boolean,
++): readonly HighlightedSegment[] {
++  if (!isFilterDirty) {
++    return [{ text, isMatch: false }];
++  }
++  const trimmed = query.trim();
++  if (!trimmed) {
++    return [{ text, isMatch: false }];
++  }
++  const lowerText = text.toLowerCase();
++  const lowerQuery = trimmed.toLowerCase();
++  if (lowerText.length !== text.length || lowerQuery.length !== trimmed.length) {
++    return [{ text, isMatch: false }];
++  }
++  const matchIdx = lowerText.indexOf(lowerQuery);
++  if (matchIdx === -1) {
++    return [{ text, isMatch: false }];
++  }
++  const segments: HighlightedSegment[] = [];
++  if (matchIdx > 0) {
++    segments.push({ text: text.slice(0, matchIdx), isMatch: false });
++  }
++  segments.push({
++    text: text.slice(matchIdx, matchIdx + trimmed.length),
++    isMatch: true,
++  });
++  const afterIdx = matchIdx + trimmed.length;
++  if (afterIdx < text.length) {
++    segments.push({ text: text.slice(afterIdx), isMatch: false });
++  }
++  return segments;
++}
++
++export interface UseInPlaceComboboxOptions<T extends InPlaceComboboxItem> {
++  items: readonly T[];
++  footerActions: readonly InPlaceComboboxAction[];
++  anchorRef: RefObject<HTMLElement | null>;
++  listRef: RefObject<HTMLDivElement | null>;
++  inputRef: RefObject<HTMLInputElement | null>;
++  onSelectItem: (item: T) => void;
++  onQueryChange?: ((trimmedQuery: string, isDirty: boolean) => void) | undefined;
++  onCloseComplete?: ((reason: 'escape' | 'outside' | 'select' | 'toggle' | 'blur') => void) | undefined;
++  rowHeightDesktop?: number | undefined;
++  rowHeightMobile?: number | undefined;
++}
++
++export type ComboboxOptionEntry<T extends InPlaceComboboxItem> =
++  | { readonly type: 'item'; readonly id: string; readonly item: T }
++  | { readonly type: 'show-more'; readonly id: string; readonly remainingCount: number }
++  | { readonly type: 'action'; readonly id: string; readonly action: InPlaceComboboxAction };
++
++export interface UseInPlaceComboboxResult<T extends InPlaceComboboxItem> {
++  isOpen: boolean;
++  inputValue: string;
++  isFilterDirty: boolean;
++  showAll: boolean;
++  shouldScroll: boolean;
++  needsTruncation: boolean;
++  remainingCount: number;
++  visibleItems: readonly T[];
++  options: readonly ComboboxOptionEntry<T>[];
++  activeIndex: number;
++  activeOptionId: string | undefined;
++  listboxId: string;
++  open: (initialValue: string, restoreFocusTarget?: HTMLElement | null) => void;
++  close: (reason?: 'escape' | 'outside' | 'select' | 'toggle' | 'blur', restoreFocus?: boolean) => void;
++  setActiveIndex: (index: number) => void;
++  expandAll: () => void;
++  handleInputChange: (nextValue: string) => void;
++  handleInputKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void;
++}
++
++const DESKTOP_ROW_H = 36;
++const MOBILE_ROW_H = 44;
++const MIN_FITTING_ROWS = 5;
++
++function detectCoarseOrMobile(): boolean {
++  if (typeof window === 'undefined') return false;
++  const narrow = window.innerWidth <= 767;
++  const coarse =
++    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
++  return narrow || coarse;
++}
++
++export function useInPlaceCombobox<T extends InPlaceComboboxItem>({
++  items,
++  footerActions,
++  anchorRef,
++  listRef,
++  inputRef,
++  onSelectItem,
++  onQueryChange,
++  onCloseComplete,
++  rowHeightDesktop = DESKTOP_ROW_H,
++  rowHeightMobile = MOBILE_ROW_H,
++}: UseInPlaceComboboxOptions<T>): UseInPlaceComboboxResult<T> {
++  const reactId = useId();
++  const listboxId = `kb-combobox-listbox-${reactId}`;
++
++  const [isOpen, setIsOpen] = useState(false);
++  const [inputValue, setInputValue] = useState('');
++  const [isFilterDirty, setIsFilterDirty] = useState(false);
++  const [showAll, setShowAll] = useState(false);
++  const [activeIndex, setActiveIndex] = useState(0);
++  const [fittingRows, setFittingRows] = useState(12);
++  const [isUltraShortViewport, setIsUltraShortViewport] = useState(false);
++
++  const restoreFocusRef = useRef<HTMLElement | null>(null);
++  const keyboardNavTickRef = useRef(0);
++
++  const open = useCallback(
++    (initialValue: string, restoreFocusTarget?: HTMLElement | null) => {
++      restoreFocusRef.current = restoreFocusTarget ?? null;
++      setInputValue(initialValue);
++      setIsFilterDirty(false);
++      setShowAll(false);
++      const currentIdx = items.findIndex((item) => item.isCurrent);
++      setActiveIndex(currentIdx >= 0 ? currentIdx : 0);
++      setIsOpen(true);
++    },
++    [items],
++  );
++
++  const close = useCallback(
++    (
++      reason: 'escape' | 'outside' | 'select' | 'toggle' | 'blur' = 'outside',
++      restoreFocus = false,
++    ) => {
++      setIsOpen(false);
++      setIsFilterDirty(false);
++      setShowAll(false);
++      if (restoreFocus && restoreFocusRef.current?.isConnected) {
++        restoreFocusRef.current.focus();
++      }
++      restoreFocusRef.current = null;
++      onCloseComplete?.(reason);
++    },
++    [onCloseComplete],
++  );
++
++  useLayoutEffect(() => {
++    if (!isOpen) return;
++    const focusAndSelect = (): void => {
++      const el = inputRef.current;
++      if (!el) return;
++      if (document.activeElement !== el) {
++        el.focus();
++      }
++      el.select();
++      el.scrollLeft = 0;
++    };
++    focusAndSelect();
++    const rafId = requestAnimationFrame(focusAndSelect);
++    return () => {
++      cancelAnimationFrame(rafId);
++    };
++  }, [isOpen, inputRef]);
++
++  const trimmedQuery = isFilterDirty ? inputValue.trim() : '';
++
++  useEffect(() => {
++    if (!isOpen) return;
++    onQueryChange?.(trimmedQuery, isFilterDirty);
++  }, [isOpen, trimmedQuery, isFilterDirty, onQueryChange]);
++
++  const filteredItems = useMemo<readonly T[]>(() => {
++    if (!isFilterDirty || !trimmedQuery) {
++      return items;
++    }
++    const qLower = trimmedQuery.toLowerCase();
++    return items.filter(
++      (item) =>
++        item.name.toLowerCase().includes(qLower) ||
++        item.secondaryKey.toLowerCase().includes(qLower),
++    );
++  }, [items, isFilterDirty, trimmedQuery]);
++
++  const recomputeViewportFit = useCallback(() => {
++    if (!isOpen || typeof window === 'undefined') return;
++    const rowHeightPx = detectCoarseOrMobile() ? rowHeightMobile : rowHeightDesktop;
++    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
++    const listRect = listRef.current?.getBoundingClientRect();
++    const anchorRect = anchorRef.current?.getBoundingClientRect();
++
++    let dropdownTop = 56;
++    if (listRect && listRect.top > 0) {
++      dropdownTop = listRect.top;
++    } else if (anchorRect && anchorRect.bottom > 0) {
++      dropdownTop = anchorRect.bottom + 4;
++    }
++
++    const maxDropdownHeightPx = Math.max(
++      120,
++      Math.floor(viewportHeight - 16 - dropdownTop),
++    );
++    listRef.current?.style.setProperty(
++      '--kb-switcher-max-h',
++      `${String(maxDropdownHeightPx)}px`,
++    );
++
++    const footerCount = footerActions.length;
++    const hasDivider = footerCount > 0 && filteredItems.length > 0;
++    const chromeAndFooterPx = 14 + (hasDivider ? 9 : 0) + footerCount * rowHeightPx;
++    const availableForItemsPx = maxDropdownHeightPx - chromeAndFooterPx;
++    const rawFitting = Math.floor(availableForItemsPx / rowHeightPx);
++
++    setIsUltraShortViewport(availableForItemsPx < MIN_FITTING_ROWS * rowHeightPx);
++    setFittingRows(Math.max(MIN_FITTING_ROWS, rawFitting));
++  }, [
++    isOpen,
++    rowHeightMobile,
++    rowHeightDesktop,
++    listRef,
++    anchorRef,
++    footerActions.length,
++    filteredItems.length,
++  ]);
++
++  useLayoutEffect(() => {
++    if (!isOpen) return;
++    recomputeViewportFit();
++    window.addEventListener('resize', recomputeViewportFit);
++    window.visualViewport?.addEventListener('resize', recomputeViewportFit);
++    return () => {
++      window.removeEventListener('resize', recomputeViewportFit);
++      window.visualViewport?.removeEventListener('resize', recomputeViewportFit);
++    };
++  }, [isOpen, recomputeViewportFit]);
++
++  const needsTruncation = filteredItems.length > fittingRows && !showAll;
++  const visibleItems = useMemo<readonly T[]>(() => {
++    if (!needsTruncation) {
++      return filteredItems;
++    }
++    return filteredItems.slice(0, Math.max(1, fittingRows - 1));
++  }, [needsTruncation, filteredItems, fittingRows]);
++
++  const remainingCount = needsTruncation
++    ? Math.max(0, filteredItems.length - visibleItems.length)
++    : 0;
++
++  const shouldScroll = showAll || isUltraShortViewport;
++
++  const options = useMemo<readonly ComboboxOptionEntry<T>[]>(() => {
++    const result: ComboboxOptionEntry<T>[] = visibleItems.map((item, idx) => ({
++      type: 'item',
++      id: `${listboxId}-opt-${String(idx)}-${item.id}`,
++      item,
++    }));
++    if (needsTruncation) {
++      result.push({
++        type: 'show-more',
++        id: `${listboxId}-show-more`,
++        remainingCount,
++      });
++    }
++    for (const action of footerActions) {
++      result.push({
++        type: 'action',
++        id: `${listboxId}-action-${action.id}`,
++        action,
++      });
++    }
++    return result;
++  }, [visibleItems, needsTruncation, remainingCount, footerActions, listboxId]);
++
++  const clampedActiveIndex =
++    options.length === 0
++      ? -1
++      : Math.min(Math.max(activeIndex, 0), options.length - 1);
++
++  const activeOptionId =
++    clampedActiveIndex >= 0 ? options[clampedActiveIndex]?.id : undefined;
++
++  useEffect(() => {
++    if (!isOpen || !activeOptionId || keyboardNavTickRef.current === 0) return;
++    const optionEl = document.getElementById(activeOptionId);
++    if (optionEl && typeof optionEl.scrollIntoView === 'function') {
++      optionEl.scrollIntoView({ block: 'nearest' });
++    }
++  }, [isOpen, activeOptionId]);
++
++  const expandAll = useCallback(() => {
++    setShowAll(true);
++    if (inputRef.current && document.activeElement !== inputRef.current) {
++      inputRef.current.focus();
++    }
++  }, [inputRef]);
++
++  const handleInputChange = useCallback((nextValue: string) => {
++    setInputValue(nextValue);
++    setIsFilterDirty(true);
++    setShowAll(false);
++    setActiveIndex(0);
++  }, []);
++
++  const handleInputKeyDown = useCallback(
++    (e: KeyboardEvent<HTMLInputElement>) => {
++      if (e.nativeEvent.isComposing || e.key === 'Process') {
++        return;
++      }
++
++      if (e.key === 'Escape') {
++        e.preventDefault();
++        e.stopPropagation();
++        close('escape', true);
++        return;
++      }
++
++      if (e.key === 'ArrowDown') {
++        e.preventDefault();
++        if (options.length === 0) return;
++        keyboardNavTickRef.current += 1;
++        setActiveIndex((prev) => {
++          const safePrev = Math.min(Math.max(prev, 0), options.length - 1);
++          return safePrev < options.length - 1 ? safePrev + 1 : 0;
++        });
++        return;
++      }
++
++      if (e.key === 'ArrowUp') {
++        e.preventDefault();
++        if (options.length === 0) return;
++        keyboardNavTickRef.current += 1;
++        setActiveIndex((prev) => {
++          const safePrev = Math.min(Math.max(prev, 0), options.length - 1);
++          return safePrev > 0 ? safePrev - 1 : options.length - 1;
++        });
++        return;
++      }
++
++      if (e.key === 'Enter') {
++        if (options.length === 0 || clampedActiveIndex < 0) {
++          return;
++        }
++        const selected = options[clampedActiveIndex];
++        if (!selected) return;
++        e.preventDefault();
++        if (selected.type === 'item') {
++          close('select', false);
++          onSelectItem(selected.item);
++        } else if (selected.type === 'show-more') {
++          expandAll();
++        } else {
++          close('select', false);
++          selected.action.onSelect();
++        }
++      }
++    },
++    [options, clampedActiveIndex, close, onSelectItem, expandAll],
++  );
++
++  return {
++    isOpen,
++    inputValue,
++    isFilterDirty,
++    showAll,
++    shouldScroll,
++    needsTruncation,
++    remainingCount,
++    visibleItems,
++    options,
++    activeIndex: clampedActiveIndex,
++    activeOptionId,
++    listboxId,
++    open,
++    close,
++    setActiveIndex,
++    expandAll,
++    handleInputChange,
++    handleInputKeyDown,
++  };
++}
+diff --git a/kanban/web/src/features/views/useIssueKeyboardMap.test.tsx b/kanban/web/src/features/views/useIssueKeyboardMap.test.tsx
+index fcd4e0d8..9df6490a 100644
+--- a/kanban/web/src/features/views/useIssueKeyboardMap.test.tsx
++++ b/kanban/web/src/features/views/useIssueKeyboardMap.test.tsx
+@@ -568,4 +568,73 @@ describe('useIssueKeyboardMap (KB-P3-40, S6.4 item 4, S1.3 item 3)', () => {
+       window.dispatchEvent(evEmpty);
+     }).not.toThrow();
+   });
++
++  it('KAN-575: Shift+P does NOT open issue Priority popover', () => {
++    const handleOpenField = vi.fn();
++
++    function TestComponent() {
++      const [selectedIds, setSelectedIds] = useState<string[]>([]);
++      const { focusedKey } = useIssueKeyboardMap({
++        issues: FIXTURE_12_ISSUES,
++        layout: 'board',
++        selectedIds,
++        setSelectedIds,
++        onOpenFieldPopover: handleOpenField,
++      });
++
++      return (
++        <div>
++          <span data-testid="focused">{focusedKey ?? 'none'}</span>
++          <div data-issue-key="KAN-140" />
++        </div>
++      );
++    }
++
++    render(<TestComponent />);
++    fireEvent.keyDown(window, { key: 'j' });
++    fireEvent.keyDown(window, { key: 'P', shiftKey: true });
++    expect(handleOpenField).not.toHaveBeenCalled();
++
++    fireEvent.keyDown(window, { key: 'p', shiftKey: false });
++    expect(handleOpenField).toHaveBeenCalledWith('priority', expect.anything(), expect.any(Object));
++
++    // '?' opens shortcuts event
++    const shortcutsSpy = vi.fn();
++    window.addEventListener('kb:open-shortcuts', shortcutsSpy);
++    fireEvent.keyDown(window, { key: '?', shiftKey: true });
++    expect(shortcutsSpy).toHaveBeenCalledTimes(1);
++    window.removeEventListener('kb:open-shortcuts', shortcutsSpy);
++  });
++
++  it('KAN-575: covers list layout J/K peek callback and Enter history pushState', () => {
++    const onOpenPeek = vi.fn();
++    const { unmount } = renderHook(() => {
++      const [sel, setSel] = useState<string[]>([]);
++      return useIssueKeyboardMap({
++        issues: FIXTURE_12_ISSUES,
++        layout: 'list',
++        selectedIds: sel,
++        setSelectedIds: setSel,
++        onOpenPeek,
++      });
++    });
++
++    fireEvent.keyDown(window, { key: 'j' });
++    fireEvent.keyDown(window, { key: 'k' });
++    expect(onOpenPeek).toHaveBeenCalledTimes(2);
++    unmount();
++
++    renderHook(() => {
++      const [sel, setSel] = useState<string[]>([]);
++      return useIssueKeyboardMap({
++        issues: FIXTURE_12_ISSUES,
++        layout: 'list',
++        selectedIds: sel,
++        setSelectedIds: setSel,
++      });
++    });
++    fireEvent.keyDown(window, { key: 'j' });
++    fireEvent.keyDown(window, { key: 'Enter' });
++    expect(window.location.search).toContain('peek=');
++  });
+ });
+diff --git a/kanban/web/src/features/views/useIssueKeyboardMap.ts b/kanban/web/src/features/views/useIssueKeyboardMap.ts
+index 18f91e18..0f9ee3e0 100644
+--- a/kanban/web/src/features/views/useIssueKeyboardMap.ts
++++ b/kanban/web/src/features/views/useIssueKeyboardMap.ts
+@@ -281,7 +281,7 @@ export function useIssueKeyboardMap({
+         return;
+       }
+ 
+-      if (lowerKey === 'p') {
++      if (lowerKey === 'p' && !e.shiftKey) {
+         e.preventDefault();
+         onOpenFieldPopover?.('priority', activeIssue, anchorRect);
+         return;
+diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
+index 7439ac88..7a571ea5 100644
+--- a/kanban/web/src/styles/tokens.css
++++ b/kanban/web/src/styles/tokens.css
+@@ -52,4 +52,5 @@
+   --popover-left: 0px;
+   --card-state-accent: #60a5fa;
+   --kb-list-split-w: 340px;
++  --kb-switcher-max-h: calc(100dvh - 120px);
+ }

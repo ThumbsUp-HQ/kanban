@@ -119,17 +119,27 @@ export function matchesCombo(event: KeyboardEvent, combo: string): boolean {
   }
 
   if (reqMod) {
-    const hasMod = isMac ? event.metaKey : event.ctrlKey;
-    if (!hasMod) {
+    const hasExpectedMod = isMac
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+    if (!hasExpectedMod) {
+      return false;
+    }
+    if (reqAlt !== event.altKey || reqShift !== event.shiftKey) {
       return false;
     }
   } else {
-    if (reqCtrl && !event.ctrlKey) return false;
-    if (reqMeta && !event.metaKey) return false;
+    if (
+      reqCtrl !== event.ctrlKey ||
+      reqMeta !== event.metaKey ||
+      reqAlt !== event.altKey
+    ) {
+      return false;
+    }
+    if (/^[a-z0-9]$/i.test(targetKey) && reqShift !== event.shiftKey) {
+      return false;
+    }
   }
-
-  if (reqShift && !event.shiftKey) return false;
-  if (reqAlt && !event.altKey) return false;
 
   // Compare key
   const eventKey = event.key.toLowerCase();

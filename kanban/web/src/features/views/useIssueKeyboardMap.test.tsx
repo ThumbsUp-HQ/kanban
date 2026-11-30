@@ -568,4 +568,73 @@ describe('useIssueKeyboardMap (KB-P3-40, S6.4 item 4, S1.3 item 3)', () => {
       window.dispatchEvent(evEmpty);
     }).not.toThrow();
   });
+
+  it('KAN-575: Shift+P does NOT open issue Priority popover', () => {
+    const handleOpenField = vi.fn();
+
+    function TestComponent() {
+      const [selectedIds, setSelectedIds] = useState<string[]>([]);
+      const { focusedKey } = useIssueKeyboardMap({
+        issues: FIXTURE_12_ISSUES,
+        layout: 'board',
+        selectedIds,
+        setSelectedIds,
+        onOpenFieldPopover: handleOpenField,
+      });
+
+      return (
+        <div>
+          <span data-testid="focused">{focusedKey ?? 'none'}</span>
+          <div data-issue-key="KAN-140" />
+        </div>
+      );
+    }
+
+    render(<TestComponent />);
+    fireEvent.keyDown(window, { key: 'j' });
+    fireEvent.keyDown(window, { key: 'P', shiftKey: true });
+    expect(handleOpenField).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'p', shiftKey: false });
+    expect(handleOpenField).toHaveBeenCalledWith('priority', expect.anything(), expect.any(Object));
+
+    // '?' opens shortcuts event
+    const shortcutsSpy = vi.fn();
+    window.addEventListener('kb:open-shortcuts', shortcutsSpy);
+    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    expect(shortcutsSpy).toHaveBeenCalledTimes(1);
+    window.removeEventListener('kb:open-shortcuts', shortcutsSpy);
+  });
+
+  it('KAN-575: covers list layout J/K peek callback and Enter history pushState', () => {
+    const onOpenPeek = vi.fn();
+    const { unmount } = renderHook(() => {
+      const [sel, setSel] = useState<string[]>([]);
+      return useIssueKeyboardMap({
+        issues: FIXTURE_12_ISSUES,
+        layout: 'list',
+        selectedIds: sel,
+        setSelectedIds: setSel,
+        onOpenPeek,
+      });
+    });
+
+    fireEvent.keyDown(window, { key: 'j' });
+    fireEvent.keyDown(window, { key: 'k' });
+    expect(onOpenPeek).toHaveBeenCalledTimes(2);
+    unmount();
+
+    renderHook(() => {
+      const [sel, setSel] = useState<string[]>([]);
+      return useIssueKeyboardMap({
+        issues: FIXTURE_12_ISSUES,
+        layout: 'list',
+        selectedIds: sel,
+        setSelectedIds: setSel,
+      });
+    });
+    fireEvent.keyDown(window, { key: 'j' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(window.location.search).toContain('peek=');
+  });
 });

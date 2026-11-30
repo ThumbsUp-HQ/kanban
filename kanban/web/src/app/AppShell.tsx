@@ -41,6 +41,8 @@ import { useSessionGuard } from '../features/auth/useSessionGuard';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
 import { apiFetch } from '../api/client';
+import { fetchProjectsForSwitcher } from '../components/entity/switcherApi';
+import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import {
   BRAND_TITLE,
   formatDocumentTitle,
@@ -251,39 +253,17 @@ export function AppShell({
     enabled: !isPublicRoute && isAuthReady,
   });
 
+  const [projectsHasMore, setProjectsHasMore] = useState(false);
+
   const projectsQuery = useQuery<
     (BreadcrumbProjectItem & { id?: string | undefined; capabilities?: string[] | undefined })[]
   >({
     queryKey: qk.projects(),
     queryFn: async ({ signal }) => {
       try {
-        const res = await fetch('/api/v1/projects', {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          credentials: 'same-origin',
-          signal,
-        });
-        if (!res.ok) {
-          return [];
-        }
-        const data = (await res.json()) as
-          | {
-              items?: (BreadcrumbProjectItem & {
-                id?: string | undefined;
-                capabilities?: string[] | undefined;
-              })[];
-            }
-          | (BreadcrumbProjectItem & {
-              id?: string | undefined;
-              capabilities?: string[] | undefined;
-            })[];
-        const items = Array.isArray(data) ? data : (data.items ?? []);
-        return items.filter(
-          (item) =>
-            typeof item.identifier === 'string' &&
-            item.identifier.length > 0 &&
-            typeof item.name === 'string',
-        );
+        const result = await fetchProjectsForSwitcher({ limit: 500, signal });
+        setProjectsHasMore(result.hasMore);
+        return result.items;
       } catch {
         return [];
       }
@@ -445,6 +425,35 @@ export function AppShell({
       { allowInInputs: false },
     );
 
+    const hasModalDialogOpen = (): boolean =>
+      isTopLevelOverlayOpen() ||
+      (typeof document !== 'undefined' &&
+        document.querySelector('dialog[open], [role="dialog"]:not(.kb-sidebar-overlay)') !== null);
+
+    const unregisterSwitchWorkspace = registerShortcut(
+      'Shift+W',
+      (e) => {
+        if (hasModalDialogOpen()) return;
+        e.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent('kb:open-workspace-switcher', { bubbles: true }),
+        );
+      },
+      { allowInInputs: false },
+    );
+
+    const unregisterSwitchProject = registerShortcut(
+      'Shift+P',
+      (e) => {
+        if (hasModalDialogOpen()) return;
+        e.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent('kb:open-project-switcher', { bubbles: true }),
+        );
+      },
+      { allowInInputs: false },
+    );
+
     const handleOpenShortcuts = (): void => {
       setShortcutsModalOpen(true);
     };
@@ -455,6 +464,8 @@ export function AppShell({
       unregisterSidebar();
       unregisterCreate();
       unregisterCheat();
+      unregisterSwitchWorkspace();
+      unregisterSwitchProject();
       window.removeEventListener('kb:open-shortcuts', handleOpenShortcuts);
     };
   }, [toggleSidebarCollapse]);
@@ -495,8 +506,11 @@ export function AppShell({
         <Sidebar
           isOpen={mobileSidebarOpen}
           onClose={() => { setMobileSidebarOpen(false); }}
+          onRequestMobileOpen={() => { setMobileSidebarOpen(true); }}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={toggleSidebarCollapse}
+          onExpandSidebar={() => { setIsSidebarCollapsed(false); }}
+          onCollapseSidebar={() => { setIsSidebarCollapsed(true); }}
           projectKey={isInsideProject ? activeProjectKey : undefined}
           projectId={isInsideProject ? (projectId ?? activeListedProject?.id) : undefined}
           projectName={isInsideProject ? projectName : undefined}
@@ -527,6 +541,7 @@ export function AppShell({
           projectIconEmoji={isInsideProject ? resolvedProjectIconEmoji : undefined}
           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
           projects={projectsQuery.data}
+          projectsHasMore={projectsHasMore}
           currentSection={computedSection}
           issueCount={issueCount}
           accessManifest={accessManifest}

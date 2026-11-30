@@ -33,7 +33,7 @@ describe('Breadcrumb (KAN-568)', () => {
     expect(projectLink.textContent).toContain('Kanban Platform');
 
     const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
-    expect(switcherBtn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(switcherBtn.getAttribute('aria-haspopup')).toBe('listbox');
     expect(switcherBtn.getAttribute('aria-expanded')).toBe('false');
     expect(projectLink.querySelector('button')).toBeNull();
     expect(switcherBtn.querySelector('a')).toBeNull();
@@ -121,8 +121,14 @@ describe('Breadcrumb (KAN-568)', () => {
     fireEvent.click(switcherBtn);
     expect(switcherBtn.getAttribute('aria-expanded')).toBe('true');
 
+    const combobox = screen.getByTestId<HTMLInputElement>('topbar-project-combobox-input');
+    expect(combobox.getAttribute('role')).toBe('combobox');
+    expect(combobox.getAttribute('aria-expanded')).toBe('true');
+    expect(combobox.getAttribute('aria-autocomplete')).toBe('list');
+    expect(combobox.value).toBe('Kanban Platform');
+
     const menu = screen.getByTestId('topbar-project-switcher-menu');
-    expect(menu).toBeDefined();
+    expect(menu.getAttribute('role')).toBe('listbox');
 
     const kanItem = screen.getByTestId('topbar-project-switcher-item-KAN');
     const secItem = screen.getByTestId('topbar-project-switcher-item-SEC');
@@ -131,20 +137,17 @@ describe('Breadcrumb (KAN-568)', () => {
     expect(secItem.textContent).toContain('Security Core');
     expect(createBtn.textContent).toContain('Create Project');
 
-    // Keyboard navigation: ArrowDown, ArrowUp, End, ArrowDown wrap, Home, ArrowUp wrap, Escape
-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(secItem);
-    fireEvent.keyDown(menu, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(kanItem);
-    fireEvent.keyDown(menu, { key: 'End' });
-    expect(document.activeElement).toBe(createBtn);
-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(kanItem);
-    fireEvent.keyDown(menu, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(createBtn);
-    fireEvent.keyDown(menu, { key: 'Home' });
-    expect(document.activeElement).toBe(kanItem);
-    fireEvent.keyDown(menu, { key: 'Escape' });
+    // Keyboard navigation on combobox: ArrowDown, ArrowUp, Enter, Escape
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(kanItem.id);
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(secItem.id);
+    fireEvent.keyDown(combobox, { key: 'ArrowUp' });
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(kanItem.id);
+    fireEvent.keyDown(combobox, { key: 'ArrowUp' });
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(createBtn.id);
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(kanItem.id);
+    fireEvent.keyDown(combobox, { key: 'Escape' });
     expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
     expect(document.activeElement).toBe(switcherBtn);
 
@@ -291,5 +294,96 @@ describe('Breadcrumb (KAN-568)', () => {
     const mobileEl = container.querySelector('.kb-breadcrumb-mobile');
     expect(mobileEl).not.toBeNull();
     expect(mobileEl?.querySelector('.kb-breadcrumb-current')).toBeNull();
+  });
+
+  it('KAN-575: opens inline combobox on kb:open-project-switcher, filters with <mark>, triggers debounced autocomplete when hasMore=true, and closes on blur', () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.spyOn(window, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [{ identifier: 'S101DL', name: 'Site 101', icon_type: 'letters' }],
+          has_more: false,
+          total_count: 1,
+        }),
+        { status: 200 },
+      ),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <div>
+          <Breadcrumb
+            workspaceName="General"
+            projectKey="KAN"
+            projectName="Kanban Platform"
+            projects={[
+              { identifier: 'KAN', name: 'Kanban Platform' },
+              { identifier: 'S101DL', name: 'Site 101' },
+            ]}
+            projectsHasMore={true}
+            currentSection="Work Items"
+          />
+          <button type="button" data-testid="outside-focus-target">
+            Outside
+          </button>
+        </div>
+      </MemoryRouter>,
+    );
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+
+    const combobox = screen.getByTestId<HTMLInputElement>('topbar-project-combobox-input');
+    expect(combobox.value).toBe('Kanban Platform');
+    expect(screen.getByTestId('topbar-project-switcher-item-S101DL')).toBeDefined();
+
+    fireEvent.change(combobox, { target: { value: 'S10' } });
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/projects/autocomplete?q=S10&limit=500'),
+      expect.anything(),
+    );
+
+    const marks = screen.getByTestId('topbar-project-switcher-menu').querySelectorAll('mark.kb-switcher-match');
+    expect(marks.length).toBeGreaterThan(0);
+
+    // Blur to external focus target closes combobox
+    const outsideBtn = screen.getByTestId('outside-focus-target');
+    fireEvent.blur(combobox, { relatedTarget: outsideBtn });
+    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+
+    // Toggle close via switcher button mouseDown + click
+    const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
+    fireEvent.click(switcherBtn);
+    expect(screen.getByTestId('topbar-project-switcher-menu')).toBeDefined();
+    fireEvent.mouseDown(switcherBtn);
+    fireEvent.click(switcherBtn);
+    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+
+    // kb:open-project-switcher is ignored by Breadcrumb on <=767px mobile
+    vi.stubGlobal('innerWidth', 390);
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+    vi.unstubAllGlobals();
+
+    vi.useRealTimers();
+    fetchSpy.mockRestore();
+  });
+
+  it('KAN-575: Breadcrumb ignores kb:open-project-switcher when projectKey is omitted', () => {
+    render(
+      <MemoryRouter>
+        <Breadcrumb workspaceName="General" currentSection="Workspace Home" />
+      </MemoryRouter>,
+    );
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
   });
 });

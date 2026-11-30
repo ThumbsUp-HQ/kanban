@@ -622,4 +622,37 @@ describe('AppShell', () => {
       expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
     });
   });
+
+  it('KAN-575: Shift+W opens Workspace switcher, Shift+P opens Project switcher, and Ctrl+W/Cmd+P do not trigger', () => {
+    localStorage.removeItem('kb.sidebar');
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+            <AppShell projectKey="KAN" projectName="Kanban Platform" />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    // Ctrl+W / Meta+P must NOT open switchers
+    fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+    fireEvent.keyDown(window, { key: 'p', metaKey: true });
+    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+
+    // Shift+W opens sidebar workspace combobox
+    fireEvent.keyDown(window, { key: 'W', shiftKey: true });
+    expect(screen.getByTestId('sidebar-workspace-combobox-input')).toBeDefined();
+    expect(screen.getByTestId('sidebar-workspace-dropdown')).toBeDefined();
+    fireEvent.keyDown(screen.getByTestId('sidebar-workspace-combobox-input'), { key: 'Escape' });
+    expect(screen.queryByTestId('sidebar-workspace-dropdown')).toBeNull();
+
+    // Shift+P opens topbar project combobox when inside project
+    fireEvent.keyDown(window, { key: 'P', shiftKey: true });
+    expect(screen.getByTestId('topbar-project-combobox-input')).toBeDefined();
+    expect(screen.getByTestId('topbar-project-switcher-menu')).toBeDefined();
+    fireEvent.keyDown(screen.getByTestId('topbar-project-combobox-input'), { key: 'Escape' });
+    expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+  });
 });
