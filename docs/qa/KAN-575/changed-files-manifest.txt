@@ -35,12 +35,16 @@ M	kanban/web/src/app/Topbar.tsx
 M	kanban/web/src/app/phase5CoverageBooster.test.tsx
 M	kanban/web/src/app/shortcuts.test.ts
 M	kanban/web/src/app/shortcuts.ts
+M	kanban/web/src/components/emoji/EmojiHint.tsx
 A	kanban/web/src/components/entity/InPlaceEntitySwitcher.css
 A	kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
 A	kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
 A	kanban/web/src/components/entity/switcherApi.ts
 A	kanban/web/src/components/entity/useInPlaceCombobox.ts
+M	kanban/web/src/components/help/FieldHelpHint.tsx
 M	kanban/web/src/features/a11y/wcag22FullReview.test.tsx
 M	kanban/web/src/features/views/useIssueKeyboardMap.test.tsx
 M	kanban/web/src/features/views/useIssueKeyboardMap.ts
+M	kanban/web/src/hooks/useBackdropDismiss.ts
+M	kanban/web/src/hooks/useOutsideClickDismiss.ts
 M	kanban/web/src/styles/tokens.css
