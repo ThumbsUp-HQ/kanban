@@ -93,14 +93,15 @@ def _setup_attachments_app_state(env: ApiEnv, tmp_path: Path) -> None:
     env.client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
 
 
-@pytest.mark.usefixtures("api_env")
 async def test_workspace_creation_granular_permission(
+    api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     as_principal: Callable[..., httpx.AsyncClient],
 ) -> None:
-    """Verify POST /api/v1/workspaces enforces workspace:create permission."""
+    """Verify POST /api/v1/workspaces enforces workspace:create permission and AAL2."""
     member = await make_user("regular_user", workspace_role="WORKSPACE_MEMBER")
     srv_admin = await make_user("srv_admin", workspace_role="SERVER_ADMIN")
+    await _enroll_and_confirm_totp(api_env.seed, srv_admin.id)
 
     # 1. Standard member lacks workspace:create -> 403 INSUFFICIENT_PERMISSION
     client_member = as_principal(member)

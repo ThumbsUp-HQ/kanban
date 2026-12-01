@@ -8,6 +8,8 @@ import {
   sanitizeSidebarState,
   extractProjectKeyFromPath,
   SIDEBAR_STORAGE_KEY,
+  canUserCreateWorkspace,
+  dedupeWorkspaces,
 } from './Sidebar';
 import { ShellPanelsProvider, registerShellPanel } from './shellPanels';
 
@@ -498,7 +500,7 @@ describe('Sidebar', () => {
 
     render(
       <MemoryRouter initialEntries={['/']}>
-        <Sidebar projectKey="KAN" projectName="kanban" modulesEnabled={true} />
+        <Sidebar user={{ is_server_admin: true }} projectKey="KAN" projectName="kanban" modulesEnabled={true} />
       </MemoryRouter>,
     );
 
@@ -776,7 +778,7 @@ describe('Sidebar', () => {
 
     render(
       <MemoryRouter initialEntries={['/']}>
-        <Sidebar />
+        <Sidebar user={{ is_server_admin: true }} />
       </MemoryRouter>,
     );
 
@@ -878,6 +880,7 @@ describe('Sidebar', () => {
     render(
       <MemoryRouter initialEntries={['/projects/PRJ1/issues']}>
         <Sidebar
+          user={{ is_server_admin: true }}
           projectKey="PRJ1"
           projectName="Project One"
           modulesEnabled={true}
@@ -1312,7 +1315,7 @@ describe('Sidebar', () => {
 
     render(
       <MemoryRouter initialEntries={['/']}>
-        <Sidebar projectKey="KAN" projectName="kanban" />
+        <Sidebar user={{ is_server_admin: true }} projectKey="KAN" projectName="kanban" />
       </MemoryRouter>,
     );
 
@@ -2333,5 +2336,269 @@ describe('Sidebar workspace wiki link (KAN-578)', () => {
     const stickies = screen.getByRole('link', { name: /Stickies/ });
     expect(stickies.closest('li')?.nextElementSibling?.contains(wiki)).toBe(true);
     expect(wiki.getAttribute('aria-current')).toBeNull();
+  });
+});
+
+describe('KAN-576 workspace creation gating and dedupe', () => {
+  it('canUserCreateWorkspace fails closed and never grants on workspace admin alone', () => {
+    expect(canUserCreateWorkspace(null)).toBe(false);
+    expect(canUserCreateWorkspace(undefined)).toBe(false);
+    expect(canUserCreateWorkspace({})).toBe(false);
+    expect(canUserCreateWorkspace({ workspace_capabilities: ['CREATE_PROJECT'] })).toBe(false);
+    expect(canUserCreateWorkspace({ is_server_admin: false, workspace_permissions: [] })).toBe(false);
+    expect(canUserCreateWorkspace({ workspace_permissions: ['workspace:create'] })).toBe(true);
+    expect(canUserCreateWorkspace({ workspace_capabilities: ['CREATE_WORKSPACE'] })).toBe(true);
+    expect(canUserCreateWorkspace({ is_server_admin: true })).toBe(true);
+  });
+
+  it('dedupeWorkspaces merges by id and slug keeping is_current and rich icon metadata', () => {
+    const out = dedupeWorkspaces([
+      { id: 'a', name: 'Alpha', slug: 'alpha', icon_type: 'letters', role: 'VIEWER' },
+      { id: 'a', name: 'Alpha', slug: 'alpha', is_current: true, icon_type: 'emoji', icon_emoji: '🚀' },
+      { id: 'b', name: 'Beta', slug: 'beta', icon_type: 'image', icon_url: '/x.png' },
+      { id: 'b2', name: 'Beta', slug: 'BETA', icon_type: 'letters', is_current: true },
+      { id: 'c', name: 'Gamma', slug: 'gamma' },
+      { id: 'c', name: 'Gamma', slug: 'gamma', role: 'WORKSPACE_ADMIN' },
+      { id: 'd1', name: 'Default Workspace', slug: 'default' },
+      { id: 'd2', name: 'Default Workspace', slug: 'default-2', is_current: true },
+      { id: '', name: 'NoId', slug: '' },
+      { id: '', name: 'Default Workspace', slug: '' },
+    ]);
+    expect(out.map((w) => w.name)).toEqual(['Alpha', 'Beta', 'Gamma', 'Default Workspace', 'NoId']);
+    expect(out[0]).toMatchObject({ is_current: true, icon_type: 'emoji', icon_emoji: '🚀', role: 'VIEWER' });
+    expect(out[1]).toMatchObject({ is_current: true, icon_type: 'image', icon_url: '/x.png' });
+    expect(out[2]).toMatchObject({ role: 'WORKSPACE_ADMIN' });
+    expect(out[3]).toMatchObject({ is_current: true });
+  });
+
+  it('hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin', () => {
+    vi.spyOn(window, 'fetch').mockImplementation(() =>
+      Promise.resolve(new Response('[]', { status: 200 })),
+    );
+    const { unmount } = render(
+      <MemoryRouter>
+        <Sidebar user={{ is_workspace_admin: true, is_server_admin: false }} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    expect(screen.getByTestId('sidebar-workspace-settings-option')).toBeDefined();
+    expect(screen.queryByTestId('sidebar-workspace-create-option')).toBeNull();
+    unmount();
+
+    render(
+      <MemoryRouter>
+        <Sidebar
+          user={{
+            is_workspace_admin: true,
+            is_server_admin: false,
+            workspace_permissions: ['workspace:create'],
+          }}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    expect(screen.getByTestId('sidebar-workspace-create-option')).toBeDefined();
+  });
+
+  it('covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks', async () => {
+    const validUuid = '018f1234-5678-7abc-8def-0123456789ab';
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces') && !url.includes('/switch')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: 'ws-1', name: 'Alpha', slug: 'alpha', is_current: true },
+              { id: 'ws-2', name: 'Beta', slug: 'beta', is_current: false },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ id: validUuid, identifier: 'KAN', name: 'Kanban', modules_enabled: true }],
+              has_more: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    });
+
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <Sidebar
+          isOpen={true}
+          onClose={onClose}
+          projectKey="KAN"
+          projectName="Kanban"
+          user={{ is_workspace_admin: true }}
+        />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-workspace-switcher-btn')).toBeDefined();
+    });
+
+    // Select workspace item while mobile isOpen=true -> calls onClose (via click and Enter)
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    const wsInput = screen.getByTestId('sidebar-workspace-combobox-input');
+    fireEvent.keyDown(wsInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(wsInput, { key: 'Enter' });
+    expect(onClose).toHaveBeenCalled();
+
+    onClose.mockClear();
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    const betaOpt = await screen.findByRole('option', { name: /Beta/i });
+    fireEvent.click(betaOpt);
+    expect(onClose).toHaveBeenCalled();
+
+    // Select project item while mobile isOpen=true -> calls onClose
+    onClose.mockClear();
+    fireEvent.click(screen.getByTestId('sidebar-project-switcher-btn'));
+    const kanOpt = await screen.findByRole('option', { name: /Kanban/i });
+    fireEvent.click(kanOpt);
+    expect(onClose).toHaveBeenCalled();
+
+    // Access button on mobile with fetched project UUID (no projectId prop, no shellPanels)
+    onClose.mockClear();
+    const accessEvents: CustomEvent[] = [];
+    const onAccess = (ev: Event): void => {
+      accessEvents.push(ev as CustomEvent);
+    };
+    window.addEventListener('kb:open-access-inspector', onAccess);
+    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+    expect(onClose).toHaveBeenCalled();
+    expect(accessEvents.length).toBe(1);
+    window.removeEventListener('kb:open-access-inspector', onAccess);
+
+    // Hotkey when document.activeElement is null/non-HTMLElement fallback & switching between open comboboxes
+    window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+    window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+
+    unmount();
+
+    // Cover desktop workspace select (isOpen=false), CreateProjectModal duplicate key branch,
+    // current workspace with empty slug fallback ('default'), analytics active path, and mobile hotkey open
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/projects') && init?.method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ identifier: 'KAN', name: 'Kanban Dup' }),
+            { status: 201 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [{ identifier: 'KAN', name: 'Kanban' }], has_more: false }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/workspaces') && !url.includes('/switch')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: 'ws-cur', name: 'Slugless WS', slug: '', is_current: true },
+              { id: 'ws-2', name: 'Other WS', slug: 'other', is_current: false },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    });
+
+    const { unmount: u2 } = render(
+      <MemoryRouter initialEntries={['/projects/KAN/analytics']}>
+        <Sidebar projectKey="KAN" projectName="Kanban" user={{ is_workspace_admin: true }} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-workspace-switcher-btn')).toBeDefined();
+      expect(screen.getByTestId('sidebar-analytics-KAN').getAttribute('aria-current')).toBe('page');
+    });
+    // Select workspace item when isOpen is undefined/false (click + Enter)
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    const wsInput2 = screen.getByTestId('sidebar-workspace-combobox-input');
+    fireEvent.keyDown(wsInput2, { key: 'ArrowDown' });
+    fireEvent.keyDown(wsInput2, { key: 'Enter' });
+
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    const otherOpt = await screen.findByRole('option', { name: /Other WS/i });
+    fireEvent.mouseDown(otherOpt);
+    fireEvent.click(otherOpt);
+
+    // Create project with duplicate identifier 'KAN' (hits exists===true)
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'KAN' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('create-project-modal')).toBeNull();
+    });
+
+    // Also create a new project with omitted modules_enabled to cover `created.modules_enabled ?? true`
+    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/projects') && init?.method === 'POST') {
+        return Promise.resolve(
+          new Response(JSON.stringify({ identifier: 'NEWP', name: 'New Proj' }), { status: 201 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ items: [], has_more: false }), { status: 200 }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'New Proj' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('create-project-modal')).toBeNull();
+    });
+
+    u2();
+
+    // Cover '/', transient project switcher toggle, and mobile suppressNextMobileAutoFocusRef
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    const MobileWrapper = (): React.ReactElement => {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <MemoryRouter initialEntries={['/']}>
+          <Sidebar
+            isOpen={open}
+            onRequestMobileOpen={() => {
+              setOpen(true);
+            }}
+            onClose={() => {
+              setOpen(false);
+            }}
+            user={{ is_workspace_admin: true }}
+          />
+        </MemoryRouter>
+      );
+    };
+    const { unmount: u3 } = render(<MobileWrapper />);
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    const projBtn = screen.queryByTestId('sidebar-project-switcher-btn');
+    if (projBtn) {
+      fireEvent.click(projBtn);
+      fireEvent.click(projBtn);
+    }
+    u3();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
   });
 });

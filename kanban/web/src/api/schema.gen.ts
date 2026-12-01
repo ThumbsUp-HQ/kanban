@@ -16443,6 +16443,55 @@ export interface components {
             workspace_id: string;
             agent_onboarding_prefs: components["schemas"]["AgentOnboardingPrefs"];
         };
+        /**
+         * UserProfileResponse
+         * @description Canonical user profile and workspace RBAC summary returned by `/api/v1/auth/me`.
+         */
+        UserProfileResponse: {
+            /** Id */
+            id: string;
+            /** Principal Id */
+            principal_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Handle */
+            handle: string;
+            /** Username */
+            username: string;
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email?: string | null;
+            /** Is Server Admin */
+            is_server_admin: boolean;
+            /** Is Workspace Admin */
+            is_workspace_admin: boolean;
+            /** Is Project Admin */
+            is_project_admin: boolean;
+            /**
+             * Workspace Role
+             * @enum {string}
+             */
+            workspace_role: "SERVER_ADMIN" | "WORKSPACE_ADMIN" | "WORKSPACE_MEMBER" | "WORKSPACE_GUEST";
+            /** Workspace Capabilities */
+            workspace_capabilities: string[];
+            /** Workspace Permissions */
+            workspace_permissions?: string[];
+            /** Timezone */
+            timezone: string;
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Has Local Password */
+            has_local_password: boolean;
+            /** Aal Level */
+            aal_level: number;
+            /** Mfa Pending */
+            mfa_pending: boolean;
+            /** Aal2 Active */
+            aal2_active: boolean;
+            /** Aal2 Expires At */
+            aal2_expires_at?: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -21665,7 +21714,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserProfileResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */
@@ -21698,7 +21747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserProfileResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */
@@ -33960,7 +34009,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserProfileResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */
@@ -33989,7 +34038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserProfileResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */

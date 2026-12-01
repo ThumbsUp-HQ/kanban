@@ -80,6 +80,13 @@ ATTACHMENT_UPLOAD_PRINCIPAL = RateLimitPolicy(
     fail_mode="closed",
 )
 
+WORKSPACE_CREATE_PRINCIPAL = RateLimitPolicy(
+    name="workspace_create_principal",
+    limit=5,
+    window_seconds=3600,
+    fail_mode="closed",
+)
+
 ISSUE_WORKFLOW_RATE_LIMIT = RateLimitPolicy(
     name="issue_workflow_rate_limit",
     limit=60,
@@ -120,6 +127,7 @@ __all__ = [
     "MEDIA_PROXY_PRINCIPAL",
     "SETUP_CLAIM_IP",
     "SLIDING_WINDOW_LUA",
+    "WORKSPACE_CREATE_PRINCIPAL",
     "PgRateLimiter",
     "RateLimitDecision",
     "RateLimitPolicy",
