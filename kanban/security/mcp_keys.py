@@ -884,7 +884,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
             allowed_cidrs = (
                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
             )
-            scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+            scope_tier = (
+                "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+            )
 
             wl_ws_slug: str | None = None
             if ws_uuid is not None:

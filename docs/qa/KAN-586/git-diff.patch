@@ -284,36 +284,14 @@ index 00000000..9ec97191
 +[6] POST /mcp/agent tools/call update_workpad -> 200 ok
 diff --git a/docs/qa/KAN-586/build-check.txt b/docs/qa/KAN-586/build-check.txt
 new file mode 100644
-index 00000000..b4a6547d
+index 00000000..f8042cb2
 --- /dev/null
 +++ b/docs/qa/KAN-586/build-check.txt
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,59 @@
 +=== ruff check ===
-+E501 Line too long (101 > 100)
-+   --> kanban/security/mcp_keys.py:887:101
-+    |
-+885 |                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
-+886 |             )
-+887 |             scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
-+    |                                                                                                     ^
-+888 |
-+889 |             wl_ws_slug: str | None = None
-+    |
-+
-+Found 1 error.
++All checks passed!
 +=== ruff format --check ===
-+unformatted: File would be reformatted
-+   --> kanban/security/mcp_keys.py:887:26
-+    |
-+886 |             )
-+    -             scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
-+887 +             scope_tier = (
-+888 +                 "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
-+889 +             )
-+890 |
-+    |
-+
-+1 file would be reformatted, 1118 files already formatted
++1119 files already formatted
 +=== mypy ===
 +Success: no issues found in 1113 source files
 +=== lint-imports ===
@@ -368,7 +346,7 @@ index 00000000..b4a6547d
 +- Using dynamic import() to code-split the application
 +- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 +- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-+✓ built in 1.31s
++✓ built in 1.18s
 diff --git a/docs/qa/KAN-586/gemini-oauth-e2e.txt b/docs/qa/KAN-586/gemini-oauth-e2e.txt
 new file mode 100644
 index 00000000..fc530ea4
@@ -477,6 +455,49 @@ index 00000000..a40a6ef3
 +  "csp_violations": []
 +}
 \ No newline at end of file
+diff --git a/docs/qa/KAN-586/ui-specialist-review.md b/docs/qa/KAN-586/ui-specialist-review.md
+new file mode 100644
+index 00000000..0d2743b5
+--- /dev/null
++++ b/docs/qa/KAN-586/ui-specialist-review.md
+@@ -0,0 +1,37 @@
++# UI/UX Specialist Review: KAN-586
++
++- **Reviewer:** `ui-spec-4` (`ux-architect` role)
++- **Target Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan586-47f5077b`
++- **Branch / Commit:** `feat/KAN-586-mcp-bearer-oauth2` (`22df91f4`)
++- **Status:** `APPROVED`
++
++## 1. Snippet Accuracy & Tool List Parity
++
++- **`kanban/web/src/features/settings/McpConfigSnippetModal.tsx`:**
++  - `claude` tab updated from `type: 'sse'` to `type: 'http'` and `claude mcp add --transport http kanban ...`.
++  - `gemini` (Gemini CLI) split from `antigravity`: emits `"url"` and `gemini mcp add --transport http kanban ...`.
++  - `antigravity` emits `"serverUrl"`, `Authorization: Bearer ...`, and `agy mcp add --header "Authorization: Bearer ..." kanban ...`.
++  - `oauth` tab removes bogus `agy mcp add ... --auth oauth` and directs Antigravity users to `agy mcp add --header "Authorization: Bearer ..." kanban ...`.
++- **`kanban/web/src/features/settings/ConnectOAuthAppModal.tsx`:**
++  - `antigravity` tab replaces `"auth": "oauth"` and `agy mcp add ... --auth oauth` with `"headers": { Authorization: 'Bearer <your-mcp-key>' }` and `agy mcp add --header "Authorization: Bearer <your-mcp-key>" kanban ...`.
++  - `gemini` tab protocol note updated from `Streamable HTTP (SSE)` to `Streamable HTTP`.
++- **`kanban/web/src/features/settings/McpAccessStudio.tsx`:**
++  - `update_workpad` added to both `SURFACE_TOOLS.agent` and `WRITE_MCP_TOOLS`.
++
++## 2. Design System, CSS & Quality Gates
++
++- **`tokens.css` untouched:** Verified `git diff c96dba24..HEAD -- 'kanban/web/src/styles/tokens.css' '*/tokens.css'` is empty.
++- **Zero JSX `style={{...}}`:** Verified across `McpConfigSnippetModal.tsx`, `ConnectOAuthAppModal.tsx`, and `McpAccessStudio.tsx`.
++- **Responsive CSS (`McpConfigSnippetModal.css`):** Added mobile wrapping and `min-width: 0` rules for `.kb-snippet-modal-card`, `.kb-snippet-url-row`, `.kb-snippet-url-select`, `.kb-snippet-tabs-row`, and `.kb-snippet-llms-callout`.
++- **Checks & Coverage:**
++  - `npm --prefix kanban/web run check:api`: exited `0`.
++  - `eslint . --max-warnings 0` and `tsc -b && vite build`: exited `0` (`docs/qa/KAN-586/build-check.txt`).
++  - Vitest full suite (`docs/qa/KAN-586/unit-test-results.txt`): `309/309` test files, `4878` tests passed; global coverage `98.71%` statements, `95.03%` branches (`>=95.00%`), `98.58%` functions, `99.15%` lines.
++
++## 3. Live Zero-Mock Playwright Visual Audit (`docs/qa/KAN-586/screenshots/`)
++
++- `playwright-report.json`: `page_errors_count: 0`, `csp_violations_count: 0`.
++- Inspected all 9 screenshots (`1440x900` Light/Dark and `390x844` Mobile):
++  - `connect-oauth-modal-desktop-dark.png`, `connect-oauth-modal-desktop-light.png`, `connect-oauth-modal-mobile.png`: Clean modal hierarchy, legible Light/Dark contrast, accurate Antigravity `serverUrl` + `agy mcp add --header ...` snippet, and clean mobile wrapping without overflow.
++  - `mcp-snippet-modal-desktop-dark.png`, `mcp-snippet-modal-desktop-light.png`, `mcp-snippet-modal-mobile.png`: Clean Light/Dark contrast, accurate Antigravity `serverUrl` + Bearer snippet, and responsive mobile tab/select wrapping.
++  - `oauth-authorize-desktop-dark.png`, `oauth-authorize-desktop-light.png`, `oauth-authorize-mobile.png`: `/oauth/authorize` consent card (`Authorize Google Gemini App`, redirect host badge, signed-in principal, `Target MCP Surface: AGENT`, `agent:read`/`agent:write` scopes, Project Scope selector, `Deny`/`Approve` actions) renders cleanly across Desktop Dark, Desktop Light, and Mobile viewports.
 diff --git a/docs/qa/KAN-586/unit-test-results.txt b/docs/qa/KAN-586/unit-test-results.txt
 new file mode 100644
 index 00000000..4f7b1d49
@@ -1331,7 +1352,7 @@ index cfd963a1..472cf1f1 100644
          if self.settings.deployment_mode == "production":
              hsts_value = f"max-age={self.settings.hsts_max_age}; includeSubDomains".encode("latin1")
 diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
-index c69af30f..e8bb3ace 100644
+index c69af30f..29721c37 100644
 --- a/kanban/security/mcp_keys.py
 +++ b/kanban/security/mcp_keys.py
 @@ -271,7 +271,7 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -1343,7 +1364,7 @@ index c69af30f..e8bb3ace 100644
      allowed_tools: list[str] | None = None,
      disabled_tools: list[str] | None = None,
      allowed_cidrs: list[str] | None = None,
-@@ -830,14 +830,109 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+@@ -830,14 +830,111 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
          if surface is not None and (token_surface != surface or aud_surface != surface):
              return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
  
@@ -1404,7 +1425,9 @@ index c69af30f..e8bb3ace 100644
 +            allowed_cidrs = (
 +                [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
 +            )
-+            scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
++            scope_tier = (
++                "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
++            )
 +
 +            wl_ws_slug: str | None = None
 +            if ws_uuid is not None:
@@ -1415,7 +1438,7 @@ index c69af30f..e8bb3ace 100644
 +                    )
 +                ).scalar_one_or_none()
 +                wl_ws_slug = str(ws_slug_res) if ws_slug_res else None
- 
++
 +            workload_proj_keys: list[str] = []
 +            if wl_allowed_projects:
 +                keys_res = (
@@ -1443,7 +1466,7 @@ index c69af30f..e8bb3ace 100644
 +                allowed_cidrs=allowed_cidrs,
 +            )
 +            from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
-+
+ 
 +            object.__setattr__(
 +                workload_res,
 +                "credential_boundary",
@@ -1456,7 +1479,7 @@ index c69af30f..e8bb3ace 100644
          grant_id_str = claims.get("grant_id")
          grant_uuid: uuid.UUID | None = None
          if grant_id_str:
-@@ -874,16 +969,17 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+@@ -874,16 +971,17 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
          if grant_revoked or jti_revoked or not principal_active:
              return McpIntrospectionResult(active=False)
  
@@ -1481,7 +1504,7 @@ index c69af30f..e8bb3ace 100644
          scope_str = claims.get("scope", "")
          scopes_list = scope_str.split() if scope_str else []
          allowed_projects_raw = claims.get("allowed_projects")
-@@ -915,6 +1011,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+@@ -915,6 +1013,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
  
          oauth_res = McpIntrospectionResult(
              active=True,
@@ -1489,7 +1512,7 @@ index c69af30f..e8bb3ace 100644
              principal_id=principal_uuid,
              workspace_id=ws_uuid if scope_tier != "server" else None,
              workspace_slug=ws_slug if scope_tier != "server" else None,
-@@ -1072,7 +1169,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+@@ -1072,7 +1171,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
          surface=raw_surf,
          workspace_allowlist=frozenset(ws_set),
          project_allowlist=frozenset(proj_set),
@@ -1498,7 +1521,7 @@ index c69af30f..e8bb3ace 100644
          allowed_tools=frozenset(allowed_tools) if allowed_tools is not None else None,
          allowed_cidrs=tuple(str(c) for c in (allowed_cidrs or ())),
          has_aal2_provenance=(raw_surf == "admin"),
-@@ -1094,7 +1191,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+@@ -1094,7 +1193,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
          allowed_project_ids=list(allowed_project_ids) if allowed_project_ids else None,
          allowed_projects=list(allowed_project_ids) if allowed_project_ids else None,
          allowed_project_keys=resolved_proj_keys or None,
@@ -1507,7 +1530,7 @@ index c69af30f..e8bb3ace 100644
          allowed_tools=list(allowed_tools) if allowed_tools is not None else None,
          disabled_tools=list(disabled_tools) if disabled_tools is not None else [],
          allowed_cidrs=[str(c) for c in allowed_cidrs] if allowed_cidrs else None,
-@@ -1226,9 +1323,9 @@ def evaluate_key_boundary(  # noqa: C901, PLR0912, PLR0913
+@@ -1226,9 +1325,9 @@ def evaluate_key_boundary(  # noqa: C901, PLR0912, PLR0913
  
      # 4. Capability Mask Check
      if required_capability is not None:

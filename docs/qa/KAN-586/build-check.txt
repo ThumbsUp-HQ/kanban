@@ -1,29 +1,7 @@
 === ruff check ===
-E501 Line too long (101 > 100)
-   --> kanban/security/mcp_keys.py:887:101
-    |
-885 |                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
-886 |             )
-887 |             scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
-    |                                                                                                     ^
-888 |
-889 |             wl_ws_slug: str | None = None
-    |
-
-Found 1 error.
+All checks passed!
 === ruff format --check ===
-unformatted: File would be reformatted
-   --> kanban/security/mcp_keys.py:887:26
-    |
-886 |             )
-    -             scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
-887 +             scope_tier = (
-888 +                 "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
-889 +             )
-890 |
-    |
-
-1 file would be reformatted, 1118 files already formatted
+1119 files already formatted
 === mypy ===
 Success: no issues found in 1113 source files
 === lint-imports ===
@@ -78,4 +56,4 @@ dist/assets/index-Dyo6cXpv.js           3,412.82 kB │ gzip: 943.57 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.31s
+✓ built in 1.18s
