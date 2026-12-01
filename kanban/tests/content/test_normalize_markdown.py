@@ -276,3 +276,28 @@ def test_kan579_hidden_details_pruned() -> None:
     assert report.hidden_nodes_pruned >= 1
     assert "Visible" in report.output_markdown
     assert "After" in report.output_markdown
+
+
+def test_kan579_bare_gt_with_html_and_reformed_tag_xss_guard() -> None:
+    """KAN-579 RC1: Preserve bare > alongside HTML/comments while blocking <<!--x-->img XSS."""
+    md = (
+        "<b>Throughput</b> > 10k req/s\n\n"
+        "<!-- note --> x > 0 and y < 10\n\n"
+        "<<!--x-->img src=x onerror=alert(1)>\n\n"
+        "<<<script>alert(1)</script>>\n\n"
+        "<details><summary>Inline Summary</summary>\n\n"
+        "- Multi-line body item\n\n"
+        "</details>"
+    )
+    report = normalize_inspect(md, mode="markdown")
+    out = report.output_markdown
+    assert "<b>Throughput</b> > 10k req/s" in out
+    assert "x > 0 and y < 10" in out
+    assert "&gt;" not in out
+    assert "onerror" not in out
+    assert "<script" not in out
+    assert "alert(1)" not in out
+    assert "<details><summary>Inline Summary</summary>" in out
+    assert "- Multi-line body item" in out
+    assert out.rstrip().endswith("</details>")
+    assert "<details></details>" not in out

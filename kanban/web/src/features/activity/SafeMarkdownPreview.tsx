@@ -4,7 +4,7 @@
  * without dangerouslySetInnerHTML or inline style={{...}} attributes.
  */
 
-import React, { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+import React, { useLayoutEffect, useState, type JSX, type ReactNode } from 'react';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
@@ -29,6 +29,8 @@ export function getCommentBodyRenderer(): CommentBodyRenderer | null {
 interface SafeMarkdownPreviewProps {
   readonly markdown: string;
   readonly className?: string;
+  readonly disableMedia?: boolean;
+  readonly suppressRawHtml?: boolean;
 }
 
 interface MdastNode {
@@ -97,36 +99,61 @@ function stripTagsToText(raw: string): string {
 interface RenderContext {
   blockIdx: number;
   svgIdx: number;
+  disableMedia: boolean;
+  suppressRawHtml: boolean;
+}
+
+interface InlineOptions {
+  readonly pdfCounterRef?: { count: number };
+  readonly disableMedia?: boolean;
+  readonly suppressRawHtml?: boolean;
 }
 
 function renderInlineNodes(
   nodes: MdastNode[] | undefined,
   keyPrefix: string,
-  pdfCounterRef?: { count: number },
+  options?: InlineOptions,
 ): ReactNode[] {
   if (!nodes || nodes.length === 0) return [];
-  const pdfRef = pdfCounterRef ?? { count: 0 };
+  const pdfRef = options?.pdfCounterRef ?? { count: 0 };
+  const disableMedia = Boolean(options?.disableMedia);
+  const suppressRawHtml = Boolean(options?.suppressRawHtml);
+  const nextOpts: InlineOptions = { pdfCounterRef: pdfRef, disableMedia, suppressRawHtml };
   const out: ReactNode[] = [];
+  let suppressedTagDepth = 0;
 
   nodes.forEach((node, idx) => {
     const key = `${keyPrefix}-${String(idx)}`;
+    if (suppressRawHtml && node.type === 'html') {
+      const rawTag = (node.value ?? '').trim();
+      if (/^<(?:script|style)\b/i.test(rawTag) && !/<\/(?:script|style)>$/i.test(rawTag)) {
+        suppressedTagDepth += 1;
+      } else if (/^<\/(?:script|style)>$/i.test(rawTag) && suppressedTagDepth > 0) {
+        suppressedTagDepth -= 1;
+      }
+      return;
+    }
+    if (suppressedTagDepth > 0) {
+      return;
+    }
+
     switch (node.type) {
       case 'text':
         out.push(node.value ?? '');
         break;
 
       case 'strong':
-        out.push(<strong key={key}>{renderInlineNodes(node.children, key, pdfRef)}</strong>);
+        out.push(<strong key={key}>{renderInlineNodes(node.children, key, nextOpts)}</strong>);
         break;
 
       case 'emphasis':
-        out.push(<em key={key}>{renderInlineNodes(node.children, key, pdfRef)}</em>);
+        out.push(<em key={key}>{renderInlineNodes(node.children, key, nextOpts)}</em>);
         break;
 
       case 'delete':
         out.push(
           <del key={key} className="safe-md__del">
-            {renderInlineNodes(node.children, key, pdfRef)}
+            {renderInlineNodes(node.children, key, nextOpts)}
           </del>,
         );
         break;
@@ -144,6 +171,9 @@ function renderInlineNodes(
         break;
 
       case 'image': {
+        if (disableMedia) {
+          break;
+        }
         const imgUrl = node.url ?? '';
         const imgAlt = node.alt ?? '';
         if (imgUrl && isSafeUrl(imgUrl)) {
@@ -164,11 +194,12 @@ function renderInlineNodes(
       case 'link': {
         const linkUrl = node.url ?? '';
         const linkLabel = extractPlainText(node.children);
-        const linkChildren = renderInlineNodes(node.children, key, pdfRef);
+        const linkChildren = renderInlineNodes(node.children, key, nextOpts);
         if (linkUrl && isSafeUrl(linkUrl)) {
           const lowerUrl = linkUrl.toLowerCase();
           const lowerText = linkLabel.toLowerCase();
           const isPdfAttachment =
+            !disableMedia &&
             (lowerUrl.startsWith('attachment://') || lowerUrl.includes('/attachments/')) &&
             (lowerText.endsWith('.pdf') || lowerUrl.endsWith('.pdf'));
 
@@ -248,7 +279,7 @@ function renderInlineNodes(
 
       default:
         if (node.children) {
-          out.push(...renderInlineNodes(node.children, key, pdfRef));
+          out.push(...renderInlineNodes(node.children, key, nextOpts));
         } else if (typeof node.value === 'string') {
           out.push(node.value);
         }
@@ -274,25 +305,23 @@ interface SafeSvgFenceBlockProps {
   readonly testId: string;
 }
 
-function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Element {
-  const initialResult = useMemo(() => createSafeSvgBlobUrl(rawSvg), [rawSvg]);
-  const [svgResult, setSvgResult] = useState(initialResult);
+function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Element | null {
+  const [svgResult, setSvgResult] = useState<ReturnType<typeof createSafeSvgBlobUrl> | null>(null);
 
-  useEffect(() => {
-    let active = true;
+  useLayoutEffect(() => {
     const next = createSafeSvgBlobUrl(rawSvg);
-    void Promise.resolve().then(() => {
-      if (active) {
-        setSvgResult(next);
-      }
-    });
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSvgResult(next);
     return () => {
-      active = false;
       if (next.ok) {
         next.revoke();
       }
     };
   }, [rawSvg]);
+
+  if (!svgResult) {
+    return null;
+  }
 
   if (!svgResult.ok) {
     return (
@@ -317,6 +346,13 @@ function hasImageNode(nodes: MdastNode[] | undefined): boolean {
   return nodes.some((n) => n.type === 'image' || hasImageNode(n.children));
 }
 
+function inlineOptsFromCtx(ctx: RenderContext): InlineOptions {
+  return {
+    disableMedia: ctx.disableMedia,
+    suppressRawHtml: ctx.suppressRawHtml,
+  };
+}
+
 function renderListNode(node: MdastNode, ctx: RenderContext, keyPrefix: string): JSX.Element {
   const isOrdered = Boolean(node.ordered);
   const items = node.children ?? [];
@@ -328,7 +364,7 @@ function renderListNode(node: MdastNode, ctx: RenderContext, keyPrefix: string):
       itemChildren.length === 1 && itemChildren[0]?.type === 'paragraph';
 
     const content = singleParagraph
-      ? renderInlineNodes(itemChildren[0]?.children, itemKey)
+      ? renderInlineNodes(itemChildren[0]?.children, itemKey, inlineOptsFromCtx(ctx))
       : renderBlockNodes(itemChildren, ctx, itemKey);
 
     if (isTask) {
@@ -370,12 +406,17 @@ function renderListNode(node: MdastNode, ctx: RenderContext, keyPrefix: string):
   );
 }
 
-function renderTableNode(node: MdastNode, keyPrefix: string): JSX.Element | null {
+function renderTableNode(
+  node: MdastNode,
+  ctx: RenderContext,
+  keyPrefix: string,
+): JSX.Element | null {
   const rows = node.children ?? [];
   if (rows.length === 0) return null;
   const aligns = node.align ?? [];
   const headerRow = rows[0];
   const bodyRows = rows.slice(1);
+  const inlOpts = inlineOptsFromCtx(ctx);
 
   return (
     <div key={keyPrefix} className="safe-md__table-wrap">
@@ -391,7 +432,7 @@ function renderTableNode(node: MdastNode, keyPrefix: string): JSX.Element | null
                     className="safe-md__th"
                     data-align={align ?? undefined}
                   >
-                    {renderInlineNodes(cell.children, `${keyPrefix}-th-${String(colIdx)}`)}
+                    {renderInlineNodes(cell.children, `${keyPrefix}-th-${String(colIdx)}`, inlOpts)}
                   </th>
                 );
               })}
@@ -413,6 +454,7 @@ function renderTableNode(node: MdastNode, keyPrefix: string): JSX.Element | null
                       {renderInlineNodes(
                         cell.children,
                         `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
+                        inlOpts,
                       )}
                     </td>
                   );
@@ -505,7 +547,7 @@ function renderBlockNodes(
       case 'heading': {
         const level = Math.min(6, Math.max(1, node.depth ?? 1));
         const hKey = `${scopePrefix ? `${scopePrefix}-` : ''}h-${String(idx)}`;
-        const content = renderInlineNodes(node.children, hKey);
+        const content = renderInlineNodes(node.children, hKey, inlineOptsFromCtx(ctx));
         const className = `safe-md__h${String(level)}`;
         switch (level) {
           case 1:
@@ -532,14 +574,14 @@ function renderBlockNodes(
 
       case 'paragraph': {
         const pKey = `${scopePrefix ? `${scopePrefix}-` : ''}p-${String(idx)}`;
-        const content = renderInlineNodes(node.children, pKey);
-        if (hasImageNode(node.children)) {
+        const content = renderInlineNodes(node.children, pKey, inlineOptsFromCtx(ctx));
+        if (!ctx.disableMedia && hasImageNode(node.children)) {
           blocks.push(
             <div key={pKey} className="safe-md__p safe-md__media-block">
               {content}
             </div>,
           );
-        } else {
+        } else if (content.length > 0) {
           blocks.push(
             <p key={pKey} className="safe-md__p">
               {content}
@@ -562,7 +604,7 @@ function renderBlockNodes(
         break;
 
       case 'table': {
-        const tableEl = renderTableNode(node, prefix);
+        const tableEl = renderTableNode(node, ctx, prefix);
         if (tableEl) blocks.push(tableEl);
         break;
       }
@@ -570,7 +612,7 @@ function renderBlockNodes(
       case 'code': {
         const codeLang = (node.lang ?? '').trim().toLowerCase();
         const codeValue = node.value ?? '';
-        if (codeLang === 'mermaid') {
+        if (!ctx.disableMedia && codeLang === 'mermaid') {
           blocks.push(
             <MermaidBlockView
               key={`mermaid-${String(idx)}`}
@@ -578,7 +620,7 @@ function renderBlockNodes(
               readOnly={true}
             />,
           );
-        } else if (codeLang === 'svg') {
+        } else if (!ctx.disableMedia && codeLang === 'svg') {
           const svgId = ctx.svgIdx++;
           blocks.push(
             <SafeSvgFenceBlock
@@ -643,6 +685,9 @@ function renderBlockNodes(
           i = endIdx + 1;
           continue;
         }
+        if (ctx.suppressRawHtml) {
+          break;
+        }
         blocks.push(
           <p key={`raw-${String(idx)}`} className="safe-md__p">
             {node.value ?? ''}
@@ -664,6 +709,8 @@ function renderBlockNodes(
 export function SafeMarkdownPreview({
   markdown,
   className = 'safe-md-preview',
+  disableMedia = false,
+  suppressRawHtml = false,
 }: SafeMarkdownPreviewProps): JSX.Element {
   if (customRenderer) {
     const customResult = customRenderer(markdown);
@@ -674,7 +721,7 @@ export function SafeMarkdownPreview({
 
   const normalized = markdown.replace(/\r\n/g, '\n');
   const tree = remarkProcessor.parse(normalized) as unknown as MdastNode;
-  const ctx: RenderContext = { blockIdx: 0, svgIdx: 0 };
+  const ctx: RenderContext = { blockIdx: 0, svgIdx: 0, disableMedia, suppressRawHtml };
   const blocks = renderBlockNodes(tree.children ?? [], ctx);
 
   return <div className={className}>{blocks}</div>;

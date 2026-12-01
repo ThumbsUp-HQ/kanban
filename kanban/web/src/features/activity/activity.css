@@ -846,8 +846,10 @@
 }
 
 .safe-md__inline-code {
-  background: rgba(255, 255, 255, 0.08);
-  padding: 2px 4px;
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+  padding: 1px 5px;
   border-radius: var(--radius-sm, 4px);
   font-family: var(--font-mono, monospace);
   font-variant-ligatures: none;

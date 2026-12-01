@@ -1,8 +1,8 @@
 diff --git a/kanban/content/normalize.py b/kanban/content/normalize.py
-index 3015e8f3..399a0b92 100644
+index 3015e8f3..642b4579 100644
 --- a/kanban/content/normalize.py
 +++ b/kanban/content/normalize.py
-@@ -42,10 +42,17 @@ __all__ = [
+@@ -42,10 +42,20 @@ __all__ = [
  InputKind = Literal["auto", "markdown", "html", "plain"]
  
  HTML_DETECTION_PATTERN = re.compile(
@@ -13,15 +13,18 @@ index 3015e8f3..399a0b92 100644
  
 +GFM_AUTOLINK_RE = re.compile(r"<(?:https?://[^\s<>]+|mailto:[^\s<>]+)>", re.IGNORECASE)
 +HTML_TAG_START_RE = re.compile(r"<[a-zA-Z!/]")
-+BARE_LT_RE = re.compile(r"<(?![a-zA-Z!/])")
-+DETAILS_OPEN_LINE_RE = re.compile(r"^<details(?:\s+[^>]*)?>$", re.IGNORECASE)
++HTML_TOKEN_RE = re.compile(r"<!--[\s\S]*?(?:-->|$)|<[a-zA-Z!/](?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
++DETAILS_OPEN_LINE_RE = re.compile(
++    r"^(<details(?:\s+[^>]*)?>)\s*(<summary(?:\s+[^>]*)?>.*</summary>)?$",
++    re.IGNORECASE,
++)
 +DETAILS_CLOSE_LINE_RE = re.compile(r"^</details>$", re.IGNORECASE)
 +SUMMARY_LINE_RE = re.compile(r"^<summary(?:\s+[^>]*)?>.*</summary>$", re.IGNORECASE)
 +
  SEMANTIC_TAGS: frozenset[str] = frozenset(
      {
          "a",
-@@ -261,12 +268,23 @@ def _extract_non_code_text(text: str) -> str:
+@@ -261,12 +271,23 @@ def _extract_non_code_text(text: str) -> str:
      return " ".join(out_parts)
  
  
@@ -47,7 +50,7 @@ index 3015e8f3..399a0b92 100644
  
  
  def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, int, list[str], int]:
-@@ -300,6 +318,16 @@ def _normalize_html_content(
+@@ -300,6 +321,32 @@ def _normalize_html_content(
      return disarmed_gfm, hidden_count, reasons, disarmed_count
  
  
@@ -61,10 +64,26 @@ index 3015e8f3..399a0b92 100644
 +    return candidate
 +
 +
++def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
++    """Mask bare < and > outside HTML tags/comments while leaving tags intact."""
++    out: list[str] = []
++    last = 0
++    for match in HTML_TOKEN_RE.finditer(text):
++        outside = text[last : match.start()]
++        if outside:
++            out.append(outside.replace("<", lt_token).replace(">", gt_token))
++        out.append(match.group(0))
++        last = match.end()
++    tail = text[last:]
++    if tail:
++        out.append(tail.replace("<", lt_token).replace(">", gt_token))
++    return "".join(out)
++
++
  def _process_markdown_segment(
      segment: str,
  ) -> tuple[str, int, list[str], int]:
-@@ -309,10 +337,27 @@ def _process_markdown_segment(
+@@ -309,10 +356,36 @@ def _process_markdown_segment(
      text = segment
  
      if "<" in text:
@@ -75,28 +94,37 @@ index 3015e8f3..399a0b92 100644
 +        autolinks: list[str] = []
 +        autolink_prefix = _make_unique_sentinel(text, "KBAUTOLINK")
 +        lt_token = _make_unique_sentinel(text, "KBLT")
++        gt_token = _make_unique_sentinel(text, "KBGT")
 +
 +        def _mask_autolink(match: re.Match[str]) -> str:
 +            idx = len(autolinks)
 +            autolinks.append(match.group(0))
 +            return f"{autolink_prefix}{idx}X"
 +
-+        masked = GFM_AUTOLINK_RE.sub(_mask_autolink, text)
++        current = GFM_AUTOLINK_RE.sub(_mask_autolink, text)
 +
-+        if HTML_TAG_START_RE.search(masked):
-+            masked = BARE_LT_RE.sub(lt_token, masked)
-+            pruned, records = prune_hidden_dom(masked)
-+            hidden_count += len(records)
-+            reasons.extend(r["reason"] for r in records)
-+            cleaned = nh3_clean_html(pruned)
-+            cleaned = cleaned.replace(lt_token, "<")
++        if HTML_TAG_START_RE.search(current):
++            reformed_tag_re = re.compile(rf"{re.escape(lt_token)}[a-zA-Z!/]")
++            for _ in range(5):
++                masked = _mask_bare_angles(current, lt_token, gt_token)
++                pruned, records = prune_hidden_dom(masked)
++                hidden_count += len(records)
++                reasons.extend(r["reason"] for r in records)
++                cleaned = nh3_clean_html(pruned)
++                has_reformed = bool(reformed_tag_re.search(cleaned))
++                current = cleaned.replace(lt_token, "<").replace(gt_token, ">")
++                if not has_reformed:
++                    break
++            else:
++                current = nh3_clean_html(current)
++
 +            for idx, link in enumerate(autolinks):
-+                cleaned = cleaned.replace(f"{autolink_prefix}{idx}X", link)
-+            text = cleaned
++                current = current.replace(f"{autolink_prefix}{idx}X", link)
++            text = current
  
      disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
      return disarmed_text, hidden_count, reasons, disarmed_count
-@@ -322,7 +367,11 @@ def _process_markdown_line_spans(
+@@ -322,7 +395,11 @@ def _process_markdown_line_spans(
      line: str,
  ) -> tuple[str, int, list[str], int]:
      """Process a single markdown line outside code fence, preserving inline code spans."""
@@ -109,7 +137,7 @@ index 3015e8f3..399a0b92 100644
      new_tokens: list[str] = []
      in_span = False
      span_delim = ""
-@@ -352,53 +401,130 @@ def _process_markdown_line_spans(
+@@ -352,53 +429,153 @@ def _process_markdown_line_spans(
          line_disarmed += d_cnt
          new_tokens.append(seg_out)
  
@@ -164,6 +192,34 @@ index 3015e8f3..399a0b92 100644
 +    total_disarmed: int = 0
 +
 +
++def _open_details_line(
++    match: re.Match[str],
++    state: _MdNormState,
++    out_lines: list[str],
++    total_reasons: list[str],
++) -> None:
++    """Process an opening <details...>[<summary>...</summary>] line."""
++    raw_open = match.group(1)
++    raw_summary = match.group(2) or ""
++    _, open_records = prune_hidden_dom(f"{raw_open}</details>")
++    if open_records:
++        state.total_hidden += len(open_records)
++        total_reasons.extend(r["reason"] for r in open_records)
++        state.pruned_details_depth = 1
++        return
++    sanitized_open = _sanitize_details_open_tag(raw_open)
++    if not sanitized_open:
++        return
++    state.details_depth += 1
++    cleaned_sum = ""
++    if raw_summary:
++        pruned_sum, sum_records = prune_hidden_dom(raw_summary)
++        state.total_hidden += len(sum_records)
++        total_reasons.extend(r["reason"] for r in sum_records)
++        cleaned_sum = nh3_clean_html(pruned_sum)
++    out_lines.append(f"{sanitized_open}{cleaned_sum}" if cleaned_sum else sanitized_open)
++
++
 +def _try_handle_details_line(
 +    stripped: str,
 +    state: _MdNormState,
@@ -171,24 +227,19 @@ index 3015e8f3..399a0b92 100644
 +    total_reasons: list[str],
 +) -> bool:
 +    """Handle <details>/<summary>/</details> lines; return True if line was consumed."""
++    open_match = (
++        DETAILS_OPEN_LINE_RE.match(stripped) if "</details>" not in stripped.lower() else None
++    )
++
 +    if state.pruned_details_depth > 0:
-+        if DETAILS_OPEN_LINE_RE.match(stripped):
++        if open_match:
 +            state.pruned_details_depth += 1
 +        elif DETAILS_CLOSE_LINE_RE.match(stripped):
 +            state.pruned_details_depth -= 1
 +        return True
 +
-+    if DETAILS_OPEN_LINE_RE.match(stripped):
-+        pruned_tag, tag_records = prune_hidden_dom(f"{stripped}</details>")
-+        if tag_records:
-+            state.total_hidden += len(tag_records)
-+            total_reasons.extend(r["reason"] for r in tag_records)
-+            state.pruned_details_depth = 1
-+            return True
-+        sanitized_open = _sanitize_details_open_tag(pruned_tag.removesuffix("</details>"))
-+        if sanitized_open:
-+            state.details_depth += 1
-+            out_lines.append(sanitized_open)
++    if open_match:
++        _open_details_line(open_match, state, out_lines, total_reasons)
 +        return True
 +
 +    if state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped):
@@ -268,10 +319,10 @@ index 3015e8f3..399a0b92 100644
  
  def normalize_inspect(
 diff --git a/kanban/tests/content/test_normalize_markdown.py b/kanban/tests/content/test_normalize_markdown.py
-index 900d2bab..28bf88c0 100644
+index 900d2bab..b2593ed5 100644
 --- a/kanban/tests/content/test_normalize_markdown.py
 +++ b/kanban/tests/content/test_normalize_markdown.py
-@@ -218,3 +218,61 @@ def test_normalize_markdown_alias() -> None:
+@@ -218,3 +218,86 @@ def test_normalize_markdown_alias() -> None:
      assert normalize_markdown is normalize_to_markdown
      text_input = "# Header\n\nSome paragraph text."
      assert normalize_markdown(text_input) == normalize_to_markdown(text_input)
@@ -333,6 +384,31 @@ index 900d2bab..28bf88c0 100644
 +    assert report.hidden_nodes_pruned >= 1
 +    assert "Visible" in report.output_markdown
 +    assert "After" in report.output_markdown
++
++
++def test_kan579_bare_gt_with_html_and_reformed_tag_xss_guard() -> None:
++    """KAN-579 RC1: Preserve bare > alongside HTML/comments while blocking <<!--x-->img XSS."""
++    md = (
++        "<b>Throughput</b> > 10k req/s\n\n"
++        "<!-- note --> x > 0 and y < 10\n\n"
++        "<<!--x-->img src=x onerror=alert(1)>\n\n"
++        "<<<script>alert(1)</script>>\n\n"
++        "<details><summary>Inline Summary</summary>\n\n"
++        "- Multi-line body item\n\n"
++        "</details>"
++    )
++    report = normalize_inspect(md, mode="markdown")
++    out = report.output_markdown
++    assert "<b>Throughput</b> > 10k req/s" in out
++    assert "x > 0 and y < 10" in out
++    assert "&gt;" not in out
++    assert "onerror" not in out
++    assert "<script" not in out
++    assert "alert(1)" not in out
++    assert "<details><summary>Inline Summary</summary>" in out
++    assert "- Multi-line body item" in out
++    assert out.rstrip().endswith("</details>")
++    assert "<details></details>" not in out
 diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
 index a2d31ad7..93e67492 100644
 --- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
@@ -506,7 +582,7 @@ index a2d31ad7..93e67492 100644
    });
  });
 diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
-index 518d4644..dbcea45c 100644
+index 518d4644..7d6f1399 100644
 --- a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
 +++ b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
 @@ -1,10 +1,13 @@
@@ -519,15 +595,20 @@ index 518d4644..dbcea45c 100644
 + * without dangerouslySetInnerHTML or inline style={{...}} attributes.
   */
  
- import React, { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+-import React, { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
++import React, { useLayoutEffect, useState, type JSX, type ReactNode } from 'react';
 +import { unified } from 'unified';
 +import remarkParse from 'remark-parse';
 +import remarkGfm from 'remark-gfm';
  import { MediaViewport } from '../../editor/media/MediaViewport';
  import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
  import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
-@@ -28,117 +31,242 @@ interface SafeMarkdownPreviewProps {
+@@ -26,119 +29,275 @@ export function getCommentBodyRenderer(): CommentBodyRenderer | null {
+ interface SafeMarkdownPreviewProps {
+   readonly markdown: string;
    readonly className?: string;
++  readonly disableMedia?: boolean;
++  readonly suppressRawHtml?: boolean;
  }
  
 -function isSafeUrl(url: string): boolean {
@@ -581,7 +662,6 @@ index 518d4644..dbcea45c 100644
 -  while ((match = pattern.exec(text)) !== null) {
 -    if (match.index > lastIndex) {
 -      nodes.push(text.slice(lastIndex, match.index));
--    }
 +function isGateTranscriptUrl(url: string): boolean {
 +  return url.includes('?gateTranscript=');
 +}
@@ -596,6 +676,58 @@ index 518d4644..dbcea45c 100644
 +    })
 +    .join('');
 +}
++
++function stripTagsToText(raw: string): string {
++  return raw
++    .replace(/<[^>]*>/g, '')
++    .replace(/&amp;/g, '&')
++    .replace(/&lt;/g, '<')
++    .replace(/&gt;/g, '>')
++    .replace(/&quot;/g, '"')
++    .replace(/&#39;/g, "'")
++    .trim();
++}
++
++interface RenderContext {
++  blockIdx: number;
++  svgIdx: number;
++  disableMedia: boolean;
++  suppressRawHtml: boolean;
++}
++
++interface InlineOptions {
++  readonly pdfCounterRef?: { count: number };
++  readonly disableMedia?: boolean;
++  readonly suppressRawHtml?: boolean;
++}
++
++function renderInlineNodes(
++  nodes: MdastNode[] | undefined,
++  keyPrefix: string,
++  options?: InlineOptions,
++): ReactNode[] {
++  if (!nodes || nodes.length === 0) return [];
++  const pdfRef = options?.pdfCounterRef ?? { count: 0 };
++  const disableMedia = Boolean(options?.disableMedia);
++  const suppressRawHtml = Boolean(options?.suppressRawHtml);
++  const nextOpts: InlineOptions = { pdfCounterRef: pdfRef, disableMedia, suppressRawHtml };
++  const out: ReactNode[] = [];
++  let suppressedTagDepth = 0;
++
++  nodes.forEach((node, idx) => {
++    const key = `${keyPrefix}-${String(idx)}`;
++    if (suppressRawHtml && node.type === 'html') {
++      const rawTag = (node.value ?? '').trim();
++      if (/^<(?:script|style)\b/i.test(rawTag) && !/<\/(?:script|style)>$/i.test(rawTag)) {
++        suppressedTagDepth += 1;
++      } else if (/^<\/(?:script|style)>$/i.test(rawTag) && suppressedTagDepth > 0) {
++        suppressedTagDepth -= 1;
++      }
++      return;
++    }
++    if (suppressedTagDepth > 0) {
++      return;
+     }
  
 -    const [
 -      ,
@@ -621,50 +753,23 @@ index 518d4644..dbcea45c 100644
 -            alt={imgAlt ?? ''}
 -            testId={`${keyPrefix}-media-${String(tokenIdx)}`}
 -          />,
-+function stripTagsToText(raw: string): string {
-+  return raw
-+    .replace(/<[^>]*>/g, '')
-+    .replace(/&amp;/g, '&')
-+    .replace(/&lt;/g, '<')
-+    .replace(/&gt;/g, '>')
-+    .replace(/&quot;/g, '"')
-+    .replace(/&#39;/g, "'")
-+    .trim();
-+}
-+
-+interface RenderContext {
-+  blockIdx: number;
-+  svgIdx: number;
-+}
-+
-+function renderInlineNodes(
-+  nodes: MdastNode[] | undefined,
-+  keyPrefix: string,
-+  pdfCounterRef?: { count: number },
-+): ReactNode[] {
-+  if (!nodes || nodes.length === 0) return [];
-+  const pdfRef = pdfCounterRef ?? { count: 0 };
-+  const out: ReactNode[] = [];
-+
-+  nodes.forEach((node, idx) => {
-+    const key = `${keyPrefix}-${String(idx)}`;
 +    switch (node.type) {
 +      case 'text':
 +        out.push(node.value ?? '');
 +        break;
 +
 +      case 'strong':
-+        out.push(<strong key={key}>{renderInlineNodes(node.children, key, pdfRef)}</strong>);
++        out.push(<strong key={key}>{renderInlineNodes(node.children, key, nextOpts)}</strong>);
 +        break;
 +
 +      case 'emphasis':
-+        out.push(<em key={key}>{renderInlineNodes(node.children, key, pdfRef)}</em>);
++        out.push(<em key={key}>{renderInlineNodes(node.children, key, nextOpts)}</em>);
 +        break;
 +
 +      case 'delete':
 +        out.push(
 +          <del key={key} className="safe-md__del">
-+            {renderInlineNodes(node.children, key, pdfRef)}
++            {renderInlineNodes(node.children, key, nextOpts)}
 +          </del>,
          );
 -      } else {
@@ -707,6 +812,9 @@ index 518d4644..dbcea45c 100644
 +        break;
 +
 +      case 'image': {
++        if (disableMedia) {
++          break;
++        }
 +        const imgUrl = node.url ?? '';
 +        const imgAlt = node.alt ?? '';
 +        if (imgUrl && isSafeUrl(imgUrl)) {
@@ -731,18 +839,26 @@ index 518d4644..dbcea45c 100644
 -            </a>,
 -          );
 +          out.push(imgAlt);
-+        }
+         }
+-      } else {
+-        // Strip unsafe schemes like javascript: to plain text
+-        nodes.push(linkText);
 +        break;
-+      }
+       }
+-    } else if (boldText !== undefined) {
+-      nodes.push(<strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>{boldText}</strong>);
+-    } else if (italicText !== undefined) {
+-      nodes.push(<em key={`${keyPrefix}-i-${String(tokenIdx)}`}>{italicText}</em>);
 +
 +      case 'link': {
 +        const linkUrl = node.url ?? '';
 +        const linkLabel = extractPlainText(node.children);
-+        const linkChildren = renderInlineNodes(node.children, key, pdfRef);
++        const linkChildren = renderInlineNodes(node.children, key, nextOpts);
 +        if (linkUrl && isSafeUrl(linkUrl)) {
 +          const lowerUrl = linkUrl.toLowerCase();
 +          const lowerText = linkLabel.toLowerCase();
 +          const isPdfAttachment =
++            !disableMedia &&
 +            (lowerUrl.startsWith('attachment://') || lowerUrl.includes('/attachments/')) &&
 +            (lowerText.endsWith('.pdf') || lowerUrl.endsWith('.pdf'));
 +
@@ -811,25 +927,18 @@ index 518d4644..dbcea45c 100644
 +        const raw = (node.value ?? '').trim();
 +        if (/^<!--[\s\S]*-->$/.test(raw)) {
 +          break;
-         }
--      } else {
--        // Strip unsafe schemes like javascript: to plain text
--        nodes.push(linkText);
++        }
 +        if (/^<br\s*\/?>$/i.test(raw)) {
 +          out.push(<br key={key} />);
 +          break;
 +        }
 +        out.push(node.value ?? '');
 +        break;
-       }
--    } else if (boldText !== undefined) {
--      nodes.push(<strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>{boldText}</strong>);
--    } else if (italicText !== undefined) {
--      nodes.push(<em key={`${keyPrefix}-i-${String(tokenIdx)}`}>{italicText}</em>);
++      }
 +
 +      default:
 +        if (node.children) {
-+          out.push(...renderInlineNodes(node.children, key, pdfRef));
++          out.push(...renderInlineNodes(node.children, key, nextOpts));
 +        } else if (typeof node.value === 'string') {
 +          out.push(node.value);
 +        }
@@ -858,7 +967,43 @@ index 518d4644..dbcea45c 100644
  }
  
  interface SafeSvgFenceBlockProps {
-@@ -184,225 +312,370 @@ function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Elem
+@@ -146,26 +305,24 @@ interface SafeSvgFenceBlockProps {
+   readonly testId: string;
+ }
+ 
+-function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Element {
+-  const initialResult = useMemo(() => createSafeSvgBlobUrl(rawSvg), [rawSvg]);
+-  const [svgResult, setSvgResult] = useState(initialResult);
++function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Element | null {
++  const [svgResult, setSvgResult] = useState<ReturnType<typeof createSafeSvgBlobUrl> | null>(null);
+ 
+-  useEffect(() => {
+-    let active = true;
++  useLayoutEffect(() => {
+     const next = createSafeSvgBlobUrl(rawSvg);
+-    void Promise.resolve().then(() => {
+-      if (active) {
+-        setSvgResult(next);
+-      }
+-    });
++    // eslint-disable-next-line react-hooks/set-state-in-effect
++    setSvgResult(next);
+     return () => {
+-      active = false;
+       if (next.ok) {
+         next.revoke();
+       }
+     };
+   }, [rawSvg]);
+ 
++  if (!svgResult) {
++    return null;
++  }
++
+   if (!svgResult.ok) {
+     return (
+       <div className="media-airgap-placeholder" role="alert" data-testid={`${testId}-error`}>
+@@ -184,225 +341,388 @@ function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Elem
    );
  }
  
@@ -875,6 +1020,13 @@ index 518d4644..dbcea45c 100644
 +  return nodes.some((n) => n.type === 'image' || hasImageNode(n.children));
 +}
 +
++function inlineOptsFromCtx(ctx: RenderContext): InlineOptions {
++  return {
++    disableMedia: ctx.disableMedia,
++    suppressRawHtml: ctx.suppressRawHtml,
++  };
++}
++
 +function renderListNode(node: MdastNode, ctx: RenderContext, keyPrefix: string): JSX.Element {
 +  const isOrdered = Boolean(node.ordered);
 +  const items = node.children ?? [];
@@ -886,7 +1038,7 @@ index 518d4644..dbcea45c 100644
 +      itemChildren.length === 1 && itemChildren[0]?.type === 'paragraph';
 +
 +    const content = singleParagraph
-+      ? renderInlineNodes(itemChildren[0]?.children, itemKey)
++      ? renderInlineNodes(itemChildren[0]?.children, itemKey, inlineOptsFromCtx(ctx))
 +      : renderBlockNodes(itemChildren, ctx, itemKey);
 +
 +    if (isTask) {
@@ -968,12 +1120,17 @@ index 518d4644..dbcea45c 100644
 +  );
 +}
 +
-+function renderTableNode(node: MdastNode, keyPrefix: string): JSX.Element | null {
++function renderTableNode(
++  node: MdastNode,
++  ctx: RenderContext,
++  keyPrefix: string,
++): JSX.Element | null {
 +  const rows = node.children ?? [];
 +  if (rows.length === 0) return null;
 +  const aligns = node.align ?? [];
 +  const headerRow = rows[0];
 +  const bodyRows = rows.slice(1);
++  const inlOpts = inlineOptsFromCtx(ctx);
 +
 +  return (
 +    <div key={keyPrefix} className="safe-md__table-wrap">
@@ -989,7 +1146,7 @@ index 518d4644..dbcea45c 100644
 +                    className="safe-md__th"
 +                    data-align={align ?? undefined}
 +                  >
-+                    {renderInlineNodes(cell.children, `${keyPrefix}-th-${String(colIdx)}`)}
++                    {renderInlineNodes(cell.children, `${keyPrefix}-th-${String(colIdx)}`, inlOpts)}
 +                  </th>
 +                );
 +              })}
@@ -1011,6 +1168,7 @@ index 518d4644..dbcea45c 100644
 +                      {renderInlineNodes(
 +                        cell.children,
 +                        `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
++                        inlOpts,
 +                      )}
 +                    </td>
 +                  );
@@ -1102,17 +1260,7 @@ index 518d4644..dbcea45c 100644
 +    summaryText = stripTagsToText(sumMatch[1] ?? '') || 'Details';
 +    inner = inner.replace(sumMatch[0], '');
 +  }
- 
--      // Check Heading: # through ######
--      const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
--      if (headingMatch) {
--        flushList();
--        flushParagraph();
--        const level = (headingMatch[1] ?? '').length;
--        const titleText = headingMatch[2] ?? '';
--        const hIdx = blockIdx++;
--        const content = renderInlineContent(titleText, `h-${String(hIdx)}`);
--        const headingClassName = `safe-md__h${String(level)}`;
++
 +  const trimmedBody = inner.trim();
 +  return (
 +    <details key={keyPrefix} className="safe-md__details" open={isOpen}>
@@ -1140,7 +1288,17 @@ index 518d4644..dbcea45c 100644
 +      i += 1;
 +      continue;
 +    }
-+
+ 
+-      // Check Heading: # through ######
+-      const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+-      if (headingMatch) {
+-        flushList();
+-        flushParagraph();
+-        const level = (headingMatch[1] ?? '').length;
+-        const titleText = headingMatch[2] ?? '';
+-        const hIdx = blockIdx++;
+-        const content = renderInlineContent(titleText, `h-${String(hIdx)}`);
+-        const headingClassName = `safe-md__h${String(level)}`;
 +    const idx = ctx.blockIdx++;
 +    const prefix = scopePrefix ? `${scopePrefix}-b-${String(idx)}` : `b-${String(idx)}`;
 +
@@ -1148,7 +1306,7 @@ index 518d4644..dbcea45c 100644
 +      case 'heading': {
 +        const level = Math.min(6, Math.max(1, node.depth ?? 1));
 +        const hKey = `${scopePrefix ? `${scopePrefix}-` : ''}h-${String(idx)}`;
-+        const content = renderInlineNodes(node.children, hKey);
++        const content = renderInlineNodes(node.children, hKey, inlineOptsFromCtx(ctx));
 +        const className = `safe-md__h${String(level)}`;
          switch (level) {
            case 1:
@@ -1201,14 +1359,14 @@ index 518d4644..dbcea45c 100644
 -          currentListType = 'ol';
 +      case 'paragraph': {
 +        const pKey = `${scopePrefix ? `${scopePrefix}-` : ''}p-${String(idx)}`;
-+        const content = renderInlineNodes(node.children, pKey);
-+        if (hasImageNode(node.children)) {
++        const content = renderInlineNodes(node.children, pKey, inlineOptsFromCtx(ctx));
++        if (!ctx.disableMedia && hasImageNode(node.children)) {
 +          blocks.push(
 +            <div key={pKey} className="safe-md__p safe-md__media-block">
 +              {content}
 +            </div>,
 +          );
-+        } else {
++        } else if (content.length > 0) {
 +          blocks.push(
 +            <p key={pKey} className="safe-md__p">
 +              {content}
@@ -1244,7 +1402,7 @@ index 518d4644..dbcea45c 100644
 -  for (const line of lines) {
 -    const trimmed = line.trim();
 +      case 'table': {
-+        const tableEl = renderTableNode(node, prefix);
++        const tableEl = renderTableNode(node, ctx, prefix);
 +        if (tableEl) blocks.push(tableEl);
 +        break;
 +      }
@@ -1252,10 +1410,11 @@ index 518d4644..dbcea45c 100644
 -    if (trimmed.startsWith('```')) {
 -      if (inCodeBlock) {
 -        // Closing code block
+-        if (codeLang === 'mermaid') {
 +      case 'code': {
 +        const codeLang = (node.lang ?? '').trim().toLowerCase();
 +        const codeValue = node.value ?? '';
-         if (codeLang === 'mermaid') {
++        if (!ctx.disableMedia && codeLang === 'mermaid') {
            blocks.push(
              <MermaidBlockView
 -              key={`mermaid-${String(blockIdx++)}`}
@@ -1265,8 +1424,9 @@ index 518d4644..dbcea45c 100644
                readOnly={true}
              />,
            );
-         } else if (codeLang === 'svg') {
+-        } else if (codeLang === 'svg') {
 -          const rawSvg = codeLines.join('\n');
++        } else if (!ctx.disableMedia && codeLang === 'svg') {
 +          const svgId = ctx.svgIdx++;
            blocks.push(
              <SafeSvgFenceBlock
@@ -1345,6 +1505,9 @@ index 518d4644..dbcea45c 100644
 +          i = endIdx + 1;
 +          continue;
 +        }
++        if (ctx.suppressRawHtml) {
++          break;
++        }
 +        blocks.push(
 +          <p key={`raw-${String(idx)}`} className="safe-md__p">
 +            {node.value ?? ''}
@@ -1380,6 +1543,8 @@ index 518d4644..dbcea45c 100644
 +export function SafeMarkdownPreview({
 +  markdown,
 +  className = 'safe-md-preview',
++  disableMedia = false,
++  suppressRawHtml = false,
 +}: SafeMarkdownPreviewProps): JSX.Element {
 +  if (customRenderer) {
 +    const customResult = customRenderer(markdown);
@@ -1390,16 +1555,29 @@ index 518d4644..dbcea45c 100644
  
 +  const normalized = markdown.replace(/\r\n/g, '\n');
 +  const tree = remarkProcessor.parse(normalized) as unknown as MdastNode;
-+  const ctx: RenderContext = { blockIdx: 0, svgIdx: 0 };
++  const ctx: RenderContext = { blockIdx: 0, svgIdx: 0, disableMedia, suppressRawHtml };
 +  const blocks = renderBlockNodes(tree.children ?? [], ctx);
 +
    return <div className={className}>{blocks}</div>;
  }
 diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
-index 057a5c70..11377806 100644
+index 057a5c70..9c8bbc6a 100644
 --- a/kanban/web/src/features/activity/activity.css
 +++ b/kanban/web/src/features/activity/activity.css
-@@ -885,3 +885,130 @@
+@@ -846,8 +846,10 @@
+ }
+ 
+ .safe-md__inline-code {
+-  background: rgba(255, 255, 255, 0.08);
+-  padding: 2px 4px;
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++  padding: 1px 5px;
+   border-radius: var(--radius-sm, 4px);
+   font-family: var(--font-mono, monospace);
+   font-variant-ligatures: none;
+@@ -885,3 +887,130 @@
  .safe-md__h4 { font-size: 0.9375rem; }
  .safe-md__h5 { font-size: 0.875rem; }
  .safe-md__h6 { font-size: 0.8125rem; }
@@ -1531,7 +1709,7 @@ index 057a5c70..11377806 100644
 +  border-top: 1px solid var(--border-subtle);
 +}
 diff --git a/kanban/web/src/features/custom-fields/CustomFieldValue.tsx b/kanban/web/src/features/custom-fields/CustomFieldValue.tsx
-index d98fd898..41a9c6ff 100644
+index d98fd898..ce1e888d 100644
 --- a/kanban/web/src/features/custom-fields/CustomFieldValue.tsx
 +++ b/kanban/web/src/features/custom-fields/CustomFieldValue.tsx
 @@ -4,6 +4,7 @@
@@ -1542,22 +1720,22 @@ index d98fd898..41a9c6ff 100644
  
  export interface CustomFieldValueProps {
    format: OutputFormatType;
-@@ -38,85 +39,20 @@ function safeString(val: unknown): string {
+@@ -38,85 +39,17 @@ function safeString(val: unknown): string {
  }
  
  /**
 - * Pure React tokenizer to render markdown without dangerouslySetInnerHTML.
 - * Strips raw HTML tags and images, supporting basic bold, italic, and inline code.
 + * Pure React GFM renderer for markdown_snippet without dangerouslySetInnerHTML.
-+ * Strips raw HTML tags and images, then delegates to SafeMarkdownPreview.
++ * Suppresses media and raw HTML at the MDAST level via SafeMarkdownPreview.
   */
  function renderSafeMarkdownSnippet(text: string): ReactNode {
 -  // Strip <img ...> and raw HTML tags
-   const sanitized = text
-     .replace(/<img[^>]*>/gi, '')
-     .replace(/<[^>]+>/g, '')
-     .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
- 
+-  const sanitized = text
+-    .replace(/<img[^>]*>/gi, '')
+-    .replace(/<[^>]+>/g, '')
+-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+-
 -  const lines = sanitized.split('\n');
 -
    return (
@@ -1628,12 +1806,52 @@ index d98fd898..41a9c6ff 100644
 -      })}
 -    </div>
 +    <SafeMarkdownPreview
-+      markdown={sanitized}
++      markdown={text}
 +      className="custom-field-markdown-snippet"
++      disableMedia={true}
++      suppressRawHtml={true}
 +    />
    );
  }
  
+diff --git a/kanban/web/src/features/custom-fields/__tests__/CustomFieldValue.test.tsx b/kanban/web/src/features/custom-fields/__tests__/CustomFieldValue.test.tsx
+index dfcb47b9..dfe9fdb8 100644
+--- a/kanban/web/src/features/custom-fields/__tests__/CustomFieldValue.test.tsx
++++ b/kanban/web/src/features/custom-fields/__tests__/CustomFieldValue.test.tsx
+@@ -161,6 +161,33 @@ describe('CustomFieldValue', () => {
+       expect(screen.getByTestId('cf-md-multi').textContent).toContain('First line');
+       expect(screen.getByTestId('cf-md-multi').textContent).toContain('Second line with italic');
+     });
++
++    it('preserves GFM autolinks and < / > comparisons while suppressing <script> and images', () => {
++      const snippet = [
++        'See <https://example.com/status> for Latency < 5ms and throughput > 10k.',
++        '',
++        '<script>alert(1)</script><style>body{}</style>![pic](https://example.com/a.png)',
++        '',
++        '```svg',
++        '<svg><circle r="5"/></svg>',
++        '```',
++      ].join('\n');
++      const { container } = render(
++        <CustomFieldValue
++          format="markdown_snippet"
++          value={snippet}
++          testId="cf-md-gfm"
++        />,
++      );
++      const link = container.querySelector('a[href="https://example.com/status"]');
++      expect(link).not.toBeNull();
++      expect(link?.textContent).toBe('https://example.com/status');
++      expect(container.textContent).toContain('Latency < 5ms and throughput > 10k.');
++      expect(container.querySelector('script')).toBeNull();
++      expect(container.querySelector('img')).toBeNull();
++      expect(container.querySelector('.media-viewport')).toBeNull();
++      expect(container.innerHTML).not.toContain('alert(1)');
++    });
+   });
+ 
+   describe('url format', () => {
 diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
 index c214f141..4c87bbd0 100644
 --- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
@@ -1959,6 +2177,29 @@ index 01a3d4f1..57983739 100644
 +    });
    });
  });
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.css b/kanban/web/src/features/docs/DocsWorkspaceView.css
+index 8ddd60d8..0a3dfcf5 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.css
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.css
+@@ -858,6 +858,18 @@
+   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+ }
+ 
++.docs-version-preview__rendered {
++  max-height: 240px;
++  overflow-y: auto;
++  padding: var(--space-3, 12px);
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-sm, 4px);
++  font-size: var(--text-xs, 12px);
++  line-height: 1.5;
++}
++
+ /* Diff Viewer */
+ .docs-diff-container {
+   display: flex;
 diff --git a/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx b/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
 index b81e1aec..a482ee37 100644
 --- a/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
@@ -2100,6 +2341,67 @@ index 8e3e4e98..a72ece8c 100644
                </div>
              )}
            </div>
+diff --git a/kanban/web/src/features/stickies/StickiesGrid.css b/kanban/web/src/features/stickies/StickiesGrid.css
+index e12fcd79..b6d65c15 100644
+--- a/kanban/web/src/features/stickies/StickiesGrid.css
++++ b/kanban/web/src/features/stickies/StickiesGrid.css
+@@ -733,6 +733,56 @@
+   cursor: not-allowed;
+ }
+ 
++.sticky-promote-modal__label-row {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++  flex-wrap: wrap;
++}
++
++.sticky-promote-modal__mode-tabs {
++  display: inline-flex;
++  align-items: center;
++  gap: 2px;
++  padding: 2px;
++  border-radius: var(--radius-md, 6px);
++  border: 1px solid var(--border-subtle);
++  background: var(--bg-canvas);
++}
++
++.sticky-promote-modal__mode-tab {
++  padding: 4px 10px;
++  font-size: var(--text-xs, 0.75rem);
++  font-weight: 500;
++  border: none;
++  border-radius: var(--radius-sm, 4px);
++  background: transparent;
++  color: var(--fg-secondary);
++  cursor: pointer;
++  transition: background-color 120ms ease, color 120ms ease;
++}
++
++.sticky-promote-modal__mode-tab:hover {
++  color: var(--fg-primary);
++}
++
++.sticky-promote-modal__mode-tab--active {
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  font-weight: 600;
++}
++
++.sticky-promote-modal__rendered-preview {
++  max-height: 280px;
++  overflow-y: auto;
++  padding: var(--space-3, 12px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 6px);
++  border: 1px solid var(--border-subtle);
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++}
++
+ [data-theme="dark"] .sticky-promote-modal {
+   background-color: var(--bg-surface, #1e222a);
+   color: var(--fg-primary, #f1f5f9);
 diff --git a/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx b/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx
 index 09ec516a..514b6926 100644
 --- a/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx

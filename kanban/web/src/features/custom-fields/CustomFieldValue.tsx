@@ -40,18 +40,15 @@ function safeString(val: unknown): string {
 
 /**
  * Pure React GFM renderer for markdown_snippet without dangerouslySetInnerHTML.
- * Strips raw HTML tags and images, then delegates to SafeMarkdownPreview.
+ * Suppresses media and raw HTML at the MDAST level via SafeMarkdownPreview.
  */
 function renderSafeMarkdownSnippet(text: string): ReactNode {
-  const sanitized = text
-    .replace(/<img[^>]*>/gi, '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
-
   return (
     <SafeMarkdownPreview
-      markdown={sanitized}
+      markdown={text}
       className="custom-field-markdown-snippet"
+      disableMedia={true}
+      suppressRawHtml={true}
     />
   );
 }

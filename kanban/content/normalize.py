@@ -48,8 +48,11 @@ HTML_DETECTION_PATTERN = re.compile(
 
 GFM_AUTOLINK_RE = re.compile(r"<(?:https?://[^\s<>]+|mailto:[^\s<>]+)>", re.IGNORECASE)
 HTML_TAG_START_RE = re.compile(r"<[a-zA-Z!/]")
-BARE_LT_RE = re.compile(r"<(?![a-zA-Z!/])")
-DETAILS_OPEN_LINE_RE = re.compile(r"^<details(?:\s+[^>]*)?>$", re.IGNORECASE)
+HTML_TOKEN_RE = re.compile(r"<!--[\s\S]*?(?:-->|$)|<[a-zA-Z!/](?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
+DETAILS_OPEN_LINE_RE = re.compile(
+    r"^(<details(?:\s+[^>]*)?>)\s*(<summary(?:\s+[^>]*)?>.*</summary>)?$",
+    re.IGNORECASE,
+)
 DETAILS_CLOSE_LINE_RE = re.compile(r"^</details>$", re.IGNORECASE)
 SUMMARY_LINE_RE = re.compile(r"^<summary(?:\s+[^>]*)?>.*</summary>$", re.IGNORECASE)
 
@@ -328,6 +331,22 @@ def _make_unique_sentinel(text: str, prefix: str) -> str:
     return candidate
 
 
+def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
+    """Mask bare < and > outside HTML tags/comments while leaving tags intact."""
+    out: list[str] = []
+    last = 0
+    for match in HTML_TOKEN_RE.finditer(text):
+        outside = text[last : match.start()]
+        if outside:
+            out.append(outside.replace("<", lt_token).replace(">", gt_token))
+        out.append(match.group(0))
+        last = match.end()
+    tail = text[last:]
+    if tail:
+        out.append(tail.replace("<", lt_token).replace(">", gt_token))
+    return "".join(out)
+
+
 def _process_markdown_segment(
     segment: str,
 ) -> tuple[str, int, list[str], int]:
@@ -340,24 +359,33 @@ def _process_markdown_segment(
         autolinks: list[str] = []
         autolink_prefix = _make_unique_sentinel(text, "KBAUTOLINK")
         lt_token = _make_unique_sentinel(text, "KBLT")
+        gt_token = _make_unique_sentinel(text, "KBGT")
 
         def _mask_autolink(match: re.Match[str]) -> str:
             idx = len(autolinks)
             autolinks.append(match.group(0))
             return f"{autolink_prefix}{idx}X"
 
-        masked = GFM_AUTOLINK_RE.sub(_mask_autolink, text)
+        current = GFM_AUTOLINK_RE.sub(_mask_autolink, text)
 
-        if HTML_TAG_START_RE.search(masked):
-            masked = BARE_LT_RE.sub(lt_token, masked)
-            pruned, records = prune_hidden_dom(masked)
-            hidden_count += len(records)
-            reasons.extend(r["reason"] for r in records)
-            cleaned = nh3_clean_html(pruned)
-            cleaned = cleaned.replace(lt_token, "<")
+        if HTML_TAG_START_RE.search(current):
+            reformed_tag_re = re.compile(rf"{re.escape(lt_token)}[a-zA-Z!/]")
+            for _ in range(5):
+                masked = _mask_bare_angles(current, lt_token, gt_token)
+                pruned, records = prune_hidden_dom(masked)
+                hidden_count += len(records)
+                reasons.extend(r["reason"] for r in records)
+                cleaned = nh3_clean_html(pruned)
+                has_reformed = bool(reformed_tag_re.search(cleaned))
+                current = cleaned.replace(lt_token, "<").replace(gt_token, ">")
+                if not has_reformed:
+                    break
+            else:
+                current = nh3_clean_html(current)
+
             for idx, link in enumerate(autolinks):
-                cleaned = cleaned.replace(f"{autolink_prefix}{idx}X", link)
-            text = cleaned
+                current = current.replace(f"{autolink_prefix}{idx}X", link)
+            text = current
 
     disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
     return disarmed_text, hidden_count, reasons, disarmed_count
@@ -451,6 +479,34 @@ class _MdNormState:
     total_disarmed: int = 0
 
 
+def _open_details_line(
+    match: re.Match[str],
+    state: _MdNormState,
+    out_lines: list[str],
+    total_reasons: list[str],
+) -> None:
+    """Process an opening <details...>[<summary>...</summary>] line."""
+    raw_open = match.group(1)
+    raw_summary = match.group(2) or ""
+    _, open_records = prune_hidden_dom(f"{raw_open}</details>")
+    if open_records:
+        state.total_hidden += len(open_records)
+        total_reasons.extend(r["reason"] for r in open_records)
+        state.pruned_details_depth = 1
+        return
+    sanitized_open = _sanitize_details_open_tag(raw_open)
+    if not sanitized_open:
+        return
+    state.details_depth += 1
+    cleaned_sum = ""
+    if raw_summary:
+        pruned_sum, sum_records = prune_hidden_dom(raw_summary)
+        state.total_hidden += len(sum_records)
+        total_reasons.extend(r["reason"] for r in sum_records)
+        cleaned_sum = nh3_clean_html(pruned_sum)
+    out_lines.append(f"{sanitized_open}{cleaned_sum}" if cleaned_sum else sanitized_open)
+
+
 def _try_handle_details_line(
     stripped: str,
     state: _MdNormState,
@@ -458,24 +514,19 @@ def _try_handle_details_line(
     total_reasons: list[str],
 ) -> bool:
     """Handle <details>/<summary>/</details> lines; return True if line was consumed."""
+    open_match = (
+        DETAILS_OPEN_LINE_RE.match(stripped) if "</details>" not in stripped.lower() else None
+    )
+
     if state.pruned_details_depth > 0:
-        if DETAILS_OPEN_LINE_RE.match(stripped):
+        if open_match:
             state.pruned_details_depth += 1
         elif DETAILS_CLOSE_LINE_RE.match(stripped):
             state.pruned_details_depth -= 1
         return True
 
-    if DETAILS_OPEN_LINE_RE.match(stripped):
-        pruned_tag, tag_records = prune_hidden_dom(f"{stripped}</details>")
-        if tag_records:
-            state.total_hidden += len(tag_records)
-            total_reasons.extend(r["reason"] for r in tag_records)
-            state.pruned_details_depth = 1
-            return True
-        sanitized_open = _sanitize_details_open_tag(pruned_tag.removesuffix("</details>"))
-        if sanitized_open:
-            state.details_depth += 1
-            out_lines.append(sanitized_open)
+    if open_match:
+        _open_details_line(open_match, state, out_lines, total_reasons)
         return True
 
     if state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped):

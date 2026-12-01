@@ -1,22 +1,32 @@
-# KAN-579 Verification Proof Packet
+# KAN-579 Verification Proof Packet (Round 2 - All 6 RC1 Items Resolved)
 
 - **Ticket:** `KAN-579` (`[KB-MARKDOWN-GFM-UNIFY-AND-NORMALIZE] Fix Broken Markdown Rendering Across Issues, Comments, Docs & Previews`)
 - **Branch:** `feat/KAN-579-gfm-markdown`
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan579-a48201d9`
 
-## Summary of Changes
-1. **Backend (`kanban/content/normalize.py`):**
-   - Removed `|<!--` from `HTML_DETECTION_PATTERN` and updated `_classify_input` so Markdown documents containing HTML comments (`<!-- ... -->`), fenced code blocks (` ``` ` / `~~~`), or inline tags are not misclassified as `"html"`.
-   - Updated `_process_markdown_segment` and `_process_markdown_line_spans` to preserve GFM autolinks (`<https://...>`, `<http://...>`, `<mailto:...>`) and bare `<` / `>` comparisons (`Latency < 5ms`, `> quote`) without emitting `&lt;` / `&gt;` or `''`, while still running `prune_hidden_dom` + `nh3_clean_html` + `disarm_dangerous_markdown_links` on embedded HTML tags.
-   - Added `_try_handle_details_line` and `_sanitize_details_open_tag` in `_normalize_markdown_content` so multi-line `<details><summary>...</summary>...</details>` blocks are preserved intact across lines while hidden-DOM `<details style="display:none">` blocks are pruned completely.
-2. **Frontend Primary Renderer (`SafeMarkdownPreview.tsx`, `activity.css`, `IssueSurface.css`):**
-   - Replaced the regex/line stub in `SafeMarkdownPreview.tsx` with a `unified` + `remark-parse` + `remark-gfm` MDAST-to-React renderer (zero new npm dependencies, zero `dangerouslySetInnerHTML`, zero inline `style={{...}}`).
-   - Supports full GFM: tables with `.safe-md__table-wrap` (`overflow-x: auto`) and `data-align="left|center|right"` CSS attributes, `h1..h6`, `blockquote`, nested `ul`/`ol` and read-only `taskListItem` checkboxes, `mermaid` (`<MermaidBlockView readOnly />`), `svg` (`<SafeSvgFenceBlock />`), `~~~` and backtick fences, `thematicBreak`, `strong`, `emphasis` (`*` & `_`), `delete` (`~~`), `inlineCode`, `link` (GFM autolinks, `isSafeUrl`, `PdfAttachmentCard`, in-app `?gateTranscript=<id>` `pushState`+`popstate` navigation), `image` (`<MediaViewport />`), `break`, and safe `<details><summary>` disclosure blocks.
-   - Removed `white-space: pre-wrap` from `.surface__description` in `IssueSurface.css`.
-3. **Secondary Frontend Surfaces:**
-   - `CustomFieldValue.tsx` (`markdown_snippet`), `StickyPromotePreviewModal.tsx` (Rendered Preview tab), `ReportExportModal.tsx` (MD preview), `OutlineAndVersionsRail.tsx` (version Preview tab + `stripInlineMarkdown`), and `DocMarkdownViewer.tsx` + `DocMarkdownViewer.css` (escaped `\|` & inline-code `` `a | b` `` cells, `data-align`, `h5`/`h6`, nested lists).
-
-## Verification Evidence
-- `docs/qa/KAN-579/unit-test-results.txt`: Backend `pytest` (`167 passed`, `normalize.py` 95%, `html_to_gfm.py` 97%, total 96%) + Frontend `vitest` (`7` files / `174 passed`, `97.46%` stmts / `98.32%` lines).
-- `docs/qa/KAN-579/build-or-typecheck.txt`: `ruff check`, `ruff format --check`, `mypy`, `check_no_dashes.py --all`, `eslint --max-warnings 0`, and `npm --prefix kanban/web run build` all exited `0`.
-- `docs/qa/KAN-579/screenshots/`: 5 zero-mock live Playwright screenshots against local ASGI + PostgreSQL (`FORCE RLS`) (`01-issue-gfm-desktop-light.png`, `02-issue-gfm-desktop-dark.png`, `03-issue-gfm-mobile-light.png`, `04-comment-composer-preview-desktop.png`, `05-docs-center-gfm-desktop.png`), with `0` CSP violations and `0` inline `style` attributes on table cells.
+## Summary of Changes & RC1 Resolutions
+1. **`CustomFieldValue.tsx` (`markdown_snippet`) + `SafeMarkdownPreview.tsx` (`disableMedia` & `suppressRawHtml`):**
+   - Removed the destructive `.replace(/<[^>]+>/g, '')` regex from `CustomFieldValue.tsx` so `<https://...>` autolinks and `Latency < 5ms and throughput > 10k` render intact.
+   - Added `disableMedia?: boolean` and `suppressRawHtml?: boolean` to `SafeMarkdownPreview.tsx` to suppress images, SVG/Mermaid blocks, and raw HTML (`<script>`, `<style>`, `<img onerror=...>`) cleanly at the MDAST level.
+   - Added Vitest unit tests in `CustomFieldValue.test.tsx` proving autolinks and `< / >` comparisons render while `<script>` and images are suppressed.
+2. **Backend `kanban/content/normalize.py` (`&gt;` Preservation, Tag Re-formation Guard & Same-Line `<details><summary>`):**
+   - Added `_mask_bare_angles` in `_process_markdown_segment` to preserve bare `<` and `>` outside HTML tags/comments (e.g., `<b>Throughput</b> > 10k req/s`, `<!-- note --> x > 0`) without `&lt;` / `&gt;` corruption, paired with a bounded re-formation loop so `<<!--x-->img src=x onerror=alert(1)>` and `<<<script>alert(1)</script>>` can never re-form an unsanitized HTML tag after comment stripping.
+   - Updated `DETAILS_OPEN_LINE_RE` and `_open_details_line` / `_try_handle_details_line` to handle `<details><summary>Title</summary>` on the opening line of a multi-line `<details>` block without prematurely auto-closing `<details></details>`, while still pruning hidden-DOM `<details style="display:none">` and hidden `<summary>` blocks.
+   - Added `test_kan579_bare_gt_with_html_and_reformed_tag_xss_guard` in `kanban/tests/content/test_normalize_markdown.py`.
+3. **Styled Secondary Preview Controls (`StickiesGrid.css` & `DocsWorkspaceView.css`):**
+   - Added theme-token CSS rules (zero raw hex, `cssTokensAudit.test.ts` compliant) in `StickiesGrid.css` for `.sticky-promote-modal__label-row`, `.sticky-promote-modal__mode-tabs`, `.sticky-promote-modal__mode-tab`, `.sticky-promote-modal__mode-tab--active`, and `.sticky-promote-modal__rendered-preview`.
+   - Added theme-token CSS rules in `DocsWorkspaceView.css` for `.docs-version-preview__rendered` (`max-height`, `overflow-y: auto`, surface background, border, padding).
+4. **Light-Theme Inline Code Contrast (`activity.css`):**
+   - Replaced hardcoded `rgba(255, 255, 255, 0.08)` on `.safe-md__inline-code` with `background: var(--bg-hover); color: var(--fg-primary); border: 1px solid var(--border-subtle);` (`tokens.css` first `:root` block untouched at 16 declarations).
+5. **`SafeSvgFenceBlock` Single Blob Lifecycle (`SafeMarkdownPreview.tsx`):**
+   - Replaced the duplicate `useMemo` + async microtask `useEffect` in `SafeSvgFenceBlock` with a single `useLayoutEffect` managing one `blob:` URL with deterministic `next.revoke()` cleanup and zero React `act(...)` stderr warnings in Vitest.
+6. **Complete Zero-Mock Live Playwright Visual Proof Suite (`docs/qa/KAN-579/screenshots/`):**
+   - `01-issue-gfm-desktop-light.png` (`1440x900` Light: crisp `.safe-md__inline-code` pills, GFM table with `data-align`, `<https://...>` autolink, `< 5ms`, `> 10k req/s`, task lists, nested list, and `<details><summary>`).
+   - `02-issue-gfm-desktop-dark.png` (`1440x900` Dark).
+   - `03-issue-gfm-mobile-light.png` (`390x844` Mobile).
+   - `04-comment-composer-write-desktop.png` (`1440x900` `CommentComposer` Write mode).
+   - `05-comment-composer-preview-desktop.png` (`1440x900` `CommentComposer` active Preview mode via `[data-testid="comment-tool-raw"]` showing `[data-testid="comment-preview"]` GFM table & task list).
+   - `06-custom-field-markdown-snippet-desktop.png` (`1440x900` Custom Field `markdown_snippet` rendering `<https://example.com/sla>`, `Latency < 5ms`, `throughput > 10k req/s`, and GFM table).
+   - `07-sticky-promote-preview-desktop.png` (`1440x900` `StickyPromotePreviewModal` with styled `Rendered Preview` tab active).
+   - `08-docs-center-gfm-table-desktop.png` (`1440x900` `DocsCenterPage` GFM table + inline-code pills via `DocMarkdownViewer`).
+   - `09-docs-version-preview-gfm-desktop.png` (`1440x900` Project Docs GFM table with `` `a \| b` ``, `Escaped \| Pipe`, alignments, `h5`/`h6`, and `OutlineAndVersionsRail` `v1 Preview` rendered pane).
