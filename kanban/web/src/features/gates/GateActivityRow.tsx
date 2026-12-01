@@ -9,21 +9,57 @@ import './gates.css';
 export interface GateActivityRowProps {
   item: GateActivityItem;
   onJumpToComment?: ((commentId: string) => void) | undefined;
+  onOpenTranscript?: ((executionId: string) => void) | undefined;
 }
 
-export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps): JSX.Element {
+export function GateActivityRow({
+  item,
+  onJumpToComment,
+  onOpenTranscript,
+}: GateActivityRowProps): JSX.Element {
   const [copiedHash, setCopiedHash] = useState(false);
   const payload = item.payload;
   const isRedacted = Boolean(item.actor.redacted);
   const hookName = isRedacted
     ? (item.actor.label ?? 'External Collaborator')
     : (payload.hook_name ?? item.actor.display_name ?? 'Workflow Gate');
-  const harness = payload.harness ?? 'cli: agy -p';
-  const latency =
-    payload.execution_latency_ms !== undefined ? `${String(payload.execution_latency_ms)} ms` : '';
+  const harness = payload.harness_label ?? payload.harness ?? 'cli: agy -p';
+  const rawLatency = payload.execution_latency_ms ?? payload.latency_ms;
+  const latency = rawLatency !== undefined ? `${String(rawLatency)} ms` : '';
   const hash = payload.verdict_sha256 ?? item.row_hash ?? '';
-  const reason = payload.reason ?? 'Transition criteria not satisfied.';
+  const reason = payload.reason ?? payload.reason_preview ?? 'Transition criteria not satisfied.';
   const auditCommentId = payload.audit_comment_id;
+  const executionId = payload.execution_id ?? payload.transition_execution_id;
+  const canOpenTranscript = Boolean(executionId && payload.has_transcript !== false);
+  const toolCallCount = payload.tool_call_count;
+
+  const renderTranscriptLink = (): JSX.Element | null => {
+    if (!canOpenTranscript || !executionId) {
+      return null;
+    }
+    const label =
+      toolCallCount !== undefined && toolCallCount > 0
+        ? `View transcript (${String(toolCallCount)} tools) ->`
+        : 'View transcript ->';
+    return (
+      <button
+        type="button"
+        className="gate-popover__jump-link"
+        data-testid={`view-transcript-btn-${item.id}`}
+        onClick={() => {
+          if (onOpenTranscript) {
+            onOpenTranscript(executionId);
+          } else {
+            window.dispatchEvent(
+              new CustomEvent('kb:open-gate-transcript', { detail: { executionId } })
+            );
+          }
+        }}
+      >
+        {label}
+      </button>
+    );
+  };
 
   const formattedDate = new Date(item.created_at).toLocaleString(undefined, {
     month: 'short',
@@ -32,7 +68,7 @@ export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps)
     minute: '2-digit',
   });
 
-  if (item.event_type === 'GATE_APPROVED') {
+  if (item.event_type === 'GATE_APPROVED' || item.event_type === 'SYNC_HOOK_APPROVED') {
     return (
       <div
         className="gate-activity-row gate-activity-row--approved"
@@ -67,25 +103,30 @@ export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps)
             <div className="gate-activity-row__detail">
               Approved transition {latency ? `in ${latency}` : ''}
             </div>
-            {hash && (
+            {(hash || canOpenTranscript) && (
               <div className="gate-activity-row__actions">
-                <code className="gate-popover__hash-code" data-testid="activity-verdict-hash">
-                  {hash}
-                </code>
-                <button
-                  type="button"
-                  className="gate-popover__copy-btn"
-                  data-testid="activity-copy-hash-btn"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(hash);
-                    setCopiedHash(true);
-                    setTimeout(() => {
-                      setCopiedHash(false);
-                    }, 2000);
-                  }}
-                >
-                  {copiedHash ? 'Copied' : 'Copy Hash'}
-                </button>
+                {hash && (
+                  <>
+                    <code className="gate-popover__hash-code" data-testid="activity-verdict-hash">
+                      {hash}
+                    </code>
+                    <button
+                      type="button"
+                      className="gate-popover__copy-btn"
+                      data-testid="activity-copy-hash-btn"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(hash);
+                        setCopiedHash(true);
+                        setTimeout(() => {
+                          setCopiedHash(false);
+                        }, 2000);
+                      }}
+                    >
+                      {copiedHash ? 'Copied' : 'Copy Hash'}
+                    </button>
+                  </>
+                )}
+                {renderTranscriptLink()}
               </div>
             )}
           </div>
@@ -94,7 +135,11 @@ export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps)
     );
   }
 
-  if (item.event_type === 'GATE_REJECTED' || (item.event_type as string) === 'GATE_VETOED') {
+  if (
+    item.event_type === 'GATE_REJECTED' ||
+    (item.event_type as string) === 'GATE_VETOED' ||
+    item.event_type === 'SYNC_HOOK_REJECTED'
+  ) {
     return (
       <div
         className="gate-activity-row gate-activity-row--rejected"
@@ -125,19 +170,22 @@ export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps)
             <div className="gate-activity-row__detail" data-testid="gate-activity-reason">
               {reason}
             </div>
-            {auditCommentId && onJumpToComment && (
+            {(Boolean((auditCommentId ?? '') !== '' && onJumpToComment) || canOpenTranscript) && (
               <div className="gate-activity-row__actions">
-                <button
-                  type="button"
-                  className="gate-popover__jump-link"
-                  data-testid={`jump-comment-btn-${item.id}`}
-                  aria-label="View audit details"
-                  onClick={() => {
-                    onJumpToComment(auditCommentId);
-                  }}
-                >
-                  View full gate review comment -&gt;
-                </button>
+                {auditCommentId && onJumpToComment && (
+                  <button
+                    type="button"
+                    className="gate-popover__jump-link"
+                    data-testid={`jump-comment-btn-${item.id}`}
+                    aria-label="View audit details"
+                    onClick={() => {
+                      onJumpToComment(auditCommentId);
+                    }}
+                  >
+                    View full gate review comment -&gt;
+                  </button>
+                )}
+                {renderTranscriptLink()}
               </div>
             )}
           </div>
@@ -170,14 +218,82 @@ export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps)
             <div className="gate-activity-row__detail">
               Transition cancelled (ticket changed while gate was running)
             </div>
+            {canOpenTranscript && (
+              <div className="gate-activity-row__actions">{renderTranscriptLink()}</div>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  if (item.event_type === 'GATE_FAIL_OPEN_WARN') {
-    const warningCode = payload.warning_code ?? 'TIMEOUT';
+  if (item.event_type === 'GATE_TIMED_OUT') {
+    return (
+      <div
+        className="gate-activity-row gate-activity-row--rejected"
+        data-testid={`gate-activity-timed-out-${item.id}`}
+      >
+        <div className="gate-activity-row__inner">
+          <EmojiHint
+            kind="warning"
+            variant="tooltip"
+            label={`Gate Timed Out: ${hookName}`}
+            content={payload.error ?? 'Gate execution exceeded its timeout budget.'}
+            testId={`activity-gate-hint-${item.id}`}
+          />
+          <div className="gate-activity-row__body">
+            <div className="gate-activity-row__header">
+              <span className="gate-activity-row__hook">{hookName}</span>
+              {!isRedacted && <span className="gate-activity-row__harness">({harness})</span>}
+              <time dateTime={item.created_at} className="gate-activity-row__time">
+                {formattedDate}
+              </time>
+            </div>
+            <div className="gate-activity-row__detail">
+              Gate timed out ({payload.error ?? 'GATE_TIMEOUT'})
+            </div>
+            {canOpenTranscript && (
+              <div className="gate-activity-row__actions">{renderTranscriptLink()}</div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (item.event_type === 'GATE_CANCELLED') {
+    return (
+      <div
+        className="gate-activity-row gate-activity-row--stale"
+        data-testid={`gate-activity-cancelled-${item.id}`}
+      >
+        <div className="gate-activity-row__inner">
+          <EmojiHint
+            kind="warning"
+            variant="tooltip"
+            label={`Gate Cancelled: ${hookName}`}
+            content="Transition gate was cancelled by an operator."
+            testId={`activity-gate-hint-${item.id}`}
+          />
+          <div className="gate-activity-row__body">
+            <div className="gate-activity-row__header">
+              <span className="gate-activity-row__hook">{hookName}</span>
+              <time dateTime={item.created_at} className="gate-activity-row__time">
+                {formattedDate}
+              </time>
+            </div>
+            <div className="gate-activity-row__detail">Gate cancelled by operator</div>
+            {canOpenTranscript && (
+              <div className="gate-activity-row__actions">{renderTranscriptLink()}</div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (item.event_type === 'GATE_FAIL_OPEN_WARN' || item.event_type === 'HOOK_FAIL_OPEN_WARN') {
+    const warningCode = payload.warning_code ?? payload.error ?? 'TIMEOUT';
     return (
       <div
         className="gate-activity-row gate-activity-row--warn"
@@ -201,6 +317,9 @@ export function GateActivityRow({ item, onJumpToComment }: GateActivityRowProps)
             <div className="gate-activity-row__detail">
               Gate failed open with warning: {warningCode}
             </div>
+            {canOpenTranscript && (
+              <div className="gate-activity-row__actions">{renderTranscriptLink()}</div>
+            )}
           </div>
         </div>
       </div>

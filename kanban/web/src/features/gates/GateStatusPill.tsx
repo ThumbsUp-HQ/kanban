@@ -94,6 +94,7 @@ export interface GateStatusPillProps {
   canCancel?: boolean | undefined;
   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
   onJumpToComment?: ((commentId: string) => void) | undefined;
+  onOpenTranscript?: ((executionId: string) => void) | undefined;
   testId?: string | undefined;
 }
 
@@ -105,6 +106,7 @@ export function GateStatusPill({
   canCancel = false,
   onCancelGate,
   onJumpToComment,
+  onOpenTranscript,
   testId,
 }: GateStatusPillProps): JSX.Element {
   const [copiedHash, setCopiedHash] = useState(false);
@@ -194,6 +196,27 @@ export function GateStatusPill({
             View full gate review comment -&gt;
           </button>
         )}
+        {latestVerdict?.execution_id && (
+          <button
+            type="button"
+            className="gate-popover__jump-link"
+            data-testid="pill-view-transcript-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              const eid = latestVerdict.execution_id;
+              if (!eid) return;
+              if (onOpenTranscript) {
+                onOpenTranscript(eid);
+              } else {
+                window.dispatchEvent(
+                  new CustomEvent('kb:open-gate-transcript', { detail: { executionId: eid } })
+                );
+              }
+            }}
+          >
+            View transcript -&gt;
+          </button>
+        )}
       </div>
     );
 
@@ -242,6 +265,27 @@ export function GateStatusPill({
             {copiedHash ? 'Copied' : 'Copy Hash'}
           </button>
         </div>
+      )}
+      {latestVerdict?.execution_id && (
+        <button
+          type="button"
+          className="gate-popover__jump-link"
+          data-testid="pill-view-transcript-link"
+          onClick={(e) => {
+            e.stopPropagation();
+            const eid = latestVerdict.execution_id;
+            if (!eid) return;
+            if (onOpenTranscript) {
+              onOpenTranscript(eid);
+            } else {
+              window.dispatchEvent(
+                new CustomEvent('kb:open-gate-transcript', { detail: { executionId: eid } })
+              );
+            }
+          }}
+        >
+          View transcript -&gt;
+        </button>
       )}
     </div>
   );

@@ -7,3 +7,4 @@ export * from './useCardSnapBackAnimation';
 export * from './useGateRealtimeSync';
 export * from './GateActivityRow';
 
+export { GateTranscriptModal } from './GateTranscriptModal';

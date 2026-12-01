@@ -21,6 +21,7 @@ from database.models.issues import CommentReaction, Issue, IssueComment
 from database.models.principals import EffectiveResourceAccess, Principal, RoleBinding
 from database.models.projects import Project
 from database.models.spine import ObjectRecord
+from database.models.workflow import WorkflowGateTranscript
 from kanban.api.problems import ProblemException
 from kanban.api.v1.schemas.activity import (
     ActiveCommentSummary,
@@ -158,6 +159,57 @@ def _build_permalink(project_identifier: str, issue_seq: int, comment_id: uuid.U
     """Format canonical permalink URL for an issue comment."""
     ident = project_identifier
     return f"/projects/{ident}/issues/{ident}-{issue_seq}#comment-{comment_id}"
+
+
+async def _hydrate_gate_transcripts(  # noqa: C901
+    session: AsyncSession,
+    items: list[ActivityItemResponse],
+) -> None:
+    """Batch-hydrate execution_id, tool_call_count, has_transcript, and transcript_url."""
+    exec_ids: set[uuid.UUID] = set()
+    for item in items:
+        if item.category != ActivityCategory.AGENT_GATE:
+            continue
+        raw_exec = item.payload.get("execution_id") or item.payload.get("transition_execution_id")
+        if raw_exec is not None:
+            with contextlib.suppress(ValueError, TypeError):
+                exec_ids.add(uuid.UUID(str(raw_exec)))
+
+    if not exec_ids:
+        return
+
+    stmt = select(
+        WorkflowGateTranscript.execution_id,
+        WorkflowGateTranscript.tool_call_count,
+        WorkflowGateTranscript.issue_id,
+    ).where(WorkflowGateTranscript.execution_id.in_(exec_ids))
+    rows = (await session.execute(stmt)).all()
+    transcript_map: dict[uuid.UUID, tuple[int, uuid.UUID]] = {}
+    for exec_id_val, tc_count, issue_id_val in rows:
+        prev_count, _ = transcript_map.get(exec_id_val, (0, issue_id_val))
+        transcript_map[exec_id_val] = (prev_count + int(tc_count or 0), issue_id_val)
+
+    for item in items:
+        if item.category != ActivityCategory.AGENT_GATE:
+            continue
+        raw_exec = item.payload.get("execution_id") or item.payload.get("transition_execution_id")
+        if raw_exec is None:
+            continue
+        try:
+            eid = uuid.UUID(str(raw_exec))
+        except (ValueError, TypeError):
+            continue
+        item.payload["execution_id"] = str(eid)
+        if eid in transcript_map:
+            total_tc, t_issue_id = transcript_map[eid]
+            item.payload["tool_call_count"] = total_tc
+            item.payload["has_transcript"] = True
+            item.payload["transcript_url"] = (
+                f"/api/v1/issues/{t_issue_id}/gate-executions/{eid}/transcript"
+            )
+        else:
+            item.payload.setdefault("tool_call_count", 0)
+            item.payload.setdefault("has_transcript", False)
 
 
 async def _batch_reactions(
@@ -575,6 +627,8 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
             )
         )
 
+    await _hydrate_gate_transcripts(session, items)
+
     next_cursor: str | None = None
     if has_more and page_records:
         last_rec = page_records[-1]
@@ -795,6 +849,8 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 row_hash=row_hash_str,
             )
         )
+
+    await _hydrate_gate_transcripts(session, items)
 
     next_cursor: str | None = None
     if has_more and page_records:

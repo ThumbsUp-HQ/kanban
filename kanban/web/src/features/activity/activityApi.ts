@@ -21,6 +21,7 @@ export interface ActorSummary {
 
 export interface GatePayload {
   readonly hook_name?: string;
+  readonly hook_kind?: string;
   readonly harness?: string;
   readonly harness_label?: string;
   readonly harness_kind?: string;
@@ -31,9 +32,18 @@ export interface GatePayload {
   readonly from_state?: string;
   readonly to_state?: string;
   readonly execution_latency_ms?: number;
+  readonly latency_ms?: number;
   readonly verdict_sha256?: string;
   readonly reason?: string;
+  readonly reason_preview?: string;
   readonly audit_comment_id?: string;
+  readonly warning_code?: string;
+  readonly error?: string;
+  readonly execution_id?: string;
+  readonly transition_execution_id?: string;
+  readonly tool_call_count?: number;
+  readonly has_transcript?: boolean;
+  readonly transcript_url?: string;
 }
 
 export interface CreatorOverridePayload {

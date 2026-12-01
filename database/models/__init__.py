@@ -102,6 +102,7 @@ from database.models.webhooks import (
 )
 from database.models.workflow import (
     DefaultWorkflowHook,
+    WorkflowGateTranscript,
     WorkflowHookInvocation,
     WorkflowTransitionExecution,
     WorkflowTransitionHook,
@@ -204,6 +205,7 @@ __all__ = [
     "WebauthnCredential",
     "WebhookDelivery",
     "WebhookSubscription",
+    "WorkflowGateTranscript",
     "WorkflowHookInvocation",
     "WorkflowState",
     "WorkflowTransitionExecution",

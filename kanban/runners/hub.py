@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kanban.api.problems import ProblemException
+from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
+
 logger: Final = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -176,6 +179,11 @@ class JobToolEventFrame(BaseModel):
     tool_name: str
     duration_ms: int = Field(ge=0)
     status: str
+    call_id: str | None = None
+    turn_index: int = 0
+    args_redacted: dict[str, Any] | None = None
+    output_preview: str | None = None
+    output_bytes: int = 0
 
 
 class JobResultFrame(BaseModel):
@@ -188,7 +196,10 @@ class JobResultFrame(BaseModel):
     status: Literal["ok", "error"] | None = None
     exit_code: int | None = None
     stdout_b64: str | None = None
+    stderr_b64: str | None = None
     error_code: str | None = None
+    messages: list[dict[str, Any]] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 class JobDispatchFrame(BaseModel):
@@ -246,6 +257,7 @@ class RunnerWssHub:
             time_func if time_func is not None else time.monotonic
         )
         self._tool_events: list[dict[str, Any]] = []
+        self._job_tool_events: dict[str, list[dict[str, Any]]] = {}
 
     def set_time_func(self, time_func: Callable[[], float]) -> None:
         """Override clock source for deterministic timeout testing."""
@@ -382,6 +394,13 @@ class RunnerWssHub:
             return
 
         frame_type = data.get("type")
+        if contains_lone_surrogates(data):
+            raise ProblemException(
+                code="INVALID_UTF8_SURROGATE",
+                status=422,
+                title="Invalid UTF-8 Surrogate",
+                detail="Remote runner payload contains lone UTF-16 surrogates.",
+            )
         if frame_type == "heartbeat":
             hb = HeartbeatFrame.model_validate(data)
             runner.last_heartbeat_at = self._time_func()
@@ -397,7 +416,9 @@ class RunnerWssHub:
                 logger.warning(msg)
                 err_code = "CROSS_RUNNER_FORGERY_DETECTED"
                 raise CrossRunnerJobForgeryError(err_code, msg)
-            self._tool_events.append(event.model_dump())
+            scrubbed_event = scrub_transcript_payload(event.model_dump())
+            self._tool_events.append(scrubbed_event)
+            self._job_tool_events.setdefault(event.job_id, []).append(scrubbed_event)
         elif frame_type == "job.result":
             res = JobResultFrame.model_validate(data)
             owner_runner_id = self._job_to_runner.get(res.job_id)
@@ -411,7 +432,13 @@ class RunnerWssHub:
                 raise CrossRunnerJobForgeryError(err_code, msg)
             fut = self._pending_jobs.get(res.job_id)
             if fut and not fut.done():
-                fut.set_result(res.model_dump())
+                dumped = res.model_dump()
+                dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
+                fut.set_result(scrub_transcript_payload(dumped))
+
+    def get_job_tool_events(self, job_id: str) -> list[dict[str, Any]]:
+        """Return scrubbed tool events recorded for a specific remote runner job."""
+        return list(self._job_tool_events.get(job_id, []))
 
     async def _send_frame(self, ws: Any, frame: BaseModel) -> None:  # noqa: ANN401
         """Serialize and send typed frame over WebSocket."""

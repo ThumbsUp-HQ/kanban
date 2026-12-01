@@ -310,22 +310,91 @@ class GateWorker:
                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
                     raw_output = await harness.run(ctx, agent_def)
             except (TimeoutError, ProviderTimeout):
+                if getattr(ctx, "transcript_collector", None) is not None:
+                    tc = ctx.transcript_collector
+                    if tc.outcome_status == "running":
+                        tc.set_outcome("timed_out", is_partial=True, error_code="GATE_TIMEOUT")
+                    await self._invoke_coordinator(
+                        "record_transcript",
+                        execution_id,
+                        hook_id,
+                        tc.to_persisted_fields(
+                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+                        ),
+                    )
                 await self._record_failure(execution_id, hook_id, "GATE_TIMEOUT")
                 return
             except Exception as exc:  # noqa: BLE001
+                if getattr(ctx, "transcript_collector", None) is not None:
+                    tc = ctx.transcript_collector
+                    if tc.outcome_status == "running":
+                        tc.set_outcome(
+                            "error",
+                            is_partial=True,
+                            error_code=getattr(exc, "code", type(exc).__name__),
+                        )
+                    await self._invoke_coordinator(
+                        "record_transcript",
+                        execution_id,
+                        hook_id,
+                        tc.to_persisted_fields(
+                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+                        ),
+                    )
                 await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
                 return
 
             try:
                 result = parse_verdict_output(raw_output, ctx)
+                if getattr(ctx, "transcript_collector", None) is not None:
+                    tc = ctx.transcript_collector
+                    tc.set_outcome(
+                        "approved" if result.decision.decision == "approve" else "rejected",
+                        is_partial=False,
+                    )
+                    await self._invoke_coordinator(
+                        "record_transcript",
+                        execution_id,
+                        hook_id,
+                        tc.to_persisted_fields(
+                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+                        ),
+                    )
                 await self._invoke_coordinator(
                     "record_decision", execution_id, hook_id, result.decision
                 )
             except VerdictParseError as exc:
+                if getattr(ctx, "transcript_collector", None) is not None:
+                    tc = ctx.transcript_collector
+                    tc.set_outcome("error", is_partial=True, error_code=exc.code)
+                    await self._invoke_coordinator(
+                        "record_transcript",
+                        execution_id,
+                        hook_id,
+                        tc.to_persisted_fields(
+                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+                        ),
+                    )
                 await self._record_failure(
                     execution_id, hook_id, exc.code, exc, legacy_append=False
                 )
             except Exception as exc:  # noqa: BLE001
+                if getattr(ctx, "transcript_collector", None) is not None:
+                    tc = ctx.transcript_collector
+                    tc.set_outcome("error", is_partial=True, error_code="VERDICT_MALFORMED")
+                    await self._invoke_coordinator(
+                        "record_transcript",
+                        execution_id,
+                        hook_id,
+                        tc.to_persisted_fields(
+                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+                        ),
+                    )
                 await self._record_failure(execution_id, hook_id, "VERDICT_MALFORMED", exc)
         finally:
             if ctx is not None:

@@ -1,0 +1,105 @@
+{
+  "execution_id": "899258d6-7d3d-4242-9952-55494ce89955",
+  "issue_id": "01a22f58-f3c5-7ba1-a0b5-5ec5405afba6",
+  "issue_key": "TR580-1",
+  "project_id": "01a22f58-f37a-71a0-b984-66a8fe1a994a",
+  "hook_id": null,
+  "hook_name": "Reality Checker",
+  "hook_kind": "agent_interceptor",
+  "harness_kind": "in_app_sdk",
+  "harness_label": "in_app_sdk (gemini/gemini-2.5-flash)",
+  "provider_kind": "gemini",
+  "model_id": "gemini-2.5-flash",
+  "outcome_status": "approved",
+  "is_partial": false,
+  "error_code": null,
+  "prompt_tokens": null,
+  "completion_tokens": null,
+  "turn_count": 1,
+  "tool_call_count": 1,
+  "duration_ms": 145,
+  "harness_metadata": {},
+  "messages": [
+    {
+      "role": "system",
+      "content": "Gate preamble",
+      "turn_index": 0,
+      "recorded_at": "2026-12-01T02:04:48.518037+00:00"
+    }
+  ],
+  "tool_calls": [
+    {
+      "status": "ok",
+      "call_id": "call-repo-1",
+      "tool_name": "repo_read_file",
+      "turn_index": 1,
+      "duration_ms": 12,
+      "output_bytes": 15,
+      "args_redacted": {
+        "path": "kanban/workflows/engine.py",
+        "token": "[REDACTED:KANBAN_KEY]"
+      },
+      "output_preview": "def run(): pass"
+    }
+  ],
+  "transcript_sha256": "1e156ee42ba23231b0cdb4247a25b09f949e1d47988d6cfb13839aa8ec550e74",
+  "started_at": "2026-12-01T02:04:48.518017Z",
+  "completed_at": "2026-12-01T02:04:48.518105Z",
+  "created_at": "2026-12-01T02:04:48.520305Z",
+  "invoking_actor": {
+    "id": "01a22f58-f371-7d34-8012-9ed3534f2a59",
+    "type": "USER",
+    "handle": "@tr_adm",
+    "slug": null,
+    "display_name": "Tr_Adm"
+  },
+  "entries": [
+    {
+      "id": "01a22f58-f408-71bf-9d8d-9c8bce3beb11",
+      "invocation_id": null,
+      "hook_id": null,
+      "hook_name": "Reality Checker",
+      "hook_kind": "agent_interceptor",
+      "harness_kind": "in_app_sdk",
+      "harness_label": "in_app_sdk (gemini/gemini-2.5-flash)",
+      "provider_kind": "gemini",
+      "model_id": "gemini-2.5-flash",
+      "outcome_status": "approved",
+      "is_partial": false,
+      "error_code": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "turn_count": 1,
+      "tool_call_count": 1,
+      "duration_ms": 145,
+      "harness_metadata": {},
+      "messages": [
+        {
+          "role": "system",
+          "content": "Gate preamble",
+          "turn_index": 0,
+          "recorded_at": "2026-12-01T02:04:48.518037+00:00"
+        }
+      ],
+      "tool_calls": [
+        {
+          "status": "ok",
+          "call_id": "call-repo-1",
+          "tool_name": "repo_read_file",
+          "turn_index": 1,
+          "duration_ms": 12,
+          "output_bytes": 15,
+          "args_redacted": {
+            "path": "kanban/workflows/engine.py",
+            "token": "[REDACTED:KANBAN_KEY]"
+          },
+          "output_preview": "def run(): pass"
+        }
+      ],
+      "transcript_sha256": "1e156ee42ba23231b0cdb4247a25b09f949e1d47988d6cfb13839aa8ec550e74",
+      "started_at": "2026-12-01T02:04:48.518017Z",
+      "completed_at": "2026-12-01T02:04:48.518105Z",
+      "created_at": "2026-12-01T02:04:48.520305Z"
+    }
+  ]
+}

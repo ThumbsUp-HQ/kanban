@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import JSONResponse
 
@@ -237,17 +238,28 @@ async def api_transition_ticket(  # noqa: PLR0913, PLR0917
     """Transition an issue state under concurrency and gate hook evaluation."""
     async with timing_floor(floor_ms=25.0):
         await svc.get_issue_or_404(session, caller, issue_key)
-        issue, from_state, target_state, gate_hold = await transition_ticket(
-            session,
-            caller,
-            issue_key,
-            body.to_state,
-            comment_markdown=body.comment_markdown,
-            verification_proof=body.verification_proof,
-            if_match=if_match,
-            fencing_token=body.fencing_token,
-            lease_action=body.lease_action,
-        )
+        try:
+            issue, from_state, target_state, gate_hold = await transition_ticket(
+                session,
+                caller,
+                issue_key,
+                body.to_state,
+                comment_markdown=body.comment_markdown,
+                verification_proof=body.verification_proof,
+                if_match=if_match,
+                fencing_token=body.fencing_token,
+                lease_action=body.lease_action,
+            )
+        except ProblemException as exc:
+            if session.is_active:
+                if exc.code in ("TRANSITION_PENDING", "TRANSITION_HELD"):
+                    await session.rollback()
+                else:
+                    try:
+                        await session.commit()
+                    except SQLAlchemyError:
+                        await session.rollback()
+            raise
 
         if gate_hold is not None:
             await session.commit()
@@ -305,17 +317,28 @@ async def api_complete_work(  # noqa: PLR0913, PLR0917
     """Verify preconditions, complete issue workflow, and record WORK_COMPLETED activity."""
     async with timing_floor(floor_ms=25.0):
         await svc.get_issue_or_404(session, caller, issue_key)
-        issue, from_state, target_state, proof, comment_ref, gate_hold = await complete_work(
-            session,
-            caller,
-            issue_key,
-            body.summary_markdown,
-            body.verification_proof,
-            to_state_ref=body.to_state,
-            if_match=if_match,
-            fencing_token=body.fencing_token,
-            lease_action=body.lease_action,
-        )
+        try:
+            issue, from_state, target_state, proof, comment_ref, gate_hold = await complete_work(
+                session,
+                caller,
+                issue_key,
+                body.summary_markdown,
+                body.verification_proof,
+                to_state_ref=body.to_state,
+                if_match=if_match,
+                fencing_token=body.fencing_token,
+                lease_action=body.lease_action,
+            )
+        except ProblemException as exc:
+            if session.is_active:
+                if exc.code in ("TRANSITION_PENDING", "TRANSITION_HELD"):
+                    await session.rollback()
+                else:
+                    try:
+                        await session.commit()
+                    except SQLAlchemyError:
+                        await session.rollback()
+            raise
 
         if gate_hold is not None:
             await session.commit()

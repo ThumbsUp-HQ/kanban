@@ -13,6 +13,7 @@ import type {
 export interface ActivityEventRowProps {
   readonly item: ActivityItem;
   readonly onJumpToComment?: (commentId: string) => void;
+  readonly onOpenTranscript?: (executionId: string) => void;
 }
 
 export function formatActorName(actor: ActivityItem['actor']): string {
@@ -78,14 +79,27 @@ export function formatEventSummary(item: ActivityItem): string {
       const hookName = typeof payload.hook_name === 'string' ? payload.hook_name : '';
       return `Transition gate pending: ${hookName}`;
     }
-    case 'GATE_APPROVED': {
+    case 'GATE_APPROVED':
+    case 'SYNC_HOOK_APPROVED': {
       const hookName = typeof payload.hook_name === 'string' ? payload.hook_name : '';
       return `Transition gate approved: ${hookName}`;
     }
     case 'GATE_VETOED':
-    case 'GATE_REJECTED': {
+    case 'GATE_REJECTED':
+    case 'SYNC_HOOK_REJECTED': {
       const hookName = typeof payload.hook_name === 'string' ? payload.hook_name : '';
       return `Transition gate vetoed: ${hookName}`;
+    }
+    case 'GATE_TIMED_OUT': {
+      const hookName = typeof payload.hook_name === 'string' ? payload.hook_name : '';
+      return `Transition gate timed out: ${hookName}`;
+    }
+    case 'GATE_CANCELLED':
+      return 'Transition gate cancelled';
+    case 'GATE_FAIL_OPEN_WARN':
+    case 'HOOK_FAIL_OPEN_WARN': {
+      const hookName = typeof payload.hook_name === 'string' ? payload.hook_name : '';
+      return `Transition gate fail-open warning: ${hookName}`;
     }
     default:
       return item.event_type.toLowerCase().replace(/_/g, ' ');
@@ -95,6 +109,7 @@ export function formatEventSummary(item: ActivityItem): string {
 export function ActivityEventRow({
   item,
   onJumpToComment,
+  onOpenTranscript,
 }: ActivityEventRowProps): JSX.Element {
   const [copiedHash, setCopiedHash] = useState(false);
   const payload: Record<string, unknown> = (item.payload ?? {}) as Record<string, unknown>;
@@ -157,12 +172,14 @@ export function ActivityEventRow({
     );
   }
 
-  // Render Gate Approved
-  if (item.event_type === 'GATE_APPROVED') {
+  // Render Gate Approved (async or sync)
+  if (item.event_type === 'GATE_APPROVED' || item.event_type === 'SYNC_HOOK_APPROVED') {
     const gp = payload as GatePayload;
     const hookName = gp.hook_name ?? 'Workflow Gate';
     const latency = gp.execution_latency_ms !== undefined ? `${String(gp.execution_latency_ms)} ms` : '';
     const hash = gp.verdict_sha256 ?? item.row_hash ?? '';
+    const execId = gp.execution_id ?? gp.transition_execution_id;
+    const canTranscript = Boolean(execId && gp.has_transcript !== false);
     const tooltipContent = (
       <div className="gate-tooltip">
         <div className="gate-tooltip__header">
@@ -201,6 +218,24 @@ export function ActivityEventRow({
           <span className="event-row__summary">
             approved transition {latency ? `in ${latency}` : ''}
           </span>
+          {canTranscript && execId && (
+            <button
+              type="button"
+              className="event-row__jump-link"
+              data-testid={`activity-view-transcript-${item.id}`}
+              onClick={() => {
+                if (onOpenTranscript) {
+                  onOpenTranscript(execId);
+                } else {
+                  window.dispatchEvent(
+                    new CustomEvent('kb:open-gate-transcript', { detail: { executionId: execId } })
+                  );
+                }
+              }}
+            >
+              View transcript -&gt;
+            </button>
+          )}
           <time dateTime={item.created_at} className="event-row__time">
             {formattedDate}
           </time>
@@ -209,12 +244,24 @@ export function ActivityEventRow({
     );
   }
 
-  // Render Gate Vetoed
-  if (item.event_type === 'GATE_VETOED' || item.event_type === 'GATE_REJECTED') {
+  // Render Gate Vetoed / Rejected / Timed Out
+  if (
+    item.event_type === 'GATE_VETOED' ||
+    item.event_type === 'GATE_REJECTED' ||
+    item.event_type === 'SYNC_HOOK_REJECTED' ||
+    item.event_type === 'GATE_TIMED_OUT'
+  ) {
     const gp = payload as GatePayload;
     const hookName = gp.hook_name ?? 'Workflow Gate';
-    const reason = gp.reason ?? 'Transition criteria not satisfied.';
+    const reason =
+      gp.reason ??
+      gp.reason_preview ??
+      (item.event_type === 'GATE_TIMED_OUT'
+        ? `Gate timed out (${gp.error ?? 'GATE_TIMEOUT'})`
+        : 'Transition criteria not satisfied.');
     const auditCommentId = gp.audit_comment_id;
+    const execId = gp.execution_id ?? gp.transition_execution_id;
+    const canTranscript = Boolean(execId && gp.has_transcript !== false);
 
     const tooltipContent = (
       <div className="gate-tooltip gate-tooltip--vetoed">
@@ -260,6 +307,24 @@ export function ActivityEventRow({
               onClick={() => { onJumpToComment?.(auditCommentId); }}
             >
               View audit details
+            </button>
+          )}
+          {canTranscript && execId && (
+            <button
+              type="button"
+              className="event-row__jump-link"
+              data-testid={`activity-view-transcript-${item.id}`}
+              onClick={() => {
+                if (onOpenTranscript) {
+                  onOpenTranscript(execId);
+                } else {
+                  window.dispatchEvent(
+                    new CustomEvent('kb:open-gate-transcript', { detail: { executionId: execId } })
+                  );
+                }
+              }}
+            >
+              View transcript -&gt;
             </button>
           )}
           <time dateTime={item.created_at} className="event-row__time">

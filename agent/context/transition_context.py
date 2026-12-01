@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
+from agent.context.transcript_collector import TranscriptCollector
 from database.models.prose import UNTRUSTED_PROVENANCE_TIERS
 from kanban.security.scrubber import scrub_text
 
@@ -159,6 +160,7 @@ class RenderedContext:
     allowed_mutable_fields: frozenset[str]
     repo_context: RepoContext | None = None
     mcp_access: McpAccess | None = None
+    transcript_collector: TranscriptCollector | None = None
 
     def destroy(self) -> None:
         """Securely zeroize ephemeral token bytes in mutable memory."""
@@ -500,6 +502,12 @@ def build_transition_context(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     sha256 = hashlib.sha256(yaml_bytes).hexdigest()
 
+    collector = TranscriptCollector()
+    collector.bind_secrets(
+        ephemeral_token=ephemeral_bytearray,
+        verdict_nonce=verdict_nonce,
+    )
+
     return RenderedContext(
         yaml_bytes=yaml_bytes,
         sha256=sha256,
@@ -509,4 +517,5 @@ def build_transition_context(  # noqa: C901, PLR0912, PLR0913, PLR0915
         allowed_mutable_fields=allowed_mutable,
         repo_context=repo_context,
         mcp_access=mcp_access,
+        transcript_collector=collector,
     )
