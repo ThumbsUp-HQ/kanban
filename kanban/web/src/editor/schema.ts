@@ -36,6 +36,8 @@ export function isAllowedUri(uri: string | null | undefined): boolean {
     // Relative path. Disallow protocol-relative '//'
     return !trimmed.startsWith('//');
   }
+  // CASCADING CONTRACT [URI-02]: Preserve canonical attachment://att_<uuid>, legacy attachment://<uuid>,
+  // and relative /api/v1/attachments/<uuid> URIs in ProseMirror documents.
   const lower = trimmed.toLowerCase();
   return (
     lower.startsWith('https://') ||

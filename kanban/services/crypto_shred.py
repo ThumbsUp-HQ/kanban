@@ -88,6 +88,7 @@ def seal_activity_payload(
 
     """
     kek = resolve_kek_provider(kek_provider=kek_provider)
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for crypto-shreddable activity payloads.
     aad = f"{workspace_id}|{activity_id}|{event_type}".encode()
     aad_sha256 = hashlib.sha256(aad).digest()
 

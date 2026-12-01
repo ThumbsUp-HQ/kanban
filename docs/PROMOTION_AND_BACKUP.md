@@ -38,19 +38,20 @@ Inside the standalone container or host environment, export an encrypted backup 
 # Set secure 256-bit backup key or passphrase file
 export KB_BACKUP_KEY="base64url-encoded-32-byte-key"
 
-# Create atomic encrypted backup bundle with secrets carryover
+# Create atomic encrypted backup bundle with secrets carryover and attachment/icon blobs
 kanban-ctl backup create \
-  --out /var/lib/kanban/backups/promotion-cutover.kbbak \
+  --out /var/lib/kanban/data/backups/promotion-cutover.kbbak \
   --db-url "postgresql://postgres@/kanban?host=/var/run/postgresql" \
   --include-secrets \
-  --keyring /var/lib/kanban/data/secrets/keyring.json
+  --keyring /var/lib/kanban/data/secrets/keyring.json \
+  --attachments-dir /var/lib/kanban/data/attachments
 ```
 
-Verify archive cryptographic integrity, framing, and pgdump checksum prior to stopping standalone services:
+Verify archive cryptographic integrity, framing, pgdump checksum, and attachment index SHA-256 prior to stopping standalone services:
 
 ```bash
 kanban-ctl backup verify \
-  --in /var/lib/kanban/backups/promotion-cutover.kbbak
+  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak
 ```
 
 ### Step 2: Export Multi-Container Production Bundle
@@ -76,12 +77,13 @@ cd /opt/kanban-prod
 docker compose up -d postgres valkey
 ```
 
-Execute lossless restore from the encrypted backup archive into external PostgreSQL 16:
+Execute lossless restore from the encrypted backup archive into external PostgreSQL 16 and the persistent `attachments_data` volume:
 
 ```bash
 kanban-ctl restore \
-  --in /var/lib/kanban/backups/promotion-cutover.kbbak \
+  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
   --target-db-url "postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/kanban" \
+  --restore-attachments-dir /var/lib/kanban/data/attachments \
   --confirm-overwrite
 ```
 
@@ -146,3 +148,26 @@ The decrypted stream represents a deterministic POSIX tar archive containing:
    - Tenant isolation: `FORCE ROW LEVEL SECURITY` is verified active on all public tenant tables.
 4. **Network Segmentation:**
    The exported `docker-compose.yml` places `mcp-server` strictly on `app_net`, preventing direct route or access to `data_net`. Persistence networks (`data_net`, `sandbox_net`) are marked `internal: true`.
+
+---
+
+## 6. Cascading Storage, Persisted URI, and Key-Derivation Contracts
+
+All persistent storage roots, database-stored URI schemas, and cryptographic derivation domains are codified in `kanban/storage_contracts.py` and enforced at startup (`kanban/ops/storage_audit.py`) and in CI (`kanban/tests/contracts/test_storage_and_url_contracts.py`):
+
+| Contract ID | Canonical Target / Pattern | Legacy / Alias Env Vars | Cascading Impact If Altered Without Migration |
+|---|---|---|---|
+| `STOR-01` | `/var/lib/kanban/data` (`kanban_data`) | `KB_DATA_DIR`, `KANBAN_DATA_DIR` | Standalone parent root for `pgdata`, blobs, mirrors, backups, imports, and `secrets/keyring.json`. |
+| `STOR-02` | `/var/lib/kanban/data/attachments` (`attachments_data`) | `KANBAN_ATTACHMENT_DIR`, `KANBAN_ATTACHMENTS_DIR`, `KB_ATTACHMENT_DIR` | Content-addressed `sha256/aa/bb/<64hex>` blobs for attachments, workspace/project icons, and user avatars. |
+| `STOR-03` | `/var/lib/kanban/data/git-mirrors` (`git_mirrors_data`) | `KANBAN_REPO_MIRROR_DIR`, `KANBAN_GIT_MIRRORS_DIR`, `KB_GIT_MIRRORS_DIR` | Bare git mirrors shared between `kanban-api` and `agent-runtime` for transition gate inspection. |
+| `STOR-04` | `/var/lib/kanban/data/backups` (`backups_data`) | `KB_BACKUP_DIR`, `KANBAN_BACKUP_DIR` | Encrypted `.kbbak`/`.kbkp` snapshots and automated backup retention metadata. |
+| `STOR-05` | `/var/lib/kanban/data/imports` (`imports_data`) | `KANBAN_IMPORTS_DIR`, `KB_IMPORTS_DIR` | Staged Plane, Jira, GitHub, and Linear import bundles referenced by `bundle_name`. |
+| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `KANBAN_KEYRING_FILE`, `KB_KEYRING_PATH` | Root symmetric keys (`MASTER_KEK`, `KB_AUTH_PEPPER`, `SESSION_HMAC_KEY`); NEVER regenerate `MASTER_KEK` or `KB_AUTH_PEPPER` on database restore. |
+| `STOR-07` | `/run/kanban` (`tmpfs`) | `KB_RUN_DIR`, `KB_STANDALONE_STATUS_PATH`, `KB_SETUP_TOKEN_FILE` | Ephemeral runtime Unix sockets, `standalone_status.json`, and first-boot `setup_token`. |
+| `STOR-08` | `/var/lib/kanban-runner` (`runner_state_data`) | `KB_RUNNER_STATE_DIR`, `KB_RUNNER_CONFIG` | Enrolled mTLS client private key, certificate, CA bundle, and `runner.toml` for `agent-runner`. |
+| `URI-01` | `^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$` | - | Immutable blob storage key enforced by PostgreSQL `CHECK` constraints and `LocalFilesystemBlobStore`. |
+| `URI-02` | `attachment://att_<uuid>` | `attachment://<uuid>`, `/api/v1/attachments/<uuid>` | Embedded Markdown attachment references; sanitizers and `mediaUrlResolver` preserve all 3 historical forms. |
+| `URI-03` | `/api/v1/{workspaces\|projects}/{id}/icon?v={sha12}` | `/api/v1/users/{id}/avatar?v={sha12}` | Cache-busted entity icon and avatar endpoints served with `Content-Security-Policy: default-src 'none'; sandbox`. |
+| `URI-04` | `<effective_rp_id>` | `KB_WEBAUTHN_RP_ID`, `KANBAN_WEBAUTHN_RP_ID` | WebAuthn Relying Party ID; changing `rp_id` permanently invalidates all enrolled FIDO2 passkeys. |
+| `CRYP-01..04` | `b"kanban/" + purpose` & bound AES-GCM `AAD` | - | Frozen HKDF-SHA256 `purpose` and AES-256-GCM `AAD` KAT vectors for `MASTER_KEK`, `KB_AUTH_PEPPER`, and `SESSION_HMAC_KEY`. |
+

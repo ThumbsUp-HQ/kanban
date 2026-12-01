@@ -6,9 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, status
@@ -25,6 +23,7 @@ from kanban.importer.jira_importer import JiraImporter
 from kanban.importer.linear_importer import LinearImporter
 from kanban.importer.plane_client import PlaneClient, PlaneClientError
 from kanban.importer.plane_importer import ImportDiffReport, ImportIntegrityError, PlaneImporter
+from kanban.storage_contracts import resolve_attachments_dir, resolve_imports_dir
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +61,7 @@ class AdminPlaneImportRequest(BaseModel):
     )
 
 
-def _resolve_bundle_path(bundle_name: str) -> Path:
+def _resolve_bundle_path(bundle_name: str) -> Any:  # noqa: ANN401
     """Validate bundle name preventing traversal and resolve in imports root."""
     if (
         not SAFE_BUNDLE_NAME_RE.match(bundle_name)
@@ -77,7 +76,8 @@ def _resolve_bundle_path(bundle_name: str) -> Path:
             detail="Bundle name must be a simple alphanumeric token without path separators.",
         )
 
-    base_dir = Path(os.environ.get("KANBAN_IMPORTS_DIR", "/var/lib/kanban/imports")).resolve()
+    # CASCADING CONTRACT [STOR-05]: Resolve import bundles under unified canonical imports root.
+    base_dir = resolve_imports_dir().resolve()
     target_path = (base_dir / bundle_name).resolve()
 
     if not str(target_path).startswith(str(base_dir)):
@@ -196,9 +196,11 @@ async def import_plane_bundle(
 
     importer_caller = await _resolve_target_context(session, caller, req.workspace_slug)
 
+    # CASCADING CONTRACT [STOR-02]: Persist imported Plane blobs in canonical attachments_dir.
     importer = PlaneImporter(
         session=session,
         caller=importer_caller,
+        blob_store_root=resolve_attachments_dir(),
         user_map=req.user_map,
     )
 

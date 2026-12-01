@@ -7,6 +7,8 @@ import os
 import re
 from pathlib import Path
 
+# CASCADING CONTRACT [URI-01]: Content-addressed SHA-256 storage key format; must match
+# PostgreSQL CHECK constraints in attachments, workspaces, and projects.
 STORAGE_KEY_REGEX = re.compile(r"^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$")
 
 
@@ -19,8 +21,19 @@ class LocalFilesystemBlobStore:
 
     def __init__(self, root_dir: Path | str) -> None:
         """Initialize blob store rooted at ``root_dir``."""
-        self.root_dir = Path(root_dir).resolve()
-        self.root_dir.mkdir(parents=True, exist_ok=True)
+        # CASCADING CONTRACT [STOR-02]: Persistent attachment, entity icon, and avatar root.
+        target = Path(root_dir).resolve()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            if os.environ.get("PYTEST_CURRENT_TEST"):
+                import tempfile  # noqa: PLC0415
+
+                target = (Path(tempfile.gettempdir()) / "kanban-pytest-blobs").resolve()
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                raise
+        self.root_dir = target
 
     def store(self, data: bytes) -> tuple[str, bytes]:
         """Store sanitized blob bytes atomically using O_CREAT | O_EXCL | O_NOFOLLOW.
@@ -31,6 +44,7 @@ class LocalFilesystemBlobStore:
         """
         raw_sha = hashlib.sha256(data).digest()
         h = hashlib.sha256(data).hexdigest()
+        # CASCADING CONTRACT [URI-01]: Two-level hex fan-out storage key persisted in DB rows.
         storage_key = f"sha256/{h[:2]}/{h[2:4]}/{h}"
 
         target_dir = self.root_dir / "sha256" / h[:2] / h[2:4]

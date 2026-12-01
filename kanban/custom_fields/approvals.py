@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 AAL2_MIN_LEVEL: Final[int] = 2
 AAL2_FRESHNESS_SECONDS: Final[int] = 900
+# CASCADING CONTRACT [CRYP-02]: Frozen KB_AUTH_PEPPER HKDF purpose for custom field approvals.
 HMAC_PURPOSE: Final[str] = "custom-field-approval/v1"
 SHA256_BYTE_LEN: Final[int] = 32
 

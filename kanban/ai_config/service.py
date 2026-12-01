@@ -105,6 +105,7 @@ def build_ai_provider_aad(
     provider_kind: str,
 ) -> bytes:
     """Construct canonical Additional Authenticated Data (AAD) for provider row binding."""
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for ai_provider_configs API keys.
     return f"{config_id}|{workspace_id}|{provider_kind}".encode()
 
 

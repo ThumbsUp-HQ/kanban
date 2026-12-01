@@ -7,7 +7,6 @@ from __future__ import annotations
 import email
 import email.message
 import hashlib
-import os
 from typing import TYPE_CHECKING, Final, Literal
 
 from starlette.responses import Response
@@ -20,6 +19,7 @@ from kanban.attachments.raster import (
 from kanban.attachments.sniff import MEDIA_TYPE_TO_DEFAULT_EXT, sniff_media_type
 from kanban.attachments.storage import LocalFilesystemBlobStore
 from kanban.content.icon_validator import validate_icon_emoji
+from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
     import uuid
@@ -40,7 +40,8 @@ def get_blob_store(request: Request) -> LocalFilesystemBlobStore:
         request.app.state, "attachment_blob_store", None
     )
     if blob_store is None:
-        root_dir = os.environ.get("KANBAN_ATTACHMENT_DIR", "/tmp/kanban-attachments")  # noqa: S108
+        # CASCADING CONTRACT [STOR-02]: Entity icons share canonical content-addressed blob root.
+        root_dir = resolve_attachments_dir(settings=getattr(request.app.state, "settings", None))
         blob_store = LocalFilesystemBlobStore(root_dir)
         request.app.state.attachment_blob_store = blob_store
     return blob_store
@@ -62,6 +63,7 @@ def build_entity_icon_url(
     icon_sha256: bytes | memoryview | None,
 ) -> str | None:
     """Build cache-busted icon endpoint URL when ``icon_type == 'image'``, else ``None``."""
+    # CASCADING CONTRACT [URI-03]: Canonical entity icon serving route with ?v=<sha12> cache buster.
     if icon_type != "image":
         return None
     if icon_sha256 is not None:

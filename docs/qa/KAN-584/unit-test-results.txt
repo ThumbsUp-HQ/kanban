@@ -1,0 +1,318 @@
+=== 1. Backend Verification Suites (pytest) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 99 items
+
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [  1%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [  2%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [  3%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [  4%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [  5%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [  6%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [  7%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [  8%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [  9%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 10%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [ 11%]
+kanban/tests/api/test_system_status.py::test_case_1_system_status_admin_full_fields_and_member_redaction PASSED [ 12%]
+kanban/tests/api/test_system_status.py::test_case_1b_missing_status_file_defaults_to_production_multi_container PASSED [ 13%]
+kanban/tests/api/test_system_status.py::test_case_2_standalone_encrypted_backup_and_zero_shell PASSED [ 14%]
+kanban/tests/api/test_system_status.py::test_case_3_compose_export_secret_audit_and_network_topology PASSED [ 15%]
+kanban/tests/api/test_system_status.py::test_case_4_backup_encryption_and_decryption_edge_cases PASSED [ 16%]
+kanban/tests/api/test_system_status.py::test_case_5_run_pg_dump_execution_and_errors PASSED [ 17%]
+kanban/tests/api/test_system_status.py::test_case_6_standalone_status_edge_cases PASSED [ 18%]
+kanban/tests/api/test_system_status.py::test_case_7_api_backup_error_branches PASSED [ 19%]
+kanban/tests/api/test_system_status.py::test_case_8_backup_schedule_and_snapshots_api PASSED [ 20%]
+kanban/tests/api/test_system_status.py::test_case_9_backup_verify_and_restore_api PASSED [ 21%]
+kanban/tests/api/test_system_status.py::test_assert_admin_routes_protected_compliance PASSED [ 22%]
+kanban/tests/api/test_system_status.py::test_system_status_workspace_air_gap_sqlalchemy_error PASSED [ 23%]
+kanban/tests/api/test_system_status.py::test_run_backup_now_ops_socket_oserror_fallback PASSED [ 24%]
+kanban/tests/api/test_system_status.py::test_restore_backup_ops_socket_engine_dispose PASSED [ 25%]
+kanban/tests/api/test_system_status.py::test_require_server_admin_forbidden PASSED [ 26%]
+kanban/tests/ops/test_compose_export.py::test_compose_export_with_keyring_carryover PASSED [ 27%]
+kanban/tests/ops/test_compose_export.py::test_compose_export_without_keyring PASSED [ 28%]
+kanban/tests/ops/test_backup_restore.py::test_positive_standalone_to_production_roundtrip PASSED [ 29%]
+kanban/tests/ops/test_backup_restore.py::test_restore_non_empty_database_safety PASSED [ 30%]
+kanban/tests/ops/test_backup_restore.py::test_cli_secret_hygiene_and_commands PASSED [ 31%]
+kanban/tests/ops/test_scheduled_backup.py::test_scheduled_backup_config_defaults PASSED [ 32%]
+kanban/tests/ops/test_scheduled_backup.py::test_get_and_update_backup_schedule PASSED [ 33%]
+kanban/tests/ops/test_scheduled_backup.py::test_list_and_prune_backups PASSED [ 34%]
+kanban/tests/standalone/test_compose_export.py::test_compose_export_with_keyring_carryover PASSED [ 35%]
+kanban/tests/standalone/test_compose_export.py::test_compose_export_without_keyring PASSED [ 36%]
+kanban/tests/standalone/test_compose_export.py::test_compose_export_nonexistent_or_corrupt_keyring PASSED [ 37%]
+kanban/tests/standalone/test_entrypoint_env.py::test_passthrough_env_vars_includes_attachment_dir PASSED [ 38%]
+kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_attachment_dir_default PASSED [ 39%]
+kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_attachment_dir_override PASSED [ 40%]
+kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_kb_ops_sock_and_no_migrator_url PASSED [ 41%]
+kanban/tests/standalone/test_entrypoint_env.py::test_attachments_directory_permissions_and_ownership PASSED [ 42%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_unknown_op PASSED [ 43%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_restricted_path PASSED [ 44%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_not_found PASSED [ 45%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_pg_dump_raw PASSED [ 46%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_backup_success PASSED [ 47%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_scheduled_backup_success PASSED [ 48%]
+kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_server_lifecycle_and_rpc PASSED [ 49%]
+kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_export_service_dump PASSED [ 50%]
+kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_system_status_endpoints PASSED [ 51%]
+kanban/tests/standalone/test_entrypoint_env.py::test_log_phase PASSED    [ 52%]
+kanban/tests/standalone/test_entrypoint_env.py::test_run_as_postgres_helpers PASSED [ 53%]
+kanban/tests/standalone/test_entrypoint_env.py::test_initialize_cluster PASSED [ 54%]
+kanban/tests/standalone/test_entrypoint_env.py::test_start_and_stop_postgres PASSED [ 55%]
+kanban/tests/standalone/test_entrypoint_env.py::test_database_bootstrap_and_migrations PASSED [ 56%]
+kanban/tests/standalone/test_entrypoint_env.py::test_process_lifecycle_helpers PASSED [ 57%]
+kanban/tests/standalone/test_entrypoint_env.py::test_entrypoint_main_flows PASSED [ 58%]
+kanban/tests/standalone/test_entrypoint_env.py::test_resolve_status_path PASSED [ 59%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_portable_bundle_determinism PASSED [ 60%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_portable_bundle_secret_scrubbing PASSED [ 61%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_export_to_file PASSED [ 62%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_serialize_value_and_format_helpers PASSED [ 63%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_export_portable_workspace_api PASSED [ 64%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_cli_portable_export PASSED [ 65%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_exporter_missing_workspace PASSED [ 66%]
+tests/deploy/test_dockerfile_agent_runner.py::test_dockerfile_agent_runner_stage PASSED [ 67%]
+tests/deploy/test_dockerfile_agent_runner.py::test_dockerfile_runtime_slim_git_and_ca_certificates PASSED [ 68%]
+tests/deploy/test_dockerfile_agent_runner.py::test_docker_compose_runner_reference_spec PASSED [ 69%]
+tests/deploy/test_standalone_entrypoint.py::test_case_1_first_boot PASSED [ 70%]
+tests/deploy/test_standalone_entrypoint.py::test_case_2_warm_boot_skips_initdb PASSED [ 71%]
+tests/deploy/test_standalone_entrypoint.py::test_case_2_external_db_mode PASSED [ 72%]
+tests/deploy/test_standalone_entrypoint.py::test_case_3_security_configuration PASSED [ 73%]
+tests/deploy/test_standalone_entrypoint.py::test_trusted_proxies_passthrough_and_uvicorn_non_wildcard PASSED [ 74%]
+tests/deploy/test_standalone_entrypoint.py::test_setup_token_file_passthrough PASSED [ 75%]
+tests/deploy/test_standalone_entrypoint.py::test_case_4_non_root_uid_exits_78 PASSED [ 76%]
+tests/deploy/test_standalone_entrypoint.py::test_case_4_pg_start_timeout_exits_70 PASSED [ 77%]
+tests/deploy/test_standalone_entrypoint.py::test_case_4_migration_failure_exits_70 PASSED [ 78%]
+tests/deploy/test_standalone_entrypoint.py::test_case_5_shutdown_uvicorn_escalates_to_sigkill PASSED [ 79%]
+tests/deploy/test_standalone_entrypoint.py::test_case_5_shutdown_uvicorn_clean_exit PASSED [ 80%]
+tests/deploy/test_standalone_entrypoint.py::test_case_5_shutdown_uvicorn_already_dead PASSED [ 81%]
+tests/deploy/test_standalone_entrypoint.py::test_case_5_supervisor_detects_postmaster_death PASSED [ 82%]
+tests/deploy/test_standalone_entrypoint.py::test_signal_handler_clean_exit PASSED [ 83%]
+tests/deploy/test_standalone_entrypoint.py::test_log_phase PASSED        [ 84%]
+tests/deploy/test_standalone_entrypoint.py::test_initialize_cluster_called_process_error PASSED [ 85%]
+tests/deploy/test_standalone_entrypoint.py::test_bootstrap_database_creates_database_when_missing PASSED [ 86%]
+tests/deploy/test_standalone_entrypoint.py::test_keyring_error_exits_78 PASSED [ 87%]
+tests/deploy/test_standalone_entrypoint.py::test_bootstrap_database_with_keyring PASSED [ 88%]
+tests/deploy/test_standalone_entrypoint.py::test_run_as_postgres_real_wrapper PASSED [ 89%]
+tests/deploy/test_standalone_entrypoint.py::test_warm_boot_stale_alembic_digest_runs_migrations PASSED [ 90%]
+tests/deploy/test_standalone_entrypoint.py::test_ensure_backup_grants_executes_alembic_version_grant PASSED [ 91%]
+tests/deploy/test_standalone_entrypoint.py::test_first_boot_chown_oserror_handled PASSED [ 92%]
+tests/deploy/test_standalone_entrypoint.py::test_first_boot_run_kanban_mkdir_oserror_handled PASSED [ 93%]
+tests/deploy/test_standalone_entrypoint.py::test_warm_boot_concurrent_uvicorn_and_postgres PASSED [ 94%]
+tests/deploy/test_standalone_entrypoint.py::test_warm_boot_keyring_error_exits_78 PASSED [ 95%]
+tests/deploy/test_standalone_entrypoint.py::test_ensure_backup_grants_handles_exception PASSED [ 96%]
+tests/deploy/test_standalone_entrypoint.py::test_supervisor_loop_healthy_poll PASSED [ 97%]
+tests/deploy/test_standalone_entrypoint.py::test_compute_migrations_digest_branches PASSED [ 98%]
+tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
+  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 99 passed, 1 warning in 46.71s ========================
+BACKEND_KANBAN_PYTEST_EXIT_CODE=0
+
+=== 2. Agent Runner & Mirror Alignment Suites (pytest) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 74 items
+
+agent/tests/remote_runner/test_config_and_enroll.py::test_runner_config_defaults_and_validation PASSED [  1%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_key_permissions_validation PASSED [  2%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_load_runner_config PASSED [  4%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_cli_token_cmdline_secrecy PASSED [  5%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_enroll_runner_flow PASSED [  6%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_cli_subcommands_dispatch PASSED [  8%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_runner_config_url_without_scheme PASSED [  9%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_write_secure_file_error_cleanup PASSED [ 10%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_run_daemon_lifecycle PASSED [ 12%]
+agent/tests/remote_runner/test_config_and_enroll.py::test_main_cli_error_branches PASSED [ 13%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_e2e_mtls_loopback_and_dispatch PASSED [ 14%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_tls12_server_rejected PASSED [ 16%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78 PASSED [ 17%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_job_cancel_under_250ms PASSED [ 18%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_transient_disconnect_and_backoff PASSED [ 20%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_key_permissions_refusal PASSED [ 21%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_ssl_context_variations PASSED [ 22%]
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_internal_branches PASSED [ 24%]
+agent/tests/remote_runner/test_executor.py::test_executor_banned_cli_flag_defense_in_depth PASSED [ 25%]
+agent/tests/remote_runner/test_executor.py::test_executor_repo_mount_verification PASSED [ 27%]
+agent/tests/remote_runner/test_executor.py::test_executor_tool_event_streaming_and_token_zeroization PASSED [ 28%]
+agent/tests/remote_runner/test_executor.py::test_executor_cli_pipe_invocation PASSED [ 29%]
+agent/tests/remote_runner/test_executor.py::test_executor_execution_failure_error_code PASSED [ 31%]
+agent/tests/test_remote_runner.py::test_runner_config_toml_loading PASSED [ 32%]
+agent/tests/test_remote_runner.py::test_enroll_runner_persists_ca_pem_0600_and_runner_toml PASSED [ 33%]
+agent/tests/test_remote_runner.py::test_daemon_signs_pop_challenge_automatically PASSED [ 35%]
+agent/tests/test_remote_runner.py::test_daemon_full_pop_handshake_flow PASSED [ 36%]
+agent/tests/test_remote_runner.py::test_default_runner_state_dir_env_override PASSED [ 37%]
+agent/tests/test_remote_runner.py::test_default_runner_state_dir_root PASSED [ 39%]
+agent/tests/test_remote_runner.py::test_default_runner_state_dir_user_with_and_without_xdg PASSED [ 40%]
+agent/tests/test_remote_runner.py::test_default_runner_config_path_variations PASSED [ 41%]
+agent/tests/test_remote_runner.py::test_cli_enroll_server_url_and_url_alias PASSED [ 43%]
+agent/tests/test_remote_runner.py::test_cli_enroll_and_run_defaults PASSED [ 44%]
+agent/tests/test_remote_runner.py::test_enroll_runner_validation_and_failure_branches PASSED [ 45%]
+agent/tests/test_remote_runner.py::test_main_cli_security_and_failure_dispatches PASSED [ 47%]
+agent/tests/test_remote_runner.py::test_run_daemon_execution_flows PASSED [ 48%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[/-] PASSED [ 50%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[.-] PASSED [ 51%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[./-] PASSED [ 52%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[-] PASSED [ 54%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[/workspace/repo-] PASSED [ 55%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[/workspace/repo/-] PASSED [ 56%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[/agent/gates/runner.py-agent/gates/runner.py] PASSED [ 58%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[./docs/qa/KAN-545/reality-checker-report.md-docs/qa/KAN-545/reality-checker-report.md] PASSED [ 59%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[/workspace/repo/agent/tools/repo_tools.py-agent/tools/repo_tools.py] PASSED [ 60%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[./a//./b-a/b] PASSED [ 62%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_benign_prefixes_normalize[database/-database] PASSED [ 63%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[..] PASSED [ 64%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a/../b] PASSED [ 66%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[/../etc/passwd] PASSED [ 67%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[/-rf] PASSED [ 68%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[./--help] PASSED [ 70%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[///-p] PASSED [ 71%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[-x] PASSED [ 72%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a\\b] PASSED [ 74%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a\x00b] PASSED [ 75%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a\nb] PASSED [ 77%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a\x01b] PASSED [ 78%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a\x7fb] PASSED [ 79%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[a\ud800b] PASSED [ 81%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[ a] PASSED [ 82%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_adversarial_paths_rejected[raw14] PASSED [ 83%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_non_string_rejected PASSED [ 85%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_tree_and_read_accept_prefixes PASSED [ 86%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_secret_paths_denied_after_normalization[/.env] PASSED [ 87%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_secret_paths_denied_after_normalization[./.env] PASSED [ 89%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_secret_paths_denied_after_normalization[/.git/config] PASSED [ 90%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_secret_paths_denied_after_normalization[./.ssh/id_rsa] PASSED [ 91%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_allowed_mirror_root_containment PASSED [ 93%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_from_repo_context_passes_root PASSED [ 94%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_filter_helpers PASSED [ 95%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_harness_fails_closed[None] PASSED [ 97%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_harness_fails_closed[/nonexistent/mirror.git] PASSED [ 98%]
+agent/tests/tools/test_repo_path_and_mirror_alignment.py::test_harness_rejects_mirror_outside_allowed_root PASSED [100%]
+
+=============================== warnings summary ===============================
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75/.venv/lib/python3.12/site-packages/websockets/exceptions.py:139: DeprecationWarning: ConnectionClosed.code is deprecated; use Protocol.close_code or ConnectionClosed.rcvd.code
+    warnings.warn(  # deprecated in 13.1 - 2024-09-21
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 74 passed, 1 warning in 3.47s =========================
+BACKEND_AGENT_PYTEST_EXIT_CODE=0
+
+=== 3. Backend Coverage Report Across All 27 Functionally Touched Python Modules ===
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+agent/remote_runner/cli.py              166      3     34      3    97%   88->90, 241, 347, 351
+deploy/standalone/entrypoint.py         486      8    116      7    97%   427-429, 479, 579->582, 586->exit, 588, 591-592, 632, 942->958, 1041->1046
+kanban/api/v1/admin/imports.py          163      5     40      6    95%   136-143, 144->147, 273->291, 321, 365, 409
+kanban/api/v1/attachments.py            235      5     84     12    95%   64->70, 71->78, 107->127, 109->127, 112, 116, 119->110, 122->110, 145->150, 171, 187, 266
+kanban/api/v1/system_status.py          406      8    112     14    96%   176->178, 209->218, 234->236, 497, 611->614, 664->669, 731->734, 736, 738->740, 741->756, 811->816, 852, 897-898, 899->902, 911->941, 920-926
+kanban/api/v1/user_settings.py          443     17    120     11    95%   173-174, 227-228, 231-232, 251-252, 272-273, 286->288, 305-308, 351->375, 354->375, 371->375, 428-429, 461->471, 462->471, 464, 466->462, 667->670
+kanban/app.py                           371      8     64     12    95%   137, 144, 148, 176->207, 201->207, 219->225, 225->exit, 265, 308->312, 320->322, 408->413, 425->443, 474->exit, 478-479, 596-597
+kanban/attachments/service.py            48      0      4      0   100%
+kanban/attachments/storage.py            58      0     12      1    99%   57->59
+kanban/cli/import_plane.py              323      0     78      3    99%   529->553, 562->568, 698->703
+kanban/cli/ops.py                       185      3     44      3    97%   67->70, 360-361, 365
+kanban/exporter/portable_bundle.py      206      3     34      3    98%   80, 136->169, 177->186, 546-547
+kanban/importer/github_importer.py      343      3    146     19    96%   68, 284, 351->365, 428->441, 442->486, 453->476, 491->535, 540->543, 546->553, 549->547, 554->560, 557->555, 561->568, 564->562, 569->636, 594, 671->668, 690->668, 712->714
+kanban/importer/jira_importer.py        394      6    180     16    96%   80->78, 88->86, 126, 170, 388, 469->484, 545, 569->636, 594, 663->667, 668->683, 674->669, 699->696, 701, 738->743, 740->742
+kanban/importer/linear_importer.py      355      4    148     10    97%   67, 253->256, 346, 429->444, 521->588, 546, 636->623, 653, 686->691, 688->690
+kanban/importer/plane_importer.py       551     14    192     17    96%   195, 289-290, 416-417, 431->433, 477, 528, 649, 700, 709, 714, 749, 947->945, 1038->1041, 1095->1098, 1130->1128, 1233, 1279
+kanban/importer/plane_mapper.py         144      3     62      2    97%   103->99, 149-151, 209->203
+kanban/jobs/scheduled_backup.py         174      3     54      6    96%   81, 98, 115->110, 178->177, 285, 305->312
+kanban/ops/backup_service.py            503     16    132      7    96%   245->253, 248->253, 294, 298-302, 312-316, 565-566, 711-716, 807-810
+kanban/ops/compose_export.py             69      0     14      2    98%   382->386, 410->416
+kanban/ops/storage_audit.py             126      0     40      0   100%
+kanban/repos/mirror.py                  221      8     50      3    96%   91, 149-152, 348-350, 461->466, 463->466
+kanban/services/entity_icons.py         141      2     72      6    96%   191->211, 193->211, 197, 200, 206->195, 208->211
+kanban/settings.py                      136      0     50      1    99%   235->240
+kanban/standalone/compose_export.py      69      0     14      0   100%
+kanban/standalone/export_service.py     211      3     70     11    95%   102->123, 131->133, 133->135, 188->199, 297, 304-305, 306->309, 330->332, 332->334, 334->336, 336->338, 338->343
+kanban/storage_contracts.py             160      0     64      1    99%   457->459
+---------------------------------------------------------------------------------
+TOTAL                                  6687    122   2030    176    96%
+COVERAGE_REPORT_EXIT_CODE=0
+
+=== 4. Frontend Touched Suites, Token Invariants & v8 Coverage Report ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/editor/media/mediaUrlResolver.test.ts (8 tests) 9ms
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 22ms
+ ✓ src/editor/schema.test.ts (18 tests) 69ms
+ ✓ src/features/system/useSystemStatus.test.tsx (1 test) 43ms
+ ✓ src/app/useSystemStatus.test.tsx (5 tests) 213ms
+ ✓ src/editor/clipboard/autoConvertPaste.test.tsx (28 tests) 360ms
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-579 branch coverage: nested link children, path gateTranscript click, disabled image paragraph, and sparse MDAST nodes
+In HTML, <a> cannot be a descendant of <a>.
+This will cause a hydration error.
+
+  <SafeMarkdownPreview markdown={"[![img-a..."}>
+    <div className="safe-md-pr...">
+      <div className="safe-md__p...">
+>       <a
+>         href="https://example.com"
+>         target="_blank"
+>         rel="noopener noreferrer"
+>         className="safe-md__link"
+>         title={undefined}
+>       >
+          <MediaViewport src="https://ex..." alt="img-alt" testId="p-0-0-media-0">
+            <div className="media-view..." data-testid="p-0-0-media-0" data-kind={undefined}>
+              <div>
+              <div>
+              <div className="media-view..." data-testid="p-0-0-medi...">
+                <EmojiHint>
+                <button>
+                <button>
+                <button>
+                <EmojiHint>
+>               <a
+>                 download="media.svg"
+>                 href="/api/v1/media-proxy?u=https%3A%2F%2Fexample.com%2Fa.png"
+>                 className="media-btn"
+>                 aria-label="Download media asset"
+>                 data-testid="p-0-0-media-0-download"
+>               >
+                ...
+              ...
+        ...
+      ...
+
+<a> cannot contain a nested <a>.
+See this log for the ancestor stack trace.
+
+ ✓ src/features/activity/SafeMarkdownPreview.test.tsx (27 tests) 535ms
+
+ Test Files  7 passed (7)
+      Tests  95 passed (95)
+   Start at  09:48:56
+   Duration  2.02s (environment 67%, tests 15%, import 13%, worker 4%, transform 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    98.98 |     100 |     100 |                   
+ app               |     100 |      100 |     100 |     100 |                   
+  ...stemStatus.ts |     100 |      100 |     100 |     100 |                   
+ editor            |     100 |      100 |     100 |     100 |                   
+  schema.ts        |     100 |      100 |     100 |     100 |                   
+ editor/clipboard  |     100 |    98.61 |     100 |     100 |                   
+  ...nvertPaste.ts |     100 |    98.61 |     100 |     100 | 233               
+ editor/media      |     100 |      100 |     100 |     100 |                   
+  ...rlResolver.ts |     100 |      100 |     100 |     100 |                   
+ features/activity |     100 |    98.59 |     100 |     100 |                   
+  ...wnPreview.tsx |     100 |    98.59 |     100 |     100 | 505-506,512,726   
+-------------------|---------|----------|---------|---------|-------------------
+FRONTEND_COVERAGE_EXIT_CODE=0

@@ -21,13 +21,21 @@ from typing import TYPE_CHECKING, Any, Final
 from kanban.ops.backup_crypto import RawKeySource
 from kanban.ops.backup_service import BackupSummary, create_backup
 from kanban.settings import get_settings
+from kanban.storage_contracts import (
+    CANONICAL_BACKUPS_DIR,
+    resolve_attachments_dir,
+    resolve_backups_dir,
+    resolve_data_dir,
+    resolve_keyring_path,
+)
 
 if TYPE_CHECKING:
     from kanban.ops.backup_crypto import KeySource
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BACKUP_DIR: Final[Path] = Path("/var/lib/kanban/data/backups")
+# CASCADING CONTRACT [STOR-04]: Canonical scheduled backups directory & schedule metadata path.
+DEFAULT_BACKUP_DIR: Final[Path] = CANONICAL_BACKUPS_DIR
 DEFAULT_SCHEDULE_PATH: Final[Path] = Path("/var/lib/kanban/data/backup_schedule.json")
 DEFAULT_INTERVAL_HOURS: Final[int] = 24
 DEFAULT_RETENTION_COUNT: Final[int] = 7
@@ -63,12 +71,15 @@ def resolve_backup_dir(override: Path | None = None) -> Path:
     """Resolve directory where automated backups are stored."""
     if override is not None:
         return override
-    env_dir = os.environ.get("KB_BACKUP_DIR")
-    if env_dir:
-        return Path(env_dir)
+    configured = resolve_backups_dir()
+    if any(
+        os.environ.get(name)
+        for name in ("KB_BACKUP_DIR", "KANBAN_BACKUP_DIR", "KB_DATA_DIR", "KANBAN_DATA_DIR")
+    ):
+        return configured
     if DEFAULT_BACKUP_DIR.parent.exists():
         return DEFAULT_BACKUP_DIR
-    # Local fallback for development/testing
+    # Local fallback for development/testing when /var/lib/kanban/data is absent
     fallback = Path("backups")
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback
@@ -81,6 +92,8 @@ def resolve_schedule_path(override: Path | None = None) -> Path:
     env_path = os.environ.get("KB_BACKUP_SCHEDULE_PATH")
     if env_path:
         return Path(env_path)
+    if any(os.environ.get(name) for name in ("KB_DATA_DIR", "KANBAN_DATA_DIR")):
+        return resolve_data_dir() / "backup_schedule.json"
     if DEFAULT_SCHEDULE_PATH.parent.exists():
         return DEFAULT_SCHEDULE_PATH
     return Path(".backup_schedule.json")
@@ -199,11 +212,14 @@ def prune_old_backups(
     return pruned
 
 
-def run_scheduled_backup_pass(
+def run_scheduled_backup_pass(  # noqa: PLR0913
     db_url: str | None = None,
     key_source: KeySource | None = None,
     backup_dir: Path | None = None,
     config_path: Path | None = None,
+    *,
+    attachments_dir: Path | None = None,
+    keyring_path: Path | None = None,
 ) -> BackupSummary | None:
     """Execute a single backup pass and prune older snapshots according to schedule."""
     schedule = get_backup_schedule(config_path)
@@ -225,7 +241,7 @@ def run_scheduled_backup_pass(
 
     effective_key_source = key_source
     if effective_key_source is None:
-        master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64")
+        master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
         if not master_kek_b64:
             logger.error(
                 "Cannot run scheduled backup: KB_MASTER_KEK_B64 is missing; "
@@ -240,12 +256,20 @@ def run_scheduled_backup_pass(
         kek_bytes = base64.urlsafe_b64decode(padded)
         effective_key_source = RawKeySource(kek_bytes)
 
+    effective_attachments_dir = (
+        attachments_dir if attachments_dir is not None else resolve_attachments_dir()
+    )
+    effective_keyring_path = keyring_path if keyring_path is not None else resolve_keyring_path()
+
     try:
+        # CASCADING CONTRACT [STOR-02, STOR-04, STOR-06]: Archive DB, blobs & keyring carryover.
         summary = create_backup(
             db_url=effective_db_url,
             out_path=out_path,
             key_source=effective_key_source,
             include_secrets=True,
+            keyring_path=effective_keyring_path,
+            attachments_dir=effective_attachments_dir,
         )
     except Exception:
         logger.exception("Scheduled backup creation failed")

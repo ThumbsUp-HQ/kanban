@@ -860,7 +860,39 @@ describe('autoConvertPaste', () => {
 
       await new Promise((r) => setTimeout(r, 20));
 
-      expect(currentDoc.textContent).toContain('![image.png](attachment://fallback_id)');
+      expect(currentDoc.textContent).toContain('![image.png](attachment://att_fallback_id)');
+    });
+
+    it('normalizes fallback paste URI without duplicating att_ prefix when id already starts with att_', async () => {
+      const mockUpload = vi.fn().mockResolvedValue({
+        markdownUri: '',
+        id: 'att_prefixed_uuid_99',
+      });
+      const { doc } = parseMarkdown('Initial');
+      let currentDoc = doc;
+      const state = EditorState.create({
+        doc,
+        schema: editorSchema,
+        plugins: [
+          autoConvertPastePlugin({
+            projectId: 'KAN',
+            uploadAttachment: mockUpload,
+          }),
+        ],
+      });
+      const view = new EditorView(document.createElement('div'), {
+        state,
+        dispatchTransaction(tr) {
+          const nextState = view.state.apply(tr);
+          view.updateState(nextState);
+          currentDoc = nextState.doc;
+        },
+      });
+      const pngFile = new File(['data'], 'paste.png', { type: 'image/png' });
+      dispatchSyntheticPaste(view, createMockDataTransfer({ files: [pngFile] }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(currentDoc.textContent).toContain('![paste.png](attachment://att_prefixed_uuid_99)');
+      expect(currentDoc.textContent).not.toContain('att_att_');
     });
 
     it('handles SVG file by extension and default uploadAttachment path in plugin', async () => {

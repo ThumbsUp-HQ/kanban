@@ -9,7 +9,6 @@ import email.message
 import hashlib
 import json
 import logging
-import os
 import re
 import uuid
 import zoneinfo
@@ -37,6 +36,7 @@ from kanban.security.granular_permissions import (
     evaluate_granular_permissions,
 )
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
     from database.session import RLSSessionFactory
@@ -109,7 +109,8 @@ def _get_blob_store(request: Request) -> LocalFilesystemBlobStore:
         request.app.state, "attachment_blob_store", None
     )
     if blob_store is None:
-        root_dir = os.environ.get("KANBAN_ATTACHMENT_DIR", "/tmp/kanban-attachments")  # noqa: S108
+        # CASCADING CONTRACT [STOR-02]: User avatars share canonical content-addressed blob root.
+        root_dir = resolve_attachments_dir(settings=getattr(request.app.state, "settings", None))
         blob_store = LocalFilesystemBlobStore(root_dir)
         request.app.state.attachment_blob_store = blob_store
     return blob_store
@@ -285,6 +286,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
                         if pref_row["timezone"]:
                             timezone = pref_row["timezone"]
                         if pref_row["avatar_storage_key"]:
+                            # CASCADING CONTRACT [URI-03]: Canonical user avatar ?v= route.
                             p_id = principal.principal_id
                             sha_val = pref_row.get("avatar_sha256")
                             if sha_val is not None:

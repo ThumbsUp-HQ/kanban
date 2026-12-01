@@ -234,8 +234,9 @@ def _read_secrets_carryover(
     keyring_path: Path | None,
 ) -> dict[str, str]:
     """Read MASTER_KEK and KB_AUTH_PEPPER from standalone keyring file or env."""
-    master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64")
-    pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64")
+    # CASCADING CONTRACT [STOR-06]: Preserve MASTER_KEK and KB_AUTH_PEPPER across backup/cutover.
+    master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
+    pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
 
     if keyring_path is not None and keyring_path.is_file():
         try:
@@ -262,6 +263,7 @@ def _read_secrets_carryover(
 
 def _index_attachments(attachments_dir: Path | None, work_dir: Path) -> tuple[str, int]:
     """Copy attachments into work directory and compute index SHA-256."""
+    # CASCADING CONTRACT [STOR-02]: Archive nested sha256/... and icons/... blobs with SHA-256.
     if attachments_dir is None or not attachments_dir.is_dir():
         empty_hash = hashlib.sha256(b"{}").hexdigest()
         return empty_hash, 0
@@ -284,6 +286,42 @@ def _index_attachments(attachments_dir: Path | None, work_dir: Path) -> tuple[st
     index_json = json.dumps(index, sort_keys=True).encode("utf-8")
     index_sha256 = hashlib.sha256(index_json).hexdigest()
     return index_sha256, count
+
+
+def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManifest) -> None:
+    """Verify extracted attachments directory matches manifest SHA-256 index and count."""
+    if not manifest.sha256_attachments_index:
+        return
+    att_dir = extract_dir / "attachments"
+    if not att_dir.is_dir():
+        if manifest.attachments_count > 0:
+            msg = (
+                "Archive missing attachments/ directory "
+                f"(expected {manifest.attachments_count} files)"
+            )
+            raise BackupIntegrityError(msg)
+        return
+
+    index: dict[str, str] = {}
+    for item in sorted(att_dir.rglob("*")):
+        if item.is_file():
+            rel_name = item.relative_to(att_dir).as_posix()
+            index[rel_name] = _compute_file_sha256(item)
+
+    if len(index) != manifest.attachments_count:
+        msg = (
+            f"Attachments count mismatch: actual {len(index)} != "
+            f"expected {manifest.attachments_count}"
+        )
+        raise BackupIntegrityError(msg)
+
+    actual_index_sha = hashlib.sha256(json.dumps(index, sort_keys=True).encode("utf-8")).hexdigest()
+    if actual_index_sha != manifest.sha256_attachments_index:
+        msg = (
+            f"Attachments index SHA-256 mismatch: actual {actual_index_sha} != "
+            f"expected {manifest.sha256_attachments_index}"
+        )
+        raise BackupIntegrityError(msg)
 
 
 def _build_tar_archive(work_dir: Path, tar_out_path: Path) -> None:
@@ -487,6 +525,7 @@ def verify_backup(archive_path: Path, key_source: KeySource) -> BackupManifest:
             )
             raise BackupIntegrityError(msg)
 
+        _verify_extracted_attachments_index(extract_dir, manifest)
         return manifest
 
 
@@ -663,9 +702,18 @@ def _restore_secrets(
         pepper_b64 = secrets_data.get("KB_AUTH_PEPPER", "")
 
         target_keyring_path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            target_keyring_path.parent.chmod(DIR_MODE_PRIVATE)
         session_key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
         app_pw = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
         mig_pw = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+        if target_keyring_path.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                existing = json.loads(target_keyring_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and isinstance(existing.get("db_roles"), dict):
+                    db_roles_existing = existing["db_roles"]
+                    app_pw = str(db_roles_existing.get("kanban_app") or app_pw)
+                    mig_pw = str(db_roles_existing.get("kanban_migrator") or mig_pw)
 
         target_payload = {
             "version": 1,
@@ -807,6 +855,7 @@ def _unpack_archive_for_restore(
         )
         raise BackupIntegrityError(msg)
 
+    _verify_extracted_attachments_index(extract_dir, manifest)
     return extract_dir, manifest
 
 

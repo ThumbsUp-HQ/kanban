@@ -53,6 +53,7 @@ class Project(Base):
             "icon_emoji IS NULL OR octet_length(icon_emoji) BETWEEN 1 AND 32",
             name="chk_projects_icon_emoji_len",
         ),
+        # CASCADING CONTRACT [URI-01]: Content-addressed SHA-256 icon storage key check constraint.
         CheckConstraint(
             "icon_storage_key IS NULL "
             "OR icon_storage_key ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'",

@@ -28,6 +28,7 @@ SECRET_BYTE_LENGTH: int = 32
 KEYRING_FILE_MODE: int = 0o600
 KEYRING_DIR_MODE: int = 0o700
 
+# CASCADING CONTRACT [STOR-06]: Standalone keyring JSON schema (mode 0600, parent 0700).
 EXPECTED_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {
         "version",

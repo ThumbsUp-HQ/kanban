@@ -37,6 +37,7 @@ export interface SystemStatus {
   readonly tier_b_sandbox_available?: boolean;
   readonly supported_custom_field_tiers?: readonly string[];
   readonly sandbox_unavailable_reason?: string | null;
+  readonly ephemeral_storage_warnings?: readonly string[];
 }
 
 export async function fetchSystemStatus(signal?: AbortSignal): Promise<SystemStatus> {

@@ -61,6 +61,22 @@ describe('mediaUrlResolver', () => {
     expect(withMap.url).toBe('/custom/signed/download/url');
   });
 
+  it('resolves all 3 historical URI-02 attachment forms consistently', () => {
+    const uuid = '0196ed42-1111-7000-8000-000000000001';
+    const canonical = resolveMediaUrl(`attachment://att_${uuid}`);
+    expect(canonical.kind).toBe('attachment');
+    expect(canonical.url).toBe(`/api/v1/attachments/${uuid}`);
+
+    const legacyUnprefixed = resolveMediaUrl(`attachment://${uuid}`);
+    expect(legacyUnprefixed.kind).toBe('attachment');
+    expect(legacyUnprefixed.url).toBe(`/api/v1/attachments/${uuid}`);
+
+    const legacyRelative = resolveMediaUrl(`/api/v1/attachments/${uuid}`);
+    expect(legacyRelative.kind).toBe('relative');
+    expect(legacyRelative.url).toBe(`/api/v1/attachments/${uuid}`);
+    expect(legacyRelative.isExternalProxied).toBe(false);
+  });
+
   it('handles blob: and data:image/ URIs cleanly', () => {
     const blobUri = 'blob:http://localhost:3000/1234-uuid';
     const blobRes = resolveMediaUrl(blobUri);

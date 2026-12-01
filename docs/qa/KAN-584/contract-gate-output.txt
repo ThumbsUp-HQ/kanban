@@ -1,0 +1,27 @@
+=== uv run pytest kanban/tests/contracts/test_storage_and_url_contracts.py -v ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 11 items
+
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [  9%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 18%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 27%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 36%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 45%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 54%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 63%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 72%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 81%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 90%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+============================== 11 passed in 3.60s ==============================
+CONTRACT_PYTEST_EXIT_CODE=0
+
+=== uv run python -m scripts.check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+CHECK_NO_DASHES_EXIT_CODE=0

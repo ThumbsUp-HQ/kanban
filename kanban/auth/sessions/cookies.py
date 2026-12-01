@@ -56,6 +56,7 @@ def encode_session_cookie(token: bytes, session_hmac_key: bytes) -> str:
         msg = f"Token must be {TOKEN_BYTES_LEN} bytes, got {len(token)}"
         raise ValueError(msg)
 
+    # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY HKDF purpose for session cookies.
     cookie_key = derive_subkey(session_hmac_key, "session/cookie")
     signature = hmac.new(cookie_key, token, hashlib.sha256).digest()
 
@@ -94,6 +95,7 @@ def parse_session_cookie(cookie_val: str, session_hmac_key: bytes) -> bytes | No
     if len(token) != TOKEN_BYTES_LEN or len(given_sig) != SIG_BYTES_LEN:
         return None
 
+    # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY HKDF purpose for session cookies.
     cookie_key = derive_subkey(session_hmac_key, "session/cookie")
     expected_sig = hmac.new(cookie_key, token, hashlib.sha256).digest()
 

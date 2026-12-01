@@ -443,9 +443,9 @@ async def _execute_import_db(
                 aal_level=2,
             )
 
-            blob_root = os.environ.get("KANBAN_ATTACHMENT_DIR") or os.environ.get(
-                "KB_ATTACHMENT_DIR"
-            )
+            from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+
+            blob_root = str(resolve_attachments_dir())
             target_proj = getattr(args, "target_project", None)
             exclude_proj = getattr(args, "exclude_project_identifiers", "TEST")
 

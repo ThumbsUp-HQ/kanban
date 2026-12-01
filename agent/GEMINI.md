@@ -17,6 +17,7 @@ Top-level platform orchestration and workflow triggers (highest layer in workspa
 ## Outbound Contracts
 - Structured prompts and tool calls dispatched to configured LLM backends and CLI harnesses.
 - Model Context Protocol tool execution requests dispatched to kanban-mcp using on-behalf-of (OBO) user context.
+- Cascading storage contracts (`STOR-03`, `STOR-08`): `agent-runtime` shares the persistent `git_mirrors_data` bare git mirror volume (`/var/lib/kanban/data/git-mirrors`, `KANBAN_REPO_MIRROR_DIR` / `KANBAN_GIT_MIRRORS_DIR`) with `kanban-api` so workflow gate runners inspect exact repository commits without path drift (`STOR-03`), and `agent-runner` (`HOME=/nonexistent`) persists enrolled mTLS client keypairs and `runner.toml` in `KB_RUNNER_STATE_DIR=/var/lib/kanban-runner` (`VOLUME /var/lib/kanban-runner`, mode `0700`, `STOR-08`).
 
 ## Performance Budgets
 - Inline cursor Sparkle completion FIM latency < 150ms.

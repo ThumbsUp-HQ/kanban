@@ -38,6 +38,7 @@ from kanban.security.permissions import Capability, evaluate_capabilities, requi
 from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
 from kanban.security.ratelimit.decorator import rate_limited
 from kanban.services.projects import get_project_or_404
+from kanban.storage_contracts import resolve_attachments_dir
 
 router = APIRouter(tags=["attachments"])
 
@@ -61,7 +62,8 @@ def get_attachment_service(request: Request) -> AttachmentService:
         request.app.state, "attachment_blob_store", None
     )
     if blob_store is None:
-        root_dir = os.environ.get("KANBAN_ATTACHMENT_DIR", "/tmp/kanban-attachments")  # noqa: S108
+        # CASCADING CONTRACT [STOR-02]: Unified canonical attachments directory (zero /tmp default).
+        root_dir = resolve_attachments_dir(settings=getattr(request.app.state, "settings", None))
         blob_store = LocalFilesystemBlobStore(root_dir)
         request.app.state.attachment_blob_store = blob_store
 

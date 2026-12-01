@@ -1,0 +1,43 @@
+=== 1. docker compose config validation (root + deploy/compose) ===
+$ docker compose -f docker-compose.yml --profile sandbox config --quiet -> EXIT_CODE=0
+$ docker compose -f deploy/compose/docker-compose.yml --profile sandbox config --quiet -> EXIT_CODE=0
+
+=== 2. Persistent Named Volumes & Shared Mounts Across All 5 Compose Specs ===
+[docker-compose.yml]
+  top-level volumes: ['attachments_data', 'backups_data', 'caddy_config', 'caddy_data', 'git_mirrors_data', 'imports_data', 'pgdata', 'valkeydata', 'web_dist']
+  kanban-api volumes: ['attachments_data:/var/lib/kanban/data/attachments', 'git_mirrors_data:/var/lib/kanban/data/git-mirrors', 'backups_data:/var/lib/kanban/data/backups', 'imports_data:/var/lib/kanban/data/imports']
+  kanban-api tmpfs:   ['/tmp', '/run/kanban']
+  agent volumes:     ['git_mirrors_data:/var/lib/kanban/data/git-mirrors']
+  agent tmpfs:       ['/tmp', '/run/kanban']
+[deploy/compose/docker-compose.yml]
+  top-level volumes: ['attachments_data', 'backups_data', 'caddy_config', 'caddy_data', 'git_mirrors_data', 'imports_data', 'pgdata', 'valkeydata', 'web_dist']
+  kanban-api volumes: ['attachments_data:/var/lib/kanban/data/attachments', 'git_mirrors_data:/var/lib/kanban/data/git-mirrors', 'backups_data:/var/lib/kanban/data/backups', 'imports_data:/var/lib/kanban/data/imports']
+  kanban-api tmpfs:   ['/tmp', '/run/kanban']
+  agent volumes:     ['git_mirrors_data:/var/lib/kanban/data/git-mirrors']
+  agent tmpfs:       ['/tmp', '/run/kanban']
+[kanban/ops/compose_export.py]
+  top-level volumes: ['attachments_data', 'backups_data', 'caddy_config', 'caddy_data', 'git_mirrors_data', 'imports_data', 'pgdata', 'valkeydata', 'web_dist']
+  kanban-api volumes: ['attachments_data:/var/lib/kanban/data/attachments', 'git_mirrors_data:/var/lib/kanban/data/git-mirrors', 'backups_data:/var/lib/kanban/data/backups', 'imports_data:/var/lib/kanban/data/imports']
+  kanban-api tmpfs:   ['/tmp', '/run/kanban']
+  agent volumes:     ['git_mirrors_data:/var/lib/kanban/data/git-mirrors']
+  agent tmpfs:       ['/tmp', '/run/kanban']
+[kanban/standalone/compose_export.py]
+  top-level volumes: ['attachments_data', 'backups_data', 'caddy_config', 'caddy_data', 'git_mirrors_data', 'imports_data', 'pgdata', 'valkeydata', 'web_dist']
+  kanban-api volumes: ['attachments_data:/var/lib/kanban/data/attachments', 'git_mirrors_data:/var/lib/kanban/data/git-mirrors', 'backups_data:/var/lib/kanban/data/backups', 'imports_data:/var/lib/kanban/data/imports']
+  kanban-api tmpfs:   ['/tmp', '/run/kanban']
+  agent volumes:     ['git_mirrors_data:/var/lib/kanban/data/git-mirrors']
+  agent tmpfs:       ['/tmp', '/run/kanban']
+[kanban/standalone/export_service.py]
+  top-level volumes: ['attachments_data', 'backups_data', 'git_mirrors_data', 'imports_data', 'kanban_db_data']
+  kanban volumes: ['attachments_data:/var/lib/kanban/data/attachments', 'git_mirrors_data:/var/lib/kanban/data/git-mirrors', 'backups_data:/var/lib/kanban/data/backups', 'imports_data:/var/lib/kanban/data/imports']
+  kanban tmpfs:   ['/tmp', '/run/kanban']
+  agent volumes:     ['git_mirrors_data:/var/lib/kanban/data/git-mirrors']
+  agent tmpfs:       ['/tmp', '/run/kanban']
+
+=== 3. Runtime Storage Persistence Audit Verification ===
+Persistent Compose mounts warnings count: 0 (expected 0)
+Ephemeral (/tmp + overlay) warnings count: 4
+  - EPHEMERAL_STORAGE_WARNING [STOR-02] Attachments, Entity Icons & Avatars Blob Store: path '/tmp/ephemeral-attachments' resolves to ephemeral /tmp path (mount='/tmp', fstype='tmpfs'). Stores content-addressed sha256/aa/bb/<64hex> blobs for issue attachments, workspace/project custom icons, and user avatars. Path drift causes HTTP 404 reads and 0-byte portable bundle exports.
+  - EPHEMERAL_STORAGE_WARNING [STOR-03] Shared Bare Git Repository Mirrors: path '/var/lib/kanban/data/git-mirrors' resolves to ephemeral overlay filesystem (mount='/', fstype='overlay'). Shared bare git mirror cache (<workspace_id>/<binding_id>.git) mounted by both kanban-api and agent-runtime. Path drift breaks gate runner repository inspection.
+  - EPHEMERAL_STORAGE_WARNING [STOR-04] Encrypted Backups & Schedule Directory: path '/var/lib/kanban/data/backups' resolves to ephemeral overlay filesystem (mount='/', fstype='overlay'). Holds encrypted .kbbak/.kbkp snapshots and retention state. Ephemeral mount destroys disaster-recovery snapshots on container restart.
+  - EPHEMERAL_STORAGE_WARNING [STOR-05] External Import Bundles Staging: path '/var/lib/kanban/data/imports' resolves to ephemeral overlay filesystem (mount='/', fstype='overlay'). Holds staged Plane, Jira, GitHub, and Linear export bundles referenced by bundle_name in /api/v1/admin/imports/*.

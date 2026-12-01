@@ -212,6 +212,7 @@ async def create_subscription(
         sub_id = uuid.uuid4()
         secret_plaintext = body.secret or secrets.token_hex(24)
         kek = _get_kek(request)
+        # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for outbound webhook signing secrets.
         aad = f"kanban/webhook-sub/v1|{sub_id}|{caller.workspace_id}".encode()
         sealed = seal_bound(secret_plaintext.encode("utf-8"), aad, kek)
         wrapped_len = len(sealed.wrapped_dek).to_bytes(2, "big")

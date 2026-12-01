@@ -131,6 +131,7 @@ class TotpService:
 
         secret = secrets.token_bytes(20)
         secret_b32 = base64.b32encode(secret).decode("ascii")
+        # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for enrolled TOTP factor secrets.
         aad = b"kanban/totp/v1|" + principal_id.bytes
         sealed = seal_bound(secret, aad, self._kek)
 
@@ -172,6 +173,7 @@ class TotpService:
             wrapped_dek=row["wrapped_dek"],
             dek_kid=row["dek_kid"],
         )
+        # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for enrolled TOTP factor secrets.
         aad = b"kanban/totp/v1|" + principal_id.bytes
         try:
             secret = open_bound(sealed, aad, self._kek)
@@ -219,6 +221,7 @@ class TotpService:
             wrapped_dek=row["wrapped_dek"],
             dek_kid=row["dek_kid"],
         )
+        # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for enrolled TOTP factor secrets.
         aad = b"kanban/totp/v1|" + principal_id.bytes
         try:
             secret = open_bound(sealed, aad, self._kek)

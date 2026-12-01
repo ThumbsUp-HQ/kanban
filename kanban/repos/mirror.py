@@ -69,30 +69,22 @@ def resolve_mirror_base_dir(override: Path | None = None) -> Path:
 
     Priority:
     1. Explicit override passed by caller.
-    2. Explicit environment variables KANBAN_REPO_MIRROR_DIR or KANBAN_GIT_MIRRORS_DIR.
-    3. Derived from KB_DATA_DIR / 'git-mirrors'.
-    4. /var/lib/kanban/data/git-mirrors (writable volume mounted for UID 65532).
-    5. /var/lib/kanban/git-mirrors (if /var/lib/kanban is writable).
-    6. Runtime writable fallback: <tempdir>/kanban-git-mirrors.
+    2. Unified STOR-03 resolver (KANBAN_REPO_MIRROR_DIR, KANBAN_GIT_MIRRORS_DIR,
+       KB_GIT_MIRRORS_DIR, KB_REPO_MIRROR_DIR, KB_DATA_DIR/git-mirrors, or
+       /var/lib/kanban/data/git-mirrors).
+    3. /var/lib/kanban/git-mirrors (if /var/lib/kanban is writable).
+    4. Runtime writable fallback when standard container paths are read-only on host:
+       <tempdir>/kanban-git-mirrors.
     """
+    from kanban.storage_contracts import resolve_git_mirrors_dir  # noqa: PLC0415
+
+    # CASCADING CONTRACT [STOR-03]: Shared bare git mirror cache across kanban-api & agent-runtime.
     if override is not None:
         return override
 
-    env_dir = os.environ.get("KANBAN_REPO_MIRROR_DIR") or os.environ.get("KANBAN_GIT_MIRRORS_DIR")
-    if env_dir:
-        env_path = Path(env_dir)
-        if is_dir_writable(env_path):
-            return env_path
-
-    kb_data = os.environ.get("KB_DATA_DIR")
-    if kb_data:
-        data_mirror = Path(kb_data) / "git-mirrors"
-        if is_dir_writable(data_mirror):
-            return data_mirror
-
-    container_data_dir = Path("/var/lib/kanban/data/git-mirrors")
-    if is_dir_writable(container_data_dir):
-        return container_data_dir
+    configured_dir = resolve_git_mirrors_dir()
+    if is_dir_writable(configured_dir):
+        return configured_dir
 
     standard_dir = Path("/var/lib/kanban/git-mirrors")
     if is_dir_writable(standard_dir):

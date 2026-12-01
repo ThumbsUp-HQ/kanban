@@ -18,6 +18,7 @@ _PURPOSE_REGEX = re.compile(r"^[a-z0-9][a-z0-9./-]{2,63}$")
 KEY_LENGTH_BYTES = 32
 MIN_ROOT_KEY_BYTES = 16
 MAX_KEYRING_FILE_BYTES: Final[int] = 65536
+# CASCADING CONTRACT [STOR-06]: Root keyring keys persisted in keyring.json (mode 0600).
 REQUIRED_KEYRING_KEYS = ("MASTER_KEK", "KB_AUTH_PEPPER", "SESSION_HMAC_KEY")
 
 
@@ -226,7 +227,10 @@ def load_key_material(keyring_file: str | Path | None = None) -> KeyMaterial:
     Fails closed if keys are missing, corrupt, too short, or if keyring file permissions
     exceed mode 0600 or if the file is a symlink.
     """
-    file_target = keyring_file or os.environ.get("KANBAN_KEYRING_FILE")
+    # CASCADING CONTRACT [STOR-06]: Resolve keyring via KANBAN_KEYRING_FILE or KB_KEYRING_PATH.
+    file_target = (
+        keyring_file or os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
+    )
     if file_target is not None:
         return _load_from_keyring_file(Path(file_target))
 
@@ -247,6 +251,8 @@ def derive_subkey(root: bytes, purpose: str, length: int = KEY_LENGTH_BYTES) -> 
 
     All downstream HMAC and symmetric encryption usage must derive dedicated subkeys.
     """
+    # CASCADING CONTRACT [CRYP-01, CRYP-02, CRYP-03]: Frozen HKDF-SHA256 domain separation
+    # (salt=None, info=b"kanban/" + purpose.encode("ascii")); changing prefix breaks all subkeys.
     if not _PURPOSE_REGEX.match(purpose):
         msg = (
             f"Invalid subkey purpose: {purpose!r}. "

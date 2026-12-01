@@ -35,6 +35,7 @@ class OAuthTokenError(Exception):
 def _get_signing_eckey() -> tuple[ECKey, str]:
     """Derive deterministic P-256 EC signing key from master KEK."""
     km = load_key_material()
+    # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for P-256 OAuth JWT signing key.
     subkey = derive_subkey(km.master_kek, "oauth-jwt-signing-v1")
     val = int.from_bytes(subkey, "big")
     val = (val % (P256_ORDER - 1)) + 1

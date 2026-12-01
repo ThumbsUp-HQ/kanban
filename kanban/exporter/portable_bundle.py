@@ -20,7 +20,6 @@ import hashlib
 import io
 import json
 import logging
-import os
 import tarfile
 import uuid
 from datetime import date, datetime
@@ -99,13 +98,13 @@ class PortableWorkspaceExporter:
         caller: PrincipalContext | None = None,
         attachments_dir: Path | str | None = None,
     ) -> None:
+        from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+
         self.session = session
         self.workspace_id = workspace_id
         self.caller = caller
-        self.attachments_dir = Path(
-            attachments_dir
-            or os.environ.get("KANBAN_ATTACHMENTS_DIR", "/var/lib/kanban/attachments")
-        ).resolve()
+        # CASCADING CONTRACT [STOR-02]: Resolve singular/plural attachment aliases uniformly.
+        self.attachments_dir = resolve_attachments_dir(attachments_dir).resolve()
 
     async def export_bundle(self, scrub: bool = False) -> bytes:
         """Export workspace entities and assets into deterministic .tar.gz bytes."""

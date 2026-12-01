@@ -75,10 +75,15 @@ class _SemaphoreState:
 
 def get_auth_pepper() -> bytes:
     """Retrieve auth pepper key material from runtime keyring or environment."""
+    # CASCADING CONTRACT [CRYP-02]: KB_AUTH_PEPPER backs Argon2id Local Admin password hashes.
     try:
         return load_key_material().auth_pepper
     except (KeyMaterialError, KeyError, ValueError, OSError, RuntimeError):
-        raw = os.environ.get("KANBAN_AUTH_PEPPER") or os.environ.get("KB_AUTH_PEPPER")
+        raw = (
+            os.environ.get("KANBAN_AUTH_PEPPER")
+            or os.environ.get("KB_AUTH_PEPPER")
+            or os.environ.get("KB_AUTH_PEPPER_B64")
+        )
         if raw:
             return _decode_b64url_key(raw, "KANBAN_AUTH_PEPPER")
         msg = "Authentication pepper (KB_AUTH_PEPPER / KANBAN_AUTH_PEPPER) not configured"

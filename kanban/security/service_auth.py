@@ -60,6 +60,7 @@ def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
 
     has_configured_source = bool(
         os.environ.get("KANBAN_KEYRING_FILE")
+        or os.environ.get("KB_KEYRING_PATH")
         or os.environ.get("KANBAN_MASTER_KEK")
         or os.environ.get("KB_MASTER_KEK_B64")
     )
@@ -86,6 +87,7 @@ def derive_internal_service_key(
         raise ValueError(msg)
 
     root_kek = _resolve_root_kek(key_material)
+    # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for internal service HMAC.
     return derive_subkey(root_kek, f"internal-service-v2/{principal}")
 
 

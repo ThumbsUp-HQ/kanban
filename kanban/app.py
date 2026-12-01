@@ -60,6 +60,7 @@ from kanban.jobs import registry as jobs_registry
 from kanban.logging import configure_logging
 from kanban.ops.openapi_builder import setup_custom_openapi
 from kanban.ops.sbom import PLATFORM_VERSION
+from kanban.ops.storage_audit import run_startup_storage_audit
 from kanban.realtime.hub import RealtimeHub
 from kanban.sandbox.nsjail_runner import TierBNsjailRunner
 from kanban.security.envelope import StaticKekProvider
@@ -331,6 +332,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.job_registry = jobs_registry
 
     owned_engine = _bootstrap_runtime_state(app)
+    run_startup_storage_audit(app)
     session_target = getattr(app.state, "session_factory", None)
     should_run = getattr(app.state, "enable_background_jobs", False)
 

@@ -48,6 +48,7 @@ from kanban.ops.backup_service import (
     verify_backup,
 )
 from kanban.ops.build_info import get_build_info
+from kanban.ops.storage_audit import audit_storage_persistence
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.standalone.export_service import (
     RestoreError,
@@ -56,6 +57,11 @@ from kanban.standalone.export_service import (
     generate_compose_export,
     get_standalone_status,
     run_pg_dump,
+)
+from kanban.storage_contracts import (
+    resolve_attachments_dir,
+    resolve_backups_dir,
+    resolve_keyring_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,6 +93,13 @@ class SystemStatusResponse(BaseModel):
     openapi_version: str | None = None
     openapi_bundle_hash: str | None = None
     frontend_bundle_hash: str | None = None
+    ephemeral_storage_warnings: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Ephemeral storage contract warnings visible only to SERVER_ADMIN principals "
+            "(empty list for non-admin callers)."
+        ),
+    )
 
 
 class StandaloneBackupRequest(BaseModel):
@@ -222,6 +235,15 @@ async def _assemble_system_status_response(
         openapi_doc = request.app.openapi()
     b_info = get_build_info(openapi_doc)
 
+    ephemeral_warnings: list[str] = []
+    if is_server_admin:
+        cached_warnings = getattr(request.app.state, "ephemeral_storage_warnings", None)
+        if isinstance(cached_warnings, list):
+            ephemeral_warnings = [str(w) for w in cached_warnings]
+        else:
+            findings = audit_storage_persistence(settings=settings)
+            ephemeral_warnings = [finding.format_warning() for finding in findings]
+
     return SystemStatusResponse(
         deployment_mode=status_data["deployment_mode"],
         persistent_volume=status_data["persistent_volume"],
@@ -240,6 +262,7 @@ async def _assemble_system_status_response(
         openapi_version=b_info.openapi_version,
         openapi_bundle_hash=b_info.openapi_bundle_hash,
         frontend_bundle_hash=b_info.frontend_bundle_hash,
+        ephemeral_storage_warnings=ephemeral_warnings,
     )
 
 
@@ -451,6 +474,7 @@ async def run_backup_now_endpoint(
     request: Request,
 ) -> dict[str, Any]:
     """Execute an automated backup pass immediately on demand."""
+    settings = getattr(request.app.state, "settings", None)
     ops_sock = Path(os.environ.get("KB_OPS_SOCK") or "/run/postgresql/.kb_ops.sock")
     is_socket = await asyncio.to_thread(ops_sock.is_socket)
     if is_socket:
@@ -459,7 +483,13 @@ async def run_backup_now_endpoint(
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.settimeout(120.0)
                 client.connect(str(ops_sock))
-                client.sendall(json.dumps({"op": "scheduled_backup"}).encode("utf-8") + b"\n")
+                rpc_req = {
+                    "op": "scheduled_backup",
+                    "backup_dir": str(resolve_backups_dir(settings=settings)),
+                    "attachments_dir": str(resolve_attachments_dir(settings=settings)),
+                    "keyring_path": str(resolve_keyring_path(settings=settings)),
+                }
+                client.sendall(json.dumps(rpc_req).encode("utf-8") + b"\n")
                 raw = b""
                 while not raw.endswith(b"\n"):
                     chunk = client.recv(65536)
@@ -486,7 +516,6 @@ async def run_backup_now_endpoint(
         if problem_to_raise is not None:
             raise problem_to_raise
 
-    settings = getattr(request.app.state, "settings", None)
     migrator_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
     db_url = (
         migrator_url
@@ -495,7 +524,11 @@ async def run_backup_now_endpoint(
         or "postgresql://localhost/kanban"
     )
     try:
-        summary = run_scheduled_backup_pass(db_url=db_url)
+        summary = run_scheduled_backup_pass(
+            db_url=db_url,
+            attachments_dir=resolve_attachments_dir(settings=settings),
+            keyring_path=resolve_keyring_path(settings=settings),
+        )
     except Exception as exc:
         logger.exception("Immediate backup snapshot execution failed")
         raise ProblemException(
@@ -794,6 +827,7 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
     ops_sock = Path(os.environ.get("KB_OPS_SOCK") or "/run/postgresql/.kb_ops.sock")
     is_socket = await asyncio.to_thread(ops_sock.is_socket)
     if is_socket:
+        restore_problem: ProblemException | None = None
         raw_key_b64 = (
             base64.b64encode(master_kek).decode("ascii") if not passphrase and master_kek else None
         )
@@ -803,6 +837,8 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
             "passphrase": passphrase,
             "raw_key_b64": raw_key_b64,
             "confirm_overwrite": True,
+            "attachments_dir": str(resolve_attachments_dir(settings=settings)),
+            "keyring_path": str(resolve_keyring_path(settings=settings)),
         }
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -869,6 +905,8 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
             target_db_url=target_db_url,
             key_source=key_source,
             confirm_overwrite=True,
+            target_keyring_path=resolve_keyring_path(settings=settings),
+            restore_attachments_dir=resolve_attachments_dir(settings=settings),
         )
         if hasattr(request.app.state, "engine") and request.app.state.engine is not None:
             with contextlib.suppress(Exception):

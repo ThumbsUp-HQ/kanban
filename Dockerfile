@@ -43,7 +43,14 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     rm -f /usr/local/bin/pip*
 RUN groupadd -r -g 65532 kanban && \
-    useradd -r -u 65532 -g 65532 -s /usr/sbin/nologin -M -d /nonexistent kanban
+    useradd -r -u 65532 -g 65532 -s /usr/sbin/nologin -M -d /nonexistent kanban && \
+    install -d -o 65532 -g 65532 -m 0775 /var/lib/kanban/data && \
+    install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/attachments && \
+    install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/git-mirrors && \
+    install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/backups && \
+    install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/imports && \
+    install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban/data/secrets && \
+    install -d -o 65532 -g 65532 -m 0755 /run/kanban
 COPY --chown=65532:65532 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
 COPY --chown=65532:65532 database/ /opt/kanban/database/
 COPY --chown=65532:65532 kanban/ /opt/kanban/kanban/
@@ -59,10 +66,16 @@ RUN printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m kanban.cli.ctl "$@"\
     chmod 0755 /usr/local/bin/kanban-agent && \
     ln -sf /usr/local/bin/kanban-ctl /opt/kanban/.venv/bin/kanban-ctl && \
     ln -sf /usr/local/bin/kanban-agent /opt/kanban/.venv/bin/kanban-agent
+# CASCADING CONTRACT [STOR-01..STOR-07]: Canonical persistent paths under /var/lib/kanban/data.
 ENV PATH=/opt/kanban/.venv/bin:/usr/local/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    KB_WEB_DIST=/opt/kanban/web/dist
+    KB_WEB_DIST=/opt/kanban/web/dist \
+    KB_DATA_DIR=/var/lib/kanban/data \
+    KANBAN_ATTACHMENT_DIR=/var/lib/kanban/data/attachments \
+    KANBAN_REPO_MIRROR_DIR=/var/lib/kanban/data/git-mirrors \
+    KB_BACKUP_DIR=/var/lib/kanban/data/backups \
+    KANBAN_IMPORTS_DIR=/var/lib/kanban/data/imports
 USER 65532:65532
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["uvicorn", "kanban.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
@@ -70,8 +83,12 @@ CMD ["uvicorn", "kanban.app:create_app", "--factory", "--host", "0.0.0.0", "--po
 # Stage 4: agent-runner (extends runtime-slim, USER 65532:65532, zero EXPOSE directives)
 FROM runtime-slim AS agent-runner
 USER root
-RUN printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m agent.remote_runner.cli "$@"\n' > /usr/local/bin/kanban-agent-runner && \
+# CASCADING CONTRACT [STOR-08]: Persistent mTLS enrollment state root for HOME=/nonexistent runner.
+RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban-runner && \
+    printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m agent.remote_runner.cli "$@"\n' > /usr/local/bin/kanban-agent-runner && \
     chmod 0755 /usr/local/bin/kanban-agent-runner
+ENV KB_RUNNER_STATE_DIR=/var/lib/kanban-runner
+VOLUME /var/lib/kanban-runner
 USER 65532:65532
 ENTRYPOINT ["/usr/bin/tini", "--", "kanban-agent-runner"]
 CMD ["run"]

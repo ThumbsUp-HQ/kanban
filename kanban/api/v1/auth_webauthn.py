@@ -87,6 +87,7 @@ def _get_webauthn_service(request: Request) -> WebauthnService:
     if settings is None:
         settings = Settings()
 
+    # CASCADING CONTRACT [URI-04]: WebAuthn rp_id must stay stable to preserve passkeys.
     service = WebauthnService(
         rp_id=settings.effective_rp_id,
         rp_name=settings.webauthn_rp_name,

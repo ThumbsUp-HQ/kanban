@@ -51,6 +51,7 @@ def normalize_recovery_code(code: str) -> str:
 def hash_recovery_code(code: str, auth_pepper: bytes) -> bytes:
     """Compute HMAC-SHA256 digest of normalized recovery code using subkey."""
     normalized = normalize_recovery_code(code)
+    # CASCADING CONTRACT [CRYP-02]: Frozen KB_AUTH_PEPPER HKDF purpose for MFA recovery codes.
     subkey = derive_subkey(auth_pepper, "mfa/recovery")
     return hmac.new(subkey, normalized.encode("ascii"), hashlib.sha256).digest()
 

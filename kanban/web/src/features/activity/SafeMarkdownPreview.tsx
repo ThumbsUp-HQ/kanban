@@ -57,6 +57,7 @@ export function isSafeUrl(url: string): boolean {
   if (lower.startsWith('//') || lower.startsWith('/\\') || lower.startsWith('\\')) {
     return false;
   }
+  // CASCADING CONTRACT [URI-02]: Allow attachment://att_<uuid>, attachment://<uuid>, and /api/v1/attachments/<uuid>.
   return (
     lower.startsWith('https://') ||
     lower.startsWith('http://') ||

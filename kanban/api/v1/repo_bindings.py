@@ -267,6 +267,7 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
 
         if body.credential:
             kek = _get_kek(request)
+            # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for repository binding credentials.
             aad = f"kanban/repo-binding/v1|{binding_id}|{proj.id}".encode()
             sealed = seal_bound(body.credential.encode(), aad, kek)
             wrapped_len = len(sealed.wrapped_dek).to_bytes(2, "big")

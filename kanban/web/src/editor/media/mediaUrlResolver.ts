@@ -70,6 +70,8 @@ export function resolveMediaUrl(
   }
 
   // 2. Handle attachment://<id> protocol
+  // CASCADING CONTRACT [URI-02]: Resolve canonical attachment://att_<uuid> and legacy attachment://<uuid>
+  // (while step 3 preserves legacy /api/v1/attachments/<uuid> relative paths).
   if (trimmed.startsWith('attachment://')) {
     const rawId = trimmed.replace('attachment://', '');
     const cleanId = rawId.replace(/^att_/, '');

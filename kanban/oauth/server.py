@@ -46,6 +46,7 @@ SURFACE_SCOPES: Final[dict[str, list[str]]] = {
     "admin": ["admin:read", "admin:write", "admin:destructive"],
 }
 
+# CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY HKDF purpose for OAuth consent CSRF.
 OAUTH_CONSENT_CSRF_PURPOSE: Final[str] = "oauth/consent-csrf"
 OAUTH_CONSENT_CSRF_MAX_TTL: Final[int] = 600
 

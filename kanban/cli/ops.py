@@ -119,9 +119,13 @@ def _handle_backup_create(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: {err}\n")
         return 2
 
+    from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+
     out_path = Path(args.out)
     keyring_path = Path(args.keyring) if args.keyring else None
-    attachments_dir = Path(args.attachments_dir) if args.attachments_dir else None
+    attachments_dir = (
+        Path(args.attachments_dir) if args.attachments_dir else resolve_attachments_dir()
+    )
 
     try:
         summary = create_backup(

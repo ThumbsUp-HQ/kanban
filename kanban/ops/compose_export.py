@@ -83,8 +83,22 @@ def _get_compose_template() -> str:
       - "no-new-privileges:true"
     pids_limit: 200
     mem_limit: 512m
+    # CASCADING CONTRACT [STOR-07]: Ephemeral runtime sockets & status only; never stateful blobs.
     tmpfs:
       - /tmp
+      - /run/kanban
+    # CASCADING CONTRACT [STOR-02, STOR-03, STOR-04, STOR-05]: Persistent stateful volumes.
+    volumes:
+      - attachments_data:/var/lib/kanban/data/attachments
+      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+      - backups_data:/var/lib/kanban/data/backups
+      - imports_data:/var/lib/kanban/data/imports
+    environment:
+      KB_DATA_DIR: "/var/lib/kanban/data"
+      KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
+      KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+      KB_BACKUP_DIR: "/var/lib/kanban/data/backups"
+      KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
     command:
       - "uvicorn"
       - "kanban.app:create_app"
@@ -158,6 +172,12 @@ def _get_compose_template() -> str:
     mem_limit: 1024m
     tmpfs:
       - /tmp
+      - /run/kanban
+    # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban-api.
+    volumes:
+      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+    environment:
+      KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
     command: ["python", "-m", "kanban.agent_placeholder"]
     networks:
       - app_net
@@ -269,6 +289,10 @@ volumes:
   web_dist:
   pgdata:
   valkeydata:
+  attachments_data:
+  git_mirrors_data:
+  backups_data:
+  imports_data:
 """
 
 

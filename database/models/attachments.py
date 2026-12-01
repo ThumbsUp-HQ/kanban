@@ -53,6 +53,7 @@ class Attachment(Base):
             "octet_length(blob_sha256) = 32",
             name="attachments_blob_sha256_check",
         ),
+        # CASCADING CONTRACT [URI-01]: Content-addressed SHA-256 storage key check constraint.
         CheckConstraint(
             "storage_key ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'",
             name="attachments_storage_key_check",

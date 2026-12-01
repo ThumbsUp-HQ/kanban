@@ -256,6 +256,7 @@ class OidcFlow:
         nonce_str = base64.urlsafe_b64encode(nonce_bytes).rstrip(b"=").decode("ascii")
 
         # Seal code_verifier using AES-256-GCM subkey bound to card_id
+        # CASCADING CONTRACT [CRYP-01, CRYP-04]: Frozen MASTER_KEK HKDF purpose & card.id.bytes AAD.
         sub_key = derive_subkey(self._key_material.master_kek, "oidc/code-verifier")
         aes_nonce = os.urandom(12)
         code_verifier_ct = AESGCM(sub_key).encrypt(

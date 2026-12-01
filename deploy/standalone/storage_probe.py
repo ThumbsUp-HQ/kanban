@@ -23,6 +23,7 @@ EPHEMERAL_WARNING: Final[str] = (
     "⚠️ Ephemeral Storage: Mount -v kanban_data:/var/lib/kanban/data "
     "to persist data across container removal\n"
 )
+# CASCADING CONTRACT [STOR-01, STOR-07]: Standalone volume probe & /run/kanban runtime status path.
 DEFAULT_STATUS_PATH: Final[Path] = Path("/run/kanban/standalone_status.json")
 ANON_DOCKER_VOLUME_REGEX: Final[re.Pattern[str]] = re.compile(
     r"/var/lib/docker/volumes/[0-9a-f]{64}/_data"

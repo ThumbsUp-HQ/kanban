@@ -10,7 +10,6 @@ import hashlib
 import logging
 import uuid
 from datetime import date
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, text
@@ -53,8 +52,11 @@ from kanban.importer.plane_mapper import (
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.board_rank import allocate_initial_board_rank
+from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
@@ -115,8 +117,8 @@ class PlaneImporter:
             user_map=user_map,
             unmapped_assignees_as_free_text=unmapped_assignees_as_free_text,
         )
-        default_blob = "/tmp/kanban-attachments"  # noqa: S108
-        self.blob_store_root = Path(blob_store_root or default_blob).resolve()
+        # CASCADING CONTRACT [STOR-02]: Resolve imported attachment blobs via unified attachments_dir.
+        self.blob_store_root = resolve_attachments_dir(blob_store_root).resolve()
         self.blob_store = LocalFilesystemBlobStore(self.blob_store_root)
         self.target_project_identifier = (
             target_project_identifier.strip().upper() if target_project_identifier else None

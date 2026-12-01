@@ -92,10 +92,13 @@ def _write_secure_file(path: Path, data: bytes | str, mode: int = 0o600) -> None
 
 def default_runner_state_dir() -> Path:
     """Return default runner state directory with 0o700 permissions."""
-    env_override = os.environ.get("KB_RUNNER_STATE_DIR")
+    # CASCADING CONTRACT [STOR-08]: Persistent mTLS client keypair & runner.toml state root.
+    env_override = os.environ.get("KB_RUNNER_STATE_DIR") or os.environ.get(
+        "KANBAN_RUNNER_STATE_DIR"
+    )
     if env_override:
         state_dir = Path(env_override)
-    elif hasattr(os, "geteuid") and os.geteuid() == 0:
+    elif (hasattr(os, "geteuid") and os.geteuid() == 0) or str(Path.home()) == "/nonexistent":
         state_dir = Path("/var/lib/kanban-runner")
     else:
         state_dir = (

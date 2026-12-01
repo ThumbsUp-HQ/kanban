@@ -124,6 +124,7 @@ class AttachmentService:
             ttl_seconds=300,
         )
 
+        # CASCADING CONTRACT [URI-02]: Canonical Markdown attachment URI (attachment://att_<uuid>).
         return {
             "id": attachment.id,
             "markdown_uri": f"attachment://att_{attachment.id}",

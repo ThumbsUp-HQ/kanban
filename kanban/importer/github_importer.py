@@ -1,7 +1,7 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
 """Lossless GitHub Issues importer with GH-N alias preservation (KB-P6-03)."""
-# ruff: noqa: C901, PLR0912, PLR0915, E501, ANN401, D107, ASYNC240, S108, BLE001, TRY003, EM102, FURB162, TRY300
+# ruff: noqa: C901, PLR0912, PLR0915, E501, ANN401, D107, BLE001, TRY003, EM102, FURB162, TRY300
 
 from __future__ import annotations
 
@@ -9,11 +9,9 @@ import base64
 import hashlib
 import json
 import logging
-import os
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select, text
@@ -302,19 +300,10 @@ class GitHubIssuesImporter:
             (m.source_kind, m.source_id): m for m in existing_mappings_res.scalars().all()
         }
 
-        # Local blob store for attachments
-        att_env = os.environ.get("KANBAN_ATTACHMENT_DIR") or os.environ.get(
-            "KANBAN_ATTACHMENTS_DIR"
-        )
-        attachments_dir = (
-            Path(att_env).resolve() if att_env else Path("/tmp/kanban/attachments").resolve()
-        )
-        try:
-            attachments_dir.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            attachments_dir = Path("/tmp/kanban/attachments").resolve()
-            attachments_dir.mkdir(parents=True, exist_ok=True)
-        blob_store = LocalFilesystemBlobStore(attachments_dir)
+        # CASCADING CONTRACT [STOR-02]: Local blob store for attachments under canonical attachments_dir.
+        from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+
+        blob_store = LocalFilesystemBlobStore(resolve_attachments_dir())
 
         label_cache: dict[str, uuid.UUID] = {}
         cycle_cache: dict[str, uuid.UUID] = {}

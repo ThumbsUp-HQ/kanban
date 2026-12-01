@@ -33,6 +33,7 @@ def sign_attachment_url(
     att_str = str(attachment_id)
     p_str = str(principal_id)
 
+    # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY purpose for attachment URLs.
     subkey = derive_subkey(session_hmac_key, "attachment/signed-url")
     msg = f"v1|{att_str}|{p_str}|{exp}".encode()
     sig_digest = hmac.new(subkey, msg, "sha256").digest()
@@ -61,6 +62,7 @@ def verify_attachment_url(  # noqa: PLR0913, PLR0917
     p_str = str(principal_id)
 
     try:
+        # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY purpose for attachment URLs.
         subkey = derive_subkey(session_hmac_key, "attachment/signed-url")
         msg = f"v1|{att_str}|{p_str}|{exp}".encode()
         expected_digest = hmac.new(subkey, msg, "sha256").digest()

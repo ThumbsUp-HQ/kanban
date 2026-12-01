@@ -150,6 +150,76 @@ class Settings(BaseSettings):
             "enable_issue_import",
         ),
     )
+    # CASCADING CONTRACT [STOR-01..STOR-08]: Unified canonical storage paths under KB_DATA_DIR
+    # with full backward-compatible AliasChoices and zero /tmp production defaults.
+    data_dir: Path = Field(
+        default=Path("/var/lib/kanban/data"),
+        validation_alias=AliasChoices(
+            "KB_DATA_DIR",
+            "KANBAN_DATA_DIR",
+            "data_dir",
+        ),
+    )
+    attachments_dir: Path = Field(
+        default=Path("/var/lib/kanban/data/attachments"),
+        validation_alias=AliasChoices(
+            "KANBAN_ATTACHMENT_DIR",
+            "KANBAN_ATTACHMENTS_DIR",
+            "KB_ATTACHMENT_DIR",
+            "KB_ATTACHMENTS_DIR",
+            "attachments_dir",
+        ),
+    )
+    git_mirrors_dir: Path = Field(
+        default=Path("/var/lib/kanban/data/git-mirrors"),
+        validation_alias=AliasChoices(
+            "KANBAN_REPO_MIRROR_DIR",
+            "KANBAN_GIT_MIRRORS_DIR",
+            "KB_GIT_MIRRORS_DIR",
+            "KB_REPO_MIRROR_DIR",
+            "git_mirrors_dir",
+        ),
+    )
+    backups_dir: Path = Field(
+        default=Path("/var/lib/kanban/data/backups"),
+        validation_alias=AliasChoices(
+            "KB_BACKUP_DIR",
+            "KANBAN_BACKUP_DIR",
+            "backups_dir",
+        ),
+    )
+    imports_dir: Path = Field(
+        default=Path("/var/lib/kanban/data/imports"),
+        validation_alias=AliasChoices(
+            "KANBAN_IMPORTS_DIR",
+            "KB_IMPORTS_DIR",
+            "imports_dir",
+        ),
+    )
+    keyring_path: Path = Field(
+        default=Path("/var/lib/kanban/data/secrets/keyring.json"),
+        validation_alias=AliasChoices(
+            "KANBAN_KEYRING_FILE",
+            "KB_KEYRING_PATH",
+            "keyring_path",
+        ),
+    )
+    run_dir: Path = Field(
+        default=Path("/run/kanban"),
+        validation_alias=AliasChoices(
+            "KB_RUN_DIR",
+            "KANBAN_RUN_DIR",
+            "run_dir",
+        ),
+    )
+    runner_state_dir: Path = Field(
+        default=Path("/var/lib/kanban-runner"),
+        validation_alias=AliasChoices(
+            "KB_RUNNER_STATE_DIR",
+            "KANBAN_RUNNER_STATE_DIR",
+            "runner_state_dir",
+        ),
+    )
 
     @field_validator("trash_retention_days")
     @classmethod
@@ -278,10 +348,26 @@ class Settings(BaseSettings):
     @property
     def effective_rp_id(self) -> str:
         """Effective WebAuthn RP ID (e.g. 'kanban.hackedyour.info')."""
+        # CASCADING CONTRACT [URI-04]: Changing WebAuthn rp_id invalidates all enrolled passkeys.
         if self.webauthn_rp_id:
             return self.webauthn_rp_id.strip().lower()
         parsed = urlparse(self.effective_origin)
         return (parsed.hostname or "").lower()
+
+    @model_validator(mode="after")
+    def _derive_storage_paths(self) -> Self:
+        """Derive stateful subdirectories under data_dir unless explicitly overridden."""
+        if "attachments_dir" not in self.model_fields_set:
+            object.__setattr__(self, "attachments_dir", self.data_dir / "attachments")
+        if "git_mirrors_dir" not in self.model_fields_set:
+            object.__setattr__(self, "git_mirrors_dir", self.data_dir / "git-mirrors")
+        if "backups_dir" not in self.model_fields_set:
+            object.__setattr__(self, "backups_dir", self.data_dir / "backups")
+        if "imports_dir" not in self.model_fields_set:
+            object.__setattr__(self, "imports_dir", self.data_dir / "imports")
+        if "keyring_path" not in self.model_fields_set:
+            object.__setattr__(self, "keyring_path", self.data_dir / "secrets" / "keyring.json")
+        return self
 
 
 @lru_cache

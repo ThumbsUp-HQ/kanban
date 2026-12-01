@@ -386,6 +386,105 @@ def ensure_backup_grants(run_dir: str = DEFAULT_RUN_DIR) -> None:
 MAX_OPS_PAYLOAD_SIZE: int = 1_048_576
 
 
+def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+    from kanban.storage_contracts import (  # noqa: PLC0415
+        resolve_attachments_dir,
+        resolve_keyring_path,
+    )
+
+    archive_path = Path(req["archive_path"]).resolve()
+    allowed = ("/var/lib/kanban/", "/tmp/")  # noqa: S108
+    if not any(str(archive_path).startswith(p) for p in allowed):
+        msg = f"Restricted archive path: {archive_path}"
+        raise ValueError(msg)
+    if not archive_path.is_file():
+        msg = f"Archive not found: {archive_path}"
+        raise FileNotFoundError(msg)
+
+    keyring_path = Path(req.get("keyring_path") or str(resolve_keyring_path()))
+    attachments_dir = Path(req.get("attachments_dir") or str(resolve_attachments_dir()))
+    passphrase = req.get("passphrase")
+    raw_key_b64 = req.get("raw_key_b64")
+    key_source: KeySource
+    if passphrase:
+        key_source = PassphraseKeySource(passphrase)
+    elif raw_key_b64:
+        key_source = RawKeySource(base64.b64decode(raw_key_b64))
+    else:
+        keyring = load_or_create_keyring(keyring_path)
+        key_source = RawKeySource(keyring.master_kek)
+
+    target_db_url = f"postgresql+asyncpg://postgres@/kanban?host={run_dir}"
+    restore_report = restore_backup(
+        archive_path=archive_path,
+        target_db_url=target_db_url,
+        key_source=key_source,
+        confirm_overwrite=req.get("confirm_overwrite", True),
+        target_keyring_path=keyring_path,
+        restore_attachments_dir=attachments_dir,
+    )
+    if attachments_dir.is_dir():
+        with contextlib.suppress(OSError):
+            for item in [attachments_dir, *attachments_dir.rglob("*")]:
+                os.chown(item, 65532, 65532)
+    raw_att_restored = getattr(restore_report, "attachments_restored", 0)
+    att_restored = raw_att_restored if isinstance(raw_att_restored, int) else 0
+    raw_sec_restored = getattr(restore_report, "secrets_restored", False)
+    sec_restored = raw_sec_restored if isinstance(raw_sec_restored, bool) else False
+    return {
+        "status": "ok",
+        "report": {
+            "workspaces_verified": restore_report.workspaces_verified,
+            "links_audited": restore_report.links_audited,
+            "attachments_restored": att_restored,
+            "secrets_restored": sec_restored,
+            "duration_seconds": restore_report.duration_seconds,
+        },
+    }
+
+
+def _op_scheduled_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+    from kanban.storage_contracts import (  # noqa: PLC0415
+        resolve_attachments_dir,
+        resolve_backups_dir,
+        resolve_keyring_path,
+    )
+
+    backup_dir = Path(req.get("backup_dir") or str(resolve_backups_dir()))
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    keyring_path = Path(req.get("keyring_path") or str(resolve_keyring_path()))
+    attachments_dir = Path(req.get("attachments_dir") or str(resolve_attachments_dir()))
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    dest = backup_dir / f"kanban-backup-{ts}.kbbak"
+    raw_key_b64 = req.get("raw_key_b64")
+    backup_key_source: KeySource
+    if raw_key_b64:
+        backup_key_source = RawKeySource(base64.b64decode(raw_key_b64))
+    else:
+        keyring = load_or_create_keyring(keyring_path)
+        backup_key_source = RawKeySource(keyring.master_kek)
+    target_db_url = f"postgresql+asyncpg://postgres@/kanban?host={run_dir}"
+
+    # CASCADING CONTRACT [STOR-02, STOR-04, STOR-06]: Archive attachments, icons & keyring.
+    backup_summary = create_backup(
+        db_url=target_db_url,
+        out_path=dest,
+        key_source=backup_key_source,
+        include_secrets=True,
+        keyring_path=keyring_path,
+        attachments_dir=attachments_dir,
+    )
+    with contextlib.suppress(OSError):
+        os.chown(dest, -1, 65532)
+        dest.chmod(0o640)
+    return {
+        "status": "ok",
+        "filename": dest.name,
+        "size_bytes": backup_summary.size_bytes,
+        "duration_seconds": backup_summary.duration_seconds,
+    }
+
+
 def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
     op = req.get("op")
     run_dir = req.get("run_dir", DEFAULT_RUN_DIR)
@@ -411,77 +510,10 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
         }
 
     if op == "restore_backup":
-        archive_path = Path(req["archive_path"]).resolve()
-        allowed = ("/var/lib/kanban/", "/tmp/")  # noqa: S108
-        if not any(str(archive_path).startswith(p) for p in allowed):
-            msg = f"Restricted archive path: {archive_path}"
-            raise ValueError(msg)
-        if not archive_path.is_file():
-            msg = f"Archive not found: {archive_path}"
-            raise FileNotFoundError(msg)
-
-        passphrase = req.get("passphrase")
-        raw_key_b64 = req.get("raw_key_b64")
-        key_source: KeySource
-        if passphrase:
-            key_source = PassphraseKeySource(passphrase)
-        elif raw_key_b64:
-            key_source = RawKeySource(base64.b64decode(raw_key_b64))
-        else:
-            keyring_path = Path(
-                req.get("keyring_path", "/var/lib/kanban/data/secrets/keyring.json")
-            )
-            keyring = load_or_create_keyring(keyring_path)
-            key_source = RawKeySource(keyring.master_kek)
-
-        target_db_url = f"postgresql+asyncpg://postgres@/kanban?host={run_dir}"
-        restore_report = restore_backup(
-            archive_path=archive_path,
-            target_db_url=target_db_url,
-            key_source=key_source,
-            confirm_overwrite=req.get("confirm_overwrite", True),
-        )
-        return {
-            "status": "ok",
-            "report": {
-                "workspaces_verified": restore_report.workspaces_verified,
-                "links_audited": restore_report.links_audited,
-                "duration_seconds": restore_report.duration_seconds,
-            },
-        }
+        return _op_restore_backup(req, run_dir)
 
     if op == "scheduled_backup":
-        backup_dir = Path(req.get("backup_dir", "/var/lib/kanban/data/backups"))
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        dest = backup_dir / f"kanban-backup-{ts}.kbbak"
-        raw_key_b64 = req.get("raw_key_b64")
-        backup_key_source: KeySource
-        if raw_key_b64:
-            backup_key_source = RawKeySource(base64.b64decode(raw_key_b64))
-        else:
-            keyring_path = Path(
-                req.get("keyring_path", "/var/lib/kanban/data/secrets/keyring.json")
-            )
-            keyring = load_or_create_keyring(keyring_path)
-            backup_key_source = RawKeySource(keyring.master_kek)
-        target_db_url = f"postgresql+asyncpg://postgres@/kanban?host={run_dir}"
-
-        backup_summary = create_backup(
-            db_url=target_db_url,
-            out_path=dest,
-            key_source=backup_key_source,
-            include_secrets=True,
-        )
-        with contextlib.suppress(OSError):
-            os.chown(dest, -1, 65532)
-            dest.chmod(0o640)
-        return {
-            "status": "ok",
-            "filename": dest.name,
-            "size_bytes": backup_summary.size_bytes,
-            "duration_seconds": backup_summary.duration_seconds,
-        }
+        return _op_scheduled_backup(req, run_dir)
 
     msg = f"Unknown operation: {op}"
     raise ValueError(msg)
@@ -704,7 +736,27 @@ _PASSTHROUGH_ENV_VARS: tuple[str, ...] = (
     "KB_GIT_COMMIT",
     "GIT_SHA",
     "KB_BUILD_TIMESTAMP",
+    "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS",
+    "KB_MEDIA_PROXY_ALLOWED_HOSTS",
+    # CASCADING CONTRACT [STOR-01..STOR-08]: Preserve canonical & legacy storage path overrides.
+    "KB_DATA_DIR",
+    "KANBAN_DATA_DIR",
     "KANBAN_ATTACHMENT_DIR",
+    "KANBAN_ATTACHMENTS_DIR",
+    "KB_ATTACHMENT_DIR",
+    "KB_ATTACHMENTS_DIR",
+    "KANBAN_REPO_MIRROR_DIR",
+    "KANBAN_GIT_MIRRORS_DIR",
+    "KB_GIT_MIRRORS_DIR",
+    "KB_REPO_MIRROR_DIR",
+    "KB_BACKUP_DIR",
+    "KANBAN_BACKUP_DIR",
+    "KANBAN_IMPORTS_DIR",
+    "KB_IMPORTS_DIR",
+    "KANBAN_KEYRING_FILE",
+    "KB_KEYRING_PATH",
+    "KB_RUN_DIR",
+    "KANBAN_RUN_DIR",
 )
 
 
@@ -714,6 +766,8 @@ def build_child_env(
     run_dir: str = DEFAULT_RUN_DIR,
 ) -> dict[str, str]:
     """Build the explicit allowlist child environment for Uvicorn."""
+    from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+
     if db_url:
         effective_url = db_url
     elif keyring is not None:
@@ -731,9 +785,7 @@ def build_child_env(
         "DATABASE_URL": effective_url,
         "LANG": "C.UTF-8",
         "KB_STANDALONE_STATUS_PATH": str(resolve_status_path()),
-        "KANBAN_ATTACHMENT_DIR": os.environ.get(
-            "KANBAN_ATTACHMENT_DIR", "/var/lib/kanban/data/attachments"
-        ),
+        "KANBAN_ATTACHMENT_DIR": str(resolve_attachments_dir()),
     }
 
     for var_name in _PASSTHROUGH_ENV_VARS:
@@ -752,7 +804,12 @@ def build_child_env(
 
 def ensure_attachments_dir(data_dir: Path) -> Path:
     """Ensure attachments directory exists with 65532:65532 ownership and 0750 permissions."""
-    attachments_dir = Path(os.environ.get("KANBAN_ATTACHMENT_DIR", str(data_dir / "attachments")))
+    raw_override = (
+        os.environ.get("KANBAN_ATTACHMENT_DIR")
+        or os.environ.get("KANBAN_ATTACHMENTS_DIR")
+        or os.environ.get("KB_ATTACHMENT_DIR")
+    )
+    attachments_dir = Path(raw_override) if raw_override else (data_dir / "attachments")
     attachments_dir.mkdir(parents=True, exist_ok=True)
     if os.getuid() == 0:
         try:
@@ -843,13 +900,15 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
     # 1. Mode selection
     database_url = os.environ.get("DATABASE_URL")
     if database_url:
+        from kanban.storage_contracts import resolve_data_dir  # noqa: PLC0415
+
         log_phase("mode", "MODE=external_db")
-        status = probe(Path("/var/lib/kanban/data"), mode="external_db")
+        status = probe(resolve_data_dir(), mode="external_db")
         status_path = resolve_status_path()
         write_standalone_status(status, target_path=status_path)
         child_env = build_child_env(db_url=database_url)
         cmd = build_uvicorn_command()
-        os.execv(cmd[0], cmd)  # noqa: S606
+        os.execve(cmd[0], cmd, child_env)  # noqa: S606
 
     log_phase("mode", "MODE=standalone_embedded_pg")
 
@@ -864,11 +923,15 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
     run_dir = os.environ.get("KB_RUN_DIR", DEFAULT_RUN_DIR)
     alembic_ini = Path(os.environ.get("KB_ALEMBIC_INI", str(DEFAULT_ALEMBIC_INI)))
 
-    # Ensure data, backups, and attachments directories exist with kanban ownership
+    # Ensure data, backups, git-mirrors, imports, and attachments directories exist
     data_dir = pgdata.parent
     data_dir.mkdir(parents=True, exist_ok=True)
     backups_dir = data_dir / "backups"
     backups_dir.mkdir(parents=True, exist_ok=True)
+    git_mirrors_dir = data_dir / "git-mirrors"
+    git_mirrors_dir.mkdir(parents=True, exist_ok=True)
+    imports_dir = data_dir / "imports"
+    imports_dir.mkdir(parents=True, exist_ok=True)
     ensure_attachments_dir(data_dir)
     run_kanban_dir = Path("/run/kanban")
     try:
@@ -880,8 +943,12 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
         try:
             shutil.chown(str(data_dir), user=65532, group=65532)
             shutil.chown(str(backups_dir), user=65532, group=65532)
+            shutil.chown(str(git_mirrors_dir), user=65532, group=65532)
+            shutil.chown(str(imports_dir), user=65532, group=65532)
             data_dir.chmod(0o775)
             backups_dir.chmod(0o775)
+            git_mirrors_dir.chmod(0o750)
+            imports_dir.chmod(0o750)
             if run_kanban_dir.is_dir():
                 shutil.chown(str(run_kanban_dir), user=65532, group=65532)
                 run_kanban_dir.chmod(0o775)
@@ -889,10 +956,9 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
             log_phase("init_dirs", f"Warning: chown failed: {exc}")
 
     keyring_path = Path(
-        os.environ.get(
-            "KB_KEYRING_PATH",
-            str(pgdata.parent / "secrets" / "keyring.json"),
-        )
+        os.environ.get("KANBAN_KEYRING_FILE")
+        or os.environ.get("KB_KEYRING_PATH")
+        or str(pgdata.parent / "secrets" / "keyring.json")
     )
 
     current_digest = _compute_migrations_digest()

@@ -118,6 +118,7 @@ def derive_runner_ca(
     if cache_key in _CA_CACHE:
         return _CA_CACHE[cache_key]
 
+    # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for workspace runner CA.
     ca_seed = derive_subkey(key_material.master_kek, f"runner-ca/{workspace_id}")
     curve = ec.SECP256R1()
     scalar = (int.from_bytes(ca_seed, "big") % (_SECP256R1_ORDER - 1)) + 1

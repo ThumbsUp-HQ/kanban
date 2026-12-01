@@ -71,6 +71,8 @@ DANGEROUS_SCHEME_PREFIXES: tuple[str, ...] = (
     "blob:",
 )
 
+# CASCADING CONTRACT [URI-02]: Sanitizer allowlist preserves canonical attachment://att_<uuid>,
+# legacy attachment://<uuid>, and relative /api/v1/attachments/<uuid> URIs.
 ALLOWED_SCHEME_PREFIXES: tuple[str, ...] = (
     "https://",
     "mailto:",

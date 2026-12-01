@@ -149,11 +149,13 @@ class SealedSecret:
 
 def _build_secret_aad(card_id: uuid.UUID, provider_kind: str) -> bytes:
     """Generate canonical authenticated data binding for card secret blob."""
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for auth_provider_cards secret blob.
     return b"kanban/card-secret/v1|" + card_id.bytes + b"|" + provider_kind.encode("utf-8")
 
 
 def _build_dek_aad(card_id: uuid.UUID, kid: str) -> bytes:
     """Generate canonical authenticated data binding for wrapped card DEK."""
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for auth_provider_cards.wrapped_dek.
     return b"kanban/card-dek/v1|" + card_id.bytes + b"|" + kid.encode("utf-8")
 
 
@@ -303,6 +305,7 @@ def rewrap_dek(
 
 
 def _build_bound_dek_aad(aad: bytes, kid: str) -> bytes:
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for all seal_bound wrapped DEKs.
     return b"kanban/bound_dek/v1|" + kid.encode("ascii") + b"|" + aad
 
 

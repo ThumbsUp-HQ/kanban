@@ -81,11 +81,13 @@ export async function defaultUploadAttachment(
   })) as { markdown_uri?: string; id?: string };
 
   const id = data.id ?? '';
+  // CASCADING CONTRACT [URI-02]: Canonical embedded Markdown attachment URI (attachment://att_<uuid>).
+  const cleanId = id.replace(/^att_/, '');
   const markdownUri =
     data.markdown_uri && data.markdown_uri !== ''
       ? data.markdown_uri
-      : id !== ''
-        ? `attachment://att_${id}`
+      : cleanId !== ''
+        ? `attachment://att_${cleanId}`
         : '';
 
   return {
@@ -247,8 +249,10 @@ export function handleClipboardPaste(
             return;
           }
           /* v8 ignore stop */
+          // CASCADING CONTRACT [URI-02]: Normalize fallback paste URI to canonical attachment://att_<uuid>.
+          const cleanResultId = result.id.replace(/^att_/, '');
           const targetUri =
-            result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
+            result.markdownUri !== '' ? result.markdownUri : `attachment://att_${cleanResultId}`;
           const insertMarkdown = isPdf
             ? `[${sanitizedName}](${targetUri})`
             : `![${sanitizedName}](${targetUri})`;

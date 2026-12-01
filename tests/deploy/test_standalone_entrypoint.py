@@ -211,14 +211,14 @@ def test_case_2_external_db_mode(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When DATABASE_URL is set, MODE=external_db execv Uvicorn with zero PG commands."""
-    recorded_execv: list[tuple[str, list[str]]] = []
+    """When DATABASE_URL is set, MODE=external_db execve Uvicorn with child_env."""
+    recorded_execve: list[tuple[str, list[str], dict[str, str]]] = []
 
-    def mock_execv(path: str, args: list[str]) -> None:
-        recorded_execv.append((path, args))
+    def mock_execve(path: str, args: list[str], env: dict[str, str]) -> None:
+        recorded_execve.append((path, args, env))
         raise SystemExit(0)
 
-    monkeypatch.setattr("os.execv", mock_execv)
+    monkeypatch.setattr("os.execve", mock_execve)
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://remote-db:5432/kanban")
     monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "standalone_status.json"))
 
@@ -226,11 +226,13 @@ def test_case_2_external_db_mode(
         main([])
 
     assert exc_info.value.code == 0
-    assert len(recorded_execv) == 1
-    path, args = recorded_execv[0]
+    assert len(recorded_execve) == 1
+    path, args, env = recorded_execve[0]
     assert path == BIN_SETPRIV
     assert "--reuid=65532" in args
     assert BIN_UVICORN in args
+    assert env["DATABASE_URL"] == "postgresql+asyncpg://remote-db:5432/kanban"
+    assert "KANBAN_ATTACHMENT_DIR" in env
 
 
 # -----------------------------------------------------------------------------
@@ -1066,12 +1068,12 @@ def test_entrypoint_dunder_main(
 ) -> None:
     """Test __name__ == '__main__' invocation branch."""
 
-    def mock_execv(_path: str, _args: list[str]) -> None:
+    def mock_execve(_path: str, _args: list[str], _env: dict[str, str]) -> None:
         raise SystemExit(0)
 
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://remote-db:5432/kanban")
     monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
-    monkeypatch.setattr("os.execv", mock_execv)
+    monkeypatch.setattr("os.execve", mock_execve)
     with pytest.raises(SystemExit) as exc_info:
         runpy.run_module("deploy.standalone.entrypoint", run_name="__main__")
     assert exc_info.value.code == 0

@@ -172,6 +172,8 @@ class PlaneMapper:
         # 1. Pre-rewrite Plane/MinIO inline asset URLs BEFORE nh3 sanitization
         # to ensure relative /api/v1/attachments/ endpoints are preserved and strip full
         # URL prefixes.
+        # CASCADING CONTRACT [URI-02]: Legacy Plane relative URI (/api/v1/attachments/<id>);
+        # preserved alongside canonical attachment://att_<uuid> in nh3 and mediaUrlResolver.
         for original_ref, att_id in attachment_url_map.items():
             canonical_path = f"/api/v1/attachments/{att_id}"
             pattern = re.compile(
@@ -185,6 +187,8 @@ class PlaneMapper:
         markdown = normalize_to_markdown(preprocessed, mode="auto")
 
         # 3. Post-normalization pass for any markdown references that were not caught
+        # CASCADING CONTRACT [URI-02]: Legacy Plane relative URI (/api/v1/attachments/<id>);
+        # preserved alongside canonical attachment://att_<uuid> in nh3 and mediaUrlResolver.
         for original_ref, att_id in attachment_url_map.items():
             canonical_path = f"/api/v1/attachments/{att_id}"
             pattern = re.compile(

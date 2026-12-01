@@ -210,6 +210,7 @@ def generate_mcp_api_key(surface: str) -> tuple[str, str, bytes, str]:
 def derive_internal_mcp_auth_key() -> bytes:
     """Derive dedicated internal HMAC key for MCP gateway introspection."""
     km = load_key_material()
+    # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for MCP gateway introspection.
     return derive_subkey(km.master_kek, "mcp-internal-v1")
 
 

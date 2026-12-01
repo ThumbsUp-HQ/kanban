@@ -712,12 +712,16 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     with (
         patch("deploy.standalone.entrypoint.probe"),
         patch("deploy.standalone.entrypoint.write_standalone_status"),
-        patch("os.execv", side_effect=SystemExit(0)) as mock_execv,
+        patch("os.execve", side_effect=SystemExit(0)) as mock_execve,
         pytest.raises(SystemExit) as exc_ext,
     ):
         entrypoint_main()
     assert exc_ext.value.code == 0
-    assert mock_execv.called
+    assert mock_execve.called
+    exec_args = mock_execve.call_args.args
+    assert len(exec_args) == 3
+    assert isinstance(exec_args[2], dict)
+    assert exec_args[2]["DATABASE_URL"] == "postgresql://user:pass@host/db"
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
     # 2. Non-root user rejection (exit 78)

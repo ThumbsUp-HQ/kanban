@@ -80,6 +80,7 @@ CSRF_EXEMPT_PATHS: Final[tuple[str, ...]] = (
 def generate_csrf_token(session_id: uuid.UUID, session_hmac_key: bytes) -> str:
     """Generate session-bound HMAC CSRF token with a fresh 16-byte random nonce."""
     nonce = secrets.token_bytes(NONCE_BYTES_LEN)
+    # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY HKDF purpose for CSRF tokens.
     csrf_key = derive_subkey(session_hmac_key, "session/csrf")
     msg = session_id.bytes + nonce
     signature = hmac.new(csrf_key, msg, "sha256").digest()

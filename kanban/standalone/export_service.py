@@ -187,6 +187,7 @@ def encrypt_backup(
         derived_key = kdf.derive(passphrase.encode("utf-8"))
     elif master_kek is not None:
         kdf_mode = KDF_MODE_MASTER_KEK_HKDF
+        # CASCADING CONTRACT [CRYP-01, CRYP-04]: Frozen HKDF info & 34B header AAD for .kbkp.
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=KEY_BYTES,
@@ -452,6 +453,16 @@ services:
         condition: service_completed_successfully
     ports:
       - "${PORT:-8080}:8080"
+    # CASCADING CONTRACT [STOR-07]: Ephemeral runtime sockets & status only.
+    tmpfs:
+      - /tmp
+      - /run/kanban
+    # CASCADING CONTRACT [STOR-02, STOR-03, STOR-04, STOR-05]: Persistent stateful volumes.
+    volumes:
+      - attachments_data:/var/lib/kanban/data/attachments
+      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+      - backups_data:/var/lib/kanban/data/backups
+      - imports_data:/var/lib/kanban/data/imports
     environment:
       KANBAN_DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-kanban}:${POSTGRES_PASSWORD}@postgres:5432/kanban"
       KANBAN_MASTER_KEK: "${MASTER_KEK}"
@@ -459,10 +470,34 @@ services:
       KANBAN_SESSION_HMAC_KEY: "${SESSION_HMAC_KEY}"
       KANBAN_PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
       KANBAN_AIR_GAP_MODE: "${AIR_GAP_MODE:-false}"
+      KB_DATA_DIR: "/var/lib/kanban/data"
+      KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
+      KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+      KB_BACKUP_DIR: "/var/lib/kanban/data/backups"
+      KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
     networks:
       - edge_net
       - app_net
       - data_net
+      - egress_llm_net
+
+  agent-runtime:
+    image: thumbs-up-kanban:latest
+    container_name: kanban-agent-runtime
+    restart: unless-stopped
+    depends_on:
+      - kanban
+    command: ["uv", "run", "python", "-m", "kanban.agent_placeholder"]
+    tmpfs:
+      - /tmp
+      - /run/kanban
+    # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban.
+    volumes:
+      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+    environment:
+      KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+    networks:
+      - app_net
       - egress_llm_net
 
   mcp-server:
@@ -503,12 +538,20 @@ networks:
 
 volumes:
   kanban_db_data:
+  attachments_data:
+  git_mirrors_data:
+  backups_data:
+  imports_data:
 """
 
     env_template = """# ----------------------------------------------------------------------------
 # 👍kanban Production Environment Configuration (.env)
 # ----------------------------------------------------------------------------
-# Generate 32-byte cryptographic keys using secrets.token_bytes(32)
+# IMPORTANT [STOR-06 / CRYP-01 / CRYP-02]:
+# When promoting an existing standalone database, MUST carry over your existing
+# MASTER_KEK and KB_AUTH_PEPPER (AUTH_PEPPER) from /var/lib/kanban/data/secrets/keyring.json.
+# NEVER regenerate MASTER_KEK or AUTH_PEPPER on DB restore, or encrypted secrets
+# and Local Admin Argon2id password hashes will fail verification!
 # ----------------------------------------------------------------------------
 
 PORT=8080
@@ -519,62 +562,78 @@ AIR_GAP_MODE=false
 POSTGRES_PASSWORD=replace-with-secure-postgres-password
 KANBAN_APP_DB_PASSWORD=replace-with-secure-app-password
 
-# Platform Keyring (Base64URL encoded 32-byte keys)
-MASTER_KEK=replace-with-base64url-32byte-master-kek
-AUTH_PEPPER=replace-with-base64url-32byte-auth-pepper
-SESSION_HMAC_KEY=replace-with-base64url-32byte-session-hmac-key
+# Platform Keyring (Base64URL encoded 32-byte keys - carry over MASTER_KEK & AUTH_PEPPER!)
+MASTER_KEK=replace-with-carried-over-base64url-32byte-master-kek
+AUTH_PEPPER=replace-with-carried-over-base64url-32byte-auth-pepper
+SESSION_HMAC_KEY=replace-with-fresh-base64url-32byte-session-hmac-key
 """
 
     migration_steps_markdown = """### Standalone to Production Multi-Container Promotion Runbook
 
-Follow these four steps to promote your standalone instance to a production deployment:
+Follow these four steps to promote your standalone instance to a production
+deployment without data or key loss:
 
-#### Step 1: Generate Production Cryptographic Keys & Configuration
-Create your production `.env` file alongside `docker-compose.yml`:
+#### Step 1: Carry Over Root Cryptographic Keys & Rotate Transport Secrets
+**CRITICAL:** Do **NOT** mint new `MASTER_KEK` or `AUTH_PEPPER` values when
+restoring an existing standalone database! Regenerating `MASTER_KEK` bricks
+envelope-encrypted OAuth/OIDC/LDAP/AI/TOTP secrets, and regenerating
+`AUTH_PEPPER` (`KB_AUTH_PEPPER`) locks out all Local Admin Argon2id passwords.
+Carry over `MASTER_KEK` and `KB_AUTH_PEPPER` from
+`/var/lib/kanban/data/secrets/keyring.json`, and generate fresh values **only**
+for `SESSION_HMAC_KEY` and database passwords:
 ```bash
-# Generate 32-byte Base64URL keys
-python3 -c "import secrets, base64; print('MASTER_KEK=' + \
-base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())" >> .env
-python3 -c "import secrets, base64; print('AUTH_PEPPER=' + \
-base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())" >> .env
+# Extract existing MASTER_KEK and KB_AUTH_PEPPER from standalone keyring.json
+docker exec kanban-standalone python3 -c "
+import json
+kr = json.load(open('/var/lib/kanban/data/secrets/keyring.json'))
+print('MASTER_KEK=' + kr['MASTER_KEK'])
+print('AUTH_PEPPER=' + kr['KB_AUTH_PEPPER'])
+" > .env
+
+# Generate fresh rotated SESSION_HMAC_KEY and database passwords
 python3 -c "import secrets, base64; print('SESSION_HMAC_KEY=' + \
-base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())" >> .env
+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('='))" >> .env
 python3 -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_hex(24))" >> .env
 python3 -c "import secrets; print('KANBAN_APP_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
+chmod 600 .env
 ```
 
-#### Step 2: Download Encrypted Backup (.kbkp)
-From Standalone Status Panel, supply an encryption passphrase (minimum 16 characters)
-and click **Download Encrypted Backup (.kbkp)**.
-
-#### Step 3: Decrypt Backup & Boot PostgreSQL Container
-Decrypt your archive locally and spin up the PostgreSQL 16 service:
+#### Step 2: Create Full Encrypted Backup Including Attachments & Keyring
+Use `kanban-ctl backup create` (with `--attachments-dir` and `--include-secrets`)
+or download an encrypted `.kbkp` snapshot from the Standalone Status Panel:
 ```bash
-# Decrypt .kbkp archive to raw custom dump
-python3 -c "
-from kanban.standalone.export_service import decrypt_backup
-with open('kanban-backup.kbkp', 'rb') as f:
-    decrypted = decrypt_backup(f.read(), passphrase='YOUR_PASSPHRASE')
-with open('kanban-backup.dump', 'wb') as f:
-    f.write(decrypted)
-"
+docker exec kanban-standalone kanban-ctl backup create \
+  --out /var/lib/kanban/data/backups/promotion-cutover.kbbak \
+  --db-url "postgresql://postgres@/kanban?host=/var/run/postgresql" \
+  --include-secrets \
+  --keyring /var/lib/kanban/data/secrets/keyring.json \
+  --attachments-dir /var/lib/kanban/data/attachments
+```
 
+#### Step 3: Boot PostgreSQL Container & Restore Database + Attachments
+Start PostgreSQL 16 and restore both the database dump and content-addressed
+attachments/icons into `attachments_data`:
+```bash
 # Start the PostgreSQL database service
 docker compose up -d postgres
-```
 
-#### Step 4: Restore Database & Launch Multi-Container Stack
-Restore the database dump into PostgreSQL 16 and boot all platform services:
-```bash
 # Wait for PostgreSQL healthcheck
 docker compose exec postgres pg_isready -U kanban_migrator -d kanban
 
-# Restore schema and data
-docker compose exec -T postgres pg_restore -U kanban_migrator -d kanban \
-  --clean --if-exists < kanban-backup.dump
+# Restore database, attachments, and entity icons from .kbbak (or pg_restore for .kbkp)
+kanban-ctl restore \
+  --in promotion-cutover.kbbak \
+  --target-db-url "postgresql://postgres:${POSTGRES_PASSWORD}@localhost:5432/kanban" \
+  --restore-attachments-dir /var/lib/docker/volumes/$(basename "$PWD")_attachments_data/_data \
+  --confirm-overwrite
+```
 
-# Boot full hardened multi-container topology
+#### Step 4: Launch Hardened Multi-Container Stack
+Boot all platform services with persistent `attachments_data`,
+`git_mirrors_data`, `backups_data`, and `imports_data` volumes mounted:
+```bash
 docker compose up -d
+docker compose ps
 ```
 """
 

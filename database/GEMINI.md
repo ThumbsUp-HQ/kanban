@@ -25,6 +25,7 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
 - database.outbox: OutboxEnvelope, enqueue_outbox_event, topic_matches, RealtimeBroker, PgNotifyBroker, ValkeyBroker, and OutboxRelay (run via `python -m database.outbox.relay`).
 - PL/pgSQL audit triggers detecting and recording broken object links.
 - Postgres LISTEN/NOTIFY event streams for real-time state changes.
+- Cascading persisted URI, storage-key & crypto-binding invariants (`URI-01`, `URI-02`, `URI-04`, `CRYP-04`): `attachments.storage_key`, `workspaces.icon_storage_key`, and `projects.icon_storage_key` enforce `^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$` (`URI-01`); canonical Markdown columns (`issues.description_markdown`, `issue_comments.body_markdown`, `docs.body_markdown`, `pages.body_markdown`, `stickies.body_markdown`) persist `attachment://att_<uuid>` alongside historical `attachment://<uuid>` and `/api/v1/attachments/<uuid>` (`URI-02`); `webauthn_credentials` bind to WebAuthn `rp_id` (`URI-04`); and encrypted secret columns (`auth_provider_cards`, `totp_factors`, `ai_provider_configs`, `project_repo_bindings`, `webhook_subscriptions`, `activity_record_keys`) bind ciphertext to frozen AES-256-GCM AAD formats (`CRYP-04`) under `MASTER_KEK`.
 
 ## Performance Budgets
 - Sub-millisecond SAVEPOINT rollback isolation for clean-database unit tests.

@@ -184,6 +184,7 @@ def _compute_chunk_nonce(base_nonce: bytes, chunk_index: int) -> bytes:
 
 def _compute_chunk_aad(chunk_index: int, *, is_final: bool) -> bytes:
     """Compute tamper-resistant AAD binding chunk index and finality flag."""
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM chunk AAD for KBBAK1 streaming archives.
     chunk_idx_be64 = struct.pack(">Q", chunk_index)
     is_final_byte = b"\x01" if is_final else b"\x00"
     return b"KBBAK1:" + chunk_idx_be64 + is_final_byte

@@ -115,4 +115,35 @@ describe('useSystemStatus', () => {
     unmount();
     expect(removeEventListenerSpy).toHaveBeenCalledWith('kb:system-status-changed', expect.any(Function));
   });
+
+  it('stays idle outside QueryClientProvider and exposes ephemeral_storage_warnings inside provider', async () => {
+    const idleRender = renderHook(() => useSystemStatus());
+    expect(idleRender.result.current.fetchStatus).toBe('idle');
+    idleRender.unmount();
+
+    const mockData = {
+      deployment_mode: 'standalone' as const,
+      persistent_volume: false,
+      air_gap_mode: false,
+      local_llm_endpoint_host: null,
+      ephemeral_storage_warnings: ['EPHEMERAL_STORAGE_WARNING [STOR-02] /tmp/blobs'],
+    };
+    vi.spyOn(window, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify(mockData), { status: 200 }),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result, unmount } = renderHook(() => useSystemStatus(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+    expect(result.current.data?.ephemeral_storage_warnings).toEqual([
+      'EPHEMERAL_STORAGE_WARNING [STOR-02] /tmp/blobs',
+    ]);
+    unmount();
+  });
 });

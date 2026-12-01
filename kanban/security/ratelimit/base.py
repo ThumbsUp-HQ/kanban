@@ -110,6 +110,7 @@ def make_key(
                 )
                 raise ValueError(msg) from None
 
+    # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY HKDF purpose for rate-limit buckets.
     subkey = derive_subkey(root_key, "ratelimit/key")
     payload = (policy.name + "\x1f" + "\x1f".join(parts)).encode("utf-8")
     return hmac.new(subkey, payload, hashlib.sha256).digest()
