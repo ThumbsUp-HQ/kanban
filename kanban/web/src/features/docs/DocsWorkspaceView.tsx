@@ -6,15 +6,21 @@
 import React, {
   useState,
   useEffect,
-  useCallback,
   useMemo,
   useRef,
   type JSX,
 } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
-import { ensureDocsCsrfToken, fetchDocsTree, fetchPage, type PageTreeNode } from './docsApi';
+import {
+  ensureDocsCsrfToken,
+  fetchDocsTree,
+  fetchPage,
+  fetchWorkspaceDocsTree,
+  type PageTreeNode,
+} from './docsApi';
+import { apiFetch } from '../../api/client';
 import { DocsTreeNav } from './DocsTreeNav';
 import { PageEditorPane } from './PageEditorPane';
 import { OutlineAndVersionsRail } from './OutlineAndVersionsRail';
@@ -27,15 +33,102 @@ import {
 } from '../../hooks/useBackdropDismiss';
 import './DocsWorkspaceView.css';
 
-export function DocsWorkspaceView(): JSX.Element {
-  const { projectKey = 'KAN', pageId } = useParams<{ projectKey: string; pageId?: string }>();
-  const navigate = useNavigate();
-  const ctx = useProjectRouteContext();
+export interface DocsWorkspaceViewProps {
+  /** 'workspace' renders the workspace-level wiki (project_id IS NULL); default 'project'. */
+  scope?: 'project' | 'workspace' | undefined;
+}
 
-  const effectiveCaps = ctx.projectKey
-    ? ctx.capabilities
-    : (ctx.capabilities.length > 0 ? ctx.capabilities : ['EDIT', 'ADMIN']);
-  const canEdit = effectiveCaps.includes('EDIT') || effectiveCaps.includes('ADMIN') || ctx.isProjectAdmin;
+export interface DerivedDocsCapabilities {
+  readonly canEdit: boolean;
+  readonly canDelete: boolean;
+}
+
+export function deriveDocsCapabilities(opts: {
+  scope: 'project' | 'workspace';
+  activePageId: string | undefined;
+  pageCapabilities: readonly string[] | undefined;
+  canCreateInWorkspace: boolean;
+  projectCapabilities: readonly string[];
+  isProjectAdmin: boolean;
+}): DerivedDocsCapabilities {
+  if (opts.scope === 'workspace') {
+    if (opts.pageCapabilities) {
+      return {
+        canEdit:
+          opts.pageCapabilities.includes('EDIT') || opts.pageCapabilities.includes('ADMIN'),
+        canDelete:
+          opts.pageCapabilities.includes('DELETE') || opts.pageCapabilities.includes('ADMIN'),
+      };
+    }
+    return {
+      canEdit: !opts.activePageId && opts.canCreateInWorkspace,
+      canDelete: false,
+    };
+  }
+  return {
+    canEdit:
+      opts.projectCapabilities.includes('EDIT') ||
+      opts.projectCapabilities.includes('ADMIN') ||
+      opts.isProjectAdmin,
+    canDelete:
+      opts.projectCapabilities.includes('DELETE') ||
+      opts.projectCapabilities.includes('ADMIN') ||
+      opts.isProjectAdmin,
+  };
+}
+
+interface WikiMe {
+  is_server_admin?: boolean;
+  is_workspace_admin?: boolean;
+  workspace_role?: string;
+}
+
+const WORKSPACE_WRITE_ROLES: ReadonlySet<string> = new Set([
+  'SERVER_ADMIN',
+  'WORKSPACE_ADMIN',
+  'WORKSPACE_MEMBER',
+]);
+
+export function DocsWorkspaceView({ scope = 'project' }: DocsWorkspaceViewProps): JSX.Element {
+  const isWorkspace = scope === 'workspace';
+  const params = useParams<{ projectKey: string; pageId?: string }>();
+  const projectKey = isWorkspace ? '' : (params.projectKey ?? 'KAN');
+  const pageId = params.pageId;
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const ctx = useProjectRouteContext();
+  const basePath = isWorkspace ? '/wiki' : `/projects/${projectKey}/docs`;
+
+  // Workspace wiki is tenant-scoped: drop cached trees and pages when the workspace changes.
+  useEffect(() => {
+    if (!isWorkspace) return undefined;
+    const handleSwitched = (): void => {
+      void queryClient.invalidateQueries({ queryKey: qk.workspaceDocsTree() });
+      void queryClient.invalidateQueries({ queryKey: ['docs', 'page'] });
+      void queryClient.invalidateQueries({ queryKey: qk.me() });
+    };
+    window.addEventListener('kb:workspace-switched', handleSwitched);
+    return () => {
+      window.removeEventListener('kb:workspace-switched', handleSwitched);
+    };
+  }, [isWorkspace, queryClient]);
+
+  // Fail-closed: write access is derived only from server-returned capabilities.
+  const { data: me } = useQuery<WikiMe | null>({
+    queryKey: qk.me(),
+    queryFn: async () => {
+      try {
+        return (await apiFetch('GET', '/api/v1/auth/me')) as WikiMe;
+      } catch {
+        return null;
+      }
+    },
+    enabled: isWorkspace,
+  });
+  const canCreateInWorkspace =
+    me?.is_server_admin === true ||
+    me?.is_workspace_admin === true ||
+    WORKSPACE_WRITE_ROLES.has(me?.workspace_role ?? '');
 
   const [currentMarkdown, setCurrentMarkdown] = useState<string | undefined>(undefined);
   const [isTreeSheetOpen, setIsTreeSheetOpen] = useState(false);
@@ -101,10 +194,10 @@ export function DocsWorkspaceView(): JSX.Element {
     };
   }, []);
 
-  const handleOpenHistory = useCallback(() => {
+  const handleOpenHistory = () => {
     setIsRailSheetOpen(true);
     setRailTab('history');
-  }, []);
+  };
 
   useEffect(() => {
     void ensureDocsCsrfToken();
@@ -112,8 +205,8 @@ export function DocsWorkspaceView(): JSX.Element {
 
   // Load tree to find default initial page if pageId is not in URL
   const { data: treeData = [] } = useQuery({
-    queryKey: qk.docsTree(projectKey),
-    queryFn: () => fetchDocsTree(projectKey),
+    queryKey: isWorkspace ? qk.workspaceDocsTree() : qk.docsTree(projectKey),
+    queryFn: () => (isWorkspace ? fetchWorkspaceDocsTree() : fetchDocsTree(projectKey)),
   });
 
   const firstAvailablePageId = useMemo(() => {
@@ -133,9 +226,9 @@ export function DocsWorkspaceView(): JSX.Element {
   // If no pageId in URL and tree has pages, navigate to first page
   useEffect(() => {
     if (!pageId && firstAvailablePageId) {
-      void navigate(`/projects/${projectKey}/docs/${firstAvailablePageId}`, { replace: true });
+      void navigate(`${basePath}/${firstAvailablePageId}`, { replace: true });
     }
-  }, [pageId, firstAvailablePageId, projectKey, navigate]);
+  }, [pageId, firstAvailablePageId, basePath, navigate]);
 
   const activePageId = pageId ?? firstAvailablePageId ?? undefined;
   const resolvedPageId = activePageId ?? '';
@@ -147,20 +240,26 @@ export function DocsWorkspaceView(): JSX.Element {
     enabled: Boolean(activePageId),
   });
 
-  const handleSelectPage = useCallback(
-    (nextId: string) => {
-      setIsTreeSheetOpen(false);
-      void navigate(`/projects/${projectKey}/docs/${nextId}`);
-    },
-    [projectKey, navigate],
-  );
+  const { canEdit, canDelete } = deriveDocsCapabilities({
+    scope,
+    activePageId,
+    pageCapabilities: pageData?.capabilities,
+    canCreateInWorkspace,
+    projectCapabilities: ctx.capabilities,
+    isProjectAdmin: ctx.isProjectAdmin,
+  });
 
-  const handleAnnounce = useCallback((msg: string) => {
+  const handleSelectPage = (nextId: string) => {
+    setIsTreeSheetOpen(false);
+    void navigate(`${basePath}/${nextId}`);
+  };
+
+  const handleAnnounce = (msg: string) => {
     setAnnouncement(msg);
     setTimeout(() => {
       setAnnouncement(null);
     }, 4000);
-  }, []);
+  };
 
   const sheetBackdropProps = useBackdropDismiss(
     () => {
@@ -174,8 +273,13 @@ export function DocsWorkspaceView(): JSX.Element {
   );
 
   return (
-    <div className="docs-workspace-view" data-testid="docs-workspace-view">
-      <h1 className="sr-only">Documentation - {pageData?.title ?? 'Workspace Docs'}</h1>
+    <div
+      className="docs-workspace-view"
+      data-testid="docs-workspace-view"
+      data-can-edit={canEdit ? 'true' : 'false'}
+      data-can-delete={canDelete ? 'true' : 'false'}
+    >
+      <h1 className="sr-only">{isWorkspace ? 'Wiki' : 'Documentation'} - {pageData?.title ?? 'Workspace Docs'}</h1>
       {/* Mobile Topbar */}
       <div className="docs-mobile-bar" data-testid="docs-mobile-bar">
         <button
@@ -235,6 +339,7 @@ export function DocsWorkspaceView(): JSX.Element {
         >
           <DocsTreeNav
             projectKey={projectKey}
+            scope={scope}
             activePageId={activePageId}
             readOnly={!canEdit}
             onSelectPage={handleSelectPage}
@@ -248,6 +353,7 @@ export function DocsWorkspaceView(): JSX.Element {
             <PageEditorPane
               pageId={activePageId}
               projectKey={projectKey}
+              scope={scope}
               readOnly={!canEdit}
               onToggleRail={() => {
                 setIsRailSheetOpen((prev) => !prev);
@@ -257,7 +363,7 @@ export function DocsWorkspaceView(): JSX.Element {
               onAnnounce={handleAnnounce}
               onMarkdownChange={setCurrentMarkdown}
             />
-            {canEdit && (
+            {canEdit && !isWorkspace && (
               <SelectionToIssueToolbar
                 pageId={activePageId}
                 projectKey={projectKey}
@@ -287,6 +393,8 @@ export function DocsWorkspaceView(): JSX.Element {
             <OutlineAndVersionsRail
               pageId={activePageId}
               projectKey={projectKey}
+              scope={scope}
+              readOnly={!canEdit}
               page={pageData}
               markdownContent={currentMarkdown}
               onAnnounce={handleAnnounce}

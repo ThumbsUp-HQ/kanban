@@ -19,6 +19,7 @@ export const qk = {
   authCards: () => ['auth', 'cards'] as const,
   adminAuthCards: () => ['admin', 'auth', 'cards'] as const,
   docsTree: (projectKey: string) => ['docs', 'tree', projectKey] as const,
+  workspaceDocsTree: () => ['docs', 'workspace-tree'] as const,
   page: (pageId: string) => ['docs', 'page', pageId] as const,
   stickies: (projectKey: string) => ['stickies', projectKey] as const,
   subscription: (key: string) => ['subscription', key] as const,

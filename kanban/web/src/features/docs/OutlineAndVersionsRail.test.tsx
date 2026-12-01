@@ -546,4 +546,61 @@ def foo(): pass
       expect(screen.getByText(/unknown/)).toBeDefined();
     });
   });
+
+  it('KAN-578: shows the link-issue picker in project scope but hides it in workspace scope or readOnly', async () => {
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <OutlineAndVersionsRail pageId="page-auth-studio" projectKey="KAN" page={mockPageData} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('open-link-issue-picker-btn')).toBeDefined();
+    unmount();
+
+    const { unmount: unmountWs } = render(
+      <QueryClientProvider client={queryClient}>
+        <OutlineAndVersionsRail pageId="page-auth-studio" scope="workspace" page={mockPageData} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId('open-link-issue-picker-btn')).toBeNull();
+    unmountWs();
+
+    vi.spyOn(docsApi, 'fetchPageVersions').mockResolvedValue(mockVersions);
+    const { unmount: unmountRo } = render(
+      <QueryClientProvider client={queryClient}>
+        <OutlineAndVersionsRail
+          pageId="page-auth-studio"
+          projectKey="KAN"
+          readOnly={true}
+          page={mockPageData}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId('open-link-issue-picker-btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('rail-tab-history'));
+    const v6Item = await screen.findByTestId('version-item-v6');
+    fireEvent.click(v6Item);
+    expect(screen.getByTestId('version-preview-pane')).toBeDefined();
+    expect(screen.queryByTestId('restore-v6-btn')).toBeNull();
+    unmountRo();
+
+    const restoreSpy = vi
+      .spyOn(docsApi, 'restorePageVersion')
+      .mockResolvedValue({ ...mockPageData, version_seq: 8 });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OutlineAndVersionsRail
+          pageId="page-auth-studio"
+          scope="workspace"
+          readOnly={false}
+          page={mockPageData}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId('rail-tab-history'));
+    fireEvent.click(await screen.findByTestId('version-item-v6'));
+    fireEvent.click(screen.getByTestId('restore-v6-btn'));
+    await waitFor(() => {
+      expect(restoreSpy).toHaveBeenCalled();
+    });
+  });
 });

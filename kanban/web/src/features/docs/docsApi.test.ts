@@ -11,6 +11,8 @@ import {
   createIssue,
   createLink,
   fetchProjectIssues,
+  fetchWorkspaceDocsTree,
+  createWorkspacePage,
 } from './docsApi';
 
 describe('docsApi', () => {
@@ -141,5 +143,22 @@ describe('docsApi', () => {
     spy.mockRejectedValueOnce(new Error('Network error'));
     const fallbackRes = await fetchProjectIssues('KAN');
     expect(fallbackRes).toEqual([]);
+  });
+
+  it('fetchWorkspaceDocsTree calls GET /api/v1/workspaces/docs/tree', async () => {
+    const spy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue([{ id: 'w1' }]);
+    const res = await fetchWorkspaceDocsTree();
+    expect(spy).toHaveBeenCalledWith('GET', '/api/v1/workspaces/docs/tree', undefined);
+    expect(res).toEqual([{ id: 'w1' }]);
+  });
+
+  it('createWorkspacePage calls POST /api/v1/workspaces/docs/pages', async () => {
+    document.cookie = 'kb_csrf=tok; Path=/';
+    const spy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({ id: 'w2' });
+    const res = await createWorkspacePage({ title: 'Wiki Home' });
+    expect(spy).toHaveBeenCalledWith('POST', '/api/v1/workspaces/docs/pages', {
+      body: { title: 'Wiki Home' },
+    });
+    expect(res).toEqual({ id: 'w2' });
   });
 });

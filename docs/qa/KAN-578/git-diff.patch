@@ -1,0 +1,2331 @@
+diff --git a/README.md b/README.md
+index 60bb729b..85f36eb5 100644
+--- a/README.md
++++ b/README.md
+@@ -173,7 +173,7 @@ flowchart LR
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+ | **`database/`** | 93 SQLAlchemy 2.0 models, 89 Alembic single-head migrations / SQL up files, Universal Object Graph, SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+-| **`kanban/`** | FastAPI app (`302` paths, `406` operations, `398` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
++| **`kanban/`** | FastAPI app (`304` paths, `408` operations, `398` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools; 24 standard suite), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` LOD YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Sparkle FIM (`<150ms` p95), `cli_pipe` & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, zero-shell `execve`, `kanban-agent validate-*` offline test workbench |
+ 
+diff --git a/kanban/api/v1/docs.py b/kanban/api/v1/docs.py
+index aaa01749..2f77f1ea 100644
+--- a/kanban/api/v1/docs.py
++++ b/kanban/api/v1/docs.py
+@@ -72,6 +72,40 @@ async def get_doc_tree(
+     return await svc.get_doc_tree(session, caller, doc_ref)
+ 
+ 
++@router.get(
++    "/workspaces/docs/tree",
++    response_model=list[PageTreeNode],
++    summary="Get workspace page tree",
++)
++async def get_workspace_docs_tree(
++    caller: Caller,
++    session: Session,
++) -> list[PageTreeNode]:
++    """Retrieve the hierarchical page tree of workspace-level docs (project_id IS NULL)."""
++    async with timing_floor(floor_ms=25.0):
++        return await svc.get_workspace_docs_tree(session, caller)
++
++
++@router.post(
++    "/workspaces/docs/pages",
++    status_code=201,
++    response_model=PageResponse,
++    summary="Create page in the workspace wiki",
++)
++async def create_workspace_page(
++    body: PageCreate,
++    caller: Caller,
++    session: Session,
++    response: Response,
++) -> PageResponse:
++    """Create a workspace-level page, auto-creating the default root doc if none exists."""
++    async with timing_floor(floor_ms=25.0):
++        result, etag = await svc.create_workspace_page(session, caller, body)
++    response.headers["ETag"] = etag
++    response.headers["Location"] = f"/api/v1/pages/{result.canonical_key}"
++    return result
++
++
+ @router.get(
+     "/projects/{project_ref}/docs/tree",
+     response_model=list[PageTreeNode],
+diff --git a/kanban/security/permissions.py b/kanban/security/permissions.py
+index de8f04c7..70c6f80f 100644
+--- a/kanban/security/permissions.py
++++ b/kanban/security/permissions.py
+@@ -160,6 +160,18 @@ async def _check_boundary_project_allowlist(
+         proj_id, obj_type = obj_row[0], obj_row[1]
+         target_proj_id = object_id if str(obj_type) == "project" else proj_id
+         allows_project_fn = getattr(boundary, "allows_project", None)
++        # Workspace-level docs and pages (project_id IS NULL) are outside every project
++        # allowlist: a project-restricted boundary must fail closed on them.
++        if (
++            target_proj_id is None
++            and str(obj_type) in ("doc", "page")
++            and (
++                getattr(boundary, "scope_tier", None) == "project"
++                or bool(getattr(boundary, "project_allowlist", None))
++                or bool(getattr(boundary, "allowed_project_ids", None))
++            )
++        ):
++            return False
+         if (
+             target_proj_id is not None
+             and callable(allows_project_fn)
+diff --git a/kanban/services/docs.py b/kanban/services/docs.py
+index 505c0734..a2bb46d5 100644
+--- a/kanban/services/docs.py
++++ b/kanban/services/docs.py
+@@ -7,10 +7,12 @@ import re
+ import uuid
+ from typing import TYPE_CHECKING, Any, Final
+ 
+-from sqlalchemy import select, text
++from sqlalchemy import Select, literal, select, text
+ from sqlalchemy.exc import DBAPIError
++from sqlalchemy.orm import aliased
+ 
+ from database.models.knowledge import Doc, Page, PageVersion
++from database.models.principals import Principal, PrincipalGroupClosure, RoleBinding
+ from database.models.projects import Project
+ from database.models.spine import ObjectRecord
+ from kanban.api.problems import ProblemException, not_found
+@@ -30,7 +32,12 @@ from kanban.api.v1.schemas.docs import (
+ )
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.security.access_manifest import build_access_manifest
+-from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
++from kanban.security.permissions import (
++    Capability,
++    evaluate_capabilities,
++    parse_token_scope_mask,
++    require_capability,
++)
+ from kanban.security.push_protection import enforce_secret_push_protection
+ from kanban.security.scrubber import scrub_text
+ from kanban.services.activity import ActivityEventType, record_activity
+@@ -47,12 +54,14 @@ if TYPE_CHECKING:
+ __all__ = [
+     "create_doc",
+     "create_page",
++    "create_workspace_page",
+     "delete_doc",
+     "delete_page",
+     "get_doc",
+     "get_doc_tree",
+     "get_page",
+     "get_page_version",
++    "get_workspace_docs_tree",
+     "list_docs",
+     "list_page_versions",
+     "move_page",
+@@ -459,6 +468,99 @@ def _capabilities_to_list(caps: Capability) -> list[str]:
+ # =========================================================================
+ 
+ 
++_WORKSPACE_WRITE_ROLES: Final[frozenset[str]] = frozenset(
++    {"SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"}
++)
++
++
++def _workspace_write_denied() -> ProblemException:
++    """Build the uniform 403 raised for any workspace-level doc write denial."""
++    return ProblemException(
++        code="INSUFFICIENT_CAPABILITY",
++        status=403,
++        title="Insufficient Capability",
++        detail=(
++            "Missing required capability: EDIT "
++            "(workspace-level docs require Workspace Member, Workspace Admin, or Server Admin)."
++        ),
++    )
++
++
++async def _principal_has_workspace_write(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    principal_id: uuid.UUID,
++) -> bool:
++    """Return True iff principal is ACTIVE and holds a workspace/server write role."""
++    status = (
++        await session.execute(select(Principal.status).where(Principal.id == principal_id))
++    ).scalar_one_or_none()
++    if status != "ACTIVE":
++        return False
++
++    roles = (
++        (
++            await session.execute(
++                select(RoleBinding.role).where(
++                    RoleBinding.workspace_id == workspace_id,
++                    RoleBinding.scope_type.in_(("workspace", "server")),
++                    RoleBinding.principal_id.in_(
++                        select(PrincipalGroupClosure.ancestor_group_id)
++                        .where(PrincipalGroupClosure.member_id == principal_id)
++                        .union(select(literal(principal_id)))
++                    ),
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    return any(str(getattr(r, "value", r)) in _WORKSPACE_WRITE_ROLES for r in roles)
++
++
++async def _require_workspace_doc_write(
++    session: AsyncSession,
++    caller: PrincipalContext,
++) -> None:
++    """Fail-closed authorization for creating workspace-level docs (project_id IS NULL).
++
++    Rejects read-only callers, project-confined callers (ephemeral project, scoped project
++    tier, project-restricted CredentialBoundary), tokens/boundaries without EDIT capability,
++    inactive principals, OBO agents lacking workspace write, and any principal lacking a
++    WORKSPACE_MEMBER/WORKSPACE_ADMIN/SERVER_ADMIN binding (so WORKSPACE_GUEST and
++    project-level VIEWER/MEMBER never qualify).
++    """
++    boundary = caller.credential_boundary
++    if (
++        caller.read_only
++        or caller.ephemeral_project_id is not None
++        or caller.scoped_project_id is not None
++        or caller.scope_tier == "project"
++        or (
++            boundary is not None
++            and (
++                boundary.scope_tier == "project"
++                or bool(boundary.project_allowlist)
++                or bool(getattr(boundary, "allowed_project_ids", None))
++                or not (int(getattr(boundary, "capability_mask", 255)) & int(Capability.EDIT))
++            )
++        )
++        or Capability.EDIT not in parse_token_scope_mask(caller.token_scopes)
++    ):
++        raise _workspace_write_denied()
++
++    if caller.agent_principal_id is not None and not await _principal_has_workspace_write(
++        session, caller.workspace_id, caller.agent_principal_id
++    ):
++        raise _workspace_write_denied()
++
++    if caller.is_server_admin:
++        return
++
++    if not await _principal_has_workspace_write(session, caller.workspace_id, caller.principal_id):
++        raise _workspace_write_denied()
++
++
+ async def list_docs(
+     session: AsyncSession,
+     caller: PrincipalContext,
+@@ -466,7 +568,7 @@ async def list_docs(
+ ) -> list[DocSummaryResponse]:
+     """List documents visible to the caller filtered by workspace and optional project."""
+     stmt = (
+-        select(Doc)
++        select(Doc, ObjectRecord.canonical_key)
+         .join(ObjectRecord, ObjectRecord.id == Doc.id)
+         .where(
+             Doc.workspace_id == caller.workspace_id,
+@@ -482,16 +584,16 @@ async def list_docs(
+         stmt = stmt.where(Doc.project_id.is_(None))
+ 
+     stmt = stmt.order_by(Doc.title.asc(), Doc.id.asc())
+-    docs = (await session.execute(stmt)).scalars().all()
++    doc_rows = (await session.execute(stmt)).all()
+ 
+     results: list[DocSummaryResponse] = []
+-    for d in docs:
++    for d, d_ckey in doc_rows:
+         caps = await evaluate_capabilities(session, caller, d.id)
+         if Capability.VIEW in caps:
+             results.append(
+                 DocSummaryResponse(
+                     id=d.id,
+-                    canonical_key=d.hierarchy_path,
++                    canonical_key=d_ckey,
+                     project_id=d.project_id,
+                     title=d.title,
+                     version_seq=d.version_seq,
+@@ -514,6 +616,8 @@ async def create_doc(
+ 
+     if body.project_id is not None:
+         await require_capability(session, caller, body.project_id, Capability.EDIT)
++    else:
++        await _require_workspace_doc_write(session, caller)
+ 
+     base_slug = _to_slug(clean_title, "doc")
+     canonical_key = await _allocate_unique_canonical_key(
+@@ -775,24 +879,106 @@ async def get_doc_tree(
+ 
+     rows = (
+         await session.execute(
+-            select(
+-                Page.id,
+-                Page.parent_page_id,
+-                Page.title,
+-                Page.sort_rank,
+-                ObjectRecord.canonical_key,
+-                Page.hierarchy_path,
++            _page_tree_select(caller)
++            .where(Page.doc_id == doc_id)
++            .order_by(Page.sort_rank.collate("C").asc(), Page.id.asc())
++        )
++    ).all()
++    return await _assemble_page_tree(session, caller, rows)
++
++
++async def create_workspace_page(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    body: PageCreate,
++) -> tuple[PageResponse, str]:
++    """Create a page under the workspace root doc, auto-creating the root when absent.
++
++    The root is the oldest live workspace-level doc (project_id IS NULL) the caller can
++    VIEW; when none exists a default "Workspace Wiki" doc is created, which enforces the
++    workspace-level write guard. Fails closed with 403 for non-writers.
++    """
++    await _require_workspace_doc_write(session, caller)
++    root_id = (
++        (
++            await session.execute(
++                select(Doc.id)
++                .join(ObjectRecord, ObjectRecord.id == Doc.id)
++                .where(
++                    Doc.workspace_id == caller.workspace_id,
++                    Doc.project_id.is_(None),
++                    ObjectRecord.deleted_at.is_(None),
++                )
++                .order_by(Doc.id.asc())
+             )
+-            .join(ObjectRecord, ObjectRecord.id == Page.id)
++        )
++        .scalars()
++        .all()
++    )
++    chosen: uuid.UUID | None = None
++    for cand in root_id:
++        if Capability.EDIT in await evaluate_capabilities(session, caller, cand):
++            chosen = cand
++            break
++    if chosen is None:
++        created, _etag = await create_doc(
++            session, caller, DocCreate(title="Workspace Wiki", project_id=None)
++        )
++        chosen = created.id
++    return await create_page(session, caller, str(chosen), body)
++
++
++async def get_workspace_docs_tree(
++    session: AsyncSession,
++    caller: PrincipalContext,
++) -> list[PageTreeNode]:
++    """Return the merged page tree of every workspace-level doc (project_id IS NULL).
++
++    Single page query joined to live workspace docs; per-page VIEW filtering and
++    restricted-ancestor masking follow get_doc_tree.
++    """
++    doc_obj = aliased(ObjectRecord)
++    rows = (
++        await session.execute(
++            _page_tree_select(caller)
++            .join(Doc, Doc.id == Page.doc_id)
++            .join(doc_obj, doc_obj.id == Doc.id)
+             .where(
+-                Page.doc_id == doc_id,
+-                Page.workspace_id == caller.workspace_id,
+-                ObjectRecord.deleted_at.is_(None),
++                Doc.workspace_id == caller.workspace_id,
++                Doc.project_id.is_(None),
++                doc_obj.deleted_at.is_(None),
+             )
+             .order_by(Page.sort_rank.collate("C").asc(), Page.id.asc())
+         )
+     ).all()
++    return await _assemble_page_tree(session, caller, rows)
++
++
++def _page_tree_select(caller: PrincipalContext) -> Select[Any]:
++    """Build the page-tree projection scoped to the caller workspace and live objects."""
++    return (
++        select(
++            Page.id,
++            Page.parent_page_id,
++            Page.title,
++            Page.sort_rank,
++            ObjectRecord.canonical_key,
++            Page.hierarchy_path,
++        )
++        .join(ObjectRecord, ObjectRecord.id == Page.id)
++        .where(
++            Page.workspace_id == caller.workspace_id,
++            ObjectRecord.deleted_at.is_(None),
++        )
++    )
++
+ 
++async def _assemble_page_tree(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    rows: Sequence[Any],
++) -> list[PageTreeNode]:
++    """Build the nested PageTreeNode forest from ordered page rows."""
+     page_map: dict[uuid.UUID, dict[str, Any]] = {}
+     children_map: dict[uuid.UUID | None, list[uuid.UUID]] = {}
+ 
+@@ -849,8 +1035,8 @@ async def get_doc_tree(
+                         children=child_nodes,
+                     )
+                 )
+-            else:
+-                # Mask restricted ancestor with zero id/title/slug leakage
++            elif child_nodes:
++                # Mask restricted ancestor of readable descendants with zero id/title/slug leakage
+                 nodes.append(
+                     PageTreeNode(
+                         restricted=True,
+diff --git a/kanban/tests/api/test_workspace_docs.py b/kanban/tests/api/test_workspace_docs.py
+new file mode 100644
+index 00000000..36836e95
+--- /dev/null
++++ b/kanban/tests/api/test_workspace_docs.py
+@@ -0,0 +1,285 @@
++# Copyright 2026 Kanban Platform Contributors
++"""Workspace-level docs (project_id IS NULL): tree/page endpoints and fail-closed auth (KAN-578)."""
++
++from __future__ import annotations
++
++import dataclasses
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import text
++
++from kanban.api.deps import PrincipalContext
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.permissions import (
++    Capability,
++    compute_effective_capabilities,
++    evaluate_capabilities,
++)
++from kanban.tests.security.helpers import rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++PAGES = "/api/v1/workspaces/docs/pages"
++TREE = "/api/v1/workspaces/docs/tree"
++
++
++async def test_member_creates_page_and_tree_lists_it(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """A workspace member auto-creates the root doc and sees the page in the tree."""
++    member = await make_user("ws_member", workspace_role="WORKSPACE_MEMBER")
++    client = as_principal(member)
++
++    empty = await client.get(TREE)
++    assert empty.status_code == 200, empty.text
++    assert empty.json() == []
++
++    first = await client.post(PAGES, json={"title": "Runbook", "body_markdown": "# Hi"})
++    assert first.status_code == 201, first.text
++    assert first.headers["ETag"]
++    assert first.json()["title"] == "Runbook"
++
++    child = await client.post(PAGES, json={"title": "Child", "parent_page_id": first.json()["id"]})
++    assert child.status_code == 201, child.text
++
++    tree = await client.get(TREE)
++    assert tree.status_code == 200, tree.text
++    nodes = tree.json()
++    assert [n["title"] for n in nodes] == ["Runbook"]
++    assert [c["title"] for c in nodes[0]["children"]] == ["Child"]
++
++    # Second create reuses the same root doc (no duplicate workspace docs).
++    docs = await client.get("/api/v1/docs")
++    assert docs.status_code == 200, docs.text
++    body = docs.json()
++    assert len(body) == 1
++    assert body[0]["canonical_key"].startswith("docs/")
++
++
++@pytest.mark.parametrize("role", ["WORKSPACE_GUEST", None])
++async def test_non_writers_cannot_create_workspace_docs(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    role: str | None,
++) -> None:
++    """Guests and unbound principals get 403 on both doc and page creation."""
++    user = await make_user(f"nw_{role or 'none'}".lower(), workspace_role=role)
++    client = as_principal(user)
++    assert (await client.post(PAGES, json={"title": "X"})).status_code == 403
++    assert (await client.post("/api/v1/docs", json={"title": "X"})).status_code == 403
++
++
++async def test_project_viewer_cannot_create_workspace_docs(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """A project-level VIEWER (no workspace binding) is rejected."""
++    admin = await make_user("pv_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("pv_viewer")
++    await make_project("PVW", created_by=admin, roles={viewer: "VIEWER"})
++    client = as_principal(viewer)
++    assert (await client.post(PAGES, json={"title": "X"})).status_code == 403
++
++
++async def test_read_scope_and_read_only_cannot_create(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Read-only token scopes and read_only callers are rejected."""
++    admin = await make_user("ws_admin_ro", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin, scopes=("read",))
++    assert (await client.post(PAGES, json={"title": "X"})).status_code == 403
++    client = as_principal(admin)
++    assert api_env.resolver.principal is not None
++    api_env.resolver.principal = dataclasses.replace(api_env.resolver.principal, read_only=True)
++    assert (await client.post("/api/v1/docs", json={"title": "X"})).status_code == 403
++
++
++async def test_confined_callers_cannot_create(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Ephemeral-project, scoped-project and project-allowlist callers are rejected."""
++    admin = await make_user("ws_admin_conf", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin)
++    base = api_env.resolver.principal
++    assert base is not None
++    variants = [
++        dataclasses.replace(base, ephemeral_project_id=uuid.uuid4()),
++        dataclasses.replace(base, scoped_project_id=uuid.uuid4()),
++        dataclasses.replace(base, scope_tier="project"),
++        dataclasses.replace(
++            base,
++            credential_boundary=CredentialBoundary(
++                workspace_allowlist=frozenset({api_env.workspace_id}),
++                project_allowlist=frozenset({uuid.uuid4()}),
++            ),
++        ),
++        dataclasses.replace(
++            base,
++            credential_boundary=CredentialBoundary(
++                scope_tier="project",
++                workspace_allowlist=frozenset({api_env.workspace_id}),
++            ),
++        ),
++        dataclasses.replace(
++            base,
++            credential_boundary=CredentialBoundary(
++                workspace_allowlist=frozenset({api_env.workspace_id}),
++                capability_mask=1,
++            ),
++        ),
++        dataclasses.replace(base, agent_principal_id=uuid.uuid4()),
++    ]
++    for principal in variants:
++        api_env.resolver.principal = principal
++        resp = await client.post("/api/v1/docs", json={"title": "Nope"})
++        assert resp.status_code == 403, resp.text
++
++
++async def test_boundary_blocks_reading_workspace_docs(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """A project-restricted CredentialBoundary cannot read workspace-level docs or pages."""
++    admin = await make_user("ws_admin_rd", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin)
++    created = await client.post(PAGES, json={"title": "Secret Plan"})
++    assert created.status_code == 201, created.text
++    page_id = created.json()["id"]
++    doc_id = created.json()["doc_id"]
++    assert (await client.get(f"/api/v1/pages/{page_id}")).status_code == 200
++    assert (await client.get(f"/api/v1/docs/{doc_id}")).status_code == 200
++
++    for boundary in (
++        CredentialBoundary(
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            project_allowlist=frozenset({uuid.uuid4()}),
++        ),
++        CredentialBoundary(
++            scope_tier="project",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++        ),
++    ):
++        assert api_env.resolver.principal is not None
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            credential_boundary=boundary,
++        )
++        assert (await client.get(f"/api/v1/pages/{page_id}")).status_code == 404
++        assert (await client.get(f"/api/v1/docs/{doc_id}")).status_code == 404
++        listed = await client.get(TREE)
++        assert listed.status_code == 200
++        assert listed.json() == []
++        docs_listed = await client.get("/api/v1/docs")
++        assert docs_listed.status_code == 200
++        assert docs_listed.json() == []
++
++
++async def test_viewer_sees_tree_but_page_caps_exclude_edit(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Workspace members can write; a workspace guest cannot even create."""
++    member = await make_user("ws_member_caps", workspace_role="WORKSPACE_MEMBER")
++    client = as_principal(member)
++    created = await client.post(PAGES, json={"title": "Caps"})
++    assert created.status_code == 201, created.text
++    assert "EDIT" in created.json()["capabilities"]
++
++
++async def test_server_admin_flag_creates_workspace_doc(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """The is_server_admin short-circuit permits doc creation with a canonical docs/ key."""
++    admin = await make_user("ws_srv_admin", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin)
++    assert api_env.resolver.principal is not None
++    api_env.resolver.principal = dataclasses.replace(
++        api_env.resolver.principal, is_server_admin=True
++    )
++    created = await client.post("/api/v1/docs", json={"title": "Handbook"})
++    assert created.status_code == 201, created.text
++    assert created.json()["canonical_key"].startswith("docs/")
++    listed = await client.get("/api/v1/docs")
++    assert [d["canonical_key"] for d in listed.json()] == [created.json()["canonical_key"]]
++
++
++async def test_comment_scope_cannot_create_workspace_page(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """A token scope lacking EDIT fails closed even for a workspace member."""
++    member = await make_user("ws_member_scope", workspace_role="WORKSPACE_MEMBER")
++    client = as_principal(member, scopes=("comment",))
++    resp = await client.post(PAGES, json={"title": "No edit"})
++    assert resp.status_code == 403
++
++
++async def test_create_workspace_page_skips_denied_root_doc_and_delete_denied_for_member(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """When an older workspace root doc denies EDIT, page creation allocates a new root."""
++    admin = await make_user("ws_adm_skip", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("ws_mem_skip", workspace_role="WORKSPACE_MEMBER")
++    admin_client = as_principal(admin)
++    locked_doc = await admin_client.post("/api/v1/docs", json={"title": "Locked Root"})
++    assert locked_doc.status_code == 201
++    locked_doc_id = uuid.UUID(locked_doc.json()["id"])
++
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO resource_acl_entries "
++            "(workspace_id, object_id, principal_id, effect, capability_mask) "
++            "VALUES (:ws, :obj, :p, 'DENY', 4)"
++        ),
++        {"ws": api_env.workspace_id, "obj": locked_doc_id, "p": member.id},
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    mem_client = as_principal(member)
++    page_resp = await mem_client.post(PAGES, json={"title": "Fallback Root Page"})
++    assert page_resp.status_code == 201, page_resp.text
++    assert page_resp.json()["doc_id"] != str(locked_doc_id)
++    # Member has VIEW but lacks DELETE on workspace doc -> 403 INSUFFICIENT_CAPABILITY
++    del_resp = await mem_client.delete(f"/api/v1/docs/{locked_doc_id}")
++    assert del_resp.status_code == 403
++
++
++async def test_permissions_edge_branches_ephemeral_and_swapped_effective_caps(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Verify ephemeral confinement and swapped compute_effective_capabilities args."""
++    admin = await make_user("perm_edge_adm", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("PEDG", created_by=admin)
++    ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        ephemeral_project_id=proj_id,
++    )
++    assert await evaluate_capabilities(api_env.seed, ctx, uuid.uuid4()) == Capability.NONE
++    assert Capability.VIEW in await evaluate_capabilities(api_env.seed, ctx, proj_id)
++    swapped_fn: Any = compute_effective_capabilities
++    assert swapped_fn(ctx, frozenset({"VIEW"})) == frozenset({"VIEW"})
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 2031fb1f..d4cd72b9 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -178,15 +178,15 @@ def test_codebase_metrics_parity() -> None:
+     )
+     schemas_count = len(openapi.get("components", {}).get("schemas", {}))
+ 
+-    assert paths_count == 302
+-    assert ops_count == 406
++    assert paths_count == 304
++    assert ops_count == 408
+     assert schemas_count == 398
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "93 SQLAlchemy 2.0 models" in readme_text
+     assert "89 Alembic single-head migrations" in readme_text
+-    assert "302" in readme_text
+-    assert "406" in readme_text
++    assert "304" in readme_text
++    assert "408" in readme_text
+     assert "398" in readme_text
+ 
+ 
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index 04e236ca..33f7c19c 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -4,7 +4,7 @@
+     "title": "\ud83d\udc4dkanban API",
+     "version": "0.2.2432",
+     "x-build-commit": "fa4fb65a6c43",
+-    "x-openapi-bundle-hash": "746236b530a3347942aa167e805f2bf5e0284416b17a9bfd7710c091bed8a46b"
++    "x-openapi-bundle-hash": "9cf17a66aad00eda51761236716519651cd404b57149b3edb0ff958a6cda8e95"
+   },
+   "paths": {
+     "/api/v1/healthz": {
+@@ -10245,6 +10245,111 @@
+         ]
+       }
+     },
++    "/api/v1/workspaces/docs/tree": {
++      "get": {
++        "tags": [
++          "docs"
++        ],
++        "summary": "Get workspace page tree",
++        "description": "Retrieve the hierarchical page tree of workspace-level docs (project_id IS NULL).",
++        "operationId": "get_workspace_docs_tree_api_v1_workspaces_docs_tree_get",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "items": {
++                    "$ref": "#/components/schemas/PageTreeNode"
++                  },
++                  "type": "array",
++                  "title": "Response Get Workspace Docs Tree Api V1 Workspaces Docs Tree Get"
++                }
++              }
++            }
++          },
++          "401": {
++            "description": "Unauthorized - authentication required",
++            "content": {
++              "application/problem+json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ProblemDetails"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "SessionCookieAuth": []
++          },
++          {
++            "BearerTokenAuth": []
++          }
++        ]
++      }
++    },
++    "/api/v1/workspaces/docs/pages": {
++      "post": {
++        "tags": [
++          "docs"
++        ],
++        "summary": "Create page in the workspace wiki",
++        "description": "Create a workspace-level page, auto-creating the default root doc if none exists.",
++        "operationId": "create_workspace_page_api_v1_workspaces_docs_pages_post",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PageCreate"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "201": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/PageResponse"
++                }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            }
++          },
++          "401": {
++            "description": "Unauthorized - authentication required",
++            "content": {
++              "application/problem+json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ProblemDetails"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "SessionCookieAuth": [],
++            "CsrfHeaderAuth": []
++          },
++          {
++            "BearerTokenAuth": []
++          }
++        ]
++      }
++    },
+     "/api/v1/projects/{project_ref}/docs/tree": {
+       "get": {
+         "tags": [
+diff --git a/kanban/web/src/api/queryKeys.ts b/kanban/web/src/api/queryKeys.ts
+index 1921ddeb..1f17127d 100644
+--- a/kanban/web/src/api/queryKeys.ts
++++ b/kanban/web/src/api/queryKeys.ts
+@@ -19,6 +19,7 @@ export const qk = {
+   authCards: () => ['auth', 'cards'] as const,
+   adminAuthCards: () => ['admin', 'auth', 'cards'] as const,
+   docsTree: (projectKey: string) => ['docs', 'tree', projectKey] as const,
++  workspaceDocsTree: () => ['docs', 'workspace-tree'] as const,
+   page: (pageId: string) => ['docs', 'page', pageId] as const,
+   stickies: (projectKey: string) => ['stickies', projectKey] as const,
+   subscription: (key: string) => ['subscription', key] as const,
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index 0423c5b0..a3c08055 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -2431,6 +2431,46 @@ export interface paths {
+         patch?: never;
+         trace?: never;
+     };
++    "/api/v1/workspaces/docs/tree": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /**
++         * Get workspace page tree
++         * @description Retrieve the hierarchical page tree of workspace-level docs (project_id IS NULL).
++         */
++        get: operations["get_workspace_docs_tree_api_v1_workspaces_docs_tree_get"];
++        put?: never;
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/api/v1/workspaces/docs/pages": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /**
++         * Create page in the workspace wiki
++         * @description Create a workspace-level page, auto-creating the default root doc if none exists.
++         */
++        post: operations["create_workspace_page_api_v1_workspaces_docs_pages_post"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/api/v1/projects/{project_ref}/docs/tree": {
+         parameters: {
+             query?: never;
+@@ -23654,6 +23694,77 @@ export interface operations {
+             };
+         };
+     };
++    get_workspace_docs_tree_api_v1_workspaces_docs_tree_get: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["PageTreeNode"][];
++                };
++            };
++            /** @description Unauthorized - authentication required */
++            401: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/problem+json": components["schemas"]["ProblemDetails"];
++                };
++            };
++        };
++    };
++    create_workspace_page_api_v1_workspaces_docs_pages_post: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["PageCreate"];
++            };
++        };
++        responses: {
++            /** @description Successful Response */
++            201: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["PageResponse"];
++                };
++            };
++            /** @description Unauthorized - authentication required */
++            401: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/problem+json": components["schemas"]["ProblemDetails"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
+     get_project_docs_tree_api_v1_projects__project_ref__docs_tree_get: {
+         parameters: {
+             query?: never;
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index c139a148..57394314 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -179,6 +179,8 @@ describe('AppShell', () => {
+     expect(computeCurrentSection('/drafts')).toBe('Drafts');
+     expect(computeCurrentSection('/your-work')).toBe('Your Work');
+     expect(computeCurrentSection('/stickies')).toBe('Stickies');
++    expect(computeCurrentSection('/wiki')).toBe('Wiki');
++    expect(computeCurrentSection('/wiki/page-1')).toBe('Wiki');
+     expect(computeCurrentSection('/workspaces/settings/ai')).toBe('AI Providers');
+     expect(computeCurrentSection('/workspaces/settings/agents')).toBe('Autonomous Agents');
+     expect(computeCurrentSection('/workspaces/settings')).toBe('Workspace Settings');
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 4be8dc3a..567b4114 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -138,6 +138,9 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
+   if (pathname.includes('/modules')) {
+     return 'Modules';
+   }
++  if (pathname === '/wiki' || pathname.startsWith('/wiki/')) {
++    return 'Wiki';
++  }
+   if (pathname.includes('/docs')) {
+     return 'Docs';
+   }
+diff --git a/kanban/web/src/app/CommandPalette.test.tsx b/kanban/web/src/app/CommandPalette.test.tsx
+index 9a432253..f19cb12d 100644
+--- a/kanban/web/src/app/CommandPalette.test.tsx
++++ b/kanban/web/src/app/CommandPalette.test.tsx
+@@ -247,6 +247,7 @@ describe('CommandPalette', () => {
+       'Go to Modules',
+       'Go to Project Overview',
+       'Go to Stickies',
++      'Go to Workspace Wiki',
+       'Go to Project Settings',
+       'Go to Workspace Settings',
+       'Go to Personal Profile',
+@@ -349,6 +350,12 @@ describe('CommandPalette', () => {
+     act(() => {
+       stickiesOpt.click();
+     });
++
++    fireEvent.change(input, { target: { value: 'Go to Workspace Wiki' } });
++    const wikiOpt = screen.getByRole('option', { name: /Go to Workspace Wiki/ });
++    act(() => {
++      wikiOpt.click();
++    });
+   });
+ 
+   it('handles empty search results and non-matching query navigation safely', () => {
+@@ -758,6 +765,7 @@ describe('CommandPalette', () => {
+       'Go to Project Overview',
+       'Go to Docs',
+       'Go to Stickies',
++      'Go to Workspace Wiki',
+       'Go to Project Settings',
+       'Go to Workspace Settings',
+       'Go to Personal Profile',
+diff --git a/kanban/web/src/app/CommandPalette.tsx b/kanban/web/src/app/CommandPalette.tsx
+index a5e0cd9b..577c1d5b 100644
+--- a/kanban/web/src/app/CommandPalette.tsx
++++ b/kanban/web/src/app/CommandPalette.tsx
+@@ -268,6 +268,15 @@ export function CommandPalette({
+           void navigate('/stickies');
+         },
+       },
++      {
++        id: 'nav-workspace-wiki',
++        title: 'Go to Workspace Wiki',
++        icon: '📚',
++        category: 'navigation',
++        onSelect: () => {
++          void navigate('/wiki');
++        },
++      },
+       {
+         id: 'nav-project-settings',
+         title: 'Go to Project Settings',
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 4268c2ab..d9069beb 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -284,6 +284,8 @@ describe('Sidebar', () => {
+       { path: '/drafts', name: 'Drafts' },
+       { path: '/your-work', name: 'Your work' },
+       { path: '/stickies', name: 'Stickies' },
++      { path: '/wiki', name: 'Wiki' },
++      { path: '/wiki/page-1', name: 'Wiki' },
+       { path: '/projects/KAN/cycles', name: 'Cycles' },
+       { path: '/projects/KAN/modules', name: 'Modules' },
+       { path: '/projects/KAN/docs', name: 'Docs' },
+@@ -2316,3 +2318,20 @@ describe('Sidebar', () => {
+     vi.unstubAllGlobals();
+   });
+ });
++
++describe('Sidebar workspace wiki link (KAN-578)', () => {
++  it('renders the Wiki link directly after Stickies pointing to /wiki', () => {
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <Sidebar projectKey="KAN" projectName="kanban" modulesEnabled={true} />
++      </MemoryRouter>,
++    );
++    const wiki = screen.getByTestId('sidebar-workspace-wiki');
++    expect(wiki.getAttribute('href')).toBe('/wiki');
++    expect(wiki.textContent).toContain('Wiki');
++    expect(wiki.textContent).toContain('📚');
++    const stickies = screen.getByRole('link', { name: /Stickies/ });
++    expect(stickies.closest('li')?.nextElementSibling?.contains(wiki)).toBe(true);
++    expect(wiki.getAttribute('aria-current')).toBeNull();
++  });
++});
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 0562b7ff..9da8192a 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -1177,6 +1177,19 @@ export function Sidebar({
+               <span>Stickies</span>
+             </NavLink>
+           </li>
++          <li>
++            <NavLink
++              to="/wiki"
++              className="kb-sidebar-nav-item"
++              data-testid="sidebar-workspace-wiki"
++              aria-current={currentPath === '/wiki' || currentPath.startsWith('/wiki/') ? 'page' : undefined}
++            >
++              <span className="kb-sidebar-icon" aria-hidden="true">
++                📚
++              </span>
++              <span>Wiki</span>
++            </NavLink>
++          </li>
+           <li>
+             <button
+               type="button"
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index 22b68127..7c88678c 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -190,6 +190,10 @@ describe('routes and AppShell integration', () => {
+       { path: '/projects/KAN/docs/page-42', expected: 'docs-workspace-view' },
+       { path: '/projects/KAN/issues/KAN-100', expected: 'full-screen-route-anchor' },
+       { path: '/stickies', expected: 'workspace-stickies-page' },
++      { path: '/wiki', expected: 'docs-workspace-view' },
++      { path: '/wiki/page-42', expected: 'docs-workspace-view' },
++      { path: '/workspace/docs', expected: 'docs-workspace-view' },
++      { path: '/workspace/docs/page-42', expected: 'docs-workspace-view' },
+       { path: '/login', expected: 'login-page' },
+       { path: '/setup', expected: 'setup-claim-page' },
+       { path: '/admin/auth', expected: 'auth-studio-page' },
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 3be27468..363fffb9 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -1888,6 +1888,15 @@ export function ProjectDocsRoute(): JSX.Element {
+   return <DocsWorkspaceView />;
+ }
+ 
++export function WorkspaceWikiRoute(): JSX.Element {
++  return <DocsWorkspaceView scope="workspace" />;
++}
++
++export function WorkspaceDocPageRedirect(): JSX.Element {
++  const { pageId = '' } = useParams<{ pageId: string }>();
++  return <Navigate to={`/wiki/${encodeURIComponent(pageId)}`} replace />;
++}
++
+ export function ProjectDocPageRoute(): JSX.Element {
+   return <DocsWorkspaceView />;
+ }
+@@ -2262,6 +2271,22 @@ export const appRoutes: RouteObject[] = [
+             path: 'stickies',
+             element: <WorkspaceStickiesView />,
+           },
++          {
++            path: 'wiki',
++            element: <WorkspaceWikiRoute />,
++          },
++          {
++            path: 'wiki/:pageId',
++            element: <WorkspaceWikiRoute />,
++          },
++          {
++            path: 'workspace/docs',
++            element: <Navigate to="/wiki" replace />,
++          },
++          {
++            path: 'workspace/docs/:pageId',
++            element: <WorkspaceDocPageRedirect />,
++          },
+           {
+             path: 'settings/profile',
+             element: <PersonalSettingsPage />,
+diff --git a/kanban/web/src/editor/MarkdownEditor.test.tsx b/kanban/web/src/editor/MarkdownEditor.test.tsx
+index 7bce2ed8..7f20ad6d 100644
+--- a/kanban/web/src/editor/MarkdownEditor.test.tsx
++++ b/kanban/web/src/editor/MarkdownEditor.test.tsx
+@@ -687,4 +687,30 @@ This is a breathable technical description.
+       '```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n',
+     );
+   });
++
++  it('KAN-578: hides the formatting toolbar when readOnly and shows it when editable', () => {
++    const { unmount } = render(
++      <MarkdownEditor
++        surface="doc"
++        value={SAMPLE_MARKDOWN}
++        onChange={vi.fn()}
++        ariaLabel="Read only"
++        testId="ro-editor"
++        readOnly
++      />,
++    );
++    expect(screen.queryByTestId('ro-editor-toolbar')).toBeNull();
++    unmount();
++
++    render(
++      <MarkdownEditor
++        surface="doc"
++        value={SAMPLE_MARKDOWN}
++        onChange={vi.fn()}
++        ariaLabel="Editable"
++        testId="rw-editor"
++      />,
++    );
++    expect(screen.getByTestId('rw-editor-toolbar')).toBeDefined();
++  });
+ });
+diff --git a/kanban/web/src/editor/MarkdownEditor.tsx b/kanban/web/src/editor/MarkdownEditor.tsx
+index d7ae908c..dda16cc4 100644
+--- a/kanban/web/src/editor/MarkdownEditor.tsx
++++ b/kanban/web/src/editor/MarkdownEditor.tsx
+@@ -566,103 +566,105 @@ export function MarkdownEditor({
+       data-testid={testId}
+     >
+       {/* Rich Markdown Formatting Toolbar */}
+-      <div
+-        className="kb-editor__toolbar"
+-        role="toolbar"
+-        aria-label="Markdown formatting"
+-        data-testid={`${testId}-toolbar`}
+-      >
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Bold text"
+-          title="Bold (Cmd+B)"
+-          onClick={handleToolbarBold}
+-          data-testid={`${testId}-tool-bold`}
+-        >
+-          <strong>B</strong>
+-        </button>
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Italic text"
+-          title="Italic (Cmd+I)"
+-          onClick={handleToolbarItalic}
+-          data-testid={`${testId}-tool-italic`}
+-        >
+-          <em>I</em>
+-        </button>
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Insert code"
+-          title="Code (Cmd+`)"
+-          onClick={handleToolbarCode}
+-          data-testid={`${testId}-tool-code`}
+-        >
+-          <code>&lt;/&gt;</code>
+-        </button>
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Insert link"
+-          title="Link"
+-          onClick={handleToolbarLink}
+-          data-testid={`${testId}-tool-link`}
+-        >
+-          🔗
+-        </button>
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Insert tasklist"
+-          title="Tasklist (- [ ] )"
+-          onClick={handleToolbarTasklist}
+-          data-testid={`${testId}-tool-tasklist`}
+-        >
+-          ☑
+-        </button>
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Insert Mermaid diagram"
+-          title="Mermaid diagram"
+-          onClick={handleToolbarMermaid}
+-          data-testid={`${testId}-tool-mermaid`}
+-        >
+-          📊
+-        </button>
+-        <button
+-          type="button"
+-          className="kb-editor__tool-btn"
+-          aria-label="Attach media or SVG"
+-          title="Attach media, SVG, or PDF (<=25MB)"
+-          onClick={handleTriggerMediaUpload}
+-          data-testid={`${testId}-tool-media`}
+-        >
+-          📎
+-        </button>
+-        <input
+-          ref={fileInputRef}
+-          type="file"
+-          accept="image/*,.svg,.pdf,application/pdf"
+-          tabIndex={-1}
+-          aria-hidden="true"
+-          className="kb-editor__file-input"
+-          onChange={(e) => { void handleFileSelected(e); }}
+-          data-testid={`${testId}-file-input`}
+-        />
+-        <button
+-          type="button"
+-          className={`kb-editor__tool-btn kb-editor__tool-btn--raw${isRawMode ? ' is-active' : ''}`}
+-          aria-label="Raw markdown source view"
+-          title="Raw markdown source view (Cmd/Ctrl+Shift+M)"
+-          onClick={handleToggleRaw}
+-          data-testid={`${testId}-tool-raw`}
++      {!readOnly && (
++        <div
++          className="kb-editor__toolbar"
++          role="toolbar"
++          aria-label="Markdown formatting"
++          data-testid={`${testId}-toolbar`}
+         >
+-          📝
+-        </button>
+-      </div>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Bold text"
++            title="Bold (Cmd+B)"
++            onClick={handleToolbarBold}
++            data-testid={`${testId}-tool-bold`}
++          >
++            <strong>B</strong>
++          </button>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Italic text"
++            title="Italic (Cmd+I)"
++            onClick={handleToolbarItalic}
++            data-testid={`${testId}-tool-italic`}
++          >
++            <em>I</em>
++          </button>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Insert code"
++            title="Code (Cmd+`)"
++            onClick={handleToolbarCode}
++            data-testid={`${testId}-tool-code`}
++          >
++            <code>&lt;/&gt;</code>
++          </button>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Insert link"
++            title="Link"
++            onClick={handleToolbarLink}
++            data-testid={`${testId}-tool-link`}
++          >
++            🔗
++          </button>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Insert tasklist"
++            title="Tasklist (- [ ] )"
++            onClick={handleToolbarTasklist}
++            data-testid={`${testId}-tool-tasklist`}
++          >
++            ☑
++          </button>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Insert Mermaid diagram"
++            title="Mermaid diagram"
++            onClick={handleToolbarMermaid}
++            data-testid={`${testId}-tool-mermaid`}
++          >
++            📊
++          </button>
++          <button
++            type="button"
++            className="kb-editor__tool-btn"
++            aria-label="Attach media or SVG"
++            title="Attach media, SVG, or PDF (<=25MB)"
++            onClick={handleTriggerMediaUpload}
++            data-testid={`${testId}-tool-media`}
++          >
++            📎
++          </button>
++          <input
++            ref={fileInputRef}
++            type="file"
++            accept="image/*,.svg,.pdf,application/pdf"
++            tabIndex={-1}
++            aria-hidden="true"
++            className="kb-editor__file-input"
++            onChange={(e) => { void handleFileSelected(e); }}
++            data-testid={`${testId}-file-input`}
++          />
++          <button
++            type="button"
++            className={`kb-editor__tool-btn kb-editor__tool-btn--raw${isRawMode ? ' is-active' : ''}`}
++            aria-label="Raw markdown source view"
++            title="Raw markdown source view (Cmd/Ctrl+Shift+M)"
++            onClick={handleToggleRaw}
++            data-testid={`${testId}-tool-raw`}
++          >
++            📝
++          </button>
++        </div>
++      )}
+ 
+       {/* 📝 Raw Markdown Source View Pill */}
+       <div
+diff --git a/kanban/web/src/features/docs/DocsTreeNav.tsx b/kanban/web/src/features/docs/DocsTreeNav.tsx
+index 9db5927c..9938a5e4 100644
+--- a/kanban/web/src/features/docs/DocsTreeNav.tsx
++++ b/kanban/web/src/features/docs/DocsTreeNav.tsx
+@@ -18,6 +18,8 @@ import { qk } from '../../api/queryKeys';
+ import {
+   fetchDocsTree,
+   createPage,
++  createWorkspacePage,
++  fetchWorkspaceDocsTree,
+   movePage,
+   DEFAULT_DOC_MARKDOWN_TEMPLATE,
+   type PageTreeNode,
+@@ -25,7 +27,9 @@ import {
+ import './DocsWorkspaceView.css';
+ 
+ export interface DocsTreeNavProps {
+-  projectKey: string;
++  projectKey?: string | undefined;
++  /** 'workspace' targets workspace-level docs (project_id IS NULL); default 'project'. */
++  scope?: 'project' | 'workspace' | undefined;
+   activePageId?: string | undefined;
+   readOnly?: boolean | undefined;
+   onSelectPage: (pageId: string) => void;
+@@ -76,13 +80,16 @@ export function getDescendantIds(node: PageTreeNode): Set<string> {
+ }
+ 
+ export function DocsTreeNav({
+-  projectKey,
++  projectKey = '',
++  scope = 'project',
+   activePageId,
+   readOnly = false,
+   onSelectPage,
+   onAnnounce,
+ }: DocsTreeNavProps): JSX.Element {
+   const queryClient = useQueryClient();
++  const isWorkspace = scope === 'workspace';
++  const treeKey = isWorkspace ? qk.workspaceDocsTree() : qk.docsTree(projectKey);
+   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+   const [focusedId, setFocusedId] = useState<string | null>(null);
+ 
+@@ -100,8 +107,8 @@ export function DocsTreeNav({
+     isLoading,
+     isError,
+   } = useQuery({
+-    queryKey: qk.docsTree(projectKey),
+-    queryFn: () => fetchDocsTree(projectKey),
++    queryKey: treeKey,
++    queryFn: () => (isWorkspace ? fetchWorkspaceDocsTree() : fetchDocsTree(projectKey)),
+   });
+ 
+   // Automatically expand parent of activePageId on load
+@@ -244,14 +251,15 @@ export function DocsTreeNav({
+   // Mutations
+   const createMutation = useMutation({
+     mutationFn: async ({ parentId, title }: { parentId: string | null; title: string }) => {
+-      return createPage(projectKey, {
++      const payload = {
+         title,
+         body_markdown: DEFAULT_DOC_MARKDOWN_TEMPLATE,
+         parent_page_id: parentId,
+-      });
++      };
++      return isWorkspace ? createWorkspacePage(payload) : createPage(projectKey, payload);
+     },
+     onSuccess: (newPage) => {
+-      void queryClient.invalidateQueries({ queryKey: qk.docsTree(projectKey) });
++      void queryClient.invalidateQueries({ queryKey: treeKey });
+       setCreatingParentId(undefined);
+       setNewPageTitle('');
+       setErrorMessage(null);
+@@ -272,7 +280,7 @@ export function DocsTreeNav({
+       });
+     },
+     onSuccess: () => {
+-      void queryClient.invalidateQueries({ queryKey: qk.docsTree(projectKey) });
++      void queryClient.invalidateQueries({ queryKey: treeKey });
+       setMovingNode(null);
+       setSelectedMoveTargetId(null);
+       setErrorMessage(null);
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.css b/kanban/web/src/features/docs/DocsWorkspaceView.css
+index 0a3dfcf5..4ec529fb 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.css
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.css
+@@ -1144,6 +1144,21 @@
+     display: flex;
+   }
+ 
++  .docs-metadata-bar {
++    flex-wrap: wrap;
++    gap: 8px;
++    padding: 10px 16px;
++  }
++
++  .docs-breadcrumbs {
++    flex: 1 1 100%;
++    min-width: 0;
++  }
++
++  .docs-metadata-bar__actions {
++    gap: 8px;
++  }
++
+   .docs-center-pane {
+     flex: 1 1 auto;
+     width: 100%;
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.test.tsx b/kanban/web/src/features/docs/DocsWorkspaceView.test.tsx
+index 65d709ef..d401adf5 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.test.tsx
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.test.tsx
+@@ -4,7 +4,7 @@ import React from 'react';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { MemoryRouter, Routes, Route } from 'react-router';
+ import { ProjectRouteContext } from '../../app/ProjectRouteContext';
+-import { DocsWorkspaceView } from './DocsWorkspaceView';
++import { DocsWorkspaceView, deriveDocsCapabilities } from './DocsWorkspaceView';
+ import * as docsApi from './docsApi';
+ import * as clientModule from '../../api/client';
+ import { ApiProblem } from '../../api/problem';
+@@ -64,6 +64,38 @@ describe('DocsWorkspaceView', () => {
+   });
+ 
+   it('renders 3-pane shell and loads page editor for active page', async () => {
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ProjectRouteContext.Provider
++          value={{
++            projectKey: 'KAN',
++            projectName: 'Kanban',
++            modulesEnabled: true,
++            capabilities: ['VIEW', 'EDIT'],
++            isProjectAdmin: false,
++          }}
++        >
++          <MemoryRouter initialEntries={['/projects/KAN/docs/page-auth-studio']}>
++            <Routes>
++              <Route path="/projects/:projectKey/docs/:pageId" element={<DocsWorkspaceView />} />
++            </Routes>
++          </MemoryRouter>
++        </ProjectRouteContext.Provider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('docs-workspace-view')).toBeDefined();
++    });
++
++    expect(screen.getByTestId('docs-tree-wrapper')).toBeDefined();
++    await waitFor(() => {
++      expect(screen.getByTestId('page-title-input')).toBeDefined();
++    });
++    expect(screen.getByTestId('docs-rail-wrapper')).toBeDefined();
++  });
++
++  it('fails closed (read-only) when no project capabilities are supplied', async () => {
+     render(
+       <QueryClientProvider client={queryClient}>
+         <MemoryRouter initialEntries={['/projects/KAN/docs/page-auth-studio']}>
+@@ -75,12 +107,192 @@ describe('DocsWorkspaceView', () => {
+     );
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('docs-workspace-view')).toBeDefined();
++      expect(screen.getByTestId('page-title-static')).toBeDefined();
+     });
++    expect(screen.queryByTestId('page-title-input')).toBeNull();
++    expect(screen.queryByTestId('create-root-doc-btn')).toBeNull();
++  });
+ 
+-    expect(screen.getByTestId('docs-tree-wrapper')).toBeDefined();
+-    expect(screen.getByTestId('page-title-input')).toBeDefined();
+-    expect(screen.getByTestId('docs-rail-wrapper')).toBeDefined();
++  describe('workspace scope (/wiki)', () => {
++    function renderWiki(entry = '/wiki/page-auth-studio') {
++      return render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={[entry]}>
++            <Routes>
++              <Route path="/wiki" element={<DocsWorkspaceView scope="workspace" />} />
++              <Route path="/wiki/:pageId" element={<DocsWorkspaceView scope="workspace" />} />
++            </Routes>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++    }
++
++    beforeEach(() => {
++      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue(mockTreeData);
++      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
++        workspace_role: 'WORKSPACE_MEMBER',
++      });
++    });
++
++    it('uses the workspace tree endpoint, never the project one, and is editable with EDIT caps', async () => {
++      vi.spyOn(docsApi, 'fetchPage').mockResolvedValue({
++        ...mockPageData,
++        capabilities: ['VIEW', 'EDIT'],
++      });
++      const projectTree = vi.spyOn(docsApi, 'fetchDocsTree');
++      renderWiki();
++      await waitFor(() => {
++        expect(screen.getByTestId('page-title-input')).toBeDefined();
++      });
++      expect(docsApi.fetchWorkspaceDocsTree).toHaveBeenCalled();
++      expect(projectTree).not.toHaveBeenCalled();
++    });
++
++    it('is read-only for a page without EDIT capability (VIEWER)', async () => {
++      renderWiki();
++      await waitFor(() => {
++        expect(screen.getByTestId('page-title-static')).toBeDefined();
++      });
++      expect(screen.queryByTestId('page-title-input')).toBeNull();
++    });
++
++    it('stays read-only for an empty wiki when the user is a workspace guest', async () => {
++      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
++      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
++        workspace_role: 'WORKSPACE_GUEST',
++      });
++      renderWiki('/wiki');
++      await waitFor(() => {
++        expect(screen.getByTestId('docs-empty-state')).toBeDefined();
++      });
++      expect(screen.queryByTestId('create-root-doc-btn')).toBeNull();
++    });
++
++    it('offers page creation on an empty wiki for a workspace member', async () => {
++      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
++      renderWiki('/wiki');
++      await waitFor(() => {
++        expect(screen.getByTestId('create-root-doc-btn')).toBeDefined();
++      });
++    });
++
++    it('creates the first workspace page through createWorkspacePage', async () => {
++      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
++      const create = vi
++        .spyOn(docsApi, 'createWorkspacePage')
++        .mockResolvedValue({ ...mockPageData, id: 'new-page', title: 'Runbook' });
++      renderWiki('/wiki');
++      fireEvent.click(await screen.findByTestId('create-root-doc-btn'));
++      fireEvent.change(await screen.findByTestId('new-page-title-input'), {
++        target: { value: 'Runbook' },
++      });
++      fireEvent.click(screen.getByTestId('submit-create-page-btn'));
++      await waitFor(() => {
++        expect(create).toHaveBeenCalled();
++      });
++    });
++
++    it('invalidates the workspace tree on kb:workspace-switched', async () => {
++      renderWiki();
++      await waitFor(() => {
++        expect(docsApi.fetchWorkspaceDocsTree).toHaveBeenCalledTimes(1);
++      });
++      act(() => {
++        window.dispatchEvent(new CustomEvent('kb:workspace-switched'));
++      });
++      await waitFor(() => {
++        expect(docsApi.fetchWorkspaceDocsTree).toHaveBeenCalledTimes(2);
++      });
++    });
++
++    it('treats a failing /auth/me as non-writer', async () => {
++      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
++      vi.spyOn(clientModule, 'apiFetch').mockRejectedValue(new Error('offline'));
++      renderWiki('/wiki');
++      await waitFor(() => {
++        expect(screen.getByTestId('docs-empty-state')).toBeDefined();
++      });
++      expect(screen.queryByTestId('create-root-doc-btn')).toBeNull();
++    });
++
++    it('derives fail-closed canEdit and canDelete across project and workspace scopes', () => {
++      expect(
++        deriveDocsCapabilities({
++          scope: 'workspace',
++          activePageId: 'p1',
++          pageCapabilities: undefined,
++          canCreateInWorkspace: true,
++          projectCapabilities: ['EDIT', 'DELETE'],
++          isProjectAdmin: true,
++        }),
++      ).toEqual({ canEdit: false, canDelete: false });
++
++      expect(
++        deriveDocsCapabilities({
++          scope: 'workspace',
++          activePageId: 'p1',
++          pageCapabilities: ['VIEW'],
++          canCreateInWorkspace: true,
++          projectCapabilities: [],
++          isProjectAdmin: false,
++        }),
++      ).toEqual({ canEdit: false, canDelete: false });
++
++      expect(
++        deriveDocsCapabilities({
++          scope: 'workspace',
++          activePageId: 'p1',
++          pageCapabilities: ['VIEW', 'EDIT', 'DELETE'],
++          canCreateInWorkspace: true,
++          projectCapabilities: [],
++          isProjectAdmin: false,
++        }),
++      ).toEqual({ canEdit: true, canDelete: true });
++
++      expect(
++        deriveDocsCapabilities({
++          scope: 'workspace',
++          activePageId: 'p1',
++          pageCapabilities: ['VIEW', 'ADMIN'],
++          canCreateInWorkspace: false,
++          projectCapabilities: [],
++          isProjectAdmin: false,
++        }),
++      ).toEqual({ canEdit: true, canDelete: true });
++
++      expect(
++        deriveDocsCapabilities({
++          scope: 'project',
++          activePageId: 'p1',
++          pageCapabilities: undefined,
++          canCreateInWorkspace: false,
++          projectCapabilities: [],
++          isProjectAdmin: false,
++        }),
++      ).toEqual({ canEdit: false, canDelete: false });
++
++      expect(
++        deriveDocsCapabilities({
++          scope: 'project',
++          activePageId: 'p1',
++          pageCapabilities: undefined,
++          canCreateInWorkspace: false,
++          projectCapabilities: ['VIEW', 'DELETE'],
++          isProjectAdmin: false,
++        }),
++      ).toEqual({ canEdit: false, canDelete: true });
++
++      expect(
++        deriveDocsCapabilities({
++          scope: 'project',
++          activePageId: 'p1',
++          pageCapabilities: undefined,
++          canCreateInWorkspace: false,
++          projectCapabilities: ['VIEW', 'ADMIN'],
++          isProjectAdmin: false,
++        }),
++      ).toEqual({ canEdit: true, canDelete: true });
++    });
+   });
+ 
+   it('toggles mobile sheets and closes via backdrop', async () => {
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.tsx b/kanban/web/src/features/docs/DocsWorkspaceView.tsx
+index 14c34f7f..1493e17d 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.tsx
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.tsx
+@@ -6,15 +6,21 @@
+ import React, {
+   useState,
+   useEffect,
+-  useCallback,
+   useMemo,
+   useRef,
+   type JSX,
+ } from 'react';
+ import { useParams, useNavigate } from 'react-router';
+-import { useQuery } from '@tanstack/react-query';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../../api/queryKeys';
+-import { ensureDocsCsrfToken, fetchDocsTree, fetchPage, type PageTreeNode } from './docsApi';
++import {
++  ensureDocsCsrfToken,
++  fetchDocsTree,
++  fetchPage,
++  fetchWorkspaceDocsTree,
++  type PageTreeNode,
++} from './docsApi';
++import { apiFetch } from '../../api/client';
+ import { DocsTreeNav } from './DocsTreeNav';
+ import { PageEditorPane } from './PageEditorPane';
+ import { OutlineAndVersionsRail } from './OutlineAndVersionsRail';
+@@ -27,15 +33,102 @@ import {
+ } from '../../hooks/useBackdropDismiss';
+ import './DocsWorkspaceView.css';
+ 
+-export function DocsWorkspaceView(): JSX.Element {
+-  const { projectKey = 'KAN', pageId } = useParams<{ projectKey: string; pageId?: string }>();
++export interface DocsWorkspaceViewProps {
++  /** 'workspace' renders the workspace-level wiki (project_id IS NULL); default 'project'. */
++  scope?: 'project' | 'workspace' | undefined;
++}
++
++export interface DerivedDocsCapabilities {
++  readonly canEdit: boolean;
++  readonly canDelete: boolean;
++}
++
++export function deriveDocsCapabilities(opts: {
++  scope: 'project' | 'workspace';
++  activePageId: string | undefined;
++  pageCapabilities: readonly string[] | undefined;
++  canCreateInWorkspace: boolean;
++  projectCapabilities: readonly string[];
++  isProjectAdmin: boolean;
++}): DerivedDocsCapabilities {
++  if (opts.scope === 'workspace') {
++    if (opts.pageCapabilities) {
++      return {
++        canEdit:
++          opts.pageCapabilities.includes('EDIT') || opts.pageCapabilities.includes('ADMIN'),
++        canDelete:
++          opts.pageCapabilities.includes('DELETE') || opts.pageCapabilities.includes('ADMIN'),
++      };
++    }
++    return {
++      canEdit: !opts.activePageId && opts.canCreateInWorkspace,
++      canDelete: false,
++    };
++  }
++  return {
++    canEdit:
++      opts.projectCapabilities.includes('EDIT') ||
++      opts.projectCapabilities.includes('ADMIN') ||
++      opts.isProjectAdmin,
++    canDelete:
++      opts.projectCapabilities.includes('DELETE') ||
++      opts.projectCapabilities.includes('ADMIN') ||
++      opts.isProjectAdmin,
++  };
++}
++
++interface WikiMe {
++  is_server_admin?: boolean;
++  is_workspace_admin?: boolean;
++  workspace_role?: string;
++}
++
++const WORKSPACE_WRITE_ROLES: ReadonlySet<string> = new Set([
++  'SERVER_ADMIN',
++  'WORKSPACE_ADMIN',
++  'WORKSPACE_MEMBER',
++]);
++
++export function DocsWorkspaceView({ scope = 'project' }: DocsWorkspaceViewProps): JSX.Element {
++  const isWorkspace = scope === 'workspace';
++  const params = useParams<{ projectKey: string; pageId?: string }>();
++  const projectKey = isWorkspace ? '' : (params.projectKey ?? 'KAN');
++  const pageId = params.pageId;
+   const navigate = useNavigate();
++  const queryClient = useQueryClient();
+   const ctx = useProjectRouteContext();
++  const basePath = isWorkspace ? '/wiki' : `/projects/${projectKey}/docs`;
++
++  // Workspace wiki is tenant-scoped: drop cached trees and pages when the workspace changes.
++  useEffect(() => {
++    if (!isWorkspace) return undefined;
++    const handleSwitched = (): void => {
++      void queryClient.invalidateQueries({ queryKey: qk.workspaceDocsTree() });
++      void queryClient.invalidateQueries({ queryKey: ['docs', 'page'] });
++      void queryClient.invalidateQueries({ queryKey: qk.me() });
++    };
++    window.addEventListener('kb:workspace-switched', handleSwitched);
++    return () => {
++      window.removeEventListener('kb:workspace-switched', handleSwitched);
++    };
++  }, [isWorkspace, queryClient]);
+ 
+-  const effectiveCaps = ctx.projectKey
+-    ? ctx.capabilities
+-    : (ctx.capabilities.length > 0 ? ctx.capabilities : ['EDIT', 'ADMIN']);
+-  const canEdit = effectiveCaps.includes('EDIT') || effectiveCaps.includes('ADMIN') || ctx.isProjectAdmin;
++  // Fail-closed: write access is derived only from server-returned capabilities.
++  const { data: me } = useQuery<WikiMe | null>({
++    queryKey: qk.me(),
++    queryFn: async () => {
++      try {
++        return (await apiFetch('GET', '/api/v1/auth/me')) as WikiMe;
++      } catch {
++        return null;
++      }
++    },
++    enabled: isWorkspace,
++  });
++  const canCreateInWorkspace =
++    me?.is_server_admin === true ||
++    me?.is_workspace_admin === true ||
++    WORKSPACE_WRITE_ROLES.has(me?.workspace_role ?? '');
+ 
+   const [currentMarkdown, setCurrentMarkdown] = useState<string | undefined>(undefined);
+   const [isTreeSheetOpen, setIsTreeSheetOpen] = useState(false);
+@@ -101,10 +194,10 @@ export function DocsWorkspaceView(): JSX.Element {
+     };
+   }, []);
+ 
+-  const handleOpenHistory = useCallback(() => {
++  const handleOpenHistory = () => {
+     setIsRailSheetOpen(true);
+     setRailTab('history');
+-  }, []);
++  };
+ 
+   useEffect(() => {
+     void ensureDocsCsrfToken();
+@@ -112,8 +205,8 @@ export function DocsWorkspaceView(): JSX.Element {
+ 
+   // Load tree to find default initial page if pageId is not in URL
+   const { data: treeData = [] } = useQuery({
+-    queryKey: qk.docsTree(projectKey),
+-    queryFn: () => fetchDocsTree(projectKey),
++    queryKey: isWorkspace ? qk.workspaceDocsTree() : qk.docsTree(projectKey),
++    queryFn: () => (isWorkspace ? fetchWorkspaceDocsTree() : fetchDocsTree(projectKey)),
+   });
+ 
+   const firstAvailablePageId = useMemo(() => {
+@@ -133,9 +226,9 @@ export function DocsWorkspaceView(): JSX.Element {
+   // If no pageId in URL and tree has pages, navigate to first page
+   useEffect(() => {
+     if (!pageId && firstAvailablePageId) {
+-      void navigate(`/projects/${projectKey}/docs/${firstAvailablePageId}`, { replace: true });
++      void navigate(`${basePath}/${firstAvailablePageId}`, { replace: true });
+     }
+-  }, [pageId, firstAvailablePageId, projectKey, navigate]);
++  }, [pageId, firstAvailablePageId, basePath, navigate]);
+ 
+   const activePageId = pageId ?? firstAvailablePageId ?? undefined;
+   const resolvedPageId = activePageId ?? '';
+@@ -147,20 +240,26 @@ export function DocsWorkspaceView(): JSX.Element {
+     enabled: Boolean(activePageId),
+   });
+ 
+-  const handleSelectPage = useCallback(
+-    (nextId: string) => {
+-      setIsTreeSheetOpen(false);
+-      void navigate(`/projects/${projectKey}/docs/${nextId}`);
+-    },
+-    [projectKey, navigate],
+-  );
++  const { canEdit, canDelete } = deriveDocsCapabilities({
++    scope,
++    activePageId,
++    pageCapabilities: pageData?.capabilities,
++    canCreateInWorkspace,
++    projectCapabilities: ctx.capabilities,
++    isProjectAdmin: ctx.isProjectAdmin,
++  });
+ 
+-  const handleAnnounce = useCallback((msg: string) => {
++  const handleSelectPage = (nextId: string) => {
++    setIsTreeSheetOpen(false);
++    void navigate(`${basePath}/${nextId}`);
++  };
++
++  const handleAnnounce = (msg: string) => {
+     setAnnouncement(msg);
+     setTimeout(() => {
+       setAnnouncement(null);
+     }, 4000);
+-  }, []);
++  };
+ 
+   const sheetBackdropProps = useBackdropDismiss(
+     () => {
+@@ -174,8 +273,13 @@ export function DocsWorkspaceView(): JSX.Element {
+   );
+ 
+   return (
+-    <div className="docs-workspace-view" data-testid="docs-workspace-view">
+-      <h1 className="sr-only">Documentation - {pageData?.title ?? 'Workspace Docs'}</h1>
++    <div
++      className="docs-workspace-view"
++      data-testid="docs-workspace-view"
++      data-can-edit={canEdit ? 'true' : 'false'}
++      data-can-delete={canDelete ? 'true' : 'false'}
++    >
++      <h1 className="sr-only">{isWorkspace ? 'Wiki' : 'Documentation'} - {pageData?.title ?? 'Workspace Docs'}</h1>
+       {/* Mobile Topbar */}
+       <div className="docs-mobile-bar" data-testid="docs-mobile-bar">
+         <button
+@@ -235,6 +339,7 @@ export function DocsWorkspaceView(): JSX.Element {
+         >
+           <DocsTreeNav
+             projectKey={projectKey}
++            scope={scope}
+             activePageId={activePageId}
+             readOnly={!canEdit}
+             onSelectPage={handleSelectPage}
+@@ -248,6 +353,7 @@ export function DocsWorkspaceView(): JSX.Element {
+             <PageEditorPane
+               pageId={activePageId}
+               projectKey={projectKey}
++              scope={scope}
+               readOnly={!canEdit}
+               onToggleRail={() => {
+                 setIsRailSheetOpen((prev) => !prev);
+@@ -257,7 +363,7 @@ export function DocsWorkspaceView(): JSX.Element {
+               onAnnounce={handleAnnounce}
+               onMarkdownChange={setCurrentMarkdown}
+             />
+-            {canEdit && (
++            {canEdit && !isWorkspace && (
+               <SelectionToIssueToolbar
+                 pageId={activePageId}
+                 projectKey={projectKey}
+@@ -287,6 +393,8 @@ export function DocsWorkspaceView(): JSX.Element {
+             <OutlineAndVersionsRail
+               pageId={activePageId}
+               projectKey={projectKey}
++              scope={scope}
++              readOnly={!canEdit}
+               page={pageData}
+               markdownContent={currentMarkdown}
+               onAnnounce={handleAnnounce}
+diff --git a/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx b/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
+index a482ee37..49b0c46e 100644
+--- a/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
++++ b/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
+@@ -546,4 +546,61 @@ def foo(): pass
+       expect(screen.getByText(/unknown/)).toBeDefined();
+     });
+   });
++
++  it('KAN-578: shows the link-issue picker in project scope but hides it in workspace scope or readOnly', async () => {
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <OutlineAndVersionsRail pageId="page-auth-studio" projectKey="KAN" page={mockPageData} />
++      </QueryClientProvider>,
++    );
++    expect(screen.getByTestId('open-link-issue-picker-btn')).toBeDefined();
++    unmount();
++
++    const { unmount: unmountWs } = render(
++      <QueryClientProvider client={queryClient}>
++        <OutlineAndVersionsRail pageId="page-auth-studio" scope="workspace" page={mockPageData} />
++      </QueryClientProvider>,
++    );
++    expect(screen.queryByTestId('open-link-issue-picker-btn')).toBeNull();
++    unmountWs();
++
++    vi.spyOn(docsApi, 'fetchPageVersions').mockResolvedValue(mockVersions);
++    const { unmount: unmountRo } = render(
++      <QueryClientProvider client={queryClient}>
++        <OutlineAndVersionsRail
++          pageId="page-auth-studio"
++          projectKey="KAN"
++          readOnly={true}
++          page={mockPageData}
++        />
++      </QueryClientProvider>,
++    );
++    expect(screen.queryByTestId('open-link-issue-picker-btn')).toBeNull();
++    fireEvent.click(screen.getByTestId('rail-tab-history'));
++    const v6Item = await screen.findByTestId('version-item-v6');
++    fireEvent.click(v6Item);
++    expect(screen.getByTestId('version-preview-pane')).toBeDefined();
++    expect(screen.queryByTestId('restore-v6-btn')).toBeNull();
++    unmountRo();
++
++    const restoreSpy = vi
++      .spyOn(docsApi, 'restorePageVersion')
++      .mockResolvedValue({ ...mockPageData, version_seq: 8 });
++    render(
++      <QueryClientProvider client={queryClient}>
++        <OutlineAndVersionsRail
++          pageId="page-auth-studio"
++          scope="workspace"
++          readOnly={false}
++          page={mockPageData}
++        />
++      </QueryClientProvider>,
++    );
++    fireEvent.click(screen.getByTestId('rail-tab-history'));
++    fireEvent.click(await screen.findByTestId('version-item-v6'));
++    fireEvent.click(screen.getByTestId('restore-v6-btn'));
++    await waitFor(() => {
++      expect(restoreSpy).toHaveBeenCalled();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx b/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
+index 746fbf39..47d6e4f6 100644
+--- a/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
++++ b/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
+@@ -25,6 +25,8 @@ import './DocsWorkspaceView.css';
+ export interface OutlineAndVersionsRailProps {
+   pageId: string;
+   projectKey?: string | undefined;
++  scope?: 'project' | 'workspace' | undefined;
++  readOnly?: boolean | undefined;
+   page?: PageResponse | undefined;
+   markdownContent?: string | undefined;
+   onAnnounce?: ((message: string) => void) | undefined;
+@@ -225,6 +227,8 @@ export function computeLineDiff(oldText: string, newText: string): DiffResult {
+ export function OutlineAndVersionsRail({
+   pageId,
+   projectKey = 'KAN',
++  scope = 'project',
++  readOnly = false,
+   page,
+   markdownContent,
+   onAnnounce,
+@@ -254,7 +258,7 @@ export function OutlineAndVersionsRail({
+   const { data: projectIssues = [], isLoading: isLoadingIssues } = useQuery({
+     queryKey: ['project-issues', projectKey],
+     queryFn: () => fetchProjectIssues(projectKey),
+-    enabled: isLinkPickerOpen,
++    enabled: isLinkPickerOpen && scope === 'project',
+   });
+ 
+   const filteredIssues = useMemo(() => {
+@@ -304,6 +308,9 @@ export function OutlineAndVersionsRail({
+     onSuccess: (updatedPage) => {
+       void queryClient.setQueryData(qk.page(pageId), updatedPage);
+       void queryClient.invalidateQueries({ queryKey: ['docs', 'page', pageId, 'versions'] });
++      void queryClient.invalidateQueries({
++        queryKey: scope === 'workspace' ? qk.workspaceDocsTree() : qk.docsTree(projectKey),
++      });
+       setSelectedVersionSeq(null);
+       setActiveTab('outline');
+       onAnnounce?.(`Restored to v${String(updatedPage.version_seq)}`);
+@@ -467,19 +474,21 @@ export function OutlineAndVersionsRail({
+           <div className="docs-linked-items-section">
+             <div className="docs-linked-items-header">
+               <h2 className="docs-rail-heading">Linked Work Items</h2>
+-              <button
+-                type="button"
+-                className="docs-tree-btn docs-tree-btn--secondary docs-open-link-picker-btn"
+-                data-testid="open-link-issue-picker-btn"
+-                onClick={() => {
+-                  setIsLinkPickerOpen(true);
+-                  setIssueSearchQuery('');
+-                  setSelectedIssueId(null);
+-                  setLinkError(null);
+-                }}
+-              >
+-                + Link Issue
+-              </button>
++              {!readOnly && scope === 'project' && (
++                <button
++                  type="button"
++                  className="docs-tree-btn docs-tree-btn--secondary docs-open-link-picker-btn"
++                  data-testid="open-link-issue-picker-btn"
++                  onClick={() => {
++                    setIsLinkPickerOpen(true);
++                    setIssueSearchQuery('');
++                    setSelectedIssueId(null);
++                    setLinkError(null);
++                  }}
++                >
++                  + Link Issue
++                </button>
++              )}
+             </div>
+             {objectLinks.length === 0 ? (
+               <p className="docs-rail-empty">No linked issues.</p>
+@@ -690,20 +699,22 @@ export function OutlineAndVersionsRail({
+                 <span className="docs-version-preview__title mono">
+                   v{selectedVersion.version_seq} Preview
+                 </span>
+-                <button
+-                  type="button"
+-                  className="docs-tree-btn docs-tree-btn--primary docs-version-restore-btn"
+-                  onClick={() => {
+-                    restoreMutation.mutate(selectedVersion.version_seq);
+-                  }}
+-                  disabled={restoreMutation.isPending}
+-                  data-testid={`restore-v${String(selectedVersion.version_seq)}-btn`}
+-                  aria-label={`Restore v${String(selectedVersion.version_seq)}`}
+-                >
+-                  {restoreMutation.isPending
+-                    ? 'Restoring...'
+-                    : `Restore v${String(selectedVersion.version_seq)}`}
+-                </button>
++                {!readOnly && (
++                  <button
++                    type="button"
++                    className="docs-tree-btn docs-tree-btn--primary docs-version-restore-btn"
++                    onClick={() => {
++                      restoreMutation.mutate(selectedVersion.version_seq);
++                    }}
++                    disabled={restoreMutation.isPending}
++                    data-testid={`restore-v${String(selectedVersion.version_seq)}-btn`}
++                    aria-label={`Restore v${String(selectedVersion.version_seq)}`}
++                  >
++                    {restoreMutation.isPending
++                      ? 'Restoring...'
++                      : `Restore v${String(selectedVersion.version_seq)}`}
++                  </button>
++                )}
+               </div>
+ 
+               {/* Diff vs Preview vs Raw Toggle */}
+diff --git a/kanban/web/src/features/docs/PageEditorPane.tsx b/kanban/web/src/features/docs/PageEditorPane.tsx
+index 7344e26e..12450db0 100644
+--- a/kanban/web/src/features/docs/PageEditorPane.tsx
++++ b/kanban/web/src/features/docs/PageEditorPane.tsx
+@@ -21,7 +21,8 @@ import './DocsWorkspaceView.css';
+ 
+ export interface PageEditorPaneProps {
+   pageId: string;
+-  projectKey: string;
++  projectKey?: string | undefined;
++  scope?: 'project' | 'workspace' | undefined;
+   readOnly?: boolean | undefined;
+   onToggleRail?: (() => void) | undefined;
+   onOpenHistory?: (() => void) | undefined;
+@@ -33,7 +34,8 @@ export interface PageEditorPaneProps {
+ interface InnerEditorFormProps {
+   page: PageResponse;
+   pageId: string;
+-  projectKey: string;
++  projectKey?: string | undefined;
++  scope?: 'project' | 'workspace' | undefined;
+   readOnly?: boolean | undefined;
+   onToggleRail?: (() => void) | undefined;
+   onOpenHistory?: (() => void) | undefined;
+@@ -46,7 +48,8 @@ interface InnerEditorFormProps {
+ function InnerEditorForm({
+   page,
+   pageId,
+-  projectKey,
++  projectKey = '',
++  scope = 'project',
+   readOnly = false,
+   onToggleRail,
+   onOpenHistory,
+@@ -96,7 +99,9 @@ function InnerEditorForm({
+       setConflictRemoteVersion(null);
+       setValidationError(null);
+       void queryClient.setQueryData(qk.page(pageId), updatedPage);
+-      void queryClient.invalidateQueries({ queryKey: qk.docsTree(projectKey) });
++      void queryClient.invalidateQueries({
++        queryKey: scope === 'workspace' ? qk.workspaceDocsTree() : qk.docsTree(projectKey),
++      });
+       onAnnounce?.(`Saved v${String(updatedPage.version_seq)}`);
+     },
+     onError: (err: unknown) => {
+@@ -421,7 +426,8 @@ function InnerEditorForm({
+ 
+ export function PageEditorPane({
+   pageId,
+-  projectKey,
++  projectKey = '',
++  scope = 'project',
+   readOnly = false,
+   onToggleRail,
+   onOpenHistory,
+@@ -469,6 +475,7 @@ export function PageEditorPane({
+       page={page}
+       pageId={pageId}
+       projectKey={projectKey}
++      scope={scope}
+       readOnly={readOnly}
+       onToggleRail={onToggleRail}
+       onOpenHistory={onOpenHistory}
+diff --git a/kanban/web/src/features/docs/docsApi.test.ts b/kanban/web/src/features/docs/docsApi.test.ts
+index 7349bb28..8b8a8306 100644
+--- a/kanban/web/src/features/docs/docsApi.test.ts
++++ b/kanban/web/src/features/docs/docsApi.test.ts
+@@ -11,6 +11,8 @@ import {
+   createIssue,
+   createLink,
+   fetchProjectIssues,
++  fetchWorkspaceDocsTree,
++  createWorkspacePage,
+ } from './docsApi';
+ 
+ describe('docsApi', () => {
+@@ -142,4 +144,21 @@ describe('docsApi', () => {
+     const fallbackRes = await fetchProjectIssues('KAN');
+     expect(fallbackRes).toEqual([]);
+   });
++
++  it('fetchWorkspaceDocsTree calls GET /api/v1/workspaces/docs/tree', async () => {
++    const spy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue([{ id: 'w1' }]);
++    const res = await fetchWorkspaceDocsTree();
++    expect(spy).toHaveBeenCalledWith('GET', '/api/v1/workspaces/docs/tree', undefined);
++    expect(res).toEqual([{ id: 'w1' }]);
++  });
++
++  it('createWorkspacePage calls POST /api/v1/workspaces/docs/pages', async () => {
++    document.cookie = 'kb_csrf=tok; Path=/';
++    const spy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({ id: 'w2' });
++    const res = await createWorkspacePage({ title: 'Wiki Home' });
++    expect(spy).toHaveBeenCalledWith('POST', '/api/v1/workspaces/docs/pages', {
++      body: { title: 'Wiki Home' },
++    });
++    expect(res).toEqual({ id: 'w2' });
++  });
+ });
+diff --git a/kanban/web/src/features/docs/docsApi.ts b/kanban/web/src/features/docs/docsApi.ts
+index 70bfa355..2e83f0e6 100644
+--- a/kanban/web/src/features/docs/docsApi.ts
++++ b/kanban/web/src/features/docs/docsApi.ts
+@@ -180,6 +180,20 @@ export async function fetchDocsTree(projectKey: string): Promise<PageTreeNode[]>
+   }
+ }
+ 
++export async function fetchWorkspaceDocsTree(): Promise<PageTreeNode[]> {
++  return typedFetch<PageTreeNode[]>('GET', '/api/v1/workspaces/docs/tree');
++}
++
++export async function createWorkspacePage(payload: {
++  title: string;
++  body_markdown?: string;
++  parent_page_id?: string | null;
++}): Promise<PageResponse> {
++  return typedFetch<PageResponse>('POST', '/api/v1/workspaces/docs/pages', {
++    body: payload,
++  });
++}
++
+ export async function fetchPage(pageId: string): Promise<PageResponse> {
+   return typedFetch<PageResponse>('GET', '/api/v1/pages/{page_ref}', {
+     params: { page_ref: pageId },

@@ -1178,6 +1178,19 @@ export function Sidebar({
             </NavLink>
           </li>
           <li>
+            <NavLink
+              to="/wiki"
+              className="kb-sidebar-nav-item"
+              data-testid="sidebar-workspace-wiki"
+              aria-current={currentPath === '/wiki' || currentPath.startsWith('/wiki/') ? 'page' : undefined}
+            >
+              <span className="kb-sidebar-icon" aria-hidden="true">
+                📚
+              </span>
+              <span>Wiki</span>
+            </NavLink>
+          </li>
+          <li>
             <button
               type="button"
               className="kb-sidebar-nav-item kb-sidebar-access-btn"

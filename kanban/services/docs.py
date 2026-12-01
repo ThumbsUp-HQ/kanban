@@ -7,10 +7,12 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import select, text
+from sqlalchemy import Select, literal, select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import aliased
 
 from database.models.knowledge import Doc, Page, PageVersion
+from database.models.principals import Principal, PrincipalGroupClosure, RoleBinding
 from database.models.projects import Project
 from database.models.spine import ObjectRecord
 from kanban.api.problems import ProblemException, not_found
@@ -30,7 +32,12 @@ from kanban.api.v1.schemas.docs import (
 )
 from kanban.content.normalize import normalize_to_markdown
 from kanban.security.access_manifest import build_access_manifest
-from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
+from kanban.security.permissions import (
+    Capability,
+    evaluate_capabilities,
+    parse_token_scope_mask,
+    require_capability,
+)
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
@@ -47,12 +54,14 @@ if TYPE_CHECKING:
 __all__ = [
     "create_doc",
     "create_page",
+    "create_workspace_page",
     "delete_doc",
     "delete_page",
     "get_doc",
     "get_doc_tree",
     "get_page",
     "get_page_version",
+    "get_workspace_docs_tree",
     "list_docs",
     "list_page_versions",
     "move_page",
@@ -459,6 +468,99 @@ def _capabilities_to_list(caps: Capability) -> list[str]:
 # =========================================================================
 
 
+_WORKSPACE_WRITE_ROLES: Final[frozenset[str]] = frozenset(
+    {"SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"}
+)
+
+
+def _workspace_write_denied() -> ProblemException:
+    """Build the uniform 403 raised for any workspace-level doc write denial."""
+    return ProblemException(
+        code="INSUFFICIENT_CAPABILITY",
+        status=403,
+        title="Insufficient Capability",
+        detail=(
+            "Missing required capability: EDIT "
+            "(workspace-level docs require Workspace Member, Workspace Admin, or Server Admin)."
+        ),
+    )
+
+
+async def _principal_has_workspace_write(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+) -> bool:
+    """Return True iff principal is ACTIVE and holds a workspace/server write role."""
+    status = (
+        await session.execute(select(Principal.status).where(Principal.id == principal_id))
+    ).scalar_one_or_none()
+    if status != "ACTIVE":
+        return False
+
+    roles = (
+        (
+            await session.execute(
+                select(RoleBinding.role).where(
+                    RoleBinding.workspace_id == workspace_id,
+                    RoleBinding.scope_type.in_(("workspace", "server")),
+                    RoleBinding.principal_id.in_(
+                        select(PrincipalGroupClosure.ancestor_group_id)
+                        .where(PrincipalGroupClosure.member_id == principal_id)
+                        .union(select(literal(principal_id)))
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return any(str(getattr(r, "value", r)) in _WORKSPACE_WRITE_ROLES for r in roles)
+
+
+async def _require_workspace_doc_write(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> None:
+    """Fail-closed authorization for creating workspace-level docs (project_id IS NULL).
+
+    Rejects read-only callers, project-confined callers (ephemeral project, scoped project
+    tier, project-restricted CredentialBoundary), tokens/boundaries without EDIT capability,
+    inactive principals, OBO agents lacking workspace write, and any principal lacking a
+    WORKSPACE_MEMBER/WORKSPACE_ADMIN/SERVER_ADMIN binding (so WORKSPACE_GUEST and
+    project-level VIEWER/MEMBER never qualify).
+    """
+    boundary = caller.credential_boundary
+    if (
+        caller.read_only
+        or caller.ephemeral_project_id is not None
+        or caller.scoped_project_id is not None
+        or caller.scope_tier == "project"
+        or (
+            boundary is not None
+            and (
+                boundary.scope_tier == "project"
+                or bool(boundary.project_allowlist)
+                or bool(getattr(boundary, "allowed_project_ids", None))
+                or not (int(getattr(boundary, "capability_mask", 255)) & int(Capability.EDIT))
+            )
+        )
+        or Capability.EDIT not in parse_token_scope_mask(caller.token_scopes)
+    ):
+        raise _workspace_write_denied()
+
+    if caller.agent_principal_id is not None and not await _principal_has_workspace_write(
+        session, caller.workspace_id, caller.agent_principal_id
+    ):
+        raise _workspace_write_denied()
+
+    if caller.is_server_admin:
+        return
+
+    if not await _principal_has_workspace_write(session, caller.workspace_id, caller.principal_id):
+        raise _workspace_write_denied()
+
+
 async def list_docs(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -466,7 +568,7 @@ async def list_docs(
 ) -> list[DocSummaryResponse]:
     """List documents visible to the caller filtered by workspace and optional project."""
     stmt = (
-        select(Doc)
+        select(Doc, ObjectRecord.canonical_key)
         .join(ObjectRecord, ObjectRecord.id == Doc.id)
         .where(
             Doc.workspace_id == caller.workspace_id,
@@ -482,16 +584,16 @@ async def list_docs(
         stmt = stmt.where(Doc.project_id.is_(None))
 
     stmt = stmt.order_by(Doc.title.asc(), Doc.id.asc())
-    docs = (await session.execute(stmt)).scalars().all()
+    doc_rows = (await session.execute(stmt)).all()
 
     results: list[DocSummaryResponse] = []
-    for d in docs:
+    for d, d_ckey in doc_rows:
         caps = await evaluate_capabilities(session, caller, d.id)
         if Capability.VIEW in caps:
             results.append(
                 DocSummaryResponse(
                     id=d.id,
-                    canonical_key=d.hierarchy_path,
+                    canonical_key=d_ckey,
                     project_id=d.project_id,
                     title=d.title,
                     version_seq=d.version_seq,
@@ -514,6 +616,8 @@ async def create_doc(
 
     if body.project_id is not None:
         await require_capability(session, caller, body.project_id, Capability.EDIT)
+    else:
+        await _require_workspace_doc_write(session, caller)
 
     base_slug = _to_slug(clean_title, "doc")
     canonical_key = await _allocate_unique_canonical_key(
@@ -775,24 +879,106 @@ async def get_doc_tree(
 
     rows = (
         await session.execute(
-            select(
-                Page.id,
-                Page.parent_page_id,
-                Page.title,
-                Page.sort_rank,
-                ObjectRecord.canonical_key,
-                Page.hierarchy_path,
+            _page_tree_select(caller)
+            .where(Page.doc_id == doc_id)
+            .order_by(Page.sort_rank.collate("C").asc(), Page.id.asc())
+        )
+    ).all()
+    return await _assemble_page_tree(session, caller, rows)
+
+
+async def create_workspace_page(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    body: PageCreate,
+) -> tuple[PageResponse, str]:
+    """Create a page under the workspace root doc, auto-creating the root when absent.
+
+    The root is the oldest live workspace-level doc (project_id IS NULL) the caller can
+    VIEW; when none exists a default "Workspace Wiki" doc is created, which enforces the
+    workspace-level write guard. Fails closed with 403 for non-writers.
+    """
+    await _require_workspace_doc_write(session, caller)
+    root_id = (
+        (
+            await session.execute(
+                select(Doc.id)
+                .join(ObjectRecord, ObjectRecord.id == Doc.id)
+                .where(
+                    Doc.workspace_id == caller.workspace_id,
+                    Doc.project_id.is_(None),
+                    ObjectRecord.deleted_at.is_(None),
+                )
+                .order_by(Doc.id.asc())
             )
-            .join(ObjectRecord, ObjectRecord.id == Page.id)
+        )
+        .scalars()
+        .all()
+    )
+    chosen: uuid.UUID | None = None
+    for cand in root_id:
+        if Capability.EDIT in await evaluate_capabilities(session, caller, cand):
+            chosen = cand
+            break
+    if chosen is None:
+        created, _etag = await create_doc(
+            session, caller, DocCreate(title="Workspace Wiki", project_id=None)
+        )
+        chosen = created.id
+    return await create_page(session, caller, str(chosen), body)
+
+
+async def get_workspace_docs_tree(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> list[PageTreeNode]:
+    """Return the merged page tree of every workspace-level doc (project_id IS NULL).
+
+    Single page query joined to live workspace docs; per-page VIEW filtering and
+    restricted-ancestor masking follow get_doc_tree.
+    """
+    doc_obj = aliased(ObjectRecord)
+    rows = (
+        await session.execute(
+            _page_tree_select(caller)
+            .join(Doc, Doc.id == Page.doc_id)
+            .join(doc_obj, doc_obj.id == Doc.id)
             .where(
-                Page.doc_id == doc_id,
-                Page.workspace_id == caller.workspace_id,
-                ObjectRecord.deleted_at.is_(None),
+                Doc.workspace_id == caller.workspace_id,
+                Doc.project_id.is_(None),
+                doc_obj.deleted_at.is_(None),
             )
             .order_by(Page.sort_rank.collate("C").asc(), Page.id.asc())
         )
     ).all()
+    return await _assemble_page_tree(session, caller, rows)
 
+
+def _page_tree_select(caller: PrincipalContext) -> Select[Any]:
+    """Build the page-tree projection scoped to the caller workspace and live objects."""
+    return (
+        select(
+            Page.id,
+            Page.parent_page_id,
+            Page.title,
+            Page.sort_rank,
+            ObjectRecord.canonical_key,
+            Page.hierarchy_path,
+        )
+        .join(ObjectRecord, ObjectRecord.id == Page.id)
+        .where(
+            Page.workspace_id == caller.workspace_id,
+            ObjectRecord.deleted_at.is_(None),
+        )
+    )
+
+
+async def _assemble_page_tree(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    rows: Sequence[Any],
+) -> list[PageTreeNode]:
+    """Build the nested PageTreeNode forest from ordered page rows."""
     page_map: dict[uuid.UUID, dict[str, Any]] = {}
     children_map: dict[uuid.UUID | None, list[uuid.UUID]] = {}
 
@@ -849,8 +1035,8 @@ async def get_doc_tree(
                         children=child_nodes,
                     )
                 )
-            else:
-                # Mask restricted ancestor with zero id/title/slug leakage
+            elif child_nodes:
+                # Mask restricted ancestor of readable descendants with zero id/title/slug leakage
                 nodes.append(
                     PageTreeNode(
                         restricted=True,

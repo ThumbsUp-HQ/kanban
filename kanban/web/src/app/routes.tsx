@@ -1888,6 +1888,15 @@ export function ProjectDocsRoute(): JSX.Element {
   return <DocsWorkspaceView />;
 }
 
+export function WorkspaceWikiRoute(): JSX.Element {
+  return <DocsWorkspaceView scope="workspace" />;
+}
+
+export function WorkspaceDocPageRedirect(): JSX.Element {
+  const { pageId = '' } = useParams<{ pageId: string }>();
+  return <Navigate to={`/wiki/${encodeURIComponent(pageId)}`} replace />;
+}
+
 export function ProjectDocPageRoute(): JSX.Element {
   return <DocsWorkspaceView />;
 }
@@ -2261,6 +2270,22 @@ export const appRoutes: RouteObject[] = [
           {
             path: 'stickies',
             element: <WorkspaceStickiesView />,
+          },
+          {
+            path: 'wiki',
+            element: <WorkspaceWikiRoute />,
+          },
+          {
+            path: 'wiki/:pageId',
+            element: <WorkspaceWikiRoute />,
+          },
+          {
+            path: 'workspace/docs',
+            element: <Navigate to="/wiki" replace />,
+          },
+          {
+            path: 'workspace/docs/:pageId',
+            element: <WorkspaceDocPageRedirect />,
           },
           {
             path: 'settings/profile',

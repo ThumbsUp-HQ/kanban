@@ -247,6 +247,7 @@ describe('CommandPalette', () => {
       'Go to Modules',
       'Go to Project Overview',
       'Go to Stickies',
+      'Go to Workspace Wiki',
       'Go to Project Settings',
       'Go to Workspace Settings',
       'Go to Personal Profile',
@@ -348,6 +349,12 @@ describe('CommandPalette', () => {
     const stickiesOpt = screen.getByRole('option', { name: /Go to Stickies/ });
     act(() => {
       stickiesOpt.click();
+    });
+
+    fireEvent.change(input, { target: { value: 'Go to Workspace Wiki' } });
+    const wikiOpt = screen.getByRole('option', { name: /Go to Workspace Wiki/ });
+    act(() => {
+      wikiOpt.click();
     });
   });
 
@@ -758,6 +765,7 @@ describe('CommandPalette', () => {
       'Go to Project Overview',
       'Go to Docs',
       'Go to Stickies',
+      'Go to Workspace Wiki',
       'Go to Project Settings',
       'Go to Workspace Settings',
       'Go to Personal Profile',
