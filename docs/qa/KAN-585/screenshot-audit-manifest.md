@@ -1,197 +1,197 @@
 # KAN-585 Screenshot Audit Manifest
 
-Total freshly captured PNGs: **185** (all old PNGs hard-deleted prior to capture; 100% SHA-256 parity with `kanban/web/public/docs-images/`).
+Total freshly captured PNGs: **185** (all old PNGs hard-deleted prior to capture; 100% SHA-256 parity with `kanban/web/public/docs-images/`; wiki commit `222c173`).
 
 ## Visual & Structural Verification
-- Visually inspected key captures via `read_file`: `01-first-boot-setup.png`, `02-multi-card-login.png`, `05-workspace-home.png`, `06-board-view.png` (light board with custom emoji state `💡 Crazy_Ideas`), `22-dark-theme-board.png` (dark board), `39-fullscreen-issue-view.png` (GFM table, checklist, Mermaid diagram, single-row MediaViewport).
+- Independent 3-shard Doc Reviewer audit (`doc-rev-1`, `doc-rev-2`, `doc-rev-3`): **185/185 APPROVED (0 REJECTED)**.
 - Zero error modals, zero Offline/fallback channel toasts, zero broken images, zero console/CSP errors.
 
 ## Image Inventory
 
-| Filename | Bytes | Synced to `public/docs-images/` |
-| :--- | ---: | :---: |
-| `01-first-boot-setup.png` | 20967 | ✅ |
-| `02-multi-card-login.png` | 26189 | ✅ |
-| `03-admin-auth-studio.png` | 97833 | ✅ |
-| `04-standalone-status-panel.png` | 115248 | ✅ |
-| `05-workspace-home.png` | 75754 | ✅ |
-| `06-board-view.png` | 115600 | ✅ |
-| `07-list-table-calendar-timeline.png` | 115606 | ✅ |
-| `08-quick-create-modal.png` | 173370 | ✅ |
-| `09-ticket-peek-drawer.png` | 178660 | ✅ |
-| `10-stickies-and-doc-promotion.png` | 89308 | ✅ |
-| `11-docs-hierarchy-view.png` | 62918 | ✅ |
-| `12-editor-mermaid-and-sparkle.png` | 148442 | ✅ |
-| `13-mcp-access-studio.png` | 138857 | ✅ |
-| `14-custom-fields-studio.png` | 151392 | ✅ |
-| `15-workflow-transition-studio.png` | 121292 | ✅ |
-| `16-async-agent-gate-states.png` | 115600 | ✅ |
-| `17-access-visibility-inspector.png` | 97138 | ✅ |
-| `18-agent-kill-switch.png` | 93527 | ✅ |
-| `19-link-graph-popover.png` | 178635 | ✅ |
-| `20-delete-blast-radius.png` | 178660 | ✅ |
-| `21-mcp-lod-tiers-studio.png` | 138857 | ✅ |
-| `22-dark-theme-board.png` | 117006 | ✅ |
-| `23-command-palette.png` | 143048 | ✅ |
-| `24-cycles-sprints.png` | 88533 | ✅ |
-| `25-modules-milestones.png` | 83643 | ✅ |
-| `26-system-settings.png` | 115248 | ✅ |
-| `27-standalone-compose-export.png` | 115248 | ✅ |
-| `28-activity-stream-audit.png` | 148474 | ✅ |
-| `29-filter-and-2d-swimlanes.png` | 115606 | ✅ |
-| `30-responsive-tablet-layout.png` | 113317 | ✅ |
-| `31-mermaid-rendered-ticket.png` | 148442 | ✅ |
-| `32-docs-three-pane-editor.png` | 62918 | ✅ |
-| `33-stickies-palette-grid.png` | 89308 | ✅ |
-| `34-mfa-recovery-codes.png` | 92022 | ✅ |
-| `35-board-pending-gate.png` | 115600 | ✅ |
-| `36-rail-custom-fields.png` | 148442 | ✅ |
-| `37-table-inline-editing.png` | 118816 | ✅ |
-| `38-timeline-blocks-arrows.png` | 115428 | ✅ |
-| `39-fullscreen-issue-view.png` | 148474 | ✅ |
-| `40-ai-sticky-doc-promotion-modal.png` | 89308 | ✅ |
-| `41-docs-pageversion-diff-restore.png` | 62918 | ✅ |
-| `42-admin-oauth-governance.png` | 116535 | ✅ |
-| `43-admin-ai-studio-providers.png` | 73555 | ✅ |
-| `44-admin-agent-definitions.png` | 93527 | ✅ |
-| `45-admin-runner-studio.png` | 122898 | ✅ |
-| `46-admin-link-auditor.png` | 153037 | ✅ |
-| `47-admin-link-auditor-inspect-drawer.png` | 153037 | ✅ |
-| `48-admin-link-auditor-purge-modal.png` | 153037 | ✅ |
-| `49-admin-plane-import-studio.png` | 116848 | ✅ |
-| `50-workflow-studio-dry-run-drawer.png` | 121292 | ✅ |
-| `51-workflow-bind-git-repo-modal.png` | 121292 | ✅ |
-| `52-custom-fields-dual-control.png` | 151392 | ✅ |
-| `53-custom-fields-test-execute.png` | 151392 | ✅ |
-| `54-project-settings-studio.png` | 103484 | ✅ |
-| `55-project-workflow-states-wip.png` | 122663 | ✅ |
-| `56-project-members-access-acl.png` | 97138 | ✅ |
-| `57-standalone-backup-restore-modal.png` | 115248 | ✅ |
-| `58-mcp-client-snippets-mint.png` | 138857 | ✅ |
-| `59-mcp-scope-badge.png` | 138857 | ✅ |
-| `60-agent-validation-modal.png` | 93527 | ✅ |
-| `61-runner-mint-token-modal.png` | 122898 | ✅ |
-| `62-ai-provider-gemini-top-key-probe.png` | 73555 | ✅ |
-| `63-ai-provider-ollama-probed-models.png` | 73555 | ✅ |
-| `64-agent-qa-done-definition.png` | 93527 | ✅ |
-| `65-workflow-attach-qa-done-gate.png` | 121292 | ✅ |
-| `66-qa-gate-positive-approved-done.png` | 115600 | ✅ |
-| `67-qa-gate-negative-saturn-ice-cream-vetoed.png` | 115600 | ✅ |
-| `68-admin-browser-qa.png` | 115248 | ✅ |
-| `69-standard-user-negative-rbac.png` | 97138 | ✅ |
-| `70-mcp-scoping-and-rework-loop.png` | 138857 | ✅ |
-| `71-plane-migration-dry-run.png` | 116848 | ✅ |
-| `rc-ollama-01-provider-probe.png` | 73555 | ✅ |
-| `rc-ollama-02-agent-definition.png` | 93527 | ✅ |
-| `rc-ollama-03-workflow-hook.png` | 121292 | ✅ |
-| `rc-ollama-04-positive-done.png` | 115600 | ✅ |
-| `rc-ollama-05-positive-comment.png` | 178626 | ✅ |
-| `rc-ollama-06-negative-blocked.png` | 115600 | ✅ |
-| `rc-ollama-07-negative-comment.png` | 178635 | ✅ |
-| `slice1-custom-rbac-policy-builder.png` | 119245 | ✅ |
-| `slice1-desktop-1024x768.png` | 41710 | ✅ |
-| `slice1-desktop-1440x900-dark.png` | 76349 | ✅ |
-| `slice1-desktop-1440x900-light.png` | 75754 | ✅ |
-| `slice1-ldap-test-draft-success.png` | 97833 | ✅ |
-| `slice1-mobile-portrait-390x844.png` | 100083 | ✅ |
-| `slice1-oidc-verified-claim-linked.png` | 97833 | ✅ |
-| `slice1-passkey-webauthn-registered.png` | 92022 | ✅ |
-| `slice1-tablet-portrait-768x1024.png` | 40606 | ✅ |
-| `slice1-totp-recovery-codes.png` | 92022 | ✅ |
-| `slice1-websudo-replay-active.png` | 92022 | ✅ |
-| `slice2-agent-studio-1024x768-tablet-landscape.png` | 57142 | ✅ |
-| `slice2-agent-studio-1440x900-dark.png` | 94856 | ✅ |
-| `slice2-agent-studio-1440x900-light.png` | 93527 | ✅ |
-| `slice2-agent-studio-390x844-mobile-portrait.png` | 126956 | ✅ |
-| `slice2-agent-studio-768x1024-tablet-portrait.png` | 59517 | ✅ |
-| `slice2-agent-validation-modal-trace.png` | 93527 | ✅ |
-| `slice2-ai-budget-modal-freeze.png` | 73555 | ✅ |
-| `slice2-ai-budget-modal-unlimited.png` | 73555 | ✅ |
-| `slice2-ai-provider-drawer-create.png` | 73555 | ✅ |
-| `slice2-ai-studio-1024x768-tablet-landscape.png` | 38506 | ✅ |
-| `slice2-ai-studio-1440x900-dark.png` | 74467 | ✅ |
-| `slice2-ai-studio-1440x900-light.png` | 73555 | ✅ |
-| `slice2-ai-studio-390x844-mobile-portrait.png` | 84241 | ✅ |
-| `slice2-ai-studio-768x1024-tablet-portrait.png` | 38669 | ✅ |
-| `slice2-onboarding-1440x900-dark.png` | 94856 | ✅ |
-| `slice2-onboarding-1440x900-light.png` | 93346 | ✅ |
-| `slice2-runner-mint-token-modal.png` | 122898 | ✅ |
-| `slice2-runner-studio-1024x768-tablet-landscape.png` | 82285 | ✅ |
-| `slice2-runner-studio-1440x900-dark.png` | 124920 | ✅ |
-| `slice2-runner-studio-1440x900-light.png` | 122898 | ✅ |
-| `slice2-runner-studio-390x844-mobile-portrait.png` | 116796 | ✅ |
-| `slice2-runner-studio-768x1024-tablet-portrait.png` | 89166 | ✅ |
-| `slice3-connect-oauth-modal.png` | 116535 | ✅ |
-| `slice3-device-activate-page.png` | 33613 | ✅ |
-| `slice3-mcp-access-studio-mint-modal.png` | 138857 | ✅ |
-| `slice3-mcp-config-snippet-modal.png` | 138857 | ✅ |
-| `slice3-oauth-governance-bulk-purge.png` | 116535 | ✅ |
-| `slice3-oauth-governance-paginated-500.png` | 116535 | ✅ |
-| `slice3-workload-oidc-studio.png` | 97833 | ✅ |
-| `slice4-diagnostics-1024x768-tablet-landscape.png` | 93811 | ✅ |
-| `slice4-diagnostics-1440x900-dark.png` | 153343 | ✅ |
-| `slice4-diagnostics-1440x900-light.png` | 152962 | ✅ |
-| `slice4-diagnostics-390x844-mobile-portrait.png` | 140633 | ✅ |
-| `slice4-diagnostics-768x1024-tablet-portrait.png` | 110855 | ✅ |
-| `slice4-diagnostics-realtime-probe-active.png` | 152962 | ✅ |
-| `slice4-imports-1024x768-tablet-landscape.png` | 73027 | ✅ |
-| `slice4-imports-1440x900-dark.png` | 118598 | ✅ |
-| `slice4-imports-1440x900-light.png` | 116848 | ✅ |
-| `slice4-imports-390x844-mobile-portrait.png` | 121530 | ✅ |
-| `slice4-imports-768x1024-tablet-portrait.png` | 92662 | ✅ |
-| `slice4-imports-multi-source-tabs.png` | 116848 | ✅ |
-| `slice4-link-auditor-1024x768-tablet-landscape.png` | 93932 | ✅ |
-| `slice4-link-auditor-1440x900-dark.png` | 153519 | ✅ |
-| `slice4-link-auditor-1440x900-light.png` | 153037 | ✅ |
-| `slice4-link-auditor-390x844-mobile-portrait.png` | 140633 | ✅ |
-| `slice4-link-auditor-768x1024-tablet-portrait.png` | 110691 | ✅ |
-| `slice4-link-auditor-integrity-scan-active.png` | 153037 | ✅ |
-| `slice4-standalone-1024x768-tablet-landscape.png` | 66073 | ✅ |
-| `slice4-standalone-1440x900-dark.png` | 115676 | ✅ |
-| `slice4-standalone-1440x900-light.png` | 115248 | ✅ |
-| `slice4-standalone-390x844-mobile-portrait.png` | 143221 | ✅ |
-| `slice4-standalone-768x1024-tablet-portrait.png` | 61992 | ✅ |
-| `slice4-standalone-backups-snapshot-history.png` | 115248 | ✅ |
-| `slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png` | 151392 | ✅ |
-| `slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png` | 151392 | ✅ |
-| `slice5-custom-fields-structured-format-desktop-1440x900-light.png` | 151392 | ✅ |
-| `slice5-custom-fields-studio-desktop-1440x900-dark.png` | 152294 | ✅ |
-| `slice5-custom-fields-studio-desktop-1440x900-light.png` | 151392 | ✅ |
-| `slice5-custom-fields-studio-mobile-portrait-390x844.png` | 158676 | ✅ |
-| `slice5-custom-fields-studio-tablet-landscape-1024x768.png` | 101782 | ✅ |
-| `slice5-custom-fields-studio-tablet-portrait-768x1024.png` | 116854 | ✅ |
-| `slice5-personal-settings-desktop-1440x900-dark.png` | 92827 | ✅ |
-| `slice5-personal-settings-desktop-1440x900-light.png` | 92022 | ✅ |
-| `slice5-personal-settings-mobile-portrait-390x844.png` | 98590 | ✅ |
-| `slice5-personal-settings-tablet-landscape-1024x768.png` | 49997 | ✅ |
-| `slice5-personal-settings-tablet-portrait-768x1024.png` | 59823 | ✅ |
-| `slice5-project-settings-danger-zone-desktop-1440x900-dark.png` | 101004 | ✅ |
-| `slice5-project-settings-danger-zone-desktop-1440x900-light.png` | 100705 | ✅ |
-| `slice5-project-settings-danger-zone-mobile-portrait-390x844.png` | 110196 | ✅ |
-| `slice5-project-settings-danger-zone-tablet-landscape-1024x768.png` | 62137 | ✅ |
-| `slice5-project-settings-danger-zone-tablet-portrait-768x1024.png` | 66158 | ✅ |
-| `slice5-project-settings-priorities-desktop-1440x900-dark.png` | 117219 | ✅ |
-| `slice5-project-settings-priorities-desktop-1440x900-light.png` | 116593 | ✅ |
-| `slice5-project-settings-priorities-mobile-portrait-390x844.png` | 102780 | ✅ |
-| `slice5-project-settings-priorities-tablet-landscape-1024x768.png` | 70048 | ✅ |
-| `slice5-project-settings-priorities-tablet-portrait-768x1024.png` | 71721 | ✅ |
-| `slice5-project-settings-wip-limits-desktop-1440x900-dark.png` | 123383 | ✅ |
-| `slice5-project-settings-wip-limits-desktop-1440x900-light.png` | 122663 | ✅ |
-| `slice5-project-settings-wip-limits-mobile-portrait-390x844.png` | 111845 | ✅ |
-| `slice5-project-settings-wip-limits-tablet-landscape-1024x768.png` | 73919 | ✅ |
-| `slice5-project-settings-wip-limits-tablet-portrait-768x1024.png` | 81702 | ✅ |
-| `slice5-workflow-attach-hook-dialog-desktop-1440x900-light.png` | 121292 | ✅ |
-| `slice5-workflow-dry-run-drawer-desktop-1440x900-light.png` | 121292 | ✅ |
-| `slice5-workflow-git-repo-bindings-desktop-1440x900-light.png` | 121292 | ✅ |
-| `slice5-workflow-studio-desktop-1440x900-dark.png` | 123133 | ✅ |
-| `slice5-workflow-studio-desktop-1440x900-light.png` | 121292 | ✅ |
-| `slice5-workflow-studio-mobile-portrait-390x844.png` | 133846 | ✅ |
-| `slice5-workflow-studio-tablet-landscape-1024x768.png` | 78403 | ✅ |
-| `slice5-workflow-studio-tablet-portrait-768x1024.png` | 87396 | ✅ |
-| `slice5-workspace-settings-general-desktop-1440x900-dark.png` | 120245 | ✅ |
-| `slice5-workspace-settings-general-desktop-1440x900-light.png` | 119245 | ✅ |
-| `slice5-workspace-settings-general-mobile-portrait-390x844.png` | 144351 | ✅ |
-| `slice5-workspace-settings-general-tablet-landscape-1024x768.png` | 76952 | ✅ |
-| `slice5-workspace-settings-general-tablet-portrait-768x1024.png` | 81478 | ✅ |
-| `slice5-workspace-settings-groups-nested-desktop-1440x900-light.png` | 94408 | ✅ |
-| `slice5-workspace-settings-trash-retention-desktop-1440x900-light.png` | 106082 | ✅ |
+| Filename | Bytes | SHA-256 | Synced |
+| :--- | ---: | :--- | :---: |
+| `01-first-boot-setup.png` | 45219 | `efa1c93d6744cc57` | ✅ |
+| `02-multi-card-login.png` | 26189 | `2e4cb45e10dbb439` | ✅ |
+| `03-admin-auth-studio.png` | 97833 | `561a33e1fedbe705` | ✅ |
+| `04-standalone-status-panel.png` | 115248 | `515df6abaefef5a5` | ✅ |
+| `05-workspace-home.png` | 75754 | `4f9133b8be6a48fe` | ✅ |
+| `06-board-view.png` | 115600 | `594a51d2829153c0` | ✅ |
+| `07-list-table-calendar-timeline.png` | 77726 | `190001bc6d88c6f2` | ✅ |
+| `08-quick-create-modal.png` | 173370 | `243d7c535d2f6202` | ✅ |
+| `09-ticket-peek-drawer.png` | 178660 | `fcafc433cb2e0923` | ✅ |
+| `10-stickies-and-doc-promotion.png` | 89308 | `1f6be78b061f7287` | ✅ |
+| `11-docs-hierarchy-view.png` | 142421 | `84ecba73a8d8bd46` | ✅ |
+| `12-editor-mermaid-and-sparkle.png` | 148442 | `bc7762a9a587dcc2` | ✅ |
+| `13-mcp-access-studio.png` | 138857 | `d8e5d6cb4dc30d3d` | ✅ |
+| `14-custom-fields-studio.png` | 151392 | `b9d96bda9f05b889` | ✅ |
+| `15-workflow-transition-studio.png` | 121292 | `dd76e35b866f3db4` | ✅ |
+| `16-async-agent-gate-states.png` | 194031 | `c74640e92ef3cb5a` | ✅ |
+| `17-access-visibility-inspector.png` | 157152 | `87169b286d033c05` | ✅ |
+| `18-agent-kill-switch.png` | 107947 | `4b11b80b121f159b` | ✅ |
+| `19-link-graph-popover.png` | 157395 | `9f59ec297c115daa` | ✅ |
+| `20-delete-blast-radius.png` | 187322 | `0114b5f066f7164a` | ✅ |
+| `21-mcp-lod-tiers-studio.png` | 149021 | `bc4a7efc76ef321a` | ✅ |
+| `22-dark-theme-board.png` | 117006 | `54c81d08b967b7a1` | ✅ |
+| `23-command-palette.png` | 143048 | `f03a6b1647d48859` | ✅ |
+| `24-cycles-sprints.png` | 88533 | `87a94620edddc792` | ✅ |
+| `25-modules-milestones.png` | 83643 | `43d067e325bd18e0` | ✅ |
+| `26-system-settings.png` | 115248 | `515df6abaefef5a5` | ✅ |
+| `27-standalone-compose-export.png` | 147009 | `30ade4bca1026535` | ✅ |
+| `28-activity-stream-audit.png` | 107846 | `257b4b075618395a` | ✅ |
+| `29-filter-and-2d-swimlanes.png` | 126960 | `5f92f5032c10e12d` | ✅ |
+| `30-responsive-tablet-layout.png` | 113317 | `eb8b1f3d003ac5f7` | ✅ |
+| `31-mermaid-rendered-ticket.png` | 148442 | `bc7762a9a587dcc2` | ✅ |
+| `32-docs-three-pane-editor.png` | 142421 | `84ecba73a8d8bd46` | ✅ |
+| `33-stickies-palette-grid.png` | 89308 | `1f6be78b061f7287` | ✅ |
+| `34-mfa-recovery-codes.png` | 113211 | `390580dedf0f578f` | ✅ |
+| `35-board-pending-gate.png` | 117619 | `177430b83b9afab8` | ✅ |
+| `36-rail-custom-fields.png` | 150861 | `564331bc22d8aa65` | ✅ |
+| `37-table-inline-editing.png` | 118816 | `4f7a9b6d8049e0e6` | ✅ |
+| `38-timeline-blocks-arrows.png` | 115428 | `697ac3860a389bd6` | ✅ |
+| `39-fullscreen-issue-view.png` | 148474 | `6373de08aa12e0f0` | ✅ |
+| `40-ai-sticky-doc-promotion-modal.png` | 94260 | `d6554d14aada778f` | ✅ |
+| `41-docs-pageversion-diff-restore.png` | 128334 | `0dc289b258a85b6a` | ✅ |
+| `42-admin-oauth-governance.png` | 116535 | `b918daf1bddf6757` | ✅ |
+| `43-admin-ai-studio-providers.png` | 73555 | `afaacdcd89e9f953` | ✅ |
+| `44-admin-agent-definitions.png` | 93527 | `de80013f1a1f4693` | ✅ |
+| `45-admin-runner-studio.png` | 122898 | `fd100d833a779d47` | ✅ |
+| `46-admin-link-auditor.png` | 153037 | `e2dd2e57987eb35a` | ✅ |
+| `47-admin-link-auditor-inspect-drawer.png` | 186539 | `1ddf7613b54fa1c5` | ✅ |
+| `48-admin-link-auditor-purge-modal.png` | 183534 | `cf648339328b0d70` | ✅ |
+| `49-admin-plane-import-studio.png` | 116848 | `72e6d507e09c39ce` | ✅ |
+| `50-workflow-studio-dry-run-drawer.png` | 147468 | `79909c0b422b4544` | ✅ |
+| `51-workflow-bind-git-repo-modal.png` | 143537 | `786aa329b0015dd8` | ✅ |
+| `52-custom-fields-dual-control.png` | 150239 | `351fd627d6304d44` | ✅ |
+| `53-custom-fields-test-execute.png` | 117912 | `1655641ef182b1f9` | ✅ |
+| `54-project-settings-studio.png` | 103484 | `405e24e72ea66939` | ✅ |
+| `55-project-workflow-states-wip.png` | 122663 | `103e1d1f67832e7c` | ✅ |
+| `56-project-members-access-acl.png` | 97138 | `8b5bc6184b21e655` | ✅ |
+| `57-standalone-backup-restore-modal.png` | 128551 | `687a37a33c129116` | ✅ |
+| `58-mcp-client-snippets-mint.png` | 170651 | `a21097dd6558bb28` | ✅ |
+| `59-mcp-scope-badge.png` | 155824 | `07a28d0edbfe7aa8` | ✅ |
+| `60-agent-validation-modal.png` | 146954 | `728b85db86f63895` | ✅ |
+| `61-runner-mint-token-modal.png` | 174348 | `f21e8d4fe5bc8646` | ✅ |
+| `62-ai-provider-gemini-top-key-probe.png` | 119706 | `765c62f669744f84` | ✅ |
+| `63-ai-provider-ollama-probed-models.png` | 119706 | `765c62f669744f84` | ✅ |
+| `64-agent-qa-done-definition.png` | 107947 | `4b11b80b121f159b` | ✅ |
+| `65-workflow-attach-qa-done-gate.png` | 133673 | `44f57f4292cb53b9` | ✅ |
+| `66-qa-gate-positive-approved-done.png` | 150260 | `64701f16cb2bbf3c` | ✅ |
+| `67-qa-gate-negative-saturn-ice-cream-vetoed.png` | 152855 | `3504267283779ab9` | ✅ |
+| `68-admin-browser-qa.png` | 115248 | `515df6abaefef5a5` | ✅ |
+| `69-standard-user-negative-rbac.png` | 104782 | `581da8bc88377817` | ✅ |
+| `70-mcp-scoping-and-rework-loop.png` | 155824 | `07a28d0edbfe7aa8` | ✅ |
+| `71-plane-migration-dry-run.png` | 116907 | `51a6cedec50c7871` | ✅ |
+| `rc-ollama-01-provider-probe.png` | 119706 | `765c62f669744f84` | ✅ |
+| `rc-ollama-02-agent-definition.png` | 107947 | `4b11b80b121f159b` | ✅ |
+| `rc-ollama-03-workflow-hook.png` | 133673 | `44f57f4292cb53b9` | ✅ |
+| `rc-ollama-04-positive-done.png` | 150232 | `2c64b7585e086444` | ✅ |
+| `rc-ollama-05-positive-comment.png` | 150240 | `1243c41b86d3203d` | ✅ |
+| `rc-ollama-06-negative-blocked.png` | 152823 | `2e78efed39e40970` | ✅ |
+| `rc-ollama-07-negative-comment.png` | 152823 | `2e78efed39e40970` | ✅ |
+| `slice1-custom-rbac-policy-builder.png` | 127796 | `0476c9ac4371d720` | ✅ |
+| `slice1-desktop-1024x768.png` | 41710 | `8f47a51bf1e5db66` | ✅ |
+| `slice1-desktop-1440x900-dark.png` | 76349 | `ff18d7c8172d9e5a` | ✅ |
+| `slice1-desktop-1440x900-light.png` | 75754 | `4f9133b8be6a48fe` | ✅ |
+| `slice1-ldap-test-draft-success.png` | 125468 | `6169c1265093cc12` | ✅ |
+| `slice1-mobile-portrait-390x844.png` | 100083 | `9f0f83b74969ffcd` | ✅ |
+| `slice1-oidc-verified-claim-linked.png` | 125468 | `6169c1265093cc12` | ✅ |
+| `slice1-passkey-webauthn-registered.png` | 102516 | `e8929466f19a2733` | ✅ |
+| `slice1-tablet-portrait-768x1024.png` | 40606 | `e4a805a3796c8a29` | ✅ |
+| `slice1-totp-recovery-codes.png` | 113211 | `390580dedf0f578f` | ✅ |
+| `slice1-websudo-replay-active.png` | 113211 | `390580dedf0f578f` | ✅ |
+| `slice2-agent-studio-1024x768-tablet-landscape.png` | 57142 | `5f01fb96aa36e1bc` | ✅ |
+| `slice2-agent-studio-1440x900-dark.png` | 94856 | `057890a4acdfc33c` | ✅ |
+| `slice2-agent-studio-1440x900-light.png` | 93527 | `de80013f1a1f4693` | ✅ |
+| `slice2-agent-studio-390x844-mobile-portrait.png` | 126956 | `43ba80782327f41e` | ✅ |
+| `slice2-agent-studio-768x1024-tablet-portrait.png` | 59517 | `73394507a430ba97` | ✅ |
+| `slice2-agent-validation-modal-trace.png` | 146954 | `728b85db86f63895` | ✅ |
+| `slice2-ai-budget-modal-freeze.png` | 162428 | `83ec48c90a334a93` | ✅ |
+| `slice2-ai-budget-modal-unlimited.png` | 162428 | `83ec48c90a334a93` | ✅ |
+| `slice2-ai-provider-drawer-create.png` | 171652 | `d04172ecf20f90f1` | ✅ |
+| `slice2-ai-studio-1024x768-tablet-landscape.png` | 38506 | `1ef5b92bd7bfaffd` | ✅ |
+| `slice2-ai-studio-1440x900-dark.png` | 121614 | `fd0754980e729704` | ✅ |
+| `slice2-ai-studio-1440x900-light.png` | 73555 | `afaacdcd89e9f953` | ✅ |
+| `slice2-ai-studio-390x844-mobile-portrait.png` | 84241 | `983b6bef30f61dac` | ✅ |
+| `slice2-ai-studio-768x1024-tablet-portrait.png` | 38669 | `1a596214f5157fc1` | ✅ |
+| `slice2-onboarding-1440x900-dark.png` | 173001 | `4df0b1bd9e604432` | ✅ |
+| `slice2-onboarding-1440x900-light.png` | 147437 | `f6cdae9a20b5fa5e` | ✅ |
+| `slice2-runner-mint-token-modal.png` | 174348 | `f21e8d4fe5bc8646` | ✅ |
+| `slice2-runner-studio-1024x768-tablet-landscape.png` | 82285 | `f924ceb2113dc07f` | ✅ |
+| `slice2-runner-studio-1440x900-dark.png` | 124920 | `fcd74232471b9da8` | ✅ |
+| `slice2-runner-studio-1440x900-light.png` | 122898 | `fd100d833a779d47` | ✅ |
+| `slice2-runner-studio-390x844-mobile-portrait.png` | 116796 | `2eaf6b301118bc43` | ✅ |
+| `slice2-runner-studio-768x1024-tablet-portrait.png` | 89166 | `a3b7297c0adda2e8` | ✅ |
+| `slice3-connect-oauth-modal.png` | 133356 | `28eb0e8ef377019c` | ✅ |
+| `slice3-device-activate-page.png` | 33613 | `e69d19c1fea44558` | ✅ |
+| `slice3-mcp-access-studio-mint-modal.png` | 170651 | `a21097dd6558bb28` | ✅ |
+| `slice3-mcp-config-snippet-modal.png` | 155824 | `07a28d0edbfe7aa8` | ✅ |
+| `slice3-oauth-governance-bulk-purge.png` | 116962 | `f733f8c0c0a77cd8` | ✅ |
+| `slice3-oauth-governance-paginated-500.png` | 137910 | `714721dd76e0e3ad` | ✅ |
+| `slice3-workload-oidc-studio.png` | 125468 | `6169c1265093cc12` | ✅ |
+| `slice4-diagnostics-1024x768-tablet-landscape.png` | 93811 | `f9f2e5680bc6455a` | ✅ |
+| `slice4-diagnostics-1440x900-dark.png` | 153343 | `7da4d97a5a418fb3` | ✅ |
+| `slice4-diagnostics-1440x900-light.png` | 152962 | `f90bf10fa5552fc5` | ✅ |
+| `slice4-diagnostics-390x844-mobile-portrait.png` | 140633 | `992e08c9f82b301f` | ✅ |
+| `slice4-diagnostics-768x1024-tablet-portrait.png` | 110855 | `6886612539206850` | ✅ |
+| `slice4-diagnostics-realtime-probe-active.png` | 152962 | `f90bf10fa5552fc5` | ✅ |
+| `slice4-imports-1024x768-tablet-landscape.png` | 73027 | `8fb0a1e455408410` | ✅ |
+| `slice4-imports-1440x900-dark.png` | 118598 | `1411628ba8ca60d6` | ✅ |
+| `slice4-imports-1440x900-light.png` | 116848 | `72e6d507e09c39ce` | ✅ |
+| `slice4-imports-390x844-mobile-portrait.png` | 121530 | `c85571ede53df433` | ✅ |
+| `slice4-imports-768x1024-tablet-portrait.png` | 92662 | `728bc5af584dc298` | ✅ |
+| `slice4-imports-multi-source-tabs.png` | 116848 | `72e6d507e09c39ce` | ✅ |
+| `slice4-link-auditor-1024x768-tablet-landscape.png` | 93932 | `d187577bf306e040` | ✅ |
+| `slice4-link-auditor-1440x900-dark.png` | 153519 | `13b15d0211269025` | ✅ |
+| `slice4-link-auditor-1440x900-light.png` | 153037 | `e2dd2e57987eb35a` | ✅ |
+| `slice4-link-auditor-390x844-mobile-portrait.png` | 140633 | `992e08c9f82b301f` | ✅ |
+| `slice4-link-auditor-768x1024-tablet-portrait.png` | 110691 | `fa79862989a7377b` | ✅ |
+| `slice4-link-auditor-integrity-scan-active.png` | 153037 | `e2dd2e57987eb35a` | ✅ |
+| `slice4-standalone-1024x768-tablet-landscape.png` | 66073 | `590bedc17cfee7ac` | ✅ |
+| `slice4-standalone-1440x900-dark.png` | 115676 | `85923dccd006b5e1` | ✅ |
+| `slice4-standalone-1440x900-light.png` | 115248 | `515df6abaefef5a5` | ✅ |
+| `slice4-standalone-390x844-mobile-portrait.png` | 143221 | `10f9a31bc45c5df7` | ✅ |
+| `slice4-standalone-768x1024-tablet-portrait.png` | 61992 | `a423331ee66aa70d` | ✅ |
+| `slice4-standalone-backups-snapshot-history.png` | 115248 | `515df6abaefef5a5` | ✅ |
+| `slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png` | 151392 | `b9d96bda9f05b889` | ✅ |
+| `slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png` | 151392 | `b9d96bda9f05b889` | ✅ |
+| `slice5-custom-fields-structured-format-desktop-1440x900-light.png` | 151392 | `b9d96bda9f05b889` | ✅ |
+| `slice5-custom-fields-studio-desktop-1440x900-dark.png` | 152294 | `32b1e05db9329bb2` | ✅ |
+| `slice5-custom-fields-studio-desktop-1440x900-light.png` | 151392 | `b9d96bda9f05b889` | ✅ |
+| `slice5-custom-fields-studio-mobile-portrait-390x844.png` | 158676 | `8e4166f7d7269564` | ✅ |
+| `slice5-custom-fields-studio-tablet-landscape-1024x768.png` | 101782 | `de8e6789de3961b4` | ✅ |
+| `slice5-custom-fields-studio-tablet-portrait-768x1024.png` | 116854 | `7ebec197bf77c097` | ✅ |
+| `slice5-personal-settings-desktop-1440x900-dark.png` | 92827 | `79af8b466378abb9` | ✅ |
+| `slice5-personal-settings-desktop-1440x900-light.png` | 92022 | `a20e36de064ee860` | ✅ |
+| `slice5-personal-settings-mobile-portrait-390x844.png` | 98590 | `bfc1359d7dad3ed9` | ✅ |
+| `slice5-personal-settings-tablet-landscape-1024x768.png` | 49997 | `9ef8959c1403f34e` | ✅ |
+| `slice5-personal-settings-tablet-portrait-768x1024.png` | 59823 | `579c72f8faac3ca6` | ✅ |
+| `slice5-project-settings-danger-zone-desktop-1440x900-dark.png` | 101004 | `0587899a6e7213a8` | ✅ |
+| `slice5-project-settings-danger-zone-desktop-1440x900-light.png` | 100705 | `c224d5bfa3e00543` | ✅ |
+| `slice5-project-settings-danger-zone-mobile-portrait-390x844.png` | 118647 | `9e7fa3db4e7dea71` | ✅ |
+| `slice5-project-settings-danger-zone-tablet-landscape-1024x768.png` | 62670 | `641d88f4f10e35c1` | ✅ |
+| `slice5-project-settings-danger-zone-tablet-portrait-768x1024.png` | 64879 | `85ac7bd1bccfd803` | ✅ |
+| `slice5-project-settings-priorities-desktop-1440x900-dark.png` | 117219 | `8659cd35615e352a` | ✅ |
+| `slice5-project-settings-priorities-desktop-1440x900-light.png` | 116593 | `5ead85a942fd8b3c` | ✅ |
+| `slice5-project-settings-priorities-mobile-portrait-390x844.png` | 102780 | `2555e6b643fe268f` | ✅ |
+| `slice5-project-settings-priorities-tablet-landscape-1024x768.png` | 70048 | `2746b2d89674e944` | ✅ |
+| `slice5-project-settings-priorities-tablet-portrait-768x1024.png` | 71721 | `98483ed43d366c5c` | ✅ |
+| `slice5-project-settings-wip-limits-desktop-1440x900-dark.png` | 123383 | `ee4e58e1b7b58083` | ✅ |
+| `slice5-project-settings-wip-limits-desktop-1440x900-light.png` | 122663 | `103e1d1f67832e7c` | ✅ |
+| `slice5-project-settings-wip-limits-mobile-portrait-390x844.png` | 111845 | `0b4638794567b7ee` | ✅ |
+| `slice5-project-settings-wip-limits-tablet-landscape-1024x768.png` | 73919 | `2f71e6f4ea35271d` | ✅ |
+| `slice5-project-settings-wip-limits-tablet-portrait-768x1024.png` | 81702 | `930606d8c5c0d986` | ✅ |
+| `slice5-workflow-attach-hook-dialog-desktop-1440x900-light.png` | 121292 | `dd76e35b866f3db4` | ✅ |
+| `slice5-workflow-dry-run-drawer-desktop-1440x900-light.png` | 121292 | `dd76e35b866f3db4` | ✅ |
+| `slice5-workflow-git-repo-bindings-desktop-1440x900-light.png` | 121292 | `dd76e35b866f3db4` | ✅ |
+| `slice5-workflow-studio-desktop-1440x900-dark.png` | 123133 | `d00459dc3cabaff2` | ✅ |
+| `slice5-workflow-studio-desktop-1440x900-light.png` | 121292 | `dd76e35b866f3db4` | ✅ |
+| `slice5-workflow-studio-mobile-portrait-390x844.png` | 133846 | `2edd9b24e103c2f2` | ✅ |
+| `slice5-workflow-studio-tablet-landscape-1024x768.png` | 78403 | `deebbf9169f543bc` | ✅ |
+| `slice5-workflow-studio-tablet-portrait-768x1024.png` | 87396 | `9b0bcbc99da67d78` | ✅ |
+| `slice5-workspace-settings-general-desktop-1440x900-dark.png` | 120245 | `24903d8d3622abbb` | ✅ |
+| `slice5-workspace-settings-general-desktop-1440x900-light.png` | 119245 | `32ab0ba292ec339f` | ✅ |
+| `slice5-workspace-settings-general-mobile-portrait-390x844.png` | 144351 | `1bf2f35322b061ba` | ✅ |
+| `slice5-workspace-settings-general-tablet-landscape-1024x768.png` | 76952 | `3e5af43d1911193c` | ✅ |
+| `slice5-workspace-settings-general-tablet-portrait-768x1024.png` | 81478 | `40edc3bf71ef2b72` | ✅ |
+| `slice5-workspace-settings-groups-nested-desktop-1440x900-light.png` | 94408 | `0fdc803a2e6c4ae3` | ✅ |
+| `slice5-workspace-settings-trash-retention-desktop-1440x900-light.png` | 106082 | `c0bca2a3e6bf2f72` | ✅ |

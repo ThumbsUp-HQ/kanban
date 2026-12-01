@@ -3,8 +3,8 @@
 ## Scope
 - **Tickets:** `KAN-585` (encompassing `KAN-387`)
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d`
-- **Main Branch:** `feat/KAN-585-browser-walk-docs-refresh`
-- **Wiki Branch:** `feat/KAN-585-wiki-refresh` (inside `$PWD/thumbs-up-kanban.wiki`)
+- **Main Branch:** `feat/KAN-585-browser-walk-docs-refresh` (rebased onto `main` `4efedb3f`)
+- **Wiki Branch:** `feat/KAN-585-wiki-refresh` (`222c173`, inside `$PWD/thumbs-up-kanban.wiki`)
 
 ## Summary of Changes
 1. **Every-Screen Browser Walk & Bug Fixes:**
@@ -22,7 +22,11 @@
 ## Evidence Artifacts
 - `docs/qa/KAN-585/browser-walk-ledger.json`
 - `docs/qa/KAN-585/screenshot-audit-manifest.md`
+- `docs/qa/KAN-585/doc-reviewer-report.md` (185/185 APPROVED, 0 REJECTED across 3 shards)
 - `docs/qa/KAN-585/docs-validation.txt`
 - `docs/qa/KAN-585/unit-test-results.txt`
 - `docs/qa/KAN-585/build-check.txt`
 - `docs/qa/KAN-585/git-diff.patch`
+- `docs/qa/KAN-585/changed-files-manifest.txt`
+- `docs/qa/KAN-585/api-specialist-review.md`
+- `docs/qa/KAN-585/ui-specialist-review.md`
