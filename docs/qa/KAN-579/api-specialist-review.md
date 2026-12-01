@@ -4,7 +4,7 @@
 - **Reviewer:** `api-spec-2` (API & Security Specialist)
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan579-a48201d9`
 - **Branch:** `feat/KAN-579-gfm-markdown`
-- **Commit SHA:** `a8928169c6c0dbedfc30905f4c10d1e649e32342`
+- **Commit SHA:** `db969df8a5bbc6ba0dd294ed40623c25a0f5672c`
 - **Verdict:** **APPROVED**
 
 ## Scope Audited
@@ -35,3 +35,7 @@ Backend normalization and security sanitization changes in `kanban/content/norma
 - **Tag re-formation XSS guard:** the loop (max 5 passes, then a final `nh3_clean_html`) re-sanitizes whenever a masked `<` re-forms a tag after comment removal. Independently fuzzed: `<<!--x-->img src=x onerror=alert(1)>` -> `<img>`; `<<!--a--><!--b-->script>alert(1)</script>` -> empty; `<<!--x-->a href=javascript:alert(1)>click</a>` -> `<a>click</a>`; `<<!--x-->iframe src=//evil>` -> empty; six-deep nested `<<!--n-->` chain -> inert `<<<<<<img>`. No attributes or executable tags survive.
 - **Same-line `<details><summary>` opening (`_open_details_line`, `DETAILS_OPEN_LINE_RE`):** multi-line block preserved intact; hidden `<details style="display:none">` with same-line summary is pruned completely (`SECRET` body absent).
 - **Verification:** `uv run pytest kanban/tests/content/` -> `168 passed` (`normalize.py` 95%, `html_to_gfm.py` 97%, total 96%); `ruff check` and `mypy` clean; `check_no_dashes.py --all` exit 0. No API, migration, or RLS changes in the delta.
+
+## Round 3 Delta (a8928169..db969df8)
+
+- Frontend only (`custom-fields.css`, `SafeMarkdownPreview.test.tsx`). Zero Python, migration, RLS, or OpenAPI changes, so all Round 2 backend findings (168 passed, sanitizer fuzz) stand unchanged.

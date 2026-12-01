@@ -18,11 +18,10 @@ a8749a8be487501e4b9ba336ae6f097f76760d0686791818f949539eceb113b9  kanban/web/src
 71dc985f2d7a11383aeb9d9147ec27ab130ba16a0594d0c0c0b0f358615b031c  kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx
 8daaf6c562a0fa9ec5060f3fa2df9f0914fa5cefef826cbd7a98f5449fb5bc66  kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
 f852d8fd154978a90cdfe111742fe1ff35e057ae789eea593362ffbd1a80c121  docs/qa/KAN-579/build-or-typecheck.txt
-8f3bd1c6064419cc019e8393f353d01f7d598b81e3c4d8a53e2026282c00694c  docs/qa/KAN-579/changed-files-manifest.txt
 423ca9a790d2f9eb6b52c6d1e0654b75b9fc231c668c12ff6d221d6491799090  docs/qa/KAN-579/unit-test-results.txt
-c1f12b0995e9c4d05d44215bc6521e17e6180d090e63c95e542866e220517dde  docs/qa/KAN-579/api-specialist-review.md
+8b05b951ab3025f851e14c2fea66d96876768dc7b0f171fbbdd5e1f8ae63a412  docs/qa/KAN-579/api-specialist-review.md
 c5dc69c72ae8b811af61c40306021418024bef56e450356abff796b82e9e61e6  docs/qa/KAN-579/message-to-reality-checker.md
-dd8a722ffa9e447d09d1394566ad2fe94f9fbaedfd595dfdfe596c0014af0ebf  docs/qa/KAN-579/ui-specialist-review.md
+e9d24482f0d23119e5381ceb5c9b7068927e224a9c92cf10886b6e7ae3cca593  docs/qa/KAN-579/ui-specialist-review.md
 250b04c5a92cdcd61accd751c8c8c9691fa9199cae7f49c763a8ecf568121b75  docs/qa/KAN-579/git-diff.patch
 b6072cf148c1cba1695673bf5676638cd777a2c04ae0dff029c7953d27859c4d  docs/qa/KAN-579/screenshots/01-issue-gfm-desktop-light.png
 3a1c71ca95e32f47af367d60f1f58a860df9baa0065c55a8c78710daf270fbaf  docs/qa/KAN-579/screenshots/02-issue-gfm-desktop-dark.png
