@@ -63,7 +63,6 @@ export function isSafeUrl(url: string): boolean {
     lower.startsWith('mailto:') ||
     lower.startsWith('blob:') ||
     lower.startsWith('attachment://') ||
-    lower.startsWith('?') ||
     lower.startsWith('#') ||
     lower.startsWith('/api/') ||
     lower.startsWith('/') ||

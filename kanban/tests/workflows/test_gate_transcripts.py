@@ -9,7 +9,7 @@ import datetime as dt
 import json
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from sqlalchemy import select, text
@@ -121,7 +121,7 @@ def test_runner_hub_rejects_surrogates_and_scrubs_tool_events() -> None:
         workspace_id=ws_id,
         pool_slug="default",
         hostname="runner-1",
-        websocket=_FakeWs(),
+        websocket=cast("Any", _FakeWs()),
     )
     hub._job_to_runner["job-1"] = runner_id  # noqa: SLF001
 
@@ -281,9 +281,7 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
     backlog_id = states["Backlog"]
     done_id = states["Done"]
 
-    rej_wasm = make_wat_bytes(
-        '{"decision": "reject", "reason": "Missing QA proof link in ticket"}'
-    )
+    rej_wasm = make_wat_bytes('{"decision": "reject", "reason": "Missing QA proof link in ticket"}')
     rej_sha = await register_wasm_module(
         api_env.seed, api_env.workspace_id, proj_id, admin.id, rej_wasm, "reject_kan580.wasm"
     )

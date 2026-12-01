@@ -49,8 +49,11 @@ async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
             timeout_s=0.2,
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
-    assert "partial-out-line" in exc_info.value.partial_stdout.decode("utf-8", errors="replace")
-    assert "partial-err-line" in exc_info.value.partial_stderr.decode("utf-8", errors="replace")
+    err = exc_info.value
+    out_b: bytes = err.partial_stdout
+    err_b: bytes = err.partial_stderr
+    assert "partial-out-line" in out_b.decode("utf-8", errors="replace")
+    assert "partial-err-line" in err_b.decode("utf-8", errors="replace")
 
 
 @pytest.mark.asyncio
