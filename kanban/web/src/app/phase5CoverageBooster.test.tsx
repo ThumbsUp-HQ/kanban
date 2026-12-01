@@ -1189,7 +1189,13 @@ describe('Phase 5 Branch Coverage Booster', () => {
       const onClose = vi.fn();
       render(
         <MemoryRouter initialEntries={['/drafts']}>
-          <Sidebar isOpen={true} onClose={onClose} projectKey="KAN" projectName="CustomName" />
+          <Sidebar
+            isOpen={true}
+            onClose={onClose}
+            projectKey="KAN"
+            projectName="CustomName"
+            user={{ is_server_admin: true }}
+          />
         </MemoryRouter>,
       );
 
@@ -1873,7 +1879,13 @@ describe('Phase 5 Branch Coverage Booster', () => {
       const onCloseSidebar = vi.fn();
       const { unmount: uSidebar } = render(
         <MemoryRouter initialEntries={['/projects/KAN/issues']}>
-          <Sidebar isOpen={true} onClose={onCloseSidebar} projectKey="KAN" projectName="kanban" />
+          <Sidebar
+            isOpen={true}
+            onClose={onCloseSidebar}
+            projectKey="KAN"
+            projectName="kanban"
+            user={{ is_server_admin: true }}
+          />
         </MemoryRouter>,
       );
 

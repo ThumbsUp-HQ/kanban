@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import TYPE_CHECKING
 
@@ -49,6 +50,18 @@ def key_material() -> KeyMaterial:
         master_kek_kid="kek-v1",
         auth_pepper=b"p" * 32,
         session_hmac_key=b"s" * 32,
+    )
+
+
+async def _seed_active_totp(db_session: AsyncSession, principal_id: uuid.UUID) -> None:
+    """Enroll an ACTIVE TOTP factor so admin AAL2 policy (MFA enrollment) passes."""
+    await db_session.execute(
+        text(
+            "INSERT INTO totp_factors "
+            "(id, principal_id, encrypted_secret_blob, wrapped_dek, status) "
+            "VALUES (:id, :p_id, :sec, :dek, 'ACTIVE')"
+        ),
+        {"id": uuid.uuid4(), "p_id": principal_id, "sec": b"\x01" * 32, "dek": b"\x02" * 32},
     )
 
 
@@ -159,6 +172,7 @@ async def _setup_workspace_and_principals(
         {"p_id": str(server_admin_id), "w_id": str(ws_id)},
     )
 
+    await _seed_active_totp(session, server_admin_id)
     return ws_id, server_admin_id, member_id
 
 
@@ -652,8 +666,15 @@ async def test_case_6_coverage_direct_switch_and_fallback_cookies(
 async def test_case_7_unit_coverage_direct_invocations(
     db_session: AsyncSession,
     key_material: KeyMaterial,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Case 7: Direct endpoint invocations for fallback and error branches."""
+
+    # Direct-call harness shares one connection; real AAL2 enforcement is covered by case 2.
+    async def _noop_aal2(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr("kanban.api.v1.workspaces._require_workspace_create_aal2", _noop_aal2)
     ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
     session_service = SessionService(key_material.session_hmac_key)
@@ -713,8 +734,15 @@ async def test_case_7_unit_coverage_direct_invocations(
 async def test_case_8_workspaces_under_kanban_app_force_rls(
     db_session: AsyncSession,
     key_material: KeyMaterial,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Case 8: Ensure workspaces endpoints succeed under kanban_app role with FORCE RLS."""
+
+    # Direct-call harness shares one connection; real AAL2 enforcement is covered by case 2.
+    async def _noop_aal2(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr("kanban.api.v1.workspaces._require_workspace_create_aal2", _noop_aal2)
     ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
     session_service = SessionService(key_material.session_hmac_key)
@@ -1131,3 +1159,234 @@ async def test_case_10_workspaces_boundary_fallback_and_surrogates(
         )
     assert exc_surr.value.status == 422
     assert exc_surr.value.code == "INVALID_UTF8_SURROGATE"
+
+
+def test_kan576_dedupe_workspace_responses_keeps_highest_role_and_orders() -> None:
+    """Duplicate ids collapse to the strongest role; order is name, slug, id."""
+    from kanban.api.v1.workspaces import (  # noqa: PLC0415
+        WorkspaceResponse,
+        _dedupe_workspace_responses,
+        _role_rank,
+    )
+
+    a, b = uuid.uuid4(), uuid.uuid4()
+    rows = [
+        WorkspaceResponse(id=b, name="Zeta", slug="zeta", role="VIEWER"),
+        WorkspaceResponse(id=a, name="Alpha", slug="alpha", role="WORKSPACE_MEMBER"),
+        WorkspaceResponse(id=a, name="Alpha", slug="alpha", role="WORKSPACE_ADMIN"),
+        WorkspaceResponse(id=a, name="Alpha", slug="alpha", role=None),
+        WorkspaceResponse(id=b, name="Zeta", slug="zeta", role="WORKSPACE_GUEST"),
+    ]
+    out = _dedupe_workspace_responses(rows)
+    assert [(w.id, w.role) for w in out] == [(a, "WORKSPACE_ADMIN"), (b, "VIEWER")]
+    assert _role_rank("SERVER_ADMIN") < _role_rank("WORKSPACE_ADMIN") < _role_rank("PROJECT_ADMIN")
+    assert _role_rank("MEMBER") == _role_rank("WORKSPACE_MEMBER")
+    assert _role_rank("WORKSPACE_GUEST") < _role_rank(None) == _role_rank("BOGUS")
+
+
+@pytest.mark.asyncio
+async def test_kan576_workspace_admin_cannot_create_and_me_capabilities_fail_closed(
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+) -> None:
+    """WORKSPACE_ADMIN lacks workspace:create: POST is 403 and /auth/me omits CREATE_WORKSPACE."""
+    ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
+    await db_session.execute(
+        text(
+            "INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type) "
+            "VALUES (:id, :ws, :p, 'WORKSPACE_ADMIN', 'workspace')"
+        ),
+        {"id": uuid.uuid4(), "ws": ws_id, "p": member_id},
+    )
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        _, csrf = await _login_and_elevate(
+            client, session_service, db_session, member_id, ws_id, aal_level=2
+        )
+        me = (await client.get("/api/v1/auth/me")).json()
+        assert me["is_workspace_admin"] is True
+        assert "CREATE_WORKSPACE" not in me["workspace_capabilities"]
+        assert "workspace:create" not in me["workspace_permissions"]
+        assert "workspace:edit_settings" in me["workspace_permissions"]
+        denied = await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Nope", "slug": f"nope-{uuid.uuid4().hex[:6]}"},
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        assert denied.status_code == 403
+
+        client.cookies.clear()
+        _ = await _login_and_elevate(
+            client, session_service, db_session, admin_id, ws_id, aal_level=2
+        )
+        me_sa = (await client.get("/api/v1/auth/me")).json()
+        assert "CREATE_WORKSPACE" in me_sa["workspace_capabilities"]
+        assert "workspace:create" in me_sa["workspace_permissions"]
+
+
+@pytest.mark.asyncio
+async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  # noqa: PLR0915
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Custom RBAC role with workspace:create needs AAL2, honors OBO/scopes, and rate-limits."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from kanban.api.v1.user_settings import build_me_response  # noqa: PLC0415
+    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+    from kanban.security.ratelimit.pg import PgRateLimiter  # noqa: PLC0415
+
+    ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
+    await _seed_active_totp(db_session, member_id)
+
+    # Grant custom RBAC role carrying workspace:create to member_id
+    role_id = uuid.uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO rbac_roles (id, workspace_id, slug, name, color_hex, is_system) "
+            "VALUES (:id, :ws, 'ws-creator', 'Workspace Creator', '#3B82F6', FALSE)"
+        ),
+        {"id": role_id, "ws": ws_id},
+    )
+    await db_session.execute(
+        text(
+            "INSERT INTO rbac_role_permissions (id, workspace_id, role_id, permission_key, effect) "
+            "VALUES (:id, :ws, :rid, 'workspace:create', 'ALLOW')"
+        ),
+        {"id": uuid.uuid4(), "ws": ws_id, "rid": role_id},
+    )
+    await db_session.execute(
+        text(
+            "INSERT INTO principal_role_labels (id, workspace_id, principal_id, role_id) "
+            "VALUES (:id, :ws, :pid, :rid)"
+        ),
+        {"id": uuid.uuid4(), "ws": ws_id, "pid": member_id, "rid": role_id},
+    )
+
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+    app.state.rate_limiter = PgRateLimiter(engine=db_session.bind)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Custom role exposes CREATE_WORKSPACE in /auth/me, but AAL1 POST is rejected (403)
+        _, csrf_aal1 = await _login_and_elevate(
+            client, session_service, db_session, member_id, ws_id, aal_level=1
+        )
+        me_custom = (await client.get("/api/v1/auth/me")).json()
+        assert "CREATE_WORKSPACE" in me_custom["workspace_capabilities"]
+        assert "workspace:create" in me_custom["workspace_permissions"]
+
+        denied_aal1 = await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Needs AAL2", "slug": f"aal1-{uuid.uuid4().hex[:6]}"},
+            headers={CSRF_HEADER_NAME: csrf_aal1},
+        )
+        assert denied_aal1.status_code == 403
+        assert denied_aal1.json()["code"] == "AAL2_REQUIRED"
+
+        # 2. AAL2 session succeeds for custom RBAC role principal
+        client.cookies.clear()
+        _, csrf_aal2 = await _login_and_elevate(
+            client, session_service, db_session, member_id, ws_id, aal_level=2
+        )
+        ok_resp = await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Custom Role WS", "slug": f"cust-{uuid.uuid4().hex[:6]}"},
+            headers={CSRF_HEADER_NAME: csrf_aal2},
+        )
+        assert ok_resp.status_code == 201
+
+    # 3. Non-admin MCP / bounded credential on _require_workspace_create_aal2 -> 403 AAL2_REQUIRED
+    from kanban.api.v1.workspaces import _require_workspace_create_aal2  # noqa: PLC0415
+
+    req_direct = Request(
+        scope={"type": "http", "app": app, "path": "/api/v1/workspaces", "headers": []}
+    )
+    bounded_caller = PrincipalContext(
+        principal_id=member_id,
+        workspace_id=ws_id,
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+        is_mcp_credential=True,
+        credential_boundary=CredentialBoundary(
+            surface="agent",
+            workspace_allowlist=frozenset({ws_id}),
+            capability_mask=255,
+            has_aal2_provenance=False,
+        ),
+    )
+    with pytest.raises(ProblemException) as exc_mcp:
+        await _require_workspace_create_aal2(req_direct, bounded_caller, db_session)
+    assert exc_mcp.value.code == "AAL2_REQUIRED"
+
+    # Verified admin-surface credential with AAL2 provenance passes the boundary check
+    verified_admin_caller = PrincipalContext(
+        principal_id=member_id,
+        workspace_id=ws_id,
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+        is_mcp_credential=True,
+        credential_boundary=CredentialBoundary(
+            surface="admin",
+            workspace_allowlist=frozenset({ws_id}),
+            capability_mask=255,
+            has_aal2_provenance=True,
+        ),
+    )
+    await _require_workspace_create_aal2(req_direct, verified_admin_caller, db_session)
+
+    # Active workspace fallback when caller.workspace_id is absent from kb_auth_list_user_workspaces
+    orphan_pid = uuid.uuid4()
+    listed_orphan = await list_workspaces_endpoint(
+        caller=PrincipalContext(principal_id=orphan_pid, workspace_id=ws_id, aal_level=1),
+        session=db_session,
+        request=req_direct,
+    )
+    assert any(w.id == ws_id and w.is_current is True for w in listed_orphan)
+
+    # 4. OBO intersection & token_scopes narrow CREATE_WORKSPACE out of build_me_response
+    scoped_caller = PrincipalContext(
+        principal_id=member_id,
+        workspace_id=ws_id,
+        token_scopes=("read",),
+        aal_level=1,
+    )
+    scoped_resp = await build_me_response(req_direct, scoped_caller)
+    scoped_me = json.loads(bytes(scoped_resp.body))
+    assert "CREATE_WORKSPACE" not in scoped_me["workspace_capabilities"]
+    assert "workspace:create" not in scoped_me["workspace_permissions"]
+
+    # 5. Fail-closed when evaluate_granular_permissions raises
+    async def _boom(*_a: object, **_kw: object) -> set[str]:
+        msg = "db error"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("kanban.api.v1.user_settings.evaluate_granular_permissions", _boom)
+    err_resp = await build_me_response(
+        req_direct, PrincipalContext(principal_id=member_id, workspace_id=ws_id)
+    )
+    err_me = json.loads(bytes(err_resp.body))
+    assert "CREATE_WORKSPACE" not in err_me["workspace_capabilities"]
+    assert err_me["workspace_permissions"] == []
+
+    # 6. Rate limiting on POST /api/v1/workspaces triggers 429 after 5 requests/hour
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as rl_client:
+        _, csrf_rl = await _login_and_elevate(
+            rl_client, session_service, db_session, admin_id, ws_id, aal_level=2
+        )
+        statuses: list[int] = []
+        for idx in range(6):
+            r = await rl_client.post(
+                "/api/v1/workspaces",
+                json={"name": f"RL {idx}", "slug": f"rl-{idx}-{uuid.uuid4().hex[:6]}"},
+                headers={CSRF_HEADER_NAME: csrf_rl},
+            )
+            statuses.append(r.status_code)
+        assert 429 in statuses

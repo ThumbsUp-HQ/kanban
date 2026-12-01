@@ -28,7 +28,7 @@ from kanban.api.v1.admin.workspace_settings import (
     build_workspace_settings_response,
 )
 from kanban.attachments.storage import BlobStorageError
-from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.auth.mfa.policy import require_aal2, require_admin_aal2
 from kanban.auth.sessions.cookies import (
     FALLBACK_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -42,7 +42,7 @@ from kanban.auth.sessions.csrf import (
     build_clear_fallback_csrf_cookie_header,
 )
 from kanban.security.granular_permissions import GranularPermission, require_permissions
-from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
+from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL, WORKSPACE_CREATE_PRINCIPAL
 from kanban.security.ratelimit.decorator import rate_limited
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.entity_icons import (
@@ -64,6 +64,18 @@ logger = logging.getLogger(__name__)
 
 SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 MAX_WORKSPACE_NAME_LEN = 200
+
+# Lower rank wins when one workspace is reachable through several role bindings.
+_ROLE_PRECEDENCE: dict[str, int] = {
+    "SERVER_ADMIN": 0,
+    "WORKSPACE_ADMIN": 1,
+    "PROJECT_ADMIN": 2,
+    "WORKSPACE_MEMBER": 3,
+    "MEMBER": 3,
+    "VIEWER": 4,
+    "WORKSPACE_GUEST": 5,
+}
+_UNKNOWN_ROLE_RANK = 6
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -148,6 +160,24 @@ class _WorkspaceRow(Protocol):
     slug: str
 
 
+def _role_rank(role: str | None) -> int:
+    """Return role precedence rank (lower is stronger); unknown or missing roles rank last."""
+    return _ROLE_PRECEDENCE.get(role or "", _UNKNOWN_ROLE_RANK)
+
+
+def _dedupe_workspace_responses(items: list[WorkspaceResponse]) -> list[WorkspaceResponse]:
+    """Collapse duplicate workspace ids, keeping the highest-precedence role.
+
+    Output is ordered by ``name ASC, slug ASC, id ASC`` so ``[:limit]`` is deterministic.
+    """
+    best: dict[uuid.UUID, WorkspaceResponse] = {}
+    for item in items:
+        current = best.get(item.id)
+        if current is None or _role_rank(item.role) < _role_rank(current.role):
+            best[item.id] = item
+    return sorted(best.values(), key=lambda w: (w.name, w.slug, str(w.id)))
+
+
 def _row_to_workspace_response(
     row: _WorkspaceRow,
     *,
@@ -191,6 +221,12 @@ async def _fetch_current_workspace_row(
     return (await session.execute(text(sql), params)).first()
 
 
+async def _principal_icon_rate_key(request: Request) -> list[str]:
+    """Extract authenticated principal ID for icon upload/delete rate limiting."""
+    caller = await get_principal(request)
+    return [str(caller.principal_id)]
+
+
 @router.get(
     "",
     response_model=list[WorkspaceResponse],
@@ -220,11 +256,9 @@ async def list_workspaces_endpoint(
     )
     list_params: dict[str, object] = {"p_id": caller.principal_id}
     if pattern is not None:
-        list_sql += (
-            " WHERE (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\') "
-            "ORDER BY name ASC, slug ASC, id ASC"
-        )
+        list_sql += " WHERE (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\')"
         list_params["pat"] = pattern
+    list_sql += " ORDER BY name ASC, slug ASC, id ASC"
 
     res = await session.execute(text(list_sql), list_params)
     workspaces: list[WorkspaceResponse] = [
@@ -241,9 +275,44 @@ async def list_workspaces_endpoint(
     if caller.workspace_id not in found_ids and current_allowed:
         curr_row = await _fetch_current_workspace_row(session, caller.workspace_id, pattern)
         if curr_row:
-            workspaces.insert(0, _row_to_workspace_response(curr_row, is_current=True, role=None))
+            workspaces.append(_row_to_workspace_response(curr_row, is_current=True, role=None))
 
-    return workspaces[:limit]
+    return _dedupe_workspace_responses(workspaces)[:limit]
+
+
+async def _require_workspace_create_aal2(
+    request: Request,
+    caller: PrincipalContext,
+    session: AsyncSession,
+) -> None:
+    """Enforce AAL2 for workspace creation across admin and custom RBAC principals."""
+    admin_check = await session.execute(
+        text(
+            "SELECT app_principal_has_role("
+            "  NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']"
+            ")"
+        )
+    )
+    if bool(admin_check.scalar_one()):
+        await require_admin_aal2(request, caller)
+        return
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        boundary = caller.credential_boundary
+        if (
+            boundary is None
+            or boundary.surface != "admin"
+            or not getattr(boundary, "has_aal2_provenance", False)
+        ):
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=status.HTTP_403_FORBIDDEN,
+                title="AAL2 Authentication Required",
+                detail=(
+                    "Administrative routes require multi-factor authentication (AAL2) "
+                    "or an admin API key with verified provenance."
+                ),
+            )
+    await require_aal2(max_age_seconds=900)(request, caller)
 
 
 @router.post(
@@ -251,6 +320,9 @@ async def list_workspaces_endpoint(
     response_model=WorkspaceResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new workspace and bind creator as WORKSPACE_ADMIN",
+    dependencies=[
+        Depends(rate_limited(WORKSPACE_CREATE_PRINCIPAL, key_func=_principal_icon_rate_key))
+    ],
 )
 async def create_workspace_endpoint(
     body: CreateWorkspaceRequest,
@@ -270,6 +342,7 @@ async def create_workspace_endpoint(
             title="Internal Server Error",
             detail="Session factory is not available.",
         )
+    await _require_workspace_create_aal2(request, caller, session)
     icon_type, icon_emoji, _ = resolve_icon_fields(
         body.icon_type,
         body.icon_emoji,
@@ -822,12 +895,6 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
 
     await session.commit()
     return build_workspace_settings_response(settings, ws)
-
-
-async def _principal_icon_rate_key(request: Request) -> list[str]:
-    """Extract authenticated principal ID for icon upload/delete rate limiting."""
-    caller = await get_principal(request)
-    return [str(caller.principal_id)]
 
 
 async def _resolve_workspace_icon_target(

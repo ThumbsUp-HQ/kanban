@@ -99,7 +99,69 @@ export interface SidebarProps {
     is_workspace_admin?: boolean | undefined;
     workspace_role?: string | null | undefined;
     workspace_capabilities?: string[] | null | undefined;
+    workspace_permissions?: string[] | null | undefined;
   } | null | undefined;
+}
+
+/** Fail-closed gate mirroring backend `workspace:create`; `is_workspace_admin` alone never grants. */
+export function canUserCreateWorkspace(
+  user:
+    | {
+        is_server_admin?: boolean | undefined;
+        workspace_capabilities?: string[] | null | undefined;
+        workspace_permissions?: string[] | null | undefined;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!user) {
+    return false;
+  }
+  return (
+    user.workspace_permissions?.includes('workspace:create') === true ||
+    user.workspace_capabilities?.includes('CREATE_WORKSPACE') === true ||
+    user.is_server_admin === true
+  );
+}
+
+/** Merge duplicate workspaces by id/slug, preserving `is_current` and non-letters icon metadata. */
+export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceNavData[] {
+  const result: WorkspaceNavData[] = [];
+  const byKey = new Map<string, number>();
+  for (const ws of items) {
+    const slugKey = ws.slug ? `slug:${ws.slug.toLowerCase()}` : '';
+    const idKey = ws.id ? `id:${ws.id}` : '';
+    const defaultNameKey = ws.name.toLowerCase() === 'default workspace' ? 'name:default workspace' : '';
+    const hit =
+      (idKey ? byKey.get(idKey) : undefined) ??
+      (slugKey ? byKey.get(slugKey) : undefined) ??
+      (defaultNameKey ? byKey.get(defaultNameKey) : undefined);
+    if (hit === undefined) {
+      result.push(ws);
+      const idx = result.length - 1;
+      if (idKey) byKey.set(idKey, idx);
+      if (slugKey) byKey.set(slugKey, idx);
+      if (defaultNameKey) byKey.set(defaultNameKey, idx);
+      continue;
+    }
+    const prev = result[hit];
+    /* v8 ignore next */
+    if (!prev) continue;
+    const prevRich = prev.icon_type !== undefined && prev.icon_type !== null && prev.icon_type !== 'letters';
+    const nextRich = ws.icon_type !== undefined && ws.icon_type !== null && ws.icon_type !== 'letters';
+    const base = !prevRich && nextRich ? ws : prev;
+    const other = base === prev ? ws : prev;
+    result[hit] = {
+      ...other,
+      ...base,
+      is_current: prev.is_current === true || ws.is_current === true,
+      role: base.role ?? other.role,
+    };
+    if (idKey) byKey.set(idKey, hit);
+    if (slugKey) byKey.set(slugKey, hit);
+    if (defaultNameKey) byKey.set(defaultNameKey, hit);
+  }
+  return result;
 }
 
 export const SIDEBAR_STORAGE_KEY = 'kb.sidebar';
@@ -355,38 +417,24 @@ export function Sidebar({
   }, [queryClient, navigateFn]);
 
   const handleWorkspaceCreated = (created: CreatedWorkspace): void => {
-    setWorkspaces((prev) => [
-      ...prev,
-      {
-        id: created.id,
-        name: created.name,
-        slug: created.slug,
-        is_current: false,
-      },
-    ]);
+    setWorkspaces((prev) =>
+      dedupeWorkspaces([
+        ...prev,
+        {
+          id: created.id,
+          name: created.name,
+          slug: created.slug,
+          is_current: false,
+        },
+      ]),
+    );
     void handleSwitchWorkspace(created.id);
   };
 
-  const deduplicatedWorkspaces = useMemo<WorkspaceNavData[]>(() => {
-    const seen = new Set<string>();
-    const result: WorkspaceNavData[] = [];
-    for (const ws of workspaces) {
-      const slugKey = ws.slug ? ws.slug.toLowerCase() : '';
-      const nameKey = ws.name ? ws.name.toLowerCase() : '';
-      if (
-        (ws.id && seen.has(`id:${ws.id}`)) ||
-        (slugKey && seen.has(`slug:${slugKey}`)) ||
-        (nameKey === 'default workspace' && seen.has('name:default workspace'))
-      ) {
-        continue;
-      }
-      if (ws.id) seen.add(`id:${ws.id}`);
-      if (slugKey) seen.add(`slug:${slugKey}`);
-      if (nameKey) seen.add(`name:${nameKey}`);
-      result.push(ws);
-    }
-    return result;
-  }, [workspaces]);
+  const deduplicatedWorkspaces = useMemo<WorkspaceNavData[]>(
+    () => dedupeWorkspaces(workspaces),
+    [workspaces],
+  );
 
   const activeWorkspace = useMemo<ActiveWorkspaceInfo>(() => {
     if (!queryClient) {
@@ -569,7 +617,7 @@ export function Sidebar({
     user?.is_server_admin === true ||
     Boolean(user?.workspace_capabilities?.includes('ADMIN'));
   const canCreateProject = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
-  const canCreateWorkspace = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
+  const canCreateWorkspace = canUserCreateWorkspace(user);
   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
 
   // Toggle desktop collapsed state
@@ -695,7 +743,7 @@ export function Sidebar({
       workspaceLiveQuery.q.length > 0 &&
       remoteWorkspaces !== null
     ) {
-      return remoteWorkspaces;
+      return dedupeWorkspaces(remoteWorkspaces);
     }
     return deduplicatedWorkspaces;
   }, [deduplicatedWorkspaces, workspaceLiveQuery, remoteWorkspaces]);
@@ -891,7 +939,7 @@ export function Sidebar({
       })
         .then((items) => {
           if (!controller.signal.aborted) {
-            setRemoteWorkspaces(items);
+            setRemoteWorkspaces(dedupeWorkspaces(items));
           }
         })
         .catch(() => {

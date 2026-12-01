@@ -30,6 +30,12 @@ from kanban.attachments.sniff import sniff_media_type
 from kanban.attachments.storage import LocalFilesystemBlobStore
 from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
 from kanban.content.unicode_guard import strip_invisible_and_control_chars
+from kanban.security.granular_permissions import (
+    ALL_PERMISSIONS,
+    DEFAULT_BUILTIN_ROLE_PERMISSIONS,
+    GranularPermission,
+    evaluate_granular_permissions,
+)
 from kanban.services.activity import ActivityEventType, record_activity
 
 if TYPE_CHECKING:
@@ -46,6 +52,35 @@ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
 USER_MIN_PASSWORD_LENGTH: Final[int] = 12
 _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
 ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
+
+
+class UserProfileResponse(BaseModel):
+    """Canonical user profile and workspace RBAC summary returned by `/api/v1/auth/me`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    principal_id: str
+    workspace_id: str
+    handle: str
+    username: str
+    display_name: str
+    email: str | None = None
+    is_server_admin: bool
+    is_workspace_admin: bool
+    is_project_admin: bool
+    workspace_role: Literal[
+        "SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER", "WORKSPACE_GUEST"
+    ]
+    workspace_capabilities: list[str]
+    workspace_permissions: list[str] = Field(default_factory=list)
+    timezone: str
+    avatar_url: str | None = None
+    has_local_password: bool
+    aal_level: int
+    mfa_pending: bool
+    aal2_active: bool
+    aal2_expires_at: str | None = None
 
 
 class UpdateProfileRequest(BaseModel):
@@ -105,6 +140,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
         "SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER", "WORKSPACE_GUEST"
     ] = "WORKSPACE_MEMBER"
     workspace_capabilities: list[str] = ["CREATE_PROJECT"]
+    workspace_permissions: list[str] = []
     timezone = "UTC"
     avatar_url: str | None = None
     has_local_password = False
@@ -204,6 +240,19 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
                     workspace_role = "WORKSPACE_MEMBER"
                     workspace_capabilities = ["CREATE_PROJECT"]
 
+            # KAN-576: CREATE_WORKSPACE mirrors the backend ``workspace:create`` gate exactly
+            # (custom RBAC roles, OBO intersection, token scopes, credential boundary).
+            try:
+                async with async_session.begin_nested():
+                    evaluated = await evaluate_granular_permissions(
+                        async_session, principal, principal.workspace_id
+                    )
+            except Exception:  # noqa: BLE001  # fail closed
+                evaluated = set()
+            workspace_permissions = sorted(evaluated)
+            if GranularPermission.WORKSPACE_CREATE.value in evaluated:
+                workspace_capabilities = [*workspace_capabilities, "CREATE_WORKSPACE"]
+
             is_project_admin = is_workspace_admin
             if not is_project_admin:
                 try:
@@ -269,7 +318,9 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
                 "ADMIN_AUTH_STUDIO",
                 "ADMIN_MCP_KEYS",
                 "SYSTEM_STORAGE",
+                "CREATE_WORKSPACE",
             ]
+            workspace_permissions = sorted(ALL_PERMISSIONS)
         elif is_workspace_admin:
             workspace_role = "WORKSPACE_ADMIN"
             workspace_capabilities = [
@@ -277,10 +328,14 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
                 "MANAGE_WORKSPACE_SETTINGS",
                 "MANAGE_WORKSPACE_MCP_KEYS",
             ]
+            workspace_permissions = sorted(DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_ADMIN"])
         else:
             workspace_role = getattr(principal, "workspace_role", "WORKSPACE_MEMBER")
             workspace_capabilities = (
                 ["CREATE_PROJECT"] if workspace_role != "WORKSPACE_GUEST" else []
+            )
+            workspace_permissions = sorted(
+                DEFAULT_BUILTIN_ROLE_PERMISSIONS.get(workspace_role, frozenset())
             )
 
     handle = username or display_name or str(principal.principal_id)
@@ -329,6 +384,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
             "is_project_admin": is_project_admin,
             "workspace_role": workspace_role,
             "workspace_capabilities": workspace_capabilities,
+            "workspace_permissions": workspace_permissions,
             "timezone": timezone,
             "avatar_url": avatar_url,
             "has_local_password": has_local_password,
@@ -340,7 +396,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
     )
 
 
-@router.patch("/auth/me")
+@router.patch("/auth/me", response_model=UserProfileResponse)
 async def update_profile(
     body: UpdateProfileRequest,
     request: Request,
@@ -415,7 +471,7 @@ def _parse_avatar_upload(request: Request, body_bytes: bytes) -> tuple[str, str 
     return fn, ct, body_bytes
 
 
-@router.put("/auth/me/avatar")
+@router.put("/auth/me/avatar", response_model=UserProfileResponse)
 async def upload_avatar(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -544,7 +600,7 @@ async def _process_and_store_avatar(
     return await build_me_response(request, principal)
 
 
-@router.delete("/auth/me/avatar")
+@router.delete("/auth/me/avatar", response_model=UserProfileResponse)
 async def delete_avatar(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],

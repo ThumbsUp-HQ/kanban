@@ -1,0 +1,1812 @@
+diff --git a/README.md b/README.md
+index 60bb729b..5420fdfc 100644
+--- a/README.md
++++ b/README.md
+@@ -172,8 +172,8 @@ flowchart LR
+ 
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+-| **`database/`** | 93 SQLAlchemy 2.0 models, 89 Alembic single-head migrations / SQL up files, Universal Object Graph, SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+-| **`kanban/`** | FastAPI app (`302` paths, `406` operations, `398` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
++| **`database/`** | 93 SQLAlchemy 2.0 models, 90 Alembic single-head migrations / SQL up files, Universal Object Graph, SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`kanban/`** | FastAPI app (`302` paths, `406` operations, `399` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools; 24 standard suite), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` LOD YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Sparkle FIM (`<150ms` p95), `cli_pipe` & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, zero-shell `execve`, `kanban-agent validate-*` offline test workbench |
+ 
+diff --git a/database/migrations/sql/p6_28_dedupe_list_user_workspaces.down.sql b/database/migrations/sql/p6_28_dedupe_list_user_workspaces.down.sql
+new file mode 100644
+index 00000000..035a776e
+--- /dev/null
++++ b/database/migrations/sql/p6_28_dedupe_list_user_workspaces.down.sql
+@@ -0,0 +1,72 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Revert KAN-576: restore p6_26 kb_auth_list_user_workspaces (no role-precedence dedupe)
++
++DROP FUNCTION IF EXISTS kb_auth_list_user_workspaces(UUID);
++
++CREATE FUNCTION kb_auth_list_user_workspaces(p_principal_id UUID)
++RETURNS TABLE (
++    id UUID,
++    name TEXT,
++    slug TEXT,
++    role TEXT,
++    icon_type TEXT,
++    icon_emoji TEXT,
++    icon_sha256 BYTEA
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_is_server_admin BOOLEAN := FALSE;
++BEGIN
++    SELECT (
++        app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1 FROM role_bindings rb
++            WHERE rb.principal_id = p_principal_id AND rb.role = 'SERVER_ADMIN'
++        )
++    ) INTO v_is_server_admin;
++
++    IF v_is_server_admin THEN
++        RETURN QUERY
++        SELECT w.id, w.name, w.slug, 'SERVER_ADMIN'::TEXT, w.icon_type, w.icon_emoji, w.icon_sha256
++        FROM workspaces w
++        ORDER BY w.created_at ASC;
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT DISTINCT
++        w.id,
++        w.name,
++        w.slug,
++        COALESCE(rb.role::TEXT, 'WORKSPACE_MEMBER'),
++        w.icon_type,
++        w.icon_emoji,
++        w.icon_sha256
++    FROM workspaces w
++    JOIN principals p ON p.workspace_id = w.id
++    LEFT JOIN role_bindings rb ON rb.workspace_id = w.id AND rb.principal_id = p.id
++    WHERE p.status = 'ACTIVE'
++      AND (
++          p.id = p_principal_id
++          OR rb.principal_id = p_principal_id
++          OR EXISTS (
++              SELECT 1
++              FROM user_identities ui_caller
++              JOIN user_identities ui_target
++                ON ui_target.auth_card_id = ui_caller.auth_card_id
++               AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++              WHERE ui_caller.principal_id = p_principal_id
++                AND ui_target.principal_id = p.id
++          )
++      );
++END;
++$$;
++
++ALTER FUNCTION kb_auth_list_user_workspaces(UUID) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth_list_user_workspaces(UUID) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth_list_user_workspaces(UUID) TO kanban_app;
+diff --git a/database/migrations/sql/p6_28_dedupe_list_user_workspaces.up.sql b/database/migrations/sql/p6_28_dedupe_list_user_workspaces.up.sql
+new file mode 100644
+index 00000000..39941542
+--- /dev/null
++++ b/database/migrations/sql/p6_28_dedupe_list_user_workspaces.up.sql
+@@ -0,0 +1,90 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- KAN-576: one row per workspace, highest-precedence role wins, deterministic order
++
++DROP FUNCTION IF EXISTS kb_auth_list_user_workspaces(UUID);
++
++CREATE FUNCTION kb_auth_list_user_workspaces(p_principal_id UUID)
++RETURNS TABLE (
++    id UUID,
++    name TEXT,
++    slug TEXT,
++    role TEXT,
++    icon_type TEXT,
++    icon_emoji TEXT,
++    icon_sha256 BYTEA
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_is_server_admin BOOLEAN := FALSE;
++BEGIN
++    SELECT (
++        app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1 FROM role_bindings rb
++            WHERE rb.principal_id = p_principal_id AND rb.role = 'SERVER_ADMIN'
++        )
++    ) INTO v_is_server_admin;
++
++    IF v_is_server_admin THEN
++        RETURN QUERY
++        SELECT w.id, w.name, w.slug, 'SERVER_ADMIN'::TEXT, w.icon_type, w.icon_emoji, w.icon_sha256
++        FROM workspaces w
++        ORDER BY w.created_at ASC;
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT ranked.id, ranked.name, ranked.slug, ranked.role, ranked.icon_type,
++           ranked.icon_emoji, ranked.icon_sha256
++    FROM (
++        SELECT DISTINCT ON (w.id)
++            w.id,
++            w.name,
++            w.slug,
++            COALESCE(rb.role::TEXT, 'WORKSPACE_MEMBER') AS role,
++            w.icon_type,
++            w.icon_emoji,
++            w.icon_sha256
++        FROM workspaces w
++        JOIN principals p ON p.workspace_id = w.id
++        LEFT JOIN role_bindings rb ON rb.workspace_id = w.id AND rb.principal_id = p.id
++        WHERE p.status = 'ACTIVE'
++          AND (
++              p.id = p_principal_id
++              OR rb.principal_id = p_principal_id
++              OR EXISTS (
++                  SELECT 1
++                  FROM user_identities ui_caller
++                  JOIN user_identities ui_target
++                    ON ui_target.auth_card_id = ui_caller.auth_card_id
++                   AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++                  WHERE ui_caller.principal_id = p_principal_id
++                    AND ui_target.principal_id = p.id
++              )
++          )
++        ORDER BY
++            w.id,
++            CASE COALESCE(rb.role::TEXT, 'WORKSPACE_MEMBER')
++                WHEN 'SERVER_ADMIN' THEN 0
++                WHEN 'WORKSPACE_ADMIN' THEN 1
++                WHEN 'PROJECT_ADMIN' THEN 2
++                WHEN 'WORKSPACE_MEMBER' THEN 3
++                WHEN 'MEMBER' THEN 3
++                WHEN 'VIEWER' THEN 4
++                WHEN 'WORKSPACE_GUEST' THEN 5
++                ELSE 6
++            END ASC,
++            COALESCE(rb.role::TEXT, 'WORKSPACE_MEMBER') ASC
++    ) AS ranked
++    ORDER BY ranked.name ASC, ranked.slug ASC, ranked.id ASC;
++END;
++$$;
++
++ALTER FUNCTION kb_auth_list_user_workspaces(UUID) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth_list_user_workspaces(UUID) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth_list_user_workspaces(UUID) TO kanban_app;
+diff --git a/database/migrations/versions/p6_28_dedupe_list_user_workspaces.py b/database/migrations/versions/p6_28_dedupe_list_user_workspaces.py
+new file mode 100644
+index 00000000..ac4994f2
+--- /dev/null
++++ b/database/migrations/versions/p6_28_dedupe_list_user_workspaces.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Dedupe kb_auth_list_user_workspaces by role precedence.
++
++Revision ID: p6_28_dedupe_list_user_workspaces
++Revises: p6_27_workflow_gate_transcripts
++Create Date: 2026-12-01 03:06:46.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_28_dedupe_list_user_workspaces"
++down_revision: str | None = "p6_27_workflow_gate_transcripts"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_28_dedupe_list_user_workspaces migration."""
++    execute_sql_file("p6_28_dedupe_list_user_workspaces.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_28_dedupe_list_user_workspaces migration."""
++    execute_sql_file("p6_28_dedupe_list_user_workspaces.down.sql")
+diff --git a/database/tests/migrations/test_p6_28_dedupe_list_user_workspaces_migration.py b/database/tests/migrations/test_p6_28_dedupe_list_user_workspaces_migration.py
+new file mode 100644
+index 00000000..b92bcd80
+--- /dev/null
++++ b/database/tests/migrations/test_p6_28_dedupe_list_user_workspaces_migration.py
+@@ -0,0 +1,73 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and dedupe behaviour tests for p6_28 (KAN-576)."""
++
++from __future__ import annotations
++
++import hashlib
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++async def _seed_multi_role_principal(harness: MigrationHarness) -> asyncpg.Record:
++    """Create workspace 'design' whose creator holds several workspace-scope roles."""
++    await harness.execute("TRUNCATE workspaces CASCADE")
++    token_hmac = hashlib.sha256(b"claim-token").digest()
++    conn = await asyncpg.connect(
++        user=harness.user, database=harness.db_name, host=harness.socket_dir
++    )
++    try:
++        await conn.execute("SET SESSION AUTHORIZATION kanban_app")
++        await conn.fetchval("SELECT kb_auth.setup_mint_token($1, 3600)", token_hmac)
++        claimed = await conn.fetchrow(
++            "SELECT * FROM kb_auth.setup_consume_and_create_admin("
++            "$1, 'admin', 'Admin User', 'admin@example.com', "
++            "'$argon2id$v=19$m=65536,t=3,p=4$fakehash$fakehash')",
++            token_hmac,
++        )
++        assert claimed is not None
++        created = await conn.fetchrow(
++            "SELECT * FROM kb_auth_create_workspace('Design', 'design', $1, 'letters', NULL)",
++            claimed["principal_id"],
++        )
++        assert created is not None
++        return created
++    finally:
++        await conn.close()
++
++
++@pytest.mark.migration
++async def test_p6_28_dedupe_list_user_workspaces_migration_lifecycle() -> None:
++    """Verify upgrade/downgrade and one-row-per-workspace with highest role winning."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_28_dedupe_list_user_workspaces")
++        assert prev_rev == "p6_27_workflow_gate_transcripts"
++
++        await harness.upgrade("p6_28_dedupe_list_user_workspaces")
++        created = await _seed_multi_role_principal(harness)
++        ws_id = created["workspace_id"]
++        pid = created["principal_id"]
++
++        # Demote from SERVER_ADMIN so the multi-binding branch is exercised.
++        await harness.execute(
++            "DELETE FROM role_bindings WHERE principal_id = $1 AND role = 'SERVER_ADMIN'", pid
++        )
++        for role in ("WORKSPACE_MEMBER", "WORKSPACE_GUEST"):
++            await harness.execute(
++                "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type) "
++                "VALUES ($1, $2, $3::rbac_role, 'workspace')",
++                ws_id,
++                pid,
++                role,
++            )
++        rows = await harness.fetch("SELECT * FROM kb_auth_list_user_workspaces($1)", pid)
++        assert [r["id"] for r in rows] == [ws_id]
++        assert rows[0]["role"] == "WORKSPACE_ADMIN"
++
++        await harness.downgrade(prev_rev)
++        legacy = await harness.fetch("SELECT * FROM kb_auth_list_user_workspaces($1)", pid)
++        assert len(legacy) >= 1
++        await harness.upgrade("p6_28_dedupe_list_user_workspaces")
+diff --git a/kanban/api/v1/auth_session.py b/kanban/api/v1/auth_session.py
+index 899d8ff6..c8b2ce60 100644
+--- a/kanban/api/v1/auth_session.py
++++ b/kanban/api/v1/auth_session.py
+@@ -23,7 +23,7 @@ from kanban.api.v1.auth_mfa import (
+     enroll_totp,
+     verify_mfa,
+ )
+-from kanban.api.v1.user_settings import build_me_response
++from kanban.api.v1.user_settings import UserProfileResponse, build_me_response
+ from kanban.auth.sessions.cookies import (
+     build_clear_cookie_header,
+     build_clear_fallback_cookie_header,
+@@ -231,7 +231,7 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
+     return response
+ 
+ 
+-@router.get("/me")
++@router.get("/me", response_model=UserProfileResponse)
+ async def get_current_principal(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 4f35ed24..7e42cde5 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -30,6 +30,12 @@ from kanban.attachments.sniff import sniff_media_type
+ from kanban.attachments.storage import LocalFilesystemBlobStore
+ from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
+ from kanban.content.unicode_guard import strip_invisible_and_control_chars
++from kanban.security.granular_permissions import (
++    ALL_PERMISSIONS,
++    DEFAULT_BUILTIN_ROLE_PERMISSIONS,
++    GranularPermission,
++    evaluate_granular_permissions,
++)
+ from kanban.services.activity import ActivityEventType, record_activity
+ 
+ if TYPE_CHECKING:
+@@ -48,6 +54,35 @@ _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
+ ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
+ 
+ 
++class UserProfileResponse(BaseModel):
++    """Canonical user profile and workspace RBAC summary returned by `/api/v1/auth/me`."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    id: str
++    principal_id: str
++    workspace_id: str
++    handle: str
++    username: str
++    display_name: str
++    email: str | None = None
++    is_server_admin: bool
++    is_workspace_admin: bool
++    is_project_admin: bool
++    workspace_role: Literal[
++        "SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER", "WORKSPACE_GUEST"
++    ]
++    workspace_capabilities: list[str]
++    workspace_permissions: list[str] = Field(default_factory=list)
++    timezone: str
++    avatar_url: str | None = None
++    has_local_password: bool
++    aal_level: int
++    mfa_pending: bool
++    aal2_active: bool
++    aal2_expires_at: str | None = None
++
++
+ class UpdateProfileRequest(BaseModel):
+     """Payload for updating personal profile display name and timezone."""
+ 
+@@ -105,6 +140,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+         "SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER", "WORKSPACE_GUEST"
+     ] = "WORKSPACE_MEMBER"
+     workspace_capabilities: list[str] = ["CREATE_PROJECT"]
++    workspace_permissions: list[str] = []
+     timezone = "UTC"
+     avatar_url: str | None = None
+     has_local_password = False
+@@ -204,6 +240,19 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+                     workspace_role = "WORKSPACE_MEMBER"
+                     workspace_capabilities = ["CREATE_PROJECT"]
+ 
++            # KAN-576: CREATE_WORKSPACE mirrors the backend ``workspace:create`` gate exactly
++            # (custom RBAC roles, OBO intersection, token scopes, credential boundary).
++            try:
++                async with async_session.begin_nested():
++                    evaluated = await evaluate_granular_permissions(
++                        async_session, principal, principal.workspace_id
++                    )
++            except Exception:  # noqa: BLE001  # fail closed
++                evaluated = set()
++            workspace_permissions = sorted(evaluated)
++            if GranularPermission.WORKSPACE_CREATE.value in evaluated:
++                workspace_capabilities = [*workspace_capabilities, "CREATE_WORKSPACE"]
++
+             is_project_admin = is_workspace_admin
+             if not is_project_admin:
+                 try:
+@@ -269,7 +318,9 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+                 "ADMIN_AUTH_STUDIO",
+                 "ADMIN_MCP_KEYS",
+                 "SYSTEM_STORAGE",
++                "CREATE_WORKSPACE",
+             ]
++            workspace_permissions = sorted(ALL_PERMISSIONS)
+         elif is_workspace_admin:
+             workspace_role = "WORKSPACE_ADMIN"
+             workspace_capabilities = [
+@@ -277,11 +328,15 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+                 "MANAGE_WORKSPACE_SETTINGS",
+                 "MANAGE_WORKSPACE_MCP_KEYS",
+             ]
++            workspace_permissions = sorted(DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_ADMIN"])
+         else:
+             workspace_role = getattr(principal, "workspace_role", "WORKSPACE_MEMBER")
+             workspace_capabilities = (
+                 ["CREATE_PROJECT"] if workspace_role != "WORKSPACE_GUEST" else []
+             )
++            workspace_permissions = sorted(
++                DEFAULT_BUILTIN_ROLE_PERMISSIONS.get(workspace_role, frozenset())
++            )
+ 
+     handle = username or display_name or str(principal.principal_id)
+     aal2_active = False
+@@ -329,6 +384,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+             "is_project_admin": is_project_admin,
+             "workspace_role": workspace_role,
+             "workspace_capabilities": workspace_capabilities,
++            "workspace_permissions": workspace_permissions,
+             "timezone": timezone,
+             "avatar_url": avatar_url,
+             "has_local_password": has_local_password,
+@@ -340,7 +396,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+     )
+ 
+ 
+-@router.patch("/auth/me")
++@router.patch("/auth/me", response_model=UserProfileResponse)
+ async def update_profile(
+     body: UpdateProfileRequest,
+     request: Request,
+@@ -415,7 +471,7 @@ def _parse_avatar_upload(request: Request, body_bytes: bytes) -> tuple[str, str
+     return fn, ct, body_bytes
+ 
+ 
+-@router.put("/auth/me/avatar")
++@router.put("/auth/me/avatar", response_model=UserProfileResponse)
+ async def upload_avatar(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+@@ -544,7 +600,7 @@ async def _process_and_store_avatar(
+     return await build_me_response(request, principal)
+ 
+ 
+-@router.delete("/auth/me/avatar")
++@router.delete("/auth/me/avatar", response_model=UserProfileResponse)
+ async def delete_avatar(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index 70dd9247..e7c8347b 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -28,7 +28,7 @@ from kanban.api.v1.admin.workspace_settings import (
+     build_workspace_settings_response,
+ )
+ from kanban.attachments.storage import BlobStorageError
+-from kanban.auth.mfa.policy import require_admin_aal2
++from kanban.auth.mfa.policy import require_aal2, require_admin_aal2
+ from kanban.auth.sessions.cookies import (
+     FALLBACK_SESSION_COOKIE_NAME,
+     SESSION_COOKIE_NAME,
+@@ -42,7 +42,7 @@ from kanban.auth.sessions.csrf import (
+     build_clear_fallback_csrf_cookie_header,
+ )
+ from kanban.security.granular_permissions import GranularPermission, require_permissions
+-from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
++from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL, WORKSPACE_CREATE_PRINCIPAL
+ from kanban.security.ratelimit.decorator import rate_limited
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.services.entity_icons import (
+@@ -65,6 +65,18 @@ logger = logging.getLogger(__name__)
+ SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+ MAX_WORKSPACE_NAME_LEN = 200
+ 
++# Lower rank wins when one workspace is reachable through several role bindings.
++_ROLE_PRECEDENCE: dict[str, int] = {
++    "SERVER_ADMIN": 0,
++    "WORKSPACE_ADMIN": 1,
++    "PROJECT_ADMIN": 2,
++    "WORKSPACE_MEMBER": 3,
++    "MEMBER": 3,
++    "VIEWER": 4,
++    "WORKSPACE_GUEST": 5,
++}
++_UNKNOWN_ROLE_RANK = 6
++
+ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
+ 
+ 
+@@ -148,6 +160,24 @@ class _WorkspaceRow(Protocol):
+     slug: str
+ 
+ 
++def _role_rank(role: str | None) -> int:
++    """Return role precedence rank (lower is stronger); unknown or missing roles rank last."""
++    return _ROLE_PRECEDENCE.get(role or "", _UNKNOWN_ROLE_RANK)
++
++
++def _dedupe_workspace_responses(items: list[WorkspaceResponse]) -> list[WorkspaceResponse]:
++    """Collapse duplicate workspace ids, keeping the highest-precedence role.
++
++    Output is ordered by ``name ASC, slug ASC, id ASC`` so ``[:limit]`` is deterministic.
++    """
++    best: dict[uuid.UUID, WorkspaceResponse] = {}
++    for item in items:
++        current = best.get(item.id)
++        if current is None or _role_rank(item.role) < _role_rank(current.role):
++            best[item.id] = item
++    return sorted(best.values(), key=lambda w: (w.name, w.slug, str(w.id)))
++
++
+ def _row_to_workspace_response(
+     row: _WorkspaceRow,
+     *,
+@@ -191,6 +221,12 @@ async def _fetch_current_workspace_row(
+     return (await session.execute(text(sql), params)).first()
+ 
+ 
++async def _principal_icon_rate_key(request: Request) -> list[str]:
++    """Extract authenticated principal ID for icon upload/delete rate limiting."""
++    caller = await get_principal(request)
++    return [str(caller.principal_id)]
++
++
+ @router.get(
+     "",
+     response_model=list[WorkspaceResponse],
+@@ -220,11 +256,9 @@ async def list_workspaces_endpoint(
+     )
+     list_params: dict[str, object] = {"p_id": caller.principal_id}
+     if pattern is not None:
+-        list_sql += (
+-            " WHERE (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\') "
+-            "ORDER BY name ASC, slug ASC, id ASC"
+-        )
++        list_sql += " WHERE (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\')"
+         list_params["pat"] = pattern
++    list_sql += " ORDER BY name ASC, slug ASC, id ASC"
+ 
+     res = await session.execute(text(list_sql), list_params)
+     workspaces: list[WorkspaceResponse] = [
+@@ -241,9 +275,44 @@ async def list_workspaces_endpoint(
+     if caller.workspace_id not in found_ids and current_allowed:
+         curr_row = await _fetch_current_workspace_row(session, caller.workspace_id, pattern)
+         if curr_row:
+-            workspaces.insert(0, _row_to_workspace_response(curr_row, is_current=True, role=None))
++            workspaces.append(_row_to_workspace_response(curr_row, is_current=True, role=None))
+ 
+-    return workspaces[:limit]
++    return _dedupe_workspace_responses(workspaces)[:limit]
++
++
++async def _require_workspace_create_aal2(
++    request: Request,
++    caller: PrincipalContext,
++    session: AsyncSession,
++) -> None:
++    """Enforce AAL2 for workspace creation across admin and custom RBAC principals."""
++    admin_check = await session.execute(
++        text(
++            "SELECT app_principal_has_role("
++            "  NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']"
++            ")"
++        )
++    )
++    if bool(admin_check.scalar_one()):
++        await require_admin_aal2(request, caller)
++        return
++    if caller.is_mcp_credential or caller.credential_boundary is not None:
++        boundary = caller.credential_boundary
++        if (
++            boundary is None
++            or boundary.surface != "admin"
++            or not getattr(boundary, "has_aal2_provenance", False)
++        ):
++            raise ProblemException(
++                code="AAL2_REQUIRED",
++                status=status.HTTP_403_FORBIDDEN,
++                title="AAL2 Authentication Required",
++                detail=(
++                    "Administrative routes require multi-factor authentication (AAL2) "
++                    "or an admin API key with verified provenance."
++                ),
++            )
++    await require_aal2(max_age_seconds=900)(request, caller)
+ 
+ 
+ @router.post(
+@@ -251,6 +320,9 @@ async def list_workspaces_endpoint(
+     response_model=WorkspaceResponse,
+     status_code=status.HTTP_201_CREATED,
+     summary="Create a new workspace and bind creator as WORKSPACE_ADMIN",
++    dependencies=[
++        Depends(rate_limited(WORKSPACE_CREATE_PRINCIPAL, key_func=_principal_icon_rate_key))
++    ],
+ )
+ async def create_workspace_endpoint(
+     body: CreateWorkspaceRequest,
+@@ -270,6 +342,7 @@ async def create_workspace_endpoint(
+             title="Internal Server Error",
+             detail="Session factory is not available.",
+         )
++    await _require_workspace_create_aal2(request, caller, session)
+     icon_type, icon_emoji, _ = resolve_icon_fields(
+         body.icon_type,
+         body.icon_emoji,
+@@ -824,12 +897,6 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
+     return build_workspace_settings_response(settings, ws)
+ 
+ 
+-async def _principal_icon_rate_key(request: Request) -> list[str]:
+-    """Extract authenticated principal ID for icon upload/delete rate limiting."""
+-    caller = await get_principal(request)
+-    return [str(caller.principal_id)]
+-
+-
+ async def _resolve_workspace_icon_target(
+     session: AsyncSession,
+     caller: PrincipalContext,
+diff --git a/kanban/security/ratelimit/__init__.py b/kanban/security/ratelimit/__init__.py
+index d29344ff..b48e6dc0 100644
+--- a/kanban/security/ratelimit/__init__.py
++++ b/kanban/security/ratelimit/__init__.py
+@@ -80,6 +80,13 @@ ATTACHMENT_UPLOAD_PRINCIPAL = RateLimitPolicy(
+     fail_mode="closed",
+ )
+ 
++WORKSPACE_CREATE_PRINCIPAL = RateLimitPolicy(
++    name="workspace_create_principal",
++    limit=5,
++    window_seconds=3600,
++    fail_mode="closed",
++)
++
+ ISSUE_WORKFLOW_RATE_LIMIT = RateLimitPolicy(
+     name="issue_workflow_rate_limit",
+     limit=60,
+@@ -120,6 +127,7 @@ __all__ = [
+     "MEDIA_PROXY_PRINCIPAL",
+     "SETUP_CLAIM_IP",
+     "SLIDING_WINDOW_LUA",
++    "WORKSPACE_CREATE_PRINCIPAL",
+     "PgRateLimiter",
+     "RateLimitDecision",
+     "RateLimitPolicy",
+diff --git a/kanban/tests/api/test_granular_rbac_api.py b/kanban/tests/api/test_granular_rbac_api.py
+index 05abb6e2..8edfa16c 100644
+--- a/kanban/tests/api/test_granular_rbac_api.py
++++ b/kanban/tests/api/test_granular_rbac_api.py
+@@ -93,14 +93,15 @@ def _setup_attachments_app_state(env: ApiEnv, tmp_path: Path) -> None:
+     env.client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
+ 
+ 
+-@pytest.mark.usefixtures("api_env")
+ async def test_workspace_creation_granular_permission(
++    api_env: ApiEnv,
+     make_user: Callable[..., Awaitable[SeededUser]],
+     as_principal: Callable[..., httpx.AsyncClient],
+ ) -> None:
+-    """Verify POST /api/v1/workspaces enforces workspace:create permission."""
++    """Verify POST /api/v1/workspaces enforces workspace:create permission and AAL2."""
+     member = await make_user("regular_user", workspace_role="WORKSPACE_MEMBER")
+     srv_admin = await make_user("srv_admin", workspace_role="SERVER_ADMIN")
++    await _enroll_and_confirm_totp(api_env.seed, srv_admin.id)
+ 
+     # 1. Standard member lacks workspace:create -> 403 INSUFFICIENT_PERMISSION
+     client_member = as_principal(member)
+diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
+index 3359b8d1..136a35c9 100644
+--- a/kanban/tests/api/test_workspaces_api.py
++++ b/kanban/tests/api/test_workspaces_api.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import json
+ import uuid
+ from typing import TYPE_CHECKING
+ 
+@@ -52,6 +53,18 @@ def key_material() -> KeyMaterial:
+     )
+ 
+ 
++async def _seed_active_totp(db_session: AsyncSession, principal_id: uuid.UUID) -> None:
++    """Enroll an ACTIVE TOTP factor so admin AAL2 policy (MFA enrollment) passes."""
++    await db_session.execute(
++        text(
++            "INSERT INTO totp_factors "
++            "(id, principal_id, encrypted_secret_blob, wrapped_dek, status) "
++            "VALUES (:id, :p_id, :sec, :dek, 'ACTIVE')"
++        ),
++        {"id": uuid.uuid4(), "p_id": principal_id, "sec": b"\x01" * 32, "dek": b"\x02" * 32},
++    )
++
++
+ async def _setup_workspace_and_principals(
+     session: AsyncSession,
+ ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+@@ -159,6 +172,7 @@ async def _setup_workspace_and_principals(
+         {"p_id": str(server_admin_id), "w_id": str(ws_id)},
+     )
+ 
++    await _seed_active_totp(session, server_admin_id)
+     return ws_id, server_admin_id, member_id
+ 
+ 
+@@ -652,8 +666,15 @@ async def test_case_6_coverage_direct_switch_and_fallback_cookies(
+ async def test_case_7_unit_coverage_direct_invocations(
+     db_session: AsyncSession,
+     key_material: KeyMaterial,
++    monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+     """Case 7: Direct endpoint invocations for fallback and error branches."""
++
++    # Direct-call harness shares one connection; real AAL2 enforcement is covered by case 2.
++    async def _noop_aal2(*_args: object, **_kwargs: object) -> None:
++        return None
++
++    monkeypatch.setattr("kanban.api.v1.workspaces._require_workspace_create_aal2", _noop_aal2)
+     ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
+     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+     session_service = SessionService(key_material.session_hmac_key)
+@@ -713,8 +734,15 @@ async def test_case_7_unit_coverage_direct_invocations(
+ async def test_case_8_workspaces_under_kanban_app_force_rls(
+     db_session: AsyncSession,
+     key_material: KeyMaterial,
++    monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+     """Case 8: Ensure workspaces endpoints succeed under kanban_app role with FORCE RLS."""
++
++    # Direct-call harness shares one connection; real AAL2 enforcement is covered by case 2.
++    async def _noop_aal2(*_args: object, **_kwargs: object) -> None:
++        return None
++
++    monkeypatch.setattr("kanban.api.v1.workspaces._require_workspace_create_aal2", _noop_aal2)
+     ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
+     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+     session_service = SessionService(key_material.session_hmac_key)
+@@ -1131,3 +1159,234 @@ async def test_case_10_workspaces_boundary_fallback_and_surrogates(
+         )
+     assert exc_surr.value.status == 422
+     assert exc_surr.value.code == "INVALID_UTF8_SURROGATE"
++
++
++def test_kan576_dedupe_workspace_responses_keeps_highest_role_and_orders() -> None:
++    """Duplicate ids collapse to the strongest role; order is name, slug, id."""
++    from kanban.api.v1.workspaces import (  # noqa: PLC0415
++        WorkspaceResponse,
++        _dedupe_workspace_responses,
++        _role_rank,
++    )
++
++    a, b = uuid.uuid4(), uuid.uuid4()
++    rows = [
++        WorkspaceResponse(id=b, name="Zeta", slug="zeta", role="VIEWER"),
++        WorkspaceResponse(id=a, name="Alpha", slug="alpha", role="WORKSPACE_MEMBER"),
++        WorkspaceResponse(id=a, name="Alpha", slug="alpha", role="WORKSPACE_ADMIN"),
++        WorkspaceResponse(id=a, name="Alpha", slug="alpha", role=None),
++        WorkspaceResponse(id=b, name="Zeta", slug="zeta", role="WORKSPACE_GUEST"),
++    ]
++    out = _dedupe_workspace_responses(rows)
++    assert [(w.id, w.role) for w in out] == [(a, "WORKSPACE_ADMIN"), (b, "VIEWER")]
++    assert _role_rank("SERVER_ADMIN") < _role_rank("WORKSPACE_ADMIN") < _role_rank("PROJECT_ADMIN")
++    assert _role_rank("MEMBER") == _role_rank("WORKSPACE_MEMBER")
++    assert _role_rank("WORKSPACE_GUEST") < _role_rank(None) == _role_rank("BOGUS")
++
++
++@pytest.mark.asyncio
++async def test_kan576_workspace_admin_cannot_create_and_me_capabilities_fail_closed(
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++) -> None:
++    """WORKSPACE_ADMIN lacks workspace:create: POST is 403 and /auth/me omits CREATE_WORKSPACE."""
++    ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
++    await db_session.execute(
++        text(
++            "INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type) "
++            "VALUES (:id, :ws, :p, 'WORKSPACE_ADMIN', 'workspace')"
++        ),
++        {"id": uuid.uuid4(), "ws": ws_id, "p": member_id},
++    )
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        _, csrf = await _login_and_elevate(
++            client, session_service, db_session, member_id, ws_id, aal_level=2
++        )
++        me = (await client.get("/api/v1/auth/me")).json()
++        assert me["is_workspace_admin"] is True
++        assert "CREATE_WORKSPACE" not in me["workspace_capabilities"]
++        assert "workspace:create" not in me["workspace_permissions"]
++        assert "workspace:edit_settings" in me["workspace_permissions"]
++        denied = await client.post(
++            "/api/v1/workspaces",
++            json={"name": "Nope", "slug": f"nope-{uuid.uuid4().hex[:6]}"},
++            headers={CSRF_HEADER_NAME: csrf},
++        )
++        assert denied.status_code == 403
++
++        client.cookies.clear()
++        _ = await _login_and_elevate(
++            client, session_service, db_session, admin_id, ws_id, aal_level=2
++        )
++        me_sa = (await client.get("/api/v1/auth/me")).json()
++        assert "CREATE_WORKSPACE" in me_sa["workspace_capabilities"]
++        assert "workspace:create" in me_sa["workspace_permissions"]
++
++
++@pytest.mark.asyncio
++async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  # noqa: PLR0915
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Custom RBAC role with workspace:create needs AAL2, honors OBO/scopes, and rate-limits."""
++    from datetime import UTC, datetime  # noqa: PLC0415
++
++    from kanban.api.v1.user_settings import build_me_response  # noqa: PLC0415
++    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
++    from kanban.security.ratelimit.pg import PgRateLimiter  # noqa: PLC0415
++
++    ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
++    await _seed_active_totp(db_session, member_id)
++
++    # Grant custom RBAC role carrying workspace:create to member_id
++    role_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO rbac_roles (id, workspace_id, slug, name, color_hex, is_system) "
++            "VALUES (:id, :ws, 'ws-creator', 'Workspace Creator', '#3B82F6', FALSE)"
++        ),
++        {"id": role_id, "ws": ws_id},
++    )
++    await db_session.execute(
++        text(
++            "INSERT INTO rbac_role_permissions (id, workspace_id, role_id, permission_key, effect) "
++            "VALUES (:id, :ws, :rid, 'workspace:create', 'ALLOW')"
++        ),
++        {"id": uuid.uuid4(), "ws": ws_id, "rid": role_id},
++    )
++    await db_session.execute(
++        text(
++            "INSERT INTO principal_role_labels (id, workspace_id, principal_id, role_id) "
++            "VALUES (:id, :ws, :pid, :rid)"
++        ),
++        {"id": uuid.uuid4(), "ws": ws_id, "pid": member_id, "rid": role_id},
++    )
++
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++    app.state.rate_limiter = PgRateLimiter(engine=db_session.bind)
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        # 1. Custom role exposes CREATE_WORKSPACE in /auth/me, but AAL1 POST is rejected (403)
++        _, csrf_aal1 = await _login_and_elevate(
++            client, session_service, db_session, member_id, ws_id, aal_level=1
++        )
++        me_custom = (await client.get("/api/v1/auth/me")).json()
++        assert "CREATE_WORKSPACE" in me_custom["workspace_capabilities"]
++        assert "workspace:create" in me_custom["workspace_permissions"]
++
++        denied_aal1 = await client.post(
++            "/api/v1/workspaces",
++            json={"name": "Needs AAL2", "slug": f"aal1-{uuid.uuid4().hex[:6]}"},
++            headers={CSRF_HEADER_NAME: csrf_aal1},
++        )
++        assert denied_aal1.status_code == 403
++        assert denied_aal1.json()["code"] == "AAL2_REQUIRED"
++
++        # 2. AAL2 session succeeds for custom RBAC role principal
++        client.cookies.clear()
++        _, csrf_aal2 = await _login_and_elevate(
++            client, session_service, db_session, member_id, ws_id, aal_level=2
++        )
++        ok_resp = await client.post(
++            "/api/v1/workspaces",
++            json={"name": "Custom Role WS", "slug": f"cust-{uuid.uuid4().hex[:6]}"},
++            headers={CSRF_HEADER_NAME: csrf_aal2},
++        )
++        assert ok_resp.status_code == 201
++
++    # 3. Non-admin MCP / bounded credential on _require_workspace_create_aal2 -> 403 AAL2_REQUIRED
++    from kanban.api.v1.workspaces import _require_workspace_create_aal2  # noqa: PLC0415
++
++    req_direct = Request(
++        scope={"type": "http", "app": app, "path": "/api/v1/workspaces", "headers": []}
++    )
++    bounded_caller = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC),
++        is_mcp_credential=True,
++        credential_boundary=CredentialBoundary(
++            surface="agent",
++            workspace_allowlist=frozenset({ws_id}),
++            capability_mask=255,
++            has_aal2_provenance=False,
++        ),
++    )
++    with pytest.raises(ProblemException) as exc_mcp:
++        await _require_workspace_create_aal2(req_direct, bounded_caller, db_session)
++    assert exc_mcp.value.code == "AAL2_REQUIRED"
++
++    # Verified admin-surface credential with AAL2 provenance passes the boundary check
++    verified_admin_caller = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC),
++        is_mcp_credential=True,
++        credential_boundary=CredentialBoundary(
++            surface="admin",
++            workspace_allowlist=frozenset({ws_id}),
++            capability_mask=255,
++            has_aal2_provenance=True,
++        ),
++    )
++    await _require_workspace_create_aal2(req_direct, verified_admin_caller, db_session)
++
++    # Active workspace fallback when caller.workspace_id is absent from kb_auth_list_user_workspaces
++    orphan_pid = uuid.uuid4()
++    listed_orphan = await list_workspaces_endpoint(
++        caller=PrincipalContext(principal_id=orphan_pid, workspace_id=ws_id, aal_level=1),
++        session=db_session,
++        request=req_direct,
++    )
++    assert any(w.id == ws_id and w.is_current is True for w in listed_orphan)
++
++    # 4. OBO intersection & token_scopes narrow CREATE_WORKSPACE out of build_me_response
++    scoped_caller = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        token_scopes=("read",),
++        aal_level=1,
++    )
++    scoped_resp = await build_me_response(req_direct, scoped_caller)
++    scoped_me = json.loads(bytes(scoped_resp.body))
++    assert "CREATE_WORKSPACE" not in scoped_me["workspace_capabilities"]
++    assert "workspace:create" not in scoped_me["workspace_permissions"]
++
++    # 5. Fail-closed when evaluate_granular_permissions raises
++    async def _boom(*_a: object, **_kw: object) -> set[str]:
++        msg = "db error"
++        raise RuntimeError(msg)
++
++    monkeypatch.setattr("kanban.api.v1.user_settings.evaluate_granular_permissions", _boom)
++    err_resp = await build_me_response(
++        req_direct, PrincipalContext(principal_id=member_id, workspace_id=ws_id)
++    )
++    err_me = json.loads(bytes(err_resp.body))
++    assert "CREATE_WORKSPACE" not in err_me["workspace_capabilities"]
++    assert err_me["workspace_permissions"] == []
++
++    # 6. Rate limiting on POST /api/v1/workspaces triggers 429 after 5 requests/hour
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as rl_client:
++        _, csrf_rl = await _login_and_elevate(
++            rl_client, session_service, db_session, admin_id, ws_id, aal_level=2
++        )
++        statuses: list[int] = []
++        for idx in range(6):
++            r = await rl_client.post(
++                "/api/v1/workspaces",
++                json={"name": f"RL {idx}", "slug": f"rl-{idx}-{uuid.uuid4().hex[:6]}"},
++                headers={CSRF_HEADER_NAME: csrf_rl},
++            )
++            statuses.append(r.status_code)
++        assert 429 in statuses
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 2031fb1f..ed5e11fc 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -162,7 +162,7 @@ def test_codebase_metrics_parity() -> None:
+     sql_up_files = list((ROOT_DIR / "database" / "migrations" / "sql").glob("*.up.sql"))
+     versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
+     alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
+-    assert len(sql_up_files) >= 89, f"Expected >=89 SQL up files, got {len(sql_up_files)}"
++    assert len(sql_up_files) >= 90, f"Expected >=90 SQL up files, got {len(sql_up_files)}"
+     assert len(alembic_files) == len(sql_up_files), (
+         f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
+     )
+@@ -180,14 +180,14 @@ def test_codebase_metrics_parity() -> None:
+ 
+     assert paths_count == 302
+     assert ops_count == 406
+-    assert schemas_count == 398
++    assert schemas_count == 399
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "93 SQLAlchemy 2.0 models" in readme_text
+-    assert "89 Alembic single-head migrations" in readme_text
++    assert "90 Alembic single-head migrations" in readme_text
+     assert "302" in readme_text
+     assert "406" in readme_text
+-    assert "398" in readme_text
++    assert "399" in readme_text
+ 
+ 
+ def test_wiki_manifest_synchronization() -> None:
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 4268c2ab..3f8ee429 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -8,6 +8,8 @@ import {
+   sanitizeSidebarState,
+   extractProjectKeyFromPath,
+   SIDEBAR_STORAGE_KEY,
++  canUserCreateWorkspace,
++  dedupeWorkspaces,
+ } from './Sidebar';
+ import { ShellPanelsProvider, registerShellPanel } from './shellPanels';
+ 
+@@ -496,7 +498,7 @@ describe('Sidebar', () => {
+ 
+     render(
+       <MemoryRouter initialEntries={['/']}>
+-        <Sidebar projectKey="KAN" projectName="kanban" modulesEnabled={true} />
++        <Sidebar user={{ is_server_admin: true }} projectKey="KAN" projectName="kanban" modulesEnabled={true} />
+       </MemoryRouter>,
+     );
+ 
+@@ -774,7 +776,7 @@ describe('Sidebar', () => {
+ 
+     render(
+       <MemoryRouter initialEntries={['/']}>
+-        <Sidebar />
++        <Sidebar user={{ is_server_admin: true }} />
+       </MemoryRouter>,
+     );
+ 
+@@ -876,6 +878,7 @@ describe('Sidebar', () => {
+     render(
+       <MemoryRouter initialEntries={['/projects/PRJ1/issues']}>
+         <Sidebar
++          user={{ is_server_admin: true }}
+           projectKey="PRJ1"
+           projectName="Project One"
+           modulesEnabled={true}
+@@ -1310,7 +1313,7 @@ describe('Sidebar', () => {
+ 
+     render(
+       <MemoryRouter initialEntries={['/']}>
+-        <Sidebar projectKey="KAN" projectName="kanban" />
++        <Sidebar user={{ is_server_admin: true }} projectKey="KAN" projectName="kanban" />
+       </MemoryRouter>,
+     );
+ 
+@@ -2316,3 +2319,267 @@ describe('Sidebar', () => {
+     vi.unstubAllGlobals();
+   });
+ });
++
++describe('KAN-576 workspace creation gating and dedupe', () => {
++  it('canUserCreateWorkspace fails closed and never grants on workspace admin alone', () => {
++    expect(canUserCreateWorkspace(null)).toBe(false);
++    expect(canUserCreateWorkspace(undefined)).toBe(false);
++    expect(canUserCreateWorkspace({})).toBe(false);
++    expect(canUserCreateWorkspace({ workspace_capabilities: ['CREATE_PROJECT'] })).toBe(false);
++    expect(canUserCreateWorkspace({ is_server_admin: false, workspace_permissions: [] })).toBe(false);
++    expect(canUserCreateWorkspace({ workspace_permissions: ['workspace:create'] })).toBe(true);
++    expect(canUserCreateWorkspace({ workspace_capabilities: ['CREATE_WORKSPACE'] })).toBe(true);
++    expect(canUserCreateWorkspace({ is_server_admin: true })).toBe(true);
++  });
++
++  it('dedupeWorkspaces merges by id and slug keeping is_current and rich icon metadata', () => {
++    const out = dedupeWorkspaces([
++      { id: 'a', name: 'Alpha', slug: 'alpha', icon_type: 'letters', role: 'VIEWER' },
++      { id: 'a', name: 'Alpha', slug: 'alpha', is_current: true, icon_type: 'emoji', icon_emoji: '🚀' },
++      { id: 'b', name: 'Beta', slug: 'beta', icon_type: 'image', icon_url: '/x.png' },
++      { id: 'b2', name: 'Beta', slug: 'BETA', icon_type: 'letters', is_current: true },
++      { id: 'c', name: 'Gamma', slug: 'gamma' },
++      { id: 'c', name: 'Gamma', slug: 'gamma', role: 'WORKSPACE_ADMIN' },
++      { id: 'd1', name: 'Default Workspace', slug: 'default' },
++      { id: 'd2', name: 'Default Workspace', slug: 'default-2', is_current: true },
++      { id: '', name: 'NoId', slug: '' },
++      { id: '', name: 'Default Workspace', slug: '' },
++    ]);
++    expect(out.map((w) => w.name)).toEqual(['Alpha', 'Beta', 'Gamma', 'Default Workspace', 'NoId']);
++    expect(out[0]).toMatchObject({ is_current: true, icon_type: 'emoji', icon_emoji: '🚀', role: 'VIEWER' });
++    expect(out[1]).toMatchObject({ is_current: true, icon_type: 'image', icon_url: '/x.png' });
++    expect(out[2]).toMatchObject({ role: 'WORKSPACE_ADMIN' });
++    expect(out[3]).toMatchObject({ is_current: true });
++  });
++
++  it('hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin', () => {
++    vi.spyOn(window, 'fetch').mockImplementation(() =>
++      Promise.resolve(new Response('[]', { status: 200 })),
++    );
++    const { unmount } = render(
++      <MemoryRouter>
++        <Sidebar user={{ is_workspace_admin: true, is_server_admin: false }} />
++      </MemoryRouter>,
++    );
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    expect(screen.getByTestId('sidebar-workspace-settings-option')).toBeDefined();
++    expect(screen.queryByTestId('sidebar-workspace-create-option')).toBeNull();
++    unmount();
++
++    render(
++      <MemoryRouter>
++        <Sidebar
++          user={{
++            is_workspace_admin: true,
++            is_server_admin: false,
++            workspace_permissions: ['workspace:create'],
++          }}
++        />
++      </MemoryRouter>,
++    );
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    expect(screen.getByTestId('sidebar-workspace-create-option')).toBeDefined();
++  });
++
++  it('covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks', async () => {
++    const validUuid = '018f1234-5678-7abc-8def-0123456789ab';
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces') && !url.includes('/switch')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([
++              { id: 'ws-1', name: 'Alpha', slug: 'alpha', is_current: true },
++              { id: 'ws-2', name: 'Beta', slug: 'beta', is_current: false },
++            ]),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [{ id: validUuid, identifier: 'KAN', name: 'Kanban', modules_enabled: true }],
++              has_more: false,
++            }),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
++    });
++
++    const onClose = vi.fn();
++    const { unmount } = render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <Sidebar
++          isOpen={true}
++          onClose={onClose}
++          projectKey="KAN"
++          projectName="Kanban"
++          user={{ is_workspace_admin: true }}
++        />
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-workspace-switcher-btn')).toBeDefined();
++    });
++
++    // Select workspace item while mobile isOpen=true -> calls onClose (via click and Enter)
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    const wsInput = screen.getByTestId('sidebar-workspace-combobox-input');
++    fireEvent.keyDown(wsInput, { key: 'ArrowDown' });
++    fireEvent.keyDown(wsInput, { key: 'Enter' });
++    expect(onClose).toHaveBeenCalled();
++
++    onClose.mockClear();
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    const betaOpt = await screen.findByRole('option', { name: /Beta/i });
++    fireEvent.click(betaOpt);
++    expect(onClose).toHaveBeenCalled();
++
++    // Select project item while mobile isOpen=true -> calls onClose
++    onClose.mockClear();
++    fireEvent.click(screen.getByTestId('sidebar-project-switcher-btn'));
++    const kanOpt = await screen.findByRole('option', { name: /Kanban/i });
++    fireEvent.click(kanOpt);
++    expect(onClose).toHaveBeenCalled();
++
++    // Access button on mobile with fetched project UUID (no projectId prop, no shellPanels)
++    onClose.mockClear();
++    const accessEvents: CustomEvent[] = [];
++    const onAccess = (ev: Event): void => {
++      accessEvents.push(ev as CustomEvent);
++    };
++    window.addEventListener('kb:open-access-inspector', onAccess);
++    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
++    expect(onClose).toHaveBeenCalled();
++    expect(accessEvents.length).toBe(1);
++    window.removeEventListener('kb:open-access-inspector', onAccess);
++
++    // Hotkey when document.activeElement is null/non-HTMLElement fallback & switching between open comboboxes
++    window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++    window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++
++    unmount();
++
++    // Cover desktop workspace select (isOpen=false), CreateProjectModal duplicate key branch,
++    // current workspace with empty slug fallback ('default'), analytics active path, and mobile hotkey open
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/projects') && init?.method === 'POST') {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ identifier: 'KAN', name: 'Kanban Dup' }),
++            { status: 201 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ items: [{ identifier: 'KAN', name: 'Kanban' }], has_more: false }),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/workspaces') && !url.includes('/switch')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([
++              { id: 'ws-cur', name: 'Slugless WS', slug: '', is_current: true },
++              { id: 'ws-2', name: 'Other WS', slug: 'other', is_current: false },
++            ]),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
++    });
++
++    const { unmount: u2 } = render(
++      <MemoryRouter initialEntries={['/projects/KAN/analytics']}>
++        <Sidebar projectKey="KAN" projectName="Kanban" user={{ is_workspace_admin: true }} />
++      </MemoryRouter>,
++    );
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-workspace-switcher-btn')).toBeDefined();
++      expect(screen.getByTestId('sidebar-analytics-KAN').getAttribute('aria-current')).toBe('page');
++    });
++    // Select workspace item when isOpen is undefined/false (click + Enter)
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    const wsInput2 = screen.getByTestId('sidebar-workspace-combobox-input');
++    fireEvent.keyDown(wsInput2, { key: 'ArrowDown' });
++    fireEvent.keyDown(wsInput2, { key: 'Enter' });
++
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    const otherOpt = await screen.findByRole('option', { name: /Other WS/i });
++    fireEvent.mouseDown(otherOpt);
++    fireEvent.click(otherOpt);
++
++    // Create project with duplicate identifier 'KAN' (hits exists===true)
++    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
++    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'KAN' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
++    await waitFor(() => {
++      expect(screen.queryByTestId('create-project-modal')).toBeNull();
++    });
++
++    // Also create a new project with omitted modules_enabled to cover `created.modules_enabled ?? true`
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/projects') && init?.method === 'POST') {
++        return Promise.resolve(
++          new Response(JSON.stringify({ identifier: 'NEWP', name: 'New Proj' }), { status: 201 }),
++        );
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [], has_more: false }), { status: 200 }));
++    });
++    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
++    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'New Proj' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
++    await waitFor(() => {
++      expect(screen.queryByTestId('create-project-modal')).toBeNull();
++    });
++
++    u2();
++
++    // Cover '/', transient project switcher toggle, and mobile suppressNextMobileAutoFocusRef
++    const origWidth = window.innerWidth;
++    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
++    const MobileWrapper = (): React.ReactElement => {
++      const [open, setOpen] = React.useState(false);
++      return (
++        <MemoryRouter initialEntries={['/']}>
++          <Sidebar
++            isOpen={open}
++            onRequestMobileOpen={() => {
++              setOpen(true);
++            }}
++            onClose={() => {
++              setOpen(false);
++            }}
++            user={{ is_workspace_admin: true }}
++          />
++        </MemoryRouter>
++      );
++    };
++    const { unmount: u3 } = render(<MobileWrapper />);
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
++    });
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
++    });
++    const projBtn = screen.queryByTestId('sidebar-project-switcher-btn');
++    if (projBtn) {
++      fireEvent.click(projBtn);
++      fireEvent.click(projBtn);
++    }
++    u3();
++    Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
++  });
++});
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 0562b7ff..41172ba4 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -99,9 +99,71 @@ export interface SidebarProps {
+     is_workspace_admin?: boolean | undefined;
+     workspace_role?: string | null | undefined;
+     workspace_capabilities?: string[] | null | undefined;
++    workspace_permissions?: string[] | null | undefined;
+   } | null | undefined;
+ }
+ 
++/** Fail-closed gate mirroring backend `workspace:create`; `is_workspace_admin` alone never grants. */
++export function canUserCreateWorkspace(
++  user:
++    | {
++        is_server_admin?: boolean | undefined;
++        workspace_capabilities?: string[] | null | undefined;
++        workspace_permissions?: string[] | null | undefined;
++      }
++    | null
++    | undefined,
++): boolean {
++  if (!user) {
++    return false;
++  }
++  return (
++    user.workspace_permissions?.includes('workspace:create') === true ||
++    user.workspace_capabilities?.includes('CREATE_WORKSPACE') === true ||
++    user.is_server_admin === true
++  );
++}
++
++/** Merge duplicate workspaces by id/slug, preserving `is_current` and non-letters icon metadata. */
++export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceNavData[] {
++  const result: WorkspaceNavData[] = [];
++  const byKey = new Map<string, number>();
++  for (const ws of items) {
++    const slugKey = ws.slug ? `slug:${ws.slug.toLowerCase()}` : '';
++    const idKey = ws.id ? `id:${ws.id}` : '';
++    const defaultNameKey = ws.name.toLowerCase() === 'default workspace' ? 'name:default workspace' : '';
++    const hit =
++      (idKey ? byKey.get(idKey) : undefined) ??
++      (slugKey ? byKey.get(slugKey) : undefined) ??
++      (defaultNameKey ? byKey.get(defaultNameKey) : undefined);
++    if (hit === undefined) {
++      result.push(ws);
++      const idx = result.length - 1;
++      if (idKey) byKey.set(idKey, idx);
++      if (slugKey) byKey.set(slugKey, idx);
++      if (defaultNameKey) byKey.set(defaultNameKey, idx);
++      continue;
++    }
++    const prev = result[hit];
++    /* v8 ignore next */
++    if (!prev) continue;
++    const prevRich = prev.icon_type !== undefined && prev.icon_type !== null && prev.icon_type !== 'letters';
++    const nextRich = ws.icon_type !== undefined && ws.icon_type !== null && ws.icon_type !== 'letters';
++    const base = !prevRich && nextRich ? ws : prev;
++    const other = base === prev ? ws : prev;
++    result[hit] = {
++      ...other,
++      ...base,
++      is_current: prev.is_current === true || ws.is_current === true,
++      role: base.role ?? other.role,
++    };
++    if (idKey) byKey.set(idKey, hit);
++    if (slugKey) byKey.set(slugKey, hit);
++    if (defaultNameKey) byKey.set(defaultNameKey, hit);
++  }
++  return result;
++}
++
+ export const SIDEBAR_STORAGE_KEY = 'kb.sidebar';
+ 
+ export function sanitizeSidebarState(value: string | null): 'open' | 'collapsed' {
+@@ -355,38 +417,24 @@ export function Sidebar({
+   }, [queryClient, navigateFn]);
+ 
+   const handleWorkspaceCreated = (created: CreatedWorkspace): void => {
+-    setWorkspaces((prev) => [
+-      ...prev,
+-      {
+-        id: created.id,
+-        name: created.name,
+-        slug: created.slug,
+-        is_current: false,
+-      },
+-    ]);
++    setWorkspaces((prev) =>
++      dedupeWorkspaces([
++        ...prev,
++        {
++          id: created.id,
++          name: created.name,
++          slug: created.slug,
++          is_current: false,
++        },
++      ]),
++    );
+     void handleSwitchWorkspace(created.id);
+   };
+ 
+-  const deduplicatedWorkspaces = useMemo<WorkspaceNavData[]>(() => {
+-    const seen = new Set<string>();
+-    const result: WorkspaceNavData[] = [];
+-    for (const ws of workspaces) {
+-      const slugKey = ws.slug ? ws.slug.toLowerCase() : '';
+-      const nameKey = ws.name ? ws.name.toLowerCase() : '';
+-      if (
+-        (ws.id && seen.has(`id:${ws.id}`)) ||
+-        (slugKey && seen.has(`slug:${slugKey}`)) ||
+-        (nameKey === 'default workspace' && seen.has('name:default workspace'))
+-      ) {
+-        continue;
+-      }
+-      if (ws.id) seen.add(`id:${ws.id}`);
+-      if (slugKey) seen.add(`slug:${slugKey}`);
+-      if (nameKey) seen.add(`name:${nameKey}`);
+-      result.push(ws);
+-    }
+-    return result;
+-  }, [workspaces]);
++  const deduplicatedWorkspaces = useMemo<WorkspaceNavData[]>(
++    () => dedupeWorkspaces(workspaces),
++    [workspaces],
++  );
+ 
+   const activeWorkspace = useMemo<ActiveWorkspaceInfo>(() => {
+     if (!queryClient) {
+@@ -569,7 +617,7 @@ export function Sidebar({
+     user?.is_server_admin === true ||
+     Boolean(user?.workspace_capabilities?.includes('ADMIN'));
+   const canCreateProject = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
+-  const canCreateWorkspace = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
++  const canCreateWorkspace = canUserCreateWorkspace(user);
+   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
+ 
+   // Toggle desktop collapsed state
+@@ -695,7 +743,7 @@ export function Sidebar({
+       workspaceLiveQuery.q.length > 0 &&
+       remoteWorkspaces !== null
+     ) {
+-      return remoteWorkspaces;
++      return dedupeWorkspaces(remoteWorkspaces);
+     }
+     return deduplicatedWorkspaces;
+   }, [deduplicatedWorkspaces, workspaceLiveQuery, remoteWorkspaces]);
+@@ -891,7 +939,7 @@ export function Sidebar({
+       })
+         .then((items) => {
+           if (!controller.signal.aborted) {
+-            setRemoteWorkspaces(items);
++            setRemoteWorkspaces(dedupeWorkspaces(items));
+           }
+         })
+         .catch(() => {
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index 975ba0e0..a5118a85 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -38,6 +38,7 @@ export interface TopbarUser {
+   is_workspace_admin?: boolean;
+   workspace_role?: string | null;
+   workspace_capabilities?: string[] | null;
++  workspace_permissions?: string[] | null | undefined;
+ }
+ 
+ export function resolveDisplayHandle(user?: TopbarUser | null): string {
+diff --git a/kanban/web/src/app/phase5CoverageBooster.test.tsx b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+index f5d7ebbb..a70b08e8 100644
+--- a/kanban/web/src/app/phase5CoverageBooster.test.tsx
++++ b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+@@ -1189,7 +1189,13 @@ describe('Phase 5 Branch Coverage Booster', () => {
+       const onClose = vi.fn();
+       render(
+         <MemoryRouter initialEntries={['/drafts']}>
+-          <Sidebar isOpen={true} onClose={onClose} projectKey="KAN" projectName="CustomName" />
++          <Sidebar
++            isOpen={true}
++            onClose={onClose}
++            projectKey="KAN"
++            projectName="CustomName"
++            user={{ is_server_admin: true }}
++          />
+         </MemoryRouter>,
+       );
+ 
+@@ -1873,7 +1879,13 @@ describe('Phase 5 Branch Coverage Booster', () => {
+       const onCloseSidebar = vi.fn();
+       const { unmount: uSidebar } = render(
+         <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+-          <Sidebar isOpen={true} onClose={onCloseSidebar} projectKey="KAN" projectName="kanban" />
++          <Sidebar
++            isOpen={true}
++            onClose={onCloseSidebar}
++            projectKey="KAN"
++            projectName="kanban"
++            user={{ is_server_admin: true }}
++          />
+         </MemoryRouter>,
+       );
+ 
+diff --git a/kanban/web/src/features/settings/personalSettingsApi.ts b/kanban/web/src/features/settings/personalSettingsApi.ts
+index 5764ad0d..6aec02c1 100644
+--- a/kanban/web/src/features/settings/personalSettingsApi.ts
++++ b/kanban/web/src/features/settings/personalSettingsApi.ts
+@@ -32,6 +32,7 @@ export interface UserProfileResponse {
+   is_project_admin?: boolean;
+   workspace_role?: string;
+   workspace_capabilities?: string[];
++  workspace_permissions?: string[];
+   has_local_password?: boolean;
+   aal_level?: number;
+   mfa_pending?: boolean;
+diff --git a/scripts/capture_kan576_screenshots.mjs b/scripts/capture_kan576_screenshots.mjs
+new file mode 100644
+index 00000000..a54151ea
+--- /dev/null
++++ b/scripts/capture_kan576_screenshots.mjs
+@@ -0,0 +1,71 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/** Zero-mock Playwright capture for KAN-576: Workspace Switcher for WORKSPACE_ADMIN vs SERVER_ADMIN. */
++import fs from 'node:fs';
++import path from 'node:path';
++
++let chromium;
++try {
++  ({ chromium } = await import(path.resolve('kanban/web/node_modules/@playwright/test/index.mjs')));
++} catch {
++  ({ chromium } = await import('@playwright/test'));
++}
++
++const PORT = process.env.KAN576_PORT || '18576';
++const BASE = `http://127.0.0.1:${PORT}`;
++const OUT = path.resolve('docs/qa/KAN-576/screenshots');
++fs.mkdirSync(OUT, { recursive: true });
++
++const ROLES = [
++  { id: 'workspace-admin', cookie: process.env.KAN576_WA_COOKIE, csrf: process.env.KAN576_WA_CSRF, expectCreate: false },
++  { id: 'server-admin', cookie: process.env.KAN576_SA_COOKIE, csrf: process.env.KAN576_SA_CSRF, expectCreate: true },
++];
++const VIEWS = [
++  { name: '1440x900-light', width: 1440, height: 900, theme: 'light', mobile: false },
++  { name: '1440x900-dark', width: 1440, height: 900, theme: 'dark', mobile: false },
++  { name: '390x844-mobile', width: 390, height: 844, theme: 'light', mobile: true },
++];
++
++const browser = await chromium.launch({ headless: true });
++try {
++  for (const role of ROLES) {
++    for (const v of VIEWS) {
++      const ctx = await browser.newContext({
++        viewport: { width: v.width, height: v.height },
++        colorScheme: v.theme,
++      });
++      await ctx.addCookies([
++        { name: 'kb_session', value: role.cookie, url: `${BASE}/`, httpOnly: true, sameSite: 'Lax' },
++        { name: 'kb_csrf', value: role.csrf, url: `${BASE}/`, sameSite: 'Lax' },
++      ]);
++      const page = await ctx.newPage();
++      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
++      await page.evaluate((t) => {
++        document.documentElement.dataset.theme = t;
++        localStorage.setItem('theme', t);
++      }, v.theme);
++      if (v.mobile) {
++        await page.getByRole('button', { name: 'Open navigation' }).click();
++      }
++      await page.getByTestId('sidebar-workspace-switcher-btn').click();
++      await page.getByTestId('sidebar-workspace-dropdown').waitFor({ state: 'visible', timeout: 15000 });
++      const createCount = await page.getByTestId('sidebar-workspace-create-option').count();
++      const settingsCount = await page.getByTestId('sidebar-workspace-settings-option').count();
++      const engineeringRows = await page.getByTestId('sidebar-workspace-dropdown').getByText('Engineering', { exact: true }).count();
++      console.log(`[${role.id} ${v.name}] create=${createCount} settings=${settingsCount} engineeringRows=${engineeringRows}`);
++      if ((createCount > 0) !== role.expectCreate) {
++        throw new Error(`${role.id}: create option visibility mismatch (${createCount})`);
++      }
++      if (settingsCount === 0) {
++        throw new Error(`${role.id}: Workspace Settings missing`);
++      }
++      if (engineeringRows !== 1) {
++        throw new Error(`${role.id}: duplicate workspace rows (${engineeringRows})`);
++      }
++      await page.screenshot({ path: path.join(OUT, `${role.id}-${v.name}.png`) });
++      await ctx.close();
++    }
++  }
++} finally {
++  await browser.close();
++}
+diff --git a/scripts/run_kan576_screenshot_flow.py b/scripts/run_kan576_screenshot_flow.py
+new file mode 100644
+index 00000000..a8db718e
+--- /dev/null
++++ b/scripts/run_kan576_screenshot_flow.py
+@@ -0,0 +1,176 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Zero-Mock Screenshot Orchestrator for KAN-576.
++
++Runs a real uvicorn ASGI server on 127.0.0.1:18576 against real Postgres with the built
++frontend and captures the Workspace Switcher for a WORKSPACE_ADMIN (multi-binding, no
++``workspace:create``) and a SERVER_ADMIN.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import os
++import subprocess
++import sys
++import time
++import uuid
++from typing import Any
++
++import asyncpg
++import httpx
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
++from sqlalchemy.orm import sessionmaker
++
++from kanban.auth.sessions.service import SessionService
++
++SOCKET_DIR = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++PORT = 18576
++DB_NAME = "kanban_live576"
++MIGRATOR_URL = f"postgresql+asyncpg://kanban_migrator@/{DB_NAME}?host={SOCKET_DIR}"
++APP_URL = f"postgresql+asyncpg://kanban_app@/{DB_NAME}?host={SOCKET_DIR}"
++SESSION_HMAC_KEY = b"s" * 32
++MASTER_KEK = b"k" * 32
++AUTH_PEPPER = b"p" * 32
++
++
++def _b64(b: bytes) -> str:
++    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
++
++
++async def _add_user(s: AsyncSession, ws_id: uuid.UUID, key: str, name: str, email: str) -> uuid.UUID:
++    p_id = uuid.uuid4()
++    await s.execute(
++        text(
++            "INSERT INTO principals (id, workspace_id, principal_type, status, display_name) "
++            "VALUES (:id, :ws, 'USER', 'ACTIVE', :n)"
++        ),
++        {"id": p_id, "ws": ws_id, "n": name},
++    )
++    await s.execute(
++        text("SELECT register_object('user'::object_kind, :ws, NULL, :k, :n, :p, :p)"),
++        {"ws": ws_id, "k": key, "n": name, "p": p_id},
++    )
++    await s.execute(
++        text(
++            "INSERT INTO users (id, object_type, principal_type, workspace_id, email) "
++            "VALUES (:id, 'user', 'USER', :ws, :e)"
++        ),
++        {"id": p_id, "ws": ws_id, "e": email},
++    )
++    return p_id
++
++
++async def prepare_database() -> dict[str, Any]:
++    """Create hermetic DB and seed one workspace admin and one server admin."""
++    conn = await asyncpg.connect(user="kanban_test", database="postgres", host=SOCKET_DIR)
++    try:
++        await conn.execute(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)')
++        await conn.execute(f'CREATE DATABASE "{DB_NAME}" TEMPLATE kanban_template')
++    finally:
++        await conn.close()
++
++    subprocess.run(  # noqa: S603
++        [sys.executable, "-m", "alembic", "-c", "database/alembic.ini", "upgrade", "head"],
++        env={**os.environ, "KANBAN_MIGRATOR_DATABASE_URL": MIGRATOR_URL},
++        check=True,
++    )
++
++    engine = create_async_engine(MIGRATOR_URL)
++    maker = sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
++    async with maker() as s:
++        ws_id = uuid.uuid4()
++        await s.execute(
++            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, 'engineering', 'Engineering')"),
++            {"id": ws_id},
++        )
++        ws2 = uuid.uuid4()
++        await s.execute(
++            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, 'design', 'Design')"),
++            {"id": ws2},
++        )
++        for w, n in ((ws_id, "Engineering"), (ws2, "Design")):
++            await s.execute(
++                text(
++                    "INSERT INTO workspace_settings (workspace_id, display_name, air_gap_mode) "
++                    "VALUES (:w, :n, false) ON CONFLICT (workspace_id) DO NOTHING"
++                ),
++                {"w": w, "n": n},
++            )
++        sa = await _add_user(s, ws_id, "server_admin", "Server Admin", "sa@kanban.local")
++        wa = await _add_user(s, ws_id, "ws_admin", "Workspace Admin", "wa@kanban.local")
++        await s.execute(
++            text(
++                "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type) VALUES "
++                "(:w, :sa, 'SERVER_ADMIN', 'server'), (:w, :sa, 'WORKSPACE_ADMIN', 'workspace'), "
++                "(:w, :wa, 'WORKSPACE_ADMIN', 'workspace'), "
++                "(:w, :wa, 'WORKSPACE_MEMBER', 'workspace'), "
++                "(:w, :wa, 'WORKSPACE_GUEST', 'workspace')"
++            ),
++            {"w": ws_id, "sa": sa, "wa": wa},
++        )
++        svc = SessionService(session_hmac_key=SESSION_HMAC_KEY)
++        out: dict[str, Any] = {}
++        for label, pid in (("wa", wa), ("sa", sa)):
++            issued = await svc.create_after_login(
++                s, principal_id=pid, workspace_id=ws_id, aal_level=2, remember_me=True
++            )
++            out[f"{label}_cookie"] = issued.cookie_val
++            out[f"{label}_csrf"] = issued.csrf_token
++        await s.commit()
++    await engine.dispose()
++    return out
++
++
++def main() -> None:
++    """Start uvicorn, run Playwright capture, clean up."""
++    seed = asyncio.run(prepare_database())
++    env = os.environ.copy()
++    env.update(
++        {
++            "KANBAN_DEPLOYMENT_MODE": "standalone",
++            "KB_BIND_HOST": "127.0.0.1",
++            "KB_BIND_PORT": str(PORT),
++            "KB_PUBLIC_ORIGIN": f"http://127.0.0.1:{PORT}",
++            "KANBAN_DATABASE_URL": APP_URL,
++            "KANBAN_MASTER_KEK": _b64(MASTER_KEK),
++            "KANBAN_AUTH_PEPPER": _b64(AUTH_PEPPER),
++            "KANBAN_SESSION_HMAC_KEY": _b64(SESSION_HMAC_KEY),
++            "KANBAN_MASTER_KEK_KID": "test-kid-1",
++            "KAN576_PORT": str(PORT),
++            "KAN576_WA_COOKIE": seed["wa_cookie"],
++            "KAN576_WA_CSRF": seed["wa_csrf"],
++            "KAN576_SA_COOKIE": seed["sa_cookie"],
++            "KAN576_SA_CSRF": seed["sa_csrf"],
++        }
++    )
++    with open("/tmp/uvicorn_kan576.log", "w", encoding="utf-8") as uv_log:
++        proc = subprocess.Popen(  # noqa: S603
++            [sys.executable, "-m", "uvicorn", "kanban.app:create_app", "--factory",
++             "--host", "127.0.0.1", "--port", str(PORT)],
++            env=env,
++            stdout=uv_log,
++            stderr=uv_log,
++        )
++        try:
++            for _ in range(60):
++                try:
++                    if httpx.get(f"http://127.0.0.1:{PORT}/api/v1/health", timeout=1.0).status_code == 200:
++                        break
++                except Exception:  # noqa: BLE001
++                    time.sleep(0.5)
++            else:
++                raise RuntimeError("Kanban server failed to become healthy")
++            subprocess.run(["node", "scripts/capture_kan576_screenshots.mjs"], env=env, check=True)  # noqa: S603, S607
++        finally:
++            proc.terminate()
++            try:
++                proc.wait(timeout=5)
++            except subprocess.TimeoutExpired:
++                proc.kill()
++
++
++if __name__ == "__main__":
++    main()

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2432",
-    "x-build-commit": "fa4fb65a6c43",
-    "x-openapi-bundle-hash": "746236b530a3347942aa167e805f2bf5e0284416b17a9bfd7710c091bed8a46b"
+    "version": "0.2.2455",
+    "x-build-commit": "583623cf1b0e",
+    "x-openapi-bundle-hash": "cfd7832f3d2323d72583bbab859041584887f9fa7e1e5c33cb8f941c6982b900"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -7088,7 +7088,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
               }
             }
           },
@@ -7134,7 +7136,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
               }
             }
           },
@@ -26757,7 +26761,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
               }
             }
           },
@@ -26794,7 +26800,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
               }
             }
           },
@@ -48959,6 +48967,145 @@
         ],
         "title": "UserPreferencesResponse",
         "description": "Response containing user preferences."
+      },
+      "UserProfileResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "principal_id": {
+            "type": "string",
+            "title": "Principal Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "handle": {
+            "type": "string",
+            "title": "Handle"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "is_server_admin": {
+            "type": "boolean",
+            "title": "Is Server Admin"
+          },
+          "is_workspace_admin": {
+            "type": "boolean",
+            "title": "Is Workspace Admin"
+          },
+          "is_project_admin": {
+            "type": "boolean",
+            "title": "Is Project Admin"
+          },
+          "workspace_role": {
+            "type": "string",
+            "enum": [
+              "SERVER_ADMIN",
+              "WORKSPACE_ADMIN",
+              "WORKSPACE_MEMBER",
+              "WORKSPACE_GUEST"
+            ],
+            "title": "Workspace Role"
+          },
+          "workspace_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Workspace Capabilities"
+          },
+          "workspace_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Workspace Permissions"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "has_local_password": {
+            "type": "boolean",
+            "title": "Has Local Password"
+          },
+          "aal_level": {
+            "type": "integer",
+            "title": "Aal Level"
+          },
+          "mfa_pending": {
+            "type": "boolean",
+            "title": "Mfa Pending"
+          },
+          "aal2_active": {
+            "type": "boolean",
+            "title": "Aal2 Active"
+          },
+          "aal2_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aal2 Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "principal_id",
+          "workspace_id",
+          "handle",
+          "username",
+          "display_name",
+          "is_server_admin",
+          "is_workspace_admin",
+          "is_project_admin",
+          "workspace_role",
+          "workspace_capabilities",
+          "timezone",
+          "has_local_password",
+          "aal_level",
+          "mfa_pending",
+          "aal2_active"
+        ],
+        "title": "UserProfileResponse",
+        "description": "Canonical user profile and workspace RBAC summary returned by `/api/v1/auth/me`."
       },
       "ValidationError": {
         "properties": {

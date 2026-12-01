@@ -38,6 +38,7 @@ export interface TopbarUser {
   is_workspace_admin?: boolean;
   workspace_role?: string | null;
   workspace_capabilities?: string[] | null;
+  workspace_permissions?: string[] | null | undefined;
 }
 
 export function resolveDisplayHandle(user?: TopbarUser | null): string {

@@ -32,6 +32,7 @@ export interface UserProfileResponse {
   is_project_admin?: boolean;
   workspace_role?: string;
   workspace_capabilities?: string[];
+  workspace_permissions?: string[];
   has_local_password?: boolean;
   aal_level?: number;
   mfa_pending?: boolean;

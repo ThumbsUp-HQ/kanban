@@ -23,7 +23,7 @@ from kanban.api.v1.auth_mfa import (
     enroll_totp,
     verify_mfa,
 )
-from kanban.api.v1.user_settings import build_me_response
+from kanban.api.v1.user_settings import UserProfileResponse, build_me_response
 from kanban.auth.sessions.cookies import (
     build_clear_cookie_header,
     build_clear_fallback_cookie_header,
@@ -231,7 +231,7 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
     return response
 
 
-@router.get("/me")
+@router.get("/me", response_model=UserProfileResponse)
 async def get_current_principal(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
