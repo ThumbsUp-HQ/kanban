@@ -1406,7 +1406,13 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             raise OAuth2Error(err, desc, 400)
 
         surface_url = f"{base_url}/mcp/{grant.surface}"
-        eff_target_resource = eff_resource or grant.resource or surface_url
+        raw_grant_resource = getattr(grant, "resource", None)
+        grant_resource = (
+            raw_grant_resource
+            if isinstance(raw_grant_resource, str) and raw_grant_resource
+            else None
+        )
+        eff_target_resource = eff_resource or grant_resource or surface_url
         if eff_resource:
             _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
             if t_ws_slug is None:
@@ -1416,8 +1422,11 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             else:
                 scope_tier = "workspace"
         else:
-            scope_tier = getattr(grant, "scope_tier", None) or (
-                "project" if grant.allowed_projects else "workspace"
+            raw_scope_tier = getattr(grant, "scope_tier", None)
+            scope_tier = (
+                raw_scope_tier
+                if isinstance(raw_scope_tier, str) and raw_scope_tier
+                else ("project" if grant.allowed_projects else "workspace")
             )
 
         # Mint new access token

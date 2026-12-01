@@ -491,14 +491,27 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
     """Condition A: User Agent (personal_user kb_agt_ PAT), Unscoped Global Key -> /mcp/agent.
 
     Verifies:
-    1. tools/list shows exactly 9 official agent tools.
+    1. tools/list filters by capability_mask: mask=7 -> 6 VIEW|COMMENT|EDIT tools, mask=31 -> all 10 tools.
     2. search_tickets and disposable CRUD on QAUSR1 succeed.
     3. Accessing private/unauthorized project returns NOT_FOUND anti-enumeration.
     """
-    client, _calls, _cache = _build_matrix_test_env()
+    full_mask_token = "kb_agt_user_global_pat_full_00000000001"
+    client, _calls, _cache = _build_matrix_test_env(
+        custom_tokens={
+            full_mask_token: {
+                "active": True,
+                "principal_id": "00000000-0000-0000-0000-000000000001",
+                "owner_kind": "personal_user",
+                "token_kind": "api_key",
+                "scope_tier": "global",
+                "scopes": ["agent:read", "agent:write"],
+                "capability_mask": 31,
+            }
+        }
+    )
     headers = {"Authorization": "Bearer kb_agt_user_global_pat_0000000000000001"}
 
-    # 1. Initialize session on /mcp/agent
+    # 1. Initialize session on /mcp/agent (capability_mask=7)
     init_resp = await client.post(
         "/mcp/agent",
         headers=headers,
@@ -514,7 +527,7 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
     assert session_id is not None
     qa_contract_recorder.record("condition_a_initialize", init_resp.request, init_resp)
 
-    # 2. tools/list shows exactly 10 agent tools
+    # 2a. tools/list with capability_mask=7 shows exactly 6 VIEW|COMMENT|EDIT tools
     sess_headers = {**headers, "mcp-session-id": session_id}
     list_resp = await client.post(
         "/mcp/agent",
@@ -524,7 +537,41 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
     assert list_resp.status_code == 200
     tools_list = list_resp.json()["result"]["tools"]
     tool_names = [t["name"] for t in tools_list]
-    expected_tools = [
+    expected_mask7_tools = [
+        "search_tickets",
+        "read_ticket",
+        "create_ticket",
+        "update_ticket",
+        "add_comment",
+        "update_workpad",
+    ]
+    assert len(tool_names) == 6
+    assert sorted(tool_names) == sorted(expected_mask7_tools)
+    qa_contract_recorder.record("condition_a_tools_list", list_resp.request, list_resp)
+
+    # 2b. tools/list with capability_mask=31 shows all 10 agent tools
+    full_headers = {"Authorization": f"Bearer {full_mask_token}"}
+    full_init = await client.post(
+        "/mcp/agent",
+        headers=full_headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "initialize",
+            "params": {"protocolVersion": PROTOCOL_VERSION},
+        },
+    )
+    assert full_init.status_code == 200
+    full_sess_id = full_init.headers.get("mcp-session-id")
+    assert full_sess_id is not None
+    full_list_resp = await client.post(
+        "/mcp/agent",
+        headers={**full_headers, "mcp-session-id": full_sess_id},
+        json={"jsonrpc": "2.0", "id": 11, "method": "tools/list"},
+    )
+    assert full_list_resp.status_code == 200
+    full_tool_names = [t["name"] for t in full_list_resp.json()["result"]["tools"]]
+    expected_all_tools = [
         "search_tickets",
         "read_ticket",
         "create_ticket",
@@ -536,9 +583,8 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
         "link_objects",
         "update_workpad",
     ]
-    assert len(tool_names) == 10
-    assert sorted(tool_names) == sorted(expected_tools)
-    qa_contract_recorder.record("condition_a_tools_list", list_resp.request, list_resp)
+    assert len(full_tool_names) == 10
+    assert sorted(full_tool_names) == sorted(expected_all_tools)
 
     # 3. search_tickets succeeds
     search_resp = await client.post(

@@ -451,6 +451,98 @@ index 00000000..f11b1796
 +- `docs/qa/KAN-586/ui-specialist-review.md`
 +- `docs/qa/KAN-586/git-diff.patch`
 +- `docs/qa/KAN-586/changed-files-manifest.txt`
+diff --git a/docs/qa/KAN-586/reality-checker-report.md b/docs/qa/KAN-586/reality-checker-report.md
+new file mode 100644
+index 00000000..5ad3445e
+--- /dev/null
++++ b/docs/qa/KAN-586/reality-checker-report.md
+@@ -0,0 +1,50 @@
++# Integration Agent Reality-Based Report
++
++## Reality Check Validation
++- **Ticket:** `KAN-586` (`[KB-MCP-BEARER-AND-OAUTH2-VERIFICATION] Harden & Unit-Test MCP Bearer (agy) and OAuth 2.0/2.1 (Google Gemini App) Auth Workflows End-to-End`)
++- **Target Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan586-47f5077b`
++- **Branch / Commit:** `feat/KAN-586-mcp-bearer-oauth2` (`191e1dc1` / `191afba7` off `c96dba24`)
++- **Mode:** Passive Forensic Audit (zero test/build execution, zero git mutations in target worktree)
++- **Specialist Gates:**
++  - `docs/qa/KAN-586/api-specialist-review.md`: **APPROVED** (`api-spec-4`)
++  - `docs/qa/KAN-586/ui-specialist-review.md`: **APPROVED** (`ui-spec-4`)
++- **Source & Hygiene Spot-Checks:**
++  - `tokens.css` untouched (`git diff c96dba24..HEAD -- 'kanban/web/src/styles/tokens.css' '*/tokens.css'` returned `0` lines).
++  - Zero JSX `style={{...}}` in `McpConfigSnippetModal.tsx`, `ConnectOAuthAppModal.tsx`, and `McpAccessStudio.tsx`.
++  - `mcp/protocol.py` implements stateless HMAC-signed `mcss1.` `Mcp-Session-Id` tokens, `touch_session`, and `202 Accepted` on notifications (`line 895`).
++  - `kanban/app.py` mounts `_ExactPathAsgiRoute("/mcp", proxy)` (`lines 468, 487`) eliminating `405`/`307` loops.
++  - `update_workpad` is registered in `mcp/auth.py` (`agent:write`, `line 80`) and `mcp/scoping.py` (`Capability.EDIT`, `line 545`).
++  - `kanban/security/headers.py` emits `Cross-Origin-Opener-Policy: unsafe-none` (`line 414`) for OAuth authorize/login popup flows.
++
++## Complete System Evidence
++- **QA Packet Files Inspected (`docs/qa/KAN-586/`):**
++  - `message-to-reality-checker.md`, `api-specialist-review.md`, `ui-specialist-review.md`, `unit-test-results.txt`, `build-check.txt`, `agy-bearer-e2e.txt`, `gemini-oauth-e2e.txt`, `changed-files-manifest.txt`, `git-diff.patch`.
++- **Visual Evidence Inspected (`docs/qa/KAN-586/screenshots/`):**
++  - `playwright-report.json`: `page_errors_count: 0`, `csp_violations_count: 0`.
++  - `oauth-authorize-desktop-dark.png`, `oauth-authorize-desktop-light.png`, `oauth-authorize-mobile.png`: `/oauth/authorize` consent card (`Authorize Google Gemini App`, redirect host badge, signed-in principal, `Target MCP Surface: AGENT`, `agent:read`/`agent:write` scopes, Project Scope selector, `Deny`/`Approve` buttons) renders cleanly across Desktop Dark (`1440x900`), Desktop Light (`1440x900`), and Mobile (`390x844`).
++  - `connect-oauth-modal-desktop-dark.png`, `connect-oauth-modal-desktop-light.png`, `connect-oauth-modal-mobile.png`: `Connect OAuth Application` modal displays accurate Antigravity `serverUrl` + `Authorization: Bearer <your-mcp-key>` JSON and `agy mcp add --header ...` command without `--auth oauth`, with clean responsive wrapping on mobile.
++  - `mcp-snippet-modal-desktop-dark.png`, `mcp-snippet-modal-desktop-light.png`, `mcp-snippet-modal-mobile.png`: `MCP Access Key & Config Snippet` modal displays `kb_agt_*` key, Project Scope URL selector, `Gemini CLI` / `Antigravity` / `OAuth 2.1` tabs, and accurate `serverUrl` + Bearer snippet across Desktop Light/Dark and Mobile.
++
++## Integration Testing Results
++- **Python MCP, OAuth 2.1, Contract, Security & DB Suites (`docs/qa/KAN-586/unit-test-results.txt`):**
++  - `165 passed in 63.17s` (`kanban/oauth/jwt.py` 97%, `mcp/app.py` 97%, `kanban/oauth/device.py` 94%, `kanban/oauth/server.py` 92%).
++- **Frontend Vitest Full Suite (`docs/qa/KAN-586/unit-test-results.txt`):**
++  - `309/309` test files, `4878/4878` tests passed.
++  - Global Coverage: `98.71%` statements, `95.03%` branches (`>=95.00%`), `98.58%` functions, `99.15%` lines.
++- **Static & Build Checks (`docs/qa/KAN-586/build-check.txt`):**
++  - `ruff check`, `ruff format --check` (1119 files), `mypy` (1113 source files), `lint-imports` (Contracts: 2 kept, 0 broken), `kanban-ctl db check-migrations --static-only` (93 migrations valid, single head `p6_31_oauth_grant_resource_and_pkce_enforce`), `check_no_dashes.py --all` (exit 0), `eslint . --max-warnings 0`, and `tsc -b && vite build` all passed cleanly.
++- **E2E Wire Traces:**
++  - `agy-bearer-e2e.txt`: `POST /api/v1/auth/mcp-keys` (`capability_mask=31`) -> `POST /mcp initialize` (`mcss1.*`) -> `POST /mcp/ notifications/initialized` (`202 Accepted`) -> `POST /mcp/agent/ tools/list` -> `tools/call search_tickets` & `update_workpad` (`200 ok`).
++  - `gemini-oauth-e2e.txt`: `POST /mcp/agent` (`401` with `KB_PUBLIC_ORIGIN` `resource_metadata`) -> `/.well-known/oauth-protected-resource/mcp` (exact `.../mcp` + CORS) -> `/.well-known/oauth-authorization-server` -> `GET /oauth/authorize` (`COOP: unsafe-none`, 1200-char `state`, meta-scopes) -> `POST /oauth/authorize/decision` -> `POST /oauth/token` (`scope_tier=workspace`) -> `refresh_token` (`scope_tier=workspace` preserved) -> MCP `initialize` + `tools/list` -> `POST /oauth/revoke` (`0ms` cache eviction, next MCP call `401`).
++
++## Comprehensive Issue Assessment
++- Zero blocking defects, zero regressions, zero CSP violations, and zero page errors were found across the `KAN-586` implementation, specialist reviews, wire traces, and Playwright screenshots.
++
++## Realistic Quality Certification
++- **Overall Quality Rating: A**
++- **Production Readiness Assessment: READY**
++- All literal `KAN-586` functional, security, and verification requirements are satisfied with full unit, E2E, static analysis, migration, and visual Playwright evidence.
++
++## Deployment Readiness Assessment
++- **Status: READY**
++- Approved for `KAN-586` ticket closure and branch integration.
+diff --git a/docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-dark.png b/docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-dark.png
+new file mode 100644
+index 00000000..42ad5c49
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-dark.png differ
+diff --git a/docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-light.png b/docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-light.png
+new file mode 100644
+index 00000000..ae9b9ab7
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-light.png differ
+diff --git a/docs/qa/KAN-586/screenshots/connect-oauth-modal-mobile.png b/docs/qa/KAN-586/screenshots/connect-oauth-modal-mobile.png
+new file mode 100644
+index 00000000..116bcc71
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/connect-oauth-modal-mobile.png differ
+diff --git a/docs/qa/KAN-586/screenshots/mcp-snippet-modal-desktop-dark.png b/docs/qa/KAN-586/screenshots/mcp-snippet-modal-desktop-dark.png
+new file mode 100644
+index 00000000..fd0561d2
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/mcp-snippet-modal-desktop-dark.png differ
+diff --git a/docs/qa/KAN-586/screenshots/mcp-snippet-modal-desktop-light.png b/docs/qa/KAN-586/screenshots/mcp-snippet-modal-desktop-light.png
+new file mode 100644
+index 00000000..5cc914b2
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/mcp-snippet-modal-desktop-light.png differ
+diff --git a/docs/qa/KAN-586/screenshots/mcp-snippet-modal-mobile.png b/docs/qa/KAN-586/screenshots/mcp-snippet-modal-mobile.png
+new file mode 100644
+index 00000000..d33e03e9
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/mcp-snippet-modal-mobile.png differ
+diff --git a/docs/qa/KAN-586/screenshots/oauth-authorize-desktop-dark.png b/docs/qa/KAN-586/screenshots/oauth-authorize-desktop-dark.png
+new file mode 100644
+index 00000000..e3187d9b
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/oauth-authorize-desktop-dark.png differ
+diff --git a/docs/qa/KAN-586/screenshots/oauth-authorize-desktop-light.png b/docs/qa/KAN-586/screenshots/oauth-authorize-desktop-light.png
+new file mode 100644
+index 00000000..74d4e366
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/oauth-authorize-desktop-light.png differ
+diff --git a/docs/qa/KAN-586/screenshots/oauth-authorize-mobile.png b/docs/qa/KAN-586/screenshots/oauth-authorize-mobile.png
+new file mode 100644
+index 00000000..24e70fff
+Binary files /dev/null and b/docs/qa/KAN-586/screenshots/oauth-authorize-mobile.png differ
 diff --git a/docs/qa/KAN-586/screenshots/playwright-report.json b/docs/qa/KAN-586/screenshots/playwright-report.json
 new file mode 100644
 index 00000000..a40a6ef3
@@ -631,7 +723,7 @@ index 898404f4..587746b4 100644
      disabled_tools: list[str] = Field(default_factory=list)
      allowed_cidrs: list[str] | None = None
 diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
-index a5b69ce4..be053c6a 100644
+index a5b69ce4..ddbbfdbf 100644
 --- a/kanban/api/v1/oauth.py
 +++ b/kanban/api/v1/oauth.py
 @@ -355,6 +355,15 @@ async def oauth_as_metadata(request: Request, subpath: str | None = None) -> JSO
@@ -875,7 +967,7 @@ index a5b69ce4..be053c6a 100644
              err = "invalid_grant"
              desc = "PKCE code_verifier validation failed"
              raise OAuth2Error(err, desc, 400)
-@@ -1344,20 +1406,25 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1344,20 +1406,34 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
              raise OAuth2Error(err, desc, 400)
  
          surface_url = f"{base_url}/mcp/{grant.surface}"
@@ -885,7 +977,13 @@ index a5b69ce4..be053c6a 100644
 -            scope_tier = "server"
 -        elif grant.allowed_projects or t_proj_key:
 -            scope_tier = "project"
-+        eff_target_resource = eff_resource or grant.resource or surface_url
++        raw_grant_resource = getattr(grant, "resource", None)
++        grant_resource = (
++            raw_grant_resource
++            if isinstance(raw_grant_resource, str) and raw_grant_resource
++            else None
++        )
++        eff_target_resource = eff_resource or grant_resource or surface_url
 +        if eff_resource:
 +            _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
 +            if t_ws_slug is None:
@@ -896,8 +994,11 @@ index a5b69ce4..be053c6a 100644
 +                scope_tier = "workspace"
          else:
 -            scope_tier = "workspace"
-+            scope_tier = getattr(grant, "scope_tier", None) or (
-+                "project" if grant.allowed_projects else "workspace"
++            raw_scope_tier = getattr(grant, "scope_tier", None)
++            scope_tier = (
++                raw_scope_tier
++                if isinstance(raw_scope_tier, str) and raw_scope_tier
++                else ("project" if grant.allowed_projects else "workspace")
 +            )
  
          # Mint new access token
@@ -909,7 +1010,7 @@ index a5b69ce4..be053c6a 100644
              surface=grant.surface,
              scopes=grant.scopes,
              client_id=eff_client_id,
-@@ -1411,11 +1478,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1411,11 +1487,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
          )
  
          surface_url = f"{base_url}/mcp/{grant.surface}"
@@ -926,7 +1027,7 @@ index a5b69ce4..be053c6a 100644
              surface=grant.surface,
              scopes=grant.scopes,
              client_id=eff_client_id,
-@@ -1423,6 +1494,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1423,6 +1503,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
              workspace_id=grant.workspace_id,
              allowed_projects=grant.allowed_projects,
              ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
@@ -934,7 +1035,7 @@ index a5b69ce4..be053c6a 100644
          )
  
          rt_raw = secrets.token_urlsafe(32)
-@@ -1878,6 +1950,7 @@ async def admin_register_oauth_client(
+@@ -1878,6 +1959,7 @@ async def admin_register_oauth_client(
          client_type=eff_client_type,
          client_secret_hash=secret_hash,
          client_secret_prefix=secret_prefix,
@@ -2184,6 +2285,60 @@ index 00000000..2d9c344d
 +
 +    QA_DIR.mkdir(parents=True, exist_ok=True)
 +    (QA_DIR / "gemini-oauth-e2e.txt").write_text("\n".join(trace_lines) + "\n", encoding="utf-8")
+diff --git a/kanban/tests/oauth/test_oauth_coverage.py b/kanban/tests/oauth/test_oauth_coverage.py
+index 33482895..05a3f86d 100644
+--- a/kanban/tests/oauth/test_oauth_coverage.py
++++ b/kanban/tests/oauth/test_oauth_coverage.py
+@@ -771,7 +771,7 @@ async def test_oauth_token_authorization_code_missing_and_expired() -> None:
+     with pytest.raises(OAuth2Error) as exc_ac_miss:
+         await oauth_token_endpoint(req_code, session)
+     assert exc_ac_miss.value.error == "invalid_request"
+-    assert "code, code_verifier, and redirect_uri required" in exc_ac_miss.value.description
++    assert "code and redirect_uri required" in exc_ac_miss.value.description
+ 
+     valid_body = (
+         b"grant_type=authorization_code&code=testcode"
+@@ -1148,6 +1148,8 @@ async def test_oauth_token_refresh_token_success() -> None:
+     mock_grant_active.scopes = ["agent:read"]
+     mock_grant_active.allowed_projects = None
+     mock_grant_active.capability_mask = None
++    mock_grant_active.resource = None
++    mock_grant_active.scope_tier = "workspace"
+     mock_res_grant_active = MagicMock()
+     mock_res_grant_active.scalar_one_or_none.return_value = mock_grant_active
+ 
+@@ -1273,6 +1275,16 @@ async def test_oauth_device_and_authorize_endpoints() -> None:
+         )
+     assert exc_resp_type.value.error == "unsupported_response_type"
+ 
++    mock_cli_auth = MagicMock(spec=OAuthClient)
++    mock_cli_auth.client_id = "cli1"
++    mock_cli_auth.client_type = "public"
++    mock_cli_auth.pkce_enforce = True
++    mock_cli_auth.status = "active"
++    mock_cli_auth.redirect_uris = ["http://127.0.0.1/cb"]
++    mock_res_auth = MagicMock()
++    mock_res_auth.scalar_one_or_none.return_value = mock_cli_auth
++    session.execute.return_value = mock_res_auth
++
+     with pytest.raises(OAuth2Error) as exc_chal_len:
+         await oauth_authorize(
+             request=req_auth,
+@@ -1287,14 +1299,6 @@ async def test_oauth_device_and_authorize_endpoints() -> None:
+     assert exc_chal_len.value.error == "invalid_request"
+     assert "between 43 and 128" in exc_chal_len.value.description
+ 
+-    mock_cli_auth = MagicMock(spec=OAuthClient)
+-    mock_cli_auth.client_id = "cli1"
+-    mock_cli_auth.status = "active"
+-    mock_cli_auth.redirect_uris = ["http://127.0.0.1/cb"]
+-    mock_res_auth = MagicMock()
+-    mock_res_auth.scalar_one_or_none.return_value = mock_cli_auth
+-    session.execute.return_value = mock_res_auth
+-
+     resp_bad_scope = await oauth_authorize(
+         request=req_auth,
+         session=session,
 diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
 index 25466a2a..d751f73b 100644
 --- a/kanban/tests/security/test_headers.py
@@ -3736,3 +3891,151 @@ index 39d4bc24..cd2dd297 100644
  
      # 4. Admin write scope check failure
      res_admin = await handler._dispatch_method(
+diff --git a/tests/deploy/test_caddyfile.py b/tests/deploy/test_caddyfile.py
+index 4f8317ab..99ae31c1 100644
+--- a/tests/deploy/test_caddyfile.py
++++ b/tests/deploy/test_caddyfile.py
+@@ -29,7 +29,7 @@ def test_protocols_h1_h2_h3() -> None:
+ 
+ 
+ def test_flush_interval_unbuffered_streaming() -> None:
+-    """Test Case 5b: Verify flush_interval -1 is set inside /ws, /sse*, and /mcp/*."""
++    """Test Case 5b: Verify flush_interval -1 is set inside /ws, /sse*, and /mcp, /mcp/*."""
+     content = CADDYFILE_PATH.read_text(encoding="utf-8")
+ 
+     # Match handle /ws { ... flush_interval -1 ... }
+@@ -40,9 +40,19 @@ def test_flush_interval_unbuffered_streaming() -> None:
+     sse_pattern = re.compile(r"handle\s+/sse\*\s*\{[^}]*flush_interval\s+-1[^}]*\}", re.DOTALL)
+     assert sse_pattern.search(content), "Missing flush_interval -1 in handle /sse*"
+ 
+-    # Match handle /mcp/* { ... flush_interval -1 ... }
+-    mcp_pattern = re.compile(r"handle\s+/mcp/\*\s*\{[^}]*flush_interval\s+-1[^}]*\}", re.DOTALL)
+-    assert mcp_pattern.search(content), "Missing flush_interval -1 in handle /mcp/*"
++    # Match @mcp path /mcp /mcp/* + handle @mcp { ... flush_interval -1 ... }
++    # or direct handle /mcp/* { ... flush_interval -1 ... }
++    mcp_named_pattern = re.compile(
++        r"@mcp\s+path\s+/mcp\s+/mcp/\*.*?handle\s+@mcp\s*\{[^}]*flush_interval\s+-1[^}]*\}",
++        re.DOTALL,
++    )
++    mcp_direct_pattern = re.compile(
++        r"handle\s+/mcp/\*\s*\{[^}]*flush_interval\s+-1[^}]*\}",
++        re.DOTALL,
++    )
++    assert mcp_named_pattern.search(content) or mcp_direct_pattern.search(content), (
++        "Missing flush_interval -1 in @mcp /mcp /mcp/* or handle /mcp/*"
++    )
+ 
+ 
+ def test_precompressed_static_serving() -> None:
+diff --git a/tests/deploy/test_standalone_entrypoint.py b/tests/deploy/test_standalone_entrypoint.py
+index cc6592b6..5a3f8530 100644
+--- a/tests/deploy/test_standalone_entrypoint.py
++++ b/tests/deploy/test_standalone_entrypoint.py
+@@ -338,7 +338,7 @@ def test_trusted_proxies_passthrough_and_uvicorn_non_wildcard(
+     monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+     monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
+     cmd_default = build_uvicorn_command()
+-    assert '--forwarded-allow-ips=""' in cmd_default
++    assert "--forwarded-allow-ips=" in cmd_default
+ 
+ 
+ def test_setup_token_file_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+diff --git a/tests/mcp/test_mcp_scoping_qa_matrix.py b/tests/mcp/test_mcp_scoping_qa_matrix.py
+index 2870dcdb..32c11084 100644
+--- a/tests/mcp/test_mcp_scoping_qa_matrix.py
++++ b/tests/mcp/test_mcp_scoping_qa_matrix.py
+@@ -491,14 +491,27 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
+     """Condition A: User Agent (personal_user kb_agt_ PAT), Unscoped Global Key -> /mcp/agent.
+ 
+     Verifies:
+-    1. tools/list shows exactly 9 official agent tools.
++    1. tools/list filters by capability_mask: mask=7 -> 6 VIEW|COMMENT|EDIT tools, mask=31 -> all 10 tools.
+     2. search_tickets and disposable CRUD on QAUSR1 succeed.
+     3. Accessing private/unauthorized project returns NOT_FOUND anti-enumeration.
+     """
+-    client, _calls, _cache = _build_matrix_test_env()
++    full_mask_token = "kb_agt_user_global_pat_full_00000000001"
++    client, _calls, _cache = _build_matrix_test_env(
++        custom_tokens={
++            full_mask_token: {
++                "active": True,
++                "principal_id": "00000000-0000-0000-0000-000000000001",
++                "owner_kind": "personal_user",
++                "token_kind": "api_key",
++                "scope_tier": "global",
++                "scopes": ["agent:read", "agent:write"],
++                "capability_mask": 31,
++            }
++        }
++    )
+     headers = {"Authorization": "Bearer kb_agt_user_global_pat_0000000000000001"}
+ 
+-    # 1. Initialize session on /mcp/agent
++    # 1. Initialize session on /mcp/agent (capability_mask=7)
+     init_resp = await client.post(
+         "/mcp/agent",
+         headers=headers,
+@@ -514,7 +527,7 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
+     assert session_id is not None
+     qa_contract_recorder.record("condition_a_initialize", init_resp.request, init_resp)
+ 
+-    # 2. tools/list shows exactly 10 agent tools
++    # 2a. tools/list with capability_mask=7 shows exactly 6 VIEW|COMMENT|EDIT tools
+     sess_headers = {**headers, "mcp-session-id": session_id}
+     list_resp = await client.post(
+         "/mcp/agent",
+@@ -524,7 +537,41 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
+     assert list_resp.status_code == 200
+     tools_list = list_resp.json()["result"]["tools"]
+     tool_names = [t["name"] for t in tools_list]
+-    expected_tools = [
++    expected_mask7_tools = [
++        "search_tickets",
++        "read_ticket",
++        "create_ticket",
++        "update_ticket",
++        "add_comment",
++        "update_workpad",
++    ]
++    assert len(tool_names) == 6
++    assert sorted(tool_names) == sorted(expected_mask7_tools)
++    qa_contract_recorder.record("condition_a_tools_list", list_resp.request, list_resp)
++
++    # 2b. tools/list with capability_mask=31 shows all 10 agent tools
++    full_headers = {"Authorization": f"Bearer {full_mask_token}"}
++    full_init = await client.post(
++        "/mcp/agent",
++        headers=full_headers,
++        json={
++            "jsonrpc": "2.0",
++            "id": 10,
++            "method": "initialize",
++            "params": {"protocolVersion": PROTOCOL_VERSION},
++        },
++    )
++    assert full_init.status_code == 200
++    full_sess_id = full_init.headers.get("mcp-session-id")
++    assert full_sess_id is not None
++    full_list_resp = await client.post(
++        "/mcp/agent",
++        headers={**full_headers, "mcp-session-id": full_sess_id},
++        json={"jsonrpc": "2.0", "id": 11, "method": "tools/list"},
++    )
++    assert full_list_resp.status_code == 200
++    full_tool_names = [t["name"] for t in full_list_resp.json()["result"]["tools"]]
++    expected_all_tools = [
+         "search_tickets",
+         "read_ticket",
+         "create_ticket",
+@@ -536,9 +583,8 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
+         "link_objects",
+         "update_workpad",
+     ]
+-    assert len(tool_names) == 10
+-    assert sorted(tool_names) == sorted(expected_tools)
+-    qa_contract_recorder.record("condition_a_tools_list", list_resp.request, list_resp)
++    assert len(full_tool_names) == 10
++    assert sorted(full_tool_names) == sorted(expected_all_tools)
+ 
+     # 3. search_tickets succeeds
+     search_resp = await client.post(

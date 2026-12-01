@@ -29,7 +29,7 @@ def test_protocols_h1_h2_h3() -> None:
 
 
 def test_flush_interval_unbuffered_streaming() -> None:
-    """Test Case 5b: Verify flush_interval -1 is set inside /ws, /sse*, and /mcp/*."""
+    """Test Case 5b: Verify flush_interval -1 is set inside /ws, /sse*, and /mcp, /mcp/*."""
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
 
     # Match handle /ws { ... flush_interval -1 ... }
@@ -40,9 +40,19 @@ def test_flush_interval_unbuffered_streaming() -> None:
     sse_pattern = re.compile(r"handle\s+/sse\*\s*\{[^}]*flush_interval\s+-1[^}]*\}", re.DOTALL)
     assert sse_pattern.search(content), "Missing flush_interval -1 in handle /sse*"
 
-    # Match handle /mcp/* { ... flush_interval -1 ... }
-    mcp_pattern = re.compile(r"handle\s+/mcp/\*\s*\{[^}]*flush_interval\s+-1[^}]*\}", re.DOTALL)
-    assert mcp_pattern.search(content), "Missing flush_interval -1 in handle /mcp/*"
+    # Match @mcp path /mcp /mcp/* + handle @mcp { ... flush_interval -1 ... }
+    # or direct handle /mcp/* { ... flush_interval -1 ... }
+    mcp_named_pattern = re.compile(
+        r"@mcp\s+path\s+/mcp\s+/mcp/\*.*?handle\s+@mcp\s*\{[^}]*flush_interval\s+-1[^}]*\}",
+        re.DOTALL,
+    )
+    mcp_direct_pattern = re.compile(
+        r"handle\s+/mcp/\*\s*\{[^}]*flush_interval\s+-1[^}]*\}",
+        re.DOTALL,
+    )
+    assert mcp_named_pattern.search(content) or mcp_direct_pattern.search(content), (
+        "Missing flush_interval -1 in @mcp /mcp /mcp/* or handle /mcp/*"
+    )
 
 
 def test_precompressed_static_serving() -> None:

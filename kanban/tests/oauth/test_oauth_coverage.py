@@ -771,7 +771,7 @@ async def test_oauth_token_authorization_code_missing_and_expired() -> None:
     with pytest.raises(OAuth2Error) as exc_ac_miss:
         await oauth_token_endpoint(req_code, session)
     assert exc_ac_miss.value.error == "invalid_request"
-    assert "code, code_verifier, and redirect_uri required" in exc_ac_miss.value.description
+    assert "code and redirect_uri required" in exc_ac_miss.value.description
 
     valid_body = (
         b"grant_type=authorization_code&code=testcode"
@@ -1148,6 +1148,8 @@ async def test_oauth_token_refresh_token_success() -> None:
     mock_grant_active.scopes = ["agent:read"]
     mock_grant_active.allowed_projects = None
     mock_grant_active.capability_mask = None
+    mock_grant_active.resource = None
+    mock_grant_active.scope_tier = "workspace"
     mock_res_grant_active = MagicMock()
     mock_res_grant_active.scalar_one_or_none.return_value = mock_grant_active
 
@@ -1273,6 +1275,16 @@ async def test_oauth_device_and_authorize_endpoints() -> None:
         )
     assert exc_resp_type.value.error == "unsupported_response_type"
 
+    mock_cli_auth = MagicMock(spec=OAuthClient)
+    mock_cli_auth.client_id = "cli1"
+    mock_cli_auth.client_type = "public"
+    mock_cli_auth.pkce_enforce = True
+    mock_cli_auth.status = "active"
+    mock_cli_auth.redirect_uris = ["http://127.0.0.1/cb"]
+    mock_res_auth = MagicMock()
+    mock_res_auth.scalar_one_or_none.return_value = mock_cli_auth
+    session.execute.return_value = mock_res_auth
+
     with pytest.raises(OAuth2Error) as exc_chal_len:
         await oauth_authorize(
             request=req_auth,
@@ -1286,14 +1298,6 @@ async def test_oauth_device_and_authorize_endpoints() -> None:
         )
     assert exc_chal_len.value.error == "invalid_request"
     assert "between 43 and 128" in exc_chal_len.value.description
-
-    mock_cli_auth = MagicMock(spec=OAuthClient)
-    mock_cli_auth.client_id = "cli1"
-    mock_cli_auth.status = "active"
-    mock_cli_auth.redirect_uris = ["http://127.0.0.1/cb"]
-    mock_res_auth = MagicMock()
-    mock_res_auth.scalar_one_or_none.return_value = mock_cli_auth
-    session.execute.return_value = mock_res_auth
 
     resp_bad_scope = await oauth_authorize(
         request=req_auth,

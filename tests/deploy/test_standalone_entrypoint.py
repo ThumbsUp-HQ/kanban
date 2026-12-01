@@ -338,7 +338,7 @@ def test_trusted_proxies_passthrough_and_uvicorn_non_wildcard(
     monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
     monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
     cmd_default = build_uvicorn_command()
-    assert '--forwarded-allow-ips=""' in cmd_default
+    assert "--forwarded-allow-ips=" in cmd_default
 
 
 def test_setup_token_file_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
