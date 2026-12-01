@@ -154,4 +154,4 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: python3 scripts/ci/sync_dockerhub_readme.py
+        run: python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope

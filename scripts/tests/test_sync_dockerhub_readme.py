@@ -318,3 +318,49 @@ def test_cli_validation_and_edge_errors(
     )
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
     assert "Unexpected JSON response type" in capsys.readouterr().err
+
+
+def test_allow_insufficient_scope_warns_only_on_403_scope_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Verify --allow-insufficient-scope exits 0 on 403 insufficient scope, 1 on 401/500."""
+    readme = tmp_path / "README.md"
+    readme.write_text("# Scope README\n", encoding="utf-8")
+    monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
+    monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_rw_only")
+
+    def _scope_403(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
+        assert timeout > 0
+        if req.full_url.endswith("/users/login/"):
+            return _FakeResponse({"token": "jwt-ok"})
+        raise urllib.error.HTTPError(
+            url=req.full_url,
+            code=403,
+            msg="Forbidden",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b'{"message":"access denied: insufficient scope","errinfo":{}}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _scope_403)
+    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+    capsys.readouterr()
+
+    assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 0
+    err = capsys.readouterr().err
+    assert "Warning:" in err
+    assert "dckr_pat_rw_only" not in err
+
+    def _auth_401(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
+        assert timeout > 0
+        raise urllib.error.HTTPError(
+            url=req.full_url,
+            code=401,
+            msg="Unauthorized",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b'{"message":"incorrect username or password"}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _auth_401)
+    assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 1

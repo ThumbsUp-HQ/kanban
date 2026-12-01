@@ -41,6 +41,12 @@ class DockerHubValidationError(ValueError):
 class DockerHubSyncError(RuntimeError):
     """Raised when Docker Hub API authentication or metadata update fails."""
 
+    def __init__(self, message: str, *, status_code: int | None = None, body: str = "") -> None:
+        """Initialize sync error with optional HTTP status code and scrubbed body."""
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
+
 
 @dataclass(frozen=True, slots=True)
 class _HttpRequestSpec:
@@ -122,7 +128,7 @@ def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
             err_body = ""
         scrubbed = scrub_secrets(err_body, spec.secrets)[:400]
         msg = f"Docker Hub API {spec.method} {spec.url} failed with HTTP {exc.code}: {scrubbed}"
-        raise DockerHubSyncError(msg) from None
+        raise DockerHubSyncError(msg, status_code=exc.code, body=scrubbed) from None
     except urllib.error.URLError as exc:
         reason = scrub_secrets(str(exc.reason), spec.secrets)
         msg = f"Docker Hub API {spec.method} {spec.url} network error: {reason}"
@@ -219,6 +225,14 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Validate README and short description locally without calling Docker Hub.",
     )
+    parser.add_argument(
+        "--allow-insufficient-scope",
+        action="store_true",
+        help=(
+            "Warn and exit 0 if login succeeds with a least-privilege Read/Write image-push PAT "
+            "that lacks Hub API v2 repository metadata edit scope (HTTP 403 insufficient scope)."
+        ),
+    )
     return parser
 
 
@@ -233,6 +247,31 @@ def _validate_cli_inputs(args: argparse.Namespace) -> tuple[str, int, str]:
     readme_bytes = validate_payload(readme_text, args.short_description)
     repository = _validate_slug(args.repository, "repository")
     return readme_text, readme_bytes, repository
+
+
+def _handle_sync_exception(
+    exc: DockerHubValidationError | DockerHubSyncError,
+    *,
+    args: argparse.Namespace,
+    readme_bytes: int,
+    username: str,
+    token: str,
+) -> int:
+    if (
+        isinstance(exc, DockerHubSyncError)
+        and args.allow_insufficient_scope
+        and exc.status_code == 403  # noqa: PLR2004
+        and "insufficient scope" in exc.body.lower()
+    ):
+        sys.stderr.write(
+            f"Warning: Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
+            f"and authenticated to Docker Hub as '{username}', but token lacks repository "
+            "metadata edit scope (HTTP 403 insufficient scope). Grant Read+Write+Delete on "
+            "DOCKERHUB_TOKEN to enable automatic overview sync.\n"
+        )
+        return 0
+    sys.stderr.write(f"Error: {scrub_secrets(str(exc), (token,))}\n")
+    return 1
 
 
 def _execute_sync(args: argparse.Namespace) -> int:
@@ -274,8 +313,13 @@ def _execute_sync(args: argparse.Namespace) -> int:
             timeout=args.timeout,
         )
     except (DockerHubValidationError, DockerHubSyncError) as exc:
-        sys.stderr.write(f"Error: {scrub_secrets(str(exc), (token,))}\n")
-        return 1
+        return _handle_sync_exception(
+            exc,
+            args=args,
+            readme_bytes=readme_bytes,
+            username=username,
+            token=token,
+        )
 
     sys.stdout.write(
         f"Synced Docker Hub overview for {namespace}/{repository} "
