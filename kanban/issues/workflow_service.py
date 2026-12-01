@@ -458,7 +458,7 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     return issue, from_state, started_state, comment_ref, gate_hold, lease
 
 
-async def transition_ticket(  # noqa: C901, PLR0913, PLR0917
+async def transition_ticket(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
@@ -520,38 +520,88 @@ async def transition_ticket(  # noqa: C901, PLR0913, PLR0917
             detail="Current issue state could not be resolved",
         )
 
-    hook = get_workflow_gate_hook()
-    gate_hold = await hook.evaluate_transition(
-        session,
-        caller,
-        issue,
-        from_state,
-        target_state,
-        verification_proof=verification_proof,
-    )
-
-    if gate_hold is not None:
-        issue.pending_transition_exec_id = gate_hold.execution_id
-    elif issue.state_id != target_state.id:
-        await session.execute(text("SELECT set_config('app.transition_exec_id', 'bypass', true)"))
-        old_id = issue.state_id
-        issue.state_id = target_state.id
-        if not caller.is_agent_or_mcp_caller:
-            issue.rework_rejection_streak = 0
-            issue.rework_tripped_at = None
-        await record_activity(
-            session,
-            workspace_id=caller.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=caller.principal_id,
-            event_type=ActivityEventType.ISSUE_STATE_CHANGED,
-            payload={
-                "from_state_id": str(old_id),
-                "to_state_id": str(target_state.id),
-                "from_state": from_state.name,
-                "to_state": target_state.name,
-            },
+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="comment_markdown length must be <= 65536 bytes",
         )
+
+    hooks_stmt = (
+        select(WorkflowTransitionHook.id)
+        .where(
+            WorkflowTransitionHook.project_id == issue.project_id,
+            WorkflowTransitionHook.to_state_id == target_state.id,
+            WorkflowTransitionHook.is_enabled.is_(True),
+            or_(
+                WorkflowTransitionHook.from_state_id == from_state.id,
+                WorkflowTransitionHook.from_state_id.is_(None),
+            ),
+        )
+        .limit(1)
+    )
+    has_hooks = (await session.execute(hooks_stmt)).scalar_one_or_none() is not None
+
+    gate_hold: GateHoldResult | None = None
+    if has_hooks:
+        from kanban.workflows.engine import TransitionEngine  # noqa: PLC0415
+
+        engine = TransitionEngine(session)
+        outcome = await engine.execute_transition(
+            issue_key=str(issue.id),
+            to_state=target_state.id,
+            actor=caller,
+            if_match=if_match,
+            verification_proof=verification_proof,
+        )
+        if outcome.status_code == _HTTP_ACCEPTED or outcome.status == "pending_agent_gate":
+            active_ag = (
+                outcome.field_updates.get("active_agent", "") if outcome.field_updates else ""
+            )
+            gate_hold = GateHoldResult(
+                execution_id=outcome.execution_id
+                or (uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4()),
+                active_agent=active_ag,
+                from_state=from_state.name,
+                to_state=target_state.name,
+            )
+            issue.pending_transition_exec_id = gate_hold.execution_id
+    else:
+        hook = get_workflow_gate_hook()
+        gate_hold = await hook.evaluate_transition(
+            session,
+            caller,
+            issue,
+            from_state,
+            target_state,
+            verification_proof=verification_proof,
+        )
+
+        if gate_hold is not None:
+            issue.pending_transition_exec_id = gate_hold.execution_id
+        elif issue.state_id != target_state.id:
+            await session.execute(
+                text("SELECT set_config('app.transition_exec_id', 'bypass', true)")
+            )
+            old_id = issue.state_id
+            issue.state_id = target_state.id
+            if not caller.is_agent_or_mcp_caller:
+                issue.rework_rejection_streak = 0
+                issue.rework_tripped_at = None
+            await record_activity(
+                session,
+                workspace_id=caller.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=caller.principal_id,
+                event_type=ActivityEventType.ISSUE_STATE_CHANGED,
+                payload={
+                    "from_state_id": str(old_id),
+                    "to_state_id": str(target_state.id),
+                    "from_state": from_state.name,
+                    "to_state": target_state.name,
+                },
+            )
 
     if comment_markdown:
         encoded = comment_markdown.encode("utf-8")

@@ -16,7 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException
+from kanban.api.timing import timing_floor
 from kanban.workflows.engine import TransitionEngine
+from kanban.workflows.transcripts import GateTranscriptResponse, get_gate_transcript
 
 logger = logging.getLogger(__name__)
 
@@ -187,3 +189,42 @@ async def cancel_transition(
         status="cancelled",
         execution_id=execution.id,
     )
+
+
+@router.get(
+    "/issues/{issue_ref}/gate-executions/{execution_id}/transcript",
+    response_model=GateTranscriptResponse,
+    summary="Fetch scrubbed workflow gate execution transcript for an issue",
+)
+async def get_issue_gate_transcript(
+    issue_ref: str,
+    execution_id: uuid.UUID,
+    caller: Caller,
+    session: Session,
+    response: Response,
+) -> GateTranscriptResponse:
+    """Return full scrubbed gate transcript scoped to an issue."""
+    async with timing_floor(floor_ms=25.0):
+        result = await get_gate_transcript(
+            session, caller, execution_id, issue_ref=issue_ref
+        )
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get(
+    "/transitions/{execution_id}/transcript",
+    response_model=GateTranscriptResponse,
+    summary="Fetch scrubbed workflow gate execution transcript by execution ID",
+)
+async def get_transition_transcript(
+    execution_id: uuid.UUID,
+    caller: Caller,
+    session: Session,
+    response: Response,
+) -> GateTranscriptResponse:
+    """Return full scrubbed gate transcript by transition execution ID."""
+    async with timing_floor(floor_ms=25.0):
+        result = await get_gate_transcript(session, caller, execution_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result

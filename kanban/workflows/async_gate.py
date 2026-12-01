@@ -38,6 +38,11 @@ from kanban.workflows.gate_types import (
     resolve_effective_gate_timeout_ms,
 )
 from kanban.workflows.mutations import apply_field_updates, validate_field_updates
+from kanban.workflows.transcripts import (
+    build_transcript_api_url,
+    build_transcript_ui_link,
+    persist_gate_transcript,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -329,6 +334,10 @@ class AgentGateDispatcher:
                 "hook_name": first_hook.name,
                 "harness_label": harness_label,
                 "agent_slug": agent_slug,
+                "execution_id": str(execution.id),
+                "tool_call_count": 0,
+                "has_transcript": False,
+                "transcript_url": build_transcript_api_url(issue.id, execution.id),
             },
         )
 
@@ -352,6 +361,43 @@ class AgentGateDispatcher:
 
 class GateCoordinator:
     """Coordinates verdicts, timeouts, failures, and cancellations for async agent gates."""
+
+    @classmethod
+    async def record_transcript(
+        cls,
+        session: AsyncSession,
+        execution_id: uuid.UUID,
+        hook_id: uuid.UUID | None,
+        transcript_fields: dict[str, Any],
+    ) -> None:
+        """Persist scrubbed agent gate transcript for an execution/hook invocation."""
+        execution = await session.get(WorkflowTransitionExecution, execution_id)
+        if execution is None:
+            return
+        hook: WorkflowTransitionHook | None = None
+        if hook_id is not None:
+            hook = await session.get(WorkflowTransitionHook, hook_id)
+        inv: WorkflowHookInvocation | None = None
+        if hook_id is not None:
+            inv_res = await session.execute(
+                select(WorkflowHookInvocation).where(
+                    WorkflowHookInvocation.execution_id == execution_id,
+                    WorkflowHookInvocation.hook_id == hook_id,
+                )
+            )
+            inv = inv_res.scalar_one_or_none()
+        await persist_gate_transcript(
+            session,
+            workspace_id=execution.workspace_id,
+            project_id=execution.project_id,
+            issue_id=execution.issue_id,
+            execution_id=execution_id,
+            invocation_id=inv.id if inv is not None else None,
+            hook_id=hook_id,
+            hook_name=hook.name if hook is not None else "",
+            hook_kind=hook.hook_kind if hook is not None else "agent_interceptor",
+            fields=transcript_fields,
+        )
 
     def __init__(self, session: AsyncSession | None = None) -> None:
         """Initialize coordinator optionally bound to an active database session."""
@@ -556,6 +602,10 @@ class GateCoordinator:
                     decision.reason_markdown,
                     grade=decision.grade,
                 )
+                veto_body = (
+                    f"{veto_body}\n\n"
+                    f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+                )
                 comment = IssueComment(
                     id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
                     workspace_id=issue.workspace_id,
@@ -594,6 +644,10 @@ class GateCoordinator:
                     "verdict_sha256": verdict_hex,
                     "latency_ms": decision.latency_ms,
                     "reason_preview": reason_preview,
+                    "execution_id": str(execution.id),
+                    "tool_call_count": 0,
+                    "has_transcript": True,
+                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
                 },
             )
 
@@ -746,7 +800,14 @@ class GateCoordinator:
                 object_id=issue.id,
                 actor_principal_id=execution.invoking_principal_id,
                 event_type=ActivityEventType.GATE_ABORTED_STALE,
-                payload={"hook_name": hook.name, "reason": "STALE_SNAPSHOT"},
+                payload={
+                    "hook_name": hook.name,
+                    "reason": "STALE_SNAPSHOT",
+                    "execution_id": str(execution.id),
+                    "tool_call_count": 0,
+                    "has_transcript": True,
+                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                },
             )
 
             # Emit workflow.gate.cancelled outbox event
@@ -895,6 +956,10 @@ class GateCoordinator:
             decision.reason_markdown or "",
             grade=decision.grade,
         )
+        approve_comment_body = (
+            f"{approve_comment_body}\n\n"
+            f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+        )
         comment = IssueComment(
             id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
             workspace_id=issue.workspace_id,
@@ -940,6 +1005,10 @@ class GateCoordinator:
                 "harness_label": harness_label,
                 "verdict_sha256": verdict_hex,
                 "latency_ms": decision.latency_ms,
+                "execution_id": str(execution.id),
+                "tool_call_count": 0,
+                "has_transcript": True,
+                "transcript_url": build_transcript_api_url(issue.id, execution.id),
             },
         )
 
@@ -1108,7 +1177,14 @@ class GateCoordinator:
                     agent_def.principal_id if agent_def else execution.invoking_principal_id
                 ),
                 event_type=ActivityEventType.GATE_FAIL_OPEN_WARN,
-                payload={"hook_name": hook.name, "error": effective_code},
+                payload={
+                    "hook_name": hook.name,
+                    "error": effective_code,
+                    "execution_id": str(execution.id),
+                    "tool_call_count": 0,
+                    "has_transcript": True,
+                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                },
             )
 
             # Check if more agent hooks exist sequentially
@@ -1263,7 +1339,10 @@ class GateCoordinator:
                     f"⚠️🤖 Gate `{hook.name}` ({harness_label}) encountered a system error "
                     f"({effective_code}) during {from_name} -> {to_name} (not a QA content veto)"
                 )
-            veto_comment_body = f"{header}\n\n{reason_text}"
+            veto_comment_body = (
+                f"{header}\n\n{reason_text}\n\n"
+                f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+            )
             comment = IssueComment(
                 id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
                 workspace_id=issue.workspace_id,
@@ -1302,6 +1381,10 @@ class GateCoordinator:
                 "hook_name": hook.name,
                 "harness_label": harness_label,
                 "error": effective_code,
+                "execution_id": str(execution.id),
+                "tool_call_count": 0,
+                "has_transcript": True,
+                "transcript_url": build_transcript_api_url(issue.id, execution.id),
             },
         )
 
@@ -1396,7 +1479,13 @@ class GateCoordinator:
             object_id=issue.id,
             actor_principal_id=actor.principal_id,
             event_type=ActivityEventType.GATE_CANCELLED,
-            payload={"transition_execution_id": str(execution.id)},
+            payload={
+                "transition_execution_id": str(execution.id),
+                "execution_id": str(execution.id),
+                "tool_call_count": 0,
+                "has_transcript": True,
+                "transcript_url": build_transcript_api_url(issue.id, execution.id),
+            },
         )
 
         await enqueue_outbox_event(

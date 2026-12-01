@@ -220,7 +220,7 @@ class NsjailCLISubprocessRunner:
             duration_ms=duration_ms,
         )
 
-    async def _exec_process(  # noqa: C901
+    async def _exec_process(  # noqa: C901, PLR0915
         self,
         argv: list[str],
         *,
@@ -240,17 +240,30 @@ class NsjailCLISubprocessRunner:
 
         cap_stdout = MAX_STDOUT_BYTES + 1
         cap_stderr = MAX_STDERR_BYTES + 1
+        stdout_buf = bytearray()
+        stderr_buf = bytearray()
 
-        async def _read_stream(stream: asyncio.StreamReader | None, max_cap: int) -> bytes:
+        async def _read_stream(
+            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
+        ) -> bytes:
             if stream is None:
                 return b""
-            buf = bytearray()
             while len(buf) < max_cap:
                 chunk = await stream.read(min(8192, max_cap - len(buf)))
                 if not chunk:
                     break
                 buf.extend(chunk)
             return bytes(buf)
+
+        async def _drain_remaining(
+            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
+        ) -> None:
+            if stream is None or len(buf) >= max_cap:
+                return
+            with contextlib.suppress(TimeoutError, OSError, ValueError):
+                rem = await asyncio.wait_for(stream.read(max_cap - len(buf)), timeout=0.05)
+                if rem:
+                    buf.extend(rem)
 
         async def _feed_stdin() -> None:
             if proc.stdin is not None:
@@ -264,8 +277,8 @@ class NsjailCLISubprocessRunner:
             async with asyncio.timeout(timeout_s):
                 _, stdout, stderr = await asyncio.gather(
                     _feed_stdin(),
-                    _read_stream(proc.stdout, cap_stdout),
-                    _read_stream(proc.stderr, cap_stderr),
+                    _read_stream(proc.stdout, stdout_buf, cap_stdout),
+                    _read_stream(proc.stderr, stderr_buf, cap_stderr),
                 )
                 await proc.wait()
         except TimeoutError as err:
@@ -274,8 +287,13 @@ class NsjailCLISubprocessRunner:
                     os.killpg(pgid, signal.SIGKILL)
                 with contextlib.suppress(OSError):
                     await proc.wait()
+            await _drain_remaining(proc.stdout, stdout_buf, cap_stdout)
+            await _drain_remaining(proc.stderr, stderr_buf, cap_stderr)
             msg = "GATE_TIMEOUT"
-            raise GateTimeoutError(msg) from err
+            gate_err = GateTimeoutError(msg)
+            gate_err.partial_stdout = bytes(stdout_buf)  # type: ignore[attr-defined]
+            gate_err.partial_stderr = bytes(stderr_buf)  # type: ignore[attr-defined]
+            raise gate_err from err
         except asyncio.CancelledError:
             if proc.returncode is None:
                 with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
@@ -383,6 +401,15 @@ class CliPipeHarness:
             )
             timeout_s = float(timeout_ms) / 1000.0
             start_t = time.monotonic()
+            collector = getattr(ctx, "transcript_collector", None)
+            if collector is not None:
+                collector.harness_kind = "cli_pipe"
+                collector.harness_metadata["argv"] = list(validated.argv)
+                collector.record_message(
+                    "user",
+                    ctx.yaml_bytes.decode("utf-8", errors="replace"),
+                    turn_index=0,
+                )
 
             try:
                 if repo_access_mode == "ro_vfs_mount" and resolved_repo_ctx:
@@ -437,6 +464,27 @@ class CliPipeHarness:
                     else:
                         result = await self.runner.run(req, mount_spec=mount_spec, env=env)
             except (TimeoutError, ProviderTimeout) as err:
+                if collector is not None:
+                    partial_out = getattr(err, "partial_stdout", None) or getattr(
+                        err, "stdout", None
+                    )
+                    partial_err = getattr(err, "partial_stderr", None) or getattr(
+                        err, "stderr", None
+                    )
+                    if isinstance(partial_out, (bytes, bytearray)):
+                        partial_out = partial_out.decode("utf-8", errors="replace")
+                    if isinstance(partial_err, (bytes, bytearray)):
+                        partial_err = partial_err.decode("utf-8", errors="replace")
+                    if isinstance(partial_out, str) and partial_out:
+                        collector.record_stream("stdout", partial_out, is_partial=True)
+                    if isinstance(partial_err, str) and partial_err:
+                        collector.record_stream("stderr", partial_err, is_partial=True)
+                    collector.set_outcome(
+                        "timed_out",
+                        is_partial=True,
+                        error_code="GATE_TIMEOUT",
+                        duration_ms=round((time.monotonic() - start_t) * 1000.0),
+                    )
                 msg = "GATE_TIMEOUT"
                 raise GateTimeoutError(msg) from err
 
@@ -449,9 +497,27 @@ class CliPipeHarness:
                 stderr_bytes_len=len(result.stderr),
                 whiteout_count=whiteout_count,
             )
+            if collector is not None:
+                collector.harness_metadata["exit_code"] = result.exit_code
+                collector.harness_metadata["whiteout_count"] = whiteout_count
+                if result.stdout:
+                    collector.record_stream(
+                        "stdout", result.stdout.decode("utf-8", errors="replace")
+                    )
+                if result.stderr:
+                    collector.record_stream(
+                        "stderr", result.stderr.decode("utf-8", errors="replace")
+                    )
 
             # Step 4 - Enforce output limits and exit code checks
             if len(result.stdout) > MAX_STDOUT_BYTES:
+                if collector is not None:
+                    collector.set_outcome(
+                        "error",
+                        is_partial=True,
+                        error_code="CLI_STDOUT_TOO_LARGE",
+                        duration_ms=round(result.duration_ms),
+                    )
                 raise CliStdoutTooLargeError(len(result.stdout), MAX_STDOUT_BYTES)
 
             if result.exit_code != 0:
@@ -466,12 +532,25 @@ class CliPipeHarness:
                     raw_err = result.stderr.decode("utf-8", errors="replace")
                     scrubbed_err = scrub_text(raw_err).strip()
                     fallback_msg = f"CLI exited with exit status {result.exit_code}"
+                    if collector is not None:
+                        collector.set_outcome(
+                            "error",
+                            is_partial=True,
+                            error_code="CLI_NONZERO_EXIT",
+                            duration_ms=round(result.duration_ms),
+                        )
                     raise CliRunnerExitError(
                         code="CLI_NONZERO_EXIT",
                         exit_code=result.exit_code,
                         detail=scrubbed_err or fallback_msg,
                     )
 
+            if collector is not None:
+                collector.set_outcome(
+                    "completed",
+                    is_partial=False,
+                    duration_ms=round(result.duration_ms),
+                )
             return result.stdout
         finally:
             env.pop("KANBAN_EPHEMERAL_MCP_TOKEN", None)

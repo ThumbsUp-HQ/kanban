@@ -148,6 +148,7 @@ class ActivityEventType(StrEnum):
     WEBAUTHN_DELETED = "WEBAUTHN_DELETED"
     WEBAUTHN_SIGN_COUNT_REGRESSION = "WEBAUTHN_SIGN_COUNT_REGRESSION"
     ISSUE_COPIED = "ISSUE_COPIED"
+    SYNC_HOOK_APPROVED = "SYNC_HOOK_APPROVED"
     SYNC_HOOK_REJECTED = "SYNC_HOOK_REJECTED"
     HOOK_FAIL_OPEN_WARN = "HOOK_FAIL_OPEN_WARN"
     GATE_PENDING = "GATE_PENDING"
@@ -322,6 +323,7 @@ EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingPro
         ActivityEventType.WEBAUTHN_DELETED: ActivityCategory.SYSTEM,
         ActivityEventType.WEBAUTHN_SIGN_COUNT_REGRESSION: ActivityCategory.SYSTEM,
         ActivityEventType.ISSUE_COPIED: ActivityCategory.HISTORY,
+        ActivityEventType.SYNC_HOOK_APPROVED: ActivityCategory.AGENT_GATE,
         ActivityEventType.SYNC_HOOK_REJECTED: ActivityCategory.AGENT_GATE,
         ActivityEventType.HOOK_FAIL_OPEN_WARN: ActivityCategory.AGENT_GATE,
         ActivityEventType.GATE_PENDING: ActivityCategory.AGENT_GATE,

@@ -243,7 +243,33 @@ class GateWorker:
         mcp_urls = getattr(event, "mcp_urls", None) or payload.get("mcp_urls")
         return execution, issue, agent_def, repo_context, mcp_urls
 
-    async def handle_dispatch(self, event: object) -> None:  # noqa: C901
+    async def _persist_ctx_transcript(  # noqa: PLR0913
+        self,
+        execution_id: Any,  # noqa: ANN401
+        hook_id: Any,  # noqa: ANN401
+        ctx: Any,  # noqa: ANN401
+        outcome_status: str,
+        *,
+        is_partial: bool,
+        error_code: str | None = None,
+        force_outcome: bool = False,
+    ) -> None:
+        tc = getattr(ctx, "transcript_collector", None)
+        if tc is None:
+            return
+        if force_outcome or tc.outcome_status == "running":
+            tc.set_outcome(outcome_status, is_partial=is_partial, error_code=error_code)
+        await self._invoke_coordinator(
+            "record_transcript",
+            execution_id,
+            hook_id,
+            tc.to_persisted_fields(
+                ephemeral_token=getattr(ctx, "ephemeral_token", None),
+                verdict_nonce=getattr(ctx, "verdict_nonce", None),
+            ),
+        )
+
+    async def handle_dispatch(self, event: object) -> None:  # noqa: C901, PLR0915
         """Handle a single workflow.gate.dispatch event."""
         payload: dict[str, Any] = (
             event
@@ -310,22 +336,64 @@ class GateWorker:
                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
                     raw_output = await harness.run(ctx, agent_def)
             except (TimeoutError, ProviderTimeout):
+                await self._persist_ctx_transcript(
+                    execution_id,
+                    hook_id,
+                    ctx,
+                    "timed_out",
+                    is_partial=True,
+                    error_code="GATE_TIMEOUT",
+                )
                 await self._record_failure(execution_id, hook_id, "GATE_TIMEOUT")
                 return
             except Exception as exc:  # noqa: BLE001
+                await self._persist_ctx_transcript(
+                    execution_id,
+                    hook_id,
+                    ctx,
+                    "error",
+                    is_partial=True,
+                    error_code=getattr(exc, "code", type(exc).__name__),
+                )
                 await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
                 return
 
             try:
                 result = parse_verdict_output(raw_output, ctx)
+                await self._persist_ctx_transcript(
+                    execution_id,
+                    hook_id,
+                    ctx,
+                    "approved" if result.decision.decision == "approve" else "rejected",
+                    is_partial=False,
+                    force_outcome=True,
+                )
                 await self._invoke_coordinator(
                     "record_decision", execution_id, hook_id, result.decision
                 )
             except VerdictParseError as exc:
+                await self._persist_ctx_transcript(
+                    execution_id,
+                    hook_id,
+                    ctx,
+                    "error",
+                    is_partial=True,
+                    error_code=exc.code,
+                    force_outcome=True,
+                )
                 await self._record_failure(
                     execution_id, hook_id, exc.code, exc, legacy_append=False
                 )
             except Exception as exc:  # noqa: BLE001
+                await self._persist_ctx_transcript(
+                    execution_id,
+                    hook_id,
+                    ctx,
+                    "error",
+                    is_partial=True,
+                    error_code="VERDICT_MALFORMED",
+                    force_outcome=True,
+                )
                 await self._record_failure(execution_id, hook_id, "VERDICT_MALFORMED", exc)
         finally:
             if ctx is not None:

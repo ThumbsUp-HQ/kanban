@@ -149,38 +149,82 @@ class RemoteRunnerHarness(Harness):
             "head_commit": head_commit,
         }
 
-        if stop_event is not None:
-            dispatch_task = asyncio.create_task(
-                self.hub.dispatch_job(
+        collector = getattr(ctx, "transcript_collector", None)
+        if collector is not None:
+            collector.harness_kind = "remote_runner"
+            collector.harness_metadata["pool_slug"] = str(pool_slug)
+            collector.harness_metadata["job_id"] = job_id
+
+        try:
+            if stop_event is not None:
+                dispatch_task = asyncio.create_task(
+                    self.hub.dispatch_job(
+                        workspace_id=workspace_id,
+                        pool_slug=str(pool_slug),
+                        job_spec=job_spec,
+                        timeout_s=timeout_s,
+                    )
+                )
+                event_task = asyncio.create_task(stop_event.wait())
+                done, _ = await asyncio.wait(
+                    {dispatch_task, event_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if event_task in done:
+                    await self.hub.cancel_job(job_id, reason="validation_canary_satisfied")
+                    if not dispatch_task.done():
+                        dispatch_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await dispatch_task
+                    return b""
+                event_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await event_task
+                out_bytes = await dispatch_task
+            else:
+                out_bytes = await self.hub.dispatch_job(
                     workspace_id=workspace_id,
                     pool_slug=str(pool_slug),
                     job_spec=job_spec,
                     timeout_s=timeout_s,
                 )
-            )
-            event_task = asyncio.create_task(stop_event.wait())
-            done, _ = await asyncio.wait(
-                {dispatch_task, event_task},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if event_task in done:
-                await self.hub.cancel_job(job_id, reason="validation_canary_satisfied")
-                if not dispatch_task.done():
-                    dispatch_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await dispatch_task
-                return b""
-            event_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await event_task
-            return await dispatch_task
+        except Exception as exc:
+            if collector is not None:
+                for ev in self.hub.get_job_tool_events(job_id):
+                    collector.record_tool_call(
+                        call_id=str(ev.get("call_id") or f"remote-{len(collector.tool_calls)}"),
+                        turn_index=int(ev.get("turn_index") or 0),
+                        tool_name=str(ev.get("tool_name") or "remote_tool"),
+                        args=ev.get("args_redacted") or {},
+                        output_preview=str(ev.get("output_preview") or ""),
+                        output_bytes=int(ev.get("output_bytes") or 0),
+                        duration_ms=int(ev.get("duration_ms") or 0),
+                        status=str(ev.get("status") or "ok"),
+                    )
+                collector.set_outcome(
+                    "timed_out" if isinstance(exc, TimeoutError) else "error",
+                    is_partial=True,
+                    error_code=getattr(exc, "code", type(exc).__name__),
+                )
+            raise
 
-        return await self.hub.dispatch_job(
-            workspace_id=workspace_id,
-            pool_slug=str(pool_slug),
-            job_spec=job_spec,
-            timeout_s=timeout_s,
-        )
+        if collector is not None:
+            for ev in self.hub.get_job_tool_events(job_id):
+                collector.record_tool_call(
+                    call_id=str(ev.get("call_id") or f"remote-{len(collector.tool_calls)}"),
+                    turn_index=int(ev.get("turn_index") or 0),
+                    tool_name=str(ev.get("tool_name") or "remote_tool"),
+                    args=ev.get("args_redacted") or {},
+                    output_preview=str(ev.get("output_preview") or ""),
+                    output_bytes=int(ev.get("output_bytes") or 0),
+                    duration_ms=int(ev.get("duration_ms") or 0),
+                    status=str(ev.get("status") or "ok"),
+                )
+            if out_bytes:
+                collector.record_stream("stdout", out_bytes.decode("utf-8", errors="replace"))
+            collector.set_outcome("completed", is_partial=False)
+
+        return out_bytes
 
 
 def register_remote_runner_harness(

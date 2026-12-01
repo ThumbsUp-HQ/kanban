@@ -65,6 +65,7 @@ class LatestGateVerdictSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    execution_id: uuid.UUID | None = None
     decision: str
     hook_name: str
     completed_at: dt.datetime
@@ -156,6 +157,7 @@ async def resolve_latest_gate_verdict(
     verdict_sha256 = str(v.get("verdict_sha256", ""))
 
     return LatestGateVerdictSummary(
+        execution_id=execution.id,
         decision=decision,
         hook_name=hook_name,
         completed_at=completed_at,

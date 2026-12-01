@@ -7,10 +7,15 @@ keys before they leave process boundaries (e.g. to LLM APIs or agent pipes).
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 _MAX_PEM_SCAN_WINDOW: Final[int] = 16384
 _MAX_PEM_HEADER_LEN: Final[int] = 128
@@ -339,3 +344,212 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  
 def scrub_text(text: str) -> str:
     """Return redacted text from outbound_secret_scrubber."""
     return outbound_secret_scrubber(text).text
+
+
+_RE_BASIC_AUTH: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\b(Basic)(\s+)[A-Za-z0-9+/=]{8,1024}(?![A-Za-z0-9+/=])"
+)
+_RE_COOKIE_HEADER: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^(\s*(?:Set-Cookie|Cookie)\s*:\s*)(.+)$"
+)
+_RE_COOKIE_KV: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\b(__Host-[A-Za-z0-9_.-]+|session(?:_id)?|csrftoken|auth_token)=([^;\s\"']{8,512})"
+)
+_RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
+    r"(?i)([?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|"
+    r"X-Goog-Signature|sig|signature|token|access_token|secret|api_key|apikey|"
+    r"key|password|passwd|auth)=)([^&#\s\"']+)"
+)
+_RE_ENV_SECRET: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|"
+    r"API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|AUTH_KEY|CLIENT_SECRET|"
+    r"DATABASE_URL|DB_URL|REDIS_URL|VALKEY_URL|SIGNING_KEY|ENCRYPTION_KEY|"
+    r"WEBHOOK_SECRET|OAUTH_SECRET|JWT_SECRET)[A-Z0-9_]*\s*=\s*)(.+)$"
+)
+_RE_DATA_IMAGE_BASE64: Final[re.Pattern[str]] = re.compile(
+    r"data:(image/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]{16,})"
+)
+_RE_ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(
+    r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+)
+_RE_BIDI_OVERRIDE: Final[re.Pattern[str]] = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_RE_LONE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
+
+
+def contains_lone_surrogates(value: Any) -> bool:  # noqa: ANN401
+    """Return True if value recursively contains any UTF-16 lone surrogate code point."""
+    if isinstance(value, str):
+        return bool(_RE_LONE_SURROGATE.search(value))
+    if isinstance(value, dict):
+        return any(
+            contains_lone_surrogates(k) or contains_lone_surrogates(v)
+            for k, v in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(contains_lone_surrogates(item) for item in value)
+    return False
+
+
+def _image_metadata_from_base64(
+    b64_data: str,
+    *,
+    mime_type: str = "image/png",
+    path: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+) -> dict[str, Any]:
+    """Build safe metadata summary from a base64 image payload without storing raw pixels."""
+    compact = "".join(b64_data.split())
+    try:
+        raw = base64.b64decode(compact, validate=False)
+    except Exception:  # noqa: BLE001
+        raw = compact.encode("ascii", errors="ignore")
+    digest = hashlib.sha256(raw).hexdigest()
+    meta: dict[str, Any] = {
+        "mime_type": mime_type,
+        "bytes": len(raw),
+        "sha256": digest,
+    }
+    if path is not None:
+        meta["path"] = path
+    if width is not None:
+        meta["width"] = width
+    if height is not None:
+        meta["height"] = height
+    return meta
+
+
+_MIN_EXTRA_SECRET_LEN: Final[int] = 6
+
+
+def scrub_transcript_text(
+    text: str,
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> str:
+    """Scrub secrets, nonces, control chars, ANSI/BiDi sequences, and data-URL blobs from text."""
+    if not text:
+        return text
+
+    # Strip NUL bytes, lone UTF-16 surrogates, ANSI escapes, and BiDi overrides
+    cleaned = text.replace("\x00", "")
+    cleaned = _RE_LONE_SURROGATE.sub("", cleaned)
+    cleaned = _RE_ANSI_ESCAPE.sub("", cleaned)
+    cleaned = _RE_BIDI_OVERRIDE.sub("", cleaned)
+
+    # Redact caller-supplied ephemeral tokens and verdict nonces
+    for secret in extra_secrets:
+        if secret and len(secret) >= _MIN_EXTRA_SECRET_LEN:
+            cleaned = cleaned.replace(secret, "[REDACTED:TRANSCRIPT_SECRET]")
+
+    # Replace inline data:image/*;base64,... blobs with safe metadata summary
+    def _replace_data_url(match: re.Match[str]) -> str:
+        mime = match.group(1)
+        b64_body = match.group(2)
+        meta = _image_metadata_from_base64(b64_body, mime_type=mime)
+        return (
+            f"[REDACTED:IMAGE_BASE64 mime_type={meta['mime_type']} "
+            f"bytes={meta['bytes']} sha256={meta['sha256']}]"
+        )
+
+    cleaned = _RE_DATA_IMAGE_BASE64.sub(_replace_data_url, cleaned)
+
+    # Run core outbound secret scrubber (PEM, kb_*, API keys, Bearer, JWT, DSN passwords)
+    cleaned = outbound_secret_scrubber(cleaned).text
+
+    # Redact Basic auth headers, cookies, signed URL query secrets, and .env secrets
+    cleaned = _RE_BASIC_AUTH.sub(r"\1 [REDACTED:BASIC_AUTH]", cleaned)
+    cleaned = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", cleaned)
+    cleaned = _RE_COOKIE_KV.sub(r"\1=[REDACTED:COOKIE]", cleaned)
+    cleaned = _RE_SIGNED_URL_SECRET.sub(r"\1[REDACTED:SIGNED_URL_SECRET]", cleaned)
+    return _RE_ENV_SECRET.sub(r"\1[REDACTED:ENV_SECRET]", cleaned)
+
+
+def _decode_secret_arg(val: str | bytes | bytearray | None) -> str | None:
+    if val is None or len(val) == 0:
+        return None
+    if isinstance(val, (bytes, bytearray)):
+        return bytes(val).decode("utf-8", errors="ignore")
+    return val
+
+
+def scrub_transcript_payload(
+    payload: Any,  # noqa: ANN401
+    *,
+    ephemeral_token: str | bytes | bytearray | None = None,
+    verdict_nonce: str | None = None,
+    extra_secrets: Sequence[str] = (),
+) -> Any:  # noqa: ANN401
+    """Recursively scrub dict/list/tuple/str transcript payloads before DB persistence."""
+    secrets_list: list[str] = [s for s in extra_secrets if s]
+    tok = _decode_secret_arg(ephemeral_token)
+    if tok:
+        secrets_list.append(tok)
+    if verdict_nonce:
+        secrets_list.append(verdict_nonce)
+
+    return _scrub_recursive(payload, tuple(secrets_list))
+
+
+def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return scrub_transcript_text(value, extra_secrets=extra_secrets)
+    if isinstance(value, bytes):
+        return scrub_transcript_text(
+            value.decode("utf-8", errors="replace"), extra_secrets=extra_secrets
+        )
+    if isinstance(value, tuple):
+        return [_scrub_recursive(item, extra_secrets) for item in value]
+    if isinstance(value, list):
+        return [_scrub_recursive(item, extra_secrets) for item in value]
+    if isinstance(value, dict):
+        # Detect image/base64 blob payloads (e.g. repo_view_image results) and replace with metadata
+        b64_key = next(
+            (k for k in ("data_base64", "image_base64", "base64") if isinstance(value.get(k), str)),
+            None,
+        )
+        data_url = value.get("data_url")
+        if b64_key is not None:
+            mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
+            path = str(value["path"]) if value.get("path") is not None else None
+            width = int(value["width"]) if isinstance(value.get("width"), int) else None
+            height = int(value["height"]) if isinstance(value.get("height"), int) else None
+            meta = _image_metadata_from_base64(
+                value[b64_key],
+                mime_type=mime,
+                path=path,
+                width=width,
+                height=height,
+            )
+            cleaned_dict = {
+                str(k): _scrub_recursive(v, extra_secrets)
+                for k, v in value.items()
+                if k not in ("data_base64", "image_base64", "base64", "data_url")
+            }
+            cleaned_dict.update(meta)
+            return cleaned_dict
+        if isinstance(data_url, str) and data_url.startswith("data:image/"):
+            match = _RE_DATA_IMAGE_BASE64.search(data_url)
+            if match:
+                meta = _image_metadata_from_base64(
+                    match.group(2),
+                    mime_type=match.group(1),
+                    path=str(value["path"]) if value.get("path") is not None else None,
+                    width=int(value["width"]) if isinstance(value.get("width"), int) else None,
+                    height=int(value["height"]) if isinstance(value.get("height"), int) else None,
+                )
+                cleaned_dict = {
+                    str(k): _scrub_recursive(v, extra_secrets)
+                    for k, v in value.items()
+                    if k != "data_url"
+                }
+                cleaned_dict.update(meta)
+                return cleaned_dict
+
+        return {
+            _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
+            for k, v in value.items()
+        }
+    return scrub_transcript_text(str(value), extra_secrets=extra_secrets)

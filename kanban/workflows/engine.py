@@ -572,14 +572,6 @@ class TransitionEngine:
                 }
                 execution.completed_at = dt.datetime.now(dt.UTC)
                 await session.flush()
-                await record_activity(
-                    session=session,
-                    workspace_id=issue.workspace_id,
-                    object_id=issue.id,
-                    actor_principal_id=actor.principal_id,
-                    event_type=ActivityEventType.SYNC_HOOK_REJECTED,
-                    payload={"hook_name": hook.name, "reason": clean_reason},
-                )
                 raise ProblemException(
                     code="TRANSITION_REJECTED_BY_HOOK",
                     status=422,
@@ -683,6 +675,26 @@ class TransitionEngine:
                 session.add(comment)
 
         await session.flush()
+
+        for sh in [*deterministic_hooks, *sync_hooks]:
+            await record_activity(
+                session=session,
+                workspace_id=issue.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=actor.principal_id,
+                event_type=ActivityEventType.SYNC_HOOK_APPROVED,
+                payload={
+                    "hook_name": sh.name,
+                    "hook_kind": sh.hook_kind,
+                    "harness": f"sync:{sh.hook_kind}",
+                    "execution_id": str(execution.id),
+                    "tool_call_count": 1,
+                    "has_transcript": True,
+                    "transcript_url": (
+                        f"/api/v1/issues/{issue.id}/gate-executions/{execution.id}/transcript"
+                    ),
+                },
+            )
 
         await record_activity(
             session=session,
@@ -827,7 +839,7 @@ class TransitionEngine:
         output_json: dict[str, Any] | None = None,
         duration_us: int | None = None,
     ) -> None:
-        """Persist a single WorkflowHookInvocation row."""
+        """Persist a single WorkflowHookInvocation row and its sync/provenance transcript."""
         inv = WorkflowHookInvocation(
             id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
             workspace_id=workspace_id,
@@ -841,6 +853,71 @@ class TransitionEngine:
             completed_at=dt.datetime.now(dt.UTC),
         )
         session.add(inv)
+        await session.flush()
+
+        if hook.hook_kind in (
+            "sync_validator",
+            "sync_mutator",
+            "commit_signature",
+            "ci_check_run",
+            "slsa_provenance",
+        ):
+            execution = await session.get(WorkflowTransitionExecution, execution_id)
+            if execution is not None:
+                from kanban.workflows.transcripts import persist_sync_hook_transcript  # noqa: PLC0415
+
+                reason = ""
+                if isinstance(output_json, dict):
+                    reason = str(output_json.get("reason") or output_json.get("decision") or "")
+                summary = reason or f"Sync hook '{hook.name}' ({hook.hook_kind}) -> {status}"
+                if error_code:
+                    summary = f"{error_code}: {summary}"
+                outcome_map = {
+                    "allowed": "approved",
+                    "mutated": "approved",
+                    "rejected": "rejected",
+                    "error": "error",
+                    "timed_out": "timed_out",
+                    "skipped": "skipped",
+                }
+                await persist_sync_hook_transcript(
+                    session,
+                    workspace_id=workspace_id,
+                    project_id=execution.project_id,
+                    issue_id=execution.issue_id,
+                    execution_id=execution_id,
+                    invocation_id=inv.id,
+                    hook_id=hook.id,
+                    hook_name=hook.name,
+                    hook_kind=hook.hook_kind,
+                    outcome_status=outcome_map.get(status, status),
+                    duration_ms=max(0, int((duration_us or 0) / 1000)),
+                    summary_text=summary,
+                    output_payload=output_json,
+                    error_code=error_code,
+                )
+                if status == "rejected" or (
+                    status == "error" and hook.failure_policy != "fail_open_warn"
+                ):
+                    await record_activity(
+                        session=session,
+                        workspace_id=workspace_id,
+                        object_id=execution.issue_id,
+                        actor_principal_id=execution.invoking_principal_id,
+                        event_type=ActivityEventType.SYNC_HOOK_REJECTED,
+                        payload={
+                            "hook_name": hook.name,
+                            "hook_kind": hook.hook_kind,
+                            "reason": summary,
+                            "execution_id": str(execution_id),
+                            "tool_call_count": 1,
+                            "has_transcript": True,
+                            "transcript_url": (
+                                f"/api/v1/issues/{execution.issue_id}"
+                                f"/gate-executions/{execution_id}/transcript"
+                            ),
+                        },
+                    )
 
     async def _build_hook_input(  # noqa: PLR0913, PLR0917
         self,

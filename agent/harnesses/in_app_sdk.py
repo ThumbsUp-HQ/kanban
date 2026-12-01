@@ -421,6 +421,10 @@ class InAppSdkHarness:
         total_image_bytes = 0
         finished = False
         allowed = {t.name for t in tools}
+        collector = ctx.transcript_collector
+        if collector is not None:
+            collector.record_message("system", system_prompt, turn_index=0)
+            collector.record_message("user", user_message, turn_index=0)
         for _turn in range(self.max_turns):
             resp = await provider.chat_turn(
                 ChatTurnRequest(
@@ -436,6 +440,12 @@ class InAppSdkHarness:
             )
             p_tok += resp.prompt_tokens
             c_tok += resp.completion_tokens
+            if collector is not None:
+                collector.add_tokens(resp.prompt_tokens, resp.completion_tokens)
+                if resp.message.content:
+                    collector.record_message(
+                        "assistant", resp.message.content, turn_index=_turn + 1
+                    )
             calls = resp.message.tool_calls
             if not calls:
                 finished = True
@@ -485,15 +495,28 @@ class InAppSdkHarness:
                         )
                         text_len = out_len
                 except RepoToolPolicyError:
+                    dur_ms = (time.perf_counter() - t0) * 1000.0
+                    red_args = _redact_args(call.arguments)
                     self.last_tool_traces.append(
                         ToolCallTrace(
                             tool_name=call.name,
-                            args_redacted=_redact_args(call.arguments),
-                            duration_ms=(time.perf_counter() - t0) * 1000.0,
+                            args_redacted=red_args,
+                            duration_ms=dur_ms,
                             status="error",
                             output_bytes=0,
                         )
                     )
+                    if collector is not None:
+                        collector.record_tool_call(
+                            call_id=call.id or f"call-{_turn + 1}",
+                            turn_index=_turn + 1,
+                            tool_name=call.name,
+                            args=red_args,
+                            output_preview="RepoToolPolicyError",
+                            output_bytes=0,
+                            duration_ms=dur_ms,
+                            status="error",
+                        )
                     raise
                 remaining = MAX_TOTAL_TOOL_OUTPUT_BYTES - cumulative
                 if remaining <= 0:
@@ -502,15 +525,32 @@ class InAppSdkHarness:
                     text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
                     text += "\n[TRUNCATED - narrow your path or pattern]"
                 cumulative += min(text_len, max(remaining, 0))
+                dur_ms = (time.perf_counter() - t0) * 1000.0
+                red_args = _redact_args(call.arguments)
                 self.last_tool_traces.append(
                     ToolCallTrace(
                         tool_name=call.name,
-                        args_redacted=_redact_args(call.arguments),
-                        duration_ms=(time.perf_counter() - t0) * 1000.0,
+                        args_redacted=red_args,
+                        duration_ms=dur_ms,
                         status=status,
                         output_bytes=out_len,
                     )
                 )
+                if collector is not None:
+                    img_preview = text
+                    if call.name == "repo_view_image":
+                        img_path = call.arguments.get("path", "")
+                        img_preview = f"[image path={img_path} bytes={out_len}]"
+                    collector.record_tool_call(
+                        call_id=call.id or f"call-{_turn + 1}",
+                        turn_index=_turn + 1,
+                        tool_name=call.name,
+                        args=red_args,
+                        output_preview=img_preview,
+                        output_bytes=out_len,
+                        duration_ms=dur_ms,
+                        status=status,
+                    )
                 messages.append(
                     ChatMessage(
                         role="tool",
@@ -573,6 +613,9 @@ class InAppSdkHarness:
         p_tok += final.prompt_tokens
         c_tok += final.completion_tokens
         raw = final.raw_content or final.message.content
+        if collector is not None:
+            collector.add_tokens(final.prompt_tokens, final.completion_tokens)
+            collector.record_message("assistant", raw, turn_index=self.max_turns + 1)
         parsed = StrictVerdictSchema.model_validate_json(raw)
         return parsed, raw, p_tok, c_tok
 
@@ -802,6 +845,13 @@ class InAppSdkHarness:
                 resp = await cast("LLMProvider", provider).generate_structured(req)
                 parsed_obj, raw_json_s = resp.parsed, resp.raw_json
                 p_tok, c_tok = resp.prompt_tokens, resp.completion_tokens
+                if ctx.transcript_collector is not None:
+                    ctx.transcript_collector.record_message("system", system_prompt, turn_index=0)
+                    ctx.transcript_collector.record_message("user", user_message, turn_index=0)
+                    ctx.transcript_collector.add_tokens(p_tok, c_tok)
+                    ctx.transcript_collector.record_message(
+                        "assistant", raw_json_s, turn_index=1
+                    )
 
             actual_tokens = p_tok + c_tok
             if reservation is not None and budget_enforcer is not None:
@@ -830,6 +880,19 @@ class InAppSdkHarness:
             verdict_bytes = json.dumps(raw_dict).encode("utf-8")
 
             total_lat = (time.perf_counter() - t_start) * 1000.0
+            if ctx.transcript_collector is not None:
+                ctx.transcript_collector.harness_kind = "in_app_sdk"
+                ctx.transcript_collector.model_id = model_name
+                ctx.transcript_collector.provider_kind = str(
+                    getattr(agent_def, "provider_kind", None)
+                    or agent_dict.get("provider_kind")
+                    or "sdk"
+                )
+                ctx.transcript_collector.set_outcome(
+                    "approved" if raw_dict.get("decision") == "approve" else "rejected",
+                    is_partial=False,
+                    duration_ms=round(total_lat),
+                )
             self.last_report = HarnessRunReport(
                 decision=str(raw_dict.get("decision", "reject")),
                 tool_traces=tuple(self.last_tool_traces),
@@ -838,7 +901,18 @@ class InAppSdkHarness:
                 completion_tokens=c_tok,
             )
 
-        except Exception:
+        except Exception as exc:
+            if ctx.transcript_collector is not None:
+                ctx.transcript_collector.harness_kind = "in_app_sdk"
+                ctx.transcript_collector.model_id = model_name
+                is_to = isinstance(exc, TimeoutError)
+                ctx.transcript_collector.set_outcome(
+                    "timed_out" if is_to else "error",
+                    is_partial=True,
+                    error_code=getattr(exc, "code", None)
+                    or ("GATE_TIMEOUT" if is_to else type(exc).__name__),
+                    duration_ms=round((time.perf_counter() - t_start) * 1000.0),
+                )
             if reservation is not None and budget_enforcer is not None:
                 await budget_enforcer.release(reservation, session=self.session)
                 reservation = None

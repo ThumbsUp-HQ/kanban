@@ -1,0 +1,137 @@
+=== BACKEND PYTEST + COVERAGE ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan580-0a24778a
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 330 items
+
+kanban/tests/workflows/test_gate_transcripts.py .......                  [  2%]
+kanban/tests/security/test_access_manifest.py ....                       [  3%]
+kanban/tests/security/test_admin_routes_protected.py ..                  [  3%]
+kanban/tests/security/test_ai_provider_kek_enforcement.py ....           [  5%]
+kanban/tests/security/test_audit_crypto_shred.py ....                    [  6%]
+kanban/tests/security/test_caddy_and_trusted_proxies.py ................ [ 11%]
+..                                                                       [ 11%]
+kanban/tests/security/test_client_ip.py ..........                       [ 14%]
+kanban/tests/security/test_credential_boundary_rest.py ...........       [ 18%]
+kanban/tests/security/test_envelope.py ........                          [ 20%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py .......               [ 22%]
+kanban/tests/security/test_flow_metrics_dos_bounds.py ...                [ 23%]
+kanban/tests/security/test_headers.py ............                       [ 27%]
+kanban/tests/security/test_importer_push_protection.py ........          [ 29%]
+kanban/tests/security/test_internal_route_isolation.py ....              [ 30%]
+kanban/tests/security/test_keyring_permissions.py ...................... [ 37%]
+....                                                                     [ 38%]
+kanban/tests/security/test_keys.py ...............                       [ 43%]
+kanban/tests/security/test_mcp_keys.py .........                         [ 46%]
+kanban/tests/security/test_mcp_scopable_keys.py ......                   [ 47%]
+kanban/tests/security/test_permissions_and_obo.py ......                 [ 49%]
+kanban/tests/security/test_push_protection.py .......................... [ 57%]
+.............                                                            [ 61%]
+kanban/tests/security/test_ratelimit_decorator.py ..........             [ 64%]
+kanban/tests/security/test_ratelimit_pg.py ........                      [ 66%]
+kanban/tests/security/test_ratelimit_valkey.py .....                     [ 68%]
+kanban/tests/security/test_redteam_attacker_audit.py ...............     [ 73%]
+kanban/tests/security/test_runner_hub_frame_ownership.py ....            [ 74%]
+kanban/tests/security/test_scheduled_backup_kek_guard.py ....            [ 75%]
+kanban/tests/security/test_scoped_key_no_read_taint.py ..                [ 76%]
+kanban/tests/security/test_scrubber.py .........                         [ 78%]
+kanban/tests/security/test_scrubber_entropy.py .....                     [ 80%]
+kanban/tests/security/test_secret_push_protection.py ............        [ 83%]
+kanban/tests/security/test_security_model_contract.py ..........         [ 86%]
+kanban/tests/security/test_shared_ssrf_transport.py ............         [ 90%]
+kanban/tests/security/test_totp_re_enrollment_protection.py ...          [ 91%]
+kanban/tests/security/test_untrusted_content_taint.py .....              [ 93%]
+kanban/tests/security/test_workspace_switch_isolation.py ....            [ 94%]
+agent/tests/context/test_transcript_collector.py ...                     [ 95%]
+database/tests/migrations/test_p6_27_workflow_gate_transcripts_migration.py . [ 95%]
+                                                                         [ 95%]
+database/tests/test_p1_17_models.py .......                              [ 97%]
+database/tests/test_p1_14_rls_catalog.py .                               [ 97%]
+kanban/tests/test_feature_comparison_parity.py .......                   [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                       Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------------
+kanban/security/scrubber.py                  262     11    106      5    95%   270, 405-406, 442->441, 500, 534-549, 555
+kanban/workflows/transcript_collector.py     109      1     44      2    98%   82->84, 216
+kanban/workflows/transcripts.py              162      4     22      4    96%   134, 141, 342, 359
+--------------------------------------------------------------------------------------
+TOTAL                                        533     16    172     11    96%
+============================= 330 passed in 49.89s =============================
+
+=== FRONTEND VITEST + COVERAGE + CSS TOKENS AUDIT ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan580-0a24778a/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 27ms
+ ✓ src/features/gates/__tests__/useCardSnapBackAnimation.test.tsx (11 tests) 62ms
+ ✓ src/features/gates/__tests__/GateStatusPill.test.tsx (15 tests) 213ms
+ ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (14 tests) 71ms
+ ✓ src/features/gates/__tests__/GateActivityRow.test.tsx (9 tests) 329ms
+ ✓ src/features/activity/ActivityEventRow.test.tsx (13 tests) 361ms
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders fenced svg code blocks via MediaViewport and handles unclosed code blocks
+An update to SafeSvgFenceBlock inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders fenced svg blocks via createSafeSvgBlobUrl and handles invalid svg safely
+An update to SafeSvgFenceBlock inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/activity/SafeMarkdownPreview.test.tsx (18 tests) 371ms
+ ✓ src/features/gates/__tests__/GateTranscriptModal.test.tsx (29 tests) 511ms
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers keyboard navigation wrapping: ArrowLeft from 0 wraps to 3
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["comments","KAN-1"]
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers ActivitySection handleJumpToComment with element found in DOM
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["comments","KAN-1"]
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers ActivitySection handleJumpToComment with element found in DOM
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["comments","KAN-1"]
+
+ ✓ src/features/activity/drawerActivityCoverage.test.tsx (30 tests) 1024ms
+Not implemented: navigation to another Document
+ ✓ src/features/activity/ActivitySection.test.tsx (19 tests) 1455ms
+
+ Test Files  10 passed (10)
+      Tests  165 passed (165)
+   Start at  21:52:00
+   Duration  3.35s (environment 55%, tests 26%, import 15%, worker 3%, transform 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   97.35 |    92.82 |   96.19 |   98.31 |                   
+ activity          |   98.18 |    92.28 |   96.42 |   98.68 |                   
+  ...yEventRow.tsx |   98.98 |    92.48 |      90 |     100 | ...39-143,259-260 
+  ...tySection.tsx |   95.61 |    91.45 |   96.77 |   95.61 | 86-89,225         
+  ...wnPreview.tsx |   99.42 |    92.85 |     100 |     100 | ...84-285,320,332 
+ gates             |   95.87 |    93.59 |   95.91 |   97.64 |                   
+  ...tivityRow.tsx |   97.56 |    95.95 |     100 |   97.56 | 53                
+  ...tatusPill.tsx |   95.45 |    93.02 |     100 |   97.64 | 211,281           
+  ...riptModal.tsx |    95.5 |    91.66 |   91.66 |   97.67 | 222,231           
+-------------------|---------|----------|---------|---------|-------------------

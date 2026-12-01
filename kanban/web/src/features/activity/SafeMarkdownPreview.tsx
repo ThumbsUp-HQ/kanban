@@ -37,7 +37,8 @@ function isSafeUrl(url: string): boolean {
     lower.startsWith('blob:') ||
     lower.startsWith('attachment://') ||
     lower.startsWith('/api/') ||
-    lower.startsWith('/')
+    lower.startsWith('/') ||
+    lower.startsWith('?gatetranscript=')
   );
 }
 

@@ -330,3 +330,117 @@ class DefaultWorkflowHook(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+
+
+class WorkflowGateTranscript(Base):
+    """Persisted, secret-scrubbed transaction transcript for a workflow gate execution."""
+
+    __tablename__ = "workflow_gate_transcripts"
+    __table_args__ = (
+        UniqueConstraint("invocation_id", name="uq_workflow_gate_transcripts_invocation_id"),
+        CheckConstraint(
+            "prompt_tokens IS NULL OR prompt_tokens >= 0",
+            name="ck_workflow_gate_transcripts_prompt_tokens",
+        ),
+        CheckConstraint(
+            "completion_tokens IS NULL OR completion_tokens >= 0",
+            name="ck_workflow_gate_transcripts_completion_tokens",
+        ),
+        CheckConstraint("turn_count >= 0", name="ck_workflow_gate_transcripts_turn_count"),
+        CheckConstraint(
+            "tool_call_count >= 0", name="ck_workflow_gate_transcripts_tool_call_count"
+        ),
+        CheckConstraint(
+            "duration_ms IS NULL OR duration_ms >= 0",
+            name="ck_workflow_gate_transcripts_duration_ms",
+        ),
+        CheckConstraint(
+            "octet_length(harness_metadata::text) <= 65536",
+            name="ck_workflow_gate_transcripts_harness_metadata_size",
+        ),
+        CheckConstraint(
+            "octet_length(messages_json::text) <= 1048576",
+            name="ck_workflow_gate_transcripts_messages_size",
+        ),
+        CheckConstraint(
+            "octet_length(tool_calls_json::text) <= 1048576",
+            name="ck_workflow_gate_transcripts_tool_calls_size",
+        ),
+        CheckConstraint(
+            "transcript_sha256 IS NULL OR octet_length(transcript_sha256) = 32",
+            name="ck_workflow_gate_transcripts_sha256",
+        ),
+        Index("idx_workflow_gate_transcripts_workspace_id", "workspace_id"),
+        Index("idx_workflow_gate_transcripts_issue_id", "issue_id", text("created_at DESC")),
+        Index("idx_workflow_gate_transcripts_execution_id", "execution_id", text("created_at ASC")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    issue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("issues.id", ondelete="CASCADE"), nullable=False
+    )
+    execution_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflow_transition_executions.id", ondelete="CASCADE"), nullable=False
+    )
+    invocation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workflow_hook_invocations.id", ondelete="CASCADE"), nullable=True
+    )
+    hook_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workflow_transition_hooks.id", ondelete="SET NULL"), nullable=True
+    )
+    hook_name: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''")
+    )
+    hook_kind: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="agent_interceptor",
+        server_default=text("'agent_interceptor'"),
+    )
+    harness_kind: Mapped[str] = mapped_column(
+        Text, nullable=False, default="in_app_sdk", server_default=text("'in_app_sdk'")
+    )
+    harness_label: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''")
+    )
+    provider_kind: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcome_status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="running", server_default=text("'running'")
+    )
+    is_partial: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("FALSE")
+    )
+    error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    turn_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    tool_call_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    harness_metadata: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    messages_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    tool_calls_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    transcript_sha256: Mapped[bytes | None] = mapped_column(LargeBinary(32), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+    )

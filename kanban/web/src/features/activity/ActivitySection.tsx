@@ -3,6 +3,7 @@
  */
 
 import React, {
+  useCallback,
   useState,
   useEffect,
   useRef,
@@ -23,6 +24,7 @@ import {
 } from './activityApi';
 import { ActivityEventRow } from './ActivityEventRow';
 import { GateActivityRow } from '../gates/GateActivityRow';
+import { GateTranscriptModal } from '../gates/GateTranscriptModal';
 import type { GateActivityItem } from '../gates/types';
 import { CommentCard } from './CommentCard';
 import { CommentComposer } from './CommentComposer';
@@ -56,7 +58,42 @@ export function ActivitySection({
 
   const [activeTab, setActiveTab] = useState<ActivityTab>('all');
   const [cursor, setCursor] = useState<string | null>(null);
+  const openTranscriptId = new URLSearchParams(location.search).get('gateTranscript');
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const handleOpenTranscript = useCallback(
+    (executionId: string): void => {
+      const params = new URLSearchParams(location.search);
+      params.set('gateTranscript', executionId);
+      void navigate(`${location.pathname}?${params.toString()}${location.hash}`, { replace: true });
+    },
+    [location.hash, location.pathname, location.search, navigate]
+  );
+
+  const handleCloseTranscript = useCallback((): void => {
+    const params = new URLSearchParams(location.search);
+    if (params.has('gateTranscript')) {
+      params.delete('gateTranscript');
+      const search = params.toString();
+      void navigate(`${location.pathname}${search ? `?${search}` : ''}${location.hash}`, {
+        replace: true,
+      });
+    }
+  }, [location.hash, location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    const onCustomOpen = (e: Event): void => {
+      const custom = e as CustomEvent<{ executionId?: string } | undefined>;
+      const execId = custom.detail?.executionId;
+      if (execId) {
+        handleOpenTranscript(execId);
+      }
+    };
+    window.addEventListener('kb:open-gate-transcript', onCustomOpen);
+    return () => {
+      window.removeEventListener('kb:open-gate-transcript', onCustomOpen);
+    };
+  }, [handleOpenTranscript]);
 
   const issueKey = issue.key;
   const projectKey = issue.project_key;
@@ -171,7 +208,29 @@ export function ActivitySection({
   const comments = commentsData?.items ?? [];
 
   return (
-    <section className="activity-section" aria-labelledby="activity-heading">
+    <section
+      className="activity-section"
+      aria-labelledby="activity-heading"
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+          return;
+        }
+        const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
+        if (!anchor) {
+          return;
+        }
+        const href = anchor.getAttribute('href') ?? '';
+        const qIdx = href.indexOf('?');
+        if (qIdx === -1) {
+          return;
+        }
+        const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
+        if (execId) {
+          e.preventDefault();
+          handleOpenTranscript(execId);
+        }
+      }}
+    >
       {/* Header and 4-Tab Bar */}
       <div className="activity-section__header">
         <div className="activity-section__title-row">
@@ -287,6 +346,7 @@ export function ActivitySection({
                   key={item.id}
                   item={item as unknown as GateActivityItem}
                   onJumpToComment={handleJumpToComment}
+                  onOpenTranscript={handleOpenTranscript}
                 />
               ))}
           </>
@@ -304,6 +364,7 @@ export function ActivitySection({
                 key={item.id}
                 item={item}
                 onJumpToComment={handleJumpToComment}
+                onOpenTranscript={handleOpenTranscript}
               />
             ))}
             {/* Render top-level comments */}
@@ -352,6 +413,11 @@ export function ActivitySection({
             : 'You have read-only access and cannot post comments on this work item.'}
         </div>
       )}
+      <GateTranscriptModal
+        executionId={openTranscriptId}
+        issueKey={issueKey}
+        onClose={handleCloseTranscript}
+      />
     </section>
   );
 }
