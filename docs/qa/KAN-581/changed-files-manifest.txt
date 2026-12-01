@@ -1,26 +1,26 @@
-docs/qa/KAN-581/build-or-typecheck.txt
-docs/qa/KAN-581/changed-files-manifest.txt
-docs/qa/KAN-581/git-diff.patch
-docs/qa/KAN-581/message-to-reality-checker.md
-docs/qa/KAN-581/screenshots/board-card-active-hover-dark-1440x900.png
-docs/qa/KAN-581/screenshots/board-card-active-hover-light-1440x900.png
-docs/qa/KAN-581/screenshots/board-card-hover-headroom-light-1440x900.png
-docs/qa/KAN-581/screenshots/board-card-mobile-390x844.png
-docs/qa/KAN-581/screenshots/board-card-reverse-flip-closed-1440x900.png
-docs/qa/KAN-581/ui-specialist-review.md
-docs/qa/KAN-581/unit-test-results.txt
-kanban/web/e2e/board-card-reverse-flip-margin.spec.ts
-kanban/web/src/app/routes.test.tsx
-kanban/web/src/app/routes.tsx
-kanban/web/src/features/board/BoardCard.test.tsx
-kanban/web/src/features/board/BoardCard.tsx
-kanban/web/src/features/board/BoardColumn.test.tsx
-kanban/web/src/features/board/BoardColumn.tsx
-kanban/web/src/features/board/board.css
-kanban/web/src/features/board/BoardView.tsx
-kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
-kanban/web/src/features/views/SwimlaneBoardGrid.tsx
-kanban/web/src/features/views/useIssueKeyboardMap.ts
-kanban/web/src/features/views/viewRegistry.test.tsx
-kanban/web/src/features/views/viewRegistry.tsx
-kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+b0b5aa2f1af89ccb988a93ed29f2b82a4887f88c7f0b3f0735c034471c1411e1  docs/qa/KAN-581/build-or-typecheck.txt
+7b6fd81e50eeed0a83ed020dce8735cea8c03856b7805b7a5bb4b7a307f4d136  docs/qa/KAN-581/git-diff.patch
+cdea20e0c7d0bc36e03120a1fd7a56a0922b97f8c1c8db86257f9f280330b1cc  docs/qa/KAN-581/message-to-reality-checker.md
+99711943b2489b91dba26f8e89ef581e6cf988e0c4f580a035c624c5bbf86bc6  docs/qa/KAN-581/reality-checker-report.md
+b6f57bdf61f41e283ec4e474c18e24c6217d12fc503f881357bf47e7805c1633  docs/qa/KAN-581/screenshots/board-card-active-hover-dark-1440x900.png
+2ae1eb5cc5e6d199e022930b8eee7e11f9ca5e0797f5f04d84a7a20b6e3b29cc  docs/qa/KAN-581/screenshots/board-card-active-hover-light-1440x900.png
+dea08af15c576517b6118eccd337fe88c117ab5704a22446ee979a2d6763fae2  docs/qa/KAN-581/screenshots/board-card-hover-headroom-light-1440x900.png
+aceacbf4b19383f715eeff54bbd5a5bd5054fc77550a0f94b1544ceabcf6a9e9  docs/qa/KAN-581/screenshots/board-card-mobile-390x844.png
+41940714331ec6f31dca2e332ce4d587b79841bb8eb9a7b3cc679e48c7048c05  docs/qa/KAN-581/screenshots/board-card-reverse-flip-closed-1440x900.png
+123e7c732ac4772c988dfbb7afff19e3a8d5b16b7baf341c9cd1ceac0a48789a  docs/qa/KAN-581/ui-specialist-review.md
+51fc1dc15b90ec16402b613615865ee625c234a994e2cb66f4421309a0f354fb  docs/qa/KAN-581/unit-test-results.txt
+93d421a828df7d3207c6c291554ba928a26af29a9fc753293a9464667f106746  kanban/web/e2e/board-card-reverse-flip-margin.spec.ts
+c20cfc86ed8aaf6ccce1556876d6ed4fa9df31f804b341a54abf4fdcae2e8006  kanban/web/src/app/routes.test.tsx
+046c95eade00463d8025af9bab039379a4e68ea948ba7528d8d36a215316dfd2  kanban/web/src/app/routes.tsx
+d6b610522596b659b9679e79932169fb1585715363cfb4b3adf4e9ccb2bcb8b2  kanban/web/src/features/board/BoardCard.test.tsx
+65d961f20f87a66b36865482b937d54f845ca15ac35bd1da94e2ac91e267da91  kanban/web/src/features/board/BoardCard.tsx
+313ebcafec098afb8c8a5d21a6b118c8c3a79575a2bc0e8b74fa95d4377d9fcb  kanban/web/src/features/board/BoardColumn.test.tsx
+0eab013ccbd30d44028a7bad38eecd55bda024cd6b0041636b5afa8fca03a85c  kanban/web/src/features/board/BoardColumn.tsx
+c8c6121c59bc8a681b38a99e435cfd16632dbfd71597ec54efd850846fe0bd9a  kanban/web/src/features/board/board.css
+c5213dc5d4f794775e7d2c770f3a821331d6c626d97280d07c1da3ac05cb4370  kanban/web/src/features/board/BoardView.tsx
+cc3622537c9ecef8a0c2c375bec85ecf862b1e4f7f8e85ecf3f7b141d406a4b8  kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+00d7c24f3985b3def37f3609b85462a71c15a38241ae3829b364645f5774c4b0  kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+a2f2178ebcba96e69a26889bbc87e2c95fc0c35d83b9a08b8c35f89db2f5555f  kanban/web/src/features/views/useIssueKeyboardMap.ts
+3ee48d8d31269bf742e43cbe26248fdd9f703525e6db5da933d8c6820935c238  kanban/web/src/features/views/viewRegistry.test.tsx
+1e02e04268d6aacbd508d3764ef8c188701b2cddcb4f9864f98dac8cb702ce09  kanban/web/src/features/views/viewRegistry.tsx
+a0fcefc2a60f1b5e28b521d3f90174d9ca3e869f809aa9fab268aab81579d029  kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
