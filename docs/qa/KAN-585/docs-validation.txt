@@ -1,11 +1,7 @@
-=== sync_wiki_bundle ===
 Successfully synchronized 34 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (764923 bytes, 185 images copied to kanban/web/public/docs-images).
-=== check_docs_taxonomy ===
 Auditing documentation taxonomy and link integrity in /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d/thumbs-up-kanban.wiki...
 OK: All documentation taxonomy, title labels, internal anchors, code links, and dashes verified successfully (0 violations).
-=== check_no_dashes ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-=== pytest wiki_bundle_sync + llms_txt ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d
@@ -30,4 +26,4 @@ kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 86%
 kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 93%]
 kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [100%]
 
-============================== 15 passed in 2.43s ==============================
+============================== 15 passed in 2.45s ==============================
