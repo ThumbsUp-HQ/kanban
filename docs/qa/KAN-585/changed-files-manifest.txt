@@ -8,6 +8,7 @@ c5288d13c6be497cf5ae98b6d39fc1531c804f913991043560deb413100cd048  docs/qa/KAN-58
 45e8eeef69f0da0884b5b718ccd2ec1a5efcf063e11bac4f67a5c84cee9abced  docs/qa/KAN-585/docs-validation.txt
 26a58e4b42fc108c7be86e4c75f967b79b5f8c50cd104f781d97dbc03f8bd6c2  docs/qa/KAN-585/git-diff.patch
 2d63e0a0ab63f80c6367e390301361cc64f3d1989bcc60112e119bb9fda68d75  docs/qa/KAN-585/message-to-reality-checker.md
+df78c41fc69ee06afc08f8172ace0754eeeb71465282038e09e3e9a165eeb6fb  docs/qa/KAN-585/reality-checker-report.md
 d617dc91c4cdd0408e55931d080237982ce835f2617d280b858da301edbd5208  docs/qa/KAN-585/screenshot-audit-manifest.md
 2ff2b053b89cb4ce836ccf9e681fbb17636a3dca54ad19a745edbb91a63d86fb  docs/qa/KAN-585/ui-specialist-review.md
 68a9f514995e98a50c019957a63fa2efbc62a80d133e05829a4333c9dee14471  docs/qa/KAN-585/unit-test-results.txt
