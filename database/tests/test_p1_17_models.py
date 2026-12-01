@@ -14,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.models import (
     ActivityRecordKey,
     Base,
+    CustomFieldDefinition,
     Doc,
     EffectiveResourceAccess,
     Issue,
+    IssueCustomFieldValue,
     IssueLease,
     IssueWorkpad,
     LinkKind,
@@ -611,3 +613,79 @@ async def test_issue_workpad_model_roundtrip(db_session: AsyncSession) -> None:
     assert loaded.body_markdown == "# Workpad Notes\nLine 1"
     assert loaded.revision == 1
     assert loaded.body_sha256 is not None
+
+
+@pytest.mark.asyncio
+async def test_issue_custom_field_value_model_roundtrip(db_session: AsyncSession) -> None:
+    """Verify editable CustomFieldDefinition and IssueCustomFieldValue ORM round-trip (KAN-577)."""
+    ws_id, u_id, proj_id, state, priority = await _setup_test_project_spine(db_session)
+
+    seq_id = await db_session.scalar(
+        text("SELECT allocate_issue_sequence(:p_id)"), {"p_id": proj_id}
+    )
+    iss_id = uuid.uuid4()
+    iss_obj = ObjectRecord(
+        id=iss_id,
+        object_type=ObjectKind.ISSUE,
+        workspace_id=ws_id,
+        project_id=proj_id,
+        canonical_key=f"CORE-{seq_id}",
+        display_title="Editable CF Issue",
+        created_by_id=u_id,
+    )
+    db_session.add(iss_obj)
+    await db_session.flush()
+
+    issue = Issue(
+        id=iss_id,
+        object_type=ObjectKind.ISSUE,
+        workspace_id=ws_id,
+        project_id=proj_id,
+        sequence_id=seq_id,
+        summary="Editable CF Issue",
+        description_markdown="Testing IssueCustomFieldValue ORM",
+        state_id=state.id,
+        priority_id=priority.id,
+        created_by_id=u_id,
+        original_created_by_id=u_id,
+        ancestry_path=str(seq_id),
+        board_rank="0|hzzzzz:",
+    )
+    db_session.add(issue)
+    await db_session.flush()
+
+    editable_def = CustomFieldDefinition(
+        workspace_id=ws_id,
+        project_id=proj_id,
+        slug="website-url",
+        name="Website URL",
+        field_kind="editable",
+        tier=None,
+        output_format="url",
+        output_format_metadata={"allowed_schemes": ["https"]},
+        script_source=None,
+        manifest_sha256=hashlib.sha256(b"editable:website-url").digest(),
+        is_required=True,
+        show_in_create_modal=True,
+        sort_order=10,
+        created_by_id=u_id,
+    )
+    db_session.add(editable_def)
+    await db_session.flush()
+
+    cf_val = IssueCustomFieldValue(
+        workspace_id=ws_id,
+        project_id=proj_id,
+        issue_id=iss_id,
+        field_id=editable_def.id,
+        value_json="https://docs.thumbsup.dev/runbooks/auth",
+        updated_by_id=u_id,
+    )
+    db_session.add(cf_val)
+    await db_session.flush()
+
+    loaded_val = await db_session.get(IssueCustomFieldValue, cf_val.id)
+    assert loaded_val is not None
+    assert loaded_val.value_json == "https://docs.thumbsup.dev/runbooks/auth"
+    assert loaded_val.field_id == editable_def.id
+    assert loaded_val.issue_id == iss_id

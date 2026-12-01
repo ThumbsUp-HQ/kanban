@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid  # noqa: TC003  # Required at runtime by Pydantic field resolution
 from datetime import date, datetime  # noqa: TC003  # Required at runtime by Pydantic
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import (
     BaseModel,
@@ -137,6 +137,10 @@ class IssueCreate(BaseModel):
     module_ids: list[uuid.UUID] | None = Field(
         default=None, description="List of module UUIDs to assign"
     )
+    custom_fields: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional editable custom field values keyed by field slug or UUID",
+    )
 
     @field_validator("label_ids", mode="after")
     @classmethod
@@ -194,6 +198,13 @@ class IssuePatch(BaseModel):
     )
     module_ids: list[uuid.UUID] | None = Field(
         default=None, description="Updated list of assigned module UUIDs"
+    )
+    custom_fields: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Updated editable custom field values keyed by field slug or UUID "
+            "(null clears optional field)"
+        ),
     )
 
     @field_validator("label_ids", mode="after")
@@ -318,6 +329,12 @@ class IssueResponse(BaseModel):
     )
     latest_gate_verdict: LatestGateVerdictSummary | None = Field(
         default=None, description="Latest completed agent transition gate verdict, if any"
+    )
+    custom_fields: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Persisted editable custom field values keyed by field slug (omitted at summary LOD)"
+        ),
     )
 
     @model_serializer(mode="wrap")

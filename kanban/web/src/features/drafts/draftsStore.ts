@@ -18,6 +18,7 @@ export interface IssueDraft {
   readonly stateId: string;
   readonly prioritySlug: string;
   readonly moduleIds?: string[] | undefined;
+  readonly customFields?: Record<string, unknown> | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

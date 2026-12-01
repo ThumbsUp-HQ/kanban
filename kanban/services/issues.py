@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -92,6 +93,7 @@ from kanban.api.v1.schemas.issues import (
     StateSummary,
 )
 from kanban.content import ContentNormalizeError, normalize_plain_text, normalize_to_markdown
+from kanban.custom_fields.values_service import IssueCustomFieldValueService
 from kanban.issues.serializers import (
     LatestGateVerdictSummary,
     PendingGateSummary,
@@ -649,6 +651,11 @@ def compute_issue_etag(
         if issue_resp.latest_gate_verdict
         else ""
     )
+    custom_fields_repr = (
+        json.dumps(issue_resp.custom_fields, sort_keys=True, separators=(",", ":"))
+        if issue_resp.custom_fields
+        else ""
+    )
     parts = [
         issue_resp.description_sha256 or "",
         issue_resp.summary,
@@ -667,10 +674,31 @@ def compute_issue_etag(
         updated_at_str,
         pending_gate_repr,
         latest_verdict_repr,
+        custom_fields_repr,
     ]
     raw = "|".join(parts)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return f'"{digest}"'
+
+
+async def _resolve_parent_summary(
+    session: AsyncSession, parent_issue_id: uuid.UUID | None
+) -> NormalParentSummary | RestrictedParentSummary | None:
+    if parent_issue_id is None:
+        return None
+    p_stmt = (
+        select(Issue.sequence_id, Issue.summary, Project.identifier)
+        .join(Project, Project.id == Issue.project_id)
+        .where(Issue.id == parent_issue_id)
+    )
+    p_row = (await session.execute(p_stmt)).first()
+    if p_row is None:
+        return RestrictedParentSummary()
+    p_seq, p_sum, p_ident = p_row
+    return NormalParentSummary(
+        key=f"{p_ident}-{p_seq}",
+        summary=scrub_text(p_sum) if p_sum else p_sum,
+    )
 
 
 async def serialize_issue(
@@ -689,23 +717,7 @@ async def serialize_issue(
     if state is None or priority is None:  # pragma: no cover
         not_found()
 
-    parent_summary: NormalParentSummary | RestrictedParentSummary | None = None
-    if issue.parent_issue_id is not None:
-        p_stmt = (
-            select(Issue.sequence_id, Issue.summary, Project.identifier)
-            .join(Project, Project.id == Issue.project_id)
-            .where(Issue.id == issue.parent_issue_id)
-        )
-        p_row = (await session.execute(p_stmt)).first()
-        if p_row is None:
-            # Unreadable parent under caller RLS; masked per S7.2 8h
-            parent_summary = RestrictedParentSummary()
-        else:
-            p_seq, p_sum, p_ident = p_row
-            parent_summary = NormalParentSummary(
-                key=f"{p_ident}-{p_seq}",
-                summary=scrub_text(p_sum) if p_sum else p_sum,
-            )
+    parent_summary = await _resolve_parent_summary(session, issue.parent_issue_id)
 
     label_rows = (
         (
@@ -732,6 +744,7 @@ async def serialize_issue(
         manifest = None
         caps_names = ["VIEW"]
         desc_md = None
+        custom_fields_map: dict[str, Any] | None = None
     else:
         manifest = await build_access_manifest(session, caller, issue.id)
         caps = await evaluate_capabilities(session, caller, issue.id)
@@ -741,6 +754,10 @@ async def serialize_issue(
             if issue.description_markdown
             else issue.description_markdown
         )
+        cf_by_issue = await IssueCustomFieldValueService.hydrate_custom_fields_map_for_issues(
+            session, [issue.id]
+        )
+        custom_fields_map = cf_by_issue.get(issue.id, {})
     assignee_items = await get_issue_assignees(session, issue.id)
     provenance = await build_issue_provenance(session, issue)
 
@@ -806,6 +823,7 @@ async def serialize_issue(
         archive_eligibility=archive_eligibility,
         pending_gate=pending_gate,
         latest_gate_verdict=latest_gate_verdict,
+        custom_fields=custom_fields_map,
     )
     res.etag = compute_issue_etag(res, obj.updated_at if obj is not None else None)
     return res
@@ -839,6 +857,7 @@ class _BatchIssueHydrationContext:
     pending_gates_by_exec_id: dict[uuid.UUID, PendingGateSummary]
     latest_verdicts_by_issue: dict[uuid.UUID, LatestGateVerdictSummary]
     override_reasons_by_issue: dict[uuid.UUID, str | None]
+    custom_fields_by_issue: dict[uuid.UUID, dict[str, Any]]
 
 
 def _batch_creator_summary(
@@ -1501,6 +1520,14 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
             if is_first_reason and isinstance(payload, dict):  # pragma: no branch
                 override_reasons_by_issue[obj_id] = payload.get("reason")
 
+    custom_fields_by_issue: dict[uuid.UUID, dict[str, Any]] = {}
+    if lod != "summary":
+        custom_fields_by_issue = (
+            await IssueCustomFieldValueService.hydrate_custom_fields_map_for_issues(
+                session, issue_ids
+            )
+        )
+
     return _BatchIssueHydrationContext(
         projects_by_id=projects_by_id,
         states_by_id=states_by_id,
@@ -1526,6 +1553,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         pending_gates_by_exec_id=pending_gates_by_exec_id,
         latest_verdicts_by_issue=latest_verdicts_by_issue,
         override_reasons_by_issue=override_reasons_by_issue,
+        custom_fields_by_issue=custom_fields_by_issue,
     )
 
 
@@ -1709,6 +1737,9 @@ async def serialize_issues_batch(
             archive_eligibility=archive_eligibility,
             pending_gate=pending_gate,
             latest_gate_verdict=latest_gate_verdict,
+            custom_fields=(
+                None if lod == "summary" else ctx.custom_fields_by_issue.get(issue.id, {})
+            ),
         )
         res.etag = compute_issue_etag(res, obj.updated_at if obj is not None else None)
         results.append(res)
@@ -1760,6 +1791,14 @@ async def create_issue(
     if body.parent is not None:
         parent_issue = await _resolve_parent(session, caller, project, body.parent)
         parent_issue_id = parent_issue.id
+
+    validated_custom_fields = await IssueCustomFieldValueService.validate_for_issue_create(
+        session,
+        caller,
+        caller.workspace_id,
+        project.id,
+        body.custom_fields,
+    )
 
     issue_id: uuid.UUID
     canonical_key: str
@@ -1849,6 +1888,13 @@ async def create_issue(
                 session.add(
                     IssueLabel(issue_id=issue_id, label_id=lid, workspace_id=caller.workspace_id)
                 )
+
+            await IssueCustomFieldValueService.persist_validated_on_create(
+                session,
+                caller,
+                issue,
+                validated_custom_fields,
+            )
 
             await session.flush()
     except (IntegrityError, DBAPIError) as exc:
@@ -1950,6 +1996,8 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         granular_required.add(GranularPermission.FIELD_MODIFY_LABELS.value)
     if "module_ids" in body.model_fields_set:
         granular_required.add(GranularPermission.FIELD_MODIFY_MODULES.value)
+    if "custom_fields" in body.model_fields_set and body.custom_fields is not None:
+        granular_required.add(GranularPermission.FIELD_MODIFY_CUSTOM_FIELDS.value)
 
     if granular_required:
         await require_permissions(
@@ -2130,8 +2178,17 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         labels_removed = sorted(current_label_ids - target_set)
         labels_changed = bool(labels_added or labels_removed)
 
+    custom_fields_requested = bool("custom_fields" in body.model_fields_set and body.custom_fields)
+
     # Check for no-op patch
-    if not (update_vals or desc_changed or state_changed or labels_changed or modules_changed):
+    if not (
+        update_vals
+        or desc_changed
+        or state_changed
+        or labels_changed
+        or modules_changed
+        or custom_fields_requested
+    ):
         return await serialize_issue(session, caller, issue), current_etag
 
     issue_id = issue.id
@@ -2170,7 +2227,7 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                         detail="Concurrent modification detected",
                         current_etag=f'"{fresh_hex}"',
                     )
-            elif labels_changed or modules_changed:
+            elif labels_changed or modules_changed or custom_fields_requested:
                 touch_stmt = (
                     update(Issue)
                     .where(Issue.id == issue_id)
@@ -2185,6 +2242,22 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                         title="Precondition Failed",
                         detail="Concurrent modification detected",
                     )
+
+            if custom_fields_requested and body.custom_fields:
+                cf_changes = await IssueCustomFieldValueService.apply_to_issue_in_tx(
+                    session,
+                    caller=caller,
+                    issue=issue,
+                    values_map=body.custom_fields,
+                )
+                if cf_changes:
+                    await session.execute(
+                        update(ObjectRecord)
+                        .where(ObjectRecord.id == issue_id)
+                        .values(updated_at=datetime.now(UTC))
+                    )
+                    for cf_slug, old_cf, new_cf in cf_changes:
+                        field_changes.append((f"custom_field:{cf_slug}", old_cf, new_cf))
 
             if "summary" in update_vals:
                 await session.execute(

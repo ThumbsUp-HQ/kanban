@@ -77,6 +77,7 @@ export interface IssueDetail {
   labels?: ProjectLabel[] | string[] | undefined;
   pending_gate?: PendingGateInfo | null | undefined;
   latest_gate_verdict?: LatestGateVerdict | null | undefined;
+  custom_fields?: Record<string, unknown> | null | undefined;
   rework_rejection_streak?: number | null | undefined;
   rework_tripped_at?: string | null | undefined;
   workpad?: {

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2460",
-    "x-build-commit": "019e8c977dba",
-    "x-openapi-bundle-hash": "d86aeebf4f089b2b24d8f45142276e103d7fed6e4ac3b1078e9f11b567c3e7ac"
+    "version": "0.2.2466",
+    "x-build-commit": "531b8392f98c",
+    "x-openapi-bundle-hash": "a39d0bb62192e8c8ae1f053dbecd013814fb8ad8ba489ae483960c2a7507b344"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -14934,8 +14934,8 @@
         "tags": [
           "custom-field-execution"
         ],
-        "summary": "List computed and cached custom field values for an issue",
-        "description": "Retrieve all custom field values for an issue.\n\nWhen X-Kanban-Script-Depth >= 1 (or request.state.script_depth >= 1),\nserves cached rows only and avoids recursive execution.",
+        "summary": "List editable, computed, and cached custom field values for an issue",
+        "description": "Retrieve all editable and scripted custom field values for an issue.\n\nWhen X-Kanban-Script-Depth >= 1 (or request.state.script_depth >= 1),\nserves editable values and cached scripted rows only, avoiding recursive execution.",
         "operationId": "list_custom_fields_for_issue_api_v1_issues__issue_key__custom_fields_get",
         "parameters": [
           {
@@ -14992,6 +14992,161 @@
             "BearerTokenAuth": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "custom-field-execution"
+        ],
+        "summary": "Batch-update editable custom field values on an issue",
+        "description": "Batch-update one or more editable custom field values on an issue.",
+        "operationId": "patch_issue_custom_field_values_api_v1_issues__issue_key__custom_fields_patch",
+        "parameters": [
+          {
+            "name": "issue_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Issue Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueCustomFieldsPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CustomFieldValueItem"
+                  },
+                  "title": "Response Patch Issue Custom Field Values Api V1 Issues  Issue Key  Custom Fields Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": [],
+            "CsrfHeaderAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/issues/{issue_key}/custom-fields/{field_ref}": {
+      "put": {
+        "tags": [
+          "custom-field-execution"
+        ],
+        "summary": "Set or clear an editable custom field value on an issue",
+        "description": "Persist or clear a single editable custom field value on an issue.",
+        "operationId": "put_issue_custom_field_value_api_v1_issues__issue_key__custom_fields__field_ref__put",
+        "parameters": [
+          {
+            "name": "issue_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Issue Key"
+            }
+          },
+          {
+            "name": "field_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueCustomFieldValueUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFieldValueItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": [],
+            "CsrfHeaderAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ]
       }
     },
     "/api/v1/issues/{issue_key}/custom-fields/{field_id}/execute": {
@@ -15000,7 +15155,7 @@
           "custom-field-execution"
         ],
         "summary": "Force fresh execution of a custom field for an issue",
-        "description": "Force fresh execution of a custom field.\n\nBypasses cache and records server audit if escalated.\nRate limited to 6 requests/minute per (principal, issue, field).",
+        "description": "Force fresh execution of a scripted custom field.\n\nRejects editable custom fields with 422 CUSTOM_FIELD_NOT_EXECUTABLE.\nRate limited to 6 requests/minute per (principal, issue, field).",
         "operationId": "execute_custom_field_for_issue_api_v1_issues__issue_key__custom_fields__field_id__execute_post",
         "parameters": [
           {
@@ -32278,14 +32433,29 @@
             "minLength": 1,
             "title": "Name"
           },
-          "tier": {
+          "field_kind": {
             "type": "string",
             "enum": [
-              "wasm",
-              "nsjail"
+              "scripted",
+              "editable"
             ],
-            "title": "Tier",
-            "default": "wasm"
+            "title": "Field Kind",
+            "default": "scripted"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "wasm",
+                  "nsjail"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
           },
           "output_format": {
             "type": "string",
@@ -32296,7 +32466,11 @@
               "markdown_snippet",
               "url",
               "json_table",
-              "severity_pill"
+              "severity_pill",
+              "select",
+              "multi_select",
+              "date",
+              "boolean"
             ],
             "title": "Output Format"
           },
@@ -32306,9 +32480,16 @@
             "title": "Output Format Metadata"
           },
           "script_source": {
-            "type": "string",
-            "maxLength": 131072,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 131072,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Script Source"
           },
           "wasm_module_sha256": {
@@ -32354,6 +32535,26 @@
             "type": "boolean",
             "title": "Is Enabled",
             "default": true
+          },
+          "is_required": {
+            "type": "boolean",
+            "title": "Is Required",
+            "default": false
+          },
+          "show_in_create_modal": {
+            "type": "boolean",
+            "title": "Show In Create Modal",
+            "default": true
+          },
+          "default_value": {
+            "title": "Default Value"
+          },
+          "sort_order": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": -10000.0,
+            "title": "Sort Order",
+            "default": 0
           }
         },
         "additionalProperties": false,
@@ -32361,11 +32562,10 @@
         "required": [
           "slug",
           "name",
-          "output_format",
-          "script_source"
+          "output_format"
         ],
         "title": "CustomFieldCreateRequest",
-        "description": "Payload to create a new admin-defined custom field."
+        "description": "Payload to create a new admin-defined scripted or editable custom field."
       },
       "CustomFieldResponse": {
         "properties": {
@@ -32391,6 +32591,15 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "field_kind": {
+            "type": "string",
+            "enum": [
+              "scripted",
+              "editable"
+            ],
+            "title": "Field Kind",
+            "default": "scripted"
           },
           "tier": {
             "anyOf": [
@@ -32481,6 +32690,24 @@
           "is_enabled": {
             "type": "boolean",
             "title": "Is Enabled"
+          },
+          "is_required": {
+            "type": "boolean",
+            "title": "Is Required",
+            "default": false
+          },
+          "show_in_create_modal": {
+            "type": "boolean",
+            "title": "Show In Create Modal",
+            "default": true
+          },
+          "default_value": {
+            "title": "Default Value"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
           },
           "approval_status": {
             "anyOf": [
@@ -32706,7 +32933,11 @@
                   "markdown_snippet",
                   "url",
                   "json_table",
-                  "severity_pill"
+                  "severity_pill",
+                  "select",
+                  "multi_select",
+                  "date",
+                  "boolean"
                 ]
               },
               {
@@ -32808,6 +33039,44 @@
               }
             ],
             "title": "Is Enabled"
+          },
+          "is_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Required"
+          },
+          "show_in_create_modal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show In Create Modal"
+          },
+          "default_value": {
+            "title": "Default Value"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": -10000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
           }
         },
         "additionalProperties": false,
@@ -32829,6 +33098,15 @@
             "type": "string",
             "title": "Name"
           },
+          "field_kind": {
+            "type": "string",
+            "enum": [
+              "scripted",
+              "editable"
+            ],
+            "title": "Field Kind",
+            "default": "scripted"
+          },
           "output_format": {
             "type": "string",
             "title": "Output Format"
@@ -32838,8 +33116,48 @@
             "type": "object",
             "title": "Output Format Metadata"
           },
+          "is_required": {
+            "type": "boolean",
+            "title": "Is Required",
+            "default": false
+          },
+          "show_in_create_modal": {
+            "type": "boolean",
+            "title": "Show In Create Modal",
+            "default": true
+          },
+          "default_value": {
+            "title": "Default Value"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
+          },
           "value": {
             "title": "Value"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Id"
           },
           "computed_at": {
             "anyOf": [
@@ -32858,7 +33176,14 @@
             "default": 0
           },
           "tier": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Tier",
             "default": "wasm"
           },
@@ -32886,7 +33211,7 @@
           "output_format"
         ],
         "title": "CustomFieldValueItem",
-        "description": "Single custom field evaluation result or cached value."
+        "description": "Single custom field evaluation result, cached output, or persisted editable value."
       },
       "CycleComplete": {
         "properties": {
@@ -36261,6 +36586,19 @@
             ],
             "title": "Module Ids",
             "description": "List of module UUIDs to assign"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields",
+            "description": "Optional editable custom field values keyed by field slug or UUID"
           }
         },
         "additionalProperties": false,
@@ -36270,6 +36608,52 @@
         ],
         "title": "IssueCreate",
         "description": "Body of POST /api/v1/projects/{project_ref}/issues."
+      },
+      "IssueCustomFieldValueUpdateRequest": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "description": "Structured value matching the editable field type, or null to clear optional field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IssueCustomFieldValueUpdateRequest",
+        "description": "Payload for PUT /api/v1/issues/{issue_key}/custom-fields/{field_ref}."
+      },
+      "IssueCustomFieldsPatchRequest": {
+        "properties": {
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values",
+            "description": "Map of editable custom field slug or UUID to value (null clears optional field)"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields",
+            "description": "Alias map of editable custom field slug or UUID to value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IssueCustomFieldsPatchRequest",
+        "description": "Payload for PATCH /api/v1/issues/{issue_key}/custom-fields."
       },
       "IssueDeleteResponse": {
         "properties": {
@@ -36918,6 +37302,19 @@
             ],
             "title": "Module Ids",
             "description": "Updated list of assigned module UUIDs"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields",
+            "description": "Updated editable custom field values keyed by field slug or UUID (null clears optional field)"
           }
         },
         "additionalProperties": false,
@@ -37278,6 +37675,19 @@
               }
             ],
             "description": "Latest completed agent transition gate verdict, if any"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields",
+            "description": "Persisted editable custom field values keyed by field slug (omitted at summary LOD)"
           }
         },
         "additionalProperties": false,

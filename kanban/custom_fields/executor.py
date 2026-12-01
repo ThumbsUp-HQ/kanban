@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.models import (
     CustomFieldDefinition,
     CustomFieldValue,
+    IssueCustomFieldValue,
     LinkKind,
     ObjectLink,
     ProjectPriority,
@@ -41,6 +42,7 @@ from kanban.custom_fields.output_formats import (
     parse_output_format_metadata,
     validate_field_output_value,
 )
+from kanban.custom_fields.values_service import serialize_editable_value_item
 from kanban.sandbox.wasm_runner import (
     TierAWasmRunner,
     TierBRunner,
@@ -595,6 +597,17 @@ class CustomFieldExecutor:
         if definition is None or not definition.is_enabled:
             not_found()
 
+        if definition.field_kind == "editable":
+            raise ProblemException(
+                status=422,
+                code="CUSTOM_FIELD_NOT_EXECUTABLE",
+                title="Custom Field Not Executable",
+                detail=(
+                    f"Custom field '{definition.slug}' is an editable field and cannot be executed"
+                ),
+                field=definition.slug,
+            )
+
         # 2. Check escalation authorization (fail-closed)
         try:
             await assert_execution_authorized(active_session, definition)
@@ -632,8 +645,10 @@ class CustomFieldExecutor:
                     "field_id": str(definition.id),
                     "slug": definition.slug,
                     "name": definition.name,
+                    "field_kind": "scripted",
                     "output_format": definition.output_format,
                     "output_format_metadata": definition.output_format_metadata,
+                    "sort_order": definition.sort_order,
                     "value": cached_row.value_json,
                     "computed_at": cached_row.computed_at.isoformat(),
                     "last_latency_ms": cached_row.last_latency_ms,
@@ -799,8 +814,10 @@ class CustomFieldExecutor:
             "field_id": str(definition.id),
             "slug": definition.slug,
             "name": definition.name,
+            "field_kind": "scripted",
             "output_format": definition.output_format,
             "output_format_metadata": definition.output_format_metadata,
+            "sort_order": definition.sort_order,
             "value": validated_value,
             "computed_at": now.isoformat(),
             "last_latency_ms": latency_ms,
@@ -818,10 +835,11 @@ class CustomFieldExecutor:
         *,
         cached_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """List all custom field values for an issue, evaluating missing wasm values on read.
+        """List all editable and scripted custom field values for an issue.
 
-        When cached_only is True (e.g. at script_depth >= 1), only pre-existing cached
-        rows are returned and missing values are not evaluated to prevent recursion.
+        When cached_only is True (e.g. at script_depth >= 1), editable values and
+        pre-existing cached scripted rows are returned while uncomputed scripted
+        fields are not evaluated to prevent recursion.
         """
         issue = await resolve_issue_ref(session, caller, issue_key)
 
@@ -832,12 +850,37 @@ class CustomFieldExecutor:
                 CustomFieldDefinition.project_id == issue.project_id,
                 CustomFieldDefinition.is_enabled.is_(True),
             )
-            .order_by(CustomFieldDefinition.name.asc())
+            .order_by(
+                CustomFieldDefinition.sort_order.asc(),
+                CustomFieldDefinition.name.asc(),
+            )
         )
         definitions = list((await session.execute(stmt)).scalars().all())
 
+        editable_ids = [d.id for d in definitions if d.field_kind == "editable"]
+        editable_rows_by_field: dict[uuid.UUID, IssueCustomFieldValue] = {}
+        if editable_ids:
+            editable_rows_by_field = {
+                r.field_id: r
+                for r in (
+                    await session.execute(
+                        select(IssueCustomFieldValue).where(
+                            IssueCustomFieldValue.issue_id == issue.id,
+                            IssueCustomFieldValue.field_id.in_(editable_ids),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            }
+
         results: list[dict[str, Any]] = []
         for defn in definitions:
+            if defn.field_kind == "editable":
+                item = serialize_editable_value_item(defn, editable_rows_by_field.get(defn.id))
+                results.append(item.model_dump())
+                continue
+
             if cached_only:
                 try:
                     await assert_execution_authorized(session, defn)
@@ -847,8 +890,10 @@ class CustomFieldExecutor:
                             "field_id": str(defn.id),
                             "slug": defn.slug,
                             "name": defn.name,
+                            "field_kind": "scripted",
                             "output_format": defn.output_format,
                             "output_format_metadata": defn.output_format_metadata,
+                            "sort_order": defn.sort_order,
                             "value": None,
                             "computed_at": None,
                             "last_latency_ms": 0,
@@ -875,8 +920,10 @@ class CustomFieldExecutor:
                             "field_id": str(defn.id),
                             "slug": defn.slug,
                             "name": defn.name,
+                            "field_kind": "scripted",
                             "output_format": defn.output_format,
                             "output_format_metadata": defn.output_format_metadata,
+                            "sort_order": defn.sort_order,
                             "value": None,
                             "computed_at": None,
                             "last_latency_ms": 0,
@@ -903,8 +950,10 @@ class CustomFieldExecutor:
                             "field_id": str(defn.id),
                             "slug": defn.slug,
                             "name": defn.name,
+                            "field_kind": "scripted",
                             "output_format": defn.output_format,
                             "output_format_metadata": defn.output_format_metadata,
+                            "sort_order": defn.sort_order,
                             "value": cached_row.value_json,
                             "computed_at": cached_row.computed_at.isoformat(),
                             "last_latency_ms": cached_row.last_latency_ms,
@@ -920,8 +969,10 @@ class CustomFieldExecutor:
                             "field_id": str(defn.id),
                             "slug": defn.slug,
                             "name": defn.name,
+                            "field_kind": "scripted",
                             "output_format": defn.output_format,
                             "output_format_metadata": defn.output_format_metadata,
+                            "sort_order": defn.sort_order,
                             "value": None,
                             "computed_at": None,
                             "last_latency_ms": 0,
@@ -948,8 +999,10 @@ class CustomFieldExecutor:
                         "field_id": str(defn.id),
                         "slug": defn.slug,
                         "name": defn.name,
+                        "field_kind": "scripted",
                         "output_format": defn.output_format,
                         "output_format_metadata": defn.output_format_metadata,
+                        "sort_order": defn.sort_order,
                         "value": None,
                         "computed_at": None,
                         "last_latency_ms": 0,

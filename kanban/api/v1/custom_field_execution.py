@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""REST API router for custom field execution and Wasm module registration (KB-P5-13, S13.3)."""
+"""REST API router for custom field values, execution, and Wasm registration (KB-P5-13, KAN-577)."""
 
 from __future__ import annotations
 
@@ -16,18 +16,24 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from database.models.wasm_module import ApprovedWasmModule
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
-from kanban.api.problems import ProblemException
+from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.custom_fields import (
     CustomFieldTestExecuteRequest,
     CustomFieldTestExecuteResponse,
     CustomFieldValueItem,
+    IssueCustomFieldsPatchRequest,
+    IssueCustomFieldValueUpdateRequest,
     WasmModuleResponse,
     WasmModuleUploadRequest,
 )
 from kanban.custom_fields.builtin_wasm import resolve_wasm_module_bytes
 from kanban.custom_fields.executor import CustomFieldExecutor
 from kanban.custom_fields.service import CustomFieldDefinitionService
+from kanban.custom_fields.values_service import (
+    IssueCustomFieldValueService,
+    find_project_field,
+)
 from kanban.sandbox.wasm_runner import TierAWasmRunner, WasmRunError
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.security.ratelimit.base import RateLimitPolicy
@@ -54,7 +60,7 @@ def _execute_rate_limiter(session: AsyncSession) -> PgRateLimiter:
 @router.get(
     "/issues/{issue_key}/custom-fields",
     response_model=list[CustomFieldValueItem],
-    summary="List computed and cached custom field values for an issue",
+    summary="List editable, computed, and cached custom field values for an issue",
 )
 async def list_custom_fields_for_issue(
     issue_key: str,
@@ -62,10 +68,10 @@ async def list_custom_fields_for_issue(
     caller: Caller,
     session: Session,
 ) -> list[CustomFieldValueItem]:
-    """Retrieve all custom field values for an issue.
+    """Retrieve all editable and scripted custom field values for an issue.
 
     When X-Kanban-Script-Depth >= 1 (or request.state.script_depth >= 1),
-    serves cached rows only and avoids recursive execution.
+    serves editable values and cached scripted rows only, avoiding recursive execution.
     """
     script_depth = getattr(request.state, "script_depth", 0)
     if script_depth == 0:
@@ -85,6 +91,53 @@ async def list_custom_fields_for_issue(
         return [CustomFieldValueItem.model_validate(r) for r in results]
 
 
+@router.put(
+    "/issues/{issue_key}/custom-fields/{field_ref}",
+    response_model=CustomFieldValueItem,
+    summary="Set or clear an editable custom field value on an issue",
+)
+async def put_issue_custom_field_value(
+    issue_key: str,
+    field_ref: str,
+    body: IssueCustomFieldValueUpdateRequest,
+    caller: Caller,
+    session: Session,
+) -> CustomFieldValueItem:
+    """Persist or clear a single editable custom field value on an issue."""
+    async with timing_floor(floor_ms=25.0):
+        return await IssueCustomFieldValueService.put_single_field(
+            session,
+            caller,
+            issue_key,
+            field_ref,
+            body.value,
+        )
+
+
+@router.patch(
+    "/issues/{issue_key}/custom-fields",
+    response_model=list[CustomFieldValueItem],
+    summary="Batch-update editable custom field values on an issue",
+)
+async def patch_issue_custom_field_values(
+    issue_key: str,
+    body: IssueCustomFieldsPatchRequest,
+    caller: Caller,
+    session: Session,
+) -> list[CustomFieldValueItem]:
+    """Batch-update one or more editable custom field values on an issue."""
+    async with timing_floor(floor_ms=25.0):
+        await IssueCustomFieldValueService.patch_fields_batch(
+            session,
+            caller,
+            issue_key,
+            body.merged_values(),
+        )
+        executor = CustomFieldExecutor(session)
+        results = await executor.list_values_for_issue(session, caller, issue_key, cached_only=True)
+        return [CustomFieldValueItem.model_validate(r) for r in results]
+
+
 @router.post(
     "/issues/{issue_key}/custom-fields/{field_id}/execute",
     response_model=CustomFieldValueItem,
@@ -99,14 +152,25 @@ async def execute_custom_field_for_issue(  # noqa: PLR0913
     *,
     force_refresh: bool = True,
 ) -> CustomFieldValueItem:
-    """Force fresh execution of a custom field.
+    """Force fresh execution of a scripted custom field.
 
-    Bypasses cache and records server audit if escalated.
+    Rejects editable custom fields with 422 CUSTOM_FIELD_NOT_EXECUTABLE.
     Rate limited to 6 requests/minute per (principal, issue, field).
     """
     async with timing_floor(floor_ms=25.0):
-        # Resolve issue under caller's RLS session
         issue = await resolve_issue_ref(session, caller, issue_key)
+
+        defn = await find_project_field(session, issue.workspace_id, issue.project_id, field_id)
+        if defn is None or not defn.is_enabled:
+            not_found()
+        if defn.field_kind == "editable":
+            raise ProblemException(
+                status=422,
+                code="CUSTOM_FIELD_NOT_EXECUTABLE",
+                title="Custom Field Not Executable",
+                detail=f"Custom field '{defn.slug}' is an editable field and cannot be executed",
+                field=defn.slug,
+            )
 
         if force_refresh:
             rate_limiter = _execute_rate_limiter(session)
@@ -182,7 +246,6 @@ async def upload_wasm_module(
                 detail=ex.message,
             ) from ex
 
-        # Persist into approved_wasm_modules if not already existing
         stmt = select(ApprovedWasmModule).where(
             ApprovedWasmModule.workspace_id == caller.workspace_id,
             ApprovedWasmModule.sha256 == sha256_digest,

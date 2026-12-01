@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-export type OutputFormatType =
+export type ScriptedOutputFormatType =
   | 'text'
   | 'number'
   | 'badge'
@@ -10,55 +10,88 @@ export type OutputFormatType =
   | 'json_table'
   | 'severity_pill';
 
+export type EditableOutputFormatType =
+  | 'text'
+  | 'url'
+  | 'number'
+  | 'select'
+  | 'multi_select'
+  | 'date'
+  | 'boolean';
+
+export type OutputFormatType = ScriptedOutputFormatType | EditableOutputFormatType;
+
+export type CustomFieldKind = 'scripted' | 'editable';
 export type CustomFieldTargetScope = 'PROJECT' | 'WORKSPACE' | 'SERVER';
 export type CustomFieldCredentialMode = 'INVOKING_USER' | 'PROJECT_ADMIN_SP' | 'SERVER_ADMIN_SP';
 export type CustomFieldTier = 'wasm' | 'nsjail';
 export type FieldFlavor = 'scalar' | 'formula' | 'wasm' | 'nsjail';
+export type BadgeColorToken = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
 export type CustomFieldApprovalStatus =
   | 'PENDING'
   | 'PENDING_SECOND_APPROVER'
   | 'APPROVED'
   | 'REVOKED';
 
+export interface SelectOptionConfig {
+  value: string;
+  label?: string | undefined;
+  color_token?: BadgeColorToken | undefined;
+}
+
 export interface CustomFieldDefinition {
   id: string;
-  workspace_id?: string;
-  project_id?: string;
+  workspace_id?: string | undefined;
+  project_id?: string | undefined;
   slug: string;
   name: string;
-  tier: CustomFieldTier;
+  field_kind?: CustomFieldKind | undefined;
+  tier?: CustomFieldTier | null | undefined;
   output_format: OutputFormatType;
   output_format_metadata: Record<string, unknown>;
-  script_source?: string;
-  wasm_module_sha256?: string | null;
-  script_version?: number;
-  target_scope: CustomFieldTargetScope;
-  credential_mode: CustomFieldCredentialMode;
+  script_source?: string | null | undefined;
+  wasm_module_sha256?: string | null | undefined;
+  script_version?: number | undefined;
+  target_scope?: CustomFieldTargetScope | null | undefined;
+  credential_mode?: CustomFieldCredentialMode | null | undefined;
   egress_allowlist: string[];
-  manifest_sha256?: string | null;
+  manifest_sha256?: string | null | undefined;
   is_enabled: boolean;
-  approval_status?: CustomFieldApprovalStatus | null;
-  required_approver_tier?: string | null;
-  created_by_id?: string;
-  created_at?: string;
-  updated_at?: string;
+  is_required?: boolean | undefined;
+  show_in_create_modal?: boolean | undefined;
+  default_value?: unknown;
+  sort_order?: number | undefined;
+  approval_status?: CustomFieldApprovalStatus | null | undefined;
+  required_approver_tier?: string | null | undefined;
+  created_by_id?: string | undefined;
+  created_at?: string | undefined;
+  updated_at?: string | undefined;
 }
 
 export interface CustomFieldExecutionResult {
   field_id: string;
-  field_slug: string;
-  field_name: string;
+  slug?: string | undefined;
+  name?: string | undefined;
+  field_slug?: string | undefined;
+  field_name?: string | undefined;
+  field_kind?: CustomFieldKind | undefined;
   output_format: OutputFormatType;
-  output_format_metadata?: Record<string, unknown>;
+  output_format_metadata?: Record<string, unknown> | undefined;
+  is_required?: boolean | undefined;
+  show_in_create_modal?: boolean | undefined;
+  default_value?: unknown;
+  sort_order?: number | undefined;
   value: unknown;
-  status: 'SUCCESS' | 'ERROR';
-  error_code?: string;
-  error_message?: string;
-  tier: 'Wasmtime' | 'nsjail';
-  token_scope: CustomFieldTargetScope;
-  credential_mode: CustomFieldCredentialMode;
+  status: string;
+  error_code?: string | undefined;
+  error_message?: string | undefined;
+  tier?: 'Wasmtime' | 'nsjail' | 'wasm' | null | undefined;
+  token_scope?: CustomFieldTargetScope | undefined;
+  credential_mode?: CustomFieldCredentialMode | undefined;
   last_latency_ms: number;
-  computed_at: string;
+  updated_at?: string | null | undefined;
+  updated_by_id?: string | null | undefined;
+  computed_at?: string | null | undefined;
 }
 
 export interface CustomFieldApproval {
@@ -80,32 +113,41 @@ export interface CustomFieldApproval {
 export interface CustomFieldCreatePayload {
   slug: string;
   name: string;
-  tier?: CustomFieldTier;
+  field_kind?: CustomFieldKind;
+  tier?: CustomFieldTier | null;
   output_format: OutputFormatType;
   output_format_metadata?: Record<string, unknown>;
-  script_source: string;
+  script_source?: string | null;
   target_scope?: CustomFieldTargetScope;
   credential_mode?: CustomFieldCredentialMode;
   egress_allowlist?: string[];
   is_enabled?: boolean;
+  is_required?: boolean;
+  show_in_create_modal?: boolean;
+  default_value?: unknown;
+  sort_order?: number;
 }
 
 export interface CustomFieldUpdatePayload {
   name?: string;
-  tier?: CustomFieldTier;
+  tier?: CustomFieldTier | null;
   output_format?: OutputFormatType;
   output_format_metadata?: Record<string, unknown>;
-  script_source?: string;
+  script_source?: string | null;
   target_scope?: CustomFieldTargetScope;
   credential_mode?: CustomFieldCredentialMode;
   egress_allowlist?: string[];
   is_enabled?: boolean;
+  is_required?: boolean;
+  show_in_create_modal?: boolean;
+  default_value?: unknown;
+  sort_order?: number;
 }
 
 export interface CustomFieldTestExecutePayload {
   issue_key: string;
   tier?: CustomFieldTier;
-  output_format: OutputFormatType;
+  output_format: ScriptedOutputFormatType;
   output_format_metadata?: Record<string, unknown>;
   script_source: string;
   wasm_module_sha256?: string | null;
@@ -180,11 +222,12 @@ export async function fetchProjectCustomFields(
     if (res.status === 404) return [];
     throw new Error(`Failed to fetch custom fields: ${String(res.status)}`);
   }
-  return (await res.json()) as CustomFieldDefinition[];
+  const data: unknown = await res.json();
+  return Array.isArray(data) ? (data as CustomFieldDefinition[]) : [];
 }
 
 /**
- * Fetch cached/computed custom field execution values for an issue.
+ * Fetch editable and cached/computed custom field values for an issue.
  */
 export async function fetchIssueCustomFields(
   issueKey: string,
@@ -194,11 +237,75 @@ export async function fetchIssueCustomFields(
     if (res.status === 404) return [];
     throw new Error(`Failed to fetch issue custom fields: ${String(res.status)}`);
   }
+  const data: unknown = await res.json();
+  return Array.isArray(data) ? (data as CustomFieldExecutionResult[]) : [];
+}
+
+/**
+ * Persist or clear a single editable custom field value on an issue.
+ */
+export async function putIssueCustomFieldValue(
+  issueKey: string,
+  fieldRef: string,
+  value: unknown,
+): Promise<CustomFieldExecutionResult> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...getCsrfHeaders(),
+  };
+
+  const res = await fetch(
+    `/api/v1/issues/${encodeURIComponent(issueKey)}/custom-fields/${encodeURIComponent(fieldRef)}`,
+    {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ value }),
+    },
+  );
+  if (!res.ok) {
+    const errorBody = await parseErrorBody(res);
+    throw createApiError(
+      errorBody.detail ?? errorBody.code ?? `Failed to update custom field (${String(res.status)})`,
+      res.status,
+      errorBody.code,
+    );
+  }
+  return (await res.json()) as CustomFieldExecutionResult;
+}
+
+/**
+ * Batch-update editable custom field values on an issue.
+ */
+export async function patchIssueCustomFieldValues(
+  issueKey: string,
+  values: Record<string, unknown>,
+): Promise<CustomFieldExecutionResult[]> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...getCsrfHeaders(),
+  };
+
+  const res = await fetch(
+    `/api/v1/issues/${encodeURIComponent(issueKey)}/custom-fields`,
+    {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ values }),
+    },
+  );
+  if (!res.ok) {
+    const errorBody = await parseErrorBody(res);
+    throw createApiError(
+      errorBody.detail ?? errorBody.code ?? `Failed to patch custom fields (${String(res.status)})`,
+      res.status,
+      errorBody.code,
+    );
+  }
   return (await res.json()) as CustomFieldExecutionResult[];
 }
 
 /**
- * Force refresh execution of a custom field for an issue.
+ * Force refresh execution of a scripted custom field for an issue.
  */
 export async function executeCustomField(
   issueKey: string,

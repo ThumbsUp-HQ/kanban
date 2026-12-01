@@ -3447,14 +3447,38 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List computed and cached custom field values for an issue
-         * @description Retrieve all custom field values for an issue.
+         * List editable, computed, and cached custom field values for an issue
+         * @description Retrieve all editable and scripted custom field values for an issue.
          *
          *     When X-Kanban-Script-Depth >= 1 (or request.state.script_depth >= 1),
-         *     serves cached rows only and avoids recursive execution.
+         *     serves editable values and cached scripted rows only, avoiding recursive execution.
          */
         get: operations["list_custom_fields_for_issue_api_v1_issues__issue_key__custom_fields_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Batch-update editable custom field values on an issue
+         * @description Batch-update one or more editable custom field values on an issue.
+         */
+        patch: operations["patch_issue_custom_field_values_api_v1_issues__issue_key__custom_fields_patch"];
+        trace?: never;
+    };
+    "/api/v1/issues/{issue_key}/custom-fields/{field_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear an editable custom field value on an issue
+         * @description Persist or clear a single editable custom field value on an issue.
+         */
+        put: operations["put_issue_custom_field_value_api_v1_issues__issue_key__custom_fields__field_ref__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3473,9 +3497,9 @@ export interface paths {
         put?: never;
         /**
          * Force fresh execution of a custom field for an issue
-         * @description Force fresh execution of a custom field.
+         * @description Force fresh execution of a scripted custom field.
          *
-         *     Bypasses cache and records server audit if escalated.
+         *     Rejects editable custom fields with 422 CUSTOM_FIELD_NOT_EXECUTABLE.
          *     Rate limited to 6 requests/minute per (principal, issue, field).
          */
         post: operations["execute_custom_field_for_issue_api_v1_issues__issue_key__custom_fields__field_id__execute_post"];
@@ -8839,7 +8863,7 @@ export interface components {
         };
         /**
          * CustomFieldCreateRequest
-         * @description Payload to create a new admin-defined custom field.
+         * @description Payload to create a new admin-defined scripted or editable custom field.
          */
         CustomFieldCreateRequest: {
             /** Slug */
@@ -8847,22 +8871,24 @@ export interface components {
             /** Name */
             name: string;
             /**
-             * Tier
-             * @default wasm
+             * Field Kind
+             * @default scripted
              * @enum {string}
              */
-            tier: "wasm" | "nsjail";
+            field_kind: "scripted" | "editable";
+            /** Tier */
+            tier?: ("wasm" | "nsjail") | null;
             /**
              * Output Format
              * @enum {string}
              */
-            output_format: "text" | "number" | "badge" | "markdown_snippet" | "url" | "json_table" | "severity_pill";
+            output_format: "text" | "number" | "badge" | "markdown_snippet" | "url" | "json_table" | "severity_pill" | "select" | "multi_select" | "date" | "boolean";
             /** Output Format Metadata */
             output_format_metadata?: {
                 [key: string]: unknown;
             };
             /** Script Source */
-            script_source: string;
+            script_source?: string | null;
             /** Wasm Module Sha256 */
             wasm_module_sha256?: string | null;
             /**
@@ -8884,6 +8910,23 @@ export interface components {
              * @default true
              */
             is_enabled: boolean;
+            /**
+             * Is Required
+             * @default false
+             */
+            is_required: boolean;
+            /**
+             * Show In Create Modal
+             * @default true
+             */
+            show_in_create_modal: boolean;
+            /** Default Value */
+            default_value?: unknown;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
         };
         /**
          * CustomFieldResponse
@@ -8909,6 +8952,12 @@ export interface components {
             slug: string;
             /** Name */
             name: string;
+            /**
+             * Field Kind
+             * @default scripted
+             * @enum {string}
+             */
+            field_kind: "scripted" | "editable";
             /** Tier */
             tier?: string | null;
             /** Output Format */
@@ -8933,6 +8982,23 @@ export interface components {
             manifest_sha256?: string | null;
             /** Is Enabled */
             is_enabled: boolean;
+            /**
+             * Is Required
+             * @default false
+             */
+            is_required: boolean;
+            /**
+             * Show In Create Modal
+             * @default true
+             */
+            show_in_create_modal: boolean;
+            /** Default Value */
+            default_value?: unknown;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
             /** Approval Status */
             approval_status?: string | null;
             /** Required Approver Tier */
@@ -9029,7 +9095,7 @@ export interface components {
             /** Tier */
             tier?: ("wasm" | "nsjail") | null;
             /** Output Format */
-            output_format?: ("text" | "number" | "badge" | "markdown_snippet" | "url" | "json_table" | "severity_pill") | null;
+            output_format?: ("text" | "number" | "badge" | "markdown_snippet" | "url" | "json_table" | "severity_pill" | "select" | "multi_select" | "date" | "boolean") | null;
             /** Output Format Metadata */
             output_format_metadata?: {
                 [key: string]: unknown;
@@ -9046,10 +9112,18 @@ export interface components {
             egress_allowlist?: string[] | null;
             /** Is Enabled */
             is_enabled?: boolean | null;
+            /** Is Required */
+            is_required?: boolean | null;
+            /** Show In Create Modal */
+            show_in_create_modal?: boolean | null;
+            /** Default Value */
+            default_value?: unknown;
+            /** Sort Order */
+            sort_order?: number | null;
         };
         /**
          * CustomFieldValueItem
-         * @description Single custom field evaluation result or cached value.
+         * @description Single custom field evaluation result, cached output, or persisted editable value.
          */
         CustomFieldValueItem: {
             /** Field Id */
@@ -9058,14 +9132,41 @@ export interface components {
             slug: string;
             /** Name */
             name: string;
+            /**
+             * Field Kind
+             * @default scripted
+             * @enum {string}
+             */
+            field_kind: "scripted" | "editable";
             /** Output Format */
             output_format: string;
             /** Output Format Metadata */
             output_format_metadata?: {
                 [key: string]: unknown;
             };
+            /**
+             * Is Required
+             * @default false
+             */
+            is_required: boolean;
+            /**
+             * Show In Create Modal
+             * @default true
+             */
+            show_in_create_modal: boolean;
+            /** Default Value */
+            default_value?: unknown;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
             /** Value */
             value?: unknown;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By Id */
+            updated_by_id?: string | null;
             /** Computed At */
             computed_at?: string | null;
             /**
@@ -9077,7 +9178,7 @@ export interface components {
              * Tier
              * @default wasm
              */
-            tier: string;
+            tier: string | null;
             /**
              * Token Scope
              * @default PROJECT
@@ -10627,6 +10728,44 @@ export interface components {
              * @description List of module UUIDs to assign
              */
             module_ids?: string[] | null;
+            /**
+             * Custom Fields
+             * @description Optional editable custom field values keyed by field slug or UUID
+             */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * IssueCustomFieldValueUpdateRequest
+         * @description Payload for PUT /api/v1/issues/{issue_key}/custom-fields/{field_ref}.
+         */
+        IssueCustomFieldValueUpdateRequest: {
+            /**
+             * Value
+             * @description Structured value matching the editable field type, or null to clear optional field
+             */
+            value?: unknown;
+        };
+        /**
+         * IssueCustomFieldsPatchRequest
+         * @description Payload for PATCH /api/v1/issues/{issue_key}/custom-fields.
+         */
+        IssueCustomFieldsPatchRequest: {
+            /**
+             * Values
+             * @description Map of editable custom field slug or UUID to value (null clears optional field)
+             */
+            values?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Custom Fields
+             * @description Alias map of editable custom field slug or UUID to value
+             */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * IssueDeleteResponse
@@ -10922,6 +11061,13 @@ export interface components {
              * @description Updated list of assigned module UUIDs
              */
             module_ids?: string[] | null;
+            /**
+             * Custom Fields
+             * @description Updated editable custom field values keyed by field slug or UUID (null clears optional field)
+             */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * IssueProvenance
@@ -11096,6 +11242,13 @@ export interface components {
             pending_gate?: components["schemas"]["PendingGateSummary"] | null;
             /** @description Latest completed agent transition gate verdict, if any */
             latest_gate_verdict?: components["schemas"]["LatestGateVerdictSummary"] | null;
+            /**
+             * Custom Fields
+             * @description Persisted editable custom field values keyed by field slug (omitted at summary LOD)
+             */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * IssueSearchItem
@@ -26599,6 +26752,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomFieldValueItem"][];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_issue_custom_field_values_api_v1_issues__issue_key__custom_fields_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueCustomFieldsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldValueItem"][];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_issue_custom_field_value_api_v1_issues__issue_key__custom_fields__field_ref__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_key: string;
+                field_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueCustomFieldValueUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldValueItem"];
                 };
             };
             /** @description Unauthorized - authentication required */

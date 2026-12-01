@@ -96,8 +96,8 @@ export function EscalationApprovalPanel({
 
   const latestApproval: CustomFieldApproval | undefined = approvals[0];
 
-  const targetScope = field.target_scope;
-  const credentialMode = field.credential_mode;
+  const targetScope: CustomFieldTargetScope = field.target_scope ?? 'PROJECT';
+  const credentialMode: CustomFieldCredentialMode = field.credential_mode ?? 'INVOKING_USER';
   const isElevated = targetScope !== 'PROJECT' || credentialMode !== 'INVOKING_USER';
   const isSpMode = credentialMode !== 'INVOKING_USER';
 

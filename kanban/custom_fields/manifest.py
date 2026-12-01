@@ -50,10 +50,10 @@ def validate_egress_allowlist(egress_allowlist: list[str] | None) -> list[str]:
 
 def compute_field_manifest_sha256(  # noqa: PLR0913
     *,
-    script_source: str,
+    script_source: str | None,
     output_format: str,
     output_format_metadata: dict[str, Any],
-    tier: str = "wasm",
+    tier: str | None = "wasm",
     target_scope: str = "PROJECT",
     credential_mode: str = "INVOKING_USER",
     egress_allowlist: list[str] | None = None,

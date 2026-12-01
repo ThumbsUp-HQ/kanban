@@ -69,7 +69,10 @@ export function PropertiesRail({
   const canEditAssignees = canModifyIssueField(currentIssue, 'assignees');
   const canEditDatesCycles = canModifyIssueField(currentIssue, 'dates') || canModifyIssueField(currentIssue, 'cycle_id') || canModifyIssueField(currentIssue, 'modules') || canEdit;
   const canEditParentLabels = canModifyIssueField(currentIssue, 'parent_id') || canModifyIssueField(currentIssue, 'label_ids') || canEdit;
-  const canEditCustomFields = canModifyIssueField(currentIssue, 'custom_fields') && canEdit;
+  const isIssueEditLocked =
+    Boolean(currentIssue.archived_at) || Boolean(currentIssue.pending_gate);
+  const canEditCustomFields =
+    canModifyIssueField(currentIssue, 'custom_fields') && canEdit && !isIssueEditLocked;
 
   const modulesEnabled =
     (metadata?.modules_enabled ?? initialMetadata?.modules_enabled) !== false;
@@ -312,6 +315,20 @@ export function PropertiesRail({
         onCreateLabel={handleCreateLabel}
       />
 
+      {/* Editable Per-Issue Custom Fields (KAN-577) */}
+      <CustomFieldsRailSection
+        projectKey={projectKey}
+        issueKey={currentIssue.key}
+        canEdit={canEditCustomFields}
+        mode="editable"
+        initialValues={customFieldsObj}
+        onEditableValueChange={(slug, val) => {
+          updateLocalIssue({
+            custom_fields: { ...(currentIssue.custom_fields ?? {}), [slug]: val },
+          });
+        }}
+      />
+
       {/* Advanced Properties: Progressive disclosure for secondary audit and custom field metadata (KB-ADVANCED-DISCLOSURE-02, KAN-368) */}
       <AdvancedSection
         title="Advanced Properties"
@@ -326,12 +343,13 @@ export function PropertiesRail({
           onOverrideCreator={handleOverrideCreator}
         />
 
-        {/* Admin-Defined Custom Fields section (KB-P5-15) */}
+        {/* Admin-Defined Scripted Custom Fields section (KB-P5-15) */}
         <div data-slot="custom-fields-rail">
           <CustomFieldsRailSection
             projectKey={projectKey}
             issueKey={currentIssue.key}
             canEdit={canEditCustomFields}
+            mode="scripted"
           />
         </div>
       </AdvancedSection>

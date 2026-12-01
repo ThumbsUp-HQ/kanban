@@ -3,7 +3,7 @@
 
 import type { JSX, ReactNode } from 'react';
 import React from 'react';
-import type { OutputFormatType } from './api';
+import type { OutputFormatType, SelectOptionConfig } from './api';
 import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 
 export interface CustomFieldValueProps {
@@ -77,7 +77,7 @@ export function CustomFieldValue({
       const prefix = typeof metadata?.prefix === 'string' ? metadata.prefix : '';
       const maxLength =
         typeof metadata?.max_length === 'number' && metadata.max_length > 0
-          ? Math.min(metadata.max_length, 280)
+          ? Math.min(metadata.max_length, 2000)
           : 280;
       const isMonospace = Boolean(metadata?.monospace);
 
@@ -302,6 +302,81 @@ export function CustomFieldValue({
         >
           {displayScore && <span className="custom-field-severity-score">{displayScore}</span>}
           <span className="custom-field-severity-label">{displayLabel}</span>
+        </span>
+      );
+    }
+
+    case 'select': {
+      const rawVal = safeString(value);
+      const options = Array.isArray(metadata?.options)
+        ? (metadata.options as SelectOptionConfig[])
+        : [];
+      const matched = options.find((opt) => opt.value === rawVal);
+      const displayLabel = matched?.label?.trim() ? matched.label : rawVal;
+      const rawColor = matched?.color_token ?? 'neutral';
+      const colorClass = BADGE_COLOR_CLASSES[rawColor] ?? 'custom-field-badge--neutral';
+
+      return (
+        <span className={`custom-field-badge ${colorClass}`} data-testid={testId}>
+          {displayLabel}
+        </span>
+      );
+    }
+
+    case 'multi_select': {
+      if (!Array.isArray(value) || value.length === 0) {
+        return (
+          <span className="custom-field-unavailable" data-testid={testId}>
+            None
+          </span>
+        );
+      }
+      const options = Array.isArray(metadata?.options)
+        ? (metadata.options as SelectOptionConfig[])
+        : [];
+      return (
+        <span className="custom-field-multi-badges" data-testid={testId}>
+          {value.map((item) => {
+            const rawVal = safeString(item);
+            const matched = options.find((opt) => opt.value === rawVal);
+            const displayLabel = matched?.label?.trim() ? matched.label : rawVal;
+            const rawColor = matched?.color_token ?? 'neutral';
+            const colorClass = BADGE_COLOR_CLASSES[rawColor] ?? 'custom-field-badge--neutral';
+            return (
+              <span key={rawVal} className={`custom-field-badge ${colorClass}`}>
+                {displayLabel}
+              </span>
+            );
+          })}
+        </span>
+      );
+    }
+
+    case 'date': {
+      const rawDate = safeString(value).trim();
+      return (
+        <span className="custom-field-date custom-field-mono" data-testid={testId}>
+          {rawDate}
+        </span>
+      );
+    }
+
+    case 'boolean': {
+      const isTrue = value === true;
+      const trueLabel =
+        typeof metadata?.true_label === 'string' && metadata.true_label.trim()
+          ? metadata.true_label
+          : 'Yes';
+      const falseLabel =
+        typeof metadata?.false_label === 'string' && metadata.false_label.trim()
+          ? metadata.false_label
+          : 'No';
+      return (
+        <span
+          className={`custom-field-badge ${isTrue ? 'custom-field-badge--success' : 'custom-field-badge--neutral'}`}
+          data-testid={testId}
+        >
+          {isTrue ? trueLabel : falseLabel}
         </span>
       );
     }

@@ -58,6 +58,9 @@ def test_eval_safe_formula_js_ternary() -> None:
     formula = 'issue.state === "DONE" ? "Completed" : "Pending"'
     assert _eval_safe_formula(formula, ctx_done) == "Completed"
     assert _eval_safe_formula(formula, ctx_prog) == "Pending"
+    nested = 'issue.state === "DONE" ? issue.state === "DONE" ? "A" : "B" : "C"'
+    assert _eval_safe_formula(nested, ctx_done) == "A"
+    assert _eval_safe_formula("", {}) == ""
 
 
 def test_eval_safe_formula_blocks_unsafe_ast() -> None:

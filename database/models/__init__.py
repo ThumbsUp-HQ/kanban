@@ -28,7 +28,11 @@ from database.models.base import (
     RbacRole,
     ViewLayout,
 )
-from database.models.custom_field import CustomFieldDefinition, CustomFieldValue
+from database.models.custom_field import (
+    CustomFieldDefinition,
+    CustomFieldValue,
+    IssueCustomFieldValue,
+)
 from database.models.custom_field_approval import CustomFieldApproval
 from database.models.destructive_token import DestructiveConfirmationToken
 from database.models.embeddings import ObjectEmbedding
@@ -142,6 +146,7 @@ __all__ = [
     "Issue",
     "IssueAssignee",
     "IssueComment",
+    "IssueCustomFieldValue",
     "IssueKeyAlias",
     "IssueLabel",
     "IssueLease",

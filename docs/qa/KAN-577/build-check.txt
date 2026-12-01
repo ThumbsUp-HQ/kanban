@@ -1,0 +1,66 @@
+=== 1. uv run --no-sync python -m database.migrations.cli check-migrations --static-only ===
+OK: All 91 migrations valid. Single head: p6_29_editable_custom_fields
+
+=== 2. uv run --no-sync ruff check . ===
+All checks passed!
+
+=== 3. uv run --no-sync ruff format --check . ===
+3313 files already formatted
+
+=== 4. uv run --no-sync mypy ===
+Success: no issues found in 1510 source files
+
+=== 5. uv run --no-sync lint-imports ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1262 files, 4835 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (61 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+
+=== 6. uv run --no-sync python -m scripts.check_no_dashes --all ===
+
+=== 7. npm --prefix kanban/web run typecheck ===
+
+> @kanban/web@0.1.0 typecheck
+> tsc -b --noEmit
+
+
+=== 8. npm --prefix kanban/web run lint ===
+
+> @kanban/web@0.1.0 lint
+> eslint . --max-warnings 0
+
+
+=== 9. npm --prefix kanban/web run build ===
+
+> @kanban/web@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 781 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-hncnRzyU.css            735.00 kB │ gzip: 102.80 kB
+dist/assets/index-D42GAAGh.js           3,383.10 kB │ gzip: 935.44 kB
+
+✓ built in 1.26s

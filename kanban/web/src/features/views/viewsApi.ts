@@ -92,6 +92,9 @@ export interface IssueItem {
   has_explicit_acl?: boolean;
   gate_status?: 'pending' | 'vetoed' | 'approved' | null;
   capabilities?: string[];
+  editable_fields?: string[];
+  issue_permissions?: string[];
+  custom_fields?: Record<string, unknown> | null;
   archived_at?: string | null;
   outbound_blocks?: {
     target_key?: string;
@@ -601,6 +604,23 @@ export async function createProjectIssue(
     if (validModuleUuids.length > 0) {
       body.module_ids = validModuleUuids;
     }
+  }
+
+  if (payload.due_date) {
+    body.due_date = payload.due_date;
+  }
+
+  if (
+    payload.parent &&
+    'key' in payload.parent &&
+    typeof payload.parent.key === 'string' &&
+    payload.parent.key.trim().length > 0
+  ) {
+    body.parent = payload.parent.key.trim();
+  }
+
+  if (payload.custom_fields && Object.keys(payload.custom_fields).length > 0) {
+    body.custom_fields = payload.custom_fields;
   }
 
   const url = `/api/v1/projects/${encodeURIComponent(projectKey)}/issues`;

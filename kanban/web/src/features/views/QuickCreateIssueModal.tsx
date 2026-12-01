@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, type JSX } from 'react';
 import type { IssueItem } from './viewsApi';
 import { saveDraft } from '../drafts/draftsStore';
+import {
+  fetchProjectCustomFields,
+  type CustomFieldDefinition,
+  type SelectOptionConfig,
+} from '../custom-fields/api';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
@@ -25,6 +30,7 @@ export interface QuickCreateIssueModalProps {
   defaultAdvancedOpen?: boolean;
   states?: { id: string; name: string; group?: string; color_hex?: string | null; is_default?: boolean }[];
   modules?: { id: string; name: string; emoji?: string }[];
+  customFieldDefinitions?: CustomFieldDefinition[];
   onOpenPeek?: (issueKey: string) => void;
 }
 
@@ -49,6 +55,7 @@ export function QuickCreateIssueModal({
   defaultAdvancedOpen,
   states,
   modules,
+  customFieldDefinitions,
   onOpenPeek,
 }: QuickCreateIssueModalProps): JSX.Element | null {
   const resolvedInitialStateId = useMemo(() => {
@@ -82,15 +89,77 @@ export function QuickCreateIssueModal({
   );
   const [dueDate, setDueDate] = useState(defaultDueDate ?? '');
   const [parentKey, setParentKey] = useState(defaultParentKey ?? '');
+  const [fetchedCustomFields, setFetchedCustomFields] = useState<CustomFieldDefinition[]>([]);
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, unknown>>({});
   const [isDraft, setIsDraft] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [postCreateData, setPostCreateData] = useState<PostCreateState | null>(null);
 
+  useEffect(() => {
+    if (!isOpen || !projectKey || customFieldDefinitions !== undefined) {
+      return;
+    }
+    let isMounted = true;
+    async function loadCustomFields(): Promise<void> {
+      try {
+        const defs = await fetchProjectCustomFields(projectKey);
+        if (isMounted) {
+          setFetchedCustomFields(defs);
+        }
+      } catch {
+        // Offline or unit-test environment without mocked fetch
+      }
+    }
+    void loadCustomFields();
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, projectKey, customFieldDefinitions]);
+
+  const modalCustomFields = useMemo(() => {
+    const source = customFieldDefinitions ?? fetchedCustomFields;
+    return source
+      .filter(
+        (d) =>
+          d.field_kind === 'editable' &&
+          d.is_enabled &&
+          d.show_in_create_modal !== false,
+      )
+      .slice()
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  }, [customFieldDefinitions, fetchedCustomFields]);
+
+  const requiredModalFields = useMemo(
+    () => modalCustomFields.filter((d) => Boolean(d.is_required)),
+    [modalCustomFields],
+  );
+  const optionalModalFields = useMemo(
+    () => modalCustomFields.filter((d) => !d.is_required),
+    [modalCustomFields],
+  );
+
+  const filledOptionalCustomCount = useMemo(() => {
+    let count = 0;
+    for (const def of optionalModalFields) {
+      const val = customFieldValues[def.slug];
+      if (
+        val !== undefined &&
+        val !== null &&
+        val !== '' &&
+        !(Array.isArray(val) && val.length === 0)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [optionalModalFields, customFieldValues]);
+
   const activeAdvancedCount =
     (selectedModuleIds.length > 0 ? 1 : 0) +
     (dueDate ? 1 : 0) +
-    (parentKey.trim() ? 1 : 0);
+    (parentKey.trim() ? 1 : 0) +
+    filledOptionalCustomCount;
   const hasAdvancedContent =
     activeAdvancedCount > 0 || defaultModuleIds.length > 0;
 
@@ -186,6 +255,7 @@ export function QuickCreateIssueModal({
     }
     setDueDate('');
     setParentKey('');
+    setCustomFieldValues({});
     setIsDraft(false);
     setPostCreateData(null);
     handleClose();
@@ -244,6 +314,7 @@ export function QuickCreateIssueModal({
     }
     setDueDate('');
     setParentKey('');
+    setCustomFieldValues({});
     setIsDraft(false);
     setPostCreateData(null);
   };
@@ -266,11 +337,261 @@ export function QuickCreateIssueModal({
     handleDone();
   };
 
+  const setCustomFieldVal = (slug: string, val: unknown): void => {
+    setCustomFieldValues((prev) => ({ ...prev, [slug]: val }));
+  };
+
+  const renderModalCustomFieldInput = (def: CustomFieldDefinition): JSX.Element => {
+    const rawVal = Object.prototype.hasOwnProperty.call(customFieldValues, def.slug)
+      ? customFieldValues[def.slug]
+      : def.default_value;
+    const meta = def.output_format_metadata;
+    const inputId = `quick-create-cf-${def.slug}`;
+
+    if (def.output_format === 'select') {
+      const options = Array.isArray(meta.options)
+        ? (meta.options as SelectOptionConfig[])
+        : [];
+      return (
+        <div key={def.id} className="quick-create-input-group">
+          <label htmlFor={inputId} className="quick-create-label">
+            {def.name}
+            {def.is_required ? ' *' : ''}
+          </label>
+          <select
+            id={inputId}
+            className="quick-create-select"
+            value={typeof rawVal === 'string' ? rawVal : ''}
+            onChange={(e) => {
+              setCustomFieldVal(def.slug, e.target.value);
+            }}
+            data-testid={`quick-create-cf-${def.slug}`}
+          >
+            <option value="">Select {def.name}...</option>
+            {options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label?.trim() ? opt.label : opt.value}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+
+    if (def.output_format === 'multi_select') {
+      const options = Array.isArray(meta.options)
+        ? (meta.options as SelectOptionConfig[])
+        : [];
+      const selectedList = Array.isArray(rawVal)
+        ? rawVal.filter((v): v is string => typeof v === 'string')
+        : [];
+      return (
+        <div key={def.id} className="quick-create-input-group">
+          <span className="quick-create-label">
+            {def.name}
+            {def.is_required ? ' *' : ''}
+          </span>
+          <div
+            className="quick-create-cf-multi-list"
+            role="group"
+            aria-label={def.name}
+            data-testid={`quick-create-cf-${def.slug}`}
+          >
+            {options.map((opt) => {
+              const checked = selectedList.includes(opt.value);
+              const label = opt.label?.trim() ? opt.label : opt.value;
+              return (
+                <label key={opt.value} className="quick-create-cf-multi-option">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...selectedList, opt.value]
+                        : selectedList.filter((v) => v !== opt.value);
+                      setCustomFieldVal(def.slug, next);
+                    }}
+                    data-testid={`quick-create-cf-${def.slug}-${opt.value}`}
+                  />
+                  <span>{label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (def.output_format === 'boolean') {
+      const trueLabel =
+        typeof meta.true_label === 'string' && meta.true_label.trim()
+          ? meta.true_label
+          : 'Yes';
+      return (
+        <div key={def.id} className="quick-create-input-group">
+          <label htmlFor={inputId} className="quick-create-draft-label">
+            <input
+              id={inputId}
+              type="checkbox"
+              className="quick-create-draft-checkbox"
+              checked={rawVal === true}
+              onChange={(e) => {
+                setCustomFieldVal(def.slug, e.target.checked);
+              }}
+              data-testid={`quick-create-cf-${def.slug}`}
+            />
+            <span>
+              {def.name} ({trueLabel}){def.is_required ? ' *' : ''}
+            </span>
+          </label>
+        </div>
+      );
+    }
+
+    if (def.output_format === 'date') {
+      return (
+        <div key={def.id} className="quick-create-input-group">
+          <label htmlFor={inputId} className="quick-create-label">
+            {def.name}
+            {def.is_required ? ' *' : ''}
+          </label>
+          <input
+            id={inputId}
+            type="date"
+            className="quick-create-input"
+            value={typeof rawVal === 'string' ? rawVal : ''}
+            onChange={(e) => {
+              setCustomFieldVal(def.slug, e.target.value);
+            }}
+            data-testid={`quick-create-cf-${def.slug}`}
+          />
+        </div>
+      );
+    }
+
+    if (def.output_format === 'number') {
+      return (
+        <div key={def.id} className="quick-create-input-group">
+          <label htmlFor={inputId} className="quick-create-label">
+            {def.name}
+            {def.is_required ? ' *' : ''}
+          </label>
+          <input
+            id={inputId}
+            type="number"
+            step="any"
+            className="quick-create-input"
+            value={
+              typeof rawVal === 'number' || typeof rawVal === 'string'
+                ? String(rawVal)
+                : ''
+            }
+            onChange={(e) => {
+              setCustomFieldVal(def.slug, e.target.value);
+            }}
+            data-testid={`quick-create-cf-${def.slug}`}
+          />
+        </div>
+      );
+    }
+
+    const isUrl = def.output_format === 'url';
+    const isMonospace = Boolean(meta.monospace);
+    const placeholder =
+      typeof meta.placeholder === 'string' && meta.placeholder.trim()
+        ? meta.placeholder
+        : isUrl
+          ? 'https://...'
+          : '';
+    return (
+      <div key={def.id} className="quick-create-input-group">
+        <label htmlFor={inputId} className="quick-create-label">
+          {def.name}
+          {def.is_required ? ' *' : ''}
+        </label>
+        <input
+          id={inputId}
+          type={isUrl ? 'url' : 'text'}
+          className={`quick-create-input ${isMonospace ? 'mono' : ''}`}
+          placeholder={placeholder}
+          value={typeof rawVal === 'string' ? rawVal : ''}
+          onChange={(e) => {
+            setCustomFieldVal(def.slug, e.target.value);
+          }}
+          data-testid={`quick-create-cf-${def.slug}`}
+        />
+      </div>
+    );
+  };
+
+  const buildCustomFieldsForSubmit = (): {
+    values: Record<string, unknown>;
+    missingFieldName?: string;
+  } => {
+    const built: Record<string, unknown> = {};
+    let firstMissing: string | undefined;
+
+    for (const def of modalCustomFields) {
+      const hasExplicit = Object.prototype.hasOwnProperty.call(customFieldValues, def.slug);
+      const raw = hasExplicit ? customFieldValues[def.slug] : def.default_value;
+
+      if (def.output_format === 'number') {
+        if (raw === undefined || raw === null || raw === '') {
+          if (def.is_required) firstMissing ??= def.name;
+          continue;
+        }
+        const num =
+          typeof raw === 'number'
+            ? raw
+            : typeof raw === 'string'
+              ? Number(raw.trim())
+              : NaN;
+        if (!Number.isFinite(num)) {
+          firstMissing ??= def.name;
+          continue;
+        }
+        built[def.slug] = num;
+        continue;
+      }
+
+      if (def.output_format === 'multi_select') {
+        const arr = Array.isArray(raw)
+          ? raw.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          : [];
+        if (arr.length === 0) {
+          if (def.is_required) firstMissing ??= def.name;
+          continue;
+        }
+        built[def.slug] = arr;
+        continue;
+      }
+
+      if (def.output_format === 'boolean') {
+        if (typeof raw === 'boolean') {
+          built[def.slug] = raw;
+        } else if (def.is_required) {
+          built[def.slug] = false;
+        }
+        continue;
+      }
+
+      const strVal = typeof raw === 'string' ? raw.trim() : '';
+      if (!strVal) {
+        if (def.is_required) firstMissing ??= def.name;
+        continue;
+      }
+      built[def.slug] = strVal;
+    }
+    return firstMissing ? { values: built, missingFieldName: firstMissing } : { values: built };
+  };
+
   const handleSubmit = async (e: React.SyntheticEvent): Promise<void> => {
     e.preventDefault();
     const liveSummary = (summaryInputRef.current?.value ?? summary).trim();
     const liveDescription = (descriptionInputRef.current?.value ?? description).trim();
     if (!liveSummary || isSubmitting) return;
+
+    const { values: builtCustomFields, missingFieldName } = buildCustomFieldsForSubmit();
 
     if (isDraft) {
       const draft = saveDraft({
@@ -280,6 +601,8 @@ export function QuickCreateIssueModal({
         stateId,
         prioritySlug,
         moduleIds: modulesEnabled ? selectedModuleIds : undefined,
+        customFields:
+          Object.keys(builtCustomFields).length > 0 ? builtCustomFields : undefined,
       });
 
       setPostCreateData({
@@ -288,6 +611,11 @@ export function QuickCreateIssueModal({
         isDraft: true,
         draftId: draft.id,
       });
+      return;
+    }
+
+    if (missingFieldName) {
+      setSubmitError(`Required custom field '${missingFieldName}' must be set.`);
       return;
     }
 
@@ -352,6 +680,9 @@ export function QuickCreateIssueModal({
     }
     if (parentKey.trim()) {
       payload.parent = { key: parentKey.trim(), summary: '' };
+    }
+    if (Object.keys(builtCustomFields).length > 0) {
+      payload.custom_fields = builtCustomFields;
     }
 
     setSubmitError(null);
@@ -616,6 +947,15 @@ export function QuickCreateIssueModal({
             </div>
           </div>
 
+          {requiredModalFields.length > 0 && (
+            <div
+              className="quick-create-custom-fields-primary"
+              data-testid="quick-create-required-custom-fields"
+            >
+              {requiredModalFields.map((def) => renderModalCustomFieldInput(def))}
+            </div>
+          )}
+
           {/* Advanced Section: Progressive disclosure for secondary metadata (KB-ADVANCED-DISCLOSURE-02, KAN-368) */}
           <AdvancedSection
             title="Advanced Properties"
@@ -690,6 +1030,15 @@ export function QuickCreateIssueModal({
                   />
                 </div>
               </div>
+
+              {optionalModalFields.length > 0 && (
+                <div
+                  className="quick-create-custom-fields-optional"
+                  data-testid="quick-create-optional-custom-fields"
+                >
+                  {optionalModalFields.map((def) => renderModalCustomFieldInput(def))}
+                </div>
+              )}
             </div>
           </AdvancedSection>
 

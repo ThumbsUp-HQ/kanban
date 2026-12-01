@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""SQLAlchemy 2.0 ORM models for custom field definitions and computed values (KB-P5-11)."""
+"""SQLAlchemy 2.0 ORM models for custom field definitions and values (KB-P5-11, KAN-577)."""
 
 import uuid
 from datetime import datetime
@@ -12,6 +12,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     LargeBinary,
     String,
@@ -25,21 +26,32 @@ from database.models.base import Base
 
 
 class CustomFieldDefinition(Base):
-    """Admin-defined custom field specification and execution parameters."""
+    """Admin-defined custom field specification for scripted and editable fields."""
 
     __tablename__ = "custom_field_definitions"
     __table_args__ = (
         UniqueConstraint("project_id", "slug", name="custom_field_definitions_project_id_slug_key"),
+        UniqueConstraint(
+            "id",
+            "workspace_id",
+            "project_id",
+            name="uq_custom_field_definitions_id_workspace_project",
+        ),
         CheckConstraint(
             "slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="custom_field_definitions_slug_check"
         ),
         CheckConstraint(
             "char_length(btrim(name)) BETWEEN 1 AND 80", name="custom_field_definitions_name_check"
         ),
+        CheckConstraint(
+            "field_kind IN ('scripted', 'editable')",
+            name="custom_field_definitions_field_kind_check",
+        ),
         CheckConstraint("tier IN ('wasm', 'nsjail')", name="custom_field_definitions_tier_check"),
         CheckConstraint(
             "output_format IN ("
-            "'text', 'number', 'badge', 'markdown_snippet', 'url', 'json_table', 'severity_pill'"
+            "'text', 'number', 'badge', 'markdown_snippet', 'url', 'json_table', 'severity_pill', "
+            "'select', 'multi_select', 'date', 'boolean'"
             ")",
             name="custom_field_definitions_output_format_check",
         ),
@@ -75,6 +87,25 @@ class CustomFieldDefinition(Base):
             "octet_length(manifest_sha256) = 32",
             name="custom_field_definitions_manifest_sha256_check",
         ),
+        CheckConstraint(
+            "default_value IS NULL OR octet_length(default_value::text) <= 16384",
+            name="custom_field_definitions_default_value_check",
+        ),
+        CheckConstraint(
+            "("
+            "field_kind = 'scripted' AND tier IN ('wasm', 'nsjail') AND script_source IS NOT NULL "
+            "AND output_format IN ("
+            "'text', 'number', 'badge', 'markdown_snippet', 'url', 'json_table', 'severity_pill'"
+            ")"
+            ") OR ("
+            "field_kind = 'editable' AND tier IS NULL AND script_source IS NULL "
+            "AND wasm_module_sha256 IS NULL "
+            "AND output_format IN ("
+            "'text', 'url', 'number', 'select', 'multi_select', 'date', 'boolean'"
+            ")"
+            ")",
+            name="custom_field_definitions_kind_invariant_check",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("uuidv7()"))
@@ -86,12 +117,15 @@ class CustomFieldDefinition(Base):
     )
     slug: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
-    tier: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'wasm'"))
+    field_kind: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'scripted'")
+    )
+    tier: Mapped[str | None] = mapped_column(String, nullable=True)
     output_format: Mapped[str] = mapped_column(String, nullable=False)
     output_format_metadata: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
-    script_source: Mapped[str] = mapped_column(String, nullable=False)
+    script_source: Mapped[str | None] = mapped_column(String, nullable=True)
     wasm_module_sha256: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     script_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     target_scope: Mapped[str] = mapped_column(
@@ -105,6 +139,12 @@ class CustomFieldDefinition(Base):
     )
     manifest_sha256: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    show_in_create_modal: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    default_value: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("principals.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
@@ -158,3 +198,60 @@ class CustomFieldValue(Base):
         DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class IssueCustomFieldValue(Base):
+    """Persisted per-issue structured value for editable custom fields (KAN-577)."""
+
+    __tablename__ = "issue_custom_field_values"
+    __table_args__ = (
+        UniqueConstraint(
+            "issue_id",
+            "field_id",
+            name="uq_issue_custom_field_values_issue_field",
+        ),
+        ForeignKeyConstraint(
+            ["issue_id", "workspace_id", "project_id"],
+            ["issues.id", "issues.workspace_id", "issues.project_id"],
+            ondelete="CASCADE",
+            name="fk_icfv_issue_scope",
+        ),
+        ForeignKeyConstraint(
+            ["field_id", "workspace_id", "project_id"],
+            [
+                "custom_field_definitions.id",
+                "custom_field_definitions.workspace_id",
+                "custom_field_definitions.project_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_icfv_field_scope",
+        ),
+        CheckConstraint(
+            "octet_length(value_json::text) <= 16384",
+            name="ck_issue_custom_field_values_value_json_size",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    issue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("issues.id", ondelete="CASCADE"), nullable=False
+    )
+    field_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("custom_field_definitions.id", ondelete="CASCADE"), nullable=False
+    )
+    value_json: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    updated_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("principals.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+    )

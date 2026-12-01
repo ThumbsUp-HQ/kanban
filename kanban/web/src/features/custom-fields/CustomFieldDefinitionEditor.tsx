@@ -18,15 +18,20 @@ import {
   qk,
   testExecuteCustomField,
   updateCustomField,
+  type BadgeColorToken,
   type CustomFieldCreatePayload,
   type CustomFieldCredentialMode,
   type CustomFieldDefinition,
+  type CustomFieldKind,
   type CustomFieldTargetScope,
   type CustomFieldTestExecuteResult,
   type CustomFieldTier,
   type CustomFieldUpdatePayload,
+  type EditableOutputFormatType,
   type FieldFlavor,
   type OutputFormatType,
+  type ScriptedOutputFormatType,
+  type SelectOptionConfig,
 } from './api';
 import { CustomFieldValue } from './CustomFieldValue';
 import { EscalationApprovalPanel } from './EscalationApprovalPanel';
@@ -43,7 +48,7 @@ export interface CustomFieldDefinitionEditorProps {
 const DEFAULT_WASM_BASE64 =
   'AGFzbQEAAAABEQNgAn9/AGABfwF/YAJ/fwF/AhEBA2VudglrYl9vdXRwdXQAAAMDAgECBQMBAAEHHgMGbWVtb3J5AgAIa2JfYWxsb2MAAQZrYl9ydW4AAgoTAgUAQYAQCwsAQYAIQTQQAEEACws7AQBBgAgLNHsibGV2ZWwiOiAiaGlnaCIsICJzY29yZSI6IDguOCwgImxhYmVsIjogIjguOCBIaWdoIn0AKQRuYW1lAQwBAAlrYl9vdXRwdXQCFAIBAQADbGVuAgIAA3B0cgEDbGVu';
 
-const STARTER_TEMPLATES: Record<FieldFlavor, Record<OutputFormatType, string>> = {
+const STARTER_TEMPLATES: Record<FieldFlavor, Record<ScriptedOutputFormatType, string>> = {
   scalar: {
     text: 'scalar: "Verified"',
     number: 'scalar: 42',
@@ -209,7 +214,7 @@ export function normalizeScriptSource(flavor: FieldFlavor, source: string): stri
   return source;
 }
 
-const DEFAULT_METADATA_BY_FORMAT: Record<OutputFormatType, Record<string, unknown>> = {
+const DEFAULT_METADATA_BY_FORMAT: Record<ScriptedOutputFormatType, Record<string, unknown>> = {
   text: { max_length: 280, prefix: '', monospace: false },
   number: { maximum_fraction_digits: 2, unit_suffix: '' },
   badge: { color_token: 'info', allowed_labels: ['Active', 'Verified'] },
@@ -224,6 +229,55 @@ const DEFAULT_METADATA_BY_FORMAT: Record<OutputFormatType, Record<string, unknow
   },
   severity_pill: {},
 };
+
+const DEFAULT_EDITABLE_METADATA_BY_FORMAT: Record<
+  EditableOutputFormatType,
+  Record<string, unknown>
+> = {
+  text: { max_length: 500, placeholder: '', monospace: false, prefix: '' },
+  url: { allowed_schemes: ['https'], placeholder: 'https://docs.example.com/runbook' },
+  number: { maximum_fraction_digits: 2, unit_suffix: '' },
+  select: {
+    options: [
+      { value: 'low', label: 'Low', color_token: 'info' },
+      { value: 'medium', label: 'Medium', color_token: 'warning' },
+      { value: 'high', label: 'High', color_token: 'danger' },
+    ],
+  },
+  multi_select: {
+    options: [
+      { value: 'auth', label: 'Auth', color_token: 'info' },
+      { value: 'api', label: 'API', color_token: 'accent' },
+    ],
+    max_selections: 10,
+  },
+  date: {},
+  boolean: { true_label: 'Yes', false_label: 'No' },
+};
+
+const SCRIPTED_FORMAT_SET = new Set<string>([
+  'text',
+  'number',
+  'badge',
+  'markdown_snippet',
+  'url',
+  'json_table',
+  'severity_pill',
+]);
+
+const EDITABLE_FORMAT_SET = new Set<string>([
+  'text',
+  'url',
+  'number',
+  'select',
+  'multi_select',
+  'date',
+  'boolean',
+]);
+
+function asScriptedFormat(fmt: OutputFormatType): ScriptedOutputFormatType {
+  return SCRIPTED_FORMAT_SET.has(fmt) ? (fmt as ScriptedOutputFormatType) : 'text';
+}
 
 /**
  * Admin Custom Field Definition Editor with Anti-Enumeration 404 gate (S3.4),
@@ -241,6 +295,7 @@ export function CustomFieldDefinitionEditor({
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
 
   // Form states
+  const [fieldKind, setFieldKind] = useState<CustomFieldKind>('scripted');
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [flavor, setFlavor] = useState<FieldFlavor>('scalar');
@@ -255,6 +310,9 @@ export function CustomFieldDefinitionEditor({
     useState<CustomFieldCredentialMode>('INVOKING_USER');
   const [egressText, setEgressText] = useState('');
   const [isEnabled, setIsEnabled] = useState(true);
+  const [isRequired, setIsRequired] = useState(false);
+  const [showInCreateModal, setShowInCreateModal] = useState(true);
+  const [sortOrder, setSortOrder] = useState(0);
 
   // UI / Dialog states
   const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
@@ -453,18 +511,24 @@ export function CustomFieldDefinitionEditor({
 
   // Load field into editor form
   const handleSelectField = (field: CustomFieldDefinition) => {
+    const resolvedKind: CustomFieldKind = field.field_kind === 'editable' ? 'editable' : 'scripted';
     setSelectedFieldId(field.id);
+    setFieldKind(resolvedKind);
     setName(field.name);
     setSlug(field.slug);
-    setTier(field.tier);
+    setTier(field.tier ?? 'wasm');
     setOutputFormat(field.output_format);
     setMetadataText(JSON.stringify(field.output_format_metadata, null, 2));
     setScriptSource(field.script_source ?? '');
     setFlavor(detectFlavor(field));
-    setTargetScope(field.target_scope);
-    setCredentialMode(field.credential_mode);
+    setTargetScope(field.target_scope ?? 'PROJECT');
+    setCredentialMode(field.credential_mode ?? 'INVOKING_USER');
     setEgressText(field.egress_allowlist.join('\n'));
     setIsEnabled(field.is_enabled);
+    setIsRequired(Boolean(field.is_required));
+    setShowInCreateModal(field.show_in_create_modal !== false);
+    setSortOrder(typeof field.sort_order === 'number' ? field.sort_order : 0);
+    setActiveTab('basic');
     setJsonError(null);
     setSubmitError(null);
     setTestResult(null);
@@ -475,6 +539,7 @@ export function CustomFieldDefinitionEditor({
 
   const handleResetNew = () => {
     setSelectedFieldId(null);
+    setFieldKind('scripted');
     setName('');
     setSlug('');
     setTier('wasm');
@@ -486,6 +551,10 @@ export function CustomFieldDefinitionEditor({
     setCredentialMode('INVOKING_USER');
     setEgressText('');
     setIsEnabled(true);
+    setIsRequired(false);
+    setShowInCreateModal(true);
+    setSortOrder(0);
+    setActiveTab('basic');
     setJsonError(null);
     setSubmitError(null);
     setTestResult(null);
@@ -494,13 +563,74 @@ export function CustomFieldDefinitionEditor({
     snapshotRef.current = null;
   };
 
-  // Format change helper
-  const handleFormatChange = (fmt: OutputFormatType) => {
+  const handleModeChange = (nextKind: CustomFieldKind) => {
+    if (selectedField) return;
+    setFieldKind(nextKind);
+    setActiveTab('basic');
+    setJsonError(null);
+    setSubmitError(null);
+    if (nextKind === 'editable') {
+      const nextEditableFmt: EditableOutputFormatType = EDITABLE_FORMAT_SET.has(outputFormat)
+        ? (outputFormat as EditableOutputFormatType)
+        : 'text';
+      setOutputFormat(nextEditableFmt);
+      setMetadataText(JSON.stringify(DEFAULT_EDITABLE_METADATA_BY_FORMAT[nextEditableFmt], null, 2));
+    } else {
+      const nextScriptedFmt = asScriptedFormat(outputFormat);
+      setOutputFormat(nextScriptedFmt);
+      setMetadataText(JSON.stringify(DEFAULT_METADATA_BY_FORMAT[nextScriptedFmt], null, 2));
+      setScriptSource(STARTER_TEMPLATES[flavor][nextScriptedFmt]);
+    }
+  };
+
+  const handleEditableTypeChange = (nextType: EditableOutputFormatType) => {
+    setOutputFormat(nextType);
+    setMetadataText(JSON.stringify(DEFAULT_EDITABLE_METADATA_BY_FORMAT[nextType], null, 2));
+    setJsonError(null);
+  };
+
+  // Format change helper (scripted mode)
+  const handleFormatChange = (fmt: ScriptedOutputFormatType) => {
     setOutputFormat(fmt);
     setMetadataText(JSON.stringify(DEFAULT_METADATA_BY_FORMAT[fmt], null, 2));
     if (!selectedFieldId) {
       setScriptSource(STARTER_TEMPLATES[flavor][fmt]);
     }
+  };
+
+  const selectOptions = useMemo<SelectOptionConfig[]>(() => {
+    if (!Array.isArray(parsedMetadata.options)) return [];
+    return (parsedMetadata.options as SelectOptionConfig[]).map((opt) => ({
+      value: typeof opt.value === 'string' ? opt.value : '',
+      label: typeof opt.label === 'string' ? opt.label : '',
+      color_token: opt.color_token ?? 'neutral',
+    }));
+  }, [parsedMetadata]);
+
+  const handleUpdateSelectOption = (idx: number, patch: Partial<SelectOptionConfig>) => {
+    const next = selectOptions.map((opt, i) => (i === idx ? { ...opt, ...patch } : opt));
+    updateMetadataField('options', next);
+  };
+
+  const handleAddSelectOption = () => {
+    const nextIndex = selectOptions.length + 1;
+    const next: SelectOptionConfig[] = [
+      ...selectOptions,
+      {
+        value: `option-${String(nextIndex)}`,
+        label: `Option ${String(nextIndex)}`,
+        color_token: 'neutral',
+      },
+    ];
+    updateMetadataField('options', next);
+  };
+
+  const handleRemoveSelectOption = (idx: number) => {
+    if (selectOptions.length <= 1) return;
+    updateMetadataField(
+      'options',
+      selectOptions.filter((_, i) => i !== idx),
+    );
   };
 
   // Copy SHA helper
@@ -605,7 +735,7 @@ export function CustomFieldDefinitionEditor({
       const result = await testExecuteCustomField(projectKey, {
         issue_key: testIssueKey.trim(),
         tier,
-        output_format: outputFormat,
+        output_format: asScriptedFormat(outputFormat),
         output_format_metadata: parsedMeta,
         script_source: effectiveScriptSource,
         target_scope: targetScope,
@@ -632,6 +762,38 @@ export function CustomFieldDefinitionEditor({
       }
     } catch {
       setJsonError('Invalid JSON in format metadata');
+      return;
+    }
+
+    if (fieldKind === 'editable') {
+      if (selectedField) {
+        updateMutation.mutate({
+          fieldId: selectedField.id,
+          payload: {
+            name,
+            output_format: outputFormat,
+            output_format_metadata: parsedMeta,
+            is_enabled: isEnabled,
+            is_required: isRequired,
+            show_in_create_modal: showInCreateModal,
+            sort_order: sortOrder,
+          },
+        });
+      } else {
+        createMutation.mutate({
+          slug,
+          name,
+          field_kind: 'editable',
+          tier: null,
+          script_source: null,
+          output_format: outputFormat,
+          output_format_metadata: parsedMeta,
+          is_enabled: isEnabled,
+          is_required: isRequired,
+          show_in_create_modal: showInCreateModal,
+          sort_order: sortOrder,
+        });
+      }
       return;
     }
 
@@ -677,6 +839,7 @@ export function CustomFieldDefinitionEditor({
       createMutation.mutate({
         slug,
         name,
+        field_kind: 'scripted',
         tier,
         output_format: outputFormat,
         output_format_metadata: parsedMeta,
@@ -722,7 +885,10 @@ export function CustomFieldDefinitionEditor({
                 }}
                 data-testid={`field-item-${def.slug}`}
               >
-                <div className="custom-fields-def-item__title">{def.name}</div>
+                <div className="custom-fields-def-item__title">
+                  <span>{def.field_kind === 'editable' ? '✏️ ' : '🧪 '}</span>
+                  {def.name}
+                </div>
                 <div className="custom-fields-def-item__meta">
                   <span className="mono">{def.slug}</span>
                   <span className="custom-fields-def-item__format">{def.output_format}</span>
@@ -740,7 +906,7 @@ export function CustomFieldDefinitionEditor({
             {selectedField ? `Edit: ${selectedField.name}` : 'New Custom Field Definition'}
           </h2>
 
-          {manifestSha ? (
+          {fieldKind === 'scripted' && manifestSha ? (
             <div className="custom-fields-sha-chip" data-testid="manifest-sha256-chip">
               <span className="custom-fields-sha-label">SHA256:</span>
               <span className="custom-fields-sha-val mono">
@@ -766,8 +932,68 @@ export function CustomFieldDefinitionEditor({
           </div>
         )}
 
-        {/* Inline Guidance Callout for Standalone Mode */}
-        {!isTierBAvailable && (
+        {/* Field Mode Selector: Editable Value vs Scripted / Computed (KAN-577) */}
+        <div className="custom-field-mode-card" data-testid="field-mode-selector">
+          <div className="custom-field-label-row">
+            <label htmlFor="editable-field-type" className="custom-field-form-label">
+              Field Mode
+            </label>
+            <FieldHelpHint
+              title="Field Mode"
+              summary="Choose whether users enter structured values directly on issues or whether a sandboxed script computes the output."
+              validValues={[
+                {
+                  label: 'Editable Value',
+                  description:
+                    'User-entered structured input (Text, URL, Number, Select, Multi-Select, Date, Checkbox) stored per issue.',
+                },
+                {
+                  label: 'Scripted / Computed',
+                  description:
+                    'Admin-defined formula, WebAssembly module, or nsjail script evaluated in a server sandbox.',
+                },
+              ]}
+              caution="Field Mode is locked once a definition is created."
+              docHref="/docs/custom-fields#field-modes"
+              testId="hint-field-mode"
+            />
+          </div>
+          <div className="custom-field-mode-toggle" role="group" aria-label="Field Mode">
+            <button
+              type="button"
+              className={`custom-field-mode-btn ${fieldKind === 'editable' ? 'custom-field-mode-btn--active' : ''}`}
+              aria-pressed={fieldKind === 'editable'}
+              disabled={Boolean(selectedField)}
+              onClick={() => {
+                handleModeChange('editable');
+              }}
+              data-testid="field-mode-editable"
+            >
+              <span className="custom-field-mode-btn__title">✏️ Editable Value</span>
+              <span className="custom-field-mode-btn__desc">
+                Interactive per-issue inputs (URL, Select, Text, Number, Date, Checkbox)
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`custom-field-mode-btn ${fieldKind === 'scripted' ? 'custom-field-mode-btn--active' : ''}`}
+              aria-pressed={fieldKind === 'scripted'}
+              disabled={Boolean(selectedField)}
+              onClick={() => {
+                handleModeChange('scripted');
+              }}
+              data-testid="field-mode-scripted"
+            >
+              <span className="custom-field-mode-btn__title">🧪 Scripted / Computed</span>
+              <span className="custom-field-mode-btn__desc">
+                Sandboxed formulas, WebAssembly modules, or isolated CLI scripts
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Guidance Callout for Standalone Mode (Scripted Mode Only) */}
+        {fieldKind === 'scripted' && !isTierBAvailable && (
           <div
             className="custom-field-standalone-callout"
             role="status"
@@ -797,7 +1023,7 @@ export function CustomFieldDefinitionEditor({
         )}
 
         {/* Warning Banner for Pre-Existing nsjail Field from Backup */}
-        {selectedField?.tier === 'nsjail' && !isTierBAvailable && (
+        {fieldKind === 'scripted' && selectedField?.tier === 'nsjail' && !isTierBAvailable && (
           <div
             className="custom-field-warning-banner"
             role="alert"
@@ -812,8 +1038,8 @@ export function CustomFieldDefinitionEditor({
           </div>
         )}
 
-        {/* Starter Presets & 4-Flavor Decision Matrix (when creating new definition) */}
-        {!selectedField && (
+        {/* Starter Presets & 4-Flavor Decision Matrix (when creating new scripted definition) */}
+        {fieldKind === 'scripted' && !selectedField && (
           <div className="custom-fields-starter-toolkit" data-testid="custom-fields-starter-toolkit">
             <FlavorDecisionMatrix
               selectedFlavor={flavor}
@@ -825,7 +1051,7 @@ export function CustomFieldDefinitionEditor({
                 } else {
                   setTier('wasm');
                 }
-                setScriptSource(STARTER_TEMPLATES[f][outputFormat]);
+                setScriptSource(STARTER_TEMPLATES[f][asScriptedFormat(outputFormat)]);
               }}
             />
 
@@ -842,37 +1068,39 @@ export function CustomFieldDefinitionEditor({
           </div>
         )}
 
-        {/* Tab switcher: Basic vs Advanced */}
-        <div className="custom-fields-tabs-bar" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            id="custom-fields-basic-tab"
-            aria-selected={activeTab === 'basic'}
-            aria-controls="custom-fields-basic-panel"
-            className={`custom-fields-tab-btn ${activeTab === 'basic' ? 'custom-fields-tab-btn--active' : ''}`}
-            onClick={() => {
-              setActiveTab('basic');
-            }}
-            data-testid="custom-fields-basic-tab"
-          >
-            Basic
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="custom-fields-advanced-tab"
-            aria-selected={activeTab === 'advanced'}
-            aria-controls="custom-fields-advanced-panel"
-            className={`custom-fields-tab-btn ${activeTab === 'advanced' ? 'custom-fields-tab-btn--active' : ''}`}
-            onClick={() => {
-              setActiveTab('advanced');
-            }}
-            data-testid="custom-fields-advanced-tab"
-          >
-            Advanced
-          </button>
-        </div>
+        {/* Tab switcher: Basic vs Advanced (Scripted Mode Only) */}
+        {fieldKind === 'scripted' && (
+          <div className="custom-fields-tabs-bar" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              id="custom-fields-basic-tab"
+              aria-selected={activeTab === 'basic'}
+              aria-controls="custom-fields-basic-panel"
+              className={`custom-fields-tab-btn ${activeTab === 'basic' ? 'custom-fields-tab-btn--active' : ''}`}
+              onClick={() => {
+                setActiveTab('basic');
+              }}
+              data-testid="custom-fields-basic-tab"
+            >
+              Basic
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="custom-fields-advanced-tab"
+              aria-selected={activeTab === 'advanced'}
+              aria-controls="custom-fields-advanced-panel"
+              className={`custom-fields-tab-btn ${activeTab === 'advanced' ? 'custom-fields-tab-btn--active' : ''}`}
+              onClick={() => {
+                setActiveTab('advanced');
+              }}
+              data-testid="custom-fields-advanced-tab"
+            >
+              Advanced
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="custom-fields-editor-form">
           <div
@@ -948,108 +1176,646 @@ export function CustomFieldDefinitionEditor({
                 />
               </div>
 
-              {/* Field Flavor */}
-              <div className="custom-field-form-group">
-                <div className="custom-field-label-row">
-                  <label htmlFor="field-flavor" className="custom-field-form-label">
-                    Field Flavor
-                  </label>
-                  <FieldHelpHint
-                    title="Field Flavor"
-                    summary="The execution paradigm determining compute speed, sandbox isolation, and capabilities."
-                    validValues={[
-                      { label: 'Scalar', description: 'Static literal or JSON constant (<1ms)' },
-                      { label: 'Formula', description: 'Single-issue AST math on issue.* (<5ms)' },
-                      { label: 'WebAssembly', description: 'Compiled bytecode module in Tier A sandbox (<25ms)' },
-                      { label: 'nsjail Script', description: 'Isolated Linux namespace script with optional egress (<=3,000ms)' },
-                    ]}
-                    docHref="/docs/custom-fields#flavors"
-                    testId="hint-field-flavor"
-                  />
-                </div>
-                <select
-                  id="field-flavor"
-                  className="custom-field-select"
-                  value={flavor}
-                  onChange={(e) => {
-                    const next = e.target.value as FieldFlavor;
-                    setFlavor(next);
-                    if (next === 'nsjail') {
-                      setTier('nsjail');
-                    } else {
-                      setTier('wasm');
-                    }
-                    setScriptSource(STARTER_TEMPLATES[next][outputFormat]);
-                  }}
-                  data-testid="field-flavor-select"
-                >
-                  <option value="scalar">Scalar Value (Static literal or JSON object)</option>
-                  <option value="formula">Formula Expression (AST safe issue evaluation)</option>
-                  <option value="wasm">WebAssembly (Tier A sandboxed bytecode)</option>
-                  <option value="nsjail" disabled={!isTierBAvailable}>
-                    nsjail Advanced Script (Linux namespaces){!isTierBAvailable ? ' [Multi-Container Compose Required]' : ''}
-                  </option>
-                </select>
-                {!isTierBAvailable && (
-                  <span
-                    className="custom-field-badge custom-field-badge--warning"
-                    data-testid="flavor-nsjail-disabled-badge"
+              {fieldKind === 'editable' ? (
+                <div className="custom-field-form-group">
+                  <div className="custom-field-label-row">
+                    <label htmlFor="editable-field-type" className="custom-field-form-label">
+                      Editable Field Type
+                    </label>
+                    <FieldHelpHint
+                      title="Editable Field Type"
+                      summary="Determines the validation schema, interactive input control, and rendering format on issues."
+                      validValues={[
+                        { label: 'text', description: 'Single-line string up to 2000 chars with optional regex/monospace' },
+                        { label: 'url', description: 'Validated HTTPS/HTTP link rendered as clickable anchor' },
+                        { label: 'number', description: 'Numeric value with optional min/max bounds and unit suffix' },
+                        { label: 'select', description: 'Single-choice dropdown with semantic badge colors' },
+                        { label: 'multi_select', description: 'Multi-choice tag selector (up to 50 options)' },
+                        { label: 'date', description: 'ISO calendar date (YYYY-MM-DD)' },
+                        { label: 'boolean', description: 'Checkbox / Yes-No toggle' },
+                      ]}
+                      docHref="/docs/custom-fields#editable-types"
+                      testId="hint-editable-field-type"
+                    />
+                  </div>
+                  <select
+                    id="editable-field-type"
+                    className="custom-field-select"
+                    value={outputFormat}
+                    onChange={(e) => {
+                      handleEditableTypeChange(e.target.value as EditableOutputFormatType);
+                    }}
+                    data-testid="editable-field-type-select"
                   >
-                    nsjail option requires Multi-Container Compose
-                  </span>
-                )}
-                <div className="custom-field-flavor-guidance" data-testid="flavor-guidance-callout">
-                  <span className="custom-field-guidance-pill">
-                    {flavor === 'nsjail'
-                      ? 'Tier B (nsjail): Isolated Linux namespace sandbox with network boundary controls'
-                      : 'Tier A (Wasm / Built-in): High-speed in-process sandbox with zero external egress'}
-                  </span>
+                    <option value="text">Text (Single-line string, max 2000 chars)</option>
+                    <option value="url">URL (Clickable HTTPS/HTTP link)</option>
+                    <option value="number">Number (Numeric metric with bounds)</option>
+                    <option value="select">Select (Single-choice colored option)</option>
+                    <option value="multi_select">Multi-Select (Multiple colored tags)</option>
+                    <option value="date">Date (Calendar YYYY-MM-DD)</option>
+                    <option value="boolean">Checkbox / Boolean (True / False)</option>
+                  </select>
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Field Flavor */}
+                  <div className="custom-field-form-group">
+                    <div className="custom-field-label-row">
+                      <label htmlFor="field-flavor" className="custom-field-form-label">
+                        Field Flavor
+                      </label>
+                      <FieldHelpHint
+                        title="Field Flavor"
+                        summary="The execution paradigm determining compute speed, sandbox isolation, and capabilities."
+                        validValues={[
+                          { label: 'Scalar', description: 'Static literal or JSON constant (<1ms)' },
+                          { label: 'Formula', description: 'Single-issue AST math on issue.* (<5ms)' },
+                          { label: 'WebAssembly', description: 'Compiled bytecode module in Tier A sandbox (<25ms)' },
+                          { label: 'nsjail Script', description: 'Isolated Linux namespace script with optional egress (<=3,000ms)' },
+                        ]}
+                        docHref="/docs/custom-fields#flavors"
+                        testId="hint-field-flavor"
+                      />
+                    </div>
+                    <select
+                      id="field-flavor"
+                      className="custom-field-select"
+                      value={flavor}
+                      onChange={(e) => {
+                        const next = e.target.value as FieldFlavor;
+                        setFlavor(next);
+                        if (next === 'nsjail') {
+                          setTier('nsjail');
+                        } else {
+                          setTier('wasm');
+                        }
+                        setScriptSource(STARTER_TEMPLATES[next][asScriptedFormat(outputFormat)]);
+                      }}
+                      data-testid="field-flavor-select"
+                    >
+                      <option value="scalar">Scalar Value (Static literal or JSON object)</option>
+                      <option value="formula">Formula Expression (AST safe issue evaluation)</option>
+                      <option value="wasm">WebAssembly (Tier A sandboxed bytecode)</option>
+                      <option value="nsjail" disabled={!isTierBAvailable}>
+                        nsjail Advanced Script (Linux namespaces){!isTierBAvailable ? ' [Multi-Container Compose Required]' : ''}
+                      </option>
+                    </select>
+                    {!isTierBAvailable && (
+                      <span
+                        className="custom-field-badge custom-field-badge--warning"
+                        data-testid="flavor-nsjail-disabled-badge"
+                      >
+                        nsjail option requires Multi-Container Compose
+                      </span>
+                    )}
+                    <div className="custom-field-flavor-guidance" data-testid="flavor-guidance-callout">
+                      <span className="custom-field-guidance-pill">
+                        {flavor === 'nsjail'
+                          ? 'Tier B (nsjail): Isolated Linux namespace sandbox with network boundary controls'
+                          : 'Tier A (Wasm / Built-in): High-speed in-process sandbox with zero external egress'}
+                      </span>
+                    </div>
+                  </div>
 
-              {/* Output Format */}
-              <div className="custom-field-form-group">
-                <div className="custom-field-label-row">
-                  <label htmlFor="output-format" className="custom-field-form-label">
-                    Output Format
-                  </label>
-                  <FieldHelpHint
-                    title="Output Format"
-                    summary="Specifies how evaluated output values are sanitized, validated, and rendered in the UI."
-                    validValues={[
-                      { label: 'text', description: 'Plain text string (max 280 characters)' },
-                      { label: 'number', description: 'Formatted numeric value with fraction digits and unit suffix' },
-                      { label: 'badge', description: 'Design token status badge (info, success, warning, danger)' },
-                      { label: 'markdown_snippet', description: 'Sanitized markdown markup (max 2000 characters)' },
-                      { label: 'url', description: 'Validated HTTPS hyperlink anchor' },
-                      { label: 'json_table', description: 'Structured tabular data grid (max 50 rows)' },
-                      { label: 'severity_pill', description: 'Security threat level pill (low, medium, high, critical)' },
-                    ]}
-                    docHref="/docs/custom-fields#output-formats"
-                    testId="hint-output-format"
-                  />
-                </div>
-                <select
-                  id="output-format"
-                  className="custom-field-select"
-                  value={outputFormat}
-                  onChange={(e) => {
-                    handleFormatChange(e.target.value as OutputFormatType);
-                  }}
-                  data-testid="output-format-select"
-                >
-                  <option value="text">Text (max 280 chars)</option>
-                  <option value="number">Number (Intl formatted)</option>
-                  <option value="badge">Badge (Design Token Pill)</option>
-                  <option value="markdown_snippet">Markdown Snippet (Sanitized)</option>
-                  <option value="url">URL (Safe Hostname Anchor)</option>
-                  <option value="json_table">JSON Table (Max 50x10)</option>
-                  <option value="severity_pill">Severity Pill (low/med/high/crit)</option>
-                </select>
-              </div>
+                  {/* Output Format */}
+                  <div className="custom-field-form-group">
+                    <div className="custom-field-label-row">
+                      <label htmlFor="output-format" className="custom-field-form-label">
+                        Output Format
+                      </label>
+                      <FieldHelpHint
+                        title="Output Format"
+                        summary="Specifies how evaluated output values are sanitized, validated, and rendered in the UI."
+                        validValues={[
+                          { label: 'text', description: 'Plain text string (max 280 characters)' },
+                          { label: 'number', description: 'Formatted numeric value with fraction digits and unit suffix' },
+                          { label: 'badge', description: 'Design token status badge (info, success, warning, danger)' },
+                          { label: 'markdown_snippet', description: 'Sanitized markdown markup (max 2000 characters)' },
+                          { label: 'url', description: 'Validated HTTPS hyperlink anchor' },
+                          { label: 'json_table', description: 'Structured tabular data grid (max 50 rows)' },
+                          { label: 'severity_pill', description: 'Security threat level pill (low, medium, high, critical)' },
+                        ]}
+                        docHref="/docs/custom-fields#output-formats"
+                        testId="hint-output-format"
+                      />
+                    </div>
+                    <select
+                      id="output-format"
+                      className="custom-field-select"
+                      value={outputFormat}
+                      onChange={(e) => {
+                        handleFormatChange(e.target.value as ScriptedOutputFormatType);
+                      }}
+                      data-testid="output-format-select"
+                    >
+                      <option value="text">Text (max 280 chars)</option>
+                      <option value="number">Number (Intl formatted)</option>
+                      <option value="badge">Badge (Design Token Pill)</option>
+                      <option value="markdown_snippet">Markdown Snippet (Sanitized)</option>
+                      <option value="url">URL (Safe Hostname Anchor)</option>
+                      <option value="json_table">JSON Table (Max 50x10)</option>
+                      <option value="severity_pill">Severity Pill (low/med/high/crit)</option>
+                    </select>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* Advanced Format & Sandbox Script Settings (KB-ADVANCED-DISCLOSURE-03, KAN-369) */}
+            {fieldKind === 'editable' ? (
+              <div className="custom-field-editable-config" data-testid="editable-type-config-panel">
+                <div className="custom-field-structured-metadata">
+                  <div className="custom-field-structured-metadata-header">
+                    <span className="custom-field-structured-metadata-title">
+                      {outputFormat.toUpperCase()} Field Settings
+                    </span>
+                  </div>
+
+                  {(outputFormat === 'select' || outputFormat === 'multi_select') && (
+                    <div
+                      className="custom-field-options-builder"
+                      data-testid="editable-select-options-builder"
+                    >
+                      <div className="custom-field-options-list">
+                        {selectOptions.map((opt, idx) => (
+                          <div
+                            key={`opt-${String(idx)}`}
+                            className="custom-field-option-row"
+                            data-testid={`select-option-row-${String(idx)}`}
+                          >
+                            <input
+                              type="text"
+                              className="custom-field-input mono"
+                              placeholder="value (e.g. high)"
+                              aria-label={`Option ${String(idx + 1)} value`}
+                              value={opt.value}
+                              onChange={(e) => {
+                                handleUpdateSelectOption(idx, { value: e.target.value });
+                              }}
+                              data-testid={`select-option-value-${String(idx)}`}
+                            />
+                            <input
+                              type="text"
+                              className="custom-field-input"
+                              placeholder="Label (e.g. High)"
+                              aria-label={`Option ${String(idx + 1)} label`}
+                              value={opt.label ?? ''}
+                              onChange={(e) => {
+                                handleUpdateSelectOption(idx, { label: e.target.value });
+                              }}
+                              data-testid={`select-option-label-${String(idx)}`}
+                            />
+                            <select
+                              className="custom-field-select"
+                              aria-label={`Option ${String(idx + 1)} color`}
+                              value={opt.color_token ?? 'neutral'}
+                              onChange={(e) => {
+                                handleUpdateSelectOption(idx, {
+                                  color_token: e.target.value as BadgeColorToken,
+                                });
+                              }}
+                              data-testid={`select-option-color-${String(idx)}`}
+                            >
+                              <option value="neutral">Neutral</option>
+                              <option value="info">Info (Blue)</option>
+                              <option value="success">Success (Green)</option>
+                              <option value="warning">Warning (Amber)</option>
+                              <option value="danger">Danger (Red)</option>
+                              <option value="accent">Accent (Purple)</option>
+                            </select>
+                            <div className="custom-field-option-preview">
+                              <CustomFieldValue
+                                format="select"
+                                value={opt.value || 'Preview'}
+                                metadata={{ options: selectOptions }}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              className="custom-field-btn custom-field-btn--secondary custom-field-btn--sm"
+                              aria-label={`Remove option ${String(idx + 1)}`}
+                              disabled={selectOptions.length <= 1}
+                              onClick={() => {
+                                handleRemoveSelectOption(idx);
+                              }}
+                              data-testid={`remove-select-option-${String(idx)}`}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="custom-field-options-footer">
+                        <button
+                          type="button"
+                          className="custom-field-btn custom-field-btn--secondary custom-field-btn--sm"
+                          onClick={handleAddSelectOption}
+                          data-testid="add-select-option-btn"
+                        >
+                          + Add Option
+                        </button>
+
+                        {outputFormat === 'multi_select' && (
+                          <div className="custom-field-inline-num">
+                            <label htmlFor="editable-multi-max">Max Selections</label>
+                            <input
+                              id="editable-multi-max"
+                              type="number"
+                              min={1}
+                              max={50}
+                              className="custom-field-input"
+                              value={
+                                typeof parsedMetadata.max_selections === 'number'
+                                  ? parsedMetadata.max_selections
+                                  : 10
+                              }
+                              onChange={(e) => {
+                                updateMetadataField('max_selections', Number(e.target.value));
+                              }}
+                              data-testid="editable-multi-max-selections"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {outputFormat === 'text' && (
+                    <div className="custom-field-structured-grid">
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-text-placeholder">Placeholder</label>
+                        <input
+                          id="editable-text-placeholder"
+                          type="text"
+                          className="custom-field-input"
+                          placeholder="e.g. 10.42.0.19"
+                          value={
+                            typeof parsedMetadata.placeholder === 'string'
+                              ? parsedMetadata.placeholder
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('placeholder', e.target.value);
+                          }}
+                          data-testid="editable-text-placeholder"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-text-max-length">Max Length (1-2000)</label>
+                        <input
+                          id="editable-text-max-length"
+                          type="number"
+                          min={1}
+                          max={2000}
+                          className="custom-field-input"
+                          value={
+                            typeof parsedMetadata.max_length === 'number'
+                              ? parsedMetadata.max_length
+                              : 500
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('max_length', Number(e.target.value));
+                          }}
+                          data-testid="editable-text-max-length"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-text-pattern">Validation Regex (optional)</label>
+                        <input
+                          id="editable-text-pattern"
+                          type="text"
+                          className="custom-field-input mono"
+                          placeholder="e.g. ^[0-9a-fA-F.:]+$"
+                          value={
+                            typeof parsedMetadata.pattern === 'string' ? parsedMetadata.pattern : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField(
+                              'pattern',
+                              e.target.value.trim() ? e.target.value : null,
+                            );
+                          }}
+                          data-testid="editable-text-pattern"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field custom-field-structured-field--checkbox">
+                        <label
+                          className="custom-field-checkbox-label"
+                          htmlFor="editable-text-monospace"
+                        >
+                          <input
+                            id="editable-text-monospace"
+                            type="checkbox"
+                            checked={Boolean(parsedMetadata.monospace)}
+                            onChange={(e) => {
+                              updateMetadataField('monospace', e.target.checked);
+                            }}
+                            data-testid="editable-text-monospace"
+                          />
+                          <span>Monospace font (IPs, SHAs, IDs)</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {outputFormat === 'url' && (
+                    <div className="custom-field-structured-grid">
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-url-schemes">Allowed Schemes</label>
+                        <select
+                          id="editable-url-schemes"
+                          className="custom-field-select"
+                          value={
+                            Array.isArray(parsedMetadata.allowed_schemes) &&
+                            parsedMetadata.allowed_schemes.includes('http')
+                              ? 'https_http'
+                              : 'https_only'
+                          }
+                          onChange={(e) => {
+                            updateMetadataField(
+                              'allowed_schemes',
+                              e.target.value === 'https_http' ? ['https', 'http'] : ['https'],
+                            );
+                          }}
+                          data-testid="editable-url-schemes-select"
+                        >
+                          <option value="https_only">HTTPS only (Recommended)</option>
+                          <option value="https_http">HTTPS and HTTP</option>
+                        </select>
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-url-placeholder">Placeholder URL</label>
+                        <input
+                          id="editable-url-placeholder"
+                          type="text"
+                          className="custom-field-input"
+                          placeholder="https://docs.example.com/runbook"
+                          value={
+                            typeof parsedMetadata.placeholder === 'string'
+                              ? parsedMetadata.placeholder
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('placeholder', e.target.value);
+                          }}
+                          data-testid="editable-url-placeholder"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-url-hosts">
+                          Allowed Host Suffixes (comma-separated, optional)
+                        </label>
+                        <input
+                          id="editable-url-hosts"
+                          type="text"
+                          className="custom-field-input mono"
+                          placeholder="e.g. thumbsup.dev, github.com"
+                          value={
+                            Array.isArray(parsedMetadata.allowed_host_suffixes)
+                              ? parsedMetadata.allowed_host_suffixes.join(', ')
+                              : ''
+                          }
+                          onChange={(e) => {
+                            const suffixes = e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            updateMetadataField('allowed_host_suffixes', suffixes);
+                          }}
+                          data-testid="editable-url-host-suffixes"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {outputFormat === 'number' && (
+                    <div className="custom-field-structured-grid">
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-number-min">Min Value (optional)</label>
+                        <input
+                          id="editable-number-min"
+                          type="number"
+                          className="custom-field-input"
+                          value={
+                            typeof parsedMetadata.min_value === 'number'
+                              ? String(parsedMetadata.min_value)
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField(
+                              'min_value',
+                              e.target.value === '' ? null : Number(e.target.value),
+                            );
+                          }}
+                          data-testid="editable-number-min"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-number-max">Max Value (optional)</label>
+                        <input
+                          id="editable-number-max"
+                          type="number"
+                          className="custom-field-input"
+                          value={
+                            typeof parsedMetadata.max_value === 'number'
+                              ? String(parsedMetadata.max_value)
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField(
+                              'max_value',
+                              e.target.value === '' ? null : Number(e.target.value),
+                            );
+                          }}
+                          data-testid="editable-number-max"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-number-decimals">Max Decimals</label>
+                        <input
+                          id="editable-number-decimals"
+                          type="number"
+                          min={0}
+                          max={6}
+                          className="custom-field-input"
+                          value={
+                            typeof parsedMetadata.maximum_fraction_digits === 'number'
+                              ? parsedMetadata.maximum_fraction_digits
+                              : 2
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('maximum_fraction_digits', Number(e.target.value));
+                          }}
+                          data-testid="editable-number-decimals"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-number-unit">Unit Suffix</label>
+                        <input
+                          id="editable-number-unit"
+                          type="text"
+                          className="custom-field-input"
+                          placeholder="e.g. pts, ms, USD"
+                          value={
+                            typeof parsedMetadata.unit_suffix === 'string'
+                              ? parsedMetadata.unit_suffix
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('unit_suffix', e.target.value);
+                          }}
+                          data-testid="editable-number-unit"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {outputFormat === 'date' && (
+                    <div className="custom-field-structured-grid">
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-date-min">Earliest Allowed Date (optional)</label>
+                        <input
+                          id="editable-date-min"
+                          type="date"
+                          className="custom-field-input"
+                          value={
+                            typeof parsedMetadata.min_date === 'string'
+                              ? parsedMetadata.min_date
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('min_date', e.target.value || null);
+                          }}
+                          data-testid="editable-date-min"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-date-max">Latest Allowed Date (optional)</label>
+                        <input
+                          id="editable-date-max"
+                          type="date"
+                          className="custom-field-input"
+                          value={
+                            typeof parsedMetadata.max_date === 'string'
+                              ? parsedMetadata.max_date
+                              : ''
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('max_date', e.target.value || null);
+                          }}
+                          data-testid="editable-date-max"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {outputFormat === 'boolean' && (
+                    <div className="custom-field-structured-grid">
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-bool-true">Checked Label</label>
+                        <input
+                          id="editable-bool-true"
+                          type="text"
+                          className="custom-field-input"
+                          placeholder="Yes"
+                          value={
+                            typeof parsedMetadata.true_label === 'string'
+                              ? parsedMetadata.true_label
+                              : 'Yes'
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('true_label', e.target.value);
+                          }}
+                          data-testid="editable-bool-true-label"
+                        />
+                      </div>
+                      <div className="custom-field-structured-field">
+                        <label htmlFor="editable-bool-false">Unchecked Label</label>
+                        <input
+                          id="editable-bool-false"
+                          type="text"
+                          className="custom-field-input"
+                          placeholder="No"
+                          value={
+                            typeof parsedMetadata.false_label === 'string'
+                              ? parsedMetadata.false_label
+                              : 'No'
+                          }
+                          onChange={(e) => {
+                            updateMetadataField('false_label', e.target.value);
+                          }}
+                          data-testid="editable-bool-false-label"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="custom-field-display-options" data-testid="editable-display-options">
+                  <div className="custom-field-structured-label-row">
+                    <label
+                      htmlFor="field-is-required"
+                      className="custom-field-checkbox-label"
+                    >
+                      <input
+                        id="field-is-required"
+                        type="checkbox"
+                        checked={isRequired}
+                        onChange={(e) => {
+                          setIsRequired(e.target.checked);
+                        }}
+                        data-testid="field-is-required-checkbox"
+                      />
+                      <span>Required on issue creation</span>
+                    </label>
+                    <FieldHelpHint
+                      title="Required on Issue Creation"
+                      summary="Enforces that callers provide a valid non-empty value when creating a new issue."
+                      docHref="/docs/custom-fields#editable-types"
+                      testId="hint-field-is-required"
+                    />
+                  </div>
+
+                  <div className="custom-field-structured-label-row">
+                    <label
+                      htmlFor="field-show-in-create"
+                      className="custom-field-checkbox-label"
+                    >
+                      <input
+                        id="field-show-in-create"
+                        type="checkbox"
+                        checked={showInCreateModal}
+                        onChange={(e) => {
+                          setShowInCreateModal(e.target.checked);
+                        }}
+                        data-testid="field-show-in-create-modal-checkbox"
+                      />
+                      <span>Show in Create Issue modal</span>
+                    </label>
+                    <FieldHelpHint
+                      title="Show in Create Issue Modal"
+                      summary="Displays this field in the Quick-Create Issue modal (above the fold when required, or under Advanced Properties when optional)."
+                      docHref="/docs/custom-fields#editable-types"
+                      testId="hint-field-show-in-create"
+                    />
+                  </div>
+
+                  <div className="custom-field-inline-num">
+                    <label htmlFor="field-sort-order">Sort Order</label>
+                    <input
+                      id="field-sort-order"
+                      type="number"
+                      className="custom-field-input"
+                      value={sortOrder}
+                      onChange={(e) => {
+                        setSortOrder(Number(e.target.value) || 0);
+                      }}
+                      data-testid="field-sort-order-input"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
             <AdvancedSection
               title="Advanced Format & Sandbox Script Settings"
               summary="Format configuration metadata (JSON), execution source code, and live sandbox evaluation"
@@ -1483,6 +2249,7 @@ export function CustomFieldDefinitionEditor({
                 )}
               </div>
             </AdvancedSection>
+            )}
 
             {/* Is Enabled */}
             <div className="custom-field-form-group">
@@ -1502,6 +2269,7 @@ export function CustomFieldDefinitionEditor({
             </div>
           </div>
 
+          {fieldKind === 'scripted' && (
           <div
             role="tabpanel"
             id="custom-fields-advanced-panel"
@@ -1706,6 +2474,7 @@ export function CustomFieldDefinitionEditor({
               </div>
             </div>
           </div>
+          )}
 
           {/* Form Actions */}
           <div className="custom-fields-form-actions">
@@ -1739,7 +2508,7 @@ export function CustomFieldDefinitionEditor({
         </form>
 
         {/* Escalation & Security Approvals Panel */}
-        {selectedField && (
+        {fieldKind === 'scripted' && selectedField && (
           <EscalationApprovalPanel
             field={selectedField}
             callerTier="WORKSPACE_ADMIN"

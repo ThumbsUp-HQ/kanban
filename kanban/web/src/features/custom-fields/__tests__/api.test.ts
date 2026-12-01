@@ -10,6 +10,8 @@ import {
   fetchFieldApprovals,
   fetchIssueCustomFields,
   fetchProjectCustomFields,
+  patchIssueCustomFieldValues,
+  putIssueCustomFieldValue,
   qk,
   requestFieldApproval,
   updateCustomField,
@@ -553,6 +555,125 @@ describe('custom-fields api', () => {
           script_source: 'bad formula',
         }),
       ).rejects.toThrow('Formula syntax error');
+    });
+  });
+
+  describe('editable custom field value endpoints (KAN-577)', () => {
+    it('putIssueCustomFieldValue sends PUT and returns updated item', async () => {
+      const mockItem = {
+        field_id: 'f-url',
+        slug: 'website-url',
+        output_format: 'url',
+        value: 'https://docs.thumbsup.dev/runbooks/auth',
+        status: 'SUCCESS',
+        last_latency_ms: 0,
+      };
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(mockItem),
+      });
+
+      const res = await putIssueCustomFieldValue(
+        'KAN-42',
+        'website-url',
+        'https://docs.thumbsup.dev/runbooks/auth',
+      );
+      expect(res).toEqual(mockItem);
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        '/api/v1/issues/KAN-42/custom-fields/website-url',
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ value: 'https://docs.thumbsup.dev/runbooks/auth' }),
+        }),
+      );
+    });
+
+    it('putIssueCustomFieldValue propagates detail, code, and status fallback on error', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 422,
+        json: () =>
+          Promise.resolve({
+            code: 'CUSTOM_FIELD_NOT_EDITABLE',
+            detail: 'Scripted field cannot be edited directly.',
+          }),
+      });
+
+      await expect(
+        putIssueCustomFieldValue('KAN-42', 'cvss-score', 'manual'),
+      ).rejects.toThrow('Scripted field cannot be edited directly.');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve({ code: 'ISSUE_ARCHIVED_READ_ONLY' }),
+      });
+      await expect(
+        putIssueCustomFieldValue('KAN-42', 'website-url', null),
+      ).rejects.toThrow('ISSUE_ARCHIVED_READ_ONLY');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: () => Promise.resolve({}),
+      });
+      await expect(
+        putIssueCustomFieldValue('KAN-42', 'website-url', null),
+      ).rejects.toThrow('Failed to update custom field (500)');
+    });
+
+    it('patchIssueCustomFieldValues sends PATCH and handles errors', async () => {
+      const mockItems = [
+        {
+          field_id: 'f-ip',
+          slug: 'ip-address',
+          output_format: 'text',
+          value: '10.42.0.19',
+          status: 'SUCCESS',
+          last_latency_ms: 0,
+        },
+      ];
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(mockItems),
+      });
+
+      const res = await patchIssueCustomFieldValues('KAN-42', { 'ip-address': '10.42.0.19' });
+      expect(res).toEqual(mockItems);
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 422,
+        json: () => Promise.resolve({ detail: 'Invalid IP address' }),
+      });
+      await expect(
+        patchIssueCustomFieldValues('KAN-42', { 'ip-address': 'bad' }),
+      ).rejects.toThrow('Invalid IP address');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 403,
+        json: () => Promise.resolve({ code: 'FIELD_PERMISSION_DENIED' }),
+      });
+      await expect(
+        patchIssueCustomFieldValues('KAN-42', { 'ip-address': '1.1.1.1' }),
+      ).rejects.toThrow('FIELD_PERMISSION_DENIED');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: () => Promise.resolve({}),
+      });
+      await expect(
+        patchIssueCustomFieldValues('KAN-42', { 'ip-address': '1.1.1.1' }),
+      ).rejects.toThrow('Failed to patch custom fields (502)');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ items: [] }),
+      });
+      await expect(indexExports.fetchIssueCustomFields('KAN-42')).resolves.toEqual([]);
     });
   });
 

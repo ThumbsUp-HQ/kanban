@@ -1,11 +1,11 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Business logic and service operations for custom field definitions (KB-P5-11, S13.1, S13.2)."""
+"""Business logic and service operations for custom field definitions (KB-P5-11, KAN-577)."""
 
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from sqlalchemy import select, text
 
@@ -16,12 +16,21 @@ from kanban.api.v1.schemas.custom_fields import (
     CustomFieldResponse,
     CustomFieldUpdateRequest,
 )
+from kanban.content.unicode_guard import ContentNormalizeError
 from kanban.custom_fields.approvals import required_approver_tier
 from kanban.custom_fields.manifest import (
     compute_field_manifest_sha256,
     validate_egress_allowlist,
 )
-from kanban.custom_fields.output_formats import parse_output_format_metadata
+from kanban.custom_fields.output_formats import (
+    EDITABLE_FORMAT_TYPES,
+    OUTPUT_FORMAT_TYPES,
+    check_no_surrogates,
+    parse_editable_format_metadata,
+    parse_output_format_metadata,
+    scrub_editable_field_value,
+    validate_editable_field_value,
+)
 from kanban.security.permissions import Capability, require_capability
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.services.activity import ActivityEventType, record_activity
@@ -58,7 +67,7 @@ def is_tier_b_available(
 
 
 def assert_tier_available(
-    tier: str,
+    tier: str | None,
     *,
     request: Request | None = None,
     tier_b_sandbox_available: bool | None = None,
@@ -99,6 +108,52 @@ def _parse_wasm_sha256(hex_str: str) -> bytes:
             detail=msg,
         )
     return raw
+
+
+def _validate_editable_default(
+    output_format: str,
+    metadata: dict[str, Any],
+    default_val: object,
+    slug: str,
+) -> Any:  # noqa: ANN401
+    if default_val is None:
+        return None
+    try:
+        parsed_meta = parse_editable_format_metadata(output_format, metadata)
+        validated = validate_editable_field_value(output_format, parsed_meta, default_val)
+    except ContentNormalizeError as exc:
+        raise ProblemException(
+            code="INVALID_UTF8_SURROGATE",
+            status=422,
+            title="Invalid UTF-8 Surrogate",
+            detail="UTF-16 lone surrogate characters are forbidden",
+            field="default_value",
+        ) from exc
+    except Exception as exc:
+        raise ProblemException(
+            code="CUSTOM_FIELD_VALUE_INVALID",
+            status=422,
+            title="Invalid Default Value",
+            detail=f"Invalid default_value for '{slug}': {exc}",
+            field="default_value",
+        ) from exc
+
+    if output_format in ("text", "url") and isinstance(validated, str) and validated:
+        enforce_secret_push_protection(validated, field="default_value")
+    return validated
+
+
+def _check_surrogates_or_422(value: object, *, field: str) -> None:
+    try:
+        check_no_surrogates(value)
+    except ContentNormalizeError as exc:
+        raise ProblemException(
+            code="INVALID_UTF8_SURROGATE",
+            status=422,
+            title="Invalid UTF-8 Surrogate",
+            detail="UTF-16 lone surrogate characters are forbidden",
+            field=field,
+        ) from exc
 
 
 class CustomFieldDefinitionService:
@@ -151,10 +206,15 @@ class CustomFieldDefinitionService:
         required_approver_tier_override: str | None = None,
     ) -> CustomFieldResponse:
         """Serialize custom field definition, redacting script_source for non-admins."""
-        tier = required_approver_tier(row.target_scope, row.credential_mode)
-        default_status = "default_no_escalation" if tier is None else "UNAPPROVED"
-        final_status = approval_status or default_status
-        final_tier = required_approver_tier_override or tier
+        kind = cast("Literal['scripted', 'editable']", row.field_kind or "scripted")
+        if kind == "editable":
+            final_status: str | None = None
+            final_tier: str | None = None
+        else:
+            req_tier = required_approver_tier(row.target_scope, row.credential_mode)
+            default_status = "default_no_escalation" if req_tier is None else "UNAPPROVED"
+            final_status = approval_status or default_status
+            final_tier = required_approver_tier_override or req_tier
 
         wasm_hex = row.wasm_module_sha256.hex() if row.wasm_module_sha256 else None
         return CustomFieldResponse(
@@ -163,17 +223,24 @@ class CustomFieldDefinitionService:
             project_id=row.project_id,
             slug=row.slug,
             name=row.name,
-            tier=row.tier if is_admin else None,
+            field_kind=kind,
+            tier=row.tier if (is_admin and kind == "scripted") else None,
             output_format=row.output_format,
             output_format_metadata=dict(row.output_format_metadata),
-            script_source=row.script_source if is_admin else None,
+            script_source=row.script_source if (is_admin and kind == "scripted") else None,
             wasm_module_sha256=wasm_hex,
             script_version=row.script_version,
-            target_scope=row.target_scope if is_admin else None,
-            credential_mode=row.credential_mode if is_admin else None,
+            target_scope=row.target_scope if (is_admin and kind == "scripted") else None,
+            credential_mode=row.credential_mode if (is_admin and kind == "scripted") else None,
             egress_allowlist=list(row.egress_allowlist),
-            manifest_sha256=row.manifest_sha256.hex() if is_admin else None,
+            manifest_sha256=row.manifest_sha256.hex()
+            if (is_admin and kind == "scripted")
+            else None,
             is_enabled=row.is_enabled,
+            is_required=row.is_required,
+            show_in_create_modal=row.show_in_create_modal,
+            default_value=scrub_editable_field_value(row.default_value),
+            sort_order=row.sort_order,
             approval_status=final_status,
             required_approver_tier=final_tier,
             created_by_id=row.created_by_id,
@@ -199,53 +266,98 @@ class CustomFieldDefinitionService:
                 CustomFieldDefinition.workspace_id == caller.workspace_id,
                 CustomFieldDefinition.project_id == project.id,
             )
-            .order_by(CustomFieldDefinition.created_at)
+            .order_by(
+                CustomFieldDefinition.sort_order.asc(),
+                CustomFieldDefinition.created_at.asc(),
+            )
         )
         rows = (await session.execute(stmt)).scalars().all()
         return [cls.serialize(row, is_admin=is_adm) for row in rows]
 
-    @classmethod
-    async def create_definition(  # noqa: PLR0913
-        cls,
-        session: AsyncSession,
-        caller: PrincipalContext,
-        project_ref: str,
+    @staticmethod
+    def _validate_create_by_kind(
         payload: CustomFieldCreateRequest,
         *,
-        request: Request | None = None,
-        tier_b_sandbox_available: bool | None = None,
-    ) -> CustomFieldResponse:
-        """Create a new custom field definition with validation and activity recording."""
+        request: Request | None,
+        tier_b_sandbox_available: bool | None,
+    ) -> tuple[str | None, str | None, bytes | None, list[str], Any]:
+        """Validate create payload invariants for scripted vs editable fields."""
+        _check_surrogates_or_422(payload.name, field="name")
+        _check_surrogates_or_422(payload.output_format_metadata, field="output_format_metadata")
+
+        if payload.field_kind == "editable":
+            if (
+                payload.tier is not None
+                or payload.script_source is not None
+                or payload.wasm_module_sha256 is not None
+                or payload.egress_allowlist
+                or payload.target_scope != "PROJECT"
+                or payload.credential_mode != "INVOKING_USER"
+            ):
+                raise ProblemException(
+                    code="INVALID_EDITABLE_DEFINITION",
+                    status=422,
+                    title="Invalid Editable Field Definition",
+                    detail=(
+                        "Editable custom fields cannot specify tier, script_source, "
+                        "wasm_module_sha256, egress_allowlist, or elevated execution scopes"
+                    ),
+                )
+            if payload.output_format not in EDITABLE_FORMAT_TYPES:
+                raise ProblemException(
+                    code="OUTPUT_FORMAT_INVALID",
+                    status=422,
+                    title="Output Format Invalid",
+                    detail=(
+                        f"Invalid editable output_format '{payload.output_format}'; "
+                        f"must be one of {EDITABLE_FORMAT_TYPES}"
+                    ),
+                )
+            try:
+                parse_editable_format_metadata(
+                    payload.output_format, payload.output_format_metadata
+                )
+            except Exception as exc:
+                raise ProblemException(
+                    code="OUTPUT_FORMAT_INVALID",
+                    status=422,
+                    title="Output Format Invalid",
+                    detail=str(exc),
+                ) from exc
+            validated_default = _validate_editable_default(
+                payload.output_format,
+                payload.output_format_metadata,
+                payload.default_value,
+                payload.slug,
+            )
+            return None, None, None, [], validated_default
+
+        # Scripted field validation
+        eff_tier = payload.tier or "wasm"
         assert_tier_available(
-            payload.tier,
+            eff_tier,
             request=request,
             tier_b_sandbox_available=tier_b_sandbox_available,
         )
-        project = await get_project_or_404(session, caller, project_ref)
-        await cls.require_admin_and_aal2(session, caller, project)
-
-        if payload.name:
-            enforce_secret_push_protection(payload.name, field="name")
-        if payload.script_source and not payload.script_source.startswith("AGFzbQ"):
-            enforce_secret_push_protection(payload.script_source, field="script_source")
-
-        existing = (
-            await session.execute(
-                select(CustomFieldDefinition.id).where(
-                    CustomFieldDefinition.project_id == project.id,
-                    CustomFieldDefinition.slug == payload.slug,
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            msg = f"A custom field with slug '{payload.slug}' already exists in this project"
+        if not payload.script_source:
             raise ProblemException(
-                code="SLUG_ALREADY_EXISTS",
-                status=409,
-                title="Slug Already Exists",
-                detail=msg,
+                code="SCRIPT_SOURCE_REQUIRED",
+                status=422,
+                title="Script Source Required",
+                detail="script_source is required when field_kind is 'scripted'",
+                field="script_source",
             )
-
+        _check_surrogates_or_422(payload.script_source, field="script_source")
+        if payload.output_format not in OUTPUT_FORMAT_TYPES:
+            raise ProblemException(
+                code="OUTPUT_FORMAT_INVALID",
+                status=422,
+                title="Output Format Invalid",
+                detail=(
+                    f"Invalid scripted output_format '{payload.output_format}'; "
+                    f"must be one of {OUTPUT_FORMAT_TYPES}"
+                ),
+            )
         try:
             parse_output_format_metadata(payload.output_format, payload.output_format_metadata)
         except Exception as exc:
@@ -269,12 +381,67 @@ class CustomFieldDefinitionService:
         wasm_bytes = (
             _parse_wasm_sha256(payload.wasm_module_sha256) if payload.wasm_module_sha256 else None
         )
+        return eff_tier, payload.script_source, wasm_bytes, cleaned_egress, None
+
+    @classmethod
+    async def create_definition(  # noqa: PLR0913
+        cls,
+        session: AsyncSession,
+        caller: PrincipalContext,
+        project_ref: str,
+        payload: CustomFieldCreateRequest,
+        *,
+        request: Request | None = None,
+        tier_b_sandbox_available: bool | None = None,
+    ) -> CustomFieldResponse:
+        """Create a new custom field definition with validation and activity recording."""
+        if payload.field_kind == "scripted":
+            assert_tier_available(
+                payload.tier or "wasm",
+                request=request,
+                tier_b_sandbox_available=tier_b_sandbox_available,
+            )
+
+        project = await get_project_or_404(session, caller, project_ref)
+        await cls.require_admin_and_aal2(session, caller, project)
+
+        _check_surrogates_or_422(payload.name, field="name")
+        if payload.name:
+            enforce_secret_push_protection(payload.name, field="name")
+        if payload.script_source and not payload.script_source.startswith("AGFzbQ"):
+            _check_surrogates_or_422(payload.script_source, field="script_source")
+            enforce_secret_push_protection(payload.script_source, field="script_source")
+
+        existing = (
+            await session.execute(
+                select(CustomFieldDefinition.id).where(
+                    CustomFieldDefinition.project_id == project.id,
+                    CustomFieldDefinition.slug == payload.slug,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            msg = f"A custom field with slug '{payload.slug}' already exists in this project"
+            raise ProblemException(
+                code="SLUG_ALREADY_EXISTS",
+                status=409,
+                title="Slug Already Exists",
+                detail=msg,
+            )
+
+        eff_tier, eff_source, wasm_bytes, cleaned_egress, validated_default = (
+            cls._validate_create_by_kind(
+                payload,
+                request=request,
+                tier_b_sandbox_available=tier_b_sandbox_available,
+            )
+        )
 
         manifest_bytes = compute_field_manifest_sha256(
-            script_source=payload.script_source,
+            script_source=eff_source,
             output_format=payload.output_format,
             output_format_metadata=payload.output_format_metadata,
-            tier=payload.tier,
+            tier=eff_tier,
             target_scope=payload.target_scope,
             credential_mode=payload.credential_mode,
             egress_allowlist=cleaned_egress,
@@ -286,10 +453,11 @@ class CustomFieldDefinitionService:
             project_id=project.id,
             slug=payload.slug,
             name=payload.name,
-            tier=payload.tier,
+            field_kind=payload.field_kind,
+            tier=eff_tier,
             output_format=payload.output_format,
             output_format_metadata=payload.output_format_metadata,
-            script_source=payload.script_source,
+            script_source=eff_source,
             wasm_module_sha256=wasm_bytes,
             script_version=1,
             target_scope=payload.target_scope,
@@ -297,6 +465,12 @@ class CustomFieldDefinitionService:
             egress_allowlist=cleaned_egress,
             manifest_sha256=manifest_bytes,
             is_enabled=payload.is_enabled,
+            is_required=payload.is_required if payload.field_kind == "editable" else False,
+            show_in_create_modal=(
+                payload.show_in_create_modal if payload.field_kind == "editable" else False
+            ),
+            default_value=validated_default,
+            sort_order=payload.sort_order,
             created_by_id=caller.principal_id,
         )
         session.add(row)
@@ -312,6 +486,7 @@ class CustomFieldDefinitionService:
                 "field_id": str(row.id),
                 "slug": row.slug,
                 "name": row.name,
+                "field_kind": row.field_kind,
                 "output_format": row.output_format,
                 "tier": row.tier,
                 "script_version": row.script_version,
@@ -322,17 +497,44 @@ class CustomFieldDefinitionService:
         return cls.serialize(row, is_admin=True)
 
     @classmethod
-    def _apply_patch(
+    def _apply_patch(  # noqa: C901, PLR0912
         cls,
         row: CustomFieldDefinition,
         payload: CustomFieldUpdateRequest,
     ) -> bool:
         """Apply patch values to definition row, returning True if manifest must update."""
         if payload.name is not None:
+            _check_surrogates_or_422(payload.name, field="name")
             row.name = payload.name
 
         if payload.is_enabled is not None:
             row.is_enabled = payload.is_enabled
+
+        if payload.sort_order is not None:
+            row.sort_order = payload.sort_order
+
+        if row.field_kind == "editable":
+            if (
+                payload.tier is not None
+                or payload.script_source is not None
+                or payload.wasm_module_sha256 is not None
+                or payload.egress_allowlist
+                or (payload.target_scope is not None and payload.target_scope != "PROJECT")
+                or (
+                    payload.credential_mode is not None
+                    and payload.credential_mode != "INVOKING_USER"
+                )
+            ):
+                raise ProblemException(
+                    code="INVALID_EDITABLE_DEFINITION",
+                    status=422,
+                    title="Invalid Editable Field Definition",
+                    detail="Editable custom fields cannot set script or sandbox parameters",
+                )
+            if payload.is_required is not None:
+                row.is_required = payload.is_required
+            if payload.show_in_create_modal is not None:
+                row.show_in_create_modal = payload.show_in_create_modal
 
         spec_changed = False
         spec_fields = (
@@ -347,6 +549,14 @@ class CustomFieldDefinitionService:
             if val is not None and val != getattr(row, attr):
                 setattr(row, attr, val)
                 spec_changed = True
+
+        if "default_value" in payload.model_fields_set and row.field_kind == "editable":
+            row.default_value = _validate_editable_default(
+                row.output_format,
+                row.output_format_metadata,
+                payload.default_value,
+                row.slug,
+            )
 
         if payload.egress_allowlist is not None:
             try:
@@ -393,15 +603,16 @@ class CustomFieldDefinitionService:
         await cls.require_admin_and_aal2(session, caller, project)
 
         if payload.name:
+            _check_surrogates_or_422(payload.name, field="name")
             enforce_secret_push_protection(payload.name, field="name")
         if payload.script_source and not payload.script_source.startswith("AGFzbQ"):
+            _check_surrogates_or_422(payload.script_source, field="script_source")
             enforce_secret_push_protection(payload.script_source, field="script_source")
 
         row = await cls._find_definition(session, caller.workspace_id, project.id, field_id)
         if row is None:
             not_found()
 
-        # Validate format metadata if updating format or metadata
         if payload.output_format is not None or payload.output_format_metadata is not None:
             fmt = payload.output_format if payload.output_format is not None else row.output_format
             meta = (
@@ -409,8 +620,12 @@ class CustomFieldDefinitionService:
                 if payload.output_format_metadata is not None
                 else row.output_format_metadata
             )
+            _check_surrogates_or_422(meta, field="output_format_metadata")
             try:
-                parse_output_format_metadata(fmt, meta)
+                if row.field_kind == "editable":
+                    parse_editable_format_metadata(fmt, meta)
+                else:
+                    parse_output_format_metadata(fmt, meta)
             except Exception as exc:
                 raise ProblemException(
                     code="OUTPUT_FORMAT_INVALID",
@@ -444,6 +659,7 @@ class CustomFieldDefinitionService:
             payload={
                 "field_id": str(row.id),
                 "slug": row.slug,
+                "field_kind": row.field_kind,
                 "script_version": row.script_version,
                 "manifest_sha256": row.manifest_sha256.hex(),
             },
