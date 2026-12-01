@@ -398,6 +398,14 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Current issue state could not be resolved",
         )
 
+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="comment_markdown length must be <= 65536 bytes",
+        )
+
     # Evaluate gate hook
     hook = get_workflow_gate_hook()
     gate_hold = await hook.evaluate_transition(session, caller, issue, from_state, started_state)
@@ -518,6 +526,14 @@ async def transition_ticket(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             status=422,
             title="Invalid Transition",
             detail="Current issue state could not be resolved",
+        )
+
+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="comment_markdown length must be <= 65536 bytes",
         )
 
     hooks_stmt = (
@@ -888,6 +904,14 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             status=422,
             title="Invalid Transition",
             detail="Current issue state could not be resolved",
+        )
+
+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="comment_markdown length must be <= 65536 bytes",
         )
 
     # 3. Evaluate transition hooks / gate hook

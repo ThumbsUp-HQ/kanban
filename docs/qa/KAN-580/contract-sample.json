@@ -1,8 +1,8 @@
 {
-  "execution_id": "899258d6-7d3d-4242-9952-55494ce89955",
-  "issue_id": "01a22f58-f3c5-7ba1-a0b5-5ec5405afba6",
+  "execution_id": "a9498347-d932-4222-9daf-2b12ceac7cf8",
+  "issue_id": "01a22f65-9c32-7f17-8c91-4132c39b4764",
   "issue_key": "TR580-1",
-  "project_id": "01a22f58-f37a-71a0-b984-66a8fe1a994a",
+  "project_id": "01a22f65-9ac3-7649-b221-444bbbde7a64",
   "hook_id": null,
   "hook_name": "Reality Checker",
   "hook_kind": "agent_interceptor",
@@ -24,7 +24,7 @@
       "role": "system",
       "content": "Gate preamble",
       "turn_index": 0,
-      "recorded_at": "2026-12-01T02:04:48.518037+00:00"
+      "recorded_at": "2026-12-01T02:18:38.131757+00:00"
     }
   ],
   "tool_calls": [
@@ -42,12 +42,12 @@
       "output_preview": "def run(): pass"
     }
   ],
-  "transcript_sha256": "1e156ee42ba23231b0cdb4247a25b09f949e1d47988d6cfb13839aa8ec550e74",
-  "started_at": "2026-12-01T02:04:48.518017Z",
-  "completed_at": "2026-12-01T02:04:48.518105Z",
-  "created_at": "2026-12-01T02:04:48.520305Z",
+  "transcript_sha256": "a2d72788c2d15c6699dddfedd4743c5b55c0d9c6d4b37e89ad9ddd7096d47e1f",
+  "started_at": "2026-12-01T02:18:38.131625Z",
+  "completed_at": "2026-12-01T02:18:38.131924Z",
+  "created_at": "2026-12-01T02:18:38.138315Z",
   "invoking_actor": {
-    "id": "01a22f58-f371-7d34-8012-9ed3534f2a59",
+    "id": "01a22f65-9aa5-78fc-ade1-ebc52e2c27f4",
     "type": "USER",
     "handle": "@tr_adm",
     "slug": null,
@@ -55,7 +55,7 @@
   },
   "entries": [
     {
-      "id": "01a22f58-f408-71bf-9d8d-9c8bce3beb11",
+      "id": "01a22f65-9cba-7349-8ec3-57722ac8ddc0",
       "invocation_id": null,
       "hook_id": null,
       "hook_name": "Reality Checker",
@@ -78,7 +78,7 @@
           "role": "system",
           "content": "Gate preamble",
           "turn_index": 0,
-          "recorded_at": "2026-12-01T02:04:48.518037+00:00"
+          "recorded_at": "2026-12-01T02:18:38.131757+00:00"
         }
       ],
       "tool_calls": [
@@ -96,10 +96,10 @@
           "output_preview": "def run(): pass"
         }
       ],
-      "transcript_sha256": "1e156ee42ba23231b0cdb4247a25b09f949e1d47988d6cfb13839aa8ec550e74",
-      "started_at": "2026-12-01T02:04:48.518017Z",
-      "completed_at": "2026-12-01T02:04:48.518105Z",
-      "created_at": "2026-12-01T02:04:48.520305Z"
+      "transcript_sha256": "a2d72788c2d15c6699dddfedd4743c5b55c0d9c6d4b37e89ad9ddd7096d47e1f",
+      "started_at": "2026-12-01T02:18:38.131625Z",
+      "completed_at": "2026-12-01T02:18:38.131924Z",
+      "created_at": "2026-12-01T02:18:38.138315Z"
     }
   ]
 }

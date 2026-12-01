@@ -46,6 +46,17 @@ async def _principal_rate_key(request: Request) -> list[str]:
 
 _MAX_GATE_WAIT_MS = 120_000
 _DEFAULT_GATE_WAIT_MS = 60_000
+_COMMITTABLE_GATE_REJECTION_CODES = frozenset(
+    {
+        "TRANSITION_REJECTED_BY_HOOK",
+        "PROVENANCE_ATTESTATION_FAILED",
+        "HOOK_MANIFEST_MISMATCH",
+        "SYNC_HOOK_BUDGET_EXCEEDED",
+        "SYNC_HOOK_OUTPUT_INVALID",
+        "HOOK_MUTATION_FORBIDDEN_FIELD",
+        "HOOK_MUTATION_NOT_ALLOWED",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -252,13 +263,13 @@ async def api_transition_ticket(  # noqa: PLR0913, PLR0917
             )
         except ProblemException as exc:
             if session.is_active:
-                if exc.code in ("TRANSITION_PENDING", "TRANSITION_HELD"):
-                    await session.rollback()
-                else:
+                if exc.code in _COMMITTABLE_GATE_REJECTION_CODES:
                     try:
                         await session.commit()
                     except SQLAlchemyError:
                         await session.rollback()
+                else:
+                    await session.rollback()
             raise
 
         if gate_hold is not None:
@@ -331,13 +342,13 @@ async def api_complete_work(  # noqa: PLR0913, PLR0917
             )
         except ProblemException as exc:
             if session.is_active:
-                if exc.code in ("TRANSITION_PENDING", "TRANSITION_HELD"):
-                    await session.rollback()
-                else:
+                if exc.code in _COMMITTABLE_GATE_REJECTION_CODES:
                     try:
                         await session.commit()
                     except SQLAlchemyError:
                         await session.rollback()
+                else:
+                    await session.rollback()
             raise
 
         if gate_hold is not None:

@@ -603,7 +603,7 @@ class GateCoordinator:
                     grade=decision.grade,
                 )
                 veto_body = (
-                    f"{veto_body}\n\n---\n"
+                    f"{veto_body}\n\n---\n\n"
                     f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
                 )
                 comment = IssueComment(
@@ -957,7 +957,7 @@ class GateCoordinator:
             grade=decision.grade,
         )
         approve_comment_body = (
-            f"{approve_comment_body}\n\n---\n"
+            f"{approve_comment_body}\n\n---\n\n"
             f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
         )
         comment = IssueComment(
@@ -1340,7 +1340,7 @@ class GateCoordinator:
                     f"({effective_code}) during {from_name} -> {to_name} (not a QA content veto)"
                 )
             veto_comment_body = (
-                f"{header}\n\n{reason_text}\n\n---\n"
+                f"{header}\n\n{reason_text}\n\n---\n\n"
                 f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
             )
             comment = IssueComment(

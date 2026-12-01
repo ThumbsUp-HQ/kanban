@@ -7,7 +7,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { GateTranscriptModal, formatTranscriptMarkdown } from '../GateTranscriptModal';
 import { GateActivityRow } from '../GateActivityRow';
 import { GateStatusPill } from '../GateStatusPill';
+import { ActivityEventRow } from '../../activity/ActivityEventRow';
 import type { GateActivityItem, GateTranscriptData } from '../types';
+import type { ActivityItem } from '../../activity/activityApi';
 
 vi.mock('../../../api/client', () => ({
   apiClient: {
@@ -203,4 +205,245 @@ describe('GateStatusPill transcript link', () => {
     fireEvent.click(link);
     expect(onOpenTranscript).toHaveBeenCalledWith('exec-580-1');
   });
+
+  it('opens transcript from rejected pill popover', () => {
+    const onOpenTranscript = vi.fn();
+    render(
+      <GateStatusPill
+        status="rejected"
+        issueKey="KAN-580"
+        latestVerdict={{
+          decision: 'reject',
+          hook_name: 'Reality Checker',
+          execution_id: 'exec-580-rej',
+          latency_ms: 95,
+        }}
+        onOpenTranscript={onOpenTranscript}
+      />
+    );
+    fireEvent.click(screen.getByTestId('gate-vetoed-KAN-580'));
+    fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+    expect(onOpenTranscript).toHaveBeenCalledWith('exec-580-rej');
+  });
+});
+
+describe('GateTranscriptModal full interactions', () => {
+  it('supports copy JSON/MD, download JSON/MD, backdrop close, tool toggle, and /transitions fallback', async () => {
+    const partialTranscript: GateTranscriptData = {
+      ...SAMPLE_TRANSCRIPT,
+      outcome_status: 'timed_out',
+      is_partial: true,
+      error_code: 'GATE_TIMEOUT',
+      duration_ms: null,
+    };
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(partialTranscript);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const createObjectURL = vi.fn().mockReturnValue('blob:test-url');
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const onClose = vi.fn();
+
+    render(
+      <div>
+        <button type="button" data-testid="opener">Open</button>
+        <GateTranscriptModal executionId="exec-580-partial" onClose={onClose} />
+      </div>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-transcript-outcome')).toBeTruthy();
+    });
+
+    expect(apiClient.get).toHaveBeenCalledWith('/api/v1/transitions/{execution_id}/transcript', {
+      params: { execution_id: 'exec-580-partial' },
+    });
+    expect(screen.getByTestId('gate-transcript-outcome').textContent).toContain('(partial)');
+    expect(screen.getByText('GATE_TIMEOUT')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('transcript-copy-json-btn'));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('transcript-copy-json-btn').textContent).toBe('Copied JSON');
+
+    fireEvent.click(screen.getByTestId('transcript-copy-md-btn'));
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('transcript-copy-md-btn').textContent).toBe('Copied Markdown');
+
+    fireEvent.click(screen.getByTestId('transcript-download-json-btn'));
+    fireEvent.click(screen.getByTestId('transcript-download-md-btn'));
+    expect(createObjectURL).toHaveBeenCalledTimes(2);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+
+    // Toggle tool card closed and back open
+    const toolSummary = screen.getByTestId('transcript-tool-card-call-1').querySelector('button');
+    expect(toolSummary).toBeTruthy();
+    if (toolSummary) {
+      fireEvent.click(toolSummary);
+      expect(toolSummary.getAttribute('aria-expanded')).toBe('false');
+    }
+
+    // Backdrop click closes modal
+    fireEvent.click(screen.getByTestId('gate-transcript-modal-backdrop'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles non-Error rejection, empty output_preview, error tool status, and fallback labels', async () => {
+    (apiClient.get as ReturnType<typeof vi.fn>).mockRejectedValueOnce('string-failure');
+    const { rerender } = render(
+      <GateTranscriptModal executionId="exec-str-err" issueKey="KAN-580" onClose={vi.fn()} />
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-transcript-error').textContent).toContain(
+        'Gate transcript not found or unavailable.'
+      );
+    });
+
+    const fallbackData: GateTranscriptData = {
+      ...SAMPLE_TRANSCRIPT,
+      execution_id: 'exec-fallback',
+      hook_name: '',
+      harness_label: '',
+      tool_calls: [
+        {
+          call_id: 'call-err',
+          turn_index: 0,
+          tool_name: 'failing_tool',
+          args_redacted: {},
+          output_preview: '',
+          output_bytes: 0,
+          duration_ms: 5,
+          status: 'error',
+        },
+      ],
+    };
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(fallbackData);
+    rerender(<GateTranscriptModal executionId="exec-fallback" issueKey="KAN-580" onClose={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getByText('(empty)')).toBeTruthy();
+    });
+    const md = formatTranscriptMarkdown({
+      ...fallbackData,
+      duration_ms: null,
+      error_code: null,
+      transcript_sha256: null,
+      tool_calls: [],
+      messages: [],
+    });
+    expect(md).toContain('Duration:** N/A');
+  });
+
+  it('renders error state when fetch fails and empty state when no tools/messages', async () => {
+    (apiClient.get as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Transcript not found'));
+    const { rerender } = render(
+      <GateTranscriptModal executionId="exec-missing" issueKey="KAN-580" onClose={vi.fn()} />
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-transcript-error').textContent).toContain('Transcript not found');
+    });
+
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ...SAMPLE_TRANSCRIPT,
+      execution_id: 'exec-empty',
+      messages: [],
+      tool_calls: [],
+      prompt_tokens: null,
+      completion_tokens: null,
+      transcript_sha256: null,
+    });
+    rerender(<GateTranscriptModal executionId="exec-empty" issueKey="KAN-580" onClose={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-transcript-outcome')).toBeTruthy();
+    });
+    expect(screen.queryByText(/Tool Calls \(/)).toBeNull();
+  });
+});
+
+describe('GateActivityRow copy hash and jump to comment', () => {
+  it('copies hash on approved row and jumps to comment on rejected row', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const onJumpToComment = vi.fn();
+    const approvedItem: GateActivityItem = {
+      id: 'act-hash-1',
+      category: 'AGENT_GATE',
+      event_type: 'GATE_APPROVED',
+      actor: { type: 'AGENT', display_name: 'Reality Checker' },
+      created_at: '2026-11-30T20:00:00Z',
+      payload: {
+        hook_name: 'Reality Checker',
+        execution_id: 'exec-580-1',
+        verdict_sha256: 'deadbeef1234567890abcdef',
+      },
+    };
+    const { rerender } = render(<GateActivityRow item={approvedItem} />);
+    fireEvent.click(screen.getByTestId('activity-copy-hash-btn'));
+    expect(writeText).toHaveBeenCalledWith('deadbeef1234567890abcdef');
+
+    const rejectedItem: GateActivityItem = {
+      ...approvedItem,
+      id: 'act-rej-1',
+      event_type: 'GATE_REJECTED',
+      payload: {
+        hook_name: 'Reality Checker',
+        execution_id: 'exec-580-1',
+        audit_comment_id: 'cmt-99',
+      },
+    };
+    rerender(<GateActivityRow item={rejectedItem} onJumpToComment={onJumpToComment} />);
+    fireEvent.click(screen.getByTestId('jump-comment-btn-act-rej-1'));
+    expect(onJumpToComment).toHaveBeenCalledWith('cmt-99');
+  });
+});
+
+describe('ActivityEventRow gate events and transcript links', () => {
+  const gateEventsWithLink = [
+    'GATE_APPROVED',
+    'SYNC_HOOK_APPROVED',
+    'GATE_REJECTED',
+    'SYNC_HOOK_REJECTED',
+    'GATE_TIMED_OUT',
+  ];
+
+  it.each(gateEventsWithLink)('renders %s and opens transcript link', (evt) => {
+    const onOpenTranscript = vi.fn();
+    const item: ActivityItem = {
+      id: `ev-${evt}`,
+      category: 'AGENT_GATE',
+      event_type: evt,
+      actor: { type: 'AGENT', display_name: 'Gate Runner' },
+      created_at: '2026-11-30T20:00:00Z',
+      payload: {
+        hook_name: 'Gate Runner',
+        execution_id: 'exec-ev-1',
+        tool_call_count: 2,
+        has_transcript: true,
+        reason: 'Missing proof',
+      },
+    };
+    render(<ActivityEventRow item={item} onOpenTranscript={onOpenTranscript} />);
+    const link = screen.getByTestId(`activity-view-transcript-ev-${evt}`);
+    expect(link.textContent).toBe('View transcript ->');
+    fireEvent.click(link);
+    expect(onOpenTranscript).toHaveBeenCalledWith('exec-ev-1');
+  });
+
+  it.each(['GATE_CANCELLED', 'HOOK_FAIL_OPEN_WARN'])(
+    'renders %s without crashing',
+    (evt) => {
+      const item: ActivityItem = {
+        id: `ev-${evt}`,
+        category: 'AGENT_GATE',
+        event_type: evt,
+        actor: { type: 'AGENT', display_name: 'Gate Runner' },
+        created_at: '2026-11-30T20:00:00Z',
+        payload: {
+          hook_name: 'Gate Runner',
+          execution_id: 'exec-ev-1',
+        },
+      };
+      render(<ActivityEventRow item={item} />);
+      expect(screen.getByTestId('history-row')).toBeTruthy();
+    }
+  );
 });

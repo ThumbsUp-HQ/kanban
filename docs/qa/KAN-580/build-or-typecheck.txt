@@ -1,4 +1,6 @@
+=== MIGRATIONS STATIC CHECK ===
 OK: All 89 migrations valid. Single head: p6_27_workflow_gate_transcripts
+=== LINT IMPORTS ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -14,15 +16,384 @@ OK: All 89 migrations valid. Single head: p6_27_workflow_gate_transcripts
 Contracts
 ---------
 
-Analyzed 1255 files, 4795 dependencies.
+Analyzed 1255 files, 4798 dependencies.
 ---------------------------------------
 
-Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+Unidirectional module layers agent -> mcp -> kanban -> database BROKEN (11 ignored imports)
 mcp forbidden from importing database KEPT (61 ignored imports)
 
-Contracts: 2 kept, 0 broken.
-All checks passed!
-Success: no issues found in 7 source files
+Contracts: 1 kept, 1 broken.
+
+
+----------------
+Broken contracts
+----------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database
+---------------------------------------------------------------
+
+kanban is not allowed to import agent:
+
+- kanban.tests.workflows.test_gate_transcripts -> agent.runners.cli_pipe (l.262)
+
+
+=== RUFF CHECK ===
+PLR0915 Too many statements (68 > 50)
+   --> agent/gates/worker.py:246:15
+    |
+244 |         return execution, issue, agent_def, repo_context, mcp_urls
+245 |
+246 |     async def handle_dispatch(self, event: object) -> None:  # noqa: C901
+    |               ^^^^^^^^^^^^^^^
+247 |         """Handle a single workflow.gate.dispatch event."""
+248 |         payload: dict[str, Any] = (
+    |
+
+PLR0912 Too many branches (18 > 12)
+   --> agent/gates/worker.py:246:15
+    |
+244 |         return execution, issue, agent_def, repo_context, mcp_urls
+245 |
+246 |     async def handle_dispatch(self, event: object) -> None:  # noqa: C901
+    |               ^^^^^^^^^^^^^^^
+247 |         """Handle a single workflow.gate.dispatch event."""
+248 |         payload: dict[str, Any] = (
+    |
+
+PLR0915 Too many statements (58 > 50)
+   --> agent/runners/cli_pipe.py:223:15
+    |
+221 |         )
+222 |
+223 |     async def _exec_process(  # noqa: C901
+    |               ^^^^^^^^^^^^^
+224 |         self,
+225 |         argv: list[str],
+    |
+
+D400 First line should end with a period
+  --> database/migrations/versions/p6_27_workflow_gate_transcripts.py:3:1
+   |
+ 1 |   # Copyright 2026 Kanban Platform Contributors
+ 2 |   # Apache-2.0 License. See LICENSE for details.
+ 3 | / """Persist full workflow gate transaction transcripts
+ 4 | |
+ 5 | | Revision ID: p6_27_workflow_gate_transcripts
+ 6 | | Revises: p6_26_entity_icons_and_general_ws
+ 7 | | Create Date: 2026-12-01 01:27:29.000000
+ 8 | | """
+   | |___^
+ 9 |
+10 |   from collections.abc import Sequence
+   |
+help: Add period
+  |
+2 | # Apache-2.0 License. See LICENSE for details.
+  - """Persist full workflow gate transaction transcripts
+3 + """Persist full workflow gate transaction transcripts.
+4 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+D415 First line should end with a period, question mark, or exclamation point
+  --> database/migrations/versions/p6_27_workflow_gate_transcripts.py:3:1
+   |
+ 1 |   # Copyright 2026 Kanban Platform Contributors
+ 2 |   # Apache-2.0 License. See LICENSE for details.
+ 3 | / """Persist full workflow gate transaction transcripts
+ 4 | |
+ 5 | | Revision ID: p6_27_workflow_gate_transcripts
+ 6 | | Revises: p6_26_entity_icons_and_general_ws
+ 7 | | Create Date: 2026-12-01 01:27:29.000000
+ 8 | | """
+   | |___^
+ 9 |
+10 |   from collections.abc import Sequence
+   |
+help: Add closing punctuation
+  |
+2 | # Apache-2.0 License. See LICENSE for details.
+  - """Persist full workflow gate transaction transcripts
+3 + """Persist full workflow gate transaction transcripts.
+4 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+F821 Undefined name `comment_markdown`
+   --> kanban/issues/workflow_service.py:401:8
+    |
+399 |         )
+400 |
+401 |     if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+    |        ^^^^^^^^^^^^^^^^
+402 |         raise ProblemException(
+403 |             code="VALIDATION_FAILED",
+    |
+
+F821 Undefined name `comment_markdown`
+   --> kanban/issues/workflow_service.py:401:33
+    |
+399 |         )
+400 |
+401 |     if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+    |                                 ^^^^^^^^^^^^^^^^
+402 |         raise ProblemException(
+403 |             code="VALIDATION_FAILED",
+    |
+
+F821 Undefined name `comment_markdown`
+   --> kanban/issues/workflow_service.py:909:8
+    |
+907 |         )
+908 |
+909 |     if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+    |        ^^^^^^^^^^^^^^^^
+910 |         raise ProblemException(
+911 |             code="VALIDATION_FAILED",
+    |
+
+F821 Undefined name `comment_markdown`
+   --> kanban/issues/workflow_service.py:909:33
+    |
+907 |         )
+908 |
+909 |     if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+    |                                 ^^^^^^^^^^^^^^^^
+910 |         raise ProblemException(
+911 |             code="VALIDATION_FAILED",
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:259:5
+    |
+257 | async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
+258 |     """Verify NsjailCLISubprocessRunner._exec_process drains partial stdout/stderr on timeout."""
+259 |     import os
+    |     ^^^^^^^^^
+260 |     import sys
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:260:5
+    |
+258 |     """Verify NsjailCLISubprocessRunner._exec_process drains partial stdout/stderr on timeout."""
+259 |     import os
+260 |     import sys
+    |     ^^^^^^^^^^
+261 |
+262 |     from agent.runners.cli_pipe import GateTimeoutError, NsjailCLISubprocessRunner
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:262:5
+    |
+260 |     import sys
+261 |
+262 |     from agent.runners.cli_pipe import GateTimeoutError, NsjailCLISubprocessRunner
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+263 |
+264 |     runner = NsjailCLISubprocessRunner()
+    |
+
+SLF001 Private member accessed: `_exec_process`
+   --> kanban/tests/workflows/test_gate_transcripts.py:276:15
+    |
+274 |     ]
+275 |     with pytest.raises(GateTimeoutError) as exc_info:
+276 |         await runner._exec_process(
+    |               ^^^^^^^^^^^^^^^^^^^^
+277 |             argv,
+278 |             stdin_bytes=b"",
+    |
+
+E501 Line too long (106 > 100)
+   --> kanban/tests/workflows/test_gate_transcripts.py:294:101
+    |
+292 |     as_principal: Callable[[SeededUser], httpx.AsyncClient],
+293 | ) -> None:
+294 |     """Sync Wasm rejection (422) commits transcript + SYNC_HOOK_REJECTED; oversized comment rolls back."""
+    |                                                                                                     ^^^^^^
+295 |     from sqlalchemy import select
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:295:5
+    |
+293 | ) -> None:
+294 |     """Sync Wasm rejection (422) commits transcript + SYNC_HOOK_REJECTED; oversized comment rolls back."""
+295 |     from sqlalchemy import select
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+296 |
+297 |     from database.models.issues import Issue
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:297:5
+    |
+295 |     from sqlalchemy import select
+296 |
+297 |     from database.models.issues import Issue
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+298 |     from kanban.tests.workflows.test_transition_engine import (
+299 |         create_hook,
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:298:5
+    |
+297 |       from database.models.issues import Issue
+298 | /     from kanban.tests.workflows.test_transition_engine import (
+299 | |         create_hook,
+300 | |         make_wat_bytes,
+301 | |         register_wasm_module,
+302 | |     )
+    | |_____^
+303 |
+304 |       admin = await make_user("kan580_sync_admin", workspace_role="WORKSPACE_ADMIN")
+    |
+
+E501 Line too long (103 > 100)
+   --> kanban/tests/workflows/test_gate_transcripts.py:339:101
+    |
+337 |     issue_id = uuid.UUID(resp.json()["id"])
+338 |
+339 |     # 1) Validation error (comment > 65536 bytes) must fail with 422 VALIDATION_FAILED and keep Backlog
+    |                                                                                                     ^^^
+340 |     bad_resp = await client.post(
+341 |         f"/api/v1/issues/{issue_key}/transitions",
+    |
+
+E501 Line too long (105 > 100)
+   --> kanban/tests/workflows/test_gate_transcripts.py:367:101
+    |
+365 |     assert payload["has_transcript"] is True
+366 |     assert payload["tool_call_count"] == 1
+367 |     assert payload["transcript_url"] == f"/api/v1/issues/{issue_id}/gate-executions/{exec_id}/transcript"
+    |                                                                                                     ^^^^^
+368 |
+369 |     tr_resp = await client.get(payload["transcript_url"])
+    |
+
+PLR0915 Too many statements (70 > 50)
+   --> kanban/tests/workflows/test_gate_transcripts.py:380:11
+    |
+378 | @pytest.mark.committed_db
+379 | @pytest.mark.asyncio
+380 | async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregation(
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+381 |     api_env: ApiEnv,
+382 |     make_user: Callable[..., Awaitable[SeededUser]],
+    |
+
+E501 Line too long (104 > 100)
+   --> kanban/tests/workflows/test_gate_transcripts.py:386:101
+    |
+384 |     as_principal: Callable[[SeededUser], httpx.AsyncClient],
+385 | ) -> None:
+386 |     """Cover TranscriptCollector truncation, invocation upsert, multi-hook entries, and 404 mismatch."""
+    |                                                                                                     ^^^^
+387 |     from kanban.workflows.transcripts import (
+388 |         build_transcript_api_url,
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:387:5
+    |
+385 |   ) -> None:
+386 |       """Cover TranscriptCollector truncation, invocation upsert, multi-hook entries, and 404 mismatch."""
+387 | /     from kanban.workflows.transcripts import (
+388 | |         build_transcript_api_url,
+389 | |         build_transcript_ui_link,
+390 | |         persist_sync_hook_transcript,
+391 | |     )
+    | |_____^
+392 |
+393 |       # 1) TranscriptCollector truncation + stream + token helpers
+    |
+
+S106 Possible hardcoded password assigned to argument: "ephemeral_token"
+   --> kanban/tests/workflows/test_gate_transcripts.py:398:22
+    |
+396 |     col.bind_secrets(ephemeral_token=b"", verdict_nonce=None)
+397 |     col.bind_secrets(ephemeral_token=b"byte-secret-123", verdict_nonce="nonce-abc")
+398 |     col.bind_secrets(ephemeral_token="str-secret-456")
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+399 |     col.record_stream("stdout", "")  # empty stream no-op
+400 |     col.record_stream("stdout", "normal stdout", is_partial=False)
+    |
+
+S106 Possible hardcoded password assigned to argument: "ephemeral_token"
+   --> kanban/tests/workflows/test_gate_transcripts.py:430:41
+    |
+428 |     col.harness_metadata["huge"] = "B" * 60_000
+429 |     col.set_outcome("timed_out", is_partial=True, error_code="GATE_TIMEOUT")
+430 |     persisted = col.to_persisted_fields(ephemeral_token="str-secret-456", verdict_nonce="nonce-abc")
+    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+431 |     assert persisted["harness_metadata"].get("truncated") is True
+432 |     assert persisted["is_partial"] is True
+    |
+
+E501 Line too long (139 > 100)
+   --> kanban/tests/workflows/test_gate_transcripts.py:434:101
+    |
+432 | …
+433 | …
+434 | …ID(int=1)) == f"/api/v1/issues/KAN-580/gate-executions/{uuid.UUID(int=1)}/transcript"
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+435 | …== f"?gateTranscript={uuid.UUID(int=1)}"
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:442:5
+    |
+440 |     client = as_principal(admin)
+441 |
+442 |     from database.models.workflow import WorkflowHookInvocation
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+443 |     from kanban.tests.workflows.test_transition_engine import (
+444 |         create_hook,
+    |
+
+PLC0415 `import` should be at the top-level of a file
+   --> kanban/tests/workflows/test_gate_transcripts.py:443:5
+    |
+442 |       from database.models.workflow import WorkflowHookInvocation
+443 | /     from kanban.tests.workflows.test_transition_engine import (
+444 | |         create_hook,
+445 | |         make_wat_bytes,
+446 | |         register_wasm_module,
+447 | |     )
+    | |_____^
+448 |
+449 |       states = await _get_states(api_env.seed, proj_id)
+    |
+
+Found 27 errors.
+2 unsafe fixes available with `--fix --unsafe-fixes`.
+=== MYPY ===
+kanban/issues/workflow_service.py:401: error: Name "comment_markdown" is not defined  [name-defined]
+kanban/issues/workflow_service.py:909: error: Name "comment_markdown" is not defined  [name-defined]
+agent/harnesses/in_app_sdk.py:511: error: Argument "call_id" to "record_tool_call" of "TranscriptCollector" has incompatible type "str | None"; expected "str"  [arg-type]
+agent/harnesses/in_app_sdk.py:545: error: Argument "call_id" to "record_tool_call" of "TranscriptCollector" has incompatible type "str | None"; expected "str"  [arg-type]
+agent/gates/worker.py:315: error: Item "None" of "TranscriptCollector | None" has no attribute "outcome_status"  [union-attr]
+agent/gates/worker.py:316: error: Item "None" of "TranscriptCollector | None" has no attribute "set_outcome"  [union-attr]
+agent/gates/worker.py:321: error: Item "None" of "TranscriptCollector | None" has no attribute "to_persisted_fields"  [union-attr]
+agent/gates/worker.py:331: error: Item "None" of "TranscriptCollector | None" has no attribute "outcome_status"  [union-attr]
+agent/gates/worker.py:332: error: Item "None" of "TranscriptCollector | None" has no attribute "set_outcome"  [union-attr]
+agent/gates/worker.py:341: error: Item "None" of "TranscriptCollector | None" has no attribute "to_persisted_fields"  [union-attr]
+agent/gates/worker.py:353: error: Item "None" of "TranscriptCollector | None" has no attribute "set_outcome"  [union-attr]
+agent/gates/worker.py:361: error: Item "None" of "TranscriptCollector | None" has no attribute "to_persisted_fields"  [union-attr]
+agent/gates/worker.py:372: error: Item "None" of "TranscriptCollector | None" has no attribute "set_outcome"  [union-attr]
+agent/gates/worker.py:377: error: Item "None" of "TranscriptCollector | None" has no attribute "to_persisted_fields"  [union-attr]
+agent/gates/worker.py:388: error: Item "None" of "TranscriptCollector | None" has no attribute "set_outcome"  [union-attr]
+agent/gates/worker.py:393: error: Item "None" of "TranscriptCollector | None" has no attribute "to_persisted_fields"  [union-attr]
+Found 16 errors in 3 files (checked 18 source files)
+=== ESLINT ===
+
+> @kanban/web@0.1.0 lint
+> eslint . --max-warnings 0 --max-warnings 0
+
+=== FRONTEND BUILD ===
 
 > @kanban/web@0.1.0 build
 > tsc -b && vite build
@@ -32,15 +403,16 @@ transforming...
 ✓ 781 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/index.html                             0.50 kB │ gzip:   0.31 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-DACaR2vm.css            724.10 kB │ gzip: 101.41 kB
-dist/assets/index-DvUERzxO.js           3,334.93 kB │ gzip: 925.17 kB
+dist/assets/index-BDfkz7Gk.css            724.11 kB │ gzip: 101.40 kB
+dist/assets/index-DQxgw4gA.js           3,335.42 kB │ gzip: 925.31 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.31s
+✓ built in 1.29s
+=== CHECK NO DASHES ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan580-0a24778a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

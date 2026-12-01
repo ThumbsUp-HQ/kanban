@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useCallback, useEffect, useState, type JSX } from 'react';
+import React, { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { apiClient } from '../../api/client';
 import type { GateTranscriptData, GateTranscriptToolCall } from './types';
 import './gates.css';
@@ -141,6 +141,19 @@ export function GateTranscriptModal({
     errorMsg: string | null;
   } | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<'json' | 'md' | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!executionId) {
+      return undefined;
+    }
+    const prevFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeBtnRef.current?.focus();
+    return () => {
+      prevFocus?.focus();
+    };
+  }, [executionId]);
 
   useEffect(() => {
     if (!executionId) {
@@ -248,6 +261,7 @@ export function GateTranscriptModal({
             <span className="gate-transcript-modal__exec-id">Execution {executionId}</span>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             className="gate-transcript-modal__close"
             data-testid="gate-transcript-close-btn"

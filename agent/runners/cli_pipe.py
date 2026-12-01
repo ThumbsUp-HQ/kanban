@@ -240,17 +240,30 @@ class NsjailCLISubprocessRunner:
 
         cap_stdout = MAX_STDOUT_BYTES + 1
         cap_stderr = MAX_STDERR_BYTES + 1
+        stdout_buf = bytearray()
+        stderr_buf = bytearray()
 
-        async def _read_stream(stream: asyncio.StreamReader | None, max_cap: int) -> bytes:
+        async def _read_stream(
+            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
+        ) -> bytes:
             if stream is None:
                 return b""
-            buf = bytearray()
             while len(buf) < max_cap:
                 chunk = await stream.read(min(8192, max_cap - len(buf)))
                 if not chunk:
                     break
                 buf.extend(chunk)
             return bytes(buf)
+
+        async def _drain_remaining(
+            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
+        ) -> None:
+            if stream is None or len(buf) >= max_cap:
+                return
+            with contextlib.suppress(TimeoutError, OSError, ValueError):
+                rem = await asyncio.wait_for(stream.read(max_cap - len(buf)), timeout=0.05)
+                if rem:
+                    buf.extend(rem)
 
         async def _feed_stdin() -> None:
             if proc.stdin is not None:
@@ -264,8 +277,8 @@ class NsjailCLISubprocessRunner:
             async with asyncio.timeout(timeout_s):
                 _, stdout, stderr = await asyncio.gather(
                     _feed_stdin(),
-                    _read_stream(proc.stdout, cap_stdout),
-                    _read_stream(proc.stderr, cap_stderr),
+                    _read_stream(proc.stdout, stdout_buf, cap_stdout),
+                    _read_stream(proc.stderr, stderr_buf, cap_stderr),
                 )
                 await proc.wait()
         except TimeoutError as err:
@@ -274,8 +287,13 @@ class NsjailCLISubprocessRunner:
                     os.killpg(pgid, signal.SIGKILL)
                 with contextlib.suppress(OSError):
                     await proc.wait()
+            await _drain_remaining(proc.stdout, stdout_buf, cap_stdout)
+            await _drain_remaining(proc.stderr, stderr_buf, cap_stderr)
             msg = "GATE_TIMEOUT"
-            raise GateTimeoutError(msg) from err
+            gate_err = GateTimeoutError(msg)
+            gate_err.partial_stdout = bytes(stdout_buf)  # type: ignore[attr-defined]
+            gate_err.partial_stderr = bytes(stderr_buf)  # type: ignore[attr-defined]
+            raise gate_err from err
         except asyncio.CancelledError:
             if proc.returncode is None:
                 with contextlib.suppress(ProcessLookupError, PermissionError, OSError):

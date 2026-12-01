@@ -572,24 +572,6 @@ class TransitionEngine:
                 }
                 execution.completed_at = dt.datetime.now(dt.UTC)
                 await session.flush()
-                await record_activity(
-                    session=session,
-                    workspace_id=issue.workspace_id,
-                    object_id=issue.id,
-                    actor_principal_id=actor.principal_id,
-                    event_type=ActivityEventType.SYNC_HOOK_REJECTED,
-                    payload={
-                        "hook_name": hook.name,
-                        "hook_kind": hook.hook_kind,
-                        "reason": clean_reason,
-                        "execution_id": str(execution.id),
-                        "tool_call_count": 1,
-                        "has_transcript": True,
-                        "transcript_url": (
-                            f"/api/v1/issues/{issue.id}/gate-executions/{execution.id}/transcript"
-                        ),
-                    },
-                )
                 raise ProblemException(
                     code="TRANSITION_REJECTED_BY_HOOK",
                     status=422,
@@ -914,6 +896,28 @@ class TransitionEngine:
                     output_payload=output_json,
                     error_code=error_code,
                 )
+                if status == "rejected" or (
+                    status == "error" and hook.failure_policy != "fail_open_warn"
+                ):
+                    await record_activity(
+                        session=session,
+                        workspace_id=workspace_id,
+                        object_id=execution.issue_id,
+                        actor_principal_id=execution.invoking_principal_id,
+                        event_type=ActivityEventType.SYNC_HOOK_REJECTED,
+                        payload={
+                            "hook_name": hook.name,
+                            "hook_kind": hook.hook_kind,
+                            "reason": summary,
+                            "execution_id": str(execution_id),
+                            "tool_call_count": 1,
+                            "has_transcript": True,
+                            "transcript_url": (
+                                f"/api/v1/issues/{execution.issue_id}"
+                                f"/gate-executions/{execution_id}/transcript"
+                            ),
+                        },
+                    )
 
     async def _build_hook_input(  # noqa: PLR0913, PLR0917
         self,

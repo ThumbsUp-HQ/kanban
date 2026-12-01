@@ -208,7 +208,29 @@ export function ActivitySection({
   const comments = commentsData?.items ?? [];
 
   return (
-    <section className="activity-section" aria-labelledby="activity-heading">
+    <section
+      className="activity-section"
+      aria-labelledby="activity-heading"
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+          return;
+        }
+        const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
+        if (!anchor) {
+          return;
+        }
+        const href = anchor.getAttribute('href') ?? '';
+        const qIdx = href.indexOf('?');
+        if (qIdx === -1) {
+          return;
+        }
+        const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
+        if (execId) {
+          e.preventDefault();
+          handleOpenTranscript(execId);
+        }
+      }}
+    >
       {/* Header and 4-Tab Bar */}
       <div className="activity-section__header">
         <div className="activity-section__title-row">

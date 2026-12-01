@@ -217,9 +217,22 @@
 
 .gate-activity-row__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2, 8px);
   margin-top: var(--space-1, 4px);
+}
+
+.gate-activity-row__actions .gate-popover__jump-link {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.gate-activity-row__actions .gate-popover__hash-code {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Calm inline toast for stale-snapshot or gate cancellation */
@@ -337,7 +350,7 @@
 }
 
 .gate-transcript-modal__state--error {
-  color: var(--status-danger, #dc2626);
+  color: var(--danger-fg, #dc2626);
 }
 
 .gate-transcript-summary-grid {
@@ -372,27 +385,15 @@
 }
 
 .gate-transcript-badge--approved {
-  background: rgba(22, 163, 74, 0.14);
-  color: #15803d;
-}
-
-[data-theme='dark'] .gate-transcript-badge--approved {
-  background: rgba(34, 197, 94, 0.16);
-  color: #4ade80;
+  background: var(--ok-bg, rgba(22, 163, 74, 0.14));
+  color: var(--ok-fg, #15803d);
 }
 
 .gate-transcript-badge--rejected,
 .gate-transcript-badge--timed_out,
 .gate-transcript-badge--error {
-  background: rgba(220, 38, 38, 0.14);
-  color: #b91c1c;
-}
-
-[data-theme='dark'] .gate-transcript-badge--rejected,
-[data-theme='dark'] .gate-transcript-badge--timed_out,
-[data-theme='dark'] .gate-transcript-badge--error {
-  background: rgba(239, 68, 68, 0.16);
-  color: #f87171;
+  background: var(--danger-bg, rgba(220, 38, 38, 0.14));
+  color: var(--danger-fg, #b91c1c);
 }
 
 .gate-transcript-actions {
