@@ -4,7 +4,7 @@
 - **Reviewer:** `api-spec-2` (API & Security Specialist)
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan580-0a24778a`
 - **Branch:** `feat/KAN-580-gate-transcripts`
-- **Commit SHA:** `a1ad69ba2a72ae46d6f2e00717f9b0002a4fabb6`
+- **Commit SHA:** `21b6bcef59e78526346dca76bffbe74df8efabc4`
 - **Verdict:** **APPROVED**
 
 ## Scope Audited
@@ -38,3 +38,7 @@
 
 - Added `execution_id: uuid.UUID | None = None` to `LatestGateVerdictSummary` (`kanban/issues/serializers.py`, `kanban/services/issues.py`). The field is only a UUID returned inside the already VIEW-gated issue response; the transcript endpoints still enforce `Capability.VIEW`, OBO masking, and `404` on mismatch, so no new disclosure. OpenAPI and `schema.gen.ts` were regenerated in sync (`npm run check:api` exit 0 per builder), and `test_gate_transcripts.py` asserts `latest_gate_verdict.execution_id == exec_id`.
 - No other Python, migration, RLS, or scrubber changes in the delta.
+
+## Delta Re-Audit (a1ad69ba..21b6bcef)
+
+- Only change outside docs: `isSafeUrl` in `SafeMarkdownPreview.tsx` now also allows hrefs starting with `?gatetranscript=` (a same-origin query-only reference, so it cannot change scheme or host; `javascript:`, `//host`, and other `?x=` values remain stripped per the added test). No Python, migration, RLS, scrubber, or OpenAPI changes.
