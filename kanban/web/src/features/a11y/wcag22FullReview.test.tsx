@@ -203,6 +203,7 @@ describe('WCAG 2.2 AA Full Review and Remediation Suite (KAN-315)', () => {
                 isOpen={true}
                 projectKey="KAN"
                 projectName="Platform Core"
+                user={{ is_server_admin: true }}
               />
             </MemoryRouter>
           </ThemeProvider>
@@ -266,6 +267,7 @@ describe('WCAG 2.2 AA Full Review and Remediation Suite (KAN-315)', () => {
                 isOpen={true}
                 projectKey="KAN"
                 projectName="Platform Core"
+                user={{ is_server_admin: true }}
               />
             </MemoryRouter>
           </ThemeProvider>

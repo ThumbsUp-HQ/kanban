@@ -55,7 +55,7 @@ export function MakeCopyDialog({ issue, open, onClose }: MakeCopyDialogProps): J
 
   const { data: meData } = useQuery<{ handle?: string }>({
     queryKey: qk.me(),
-    queryFn: async () => (await apiFetch('GET', '/api/v1/auth/me')) as { handle?: string },
+    queryFn: async () => (await apiFetch('GET', '/api/v1/auth/me')),
     staleTime: 60000,
   });
 

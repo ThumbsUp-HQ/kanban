@@ -1564,12 +1564,7 @@ function IssueSurfaceContent({
           display_name?: string;
         } | null = null;
         try {
-          meUser = (await apiClient.get('/api/v1/auth/me')) as {
-            id?: string;
-            principal_id?: string;
-            handle?: string;
-            display_name?: string;
-          };
+          meUser = (await apiClient.get('/api/v1/auth/me'));
         } catch {
           meUser = { id: 'u-me', handle: 'me', display_name: 'Current User' };
         }

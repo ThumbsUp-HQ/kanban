@@ -118,7 +118,7 @@ export function DocsWorkspaceView({ scope = 'project' }: DocsWorkspaceViewProps)
     queryKey: qk.me(),
     queryFn: async () => {
       try {
-        return (await apiFetch('GET', '/api/v1/auth/me')) as WikiMe;
+        return (await apiFetch('GET', '/api/v1/auth/me'));
       } catch {
         return null;
       }

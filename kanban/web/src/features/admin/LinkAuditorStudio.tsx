@@ -161,13 +161,7 @@ export function LinkAuditorStudio(): JSX.Element {
     queryKey: qk.me(),
     queryFn: async () => {
       try {
-        return (await apiFetch('GET', '/api/v1/auth/me')) as {
-          is_server_admin?: boolean;
-          is_workspace_admin?: boolean;
-          workspace_role?: string;
-          aal_level?: number | string;
-          auth_aal?: string;
-        };
+        return (await apiFetch('GET', '/api/v1/auth/me'));
       } catch {
         return null;
       }
