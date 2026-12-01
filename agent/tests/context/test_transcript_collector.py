@@ -50,8 +50,8 @@ async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
     err = exc_info.value
-    out_b: bytes = err.partial_stdout
-    err_b: bytes = err.partial_stderr
+    out_b: bytes = err.partial_stdout  # type: ignore[attr-defined]
+    err_b: bytes = err.partial_stderr  # type: ignore[attr-defined]
     assert "partial-out-line" in out_b.decode("utf-8", errors="replace")
     assert "partial-err-line" in err_b.decode("utf-8", errors="replace")
 
