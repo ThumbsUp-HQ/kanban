@@ -1,91 +1,91 @@
-README.md
-database/GEMINI.md
-database/migrations/sql/p6_30_workflow_state_emoji.down.sql
-database/migrations/sql/p6_30_workflow_state_emoji.up.sql
-database/migrations/versions/p6_30_workflow_state_emoji.py
-database/models/projects.py
-database/tests/migrations/test_p6_30_workflow_state_emoji_migration.py
-database/tests/test_p1_17_models.py
-docs/qa/KAN-582/api-specialist-review.md
-docs/qa/KAN-582/build-check.txt
-docs/qa/KAN-582/changed-files-manifest.txt
-docs/qa/KAN-582/contract-sample.json
-docs/qa/KAN-582/git-diff.patch
-docs/qa/KAN-582/message-to-reality-checker.md
-docs/qa/KAN-582/screenshots/01-mobile-states-dark.png
-docs/qa/KAN-582/screenshots/02-mobile-states-light.png
-docs/qa/KAN-582/screenshots/03-mobile-priorities-dark.png
-docs/qa/KAN-582/screenshots/04-mobile-labels-dark.png
-docs/qa/KAN-582/screenshots/05-mobile-members-dark.png
-docs/qa/KAN-582/screenshots/06-mobile-trash-dark.png
-docs/qa/KAN-582/screenshots/07-mobile-prosemirror-table-uncollapsed-dark.png
-docs/qa/KAN-582/screenshots/08-desktop-state-emoji-picker-dark.png
-docs/qa/KAN-582/screenshots/09-desktop-priority-emoji-picker-light.png
-docs/qa/KAN-582/screenshots/10-desktop-ai-agents-zero-csp-dark.png
-docs/qa/KAN-582/screenshots/11-desktop-integrations-repo-bindings-dark.png
-docs/qa/KAN-582/screenshots/12-surface-a-project-settings-state-badge.png
-docs/qa/KAN-582/screenshots/13-surface-b-board-column-header.png
-docs/qa/KAN-582/screenshots/14-surface-c-quick-field-popover-s-menu.png
-docs/qa/KAN-582/screenshots/15-surface-d-issue-detail-header-and-rail.png
-docs/qa/KAN-582/ui-specialist-review.md
-docs/qa/KAN-582/unit-test-results.txt
-kanban/api/v1/schemas/issues.py
-kanban/api/v1/schemas/project_config.py
-kanban/content/icon_validator.py
-kanban/exporter/portable_bundle.py
-kanban/projects/blueprint_service.py
-kanban/services/issue_delete.py
-kanban/services/issues.py
-kanban/services/project_config.py
-kanban/tests/api/test_project_blueprint.py
-kanban/tests/api/test_project_config.py
-kanban/tests/content/test_icon_validator.py
-kanban/tests/test_feature_comparison_parity.py
-kanban/web/openapi.json
-kanban/web/src/api/schema.gen.ts
-kanban/web/src/components/emoji/SingleEmojiPicker.css
-kanban/web/src/components/emoji/SingleEmojiPicker.tsx
-kanban/web/src/components/emoji/__tests__/SingleEmojiPicker.test.tsx
-kanban/web/src/components/state/StateBadge.test.tsx
-kanban/web/src/components/state/StateBadge.tsx
-kanban/web/src/features/admin-agents/AgentStudioPage.tsx
-kanban/web/src/features/admin-agents/agentStudio.css
-kanban/web/src/features/board/BoardColumn.test.tsx
-kanban/web/src/features/board/BoardColumn.tsx
-kanban/web/src/features/board/board.css
-kanban/web/src/features/board/boardApi.test.ts
-kanban/web/src/features/board/boardApi.ts
-kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
-kanban/web/src/features/custom-fields/custom-fields.css
-kanban/web/src/features/drawer-rail/PropertiesRail.tsx
-kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
-kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-kanban/web/src/features/drawer-rail/railApi.test.ts
-kanban/web/src/features/drawer-rail/railApi.ts
-kanban/web/src/features/drawer/IssueHeader.css
-kanban/web/src/features/drawer/IssueHeader.test.tsx
-kanban/web/src/features/drawer/IssueHeader.tsx
-kanban/web/src/features/drawer/IssueSurface.tsx
-kanban/web/src/features/drawer/slots.tsx
-kanban/web/src/features/rbac/RbacPolicyBuilder.css
-kanban/web/src/features/settings/ProjectSettingsPage.css
-kanban/web/src/features/settings/ProjectSettingsPage.tsx
-kanban/web/src/features/settings/WorkspaceSettingsPage.css
-kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
-kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
-kanban/web/src/features/views/QuickFieldPopover.test.tsx
-kanban/web/src/features/views/QuickFieldPopover.tsx
-kanban/web/src/features/views/StateFilterPopover.test.tsx
-kanban/web/src/features/views/StateFilterPopover.tsx
-kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
-kanban/web/src/features/views/SwimlaneBoardGrid.tsx
-kanban/web/src/features/views/viewRegistry.tsx
-kanban/web/src/features/views/viewsApi.ts
-kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
-kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
-kanban/web/src/features/workflows/TransitionRuleCard.tsx
-kanban/web/src/features/workflows/WorkflowStudioPage.tsx
-kanban/web/src/features/workflows/workflows.css
-kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
-kanban/web/src/styles/theme.css
-kanban/web/src/styles/tokens.css
+7ca84b4ca5183f074cd572190f2d355cb32ead6f2071e0063391305e79a79dfb  README.md
+1b40caed738e308ce47eba5f134f82dbc1a9c4110a0a72017edd5e5471c11eb1  database/GEMINI.md
+bc8db6bd13b23b1d1751b5482ad682834269766d8543f4fc2bf6c0fceb1eef11  database/migrations/sql/p6_30_workflow_state_emoji.down.sql
+0aaf7b79277bad9de2100172927940d11608eea0a325b728095c6fc832c89226  database/migrations/sql/p6_30_workflow_state_emoji.up.sql
+4a3898925014163305e17fa054b3286dc1a854dff72fb79a442bb7df84edf3d3  database/migrations/versions/p6_30_workflow_state_emoji.py
+d833af5759576ab464b2d1d477127462f0407c170f9918ba79713c6aa769bcaa  database/models/projects.py
+4bb903cfb80174f457896389f83150ee6ea49c98f9ca6cbb5f7202d795784e1f  database/tests/migrations/test_p6_30_workflow_state_emoji_migration.py
+d4bf565fb11b565de6f1fdec663d8f2d7d0782659e34207e4061bd2bca5a8f5a  database/tests/test_p1_17_models.py
+c8deb3a7e898bdb497c6814ffadaeac8e3ba08287836f8701794471a882dc33c  docs/qa/KAN-582/api-specialist-review.md
+52ab57101f359163fbe3da52c28dc56a68078d051b23e7163c66e02d6e83fdc9  docs/qa/KAN-582/build-check.txt
+ff9a06202be1655ab32d0b167c4c334668fc489472ba85c655ad7e7ea52a3aa1  docs/qa/KAN-582/contract-sample.json
+d72b69233efabab765b7ab692077f3102b5f22e5e432ba7dc6246f331977aacb  docs/qa/KAN-582/git-diff.patch
+91a03f684df7c62f1ad6b5aff829878e3fa9803d6b2a9c3a5f4e50f6e2e54860  docs/qa/KAN-582/message-to-reality-checker.md
+4c9e44f714eabd7215e258f882a3acac477684a53a1917d9fd1d7418ea013c42  docs/qa/KAN-582/reality-checker-report.md
+c4d3488a508975ebf3c318edb612f99946552d68a2eb357d253c8a8adb038814  docs/qa/KAN-582/screenshots/01-mobile-states-dark.png
+21de9309f393d179f6f2c1370d58afc9b4f8f5e5d1de08b03d558086d06fe78e  docs/qa/KAN-582/screenshots/02-mobile-states-light.png
+3efd6b79c47d42f27f6d474cc2b2ae25d9c47f6bc963adf59bdc647b8b3936da  docs/qa/KAN-582/screenshots/03-mobile-priorities-dark.png
+52ba546efb8328a24b0e47f829317b9275c17e09aeab1211d5bad6310d09bcb7  docs/qa/KAN-582/screenshots/04-mobile-labels-dark.png
+02f9744912e0892071b6a668a5c976388098c0e5843abc4a8e58e6bdaae00ada  docs/qa/KAN-582/screenshots/05-mobile-members-dark.png
+c6f4c1e91831ed8875c16f5111e3860db1e0eff9c4a4045b53d0a5e7d01873db  docs/qa/KAN-582/screenshots/06-mobile-trash-dark.png
+855a4e169ef4c9c4730e3beba97b0a990d3d1cce58a480fc639fe61cd90eb062  docs/qa/KAN-582/screenshots/07-mobile-prosemirror-table-uncollapsed-dark.png
+95da58d151cd99973b1671c323d09fec6372cd086228fc72bf4f05df9739b73b  docs/qa/KAN-582/screenshots/08-desktop-state-emoji-picker-dark.png
+fe68744753bece9468043a55b99f2884f9a85042394c3a0d16b586da726b8d97  docs/qa/KAN-582/screenshots/09-desktop-priority-emoji-picker-light.png
+7fcdb14c67cbe2442ad7b1342140422951be41e872157d076527471a9436298d  docs/qa/KAN-582/screenshots/10-desktop-ai-agents-zero-csp-dark.png
+aa51f197f5032c35ce48b87e530806ddd60d8a958f32ac625d974bffdbd0b6c4  docs/qa/KAN-582/screenshots/11-desktop-integrations-repo-bindings-dark.png
+b02309cdd5345953d6f00695757055a63e92879ac4a9ba95a6881582dc6a2ce7  docs/qa/KAN-582/screenshots/12-surface-a-project-settings-state-badge.png
+7fb4362fc840258c8d5d271ce6762742194b3bb3aac9b3538038ea16a859f99f  docs/qa/KAN-582/screenshots/13-surface-b-board-column-header.png
+4396ef91c09d053f85132cd20ff2c2b314674941f319003ee6058cefa60e79ba  docs/qa/KAN-582/screenshots/14-surface-c-quick-field-popover-s-menu.png
+b24abf30a148820a43defcbce694e55af274ad01ff7de384ef43b4e187db93ca  docs/qa/KAN-582/screenshots/15-surface-d-issue-detail-header-and-rail.png
+b342a0d2954f75dcf901aa8eeea44cbd85d55a6ebeddc9966a332daa0536bc35  docs/qa/KAN-582/ui-specialist-review.md
+fbbf8d3cd4fdc0b14a0922d05d76a522f235254b210becc1b269bc6c14b9cdfe  docs/qa/KAN-582/unit-test-results.txt
+d5ba4275abdd047d2498af1a37157b13f21c0d2bfa6998648a28b83fe5a3a024  kanban/api/v1/schemas/issues.py
+5154b85a7259bb684e12fb9a7f567c66f3142ca5aedf3696683245097df12acf  kanban/api/v1/schemas/project_config.py
+e0e224788fa41c5479e9f6dba8e4dec714aa1c0dd7dd43370a4be304d9f06141  kanban/content/icon_validator.py
+d5488d09f6210e63fc6f016118558d6b33d9b04344c430f01e07863e310cf206  kanban/exporter/portable_bundle.py
+6b7a4beb4d16963edd5a4c6c35e9a5633209c27397e3bab5d8ac0f26b229fc91  kanban/projects/blueprint_service.py
+3b20e8d5792a20a73d9d94513da12e3c67a9324f83160e93613826c64602b6a4  kanban/services/issue_delete.py
+ad0148415bc8db595fd75405da0e131e8a9001ebbe07b9375291384a5d62d79f  kanban/services/issues.py
+07167ad3c93b29e09b38796be1438d740e8003c5a65fb4bc05da9681143fb501  kanban/services/project_config.py
+ad87872464c685c334f0112d64f3bb9f685d0ad9974d57aaf00fa4d5528f4dad  kanban/tests/api/test_project_blueprint.py
+3a18a0c7c68b571fbdc3394b4450ea923572f0fe235ca6d4db7cbf47d8c1a147  kanban/tests/api/test_project_config.py
+dde2394b99a53503c72b884268a0328a9d26c12f84fce8f2176db5d489cdb88b  kanban/tests/content/test_icon_validator.py
+dee1dd174b85cb54d029a0ac29be5d08b05a42f21367f60253201b05d59d4260  kanban/tests/test_feature_comparison_parity.py
+a54889fd74105c109bcd5b2858ded532a9e8505fa0938bafbadeb6c287c00c92  kanban/web/openapi.json
+ab17ac3a93ee8a6cb7c5d5c5fd2dbddd38335a8dc65f05d00257c88d85be0fea  kanban/web/src/api/schema.gen.ts
+ae26b908e60e39aa281c645d43d805a48da73cd6742614151005aeec5c3ce7e5  kanban/web/src/components/emoji/SingleEmojiPicker.css
+bb771637be18da0dfc79d5157b9fd982ede5a88d6fb40f86fc191cbe2fd07cd4  kanban/web/src/components/emoji/SingleEmojiPicker.tsx
+47e4c25cdff410f92cb158de2a0e2e2d5880761bfe86583eaad1eff87be3569e  kanban/web/src/components/emoji/__tests__/SingleEmojiPicker.test.tsx
+e1c25464ec4d9fefcaf3131a7409c46ee2c456a3ce48f3e978df7453d6b3bd99  kanban/web/src/components/state/StateBadge.test.tsx
+5b5bf6082d31bcc2b88c859f287d2dc18788735c5f72bf7076fab65e01e2bce5  kanban/web/src/components/state/StateBadge.tsx
+6722b1ff2fddf382b66d78591f7f917a39d184aabb1b0ef23b8a880cd3b487f8  kanban/web/src/features/admin-agents/AgentStudioPage.tsx
+5b8a7cbc0442a13622fbeace38b4e900ce5d66a8613a3306b5fa62f8a26ef385  kanban/web/src/features/admin-agents/agentStudio.css
+4adec82c8c7e814e82bd9accc52486232acb6b32852467cf32690e135b8f2d7d  kanban/web/src/features/board/BoardColumn.test.tsx
+7dd4ff0280b9e6f598997d270a074bcd8b1daea2c6208dc9a4b73c86e5b11140  kanban/web/src/features/board/BoardColumn.tsx
+8d1004ca0b39a439f9793fec191c568aad655622ad2cd53f475bc47b78483a32  kanban/web/src/features/board/board.css
+fb5924d46f205fffdb7f2e0327512006af718b270db00a9eeef24c99997f7bb5  kanban/web/src/features/board/boardApi.test.ts
+13691ed13a10246a85c0b10dc6342918488cd35800f4cfac2c0fb53777a81340  kanban/web/src/features/board/boardApi.ts
+af0862bb1bc844b6bf99a9be65e3329498dd7ba6e16d4096298cea66cd3852c5  kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+7ec0c12e14ef873ba62a0fb4c9367a9c5b6e3bd936098cedbab6f868569ed2b3  kanban/web/src/features/custom-fields/custom-fields.css
+824e33b934e50bdca6f81a374c4331cdbdf6b9caa819a5415c71053df277c90b  kanban/web/src/features/drawer-rail/PropertiesRail.tsx
+29687efeb2f3f9525930bb191388373754cd779599c992a3d46b95bb41255f09  kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
+a14966ad63fd63a6a10c0006674f39ff34bb32950f33d0ea2232051c9a5c6376  kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
+154e7bfeb7ff7b61c1f9785c121b8ffd12933bc4b7a062fd39bddc66aa0cd49c  kanban/web/src/features/drawer-rail/railApi.test.ts
+be6a9bfd696180fab5f01c84a2be2462818574fd6c1f250dd66e2414a53bd54b  kanban/web/src/features/drawer-rail/railApi.ts
+93550146d03bad0e5ed10462328ebac4dc6aef094c21d76f4547314aa610d549  kanban/web/src/features/drawer/IssueHeader.css
+dac825e4aeaa9fd27cbdedaa35de1dc36748561888f4b294a00ac67965d39904  kanban/web/src/features/drawer/IssueHeader.test.tsx
+4a034527377dc49b2900306aa0fce1dc1022c609bfe9d6bec6de3ce510a5e137  kanban/web/src/features/drawer/IssueHeader.tsx
+8b9512055a8c724a4caaf17784e5bd21880c14ffd1d649ad077148ec7385a45c  kanban/web/src/features/drawer/IssueSurface.tsx
+1a34f6ed043016e42b45dfdd4a2d2e73827214e1a3bcc9f1eb1a2e713632bb07  kanban/web/src/features/drawer/slots.tsx
+a2aa26cd2708950760252643b8bddbaa77c966b2a130a8e33c24391d19fca35f  kanban/web/src/features/rbac/RbacPolicyBuilder.css
+80cb6e4ec31e05ea65ba5e9feddde1fb644f282c75a4b8a53cb36239c76c3a01  kanban/web/src/features/settings/ProjectSettingsPage.css
+fa22c79af6beb8e148750a15bccf91d332314454cd6148b2a1a93accd77e86a0  kanban/web/src/features/settings/ProjectSettingsPage.tsx
+c7cbb9d2bc70c33928136cc1d7c71b71862b783736be2dee992f87931daf8ac2  kanban/web/src/features/settings/WorkspaceSettingsPage.css
+480b8be4bf4a2b5e3790ff812aa1993e3e05bc2d19faa6a09ddfc5e0d0035ef6  kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+8df950f87240033156437280d6cf3d4d9ab1d4166c28d86aa4e9e764159f014a  kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+4fb95244ec6ef14c58a4c85df32efff709626f90366371415b15001a53d7e692  kanban/web/src/features/views/QuickFieldPopover.test.tsx
+0014f4742d7e23a1a70c43b141fa7a966ee6886975896e8e7a2bc58d5541c973  kanban/web/src/features/views/QuickFieldPopover.tsx
+f820c751f141d7e44f44de90e6bc96ed4b305436e2ab2d986563d2b88413effd  kanban/web/src/features/views/StateFilterPopover.test.tsx
+55d62fdcda15aea037a6de875370f8c96f70be99ae9d68722303d950bd197e25  kanban/web/src/features/views/StateFilterPopover.tsx
+7e692235adb93feb30b4c23d016dbc90dc0382b41f7c2120686af5d41e29b658  kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+3bad8b168dad9b193661b1a1a218d1f4cfb29f921ed81554ddd596b93127406d  kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+e40a1e88f530e197b3f4ccca75c9db39629cb530fbe5a3ea2f7ae6c6ed9fa6e4  kanban/web/src/features/views/viewRegistry.tsx
+caaedf4946662bcd7cb48e5beceadd7b0636e2c5a65c5345256e82953b9fceec  kanban/web/src/features/views/viewsApi.ts
+4fe258d528d834e498eed9eb7b597c297bfb48d7c1bc7f9580731c00fa086c8e  kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+fe3e8238c118d66394b8e554506f5e29b26d8c362b236ecc0e7f08d345cae217  kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
+53e4f7434404270b419d41e07847af83a5d5dd4d5bcfe09f6b03aa2a573ca7e5  kanban/web/src/features/workflows/TransitionRuleCard.tsx
+e0acdf797d6c3df9b8e3dee1d20793959fdb5a5e23cfbf9d8c3d607d56f527b8  kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+ecaffa131b367ed9c3c71c6606801318a75b60ff52330aa3cdf0cf5f75dd9188  kanban/web/src/features/workflows/workflows.css
+f9e9945e98ff9097d3e50735f71b81c577ff89e5a0beafba76cf9a26efbc13ad  kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+0502baa9656baf7a103791f2b1cfce773847a93f013b00a72096bf42fed0464a  kanban/web/src/styles/theme.css
+5236be24be9e08347779aed2b31079b1e6e289446b7d60dd016e20d98e24c6f6  kanban/web/src/styles/tokens.css
