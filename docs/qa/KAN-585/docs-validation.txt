@@ -1,0 +1,33 @@
+=== sync_wiki_bundle ===
+Successfully synchronized 34 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (764923 bytes, 185 images copied to kanban/web/public/docs-images).
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and link integrity in /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d/thumbs-up-kanban.wiki...
+OK: All documentation taxonomy, title labels, internal anchors, code links, and dashes verified successfully (0 violations).
+=== check_no_dashes ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== pytest wiki_bundle_sync + llms_txt ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan585-72925c4d
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 15 items
+
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [  6%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 13%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 20%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 26%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 33%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 40%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 46%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [ 53%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_positive_get_and_head PASSED [ 60%]
+kanban/tests/api/test_llms_txt.py::test_llms_full_txt_positive_get_and_head PASSED [ 66%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_endpoints_positive PASSED [ 73%]
+kanban/tests/api/test_llms_txt.py::test_system_skills_catalog_endpoint PASSED [ 80%]
+kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 86%]
+kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 93%]
+kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [100%]
+
+============================== 15 passed in 2.43s ==============================

@@ -1,0 +1,201 @@
+diff --git a/README.md b/README.md
+index 801ec1d1..01b053c2 100644
+--- a/README.md
++++ b/README.md
+@@ -57,7 +57,7 @@ docker run -d \
+    - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+    - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
+ 
+-> **Deployment Accuracy Note:** `adamoutler/dash-dev:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (PostgreSQL `pgdata`, `0600` CSPRNG keyring, attachments, and backups) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/dash-dev:latest .` (repository CI publishes `thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion, see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++> **Deployment Accuracy Note:** `adamoutler/dash-dev:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/dash-dev:latest .` (repository CI publishes `thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+ 
+ ---
+ 
+@@ -110,7 +110,7 @@ Every Kanban board looks identical until you inspect who controls the auth cards
+ - **PostgreSQL 16 `FORCE ROW LEVEL SECURITY`:** All tenant tables enforce `FORCE RLS` under `kanban_app` (`NOBYPASSRLS`). Zero-context queries fail closed returning `0` rows, and unreadable resources return byte-identical RFC 7807 `404` responses behind a 25ms timing floor.
+ - **Ubiquitous `🛡️` Effective Access Inspector:** Every Project, Issue, Sticky, Doc, Page, and View surfaces who can access it (`Users`, synced `Groups`, active `Agents`, `Inherited Scope`, and explicit `DENY` overrides) with an inline agent kill switch.
+ - **Multi-Card Auth Studio + AAL2 Admin Enforcement:** Enable and order simultaneous `OIDC` (PKCE `S256`), `OAuth2` (with manual claim mapping for non-OIDC providers), `LDAPS/StartTLS`, `WebAuthn` Passkeys (`rp.name = "👍kanban"`), `TOTP`, and `Local Admin` (`Argon2id` + HMAC pepper) cards with `LOCKOUT_PREVENTED` safeguards and mandatory `require_admin_aal2` on `/api/v1/admin/*`.
+-- **Hostile Input and Media Sanitization:** Rejects UTF-16 lone surrogates (`INVALID_UTF8_SURROGATE`), strips hidden-DOM paste-jacking elements (`display:none`, `opacity:0`, zero-width/BiDi/Plane-14 characters), sanitizes HTML/SVG with `nh3` + `DOMPurify`, renders Mermaid inside a Web Worker, proxies external images via SSRF-guarded `/api/v1/media-proxy`, and enforces `default-src 'none'; script-src 'self'; require-trusted-types-for 'script'`.
++- **Hostile Input and Media Sanitization:** Rejects UTF-16 lone surrogates (`INVALID_UTF8_SURROGATE`), strips hidden-DOM paste-jacking elements (`display:none`, `opacity:0`, zero-width/BiDi/Plane-14 characters), sanitizes HTML/SVG with `nh3` + `DOMPurify`, renders Mermaid inside a Web Worker, proxies external images via Dual-Auth SSRF-guarded `/api/v1/media-proxy` (signed `sig`/`exp` or authenticated session, `<= 3` DNS-pinned redirects, `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS`, `<MediaViewport>` fallback), and enforces `default-src 'none'; script-src 'self'; require-trusted-types-for 'script'`.
+ - **Tamper-Evident SHA-256 Activity Ledger:** `activity_records` and `activity_chain_heads` record edits, ACL changes, creator overrides, workflow verdicts, and link purges in an append-only hash chain.
+ 
+ | Multi-Card Authentication Studio | `🛡️` Effective Access Inspector |
+@@ -145,7 +145,7 @@ Every Kanban board looks identical until you inspect who controls the auth cards
+ ---
+ 
+ ### Priority #2: Breathable Workspace, Stickies, and Universal Object Graph
+-- **5 Native Views + 2D Swimlanes:** Switch smoothly across `Board` (sub-16ms drag-and-drop with Base-62 fractional ranks), `List`, `Table` (inline editing), `Calendar`, and `Timeline` (with `BLOCKS` dependency arrows), paired with 2D `Group By x Sub-Group By` swimlanes, soft/hard WIP limits, and `Cmd/Ctrl+K` navigation.
++- **5 Native Views + 2D Swimlanes:** Switch smoothly across `Board` (sub-16ms drag-and-drop with Base-62 fractional ranks, card flip/reverse-flip peek, and `44x44px` touch reorder pills), `List`, `Table` (inline editing), `Calendar`, and `Timeline` (with `BLOCKS` dependency arrows), paired with 2D `Group By x Sub-Group By` swimlanes, soft/hard WIP limits, custom workflow state emojis (e.g. `💡 Crazy_Ideas`), 10-tab Project Settings, custom workspace/project icons (`General` `👍` default), in-place combobox switchers, and `Cmd/Ctrl+K`, `Shift+W`, `Shift+P`, `?` navigation hotkeys.
+ - **17-Feature Split Drawer & Zero-Remount Fullscreen:** Inspect and edit tickets inside a `960px` peek drawer (`640px` prose + `320px` properties rail) that expands to fullscreen without remounting editor state, featuring 21-emoji `<EmojiHint>` hover elaboration, hybrid assignees + free-text `🏷️` tags, audited creator overrides (`🔄`), and blast-radius soft delete.
+ - **Hierarchical `ltree` Docs & Smart Sticky Promotion:** Draft fast notes on 6-color Project Stickies; when complexity grows, click `Promote to Doc` (`💡📄`) to synthesize structured Markdown and copy `resource_acl_entries` verbatim into `ltree` Docs with `PageVersion` history.
+ - **Universal Object Graph & 6-Class Link Auditor:** All 9 `ObjectKind`s and 13 typed `object_links` (`ON DELETE RESTRICT`) are continuously audited for missing targets, cross-workspace leakage, disallowed kind pairs, self-links, and unauthorized targets.
+diff --git a/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md b/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md
+index 99f11017..a0ed2d30 100644
+--- a/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md
++++ b/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md
+@@ -432,7 +432,7 @@ Fenced ```` ```mermaid ```` blocks (`flowchart`, `sequenceDiagram`, `stateDiagra
+ | Media Type | Server-Side & Browser Hardening Pipeline | Interactive Web UI (`<MediaViewport>`) |
+ | :--- | :--- | :--- |
+ | **Uploaded Raster Pictures (`PNG`, `JPEG`, `WebP`, `AVIF`, `GIF`)** | Magic-byte sniff (rejecting extension spoofing); decompression-bomb guard (`MAX_IMAGE_PIXELS = 40,000,000`, `<= 25 MB`); re-encode/strip all EXIF/XMP/IPTC metadata (GPS coordinates, serial numbers); served via short-lived (`TTL = 300s`) RLS-checked URLs with `X-Content-Type-Options: nosniff`. | Responsive aspect-ratio skeleton (zero layout shift), click-to-open Lightbox (`10% - 800%` cursor-centered wheel/pinch zoom, drag pan), `Alt` badge, and Download button. |
+-| **External Markdown Images (`https://...`)** | Never fetched directly by user browsers (blocking IP/cookie tracking & LAN SSRF). Rewritten to cookieless `/api/v1/media-proxy?u=...&sig=<HMAC>`: blocks RFC1918 / loopback / link-local `169.254.0.0/16` / IPv6 ULA **after DNS resolution** with socket IP pinning (zero redirects, `<= 10 MB`). In `📴 air_gap_mode`, returns a 67-byte transparent PNG with `X-Kanban-Media-Status: air-gap-placeholder` for clean offline rendering. | Shows subtle `🌐` external-image badge (`Hover: "Proxied anonymously via 👍kanban Media Shield"`). |
++| **External Markdown Images (`https://...`)** | Never fetched directly by user browsers (blocking IP/cookie tracking & LAN SSRF). Rewritten to `/api/v1/media-proxy?u=...` supporting Dual-Auth (signed `sig` + `exp` HMAC query OR authenticated session/Bearer principal): blocks RFC1918 / loopback / link-local `169.254.0.0/16` / IPv6 ULA **after DNS resolution** with socket IP pinning, `<= 3` SSRF-pinned redirects, `<= 10 MB` cap, and optional `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS` split-horizon allowlist. In `📴 air_gap_mode`, returns a 67-byte transparent PNG with `X-Kanban-Media-Status: air-gap-placeholder` for clean offline rendering. | Shows subtle `🌐` external-image badge (`Hover: "Proxied anonymously via 👍kanban Media Shield"`), plus non-blocking fallback UI on upstream/SSRF failure. |
+ | **Uploaded `.svg` Attachments & Fenced ```` ```svg ```` Blocks** | **Dual-Layer Scrub:** Server Rust `roxmltree` + client `DOMPurify` (`USE_PROFILES: { svg: true, svgFilters: false }`) allowlists pure vector geometry (`svg`, `g`, `path`, `rect`, `circle`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `clipPath`, `marker`) and **strips** `<script>`, `<foreignObject>`, `<iframe>`, `<image>`, `<style>`, SMIL `<animate*>`, `on*` handlers, and external `href`s. `<use href="#id">` is validated as an acyclic local DAG (`depth <= 4`, expansion `<= 500` nodes).<br>**Direct-URL Navigation Shield:** `/attachments/*.svg` sets `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff` + `Content-Disposition: attachment` whenever `Sec-Fetch-Dest != "image"`, making direct-tab SVG XSS impossible. | Rendered strictly via `<img src="blob:...">` inside `<MediaViewport>` (`max-height: 520px`) with pan/zoom, `🌓` Light/Dark checkerboard backdrop toggle (for dark-stroke SVGs in dark mode), Copy Raw Source, and Download `.svg`. |
+ 
+ #### Production `Content-Security-Policy` Header
+@@ -550,7 +550,7 @@ Verbose inline status text (`"Shared with 14 users (Inherited from Project)"`, `
+ 1. **Zero-Reindex Fractional Ranking (`COLLATE "C"`):** Cards sort by `board_rank TEXT COLLATE "C"` using Base-62 lexicographic midpoints (`a0`, `a0V`). Dragging a card (`@atlaskit/pragmatic-drag-and-drop` + `@tanstack/react-virtual`) mutates **1 row** (`< 12ms` optimistic frame); background rebalancing triggers only if key length exceeds `32` chars.
+ 2. **Five Native Views (`Views` Object):** `List` (grouped sections), `Board` (columns x optional 2D horizontal swimlanes across `Assignee`, `Priority`, `Cycle`, `Module`, `Label`), `Table`, `Calendar`, and `Timeline / Gantt` (`start_date -> due_date` bars + `BLOCKS` arrows).
+ 3. **WIP Limits & Multi-Select Bulk Bar:** Columns support **Soft WIP** (`⚠️` amber highlight) and **Hard WIP** (blocks non-admin drops unless override justification is logged). `X` or `Shift+Click` opens a floating bulk bar (`State`, `Priority`, `Assignees`, `Labels`, `Cycle`, `Module`, `Archive`, `Delete`).
+-4. **Single-Key Shortcuts:** `Cmd/Ctrl+K` (Command Palette), `C` (Create Issue), `/` (Filter), `[` (Toggle Sidebar), `J/K/H/L` (Navigate), `Enter`/`Space` (Open Drawer), `Cmd+Shift+F` (Full Screen), `S`/`P`/`A`/`L`/`M`/`D` (Quick-set State/Priority/Assignee/Label/Module/Due Date).
++4. **Single-Key & Navigation Shortcuts:** `Cmd/Ctrl+K` (Command Palette & hybrid search), `Shift+W` (Switch workspace), `Shift+P` (Switch project), `?` (Keyboard shortcuts cheat sheet), `C` (Create Issue), `/` (Filter), `[` (Toggle Sidebar), `J/K/H/L` (Navigate), `X` (Select / `Shift+X` range), `Enter`/`Space` (Open/Close Drawer with card flip and reverse-flip animation), `Cmd+Shift+F` (Full Screen), `S`/`P`/`A`/`L`/`M`/`D` (Quick-set State/Priority/Assignee/Label/Module/Due Date). Touch devices also provide a `44x44px` touch card reorder pill button with a visually-hidden label.
+ 
+ ---
+ 
+diff --git a/docs/USER_TASKS.md b/docs/USER_TASKS.md
+index 7bb0f9ae..ad224b83 100644
+--- a/docs/USER_TASKS.md
++++ b/docs/USER_TASKS.md
+@@ -34,8 +34,8 @@
+ 
+ | Task ID | Spec Ref | User Persona | Task Title | Step-by-Step Human / Browser Verification Actions | Expected Outcome & Screenshot Target |
+ | :--- | :---: | :--- | :--- | :--- | :--- |
+-| **`UT-05`** | **S6.1, S6.3** | Project Lead | **Workspace Home & Project Creation** | 1. Navigate to `/`.<br>2. Inspect project cards (`KAN`), quick-links (`Work Items`, `Board`, `Stickies`, `Docs`, `Custom Fields`), and click `+ Create Project` modal. | Renders Workspace Home grid and project creation modal.<br>`images/05-workspace-home.png` |
+-| **`UT-06`** | **S6.2, S6.4** | Developer | **Kanban Board View & Optimistic Drag (`<12ms`)** | 1. Navigate to `/projects/KAN/issues?layout=board`.<br>2. Verify breathable whitespace, state columns (`Backlog`, `Todo`, `In Progress`, `Done`), corporate priority badges, `<EmojiHint>` hover tooltips, and card drag-and-drop. | Columns render with virtualized cards, semantic emojis, and instant drag response.<br>`images/06-board-view.png` |
++| **`UT-05`** | **S6.1, S6.3** | Project Lead | **Workspace Home, Custom Icons & Switchers** | 1. Navigate to `/` (default `General (👍)` workspace) and inspect Topbar/Sidebar layout.<br>2. Test custom Workspace/Project icons, in-place combobox switchers (`Shift+W` / `Shift+P`), `Cmd/Ctrl+K` Command Palette, `?` Shortcuts modal, and `+ Create Project` modal. | Renders Workspace Home grid, custom icons, in-place combobox switchers, and project creation modal.<br>`images/05-workspace-home.png` |
++| **`UT-06`** | **S6.2, S6.4** | Developer | **Kanban Board, Card Flip & Touch Reorder** | 1. Navigate to `/projects/KAN/issues?layout=board`.<br>2. Verify breathable whitespace, state columns with custom workflow state emojis (e.g. `💡 Crazy_Ideas`), corporate priority badges, `<EmojiHint>` hover tooltips, card flip/reverse-flip on peek open/close, `44x44px` touch card reorder pill button, and card drag-and-drop. | Columns render with virtualized cards, semantic emojis, flip animations, touch reorder popover, and instant drag response.<br>`images/06-board-view.png` |
+ | **`UT-07`** | **S6.3** | Developer / PM | **Multi-Layout Switching: List, Table, Calendar & Timeline (Gantt)** | 1. Switch layouts via `?layout=list` (3-pane split view), `?layout=table`, `?layout=calendar`, and `?layout=timeline`.<br>2. Inspect filters bar, 2D swimlane grouping, and Gantt dependency arrows (`BLOCKS`). | All 5 layouts render cleanly without full-page reloads.<br>`images/07-list-table-calendar-timeline.png` |
+ | **`UT-08`** | **S7.1, S7.2** | Developer | **Quick-Create Work Item Modal (`C`) & Draft Toggle** | 1. Press `C` or click `+ New Work Item`.<br>2. Enter title, Markdown description, state/priority, and inspect the `✍️ Keep work-in-progress` draft checkbox. | Opens Quick-Create modal and persists new issue into active view.<br>`images/08-quick-create-modal.png` |
+ | **`UT-09`** | **S7.1-S7.4 (`#8a`-#8q`)** | Developer / Reviewer | **Ticket Peek Drawer (`?peek=`) & 17-Feature Inspection** | 1. Click any issue card to open `?peek=KAN-1` while keeping the background board visible.<br>2. Verify properties rail (`State`, hybrid `Assignees 🏷️`, `Priority`, `Created-by 🔄`, `Dates`, `Modules`, `Cycle`, `Parent 🔒`, `Labels`).<br>3. Inspect header actions (`Subscribe 🔔`, `Copy link 🔗`, `Archive`, `Delete` blast-radius) and 4-tab Activity feed (`All`, `Comments`, `History`, `🤖 Gates`). | Background board stays mounted; drawer displays all 17 enterprise work-item features and Explicit Sharing pill.<br>`images/09-ticket-peek-drawer.png` |
+@@ -48,7 +48,7 @@
+ | :--- | :---: | :--- | :--- | :--- | :--- |
+ | **`UT-10`** | **S8.2, S10.4** | Product Manager | **Workspace & Project Stickies + Smart AI Doc Promotion** | 1. Navigate to `/stickies` and `/projects/KAN/overview`.<br>2. Create a quick sticky note on the masonry grid.<br>3. Trigger **Promote to Doc** preview to verify AI structuring and ACL inheritance warning. | Sticky note renders on color-coded grid; promotion preview structures Markdown while preserving ACL scope.<br>`images/10-stickies-and-doc-promotion.png` |
+ | **`UT-11`** | **S8.1** | Technical Writer | **Hierarchical Docs (`ltree`), Outline & Version History** | 1. Navigate to `/projects/KAN/docs`.<br>2. Browse nested page tree, inspect auto-extracted heading outline rail, and view append-only version history/restore drawer. | Renders hierarchical doc tree, rich Markdown body, and version history diff/restore controls.<br>`images/11-docs-hierarchy-view.png` |
+-| **`UT-12`** | **S5.1-S5.4, S9.1-S9.3** | Engineer | **Canonical Markdown Editor, Mermaid Diagrams & Sparkle (`✨`) FIM** | 1. Open the editor (`/projects/KAN/docs` or `/__dev/editor`).<br>2. Test auto-converted paste, client-side Mermaid SVG rendering, and pause typing for `300ms` to trigger the blinking cursor Sparkle (`✨`) inline completion.<br>3. Test `Tab` or surgical right-click context menu accept. | Renders sanitized Markdown + Mermaid diagram and displays non-intrusive Sparkle ghost text.<br>`images/12-editor-mermaid-and-sparkle.png` |
++| **`UT-12`** | **S5.1-S5.4, S9.1-S9.3** | Engineer | **Canonical Markdown, Mermaid, Dual-Auth Media Proxy & Sparkle (`✨`)** | 1. Open the editor (`/projects/KAN/docs` or `/__dev/editor`).<br>2. Test auto-converted paste, GFM Markdown, client-side Mermaid SVG rendering, external images via Dual-Auth `/api/v1/media-proxy` (`sig`/`exp` or session, `<= 3` SSRF-pinned redirects, `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS`) with `<MediaViewport>` fallback, and pause typing for `300ms` to trigger Sparkle (`✨`).<br>3. Test `Tab` or surgical right-click context menu accept. | Renders sanitized Markdown + Mermaid diagram + proxied media and displays non-intrusive Sparkle ghost text.<br>`images/12-editor-mermaid-and-sparkle.png` |
+ 
+ ---
+ 
+diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
+index 8e7fb01b..2bf468bc 100644
+--- a/kanban/ops/llms_txt.py
++++ b/kanban/ops/llms_txt.py
+@@ -298,9 +298,13 @@ read_ticket -> begin_work -> transition_ticket(KEY, "Done") or complete_work(ide
+ - complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
+ - Gate Wiring Map (4 Steps -> /docs/scripted-workflows-and-transition-helpers):
+   1. AI Provider (/admin/ai): probe models, timeout_ms up to 600000 ms, Ollama num_ctx 2048..262144 (default 65536).
+-  2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror + refresh.
+-  3. Agent Definition (/admin/agents): select repo_access_mode + read tools, run :validate.
+-  4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed).
++  2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror under STOR-03 (git_mirrors_data) + refresh.
++  3. Agent Definition (/admin/agents): select repo_access_mode + read tools (including repo_view_image for raster screenshots), run :validate.
++  4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed); inspect ✅🤖 / ⏳🤖 / 🛑🤖 Gate Transaction Transcripts in the 🤖 Gates tab.
++- Platform Contracts & UI Navigation:
++  - Storage (STOR-01..08): KB_DATA_DIR=/var/lib/kanban/data/* (attachments_data, git_mirrors_data, backups_data, imports_data, zero /tmp production defaults; preserve MASTER_KEK/KB_AUTH_PEPPER on DB restore).
++  - Media Proxy: /api/v1/media-proxy supports Dual-Auth (signed sig/exp OR authenticated session), <= 3 SSRF-pinned redirects, KANBAN_MEDIA_PROXY_ALLOWED_HOSTS, and <MediaViewport> fallback.
++  - UI & Settings: Ctrl+K/Cmd+K palette, Shift+W workspace switcher, Shift+P project switcher, ? shortcuts, General (👍) workspace, custom icons, card flip/reverse-flip, 44x44px touch reorder pill, 10-tab Project Settings, and custom workflow state emojis (e.g. 💡 Crazy_Ideas).
+ - Self-guiding error codes:
+   - LEASE_STALE: your begin_work lease expired; call begin_work again, then retry.
+   - GATE_REJECTED: genuine QA veto (🛑🤖, increments rework_rejection_streak); read comment, fix work, retry.
+diff --git a/kanban/web/src/app/ProjectRouteContext.ts b/kanban/web/src/app/ProjectRouteContext.ts
+index ff69c9f7..5d20e6f2 100644
+--- a/kanban/web/src/app/ProjectRouteContext.ts
++++ b/kanban/web/src/app/ProjectRouteContext.ts
+@@ -7,6 +7,7 @@ export interface ProjectRouteContextValue {
+   readonly projectKey: string;
+   readonly projectName: string;
+   readonly modulesEnabled: boolean;
++  readonly projectLoaded?: boolean | undefined;
+   readonly capabilities: string[];
+   readonly isProjectAdmin: boolean;
+ }
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 9f5fcd2d..7fc842bd 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -1330,9 +1330,11 @@ export interface ProjectModuleItem {
+ function ProjectModulesViewInner({
+   projectKey,
+   capabilities: propCapabilities,
++  modulesEnabled: propModulesEnabled,
+ }: {
+   projectKey: string;
+   capabilities?: string[] | undefined;
++  modulesEnabled?: boolean | undefined;
+ }): JSX.Element {
+   const key = projectKey;
+   const queryClient = useQueryClient();
+@@ -1353,7 +1355,7 @@ function ProjectModulesViewInner({
+   const [editDesc, setEditDesc] = useState('');
+   const [editErrorMsg, setEditErrorMsg] = useState<string | null>(null);
+ 
+-  const { data: projectData } = useQuery<{ capabilities?: string[] }>({
++  const { data: projectData } = useQuery<{ capabilities?: string[]; modules_enabled?: boolean }>({
+     queryKey: ['projects', key, 'detail'],
+     queryFn: async () => {
+       try {
+@@ -1366,7 +1368,7 @@ function ProjectModulesViewInner({
+           'capabilities' in res &&
+           Array.isArray(res.capabilities)
+         ) {
+-          return res as { capabilities: string[] };
++          return res as { capabilities: string[]; modules_enabled?: boolean };
+         }
+       } catch {
+         // fallback
+@@ -1377,11 +1379,15 @@ function ProjectModulesViewInner({
+   });
+ 
+   const capabilities = propCapabilities ?? projectData?.capabilities ?? [];
++  const modulesEnabled =
++    propModulesEnabled ??
++    (propCapabilities !== undefined ? true : Boolean(projectData && projectData.modules_enabled !== false));
+   const canCreate = capabilities.includes('EDIT') || capabilities.includes('ADMIN') || capabilities.includes('PROJECT_ADMIN');
+   const canDelete = capabilities.includes('ADMIN') || capabilities.includes('PROJECT_ADMIN');
+ 
+   const { data: modules = [], isLoading } = useQuery<ProjectModuleItem[]>({
+     queryKey: ['projects', key, 'modules'],
++    enabled: modulesEnabled,
+     queryFn: async () => {
+       const res = await apiFetch('GET', '/api/v1/projects/{project_ref}/modules' as never, {
+         params: { project_ref: key },
+@@ -1774,6 +1780,9 @@ export function ProjectModulesView({
+     <ProjectModulesViewInner
+       projectKey={key}
+       capabilities={capabilities ?? (ctx.projectKey ? ctx.capabilities : undefined)}
++      modulesEnabled={
++        ctx.projectKey ? (ctx.projectLoaded !== false ? ctx.modulesEnabled : false) : undefined
++      }
+     />
+   );
+ }
+@@ -1985,6 +1994,7 @@ export function ProjectRouteContainer(): JSX.Element {
+         projectKey: resolvedKey,
+         projectName,
+         modulesEnabled,
++        projectLoaded: projectQuery.isFetched,
+         capabilities,
+         isProjectAdmin,
+       }}
+diff --git a/kanban/web/src/features/oauth/DeviceActivatePage.tsx b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
+index 330f7da0..cb776824 100644
+--- a/kanban/web/src/features/oauth/DeviceActivatePage.tsx
++++ b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
+@@ -83,18 +83,6 @@ export function DeviceActivatePage(): JSX.Element {
+   }, [workspaceProjects]);
+   const [invalidCharNotice, setInvalidCharNotice] = useState<string | null>(null);
+ 
+-  useEffect(() => {
+-    let active = true;
+-    void fetchWorkspaceProjects().then((projects) => {
+-      if (active && projects.length > 0) {
+-        setWorkspaceProjects(projects);
+-      }
+-    });
+-    return () => {
+-      active = false;
+-    };
+-  }, []);
+-
+   useEffect(() => {
+     const codeParam = searchParams.get('user_code');
+     if (!codeParam) {

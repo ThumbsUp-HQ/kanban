@@ -7,6 +7,7 @@ export interface ProjectRouteContextValue {
   readonly projectKey: string;
   readonly projectName: string;
   readonly modulesEnabled: boolean;
+  readonly projectLoaded?: boolean | undefined;
   readonly capabilities: string[];
   readonly isProjectAdmin: boolean;
 }

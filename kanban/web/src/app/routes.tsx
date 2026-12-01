@@ -1330,9 +1330,11 @@ export interface ProjectModuleItem {
 function ProjectModulesViewInner({
   projectKey,
   capabilities: propCapabilities,
+  modulesEnabled: propModulesEnabled,
 }: {
   projectKey: string;
   capabilities?: string[] | undefined;
+  modulesEnabled?: boolean | undefined;
 }): JSX.Element {
   const key = projectKey;
   const queryClient = useQueryClient();
@@ -1353,7 +1355,7 @@ function ProjectModulesViewInner({
   const [editDesc, setEditDesc] = useState('');
   const [editErrorMsg, setEditErrorMsg] = useState<string | null>(null);
 
-  const { data: projectData } = useQuery<{ capabilities?: string[] }>({
+  const { data: projectData } = useQuery<{ capabilities?: string[]; modules_enabled?: boolean }>({
     queryKey: ['projects', key, 'detail'],
     queryFn: async () => {
       try {
@@ -1366,7 +1368,7 @@ function ProjectModulesViewInner({
           'capabilities' in res &&
           Array.isArray(res.capabilities)
         ) {
-          return res as { capabilities: string[] };
+          return res as { capabilities: string[]; modules_enabled?: boolean };
         }
       } catch {
         // fallback
@@ -1377,11 +1379,15 @@ function ProjectModulesViewInner({
   });
 
   const capabilities = propCapabilities ?? projectData?.capabilities ?? [];
+  const modulesEnabled =
+    propModulesEnabled ??
+    (propCapabilities !== undefined ? true : Boolean(projectData && projectData.modules_enabled !== false));
   const canCreate = capabilities.includes('EDIT') || capabilities.includes('ADMIN') || capabilities.includes('PROJECT_ADMIN');
   const canDelete = capabilities.includes('ADMIN') || capabilities.includes('PROJECT_ADMIN');
 
   const { data: modules = [], isLoading } = useQuery<ProjectModuleItem[]>({
     queryKey: ['projects', key, 'modules'],
+    enabled: modulesEnabled,
     queryFn: async () => {
       const res = await apiFetch('GET', '/api/v1/projects/{project_ref}/modules' as never, {
         params: { project_ref: key },
@@ -1774,6 +1780,9 @@ export function ProjectModulesView({
     <ProjectModulesViewInner
       projectKey={key}
       capabilities={capabilities ?? (ctx.projectKey ? ctx.capabilities : undefined)}
+      modulesEnabled={
+        ctx.projectKey ? (ctx.projectLoaded !== false ? ctx.modulesEnabled : false) : undefined
+      }
     />
   );
 }
@@ -1985,6 +1994,7 @@ export function ProjectRouteContainer(): JSX.Element {
         projectKey: resolvedKey,
         projectName,
         modulesEnabled,
+        projectLoaded: projectQuery.isFetched,
         capabilities,
         isProjectAdmin,
       }}

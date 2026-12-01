@@ -84,18 +84,6 @@ export function DeviceActivatePage(): JSX.Element {
   const [invalidCharNotice, setInvalidCharNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void fetchWorkspaceProjects().then((projects) => {
-      if (active && projects.length > 0) {
-        setWorkspaceProjects(projects);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
     const codeParam = searchParams.get('user_code');
     if (!codeParam) {
       return;

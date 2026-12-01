@@ -298,9 +298,13 @@ read_ticket -> begin_work -> transition_ticket(KEY, "Done") or complete_work(ide
 - complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
 - Gate Wiring Map (4 Steps -> /docs/scripted-workflows-and-transition-helpers):
   1. AI Provider (/admin/ai): probe models, timeout_ms up to 600000 ms, Ollama num_ctx 2048..262144 (default 65536).
-  2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror + refresh.
-  3. Agent Definition (/admin/agents): select repo_access_mode + read tools, run :validate.
-  4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed).
+  2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror under STOR-03 (git_mirrors_data) + refresh.
+  3. Agent Definition (/admin/agents): select repo_access_mode + read tools (including repo_view_image for raster screenshots), run :validate.
+  4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed); inspect ✅🤖 / ⏳🤖 / 🛑🤖 Gate Transaction Transcripts in the 🤖 Gates tab.
+- Platform Contracts & UI Navigation:
+  - Storage (STOR-01..08): KB_DATA_DIR=/var/lib/kanban/data/* (attachments_data, git_mirrors_data, backups_data, imports_data, zero /tmp production defaults; preserve MASTER_KEK/KB_AUTH_PEPPER on DB restore).
+  - Media Proxy: /api/v1/media-proxy supports Dual-Auth (signed sig/exp OR authenticated session), <= 3 SSRF-pinned redirects, KANBAN_MEDIA_PROXY_ALLOWED_HOSTS, and <MediaViewport> fallback.
+  - UI & Settings: Ctrl+K/Cmd+K palette, Shift+W workspace switcher, Shift+P project switcher, ? shortcuts, General (👍) workspace, custom icons, card flip/reverse-flip, 44x44px touch reorder pill, 10-tab Project Settings, and custom workflow state emojis (e.g. 💡 Crazy_Ideas).
 - Self-guiding error codes:
   - LEASE_STALE: your begin_work lease expired; call begin_work again, then retry.
   - GATE_REJECTED: genuine QA veto (🛑🤖, increments rework_rejection_streak); read comment, fix work, retry.
