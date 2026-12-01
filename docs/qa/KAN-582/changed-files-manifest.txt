@@ -6,6 +6,7 @@ database/migrations/versions/p6_30_workflow_state_emoji.py
 database/models/projects.py
 database/tests/migrations/test_p6_30_workflow_state_emoji_migration.py
 database/tests/test_p1_17_models.py
+docs/qa/KAN-582/api-specialist-review.md
 docs/qa/KAN-582/build-check.txt
 docs/qa/KAN-582/changed-files-manifest.txt
 docs/qa/KAN-582/contract-sample.json
@@ -26,6 +27,7 @@ docs/qa/KAN-582/screenshots/12-surface-a-project-settings-state-badge.png
 docs/qa/KAN-582/screenshots/13-surface-b-board-column-header.png
 docs/qa/KAN-582/screenshots/14-surface-c-quick-field-popover-s-menu.png
 docs/qa/KAN-582/screenshots/15-surface-d-issue-detail-header-and-rail.png
+docs/qa/KAN-582/ui-specialist-review.md
 docs/qa/KAN-582/unit-test-results.txt
 kanban/api/v1/schemas/issues.py
 kanban/api/v1/schemas/project_config.py

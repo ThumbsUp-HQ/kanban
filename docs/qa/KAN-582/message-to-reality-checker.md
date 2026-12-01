@@ -31,6 +31,8 @@
 
 ## Verification Proof Index (`docs/qa/KAN-582/`)
 
+- `docs/qa/KAN-582/api-specialist-review.md` - Verbatim `APPROVED` audit from `@api-spec-2`.
+- `docs/qa/KAN-582/ui-specialist-review.md` - Verbatim `APPROVED` audit from `@ui-spec-2`.
 - `docs/qa/KAN-582/unit-test-results.txt` - Raw piped stdout from backend Pytest + `96%` coverage across all 9 touched Python modules (`>=95%` each) and targeted Vitest suites (`src/styles/tokens.test.ts`, `src/styles/__tests__/cssTokensAudit.test.ts`, `src/features/a11y/formInputsA11y.test.tsx`, `SingleEmojiPicker.test.tsx`, `ProjectSettingsPage.test.tsx`, and all 4 custom-emoji surface suites; full 309-suite Vitest coverage also verified at `98.7%` Stmts / `95%` Branch).
 - `docs/qa/KAN-582/build-check.txt` - Raw piped stdout from `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check-migrations --static-only`, `npm --prefix kanban/web run lint`, `npm --prefix kanban/web run build`, and `npm --prefix kanban/web run check:api` (all exit 0).
 - `docs/qa/KAN-582/contract-sample.json` - Live HTTP API contract captures (`PATCH /states/{id}` setting `emoji: "💡"` + `WIP 0 -> null`, `PATCH /states/{id}` resetting `emoji: null`, and `GET /api/v1/issues/KAN-1` returning `state.emoji: "💡"` with `csp_violations_count: 0` and `page_errors_count: 0`).
