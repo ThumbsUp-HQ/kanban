@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, type JSX, type SyntheticEvent } from 'react';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 import {
   previewStickyPromotion,
   type StickyItem,
@@ -48,6 +49,7 @@ export function StickyPromotePreviewModal({
   const [originalSha, setOriginalSha] = useState<string | undefined>(sticky.body_sha256);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [directAclCount, setDirectAclCount] = useState<number>(0);
+  const [bodyMode, setBodyMode] = useState<'edit' | 'preview'>('edit');
 
   const backdropDismissProps = useBackdropDismiss(onClose, {
     enabled: isOpen,
@@ -216,17 +218,47 @@ export function StickyPromotePreviewModal({
 
             {/* Markdown Body Preview / Editor */}
             <div className="sticky-promote-modal__field">
-              <label htmlFor="promote-doc-markdown" className="sticky-promote-modal__label">
-                Structured Markdown & Mermaid Preview
-              </label>
-              <textarea
-                id="promote-doc-markdown"
-                className="sticky-promote-modal__textarea mono"
-                value={markdownBody}
-                onChange={(e) => { setMarkdownBody(e.target.value); }}
-                rows={10}
-                data-testid="promote-modal-markdown"
-              />
+              <div className="sticky-promote-modal__label-row">
+                <label htmlFor="promote-doc-markdown" className="sticky-promote-modal__label">
+                  Structured Markdown & Mermaid Preview
+                </label>
+                <div className="sticky-promote-modal__mode-tabs" role="tablist" aria-label="Body Mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={bodyMode === 'edit'}
+                    className={`sticky-promote-modal__mode-tab ${bodyMode === 'edit' ? 'sticky-promote-modal__mode-tab--active' : ''}`}
+                    onClick={() => { setBodyMode('edit'); }}
+                    data-testid="promote-modal-edit-tab"
+                  >
+                    Edit Markdown
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={bodyMode === 'preview'}
+                    className={`sticky-promote-modal__mode-tab ${bodyMode === 'preview' ? 'sticky-promote-modal__mode-tab--active' : ''}`}
+                    onClick={() => { setBodyMode('preview'); }}
+                    data-testid="promote-modal-preview-tab"
+                  >
+                    Rendered Preview
+                  </button>
+                </div>
+              </div>
+              {bodyMode === 'edit' ? (
+                <textarea
+                  id="promote-doc-markdown"
+                  className="sticky-promote-modal__textarea mono"
+                  value={markdownBody}
+                  onChange={(e) => { setMarkdownBody(e.target.value); }}
+                  rows={10}
+                  data-testid="promote-modal-markdown"
+                />
+              ) : (
+                <div className="sticky-promote-modal__rendered-preview" data-testid="promote-modal-rendered-preview">
+                  <SafeMarkdownPreview markdown={markdownBody} />
+                </div>
+              )}
             </div>
 
             <footer className="sticky-promote-modal__footer">

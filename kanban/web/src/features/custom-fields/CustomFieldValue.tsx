@@ -4,6 +4,7 @@
 import type { JSX, ReactNode } from 'react';
 import React from 'react';
 import type { OutputFormatType } from './api';
+import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 
 export interface CustomFieldValueProps {
   format: OutputFormatType;
@@ -38,85 +39,20 @@ function safeString(val: unknown): string {
 }
 
 /**
- * Pure React tokenizer to render markdown without dangerouslySetInnerHTML.
- * Strips raw HTML tags and images, supporting basic bold, italic, and inline code.
+ * Pure React GFM renderer for markdown_snippet without dangerouslySetInnerHTML.
+ * Strips raw HTML tags and images, then delegates to SafeMarkdownPreview.
  */
 function renderSafeMarkdownSnippet(text: string): ReactNode {
-  // Strip <img ...> and raw HTML tags
   const sanitized = text
     .replace(/<img[^>]*>/gi, '')
     .replace(/<[^>]+>/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
 
-  const lines = sanitized.split('\n');
-
   return (
-    <div className="custom-field-markdown-snippet">
-      {lines.map((line, lineIdx) => {
-        if (!line.trim()) {
-          return <div key={`line-${String(lineIdx)}`} className="custom-field-markdown-empty" />;
-        }
-
-        // Tokenize inline bold, italic, code
-        const tokens: ReactNode[] = [];
-        let remaining = line;
-        let tokenKey = 0;
-
-        while (remaining.length > 0) {
-          // Bold **text**
-          const boldMatch = /^\*\*([^*]+)\*\*/.exec(remaining);
-          if (boldMatch) {
-            tokens.push(
-              <strong key={`b-${String(tokenKey++)}`}>{boldMatch[1]}</strong>,
-            );
-            remaining = remaining.slice(boldMatch[0].length);
-            continue;
-          }
-
-          // Inline code `code`
-          const codeMatch = /^`([^`]+)`/.exec(remaining);
-          if (codeMatch) {
-            tokens.push(
-              <code key={`c-${String(tokenKey++)}`} className="custom-field-mono">
-                {codeMatch[1]}
-              </code>,
-            );
-            remaining = remaining.slice(codeMatch[0].length);
-            continue;
-          }
-
-          // Italic *text*
-          const italicMatch = /^\*([^*]+)\*/.exec(remaining);
-          if (italicMatch) {
-            tokens.push(
-              <em key={`i-${String(tokenKey++)}`}>{italicMatch[1]}</em>,
-            );
-            remaining = remaining.slice(italicMatch[0].length);
-            continue;
-          }
-
-          // Plain text up to next special char
-          const nextSpecial = remaining.search(/[*`]/);
-          if (nextSpecial === -1) {
-            tokens.push(remaining);
-            break;
-          } else if (nextSpecial === 0) {
-            // Stray asterisk or backtick
-            tokens.push(remaining[0]);
-            remaining = remaining.slice(1);
-          } else {
-            tokens.push(remaining.slice(0, nextSpecial));
-            remaining = remaining.slice(nextSpecial);
-          }
-        }
-
-        return (
-          <p key={`p-${String(lineIdx)}`} className="custom-field-markdown-p">
-            {tokens}
-          </p>
-        );
-      })}
-    </div>
+    <SafeMarkdownPreview
+      markdown={sanitized}
+      className="custom-field-markdown-snippet"
+    />
   );
 }
 

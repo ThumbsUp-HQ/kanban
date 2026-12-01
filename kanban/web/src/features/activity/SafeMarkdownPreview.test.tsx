@@ -1,10 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import {
   SafeMarkdownPreview,
   registerCommentBodyRenderer,
   getCommentBodyRenderer,
+  renderInlineContent,
+  isSafeUrl,
 } from './SafeMarkdownPreview';
 
 describe('SafeMarkdownPreview', () => {
@@ -223,7 +225,7 @@ describe('SafeMarkdownPreview', () => {
         '[spec.pdf](attachment://att_1) [site](https://example.com) [xss](javascript:alert(1)) ![bad](javascript:alert(2))',
       ].join('\n');
       const { container } = render(<SafeMarkdownPreview markdown={md} />);
-      expect(container.querySelectorAll('ul')).toHaveLength(3);
+      expect(container.querySelectorAll('ul')).toHaveLength(2);
       expect(container.querySelectorAll('ol')).toHaveLength(1);
       expect(container.querySelectorAll('h1')).toHaveLength(2);
       expect(container.querySelector('a[href="https://example.com"]')).not.toBeNull();
@@ -242,6 +244,145 @@ describe('SafeMarkdownPreview', () => {
       } finally {
         registerCommentBodyRenderer(null);
       }
+    });
+
+    it('renders GFM tables with data-align, zero inline style, escaped pipes, and responsive wrapper', () => {
+      const md = [
+        '| Field | Center | Amount |',
+        '| :--- | :---: | ---: |',
+        '| **Host** | `a \\| b` | $42 |',
+        '| Latency | < 5ms | ~~$99~~ |',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+
+      const wrap = container.querySelector('.safe-md__table-wrap');
+      expect(wrap).not.toBeNull();
+      const ths = container.querySelectorAll('th');
+      expect(ths).toHaveLength(3);
+      expect(ths[0]?.getAttribute('data-align')).toBe('left');
+      expect(ths[1]?.getAttribute('data-align')).toBe('center');
+      expect(ths[2]?.getAttribute('data-align')).toBe('right');
+      // Zero inline style attributes for CSP style-src 'self'
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+      expect(container.textContent).toContain('a | b');
+      expect(container.textContent).toContain('< 5ms');
+      expect(container.querySelector('del')?.textContent).toBe('$99');
+    });
+
+    it('renders blockquotes, task lists, nested lists, hr, tilde fences, and _italic_', () => {
+      const md = [
+        '> Quoted _emphasis_ and __strong__',
+        '',
+        '---',
+        '',
+        '- [x] Done task',
+        '- [ ] Open task',
+        '  - Nested item',
+        '',
+        '~~~bash',
+        'echo "tilde"',
+        '~~~',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+
+      expect(container.querySelector('blockquote.safe-md__blockquote')).not.toBeNull();
+      expect(container.querySelector('hr.safe-md__hr')).not.toBeNull();
+      const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+      expect(checkboxes).toHaveLength(2);
+      expect((checkboxes[0] as HTMLInputElement).checked).toBe(true);
+      expect((checkboxes[0] as HTMLInputElement).disabled).toBe(true);
+      expect((checkboxes[1] as HTMLInputElement).checked).toBe(false);
+      expect(container.querySelector('ul ul')).not.toBeNull();
+      expect(container.querySelector('pre code.language-bash')?.textContent).toContain('echo "tilde"');
+    });
+
+    it('handles GFM autolinks and in-app ?gateTranscript= links without full page reload', () => {
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const md = 'Autolink <https://example.com/a> and [View transcript](?gateTranscript=exec_99)';
+      render(<SafeMarkdownPreview markdown={md} />);
+
+      const autoLink = screen.getByRole('link', { name: 'https://example.com/a' });
+      expect(autoLink.getAttribute('target')).toBe('_blank');
+
+      const transcriptLink = screen.getByRole('link', { name: 'View transcript' });
+      expect(transcriptLink.getAttribute('target')).toBeNull();
+      transcriptLink.click();
+      expect(pushSpy).toHaveBeenCalledWith({}, '', expect.stringContaining('?gateTranscript=exec_99'));
+      pushSpy.mockRestore();
+    });
+
+    it('renders <details><summary> disclosure blocks safely without executing HTML', () => {
+      const md = [
+        '<details open>',
+        '<summary>Diagnostics</summary>',
+        '',
+        '- Item 1',
+        '',
+        '</details>',
+        '',
+        '<details><summary>Compact</summary>Body text</details>',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      const details = container.querySelectorAll('details.safe-md__details');
+      expect(details).toHaveLength(2);
+      expect(container.querySelector('summary.safe-md__summary')?.textContent).toBe('Diagnostics');
+      expect(container.textContent).toContain('Item 1');
+      expect(container.textContent).toContain('Body text');
+    });
+
+    it('covers renderInlineContent, isSafeUrl relative/blocked schemes, breaks, comments, and ordered list start', () => {
+      expect(isSafeUrl('//evil.example/x')).toBe(false);
+      expect(isSafeUrl('/\\evil')).toBe(false);
+      expect(isSafeUrl('#section-1')).toBe(true);
+      expect(isSafeUrl('/docs/intro')).toBe(true);
+      expect(isSafeUrl('?gateTranscript=1')).toBe(true);
+
+      const inline = renderInlineContent('Hello **world** `code`  \nnext line <!-- hidden --> <br/>', 'inl');
+      expect(inline.length).toBeGreaterThan(0);
+      expect(renderInlineContent('# Heading inline', 'h-inl').length).toBeGreaterThan(0);
+      expect(renderInlineContent('', 'empty')).toEqual([]);
+
+      const md = [
+        '3. Third item',
+        '4. Fourth item',
+        '',
+        '> ## Quoted Heading',
+        '> Quoted paragraph',
+        '',
+        '<!-- block comment -->',
+        '',
+        '<br/>',
+        '',
+        '<hr/>',
+        '',
+        '<details>',
+        '',
+        '<summary>Separate Summary</summary>',
+        '',
+        '<details>',
+        '<summary>Nested</summary>',
+        '',
+        'Nested body',
+        '',
+        '</details>',
+        '',
+        '</details>',
+        '',
+        '<details>No summary body</details>',
+        '',
+        '[Anchor](#sec) and [Path](/docs/p) and [file.pdf](/api/v1/attachments/file.pdf) and [unclosed](javascript:alert(1))',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      const ol = container.querySelector('ol');
+      expect(ol?.getAttribute('start')).toBe('3');
+      expect(container.querySelector('hr.safe-md__hr')).not.toBeNull();
+      expect(container.querySelector('blockquote h2')?.textContent).toBe('Quoted Heading');
+      expect(container.querySelector('a[href="#sec"]')?.getAttribute('target')).toBeNull();
+      expect(container.querySelector('a[href="/docs/p"]')?.getAttribute('target')).toBeNull();
+      expect(container.textContent).toContain('Separate Summary');
+      expect(container.textContent).toContain('Nested body');
+      expect(container.textContent).toContain('No summary body');
+      expect(container.textContent).not.toContain('block comment');
     });
   });
 });

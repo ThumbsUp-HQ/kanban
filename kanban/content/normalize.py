@@ -42,9 +42,16 @@ __all__ = [
 InputKind = Literal["auto", "markdown", "html", "plain"]
 
 HTML_DETECTION_PATTERN = re.compile(
-    r"<(?:html|body|div|p|table|ul|ol|h[1-6]|span|pre|blockquote|section|article|a|img|style|script)\b|<!--",
+    r"<(?:html|body|div|p|table|ul|ol|h[1-6]|span|pre|blockquote|section|article|a|img|style|script)\b",
     re.IGNORECASE,
 )
+
+GFM_AUTOLINK_RE = re.compile(r"<(?:https?://[^\s<>]+|mailto:[^\s<>]+)>", re.IGNORECASE)
+HTML_TAG_START_RE = re.compile(r"<[a-zA-Z!/]")
+BARE_LT_RE = re.compile(r"<(?![a-zA-Z!/])")
+DETAILS_OPEN_LINE_RE = re.compile(r"^<details(?:\s+[^>]*)?>$", re.IGNORECASE)
+DETAILS_CLOSE_LINE_RE = re.compile(r"^</details>$", re.IGNORECASE)
+SUMMARY_LINE_RE = re.compile(r"^<summary(?:\s+[^>]*)?>.*</summary>$", re.IGNORECASE)
 
 SEMANTIC_TAGS: frozenset[str] = frozenset(
     {
@@ -261,12 +268,23 @@ def _extract_non_code_text(text: str) -> str:
     return " ".join(out_parts)
 
 
+MD_BLOCK_PATTERN = re.compile(r"(?:^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|.+\||`{3,}|~{3,})")
+HTML_ROOT_START_PATTERN = re.compile(
+    r"^\s*(?:<!doctype\b|<html\b|<body\b|<div\b|<p\b|<table\b|<ul\b|<ol\b|<h[1-6]\b|<blockquote\b|<pre\b|<section\b|<article\b)",
+    re.IGNORECASE,
+)
+
+
 def _classify_input(text: str) -> Literal["html", "markdown"]:
     """Classify input as html or markdown based on balanced semantic tags outside code."""
     non_code = _extract_non_code_text(text)
-    if HTML_DETECTION_PATTERN.search(non_code):
+    if not HTML_DETECTION_PATTERN.search(non_code):
+        return "markdown"
+    if HTML_ROOT_START_PATTERN.match(non_code):
         return "html"
-    return "markdown"
+    if MD_BLOCK_PATTERN.search(text):
+        return "markdown"
+    return "html"
 
 
 def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, int, list[str], int]:
@@ -300,6 +318,16 @@ def _normalize_html_content(
     return disarmed_gfm, hidden_count, reasons, disarmed_count
 
 
+def _make_unique_sentinel(text: str, prefix: str) -> str:
+    """Return a deterministic alphanumeric token guaranteed not to appear in text."""
+    candidate = f"__{prefix}__"
+    idx = 0
+    while candidate in text:
+        idx += 1
+        candidate = f"__{prefix}_{idx}__"
+    return candidate
+
+
 def _process_markdown_segment(
     segment: str,
 ) -> tuple[str, int, list[str], int]:
@@ -309,10 +337,27 @@ def _process_markdown_segment(
     text = segment
 
     if "<" in text:
-        pruned, records = prune_hidden_dom(text)
-        hidden_count += len(records)
-        reasons.extend(r["reason"] for r in records)
-        text = nh3_clean_html(pruned)
+        autolinks: list[str] = []
+        autolink_prefix = _make_unique_sentinel(text, "KBAUTOLINK")
+        lt_token = _make_unique_sentinel(text, "KBLT")
+
+        def _mask_autolink(match: re.Match[str]) -> str:
+            idx = len(autolinks)
+            autolinks.append(match.group(0))
+            return f"{autolink_prefix}{idx}X"
+
+        masked = GFM_AUTOLINK_RE.sub(_mask_autolink, text)
+
+        if HTML_TAG_START_RE.search(masked):
+            masked = BARE_LT_RE.sub(lt_token, masked)
+            pruned, records = prune_hidden_dom(masked)
+            hidden_count += len(records)
+            reasons.extend(r["reason"] for r in records)
+            cleaned = nh3_clean_html(pruned)
+            cleaned = cleaned.replace(lt_token, "<")
+            for idx, link in enumerate(autolinks):
+                cleaned = cleaned.replace(f"{autolink_prefix}{idx}X", link)
+            text = cleaned
 
     disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
     return disarmed_text, hidden_count, reasons, disarmed_count
@@ -322,7 +367,11 @@ def _process_markdown_line_spans(
     line: str,
 ) -> tuple[str, int, list[str], int]:
     """Process a single markdown line outside code fence, preserving inline code spans."""
-    tokens = re.split(r"(`+)", line)
+    bq_match = re.match(r"^(\s*(?:>\s*)+)(.*)$", line)
+    bq_prefix = bq_match.group(1) if bq_match else ""
+    body = bq_match.group(2) if bq_match else line
+
+    tokens = re.split(r"(`+)", body)
     new_tokens: list[str] = []
     in_span = False
     span_delim = ""
@@ -352,53 +401,130 @@ def _process_markdown_line_spans(
         line_disarmed += d_cnt
         new_tokens.append(seg_out)
 
-    return "".join(new_tokens), line_hidden, line_reasons, line_disarmed
+    return bq_prefix + "".join(new_tokens), line_hidden, line_reasons, line_disarmed
+
+
+def _sanitize_details_open_tag(raw_tag: str) -> str:
+    """Sanitize a standalone <details ...> opening line via nh3, preserving open attribute."""
+    cleaned = nh3_clean_html(f"{raw_tag}</details>")
+    if cleaned.lower().startswith("<details"):
+        end_idx = cleaned.find(">")
+        if end_idx != -1:
+            return cleaned[: end_idx + 1]
+    return ""
+
+
+def _update_fence_state(
+    stripped: str,
+    *,
+    in_code_block: bool,
+    fence_char: str,
+    fence_len: int,
+) -> tuple[bool, bool, str, int]:
+    """Check whether stripped line toggles code-fence state.
+
+    Returns:
+        (is_fence_line, next_in_code_block, next_fence_char, next_fence_len).
+
+    """
+    fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+    if not fence_match:
+        return False, in_code_block, fence_char, fence_len
+    fchars = fence_match.group(1)
+    char = fchars[0]
+    flen = len(fchars)
+    if not in_code_block:
+        return True, True, char, flen
+    if char == fence_char and flen >= fence_len:
+        return True, False, fence_char, fence_len
+    return False, in_code_block, fence_char, fence_len
+
+
+@dataclass
+class _MdNormState:
+    in_code_block: bool = False
+    fence_char: str = ""
+    fence_len: int = 0
+    details_depth: int = 0
+    pruned_details_depth: int = 0
+    total_hidden: int = 0
+    total_disarmed: int = 0
+
+
+def _try_handle_details_line(
+    stripped: str,
+    state: _MdNormState,
+    out_lines: list[str],
+    total_reasons: list[str],
+) -> bool:
+    """Handle <details>/<summary>/</details> lines; return True if line was consumed."""
+    if state.pruned_details_depth > 0:
+        if DETAILS_OPEN_LINE_RE.match(stripped):
+            state.pruned_details_depth += 1
+        elif DETAILS_CLOSE_LINE_RE.match(stripped):
+            state.pruned_details_depth -= 1
+        return True
+
+    if DETAILS_OPEN_LINE_RE.match(stripped):
+        pruned_tag, tag_records = prune_hidden_dom(f"{stripped}</details>")
+        if tag_records:
+            state.total_hidden += len(tag_records)
+            total_reasons.extend(r["reason"] for r in tag_records)
+            state.pruned_details_depth = 1
+            return True
+        sanitized_open = _sanitize_details_open_tag(pruned_tag.removesuffix("</details>"))
+        if sanitized_open:
+            state.details_depth += 1
+            out_lines.append(sanitized_open)
+        return True
+
+    if state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped):
+        state.details_depth -= 1
+        out_lines.append("</details>")
+        return True
+
+    if state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped):
+        cleaned_summary = nh3_clean_html(stripped)
+        if cleaned_summary:
+            out_lines.append(cleaned_summary)
+        return True
+
+    return False
 
 
 def _normalize_markdown_content(
     clean_text: str,
 ) -> tuple[str, int, list[str], int]:
     """Process markdown input preserving code fences/spans while sanitizing embedded markup."""
-    lines = clean_text.split("\n")
     out_lines: list[str] = []
-    in_code_block = False
-    fence_char = ""
-    fence_len = 0
-    total_hidden = 0
+    state = _MdNormState()
     total_reasons: list[str] = []
-    total_disarmed = 0
 
-    for line in lines:
+    for line in clean_text.split("\n"):
         stripped = line.strip()
-        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
-        if fence_match:
-            fchars = fence_match.group(1)
-            char = fchars[0]
-            flen = len(fchars)
-            if not in_code_block:
-                in_code_block = True
-                fence_char = char
-                fence_len = flen
+        is_fence, state.in_code_block, state.fence_char, state.fence_len = _update_fence_state(
+            stripped,
+            in_code_block=state.in_code_block,
+            fence_char=state.fence_char,
+            fence_len=state.fence_len,
+        )
+        if is_fence or state.in_code_block:
+            if state.pruned_details_depth == 0:
                 out_lines.append(line)
-                continue
-            if char == fence_char and flen >= fence_len:
-                in_code_block = False
-                out_lines.append(line)
-                continue
+            continue
 
-        if in_code_block:
-            out_lines.append(line)
+        if _try_handle_details_line(stripped, state, out_lines, total_reasons):
             continue
 
         line_out, h_cnt, reasons, d_cnt = _process_markdown_line_spans(line)
-        total_hidden += h_cnt
+        state.total_hidden += h_cnt
         total_reasons.extend(reasons)
-        total_disarmed += d_cnt
+        state.total_disarmed += d_cnt
         out_lines.append(line_out)
 
     assembled = "\n".join(out_lines)
     normalized = re.sub(r"\n{3,}", "\n\n", assembled).strip()
-    return normalized, total_hidden, total_reasons, total_disarmed
+    return normalized, state.total_hidden, total_reasons, state.total_disarmed
 
 
 def normalize_inspect(

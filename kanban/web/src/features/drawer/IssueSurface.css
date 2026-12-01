@@ -94,7 +94,6 @@
 }
 
 .surface__description {
-  white-space: pre-wrap;
   word-break: break-word;
   color: var(--fg-primary);
   outline: none;

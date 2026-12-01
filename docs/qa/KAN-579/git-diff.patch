@@ -1,0 +1,2211 @@
+diff --git a/kanban/content/normalize.py b/kanban/content/normalize.py
+index 3015e8f3..399a0b92 100644
+--- a/kanban/content/normalize.py
++++ b/kanban/content/normalize.py
+@@ -42,10 +42,17 @@ __all__ = [
+ InputKind = Literal["auto", "markdown", "html", "plain"]
+ 
+ HTML_DETECTION_PATTERN = re.compile(
+-    r"<(?:html|body|div|p|table|ul|ol|h[1-6]|span|pre|blockquote|section|article|a|img|style|script)\b|<!--",
++    r"<(?:html|body|div|p|table|ul|ol|h[1-6]|span|pre|blockquote|section|article|a|img|style|script)\b",
+     re.IGNORECASE,
+ )
+ 
++GFM_AUTOLINK_RE = re.compile(r"<(?:https?://[^\s<>]+|mailto:[^\s<>]+)>", re.IGNORECASE)
++HTML_TAG_START_RE = re.compile(r"<[a-zA-Z!/]")
++BARE_LT_RE = re.compile(r"<(?![a-zA-Z!/])")
++DETAILS_OPEN_LINE_RE = re.compile(r"^<details(?:\s+[^>]*)?>$", re.IGNORECASE)
++DETAILS_CLOSE_LINE_RE = re.compile(r"^</details>$", re.IGNORECASE)
++SUMMARY_LINE_RE = re.compile(r"^<summary(?:\s+[^>]*)?>.*</summary>$", re.IGNORECASE)
++
+ SEMANTIC_TAGS: frozenset[str] = frozenset(
+     {
+         "a",
+@@ -261,12 +268,23 @@ def _extract_non_code_text(text: str) -> str:
+     return " ".join(out_parts)
+ 
+ 
++MD_BLOCK_PATTERN = re.compile(r"(?:^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|.+\||`{3,}|~{3,})")
++HTML_ROOT_START_PATTERN = re.compile(
++    r"^\s*(?:<!doctype\b|<html\b|<body\b|<div\b|<p\b|<table\b|<ul\b|<ol\b|<h[1-6]\b|<blockquote\b|<pre\b|<section\b|<article\b)",
++    re.IGNORECASE,
++)
++
++
+ def _classify_input(text: str) -> Literal["html", "markdown"]:
+     """Classify input as html or markdown based on balanced semantic tags outside code."""
+     non_code = _extract_non_code_text(text)
+-    if HTML_DETECTION_PATTERN.search(non_code):
++    if not HTML_DETECTION_PATTERN.search(non_code):
++        return "markdown"
++    if HTML_ROOT_START_PATTERN.match(non_code):
+         return "html"
+-    return "markdown"
++    if MD_BLOCK_PATTERN.search(text):
++        return "markdown"
++    return "html"
+ 
+ 
+ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, int, list[str], int]:
+@@ -300,6 +318,16 @@ def _normalize_html_content(
+     return disarmed_gfm, hidden_count, reasons, disarmed_count
+ 
+ 
++def _make_unique_sentinel(text: str, prefix: str) -> str:
++    """Return a deterministic alphanumeric token guaranteed not to appear in text."""
++    candidate = f"__{prefix}__"
++    idx = 0
++    while candidate in text:
++        idx += 1
++        candidate = f"__{prefix}_{idx}__"
++    return candidate
++
++
+ def _process_markdown_segment(
+     segment: str,
+ ) -> tuple[str, int, list[str], int]:
+@@ -309,10 +337,27 @@ def _process_markdown_segment(
+     text = segment
+ 
+     if "<" in text:
+-        pruned, records = prune_hidden_dom(text)
+-        hidden_count += len(records)
+-        reasons.extend(r["reason"] for r in records)
+-        text = nh3_clean_html(pruned)
++        autolinks: list[str] = []
++        autolink_prefix = _make_unique_sentinel(text, "KBAUTOLINK")
++        lt_token = _make_unique_sentinel(text, "KBLT")
++
++        def _mask_autolink(match: re.Match[str]) -> str:
++            idx = len(autolinks)
++            autolinks.append(match.group(0))
++            return f"{autolink_prefix}{idx}X"
++
++        masked = GFM_AUTOLINK_RE.sub(_mask_autolink, text)
++
++        if HTML_TAG_START_RE.search(masked):
++            masked = BARE_LT_RE.sub(lt_token, masked)
++            pruned, records = prune_hidden_dom(masked)
++            hidden_count += len(records)
++            reasons.extend(r["reason"] for r in records)
++            cleaned = nh3_clean_html(pruned)
++            cleaned = cleaned.replace(lt_token, "<")
++            for idx, link in enumerate(autolinks):
++                cleaned = cleaned.replace(f"{autolink_prefix}{idx}X", link)
++            text = cleaned
+ 
+     disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
+     return disarmed_text, hidden_count, reasons, disarmed_count
+@@ -322,7 +367,11 @@ def _process_markdown_line_spans(
+     line: str,
+ ) -> tuple[str, int, list[str], int]:
+     """Process a single markdown line outside code fence, preserving inline code spans."""
+-    tokens = re.split(r"(`+)", line)
++    bq_match = re.match(r"^(\s*(?:>\s*)+)(.*)$", line)
++    bq_prefix = bq_match.group(1) if bq_match else ""
++    body = bq_match.group(2) if bq_match else line
++
++    tokens = re.split(r"(`+)", body)
+     new_tokens: list[str] = []
+     in_span = False
+     span_delim = ""
+@@ -352,53 +401,130 @@ def _process_markdown_line_spans(
+         line_disarmed += d_cnt
+         new_tokens.append(seg_out)
+ 
+-    return "".join(new_tokens), line_hidden, line_reasons, line_disarmed
++    return bq_prefix + "".join(new_tokens), line_hidden, line_reasons, line_disarmed
++
++
++def _sanitize_details_open_tag(raw_tag: str) -> str:
++    """Sanitize a standalone <details ...> opening line via nh3, preserving open attribute."""
++    cleaned = nh3_clean_html(f"{raw_tag}</details>")
++    if cleaned.lower().startswith("<details"):
++        end_idx = cleaned.find(">")
++        if end_idx != -1:
++            return cleaned[: end_idx + 1]
++    return ""
++
++
++def _update_fence_state(
++    stripped: str,
++    *,
++    in_code_block: bool,
++    fence_char: str,
++    fence_len: int,
++) -> tuple[bool, bool, str, int]:
++    """Check whether stripped line toggles code-fence state.
++
++    Returns:
++        (is_fence_line, next_in_code_block, next_fence_char, next_fence_len).
++
++    """
++    fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
++    if not fence_match:
++        return False, in_code_block, fence_char, fence_len
++    fchars = fence_match.group(1)
++    char = fchars[0]
++    flen = len(fchars)
++    if not in_code_block:
++        return True, True, char, flen
++    if char == fence_char and flen >= fence_len:
++        return True, False, fence_char, fence_len
++    return False, in_code_block, fence_char, fence_len
++
++
++@dataclass
++class _MdNormState:
++    in_code_block: bool = False
++    fence_char: str = ""
++    fence_len: int = 0
++    details_depth: int = 0
++    pruned_details_depth: int = 0
++    total_hidden: int = 0
++    total_disarmed: int = 0
++
++
++def _try_handle_details_line(
++    stripped: str,
++    state: _MdNormState,
++    out_lines: list[str],
++    total_reasons: list[str],
++) -> bool:
++    """Handle <details>/<summary>/</details> lines; return True if line was consumed."""
++    if state.pruned_details_depth > 0:
++        if DETAILS_OPEN_LINE_RE.match(stripped):
++            state.pruned_details_depth += 1
++        elif DETAILS_CLOSE_LINE_RE.match(stripped):
++            state.pruned_details_depth -= 1
++        return True
++
++    if DETAILS_OPEN_LINE_RE.match(stripped):
++        pruned_tag, tag_records = prune_hidden_dom(f"{stripped}</details>")
++        if tag_records:
++            state.total_hidden += len(tag_records)
++            total_reasons.extend(r["reason"] for r in tag_records)
++            state.pruned_details_depth = 1
++            return True
++        sanitized_open = _sanitize_details_open_tag(pruned_tag.removesuffix("</details>"))
++        if sanitized_open:
++            state.details_depth += 1
++            out_lines.append(sanitized_open)
++        return True
++
++    if state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped):
++        state.details_depth -= 1
++        out_lines.append("</details>")
++        return True
++
++    if state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped):
++        cleaned_summary = nh3_clean_html(stripped)
++        if cleaned_summary:
++            out_lines.append(cleaned_summary)
++        return True
++
++    return False
+ 
+ 
+ def _normalize_markdown_content(
+     clean_text: str,
+ ) -> tuple[str, int, list[str], int]:
+     """Process markdown input preserving code fences/spans while sanitizing embedded markup."""
+-    lines = clean_text.split("\n")
+     out_lines: list[str] = []
+-    in_code_block = False
+-    fence_char = ""
+-    fence_len = 0
+-    total_hidden = 0
++    state = _MdNormState()
+     total_reasons: list[str] = []
+-    total_disarmed = 0
+ 
+-    for line in lines:
++    for line in clean_text.split("\n"):
+         stripped = line.strip()
+-        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+-        if fence_match:
+-            fchars = fence_match.group(1)
+-            char = fchars[0]
+-            flen = len(fchars)
+-            if not in_code_block:
+-                in_code_block = True
+-                fence_char = char
+-                fence_len = flen
+-                out_lines.append(line)
+-                continue
+-            if char == fence_char and flen >= fence_len:
+-                in_code_block = False
++        is_fence, state.in_code_block, state.fence_char, state.fence_len = _update_fence_state(
++            stripped,
++            in_code_block=state.in_code_block,
++            fence_char=state.fence_char,
++            fence_len=state.fence_len,
++        )
++        if is_fence or state.in_code_block:
++            if state.pruned_details_depth == 0:
+                 out_lines.append(line)
+-                continue
++            continue
+ 
+-        if in_code_block:
+-            out_lines.append(line)
++        if _try_handle_details_line(stripped, state, out_lines, total_reasons):
+             continue
+ 
+         line_out, h_cnt, reasons, d_cnt = _process_markdown_line_spans(line)
+-        total_hidden += h_cnt
++        state.total_hidden += h_cnt
+         total_reasons.extend(reasons)
+-        total_disarmed += d_cnt
++        state.total_disarmed += d_cnt
+         out_lines.append(line_out)
+ 
+     assembled = "\n".join(out_lines)
+     normalized = re.sub(r"\n{3,}", "\n\n", assembled).strip()
+-    return normalized, total_hidden, total_reasons, total_disarmed
++    return normalized, state.total_hidden, total_reasons, state.total_disarmed
+ 
+ 
+ def normalize_inspect(
+diff --git a/kanban/tests/content/test_normalize_markdown.py b/kanban/tests/content/test_normalize_markdown.py
+index 900d2bab..28bf88c0 100644
+--- a/kanban/tests/content/test_normalize_markdown.py
++++ b/kanban/tests/content/test_normalize_markdown.py
+@@ -218,3 +218,61 @@ def test_normalize_markdown_alias() -> None:
+     assert normalize_markdown is normalize_to_markdown
+     text_input = "# Header\n\nSome paragraph text."
+     assert normalize_markdown(text_input) == normalize_to_markdown(text_input)
++
++
++def test_kan579_autolinks_comparisons_details_and_comments_preserved() -> None:
++    """KAN-579: Preserve GFM autolinks, bare < / >, multi-line <details>, and MD comments."""
++    md = (
++        "<!-- markdownlint-disable MD013 -->\n"
++        "# Performance Report\n\n"
++        "See <https://example.com/docs?a=1>, <http://legacy.example.com>, "
++        "and <mailto:ops@example.com>.\n\n"
++        "Latency < 5ms and throughput > 10k req/s.\n\n"
++        "> Quoted text with <b>bold</b> and < 3ms target\n\n"
++        "| Metric | Target |\n"
++        "| :--- | ---: |\n"
++        "| Latency | < 5ms |\n\n"
++        "<details>\n"
++        "<summary>Expand Diagnostics</summary>\n\n"
++        "- Check 1: <https://status.example.com>\n"
++        "- Check 2: Latency < 5ms\n\n"
++        "~~~python\n"
++        "print('<not-html>')\n"
++        "~~~\n\n"
++        "</details>\n\n"
++        "<img src=x onerror=alert(1)> Latency < 5ms"
++    )
++    report = normalize_inspect(md, mode="auto")
++    assert report.input_kind == "markdown"
++    out = report.output_markdown
++    assert "<https://example.com/docs?a=1>" in out
++    assert "<http://legacy.example.com>" in out
++    assert "<mailto:ops@example.com>" in out
++    assert "Latency < 5ms" in out
++    assert "throughput > 10k req/s" in out
++    assert "&lt;" not in out
++    assert "&gt;" not in out
++    assert "> Quoted text with <b>bold</b> and < 3ms target" in out
++    assert "<details>" in out
++    assert "<summary>Expand Diagnostics</summary>" in out
++    assert "</details>" in out
++    assert "print('<not-html>')" in out
++    assert "onerror" not in out
++    assert "alert(1)" not in out
++
++
++def test_kan579_hidden_details_pruned() -> None:
++    """KAN-579: Hidden-DOM <details style='display:none'> block is pruned completely."""
++    md = (
++        "Visible\n\n"
++        '<details style="display:none">\n'
++        "<summary>Hidden</summary>\n"
++        f"{CANARY}\n"
++        "</details>\n\n"
++        "After"
++    )
++    report = normalize_inspect(md, mode="markdown")
++    assert CANARY not in report.output_markdown
++    assert report.hidden_nodes_pruned >= 1
++    assert "Visible" in report.output_markdown
++    assert "After" in report.output_markdown
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+index a2d31ad7..93e67492 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+@@ -1,10 +1,12 @@
+-import { describe, it, expect, beforeEach } from 'vitest';
++import { describe, it, expect, beforeEach, vi } from 'vitest';
+ import { render, screen } from '@testing-library/react';
+ import React from 'react';
+ import {
+   SafeMarkdownPreview,
+   registerCommentBodyRenderer,
+   getCommentBodyRenderer,
++  renderInlineContent,
++  isSafeUrl,
+ } from './SafeMarkdownPreview';
+ 
+ describe('SafeMarkdownPreview', () => {
+@@ -223,7 +225,7 @@ describe('SafeMarkdownPreview', () => {
+         '[spec.pdf](attachment://att_1) [site](https://example.com) [xss](javascript:alert(1)) ![bad](javascript:alert(2))',
+       ].join('\n');
+       const { container } = render(<SafeMarkdownPreview markdown={md} />);
+-      expect(container.querySelectorAll('ul')).toHaveLength(3);
++      expect(container.querySelectorAll('ul')).toHaveLength(2);
+       expect(container.querySelectorAll('ol')).toHaveLength(1);
+       expect(container.querySelectorAll('h1')).toHaveLength(2);
+       expect(container.querySelector('a[href="https://example.com"]')).not.toBeNull();
+@@ -243,5 +245,144 @@ describe('SafeMarkdownPreview', () => {
+         registerCommentBodyRenderer(null);
+       }
+     });
++
++    it('renders GFM tables with data-align, zero inline style, escaped pipes, and responsive wrapper', () => {
++      const md = [
++        '| Field | Center | Amount |',
++        '| :--- | :---: | ---: |',
++        '| **Host** | `a \\| b` | $42 |',
++        '| Latency | < 5ms | ~~$99~~ |',
++      ].join('\n');
++      const { container } = render(<SafeMarkdownPreview markdown={md} />);
++
++      const wrap = container.querySelector('.safe-md__table-wrap');
++      expect(wrap).not.toBeNull();
++      const ths = container.querySelectorAll('th');
++      expect(ths).toHaveLength(3);
++      expect(ths[0]?.getAttribute('data-align')).toBe('left');
++      expect(ths[1]?.getAttribute('data-align')).toBe('center');
++      expect(ths[2]?.getAttribute('data-align')).toBe('right');
++      // Zero inline style attributes for CSP style-src 'self'
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++      expect(container.textContent).toContain('a | b');
++      expect(container.textContent).toContain('< 5ms');
++      expect(container.querySelector('del')?.textContent).toBe('$99');
++    });
++
++    it('renders blockquotes, task lists, nested lists, hr, tilde fences, and _italic_', () => {
++      const md = [
++        '> Quoted _emphasis_ and __strong__',
++        '',
++        '---',
++        '',
++        '- [x] Done task',
++        '- [ ] Open task',
++        '  - Nested item',
++        '',
++        '~~~bash',
++        'echo "tilde"',
++        '~~~',
++      ].join('\n');
++      const { container } = render(<SafeMarkdownPreview markdown={md} />);
++
++      expect(container.querySelector('blockquote.safe-md__blockquote')).not.toBeNull();
++      expect(container.querySelector('hr.safe-md__hr')).not.toBeNull();
++      const checkboxes = container.querySelectorAll('input[type="checkbox"]');
++      expect(checkboxes).toHaveLength(2);
++      expect((checkboxes[0] as HTMLInputElement).checked).toBe(true);
++      expect((checkboxes[0] as HTMLInputElement).disabled).toBe(true);
++      expect((checkboxes[1] as HTMLInputElement).checked).toBe(false);
++      expect(container.querySelector('ul ul')).not.toBeNull();
++      expect(container.querySelector('pre code.language-bash')?.textContent).toContain('echo "tilde"');
++    });
++
++    it('handles GFM autolinks and in-app ?gateTranscript= links without full page reload', () => {
++      const pushSpy = vi.spyOn(window.history, 'pushState');
++      const md = 'Autolink <https://example.com/a> and [View transcript](?gateTranscript=exec_99)';
++      render(<SafeMarkdownPreview markdown={md} />);
++
++      const autoLink = screen.getByRole('link', { name: 'https://example.com/a' });
++      expect(autoLink.getAttribute('target')).toBe('_blank');
++
++      const transcriptLink = screen.getByRole('link', { name: 'View transcript' });
++      expect(transcriptLink.getAttribute('target')).toBeNull();
++      transcriptLink.click();
++      expect(pushSpy).toHaveBeenCalledWith({}, '', expect.stringContaining('?gateTranscript=exec_99'));
++      pushSpy.mockRestore();
++    });
++
++    it('renders <details><summary> disclosure blocks safely without executing HTML', () => {
++      const md = [
++        '<details open>',
++        '<summary>Diagnostics</summary>',
++        '',
++        '- Item 1',
++        '',
++        '</details>',
++        '',
++        '<details><summary>Compact</summary>Body text</details>',
++      ].join('\n');
++      const { container } = render(<SafeMarkdownPreview markdown={md} />);
++      const details = container.querySelectorAll('details.safe-md__details');
++      expect(details).toHaveLength(2);
++      expect(container.querySelector('summary.safe-md__summary')?.textContent).toBe('Diagnostics');
++      expect(container.textContent).toContain('Item 1');
++      expect(container.textContent).toContain('Body text');
++    });
++
++    it('covers renderInlineContent, isSafeUrl relative/blocked schemes, breaks, comments, and ordered list start', () => {
++      expect(isSafeUrl('//evil.example/x')).toBe(false);
++      expect(isSafeUrl('/\\evil')).toBe(false);
++      expect(isSafeUrl('#section-1')).toBe(true);
++      expect(isSafeUrl('/docs/intro')).toBe(true);
++      expect(isSafeUrl('?gateTranscript=1')).toBe(true);
++
++      const inline = renderInlineContent('Hello **world** `code`  \nnext line <!-- hidden --> <br/>', 'inl');
++      expect(inline.length).toBeGreaterThan(0);
++      expect(renderInlineContent('# Heading inline', 'h-inl').length).toBeGreaterThan(0);
++      expect(renderInlineContent('', 'empty')).toEqual([]);
++
++      const md = [
++        '3. Third item',
++        '4. Fourth item',
++        '',
++        '> ## Quoted Heading',
++        '> Quoted paragraph',
++        '',
++        '<!-- block comment -->',
++        '',
++        '<br/>',
++        '',
++        '<hr/>',
++        '',
++        '<details>',
++        '',
++        '<summary>Separate Summary</summary>',
++        '',
++        '<details>',
++        '<summary>Nested</summary>',
++        '',
++        'Nested body',
++        '',
++        '</details>',
++        '',
++        '</details>',
++        '',
++        '<details>No summary body</details>',
++        '',
++        '[Anchor](#sec) and [Path](/docs/p) and [file.pdf](/api/v1/attachments/file.pdf) and [unclosed](javascript:alert(1))',
++      ].join('\n');
++      const { container } = render(<SafeMarkdownPreview markdown={md} />);
++      const ol = container.querySelector('ol');
++      expect(ol?.getAttribute('start')).toBe('3');
++      expect(container.querySelector('hr.safe-md__hr')).not.toBeNull();
++      expect(container.querySelector('blockquote h2')?.textContent).toBe('Quoted Heading');
++      expect(container.querySelector('a[href="#sec"]')?.getAttribute('target')).toBeNull();
++      expect(container.querySelector('a[href="/docs/p"]')?.getAttribute('target')).toBeNull();
++      expect(container.textContent).toContain('Separate Summary');
++      expect(container.textContent).toContain('Nested body');
++      expect(container.textContent).toContain('No summary body');
++      expect(container.textContent).not.toContain('block comment');
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+index 518d4644..dbcea45c 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+@@ -1,10 +1,13 @@
+ /**
+- * Deterministic zero-HTML safe Markdown preview renderer for comments (KB-P3-44, S5.1).
+- * Supports paragraphs, inline code, fenced code blocks, lists, and safe links (http/https/mailto).
+- * Exposes registerCommentBodyRenderer for future Phase 3C rich extensions.
++ * Deterministic zero-HTML safe GFM Markdown preview renderer (KAN-579, KB-P3-44, S5.1).
++ * Uses unified + remark-parse + remark-gfm MDAST to render full GitHub Flavored Markdown
++ * without dangerouslySetInnerHTML or inline style={{...}} attributes.
+  */
+ 
+ import React, { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
++import { unified } from 'unified';
++import remarkParse from 'remark-parse';
++import remarkGfm from 'remark-gfm';
+ import { MediaViewport } from '../../editor/media/MediaViewport';
+ import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
+ import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
+@@ -28,117 +31,242 @@ interface SafeMarkdownPreviewProps {
+   readonly className?: string;
+ }
+ 
+-function isSafeUrl(url: string): boolean {
+-  const lower = url.trim().toLowerCase();
++interface MdastNode {
++  type: string;
++  value?: string;
++  children?: MdastNode[];
++  depth?: number;
++  lang?: string | null;
++  meta?: string | null;
++  ordered?: boolean | null;
++  start?: number | null;
++  checked?: boolean | null;
++  align?: ('left' | 'center' | 'right' | null)[] | null;
++  url?: string;
++  title?: string | null;
++  alt?: string | null;
++}
++
++const remarkProcessor = unified().use(remarkParse).use(remarkGfm);
++
++export function isSafeUrl(url: string): boolean {
++  const trimmed = url.trim();
++  const lower = trimmed.toLowerCase();
++  if (lower.startsWith('//') || lower.startsWith('/\\') || lower.startsWith('\\')) {
++    return false;
++  }
+   return (
+     lower.startsWith('https://') ||
+     lower.startsWith('http://') ||
+     lower.startsWith('mailto:') ||
+     lower.startsWith('blob:') ||
+     lower.startsWith('attachment://') ||
++    lower.startsWith('?') ||
++    lower.startsWith('#') ||
+     lower.startsWith('/api/') ||
+     lower.startsWith('/')
+   );
+ }
+ 
+-export function renderInlineContent(text: string, keyPrefix: string): ReactNode[] {
+-  const nodes: ReactNode[] = [];
+-  // Tokenize images ![alt](url), code spans `...`, links [text](url), bold **...**, italic *...*
+-  const pattern =
+-    /(!\[([^\]]*)\]\(((?:[^()]+|\([^()]*\))*)\))|(`[^`]+`)|(\[([^\]]+)\]\(((?:[^()]+|\([^()]*\))*)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)/g;
+-  let lastIndex = 0;
+-  let match: RegExpExecArray | null;
+-  let tokenIdx = 0;
+-
+-  while ((match = pattern.exec(text)) !== null) {
+-    if (match.index > lastIndex) {
+-      nodes.push(text.slice(lastIndex, match.index));
+-    }
++function isGateTranscriptUrl(url: string): boolean {
++  return url.includes('?gateTranscript=');
++}
++
++function extractPlainText(nodes: MdastNode[] | undefined): string {
++  if (!nodes) return '';
++  return nodes
++    .map((n) => {
++      if (typeof n.value === 'string') return n.value;
++      if (typeof n.alt === 'string') return n.alt;
++      return extractPlainText(n.children);
++    })
++    .join('');
++}
+ 
+-    const [
+-      ,
+-      imgMatch,
+-      imgAlt,
+-      imgUrl,
+-      codeSpan,
+-      linkMatch,
+-      linkText,
+-      linkUrl,
+-      ,
+-      boldText,
+-      ,
+-      italicText,
+-    ] = match;
+-
+-    if (imgMatch && imgUrl) {
+-      if (isSafeUrl(imgUrl)) {
+-        nodes.push(
+-          <MediaViewport
+-            key={`${keyPrefix}-media-${String(tokenIdx)}`}
+-            src={imgUrl}
+-            alt={imgAlt ?? ''}
+-            testId={`${keyPrefix}-media-${String(tokenIdx)}`}
+-          />,
++function stripTagsToText(raw: string): string {
++  return raw
++    .replace(/<[^>]*>/g, '')
++    .replace(/&amp;/g, '&')
++    .replace(/&lt;/g, '<')
++    .replace(/&gt;/g, '>')
++    .replace(/&quot;/g, '"')
++    .replace(/&#39;/g, "'")
++    .trim();
++}
++
++interface RenderContext {
++  blockIdx: number;
++  svgIdx: number;
++}
++
++function renderInlineNodes(
++  nodes: MdastNode[] | undefined,
++  keyPrefix: string,
++  pdfCounterRef?: { count: number },
++): ReactNode[] {
++  if (!nodes || nodes.length === 0) return [];
++  const pdfRef = pdfCounterRef ?? { count: 0 };
++  const out: ReactNode[] = [];
++
++  nodes.forEach((node, idx) => {
++    const key = `${keyPrefix}-${String(idx)}`;
++    switch (node.type) {
++      case 'text':
++        out.push(node.value ?? '');
++        break;
++
++      case 'strong':
++        out.push(<strong key={key}>{renderInlineNodes(node.children, key, pdfRef)}</strong>);
++        break;
++
++      case 'emphasis':
++        out.push(<em key={key}>{renderInlineNodes(node.children, key, pdfRef)}</em>);
++        break;
++
++      case 'delete':
++        out.push(
++          <del key={key} className="safe-md__del">
++            {renderInlineNodes(node.children, key, pdfRef)}
++          </del>,
+         );
+-      } else {
+-        nodes.push(imgAlt ?? '');
+-      }
+-    } else if (codeSpan) {
+-      nodes.push(
+-        <code key={`${keyPrefix}-code-${String(tokenIdx)}`} className="safe-md__inline-code">
+-          {codeSpan.slice(1, -1)}
+-        </code>,
+-      );
+-    } else if (linkMatch && linkText && linkUrl) {
+-      if (isSafeUrl(linkUrl)) {
+-        const lowerUrl = linkUrl.toLowerCase();
+-        const lowerText = linkText.toLowerCase();
+-        const isPdfAttachment =
+-          (lowerUrl.startsWith('attachment://') || lowerUrl.includes('/attachments/')) &&
+-          (lowerText.endsWith('.pdf') || lowerUrl.endsWith('.pdf'));
+-
+-        if (isPdfAttachment) {
+-          const resolved = resolveMediaUrl(linkUrl);
+-          nodes.push(
+-            <PdfAttachmentCard
+-              key={`${keyPrefix}-pdf-${String(tokenIdx)}`}
+-              filename={linkText}
+-              downloadUrl={resolved.url}
+-              testId={`${keyPrefix}-pdf-${String(tokenIdx)}`}
++        break;
++
++      case 'inlineCode':
++        out.push(
++          <code key={key} className="safe-md__inline-code">
++            {node.value ?? ''}
++          </code>,
++        );
++        break;
++
++      case 'break':
++        out.push(<br key={key} />);
++        break;
++
++      case 'image': {
++        const imgUrl = node.url ?? '';
++        const imgAlt = node.alt ?? '';
++        if (imgUrl && isSafeUrl(imgUrl)) {
++          out.push(
++            <MediaViewport
++              key={key}
++              src={imgUrl}
++              alt={imgAlt}
++              testId={`${keyPrefix}-media-${String(idx)}`}
+             />,
+           );
+         } else {
+-          nodes.push(
+-            <a
+-              key={`${keyPrefix}-link-${String(tokenIdx)}`}
+-              href={linkUrl}
+-              target="_blank"
+-              rel="noopener noreferrer"
+-              className="safe-md__link"
+-            >
+-              {linkText}
+-            </a>,
+-          );
++          out.push(imgAlt);
++        }
++        break;
++      }
++
++      case 'link': {
++        const linkUrl = node.url ?? '';
++        const linkLabel = extractPlainText(node.children);
++        const linkChildren = renderInlineNodes(node.children, key, pdfRef);
++        if (linkUrl && isSafeUrl(linkUrl)) {
++          const lowerUrl = linkUrl.toLowerCase();
++          const lowerText = linkLabel.toLowerCase();
++          const isPdfAttachment =
++            (lowerUrl.startsWith('attachment://') || lowerUrl.includes('/attachments/')) &&
++            (lowerText.endsWith('.pdf') || lowerUrl.endsWith('.pdf'));
++
++          if (isPdfAttachment) {
++            const pdfIdx = pdfRef.count++;
++            const resolved = resolveMediaUrl(linkUrl);
++            out.push(
++              <PdfAttachmentCard
++                key={key}
++                filename={linkLabel || 'attachment.pdf'}
++                downloadUrl={resolved.url}
++                testId={`${keyPrefix}-pdf-${String(pdfIdx)}`}
++              />,
++            );
++          } else if (isGateTranscriptUrl(linkUrl)) {
++            out.push(
++              <a
++                key={key}
++                href={linkUrl}
++                className="safe-md__link safe-md__link--in-app"
++                title={node.title ?? undefined}
++                onClick={(e) => {
++                  e.preventDefault();
++                  const nextUrl = linkUrl.startsWith('?')
++                    ? `${window.location.pathname}${linkUrl}${window.location.hash}`
++                    : linkUrl;
++                  window.history.pushState({}, '', nextUrl);
++                  window.dispatchEvent(new PopStateEvent('popstate'));
++                }}
++              >
++                {linkChildren}
++              </a>,
++            );
++          } else if (linkUrl.startsWith('#') || (linkUrl.startsWith('/') && !linkUrl.startsWith('//'))) {
++            out.push(
++              <a
++                key={key}
++                href={linkUrl}
++                className="safe-md__link"
++                title={node.title ?? undefined}
++              >
++                {linkChildren}
++              </a>,
++            );
++          } else {
++            out.push(
++              <a
++                key={key}
++                href={linkUrl}
++                target="_blank"
++                rel="noopener noreferrer"
++                className="safe-md__link"
++                title={node.title ?? undefined}
++              >
++                {linkChildren}
++              </a>,
++            );
++          }
++        } else {
++          out.push(linkChildren.length > 0 ? <React.Fragment key={key}>{linkChildren}</React.Fragment> : linkLabel);
++        }
++        break;
++      }
++
++      case 'html': {
++        const raw = (node.value ?? '').trim();
++        if (/^<!--[\s\S]*-->$/.test(raw)) {
++          break;
+         }
+-      } else {
+-        // Strip unsafe schemes like javascript: to plain text
+-        nodes.push(linkText);
++        if (/^<br\s*\/?>$/i.test(raw)) {
++          out.push(<br key={key} />);
++          break;
++        }
++        out.push(node.value ?? '');
++        break;
+       }
+-    } else if (boldText !== undefined) {
+-      nodes.push(<strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>{boldText}</strong>);
+-    } else if (italicText !== undefined) {
+-      nodes.push(<em key={`${keyPrefix}-i-${String(tokenIdx)}`}>{italicText}</em>);
++
++      default:
++        if (node.children) {
++          out.push(...renderInlineNodes(node.children, key, pdfRef));
++        } else if (typeof node.value === 'string') {
++          out.push(node.value);
++        }
++        break;
+     }
++  });
+ 
+-    tokenIdx += 1;
+-    lastIndex = pattern.lastIndex;
+-  }
++  return out;
++}
+ 
+-  if (lastIndex < text.length) {
+-    nodes.push(text.slice(lastIndex));
++export function renderInlineContent(text: string, keyPrefix: string): ReactNode[] {
++  if (!text) return [];
++  const tree = remarkProcessor.parse(text) as unknown as MdastNode;
++  const firstChild = tree.children?.[0];
++  if (firstChild?.type === 'paragraph') {
++    return renderInlineNodes(firstChild.children, keyPrefix);
+   }
+-
+-  return nodes;
++  return renderInlineNodes(tree.children, keyPrefix);
+ }
+ 
+ interface SafeSvgFenceBlockProps {
+@@ -184,225 +312,370 @@ function SafeSvgFenceBlock({ rawSvg, testId }: SafeSvgFenceBlockProps): JSX.Elem
+   );
+ }
+ 
+-export function SafeMarkdownPreview({
+-  markdown,
+-  className = 'safe-md-preview',
+-}: SafeMarkdownPreviewProps): JSX.Element {
+-  if (customRenderer) {
+-    const customResult = customRenderer(markdown);
+-    if (customResult !== null && customResult !== undefined) {
+-      return <div className={className}>{customResult}</div>;
++function hasImageNode(nodes: MdastNode[] | undefined): boolean {
++  if (!nodes) return false;
++  return nodes.some((n) => n.type === 'image' || hasImageNode(n.children));
++}
++
++function renderListNode(node: MdastNode, ctx: RenderContext, keyPrefix: string): JSX.Element {
++  const isOrdered = Boolean(node.ordered);
++  const items = node.children ?? [];
++  const renderedItems = items.map((item, idx) => {
++    const itemKey = `${keyPrefix}-li-${String(idx)}`;
++    const isTask = typeof item.checked === 'boolean';
++    const itemChildren = item.children ?? [];
++    const singleParagraph =
++      itemChildren.length === 1 && itemChildren[0]?.type === 'paragraph';
++
++    const content = singleParagraph
++      ? renderInlineNodes(itemChildren[0]?.children, itemKey)
++      : renderBlockNodes(itemChildren, ctx, itemKey);
++
++    if (isTask) {
++      return (
++        <li key={itemKey} className="safe-md__li safe-md__task-item">
++          <input
++            type="checkbox"
++            className="safe-md__task-checkbox"
++            checked={Boolean(item.checked)}
++            readOnly
++            disabled
++            aria-label={item.checked ? 'Completed task' : 'Incomplete task'}
++          />
++          <span className="safe-md__task-label">{content}</span>
++        </li>
++      );
+     }
++
++    return (
++      <li key={itemKey} className="safe-md__li">
++        {content}
++      </li>
++    );
++  });
++
++  if (isOrdered) {
++    const startAttr = typeof node.start === 'number' && node.start !== 1 ? node.start : undefined;
++    return (
++      <ol key={keyPrefix} className="safe-md__ol" start={startAttr}>
++        {renderedItems}
++      </ol>
++    );
+   }
+ 
+-  // Parse blocks: fenced code blocks vs standard blocks
+-  const blocks: ReactNode[] = [];
+-  const normalized = markdown.replace(/\r\n/g, '\n');
+-  const lines = normalized.split('\n');
+-  let inCodeBlock = false;
+-  let codeLang = '';
+-  let codeLines: string[] = [];
+-  let textLines: string[] = [];
+-  let blockIdx = 0;
+-
+-  const flushTextLines = (): void => {
+-    if (textLines.length === 0) return;
+-    const rawLines = textLines;
+-    textLines = [];
+-
+-    let currentListType: 'ul' | 'ol' | null = null;
+-    let listItems: string[] = [];
+-    let paraLines: string[] = [];
+-
+-    const flushList = (): void => {
+-      if (currentListType === null || listItems.length === 0) return;
+-      if (currentListType === 'ul') {
+-        const uIdx = blockIdx++;
+-        blocks.push(
+-          <ul key={`ul-${String(uIdx)}`} className="safe-md__ul">
+-            {listItems.map((item, idx) => (
+-              <li key={`li-${String(idx)}`}>
+-                {renderInlineContent(item, `ul-${String(uIdx)}-${String(idx)}`)}
+-              </li>
+-            ))}
+-          </ul>,
+-        );
+-      } else {
+-        const oIdx = blockIdx++;
+-        blocks.push(
+-          <ol key={`ol-${String(oIdx)}`} className="safe-md__ol">
+-            {listItems.map((item, idx) => (
+-              <li key={`li-${String(idx)}`}>
+-                {renderInlineContent(item, `ol-${String(oIdx)}-${String(idx)}`)}
+-              </li>
++  return (
++    <ul key={keyPrefix} className="safe-md__ul">
++      {renderedItems}
++    </ul>
++  );
++}
++
++function renderTableNode(node: MdastNode, keyPrefix: string): JSX.Element | null {
++  const rows = node.children ?? [];
++  if (rows.length === 0) return null;
++  const aligns = node.align ?? [];
++  const headerRow = rows[0];
++  const bodyRows = rows.slice(1);
++
++  return (
++    <div key={keyPrefix} className="safe-md__table-wrap">
++      <table className="safe-md__table">
++        {headerRow && (
++          <thead>
++            <tr>
++              {(headerRow.children ?? []).map((cell, colIdx) => {
++                const align = aligns[colIdx] ?? undefined;
++                return (
++                  <th
++                    key={`${keyPrefix}-th-${String(colIdx)}`}
++                    className="safe-md__th"
++                    data-align={align ?? undefined}
++                  >
++                    {renderInlineNodes(cell.children, `${keyPrefix}-th-${String(colIdx)}`)}
++                  </th>
++                );
++              })}
++            </tr>
++          </thead>
++        )}
++        {bodyRows.length > 0 && (
++          <tbody>
++            {bodyRows.map((row, rowIdx) => (
++              <tr key={`${keyPrefix}-tr-${String(rowIdx)}`}>
++                {(row.children ?? []).map((cell, colIdx) => {
++                  const align = aligns[colIdx] ?? undefined;
++                  return (
++                    <td
++                      key={`${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`}
++                      className="safe-md__td"
++                      data-align={align ?? undefined}
++                    >
++                      {renderInlineNodes(
++                        cell.children,
++                        `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
++                      )}
++                    </td>
++                  );
++                })}
++              </tr>
+             ))}
+-          </ol>,
+-        );
+-      }
+-      currentListType = null;
+-      listItems = [];
+-    };
++          </tbody>
++        )}
++      </table>
++    </div>
++  );
++}
+ 
+-    const flushParagraph = (): void => {
+-      if (paraLines.length === 0) return;
+-      const text = paraLines.join('\n').trim();
+-      paraLines = [];
+-      if (!text) return;
++function renderDetailsBlock(
++  openTagHtml: string,
++  innerNodes: MdastNode[],
++  ctx: RenderContext,
++  keyPrefix: string,
++): JSX.Element {
++  const isOpen = /\bopen\b/i.test(openTagHtml);
++  const sumMatch = /<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i.exec(openTagHtml);
++  let summaryText = sumMatch?.[1] ? stripTagsToText(sumMatch[1]) : '';
++
++  let bodyNodes = innerNodes;
++  if (!summaryText && bodyNodes.length > 0 && bodyNodes[0]?.type === 'html') {
++    const firstHtml = bodyNodes[0].value ?? '';
++    const firstSum = /<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i.exec(firstHtml);
++    if (firstSum?.[1] !== undefined) {
++      summaryText = stripTagsToText(firstSum[1]);
++      bodyNodes = bodyNodes.slice(1);
++    }
++  }
+ 
+-      const pIdx = blockIdx++;
+-      const content = renderInlineContent(text, `p-${String(pIdx)}`);
+-      const hasMedia = text.includes('![');
+-      if (hasMedia) {
+-        blocks.push(
+-          <div key={`p-${String(pIdx)}`} className="safe-md__p safe-md__media-block">
+-            {content}
+-          </div>,
+-        );
+-      } else {
+-        blocks.push(
+-          <p key={`p-${String(pIdx)}`} className="safe-md__p">
+-            {content}
+-          </p>,
+-        );
+-      }
+-    };
++  return (
++    <details key={keyPrefix} className="safe-md__details" open={isOpen}>
++      <summary className="safe-md__summary">{summaryText || 'Details'}</summary>
++      <div className="safe-md__details-body">
++        {renderBlockNodes(bodyNodes, ctx, `${keyPrefix}-body`)}
++      </div>
++    </details>
++  );
++}
+ 
+-    for (const rawLine of rawLines) {
+-      const trimmed = rawLine.trim();
+-      if (!trimmed) {
+-        flushList();
+-        flushParagraph();
+-        continue;
+-      }
++function renderSingleHtmlDetails(rawHtml: string, keyPrefix: string): JSX.Element | null {
++  const match = /^<details([^>]*)>([\s\S]*)<\/details>$/i.exec(rawHtml.trim());
++  if (!match) return null;
++  const attrs = match[1] ?? '';
++  let inner = match[2] ?? '';
++  const isOpen = /\bopen\b/i.test(attrs);
++  let summaryText = 'Details';
++
++  const sumMatch = /<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i.exec(inner);
++  if (sumMatch) {
++    summaryText = stripTagsToText(sumMatch[1] ?? '') || 'Details';
++    inner = inner.replace(sumMatch[0], '');
++  }
+ 
+-      // Check Heading: # through ######
+-      const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+-      if (headingMatch) {
+-        flushList();
+-        flushParagraph();
+-        const level = (headingMatch[1] ?? '').length;
+-        const titleText = headingMatch[2] ?? '';
+-        const hIdx = blockIdx++;
+-        const content = renderInlineContent(titleText, `h-${String(hIdx)}`);
+-        const headingClassName = `safe-md__h${String(level)}`;
++  const trimmedBody = inner.trim();
++  return (
++    <details key={keyPrefix} className="safe-md__details" open={isOpen}>
++      <summary className="safe-md__summary">{summaryText}</summary>
++      {trimmedBody && (
++        <div className="safe-md__details-body">
++          <SafeMarkdownPreview markdown={trimmedBody} className="safe-md__details-inner" />
++        </div>
++      )}
++    </details>
++  );
++}
++
++function renderBlockNodes(
++  nodes: MdastNode[],
++  ctx: RenderContext,
++  scopePrefix = '',
++): ReactNode[] {
++  const blocks: ReactNode[] = [];
++  let i = 0;
++
++  while (i < nodes.length) {
++    const node = nodes[i];
++    if (!node) {
++      i += 1;
++      continue;
++    }
++
++    const idx = ctx.blockIdx++;
++    const prefix = scopePrefix ? `${scopePrefix}-b-${String(idx)}` : `b-${String(idx)}`;
++
++    switch (node.type) {
++      case 'heading': {
++        const level = Math.min(6, Math.max(1, node.depth ?? 1));
++        const hKey = `${scopePrefix ? `${scopePrefix}-` : ''}h-${String(idx)}`;
++        const content = renderInlineNodes(node.children, hKey);
++        const className = `safe-md__h${String(level)}`;
+         switch (level) {
+           case 1:
+-            blocks.push(<h1 key={`h-${String(hIdx)}`} className={headingClassName}>{content}</h1>);
++            blocks.push(<h1 key={hKey} className={className}>{content}</h1>);
+             break;
+           case 2:
+-            blocks.push(<h2 key={`h-${String(hIdx)}`} className={headingClassName}>{content}</h2>);
++            blocks.push(<h2 key={hKey} className={className}>{content}</h2>);
+             break;
+           case 3:
+-            blocks.push(<h3 key={`h-${String(hIdx)}`} className={headingClassName}>{content}</h3>);
++            blocks.push(<h3 key={hKey} className={className}>{content}</h3>);
+             break;
+           case 4:
+-            blocks.push(<h4 key={`h-${String(hIdx)}`} className={headingClassName}>{content}</h4>);
++            blocks.push(<h4 key={hKey} className={className}>{content}</h4>);
+             break;
+           case 5:
+-            blocks.push(<h5 key={`h-${String(hIdx)}`} className={headingClassName}>{content}</h5>);
++            blocks.push(<h5 key={hKey} className={className}>{content}</h5>);
+             break;
+           default:
+-            blocks.push(<h6 key={`h-${String(hIdx)}`} className={headingClassName}>{content}</h6>);
++            blocks.push(<h6 key={hKey} className={className}>{content}</h6>);
+             break;
+         }
+-        continue;
++        break;
+       }
+ 
+-      // Check Unordered List item: - or *
+-      const bulletMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+-      if (bulletMatch) {
+-        if (currentListType !== 'ul') {
+-          flushList();
+-          flushParagraph();
+-          currentListType = 'ul';
+-        }
+-        listItems.push(bulletMatch[1] ?? '');
+-        continue;
+-      }
+-
+-      // Check Ordered List item: \d+\.
+-      const orderedMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+-      if (orderedMatch) {
+-        if (currentListType !== 'ol') {
+-          flushList();
+-          flushParagraph();
+-          currentListType = 'ol';
++      case 'paragraph': {
++        const pKey = `${scopePrefix ? `${scopePrefix}-` : ''}p-${String(idx)}`;
++        const content = renderInlineNodes(node.children, pKey);
++        if (hasImageNode(node.children)) {
++          blocks.push(
++            <div key={pKey} className="safe-md__p safe-md__media-block">
++              {content}
++            </div>,
++          );
++        } else {
++          blocks.push(
++            <p key={pKey} className="safe-md__p">
++              {content}
++            </p>,
++          );
+         }
+-        listItems.push(orderedMatch[1] ?? '');
+-        continue;
++        break;
+       }
+ 
+-      // Plain text line: if in list, end list
+-      if (currentListType !== null) {
+-        flushList();
+-      }
+-      paraLines.push(trimmed);
+-    }
++      case 'blockquote':
++        blocks.push(
++          <blockquote key={prefix} className="safe-md__blockquote">
++            {renderBlockNodes(node.children ?? [], ctx, prefix)}
++          </blockquote>,
++        );
++        break;
+ 
+-    flushList();
+-    flushParagraph();
+-  };
++      case 'list':
++        blocks.push(renderListNode(node, ctx, prefix));
++        break;
+ 
+-  for (const line of lines) {
+-    const trimmed = line.trim();
++      case 'table': {
++        const tableEl = renderTableNode(node, prefix);
++        if (tableEl) blocks.push(tableEl);
++        break;
++      }
+ 
+-    if (trimmed.startsWith('```')) {
+-      if (inCodeBlock) {
+-        // Closing code block
++      case 'code': {
++        const codeLang = (node.lang ?? '').trim().toLowerCase();
++        const codeValue = node.value ?? '';
+         if (codeLang === 'mermaid') {
+           blocks.push(
+             <MermaidBlockView
+-              key={`mermaid-${String(blockIdx++)}`}
+-              source={codeLines.join('\n')}
++              key={`mermaid-${String(idx)}`}
++              source={codeValue}
+               readOnly={true}
+             />,
+           );
+         } else if (codeLang === 'svg') {
+-          const rawSvg = codeLines.join('\n');
++          const svgId = ctx.svgIdx++;
+           blocks.push(
+             <SafeSvgFenceBlock
+-              key={`svg-${String(blockIdx++)}`}
+-              rawSvg={rawSvg}
+-              testId={`safe-md-svg-${String(blockIdx)}`}
++              key={`svg-${String(idx)}`}
++              rawSvg={codeValue}
++              testId={`safe-md-svg-${String(svgId)}`}
+             />,
+           );
+         } else {
+           blocks.push(
+-            <pre key={`code-${String(blockIdx++)}`} className="safe-md__code-block">
++            <pre key={`code-${String(idx)}`} className="safe-md__code-block">
+               <code className={codeLang ? `language-${codeLang}` : undefined}>
+-                {codeLines.join('\n')}
++                {codeValue}
+               </code>
+             </pre>,
+           );
+         }
+-        inCodeBlock = false;
+-        codeLang = '';
+-        codeLines = [];
+-      } else {
+-        // Opening code block
+-        flushTextLines();
+-        inCodeBlock = true;
+-        codeLang = trimmed.slice(3).trim().toLowerCase();
+-        codeLines = [];
++        break;
++      }
++
++      case 'thematicBreak':
++        blocks.push(<hr key={`hr-${String(idx)}`} className="safe-md__hr" />);
++        break;
++
++      case 'html': {
++        const raw = (node.value ?? '').trim();
++        if (/^<!--[\s\S]*-->$/.test(raw)) {
++          break;
++        }
++        if (/^<br\s*\/?>$/i.test(raw)) {
++          blocks.push(<br key={`br-${String(idx)}`} />);
++          break;
++        }
++        if (/^<hr\s*\/?>$/i.test(raw)) {
++          blocks.push(<hr key={`hr-${String(idx)}`} className="safe-md__hr" />);
++          break;
++        }
++        const singleDetails = renderSingleHtmlDetails(raw, `details-${String(idx)}`);
++        if (singleDetails) {
++          blocks.push(singleDetails);
++          break;
++        }
++        if (/^<details(?:\s+[^>]*)?>/i.test(raw)) {
++          let depth = 1;
++          let endIdx = i + 1;
++          const inner: MdastNode[] = [];
++          while (endIdx < nodes.length && depth > 0) {
++            const candidate = nodes[endIdx];
++            if (candidate?.type === 'html') {
++              const candRaw = (candidate.value ?? '').trim();
++              if (/^<details(?:\s+[^>]*)?>/i.test(candRaw) && !/<\/details>$/i.test(candRaw)) {
++                depth += 1;
++              } else if (/^<\/details>$/i.test(candRaw)) {
++                depth -= 1;
++                if (depth === 0) break;
++              }
++            }
++            if (candidate) inner.push(candidate);
++            endIdx += 1;
++          }
++          blocks.push(renderDetailsBlock(raw, inner, ctx, `details-${String(idx)}`));
++          i = endIdx + 1;
++          continue;
++        }
++        blocks.push(
++          <p key={`raw-${String(idx)}`} className="safe-md__p">
++            {node.value ?? ''}
++          </p>,
++        );
++        break;
+       }
+-    } else if (inCodeBlock) {
+-      codeLines.push(line);
+-    } else {
+-      textLines.push(line);
++
++      default:
++        break;
+     }
++
++    i += 1;
+   }
+ 
+-  if (inCodeBlock) {
+-    blocks.push(
+-      <pre key={`code-${String(blockIdx++)}`} className="safe-md__code-block">
+-        <code className={codeLang ? `language-${codeLang}` : undefined}>
+-          {codeLines.join('\n')}
+-        </code>
+-      </pre>,
+-    );
+-  } else {
+-    flushTextLines();
++  return blocks;
++}
++
++export function SafeMarkdownPreview({
++  markdown,
++  className = 'safe-md-preview',
++}: SafeMarkdownPreviewProps): JSX.Element {
++  if (customRenderer) {
++    const customResult = customRenderer(markdown);
++    if (customResult !== null && customResult !== undefined) {
++      return <div className={className}>{customResult}</div>;
++    }
+   }
+ 
++  const normalized = markdown.replace(/\r\n/g, '\n');
++  const tree = remarkProcessor.parse(normalized) as unknown as MdastNode;
++  const ctx: RenderContext = { blockIdx: 0, svgIdx: 0 };
++  const blocks = renderBlockNodes(tree.children ?? [], ctx);
++
+   return <div className={className}>{blocks}</div>;
+ }
+diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
+index 057a5c70..11377806 100644
+--- a/kanban/web/src/features/activity/activity.css
++++ b/kanban/web/src/features/activity/activity.css
+@@ -885,3 +885,130 @@
+ .safe-md__h4 { font-size: 0.9375rem; }
+ .safe-md__h5 { font-size: 0.875rem; }
+ .safe-md__h6 { font-size: 0.8125rem; }
++
++/* GFM Tables (KAN-579) - CSP-safe data-align attributes */
++.safe-md__table-wrap {
++  width: 100%;
++  max-width: 100%;
++  overflow-x: auto;
++  margin: 10px 0;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++}
++
++.safe-md__table {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: 13px;
++  line-height: 1.45;
++}
++
++.safe-md__th,
++.safe-md__td {
++  padding: 8px 12px;
++  border-bottom: 1px solid var(--border-subtle);
++  border-right: 1px solid var(--border-subtle);
++  text-align: left;
++  vertical-align: top;
++  word-break: normal;
++  overflow-wrap: break-word;
++}
++
++.safe-md__th:last-child,
++.safe-md__td:last-child {
++  border-right: none;
++}
++
++.safe-md__table tbody tr:last-child .safe-md__td {
++  border-bottom: none;
++}
++
++.safe-md__th {
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  font-weight: 600;
++}
++
++.safe-md__td {
++  color: var(--fg-secondary);
++}
++
++.safe-md__th[data-align="left"],
++.safe-md__td[data-align="left"] {
++  text-align: left;
++}
++
++.safe-md__th[data-align="center"],
++.safe-md__td[data-align="center"] {
++  text-align: center;
++}
++
++.safe-md__th[data-align="right"],
++.safe-md__td[data-align="right"] {
++  text-align: right;
++}
++
++/* GFM Blockquotes, Task Lists, HR, Strikethrough, Details */
++.safe-md__blockquote {
++  margin: 8px 0;
++  padding: 6px 12px;
++  border-left: 3px solid var(--accent-primary);
++  background: var(--bg-surface-raised);
++  border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
++  color: var(--fg-secondary);
++}
++
++.safe-md__li {
++  margin: 3px 0;
++}
++
++.safe-md__task-item {
++  list-style: none;
++  display: flex;
++  align-items: flex-start;
++  gap: 8px;
++  margin-left: -18px;
++}
++
++.safe-md__task-checkbox {
++  margin-top: 3px;
++  accent-color: var(--accent-primary);
++  cursor: default;
++}
++
++.safe-md__task-label {
++  flex: 1 1 auto;
++  min-width: 0;
++}
++
++.safe-md__hr {
++  border: 0;
++  border-top: 1px solid var(--border-subtle);
++  margin: 12px 0;
++}
++
++.safe-md__del {
++  text-decoration: line-through;
++  color: var(--fg-muted);
++}
++
++.safe-md__details {
++  margin: 8px 0;
++  padding: 8px 12px;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  background: var(--bg-surface-raised);
++}
++
++.safe-md__summary {
++  cursor: pointer;
++  font-weight: 600;
++  color: var(--fg-primary);
++  user-select: none;
++}
++
++.safe-md__details-body {
++  margin-top: 8px;
++  padding-top: 8px;
++  border-top: 1px solid var(--border-subtle);
++}
+diff --git a/kanban/web/src/features/custom-fields/CustomFieldValue.tsx b/kanban/web/src/features/custom-fields/CustomFieldValue.tsx
+index d98fd898..41a9c6ff 100644
+--- a/kanban/web/src/features/custom-fields/CustomFieldValue.tsx
++++ b/kanban/web/src/features/custom-fields/CustomFieldValue.tsx
+@@ -4,6 +4,7 @@
+ import type { JSX, ReactNode } from 'react';
+ import React from 'react';
+ import type { OutputFormatType } from './api';
++import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+ 
+ export interface CustomFieldValueProps {
+   format: OutputFormatType;
+@@ -38,85 +39,20 @@ function safeString(val: unknown): string {
+ }
+ 
+ /**
+- * Pure React tokenizer to render markdown without dangerouslySetInnerHTML.
+- * Strips raw HTML tags and images, supporting basic bold, italic, and inline code.
++ * Pure React GFM renderer for markdown_snippet without dangerouslySetInnerHTML.
++ * Strips raw HTML tags and images, then delegates to SafeMarkdownPreview.
+  */
+ function renderSafeMarkdownSnippet(text: string): ReactNode {
+-  // Strip <img ...> and raw HTML tags
+   const sanitized = text
+     .replace(/<img[^>]*>/gi, '')
+     .replace(/<[^>]+>/g, '')
+     .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+ 
+-  const lines = sanitized.split('\n');
+-
+   return (
+-    <div className="custom-field-markdown-snippet">
+-      {lines.map((line, lineIdx) => {
+-        if (!line.trim()) {
+-          return <div key={`line-${String(lineIdx)}`} className="custom-field-markdown-empty" />;
+-        }
+-
+-        // Tokenize inline bold, italic, code
+-        const tokens: ReactNode[] = [];
+-        let remaining = line;
+-        let tokenKey = 0;
+-
+-        while (remaining.length > 0) {
+-          // Bold **text**
+-          const boldMatch = /^\*\*([^*]+)\*\*/.exec(remaining);
+-          if (boldMatch) {
+-            tokens.push(
+-              <strong key={`b-${String(tokenKey++)}`}>{boldMatch[1]}</strong>,
+-            );
+-            remaining = remaining.slice(boldMatch[0].length);
+-            continue;
+-          }
+-
+-          // Inline code `code`
+-          const codeMatch = /^`([^`]+)`/.exec(remaining);
+-          if (codeMatch) {
+-            tokens.push(
+-              <code key={`c-${String(tokenKey++)}`} className="custom-field-mono">
+-                {codeMatch[1]}
+-              </code>,
+-            );
+-            remaining = remaining.slice(codeMatch[0].length);
+-            continue;
+-          }
+-
+-          // Italic *text*
+-          const italicMatch = /^\*([^*]+)\*/.exec(remaining);
+-          if (italicMatch) {
+-            tokens.push(
+-              <em key={`i-${String(tokenKey++)}`}>{italicMatch[1]}</em>,
+-            );
+-            remaining = remaining.slice(italicMatch[0].length);
+-            continue;
+-          }
+-
+-          // Plain text up to next special char
+-          const nextSpecial = remaining.search(/[*`]/);
+-          if (nextSpecial === -1) {
+-            tokens.push(remaining);
+-            break;
+-          } else if (nextSpecial === 0) {
+-            // Stray asterisk or backtick
+-            tokens.push(remaining[0]);
+-            remaining = remaining.slice(1);
+-          } else {
+-            tokens.push(remaining.slice(0, nextSpecial));
+-            remaining = remaining.slice(nextSpecial);
+-          }
+-        }
+-
+-        return (
+-          <p key={`p-${String(lineIdx)}`} className="custom-field-markdown-p">
+-            {tokens}
+-          </p>
+-        );
+-      })}
+-    </div>
++    <SafeMarkdownPreview
++      markdown={sanitized}
++      className="custom-field-markdown-snippet"
++    />
+   );
+ }
+ 
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+index c214f141..4c87bbd0 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+@@ -42,6 +42,36 @@
+   scroll-margin-top: 5rem;
+ }
+ 
++.kb-doc-h4,
++.kb-doc-h5,
++.kb-doc-h6 {
++  font-weight: 600;
++  line-height: 1.4;
++  margin-top: 1.25rem;
++  margin-bottom: 0.5rem;
++  color: var(--fg-primary);
++  scroll-margin-top: 5rem;
++}
++
++.kb-doc-h4 { font-size: 1rem; }
++.kb-doc-h5 { font-size: 0.9375rem; }
++.kb-doc-h6 { font-size: 0.875rem; }
++
++.kb-doc-th[data-align="left"],
++.kb-doc-td[data-align="left"] {
++  text-align: left;
++}
++
++.kb-doc-th[data-align="center"],
++.kb-doc-td[data-align="center"] {
++  text-align: center;
++}
++
++.kb-doc-th[data-align="right"],
++.kb-doc-td[data-align="right"] {
++  text-align: right;
++}
++
+ .kb-doc-anchor-link {
+   color: var(--fg-muted);
+   text-decoration: none;
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+index 6989ef06..13abec9d 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+@@ -193,6 +193,60 @@ export function renderInlineMarkdown(
+   return nodes;
+ }
+ 
++function splitTableCells(line: string): string[] {
++  const trimmed = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
++  const cells: string[] = [];
++  let current = '';
++  let inCode = false;
++  let codeFenceLen = 0;
++
++  for (let i = 0; i < trimmed.length; i += 1) {
++    const ch = trimmed[i];
++    if (ch === '\\' && trimmed[i + 1] === '|') {
++      current += '|';
++      i += 1;
++      continue;
++    }
++    if (ch === '`') {
++      let run = 1;
++      while (trimmed[i + run] === '`') {
++        run += 1;
++      }
++      if (!inCode) {
++        inCode = true;
++        codeFenceLen = run;
++      } else if (run === codeFenceLen) {
++        inCode = false;
++        codeFenceLen = 0;
++      }
++      current += trimmed.slice(i, i + run);
++      i += run - 1;
++      continue;
++    }
++    if (ch === '|' && !inCode) {
++      cells.push(current.trim());
++      current = '';
++      continue;
++    }
++    current += ch ?? '';
++  }
++  cells.push(current.trim());
++  return cells;
++}
++
++function parseTableAlignments(separatorLine: string | undefined): ('left' | 'center' | 'right' | undefined)[] {
++  if (!separatorLine) return [];
++  return splitTableCells(separatorLine).map((cell) => {
++    const t = cell.trim();
++    const left = t.startsWith(':');
++    const right = t.endsWith(':');
++    if (left && right) return 'center';
++    if (right) return 'right';
++    if (left) return 'left';
++    return undefined;
++  });
++}
++
+ function parseMarkdownTable(
+   lines: string[],
+   keyPrefix: string,
+@@ -203,18 +257,10 @@ function parseMarkdownTable(
+   /* v8 ignore next */
+   const headerLine = lines[0];
+   if (!headerLine) return null;
++  const alignments = parseTableAlignments(lines[1]);
+   const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
+ 
+-  const splitCells = (line: string): string[] => {
+-    return line
+-      .trim()
+-      .replace(/^\|/, '')
+-      .replace(/\|$/, '')
+-      .split('|')
+-      .map((c) => c.trim());
+-  };
+-
+-  const headers = splitCells(headerLine);
++  const headers = splitTableCells(headerLine);
+ 
+   return (
+     <div key={keyPrefix} className="kb-doc-table-container">
+@@ -222,7 +268,7 @@ function parseMarkdownTable(
+         <thead>
+           <tr className="kb-doc-tr">
+             {headers.map((h, i) => (
+-              <th key={`th-${String(i)}`} className="kb-doc-th">
++              <th key={`th-${String(i)}`} className="kb-doc-th" data-align={alignments[i]}>
+                 {renderInlineMarkdown(
+                   h,
+                   `${keyPrefix}-th-${String(i)}`,
+@@ -235,11 +281,15 @@ function parseMarkdownTable(
+         </thead>
+         <tbody>
+           {bodyLines.map((b, rowIdx) => {
+-            const cells = splitCells(b);
++            const cells = splitTableCells(b);
+             return (
+               <tr key={`tr-${String(rowIdx)}`} className="kb-doc-tr">
+                 {cells.map((cell, colIdx) => (
+-                  <td key={`td-${String(rowIdx)}-${String(colIdx)}`} className="kb-doc-td">
++                  <td
++                    key={`td-${String(rowIdx)}-${String(colIdx)}`}
++                    className="kb-doc-td"
++                    data-align={alignments[colIdx]}
++                  >
+                     {renderInlineMarkdown(
+                       cell,
+                       `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
+@@ -338,37 +388,63 @@ export function DocMarkdownViewer({
+     listLines = [];
+     isNumberedList = false;
+ 
+-    if (numbered) {
+-      blocks.push(
+-        <ol key={`ol-${String(blockIdx++)}`} className="kb-doc-ol">
+-          {currentLines.map((l, i) => (
+-            <li key={`li-${String(i)}`} className="kb-doc-li">
+-              {renderInlineMarkdown(
+-                l.trim().replace(/^\d+\.\s*/, ''),
+-                `ol-${String(blockIdx)}-${String(i)}`,
+-                onNavigateSection,
+-                onNavigateDoc,
+-              )}
+-            </li>
+-          ))}
+-        </ol>,
+-      );
+-    } else {
+-      blocks.push(
+-        <ul key={`ul-${String(blockIdx++)}`} className="kb-doc-ul">
+-          {currentLines.map((l, i) => (
+-            <li key={`li-${String(i)}`} className="kb-doc-li">
++    interface ListEntry {
++      indent: number;
++      ordered: boolean;
++      text: string;
++      children: ListEntry[];
++    }
++
++    const parsed: ListEntry[] = currentLines.map((raw) => {
++      const indentMatch = /^(\s*)/.exec(raw);
++      const indent = indentMatch?.[1]?.length ?? 0;
++      const t = raw.trim();
++      const ordered = /^\d+\.\s/.test(t);
++      const text = ordered ? t.replace(/^\d+\.\s*/, '') : t.replace(/^[-*]\s*/, '');
++      return { indent, ordered, text, children: [] };
++    });
++
++    const roots: ListEntry[] = [];
++    const stack: ListEntry[] = [];
++    for (const entry of parsed) {
++      while (stack.length > 0 && (stack[stack.length - 1]?.indent ?? 0) >= entry.indent) {
++        stack.pop();
++      }
++      const parent = stack[stack.length - 1];
++      if (parent) {
++        parent.children.push(entry);
++      } else {
++        roots.push(entry);
++      }
++      stack.push(entry);
++    }
++
++    const renderListTree = (entries: ListEntry[], ordered: boolean, prefix: string): JSX.Element => {
++      const Tag = ordered ? 'ol' : 'ul';
++      const cls = ordered ? 'kb-doc-ol' : 'kb-doc-ul';
++      return (
++        <Tag key={prefix} className={cls}>
++          {entries.map((entry, idx) => (
++            <li key={`${prefix}-li-${String(idx)}`} className="kb-doc-li">
+               {renderInlineMarkdown(
+-                l.trim().replace(/^[-*]\s*/, ''),
+-                `ul-${String(blockIdx)}-${String(i)}`,
++                entry.text,
++                `${prefix}-${String(idx)}`,
+                 onNavigateSection,
+                 onNavigateDoc,
+               )}
++              {entry.children.length > 0 &&
++                renderListTree(
++                  entry.children,
++                  entry.children[0]?.ordered ?? false,
++                  `${prefix}-${String(idx)}-sub`,
++                )}
+             </li>
+           ))}
+-        </ul>,
++        </Tag>
+       );
+-    }
++    };
++
++    blocks.push(renderListTree(roots, numbered, `${numbered ? 'ol' : 'ul'}-${String(blockIdx++)}`));
+   };
+ 
+   const flushAll = (): void => {
+@@ -615,6 +691,38 @@ export function DocMarkdownViewer({
+       continue;
+     }
+ 
++    const h5Match = /^#####\s+(.+)$/.exec(trimmed);
++    if (h5Match?.[1] !== undefined) {
++      flushAll();
++      const rawTitle = h5Match[1]
++        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
++        .replace(/\s*\(`#[^`]+`\)$/, '')
++        .trim();
++      const headingId = slugifyAnchor(rawTitle);
++      blocks.push(
++        <h5 key={`h5-${String(blockIdx++)}`} id={headingId} className="kb-doc-h5">
++          {renderInlineMarkdown(rawTitle, `h5-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
++        </h5>,
++      );
++      continue;
++    }
++
++    const h6Match = /^######\s+(.+)$/.exec(trimmed);
++    if (h6Match?.[1] !== undefined) {
++      flushAll();
++      const rawTitle = h6Match[1]
++        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
++        .replace(/\s*\(`#[^`]+`\)$/, '')
++        .trim();
++      const headingId = slugifyAnchor(rawTitle);
++      blocks.push(
++        <h6 key={`h6-${String(blockIdx++)}`} id={headingId} className="kb-doc-h6">
++          {renderInlineMarkdown(rawTitle, `h6-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
++        </h6>,
++      );
++      continue;
++    }
++
+     // Lists
+     const isBulletItem = trimmed.startsWith('- ') || trimmed.startsWith('* ');
+     const isNumberItem = /^\d+\.\s/.test(trimmed);
+@@ -624,7 +732,7 @@ export function DocMarkdownViewer({
+       if (listLines.length === 0) {
+         isNumberedList = isNumberItem;
+       }
+-      listLines.push(trimmed);
++      listLines.push(line);
+       continue;
+     } else if (listLines.length > 0) {
+       flushList();
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index 01a3d4f1..57983739 100644
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@ -2093,5 +2093,30 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+         unmount();
+       }
+     });
++    it('renders escaped pipes, inline-code pipes, table alignment, h5/h6, and nested lists in DocMarkdownViewer', () => {
++      const md = [
++        '##### Heading Five',
++        '###### Heading Six',
++        '',
++        '| Left | Center | Right |',
++        '| :--- | :---: | ---: |',
++        '| `a | b` | Escaped \\| Pipe | 42 |',
++        '',
++        '- Parent item',
++        '  - Nested bullet',
++        '  1. Nested ordered',
++      ].join('\n');
++      const { container } = render(<DocMarkdownViewer content={md} />);
++      expect(container.querySelector('h5')?.textContent).toBe('Heading Five');
++      expect(container.querySelector('h6')?.textContent).toBe('Heading Six');
++      const ths = container.querySelectorAll('th');
++      expect(ths[0]?.getAttribute('data-align')).toBe('left');
++      expect(ths[1]?.getAttribute('data-align')).toBe('center');
++      expect(ths[2]?.getAttribute('data-align')).toBe('right');
++      expect(container.querySelectorAll('td')).toHaveLength(3);
++      expect(container.textContent).toContain('a | b');
++      expect(container.textContent).toContain('Escaped | Pipe');
++      expect(container.querySelector('ul ul')).not.toBeNull();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx b/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
+index b81e1aec..a482ee37 100644
+--- a/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
++++ b/kanban/web/src/features/docs/OutlineAndVersionsRail.test.tsx
+@@ -125,7 +125,9 @@ def foo(): pass
+   });
+ 
+   it('strips inline markdown from heading texts properly', () => {
+-    expect(stripInlineMarkdown('**Bold** [link](url) and `code`')).toBe('Bold link and code');
++    expect(stripInlineMarkdown('**Bold** [link](url) and `code` _ital_ <span>tag</span>')).toBe(
++      'Bold link and code ital tag',
++    );
+   });
+ 
+   it('renders outline headings and linked work items', () => {
+@@ -188,6 +190,10 @@ def foo(): pass
+ 
+     expect(screen.getByTestId('version-preview-body').textContent).toContain('v5 content');
+ 
++    // Switch to Rendered Preview tab
++    fireEvent.click(screen.getByTestId('version-view-preview-tab'));
++    expect(screen.getByTestId('version-preview-rendered').textContent).toContain('v5 content');
++
+     // Click Restore v5
+     fireEvent.click(screen.getByTestId('restore-v5-btn'));
+ 
+diff --git a/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx b/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
+index 30a0903d..746fbf39 100644
+--- a/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
++++ b/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
+@@ -19,6 +19,7 @@ import {
+   createLink,
+   type PageResponse,
+ } from './docsApi';
++import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+ import './DocsWorkspaceView.css';
+ 
+ export interface OutlineAndVersionsRailProps {
+@@ -48,10 +49,12 @@ const SPACES_RE = /[\s-]+/g;
+ 
+ /** Clean inline markdown from heading */
+ export function stripInlineMarkdown(raw: string): string {
+-  let cleaned = raw.replace(LINK_IMAGE_RE, (_, alt?: string, text?: string) => alt ?? text ?? '');
++  let cleaned = raw.replace(/<[^>]+>/g, '');
++  cleaned = cleaned.replace(LINK_IMAGE_RE, (_, alt?: string, text?: string) => alt ?? text ?? '');
+   cleaned = cleaned.replace(INLINE_CODE_RE, '$1');
+   cleaned = cleaned.replace(BOLD_ITALIC_RE, '$2');
+   cleaned = cleaned.replace(STRIKE_RE, '$1');
++  cleaned = cleaned.replace(/\\([\\`*_{}[\]()#+\-.!|])/g, '$1');
+   return cleaned.trim();
+ }
+ 
+@@ -238,7 +241,7 @@ export function OutlineAndVersionsRail({
+   };
+   const [activeHeadingAnchor, setActiveHeadingAnchor] = useState<string | null>(null);
+   const [selectedVersionSeq, setSelectedVersionSeq] = useState<number | null>(null);
+-  const [versionViewMode, setVersionViewMode] = useState<'diff' | 'raw'>('diff');
++  const [versionViewMode, setVersionViewMode] = useState<'diff' | 'preview' | 'raw'>('diff');
+ 
+   // Link picker state
+   const [isLinkPickerOpen, setIsLinkPickerOpen] = useState(false);
+@@ -703,7 +706,7 @@ export function OutlineAndVersionsRail({
+                 </button>
+               </div>
+ 
+-              {/* Diff vs Raw Toggle */}
++              {/* Diff vs Preview vs Raw Toggle */}
+               <div className="docs-version-view-mode-toggle" role="tablist" aria-label="Version View Mode">
+                 <button
+                   type="button"
+@@ -717,6 +720,18 @@ export function OutlineAndVersionsRail({
+                 >
+                   Diff vs Current
+                 </button>
++                <button
++                  type="button"
++                  role="tab"
++                  aria-selected={versionViewMode === 'preview'}
++                  className={`docs-version-view-btn ${versionViewMode === 'preview' ? 'docs-version-view-btn--active' : ''}`}
++                  onClick={() => {
++                    setVersionViewMode('preview');
++                  }}
++                  data-testid="version-view-preview-tab"
++                >
++                  Preview
++                </button>
+                 <button
+                   type="button"
+                   role="tab"
+@@ -753,8 +768,14 @@ export function OutlineAndVersionsRail({
+                 </div>
+               )}
+ 
++              {versionViewMode === 'preview' && (
++                <div className="docs-version-preview__rendered" data-testid="version-preview-rendered">
++                  <SafeMarkdownPreview markdown={selectedVersion.body_markdown} />
++                </div>
++              )}
++
+               <pre
+-                className={`docs-version-preview__body mono ${versionViewMode === 'diff' ? 'sr-only' : ''}`}
++                className={`docs-version-preview__body mono ${versionViewMode !== 'raw' ? 'sr-only' : ''}`}
+                 data-testid="version-preview-body"
+               >
+                 {selectedVersion.body_markdown}
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index 1c16fb8d..fb252eea 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -94,7 +94,6 @@
+ }
+ 
+ .surface__description {
+-  white-space: pre-wrap;
+   word-break: break-word;
+   color: var(--fg-primary);
+   outline: none;
+diff --git a/kanban/web/src/features/reports/ReportExportModal.tsx b/kanban/web/src/features/reports/ReportExportModal.tsx
+index 8e3e4e98..a72ece8c 100644
+--- a/kanban/web/src/features/reports/ReportExportModal.tsx
++++ b/kanban/web/src/features/reports/ReportExportModal.tsx
+@@ -22,6 +22,7 @@ import {
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import { ReportTemplateStudioModal } from './ReportTemplateStudioModal';
++import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -397,7 +398,10 @@ export function ReportExportModal({
+             {/* Live Preview Container */}
+             {previewContent && (
+               <div className="reports-preview-container" data-testid="reports-preview-pane">
+-                <pre className="reports-preview-content">{previewContent}</pre>
++                <SafeMarkdownPreview
++                  markdown={previewContent}
++                  className="reports-preview-content"
++                />
+               </div>
+             )}
+           </div>
+diff --git a/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx b/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx
+index 09ec516a..514b6926 100644
+--- a/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx
++++ b/kanban/web/src/features/stickies/StickyPromotePreviewModal.test.tsx
+@@ -98,6 +98,12 @@ describe('StickyPromotePreviewModal', () => {
+     const markdownArea = screen.getByTestId<HTMLTextAreaElement>('promote-modal-markdown');
+     expect(markdownArea.value).toContain('```mermaid');
+ 
++    // Toggle to Rendered Preview tab and verify SafeMarkdownPreview renders
++    fireEvent.click(screen.getByTestId('promote-modal-preview-tab'));
++    expect(screen.getByTestId('promote-modal-rendered-preview')).toBeDefined();
++    expect(screen.getByTestId('mermaid-block')).toBeDefined();
++    fireEvent.click(screen.getByTestId('promote-modal-edit-tab'));
++
+     // Validates ACL notice & warnings
+     expect(screen.getByTestId('promote-modal-acl').textContent).toContain('All 3 explicit ACL grant(s)');
+     expect(screen.getByTestId('promote-modal-warnings').textContent).toContain('Large payload preview generated');
+@@ -185,6 +191,12 @@ describe('StickyPromotePreviewModal', () => {
+ 
+     const markdownArea = screen.getByTestId<HTMLTextAreaElement>('promote-modal-markdown');
+     expect(markdownArea.value).toContain('```mermaid');
++
++    // Toggle to Rendered Preview tab and verify SafeMarkdownPreview renders
++    fireEvent.click(screen.getByTestId('promote-modal-preview-tab'));
++    expect(screen.getByTestId('promote-modal-rendered-preview')).toBeDefined();
++    expect(screen.getByTestId('mermaid-block')).toBeDefined();
++    fireEvent.click(screen.getByTestId('promote-modal-edit-tab'));
+     expect(markdownArea.value).toContain('Start[Start] --> Process[Process]');
+   });
+ 
+diff --git a/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx b/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
+index 492dc265..ce0cc2d9 100644
+--- a/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
++++ b/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
+@@ -5,6 +5,7 @@
+ 
+ import React, { useState, useEffect, type JSX, type SyntheticEvent } from 'react';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+ import {
+   previewStickyPromotion,
+   type StickyItem,
+@@ -48,6 +49,7 @@ export function StickyPromotePreviewModal({
+   const [originalSha, setOriginalSha] = useState<string | undefined>(sticky.body_sha256);
+   const [warnings, setWarnings] = useState<string[]>([]);
+   const [directAclCount, setDirectAclCount] = useState<number>(0);
++  const [bodyMode, setBodyMode] = useState<'edit' | 'preview'>('edit');
+ 
+   const backdropDismissProps = useBackdropDismiss(onClose, {
+     enabled: isOpen,
+@@ -216,17 +218,47 @@ export function StickyPromotePreviewModal({
+ 
+             {/* Markdown Body Preview / Editor */}
+             <div className="sticky-promote-modal__field">
+-              <label htmlFor="promote-doc-markdown" className="sticky-promote-modal__label">
+-                Structured Markdown & Mermaid Preview
+-              </label>
+-              <textarea
+-                id="promote-doc-markdown"
+-                className="sticky-promote-modal__textarea mono"
+-                value={markdownBody}
+-                onChange={(e) => { setMarkdownBody(e.target.value); }}
+-                rows={10}
+-                data-testid="promote-modal-markdown"
+-              />
++              <div className="sticky-promote-modal__label-row">
++                <label htmlFor="promote-doc-markdown" className="sticky-promote-modal__label">
++                  Structured Markdown & Mermaid Preview
++                </label>
++                <div className="sticky-promote-modal__mode-tabs" role="tablist" aria-label="Body Mode">
++                  <button
++                    type="button"
++                    role="tab"
++                    aria-selected={bodyMode === 'edit'}
++                    className={`sticky-promote-modal__mode-tab ${bodyMode === 'edit' ? 'sticky-promote-modal__mode-tab--active' : ''}`}
++                    onClick={() => { setBodyMode('edit'); }}
++                    data-testid="promote-modal-edit-tab"
++                  >
++                    Edit Markdown
++                  </button>
++                  <button
++                    type="button"
++                    role="tab"
++                    aria-selected={bodyMode === 'preview'}
++                    className={`sticky-promote-modal__mode-tab ${bodyMode === 'preview' ? 'sticky-promote-modal__mode-tab--active' : ''}`}
++                    onClick={() => { setBodyMode('preview'); }}
++                    data-testid="promote-modal-preview-tab"
++                  >
++                    Rendered Preview
++                  </button>
++                </div>
++              </div>
++              {bodyMode === 'edit' ? (
++                <textarea
++                  id="promote-doc-markdown"
++                  className="sticky-promote-modal__textarea mono"
++                  value={markdownBody}
++                  onChange={(e) => { setMarkdownBody(e.target.value); }}
++                  rows={10}
++                  data-testid="promote-modal-markdown"
++                />
++              ) : (
++                <div className="sticky-promote-modal__rendered-preview" data-testid="promote-modal-rendered-preview">
++                  <SafeMarkdownPreview markdown={markdownBody} />
++                </div>
++              )}
+             </div>
+ 
+             <footer className="sticky-promote-modal__footer">

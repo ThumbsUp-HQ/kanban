@@ -98,6 +98,12 @@ describe('StickyPromotePreviewModal', () => {
     const markdownArea = screen.getByTestId<HTMLTextAreaElement>('promote-modal-markdown');
     expect(markdownArea.value).toContain('```mermaid');
 
+    // Toggle to Rendered Preview tab and verify SafeMarkdownPreview renders
+    fireEvent.click(screen.getByTestId('promote-modal-preview-tab'));
+    expect(screen.getByTestId('promote-modal-rendered-preview')).toBeDefined();
+    expect(screen.getByTestId('mermaid-block')).toBeDefined();
+    fireEvent.click(screen.getByTestId('promote-modal-edit-tab'));
+
     // Validates ACL notice & warnings
     expect(screen.getByTestId('promote-modal-acl').textContent).toContain('All 3 explicit ACL grant(s)');
     expect(screen.getByTestId('promote-modal-warnings').textContent).toContain('Large payload preview generated');
@@ -185,6 +191,12 @@ describe('StickyPromotePreviewModal', () => {
 
     const markdownArea = screen.getByTestId<HTMLTextAreaElement>('promote-modal-markdown');
     expect(markdownArea.value).toContain('```mermaid');
+
+    // Toggle to Rendered Preview tab and verify SafeMarkdownPreview renders
+    fireEvent.click(screen.getByTestId('promote-modal-preview-tab'));
+    expect(screen.getByTestId('promote-modal-rendered-preview')).toBeDefined();
+    expect(screen.getByTestId('mermaid-block')).toBeDefined();
+    fireEvent.click(screen.getByTestId('promote-modal-edit-tab'));
     expect(markdownArea.value).toContain('Start[Start] --> Process[Process]');
   });
 
