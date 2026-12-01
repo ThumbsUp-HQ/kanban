@@ -220,7 +220,7 @@ class NsjailCLISubprocessRunner:
             duration_ms=duration_ms,
         )
 
-    async def _exec_process(  # noqa: C901
+    async def _exec_process(  # noqa: C901, PLR0915
         self,
         argv: list[str],
         *,

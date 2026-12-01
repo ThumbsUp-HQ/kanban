@@ -1,280 +1,228 @@
+diff --git a/agent/gates/worker.py b/agent/gates/worker.py
+index 4f890921..ed0d2df6 100644
+--- a/agent/gates/worker.py
++++ b/agent/gates/worker.py
+@@ -243,7 +243,33 @@ class GateWorker:
+         mcp_urls = getattr(event, "mcp_urls", None) or payload.get("mcp_urls")
+         return execution, issue, agent_def, repo_context, mcp_urls
+ 
+-    async def handle_dispatch(self, event: object) -> None:  # noqa: C901
++    async def _persist_ctx_transcript(  # noqa: PLR0913
++        self,
++        execution_id: Any,  # noqa: ANN401
++        hook_id: Any,  # noqa: ANN401
++        ctx: Any,  # noqa: ANN401
++        outcome_status: str,
++        *,
++        is_partial: bool,
++        error_code: str | None = None,
++        force_outcome: bool = False,
++    ) -> None:
++        tc = getattr(ctx, "transcript_collector", None)
++        if tc is None:
++            return
++        if force_outcome or tc.outcome_status == "running":
++            tc.set_outcome(outcome_status, is_partial=is_partial, error_code=error_code)
++        await self._invoke_coordinator(
++            "record_transcript",
++            execution_id,
++            hook_id,
++            tc.to_persisted_fields(
++                ephemeral_token=getattr(ctx, "ephemeral_token", None),
++                verdict_nonce=getattr(ctx, "verdict_nonce", None),
++            ),
++        )
++
++    async def handle_dispatch(self, event: object) -> None:  # noqa: C901, PLR0915
+         """Handle a single workflow.gate.dispatch event."""
+         payload: dict[str, Any] = (
+             event
+@@ -310,91 +336,64 @@ class GateWorker:
+                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
+                     raw_output = await harness.run(ctx, agent_def)
+             except (TimeoutError, ProviderTimeout):
+-                if getattr(ctx, "transcript_collector", None) is not None:
+-                    tc = ctx.transcript_collector
+-                    if tc.outcome_status == "running":
+-                        tc.set_outcome("timed_out", is_partial=True, error_code="GATE_TIMEOUT")
+-                    await self._invoke_coordinator(
+-                        "record_transcript",
+-                        execution_id,
+-                        hook_id,
+-                        tc.to_persisted_fields(
+-                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+-                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+-                        ),
+-                    )
++                await self._persist_ctx_transcript(
++                    execution_id,
++                    hook_id,
++                    ctx,
++                    "timed_out",
++                    is_partial=True,
++                    error_code="GATE_TIMEOUT",
++                )
+                 await self._record_failure(execution_id, hook_id, "GATE_TIMEOUT")
+                 return
+             except Exception as exc:  # noqa: BLE001
+-                if getattr(ctx, "transcript_collector", None) is not None:
+-                    tc = ctx.transcript_collector
+-                    if tc.outcome_status == "running":
+-                        tc.set_outcome(
+-                            "error",
+-                            is_partial=True,
+-                            error_code=getattr(exc, "code", type(exc).__name__),
+-                        )
+-                    await self._invoke_coordinator(
+-                        "record_transcript",
+-                        execution_id,
+-                        hook_id,
+-                        tc.to_persisted_fields(
+-                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+-                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+-                        ),
+-                    )
++                await self._persist_ctx_transcript(
++                    execution_id,
++                    hook_id,
++                    ctx,
++                    "error",
++                    is_partial=True,
++                    error_code=getattr(exc, "code", type(exc).__name__),
++                )
+                 await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
+                 return
+ 
+             try:
+                 result = parse_verdict_output(raw_output, ctx)
+-                if getattr(ctx, "transcript_collector", None) is not None:
+-                    tc = ctx.transcript_collector
+-                    tc.set_outcome(
+-                        "approved" if result.decision.decision == "approve" else "rejected",
+-                        is_partial=False,
+-                    )
+-                    await self._invoke_coordinator(
+-                        "record_transcript",
+-                        execution_id,
+-                        hook_id,
+-                        tc.to_persisted_fields(
+-                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+-                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+-                        ),
+-                    )
++                await self._persist_ctx_transcript(
++                    execution_id,
++                    hook_id,
++                    ctx,
++                    "approved" if result.decision.decision == "approve" else "rejected",
++                    is_partial=False,
++                    force_outcome=True,
++                )
+                 await self._invoke_coordinator(
+                     "record_decision", execution_id, hook_id, result.decision
+                 )
+             except VerdictParseError as exc:
+-                if getattr(ctx, "transcript_collector", None) is not None:
+-                    tc = ctx.transcript_collector
+-                    tc.set_outcome("error", is_partial=True, error_code=exc.code)
+-                    await self._invoke_coordinator(
+-                        "record_transcript",
+-                        execution_id,
+-                        hook_id,
+-                        tc.to_persisted_fields(
+-                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+-                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+-                        ),
+-                    )
++                await self._persist_ctx_transcript(
++                    execution_id,
++                    hook_id,
++                    ctx,
++                    "error",
++                    is_partial=True,
++                    error_code=exc.code,
++                    force_outcome=True,
++                )
+                 await self._record_failure(
+                     execution_id, hook_id, exc.code, exc, legacy_append=False
+                 )
+             except Exception as exc:  # noqa: BLE001
+-                if getattr(ctx, "transcript_collector", None) is not None:
+-                    tc = ctx.transcript_collector
+-                    tc.set_outcome("error", is_partial=True, error_code="VERDICT_MALFORMED")
+-                    await self._invoke_coordinator(
+-                        "record_transcript",
+-                        execution_id,
+-                        hook_id,
+-                        tc.to_persisted_fields(
+-                            ephemeral_token=getattr(ctx, "ephemeral_token", None),
+-                            verdict_nonce=getattr(ctx, "verdict_nonce", None),
+-                        ),
+-                    )
++                await self._persist_ctx_transcript(
++                    execution_id,
++                    hook_id,
++                    ctx,
++                    "error",
++                    is_partial=True,
++                    error_code="VERDICT_MALFORMED",
++                    force_outcome=True,
++                )
+                 await self._record_failure(execution_id, hook_id, "VERDICT_MALFORMED", exc)
+         finally:
+             if ctx is not None:
+diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
+index 48d7a4be..a0c3e02d 100644
+--- a/agent/harnesses/in_app_sdk.py
++++ b/agent/harnesses/in_app_sdk.py
+@@ -508,7 +508,7 @@ class InAppSdkHarness:
+                     )
+                     if collector is not None:
+                         collector.record_tool_call(
+-                            call_id=call.id,
++                            call_id=call.id or f"call-{_turn + 1}",
+                             turn_index=_turn + 1,
+                             tool_name=call.name,
+                             args=red_args,
+@@ -542,7 +542,7 @@ class InAppSdkHarness:
+                         img_path = call.arguments.get("path", "")
+                         img_preview = f"[image path={img_path} bytes={out_len}]"
+                     collector.record_tool_call(
+-                        call_id=call.id,
++                        call_id=call.id or f"call-{_turn + 1}",
+                         turn_index=_turn + 1,
+                         tool_name=call.name,
+                         args=red_args,
 diff --git a/agent/runners/cli_pipe.py b/agent/runners/cli_pipe.py
-index ba0113c7..76a6a33c 100644
+index 76a6a33c..ff0c4812 100644
 --- a/agent/runners/cli_pipe.py
 +++ b/agent/runners/cli_pipe.py
-@@ -240,11 +240,14 @@ class NsjailCLISubprocessRunner:
- 
-         cap_stdout = MAX_STDOUT_BYTES + 1
-         cap_stderr = MAX_STDERR_BYTES + 1
-+        stdout_buf = bytearray()
-+        stderr_buf = bytearray()
- 
--        async def _read_stream(stream: asyncio.StreamReader | None, max_cap: int) -> bytes:
-+        async def _read_stream(
-+            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
-+        ) -> bytes:
-             if stream is None:
-                 return b""
--            buf = bytearray()
-             while len(buf) < max_cap:
-                 chunk = await stream.read(min(8192, max_cap - len(buf)))
-                 if not chunk:
-@@ -252,6 +255,16 @@ class NsjailCLISubprocessRunner:
-                 buf.extend(chunk)
-             return bytes(buf)
- 
-+        async def _drain_remaining(
-+            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
-+        ) -> None:
-+            if stream is None or len(buf) >= max_cap:
-+                return
-+            with contextlib.suppress(TimeoutError, OSError, ValueError):
-+                rem = await asyncio.wait_for(stream.read(max_cap - len(buf)), timeout=0.05)
-+                if rem:
-+                    buf.extend(rem)
-+
-         async def _feed_stdin() -> None:
-             if proc.stdin is not None:
-                 with contextlib.suppress(OSError):
-@@ -264,8 +277,8 @@ class NsjailCLISubprocessRunner:
-             async with asyncio.timeout(timeout_s):
-                 _, stdout, stderr = await asyncio.gather(
-                     _feed_stdin(),
--                    _read_stream(proc.stdout, cap_stdout),
--                    _read_stream(proc.stderr, cap_stderr),
-+                    _read_stream(proc.stdout, stdout_buf, cap_stdout),
-+                    _read_stream(proc.stderr, stderr_buf, cap_stderr),
-                 )
-                 await proc.wait()
-         except TimeoutError as err:
-@@ -274,8 +287,13 @@ class NsjailCLISubprocessRunner:
-                     os.killpg(pgid, signal.SIGKILL)
-                 with contextlib.suppress(OSError):
-                     await proc.wait()
-+            await _drain_remaining(proc.stdout, stdout_buf, cap_stdout)
-+            await _drain_remaining(proc.stderr, stderr_buf, cap_stderr)
-             msg = "GATE_TIMEOUT"
--            raise GateTimeoutError(msg) from err
-+            gate_err = GateTimeoutError(msg)
-+            gate_err.partial_stdout = bytes(stdout_buf)  # type: ignore[attr-defined]
-+            gate_err.partial_stderr = bytes(stderr_buf)  # type: ignore[attr-defined]
-+            raise gate_err from err
-         except asyncio.CancelledError:
-             if proc.returncode is None:
-                 with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-diff --git a/docs/qa/KAN-580/contract-sample.json b/docs/qa/KAN-580/contract-sample.json
-index f88e0b9f..c593993b 100644
---- a/docs/qa/KAN-580/contract-sample.json
-+++ b/docs/qa/KAN-580/contract-sample.json
-@@ -1,8 +1,8 @@
- {
--  "execution_id": "899258d6-7d3d-4242-9952-55494ce89955",
--  "issue_id": "01a22f58-f3c5-7ba1-a0b5-5ec5405afba6",
-+  "execution_id": "a9498347-d932-4222-9daf-2b12ceac7cf8",
-+  "issue_id": "01a22f65-9c32-7f17-8c91-4132c39b4764",
-   "issue_key": "TR580-1",
--  "project_id": "01a22f58-f37a-71a0-b984-66a8fe1a994a",
-+  "project_id": "01a22f65-9ac3-7649-b221-444bbbde7a64",
-   "hook_id": null,
-   "hook_name": "Reality Checker",
-   "hook_kind": "agent_interceptor",
-@@ -24,7 +24,7 @@
-       "role": "system",
-       "content": "Gate preamble",
-       "turn_index": 0,
--      "recorded_at": "2026-12-01T02:04:48.518037+00:00"
-+      "recorded_at": "2026-12-01T02:18:38.131757+00:00"
-     }
-   ],
-   "tool_calls": [
-@@ -42,12 +42,12 @@
-       "output_preview": "def run(): pass"
-     }
-   ],
--  "transcript_sha256": "1e156ee42ba23231b0cdb4247a25b09f949e1d47988d6cfb13839aa8ec550e74",
--  "started_at": "2026-12-01T02:04:48.518017Z",
--  "completed_at": "2026-12-01T02:04:48.518105Z",
--  "created_at": "2026-12-01T02:04:48.520305Z",
-+  "transcript_sha256": "a2d72788c2d15c6699dddfedd4743c5b55c0d9c6d4b37e89ad9ddd7096d47e1f",
-+  "started_at": "2026-12-01T02:18:38.131625Z",
-+  "completed_at": "2026-12-01T02:18:38.131924Z",
-+  "created_at": "2026-12-01T02:18:38.138315Z",
-   "invoking_actor": {
--    "id": "01a22f58-f371-7d34-8012-9ed3534f2a59",
-+    "id": "01a22f65-9aa5-78fc-ade1-ebc52e2c27f4",
-     "type": "USER",
-     "handle": "@tr_adm",
-     "slug": null,
-@@ -55,7 +55,7 @@
-   },
-   "entries": [
-     {
--      "id": "01a22f58-f408-71bf-9d8d-9c8bce3beb11",
-+      "id": "01a22f65-9cba-7349-8ec3-57722ac8ddc0",
-       "invocation_id": null,
-       "hook_id": null,
-       "hook_name": "Reality Checker",
-@@ -78,7 +78,7 @@
-           "role": "system",
-           "content": "Gate preamble",
-           "turn_index": 0,
--          "recorded_at": "2026-12-01T02:04:48.518037+00:00"
-+          "recorded_at": "2026-12-01T02:18:38.131757+00:00"
-         }
-       ],
-       "tool_calls": [
-@@ -96,10 +96,10 @@
-           "output_preview": "def run(): pass"
-         }
-       ],
--      "transcript_sha256": "1e156ee42ba23231b0cdb4247a25b09f949e1d47988d6cfb13839aa8ec550e74",
--      "started_at": "2026-12-01T02:04:48.518017Z",
--      "completed_at": "2026-12-01T02:04:48.518105Z",
--      "created_at": "2026-12-01T02:04:48.520305Z"
-+      "transcript_sha256": "a2d72788c2d15c6699dddfedd4743c5b55c0d9c6d4b37e89ad9ddd7096d47e1f",
-+      "started_at": "2026-12-01T02:18:38.131625Z",
-+      "completed_at": "2026-12-01T02:18:38.131924Z",
-+      "created_at": "2026-12-01T02:18:38.138315Z"
-     }
-   ]
- }
-diff --git a/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png b/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png
-index 4b66453a..f27a898b 100644
-Binary files a/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png and b/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png differ
-diff --git a/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png b/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png
-index 8936a9b2..2f730f81 100644
-Binary files a/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png and b/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png differ
-diff --git a/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png b/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png
-index dd550a10..e45323cd 100644
-Binary files a/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png and b/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png differ
-diff --git a/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png b/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png
-index 77c31399..7a11f9e7 100644
-Binary files a/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png and b/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png differ
-diff --git a/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png b/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png
-index 13ad5dec..7cee7d6d 100644
-Binary files a/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png and b/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png differ
-diff --git a/kanban/api/v1/issue_workflow.py b/kanban/api/v1/issue_workflow.py
-index 27be96b9..90f98411 100644
---- a/kanban/api/v1/issue_workflow.py
-+++ b/kanban/api/v1/issue_workflow.py
-@@ -46,6 +46,17 @@ async def _principal_rate_key(request: Request) -> list[str]:
- 
- _MAX_GATE_WAIT_MS = 120_000
- _DEFAULT_GATE_WAIT_MS = 60_000
-+_COMMITTABLE_GATE_REJECTION_CODES = frozenset(
-+    {
-+        "TRANSITION_REJECTED_BY_HOOK",
-+        "PROVENANCE_ATTESTATION_FAILED",
-+        "HOOK_MANIFEST_MISMATCH",
-+        "SYNC_HOOK_BUDGET_EXCEEDED",
-+        "SYNC_HOOK_OUTPUT_INVALID",
-+        "HOOK_MUTATION_FORBIDDEN_FIELD",
-+        "HOOK_MUTATION_NOT_ALLOWED",
-+    }
-+)
- 
- 
- @dataclass(frozen=True)
-@@ -252,13 +263,13 @@ async def api_transition_ticket(  # noqa: PLR0913, PLR0917
-             )
-         except ProblemException as exc:
-             if session.is_active:
--                if exc.code in ("TRANSITION_PENDING", "TRANSITION_HELD"):
--                    await session.rollback()
--                else:
-+                if exc.code in _COMMITTABLE_GATE_REJECTION_CODES:
-                     try:
-                         await session.commit()
-                     except SQLAlchemyError:
-                         await session.rollback()
-+                else:
-+                    await session.rollback()
-             raise
- 
-         if gate_hold is not None:
-@@ -331,13 +342,13 @@ async def api_complete_work(  # noqa: PLR0913, PLR0917
-             )
-         except ProblemException as exc:
-             if session.is_active:
--                if exc.code in ("TRANSITION_PENDING", "TRANSITION_HELD"):
--                    await session.rollback()
--                else:
-+                if exc.code in _COMMITTABLE_GATE_REJECTION_CODES:
-                     try:
-                         await session.commit()
-                     except SQLAlchemyError:
-                         await session.rollback()
-+                else:
-+                    await session.rollback()
-             raise
- 
-         if gate_hold is not None:
-diff --git a/kanban/issues/workflow_service.py b/kanban/issues/workflow_service.py
-index feceedcd..8f6706ec 100644
---- a/kanban/issues/workflow_service.py
-+++ b/kanban/issues/workflow_service.py
-@@ -398,6 +398,14 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
-             detail="Current issue state could not be resolved",
+@@ -220,7 +220,7 @@ class NsjailCLISubprocessRunner:
+             duration_ms=duration_ms,
          )
  
-+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
-+        raise ProblemException(
-+            code="VALIDATION_FAILED",
-+            status=422,
-+            title="Validation Failed",
-+            detail="comment_markdown length must be <= 65536 bytes",
-+        )
-+
-     # Evaluate gate hook
-     hook = get_workflow_gate_hook()
-     gate_hold = await hook.evaluate_transition(session, caller, issue, from_state, started_state)
-@@ -520,6 +528,14 @@ async def transition_ticket(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
-             detail="Current issue state could not be resolved",
-         )
- 
-+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
-+        raise ProblemException(
-+            code="VALIDATION_FAILED",
-+            status=422,
-+            title="Validation Failed",
-+            detail="comment_markdown length must be <= 65536 bytes",
-+        )
-+
-     hooks_stmt = (
-         select(WorkflowTransitionHook.id)
-         .where(
-@@ -890,6 +906,14 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
-             detail="Current issue state could not be resolved",
-         )
- 
-+    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
-+        raise ProblemException(
-+            code="VALIDATION_FAILED",
-+            status=422,
-+            title="Validation Failed",
-+            detail="comment_markdown length must be <= 65536 bytes",
-+        )
-+
-     # 3. Evaluate transition hooks / gate hook
-     hooks_stmt = (
-         select(WorkflowTransitionHook.id)
-diff --git a/kanban/tests/workflows/test_gate_transcripts.py b/kanban/tests/workflows/test_gate_transcripts.py
-index 2d539074..ddda6f16 100644
---- a/kanban/tests/workflows/test_gate_transcripts.py
-+++ b/kanban/tests/workflows/test_gate_transcripts.py
-@@ -251,3 +251,351 @@ async def test_transcript_persistence_rls_and_http_api(
-     assert r3.status_code == 404
-     r4 = await out_client.get(f"/api/v1/transitions/{exec_id}/transcript")
-     assert r4.status_code == 404
+-    async def _exec_process(  # noqa: C901
++    async def _exec_process(  # noqa: C901, PLR0915
+         self,
+         argv: list[str],
+         *,
+diff --git a/agent/tests/context/test_transcript_collector.py b/agent/tests/context/test_transcript_collector.py
+index 0e4b9799..3d534897 100644
+--- a/agent/tests/context/test_transcript_collector.py
++++ b/agent/tests/context/test_transcript_collector.py
+@@ -22,7 +22,35 @@ from agent.providers.base import (
+     StructuredResponse,
+ )
+ from agent.providers.errors import ProviderTimeout
+-from agent.runners.cli_pipe import CliPipeHarness, GateTimeoutError
++from agent.runners.cli_pipe import CliPipeHarness, GateTimeoutError, NsjailCLISubprocessRunner
 +
 +
 +@pytest.mark.asyncio
 +async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
 +    """Verify NsjailCLISubprocessRunner._exec_process drains partial stdout/stderr on timeout."""
-+    import os
-+    import sys
-+
-+    from agent.runners.cli_pipe import GateTimeoutError, NsjailCLISubprocessRunner
++    import os  # noqa: PLC0415
++    import sys  # noqa: PLC0415
 +
 +    runner = NsjailCLISubprocessRunner()
 +    argv = [
@@ -288,7 +236,7 @@ index 2d539074..ddda6f16 100644
 +        ),
 +    ]
 +    with pytest.raises(GateTimeoutError) as exc_info:
-+        await runner._exec_process(
++        await runner._exec_process(  # noqa: SLF001
 +            argv,
 +            stdin_bytes=b"",
 +            timeout_s=0.2,
@@ -296,740 +244,478 @@ index 2d539074..ddda6f16 100644
 +        )
 +    assert "partial-out-line" in exc_info.value.partial_stdout.decode("utf-8", errors="replace")
 +    assert "partial-err-line" in exc_info.value.partial_stderr.decode("utf-8", errors="replace")
-+
-+
-+@pytest.mark.committed_db
-+@pytest.mark.asyncio
-+async def test_sync_hook_rejection_commits_transcript_and_activity_and_validation_rolls_back(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[[SeededUser], httpx.AsyncClient],
-+) -> None:
-+    """Sync Wasm rejection (422) commits transcript + SYNC_HOOK_REJECTED; oversized comment rolls back."""
-+    from sqlalchemy import select
-+
-+    from database.models.issues import Issue
-+    from kanban.tests.workflows.test_transition_engine import (
-+        create_hook,
-+        make_wat_bytes,
-+        register_wasm_module,
-+    )
-+
-+    admin = await make_user("kan580_sync_admin", workspace_role="WORKSPACE_ADMIN")
-+    proj_id = await make_project("K580S", created_by=admin, roles={admin: "PROJECT_ADMIN"})
-+    client = as_principal(admin)
-+
-+    states = await _get_states(api_env.seed, proj_id)
-+    backlog_id = states["Backlog"]
-+    done_id = states["Done"]
-+
-+    rej_wasm = make_wat_bytes(
-+        '{"decision": "reject", "reason": "Missing QA proof link in ticket"}'
-+    )
-+    rej_sha = await register_wasm_module(
-+        api_env.seed, api_env.workspace_id, proj_id, admin.id, rej_wasm, "reject_kan580.wasm"
-+    )
-+    await create_hook(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        proj_id,
-+        admin.id,
-+        to_state_id=done_id,
-+        from_state_id=None,
-+        sort_rank="10",
-+        name="require-qa-proof-kan580",
-+        hook_kind="sync_validator",
-+        wasm_module_sha256=rej_sha,
-+    )
-+
-+    resp = await client.post(
-+        "/api/v1/projects/K580S/issues",
-+        json={"summary": "Sync hook transcript test", "description_markdown": "No proof"},
-+    )
-+    assert resp.status_code == 201
-+    issue_key = resp.json()["key"]
-+    issue_id = uuid.UUID(resp.json()["id"])
-+
-+    # 1) Validation error (comment > 65536 bytes) must fail with 422 VALIDATION_FAILED and keep Backlog
-+    bad_resp = await client.post(
-+        f"/api/v1/issues/{issue_key}/transitions",
-+        json={"to_state": "Done", "comment_markdown": "x" * 65_600},
-+    )
-+    assert bad_resp.status_code == 422
-+    assert bad_resp.json()["code"] == "VALIDATION_FAILED"
-+    await api_env.seed.rollback()
-+    issue_row = (await api_env.seed.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
-+    assert issue_row.state_id == backlog_id
-+
-+    # 2) Sync hook rejection must commit execution + transcript + SYNC_HOOK_REJECTED activity
-+    t_resp = await client.post(
-+        f"/api/v1/issues/{issue_key}/transitions",
-+        json={"to_state": "Done"},
-+    )
-+    assert t_resp.status_code == 422
-+    assert t_resp.json()["code"] == "TRANSITION_REJECTED_BY_HOOK"
-+
-+    act_resp = await client.get(f"/api/v1/issues/{issue_key}/activity?tab=gates")
-+    assert act_resp.status_code == 200
-+    items = act_resp.json()["items"]
-+    sync_rej = [i for i in items if i["event_type"] == "SYNC_HOOK_REJECTED"]
-+    assert len(sync_rej) == 1
-+    payload = sync_rej[0]["payload"]
-+    exec_id = payload["execution_id"]
-+    assert payload["has_transcript"] is True
-+    assert payload["tool_call_count"] == 1
-+    assert payload["transcript_url"] == f"/api/v1/issues/{issue_id}/gate-executions/{exec_id}/transcript"
-+
-+    tr_resp = await client.get(payload["transcript_url"])
-+    assert tr_resp.status_code == 200
-+    tr_data = tr_resp.json()
-+    assert tr_data["execution_id"] == exec_id
-+    assert tr_data["outcome_status"] == "rejected"
-+    assert tr_data["harness_kind"] == "sync_validator"
-+    assert tr_data["tool_call_count"] == 1
-+
-+
-+@pytest.mark.committed_db
-+@pytest.mark.asyncio
-+async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregation(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[[SeededUser], httpx.AsyncClient],
-+) -> None:
-+    """Cover TranscriptCollector truncation, invocation upsert, multi-hook entries, and 404 mismatch."""
-+    from kanban.workflows.transcripts import (
-+        build_transcript_api_url,
-+        build_transcript_ui_link,
-+        persist_sync_hook_transcript,
-+    )
-+
-+    # 1) TranscriptCollector truncation + stream + token helpers
-+    col = TranscriptCollector(harness_kind="cli_pipe", harness_label="CLI Pipe")
-+    col.bind_secrets()  # None no-op branches
-+    col.bind_secrets(ephemeral_token=b"", verdict_nonce=None)
-+    col.bind_secrets(ephemeral_token=b"byte-secret-123", verdict_nonce="nonce-abc")
-+    col.bind_secrets(ephemeral_token="str-secret-456")
-+    col.record_stream("stdout", "")  # empty stream no-op
-+    col.record_stream("stdout", "normal stdout", is_partial=False)
-+    col.record_stream("stderr", "err line with byte-secret-123", is_partial=True)
-+    col.add_tokens(prompt_tokens=0, completion_tokens=0)
-+    col.add_tokens(prompt_tokens=10, completion_tokens=5)
-+    col.add_tokens(prompt_tokens=2, completion_tokens=3)
-+    assert col.prompt_tokens == 12
-+    assert col.completion_tokens == 8
-+
-+    # Also test to_persisted_fields before set_outcome (elapsed_ms fallback)
-+    col2 = TranscriptCollector(harness_kind="in_app_sdk", harness_label="SDK")
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/database/migrations/versions/p6_27_workflow_gate_transcripts.py b/database/migrations/versions/p6_27_workflow_gate_transcripts.py
+index 7014ac35..78cb95ff 100644
+--- a/database/migrations/versions/p6_27_workflow_gate_transcripts.py
++++ b/database/migrations/versions/p6_27_workflow_gate_transcripts.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Persist full workflow gate transaction transcripts
++"""Persist full workflow gate transaction transcripts.
+ 
+ Revision ID: p6_27_workflow_gate_transcripts
+ Revises: p6_26_entity_icons_and_general_ws
+diff --git a/docs/qa/KAN-580/contract-sample.json b/docs/qa/KAN-580/contract-sample.json
+index c593993b..cd690688 100644
+--- a/docs/qa/KAN-580/contract-sample.json
++++ b/docs/qa/KAN-580/contract-sample.json
+@@ -1,8 +1,8 @@
+ {
+-  "execution_id": "a9498347-d932-4222-9daf-2b12ceac7cf8",
+-  "issue_id": "01a22f65-9c32-7f17-8c91-4132c39b4764",
++  "execution_id": "e12d07b7-8fb1-4e7b-a2aa-724fd34f52fc",
++  "issue_id": "01a22f6d-96a6-78ab-92e8-47c191bc2b75",
+   "issue_key": "TR580-1",
+-  "project_id": "01a22f65-9ac3-7649-b221-444bbbde7a64",
++  "project_id": "01a22f6d-94a7-7ad4-9aeb-51642e4ef430",
+   "hook_id": null,
+   "hook_name": "Reality Checker",
+   "hook_kind": "agent_interceptor",
+@@ -24,7 +24,7 @@
+       "role": "system",
+       "content": "Gate preamble",
+       "turn_index": 0,
+-      "recorded_at": "2026-12-01T02:18:38.131757+00:00"
++      "recorded_at": "2026-12-01T02:27:20.996286+00:00"
+     }
+   ],
+   "tool_calls": [
+@@ -42,12 +42,12 @@
+       "output_preview": "def run(): pass"
+     }
+   ],
+-  "transcript_sha256": "a2d72788c2d15c6699dddfedd4743c5b55c0d9c6d4b37e89ad9ddd7096d47e1f",
+-  "started_at": "2026-12-01T02:18:38.131625Z",
+-  "completed_at": "2026-12-01T02:18:38.131924Z",
+-  "created_at": "2026-12-01T02:18:38.138315Z",
++  "transcript_sha256": "f0573cdb03f1d2cad783e9d2f7a8cc08104627448847381f2c9fa66da4794597",
++  "started_at": "2026-12-01T02:27:20.996233Z",
++  "completed_at": "2026-12-01T02:27:20.996522Z",
++  "created_at": "2026-12-01T02:27:21.002570Z",
+   "invoking_actor": {
+-    "id": "01a22f65-9aa5-78fc-ade1-ebc52e2c27f4",
++    "id": "01a22f6d-948a-7f32-8b90-a764ae494e8c",
+     "type": "USER",
+     "handle": "@tr_adm",
+     "slug": null,
+@@ -55,7 +55,7 @@
+   },
+   "entries": [
+     {
+-      "id": "01a22f65-9cba-7349-8ec3-57722ac8ddc0",
++      "id": "01a22f6d-972a-754e-a360-8f7388efd278",
+       "invocation_id": null,
+       "hook_id": null,
+       "hook_name": "Reality Checker",
+@@ -78,7 +78,7 @@
+           "role": "system",
+           "content": "Gate preamble",
+           "turn_index": 0,
+-          "recorded_at": "2026-12-01T02:18:38.131757+00:00"
++          "recorded_at": "2026-12-01T02:27:20.996286+00:00"
+         }
+       ],
+       "tool_calls": [
+@@ -96,10 +96,10 @@
+           "output_preview": "def run(): pass"
+         }
+       ],
+-      "transcript_sha256": "a2d72788c2d15c6699dddfedd4743c5b55c0d9c6d4b37e89ad9ddd7096d47e1f",
+-      "started_at": "2026-12-01T02:18:38.131625Z",
+-      "completed_at": "2026-12-01T02:18:38.131924Z",
+-      "created_at": "2026-12-01T02:18:38.138315Z"
++      "transcript_sha256": "f0573cdb03f1d2cad783e9d2f7a8cc08104627448847381f2c9fa66da4794597",
++      "started_at": "2026-12-01T02:27:20.996233Z",
++      "completed_at": "2026-12-01T02:27:20.996522Z",
++      "created_at": "2026-12-01T02:27:21.002570Z"
+     }
+   ]
+ }
+diff --git a/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png b/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png
+index f27a898b..36e77e1e 100644
+Binary files a/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png and b/docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png differ
+diff --git a/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png b/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png
+index 2f730f81..f1fb878a 100644
+Binary files a/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png and b/docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png differ
+diff --git a/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png b/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png
+index e45323cd..2a40fc55 100644
+Binary files a/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png and b/docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png differ
+diff --git a/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png b/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png
+index 7a11f9e7..0c7345ae 100644
+Binary files a/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png and b/docs/qa/KAN-580/screenshots/04-transcript-modal-mobile.png differ
+diff --git a/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png b/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png
+index 7cee7d6d..ed25c913 100644
+Binary files a/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png and b/docs/qa/KAN-580/screenshots/05-transcript-not-found-deeplink.png differ
+diff --git a/kanban/issues/workflow_service.py b/kanban/issues/workflow_service.py
+index 8f6706ec..5a18f37c 100644
+--- a/kanban/issues/workflow_service.py
++++ b/kanban/issues/workflow_service.py
+@@ -398,14 +398,6 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             detail="Current issue state could not be resolved",
+         )
+ 
+-    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+-        raise ProblemException(
+-            code="VALIDATION_FAILED",
+-            status=422,
+-            title="Validation Failed",
+-            detail="comment_markdown length must be <= 65536 bytes",
+-        )
+-
+     # Evaluate gate hook
+     hook = get_workflow_gate_hook()
+     gate_hold = await hook.evaluate_transition(session, caller, issue, from_state, started_state)
+@@ -906,14 +898,6 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             detail="Current issue state could not be resolved",
+         )
+ 
+-    if comment_markdown and len(comment_markdown.encode("utf-8")) > MAX_BODY_BYTES:
+-        raise ProblemException(
+-            code="VALIDATION_FAILED",
+-            status=422,
+-            title="Validation Failed",
+-            detail="comment_markdown length must be <= 65536 bytes",
+-        )
+-
+     # 3. Evaluate transition hooks / gate hook
+     hooks_stmt = (
+         select(WorkflowTransitionHook.id)
+diff --git a/kanban/tests/workflows/test_gate_transcripts.py b/kanban/tests/workflows/test_gate_transcripts.py
+index ddda6f16..e9e5c9f7 100644
+--- a/kanban/tests/workflows/test_gate_transcripts.py
++++ b/kanban/tests/workflows/test_gate_transcripts.py
+@@ -12,15 +12,26 @@ from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+ import pytest
+-from sqlalchemy import text
++from sqlalchemy import select, text
+ 
+-from database.models.workflow import WorkflowTransitionExecution
++from database.models.issues import Issue
++from database.models.workflow import WorkflowHookInvocation, WorkflowTransitionExecution
+ from kanban.api.problems import ProblemException
+ from kanban.runners.hub import ConnectedRunner, RunnerWssHub
+ from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
+ from kanban.tests.workflows.test_async_gate import _get_states
++from kanban.tests.workflows.test_transition_engine import (
++    create_hook,
++    make_wat_bytes,
++    register_wasm_module,
++)
+ from kanban.workflows.transcript_collector import TranscriptCollector
+-from kanban.workflows.transcripts import persist_gate_transcript
++from kanban.workflows.transcripts import (
++    build_transcript_api_url,
++    build_transcript_ui_link,
++    persist_gate_transcript,
++    persist_sync_hook_transcript,
++)
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+@@ -253,36 +264,6 @@ async def test_transcript_persistence_rls_and_http_api(
+     assert r4.status_code == 404
+ 
+ 
+-@pytest.mark.asyncio
+-async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
+-    """Verify NsjailCLISubprocessRunner._exec_process drains partial stdout/stderr on timeout."""
+-    import os
+-    import sys
+-
+-    from agent.runners.cli_pipe import GateTimeoutError, NsjailCLISubprocessRunner
+-
+-    runner = NsjailCLISubprocessRunner()
+-    argv = [
+-        sys.executable,
+-        "-c",
+-        (
+-            "import sys, time; "
+-            "sys.stdout.write('partial-out-line\\n'); sys.stdout.flush(); "
+-            "sys.stderr.write('partial-err-line\\n'); sys.stderr.flush(); "
+-            "time.sleep(5)"
+-        ),
+-    ]
+-    with pytest.raises(GateTimeoutError) as exc_info:
+-        await runner._exec_process(
+-            argv,
+-            stdin_bytes=b"",
+-            timeout_s=0.2,
+-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+-        )
+-    assert "partial-out-line" in exc_info.value.partial_stdout.decode("utf-8", errors="replace")
+-    assert "partial-err-line" in exc_info.value.partial_stderr.decode("utf-8", errors="replace")
+-
+-
+ @pytest.mark.committed_db
+ @pytest.mark.asyncio
+ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validation_rolls_back(
+@@ -291,16 +272,7 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
+     make_project: Callable[..., Awaitable[uuid.UUID]],
+     as_principal: Callable[[SeededUser], httpx.AsyncClient],
+ ) -> None:
+-    """Sync Wasm rejection (422) commits transcript + SYNC_HOOK_REJECTED; oversized comment rolls back."""
+-    from sqlalchemy import select
+-
+-    from database.models.issues import Issue
+-    from kanban.tests.workflows.test_transition_engine import (
+-        create_hook,
+-        make_wat_bytes,
+-        register_wasm_module,
+-    )
+-
++    """Sync Wasm rejection commits transcript + SYNC_HOOK_REJECTED; bad comment rolls back."""
+     admin = await make_user("kan580_sync_admin", workspace_role="WORKSPACE_ADMIN")
+     proj_id = await make_project("K580S", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+     client = as_principal(admin)
+@@ -336,7 +308,7 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
+     issue_key = resp.json()["key"]
+     issue_id = uuid.UUID(resp.json()["id"])
+ 
+-    # 1) Validation error (comment > 65536 bytes) must fail with 422 VALIDATION_FAILED and keep Backlog
++    # 1) Validation error (comment > 65536 bytes) must fail with 422 and keep Backlog
+     bad_resp = await client.post(
+         f"/api/v1/issues/{issue_key}/transitions",
+         json={"to_state": "Done", "comment_markdown": "x" * 65_600},
+@@ -364,7 +336,8 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
+     exec_id = payload["execution_id"]
+     assert payload["has_transcript"] is True
+     assert payload["tool_call_count"] == 1
+-    assert payload["transcript_url"] == f"/api/v1/issues/{issue_id}/gate-executions/{exec_id}/transcript"
++    expected_url = f"/api/v1/issues/{issue_id}/gate-executions/{exec_id}/transcript"
++    assert payload["transcript_url"] == expected_url
+ 
+     tr_resp = await client.get(payload["transcript_url"])
+     assert tr_resp.status_code == 200
+@@ -375,28 +348,14 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
+     assert tr_data["tool_call_count"] == 1
+ 
+ 
+-@pytest.mark.committed_db
+-@pytest.mark.asyncio
+-async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregation(
+-    api_env: ApiEnv,
+-    make_user: Callable[..., Awaitable[SeededUser]],
+-    make_project: Callable[..., Awaitable[uuid.UUID]],
+-    as_principal: Callable[[SeededUser], httpx.AsyncClient],
+-) -> None:
+-    """Cover TranscriptCollector truncation, invocation upsert, multi-hook entries, and 404 mismatch."""
+-    from kanban.workflows.transcripts import (
+-        build_transcript_api_url,
+-        build_transcript_ui_link,
+-        persist_sync_hook_transcript,
+-    )
+-
+-    # 1) TranscriptCollector truncation + stream + token helpers
++def test_transcript_collector_truncation_and_url_helpers() -> None:
++    """Cover TranscriptCollector truncation, stream, token, and URL helpers."""
+     col = TranscriptCollector(harness_kind="cli_pipe", harness_label="CLI Pipe")
+-    col.bind_secrets()  # None no-op branches
++    col.bind_secrets()
+     col.bind_secrets(ephemeral_token=b"", verdict_nonce=None)
+     col.bind_secrets(ephemeral_token=b"byte-secret-123", verdict_nonce="nonce-abc")
+-    col.bind_secrets(ephemeral_token="str-secret-456")
+-    col.record_stream("stdout", "")  # empty stream no-op
++    col.bind_secrets(ephemeral_token="str-secret-456")  # noqa: S106
++    col.record_stream("stdout", "")
+     col.record_stream("stdout", "normal stdout", is_partial=False)
+     col.record_stream("stderr", "err line with byte-secret-123", is_partial=True)
+     col.add_tokens(prompt_tokens=0, completion_tokens=0)
+@@ -405,13 +364,11 @@ async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregatio
+     assert col.prompt_tokens == 12
+     assert col.completion_tokens == 8
+ 
+-    # Also test to_persisted_fields before set_outcome (elapsed_ms fallback)
+     col2 = TranscriptCollector(harness_kind="in_app_sdk", harness_label="SDK")
+     col2.set_outcome("approved")
+-    col2.set_outcome("approved")  # completed_at already set branch
 +    col2.set_outcome("approved")
-+    col2.set_outcome("approved")  # completed_at already set branch
-+    assert col2.to_persisted_fields()["duration_ms"] >= 0
-+
-+    # Exceed MAX_SERIALIZED_ARRAY_BYTES and MAX_HARNESS_METADATA_BYTES
-+    big_chunk = "A" * 16_500
-+    for i in range(60):
-+        col.record_message("assistant", f"msg-{i}-{big_chunk}")
-+        col.record_tool_call(
-+            call_id=f"c-{i}",
-+            turn_index=i,
-+            tool_name="repo_read",
-+            args={"big": big_chunk},
-+            output_preview=big_chunk,
-+            output_bytes=len(big_chunk),
-+            duration_ms=5,
-+            status="ok",
-+        )
-+    col.harness_metadata["huge"] = "B" * 60_000
-+    col.set_outcome("timed_out", is_partial=True, error_code="GATE_TIMEOUT")
-+    persisted = col.to_persisted_fields(ephemeral_token="str-secret-456", verdict_nonce="nonce-abc")
-+    assert persisted["harness_metadata"].get("truncated") is True
-+    assert persisted["is_partial"] is True
-+    assert persisted["duration_ms"] >= 0
-+    assert build_transcript_api_url("KAN-580", uuid.UUID(int=1)) == f"/api/v1/issues/KAN-580/gate-executions/{uuid.UUID(int=1)}/transcript"
-+    assert build_transcript_ui_link(uuid.UUID(int=1)) == f"?gateTranscript={uuid.UUID(int=1)}"
-+
-+    # 2) Multi-hook entries + invocation upsert + issue_ref mismatch 404
-+    admin = await make_user("kan580_multi_admin", workspace_role="WORKSPACE_ADMIN")
-+    proj_id = await make_project("K580M", created_by=admin, roles={admin: "PROJECT_ADMIN"})
-+    client = as_principal(admin)
-+
-+    from database.models.workflow import WorkflowHookInvocation
-+    from kanban.tests.workflows.test_transition_engine import (
-+        create_hook,
-+        make_wat_bytes,
-+        register_wasm_module,
-+    )
-+
-+    states = await _get_states(api_env.seed, proj_id)
-+    r1 = await client.post("/api/v1/projects/K580M/issues", json={"summary": "Issue One"})
-+    r2 = await client.post("/api/v1/projects/K580M/issues", json={"summary": "Issue Two"})
-+    k1, id1 = r1.json()["key"], uuid.UUID(r1.json()["id"])
-+    k2 = r2.json()["key"]
-+
-+    wasm_sha = await register_wasm_module(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        proj_id,
-+        admin.id,
-+        make_wat_bytes('{"decision": "allow"}'),
-+        "allow_multi.wasm",
-+    )
-+    hook_a = await create_hook(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        proj_id,
-+        admin.id,
-+        to_state_id=states["Done"],
-+        from_state_id=None,
-+        sort_rank="10",
-+        name="hook-alpha",
-+        hook_kind="sync_validator",
-+        wasm_module_sha256=wasm_sha,
-+    )
-+    hook_b = await create_hook(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        proj_id,
-+        admin.id,
-+        to_state_id=states["Done"],
-+        from_state_id=None,
-+        sort_rank="20",
-+        name="hook-beta",
-+        hook_kind="sync_validator",
-+        wasm_module_sha256=wasm_sha,
-+    )
-+
-+    exec_id = uuid.uuid4()
-+    inv_id = uuid.uuid4()
-+    inv_id_2 = uuid.uuid4()
-+    sess = api_env.seed
-+    await sess.execute(
-+        text("SELECT set_config('app.workspace_id', :ws, true)"),
-+        {"ws": str(api_env.workspace_id)},
-+    )
-+    await sess.execute(
-+        text("SELECT set_config('app.principal_id', :p, true)"),
-+        {"p": str(admin.id)},
-+    )
-+    ex = WorkflowTransitionExecution(
-+        id=exec_id,
-+        workspace_id=api_env.workspace_id,
-+        project_id=proj_id,
-+        issue_id=id1,
-+        invoking_principal_id=admin.id,
-+        from_state_id=states["Backlog"],
-+        to_state_id=states["Done"],
-+        status="approved",
-+        issue_body_sha256_snapshot=b"\x01" * 32,
-+        completed_at=dt.datetime.now(dt.UTC),
-+    )
-+    sess.add(ex)
-+    await sess.flush()
-+
-+    sess.add(
-+        WorkflowHookInvocation(
-+            id=inv_id,
-+            workspace_id=api_env.workspace_id,
-+            execution_id=exec_id,
-+            hook_id=hook_a.id,
-+            hook_kind="sync_validator",
-+            status="allowed",
-+        )
-+    )
-+    sess.add(
-+        WorkflowHookInvocation(
-+            id=inv_id_2,
-+            workspace_id=api_env.workspace_id,
-+            execution_id=exec_id,
-+            hook_id=hook_b.id,
-+            hook_kind="commit_signature",
-+            status="allowed",
-+        )
-+    )
-+    await sess.flush()
-+
-+    # Execution with no transcripts yet must 404
-+    no_tr = await client.get(f"/api/v1/issues/{k1}/gate-executions/{exec_id}/transcript")
-+    assert no_tr.status_code == 404
-+
-+    # First persist + upsert on same invocation_id
-+    t1 = await persist_sync_hook_transcript(
-+        sess,
-+        workspace_id=api_env.workspace_id,
-+        project_id=proj_id,
-+        issue_id=id1,
-+        execution_id=exec_id,
-+        invocation_id=inv_id,
-+        hook_id=hook_a.id,
-+        hook_name="hook-alpha",
-+        hook_kind="sync_validator",
-+        outcome_status="approved",
-+        summary_text="Initial summary",
-+        duration_ms=10,
-+        input_payload={"check": 1},
-+        output_payload={"ok": True},
-+    )
-+    t2 = await persist_sync_hook_transcript(
-+        sess,
-+        workspace_id=api_env.workspace_id,
-+        project_id=proj_id,
-+        issue_id=id1,
-+        execution_id=exec_id,
-+        invocation_id=inv_id,
-+        hook_id=hook_a.id,
-+        hook_name="hook-alpha",
-+        hook_kind="sync_validator",
-+        outcome_status="approved",
-+        summary_text="Updated summary",
-+        duration_ms=12,
-+    )
-+    assert t1.id == t2.id
-+
-+    # Second distinct invocation under same execution_id
-+    await persist_sync_hook_transcript(
-+        sess,
-+        workspace_id=api_env.workspace_id,
-+        project_id=proj_id,
-+        issue_id=id1,
-+        execution_id=exec_id,
-+        invocation_id=inv_id_2,
-+        hook_id=hook_b.id,
-+        hook_name="hook-beta",
-+        hook_kind="commit_signature",
-+        outcome_status="approved",
-+        summary_text="Signature valid",
-+        duration_ms=4,
-+    )
-+    await sess.commit()
-+
-+    # Cross-issue mismatch must return 404
-+    mismatch = await client.get(f"/api/v1/issues/{k2}/gate-executions/{exec_id}/transcript")
-+    assert mismatch.status_code == 404
-+
-+    # Multi-entry aggregation on matching issue
-+    ok_resp = await client.get(f"/api/v1/issues/{k1}/gate-executions/{exec_id}/transcript")
-+    assert ok_resp.status_code == 200
-+    body = ok_resp.json()
-+    assert len(body["entries"]) == 2
-+    assert body["tool_call_count"] == 2
-+    assert body["turn_count"] >= 2
-diff --git a/kanban/web/src/features/activity/ActivitySection.tsx b/kanban/web/src/features/activity/ActivitySection.tsx
-index c4120968..8c6e9ecb 100644
---- a/kanban/web/src/features/activity/ActivitySection.tsx
-+++ b/kanban/web/src/features/activity/ActivitySection.tsx
-@@ -208,7 +208,29 @@ export function ActivitySection({
-   const comments = commentsData?.items ?? [];
+     assert col2.to_persisted_fields()["duration_ms"] >= 0
  
-   return (
--    <section className="activity-section" aria-labelledby="activity-heading">
-+    <section
-+      className="activity-section"
-+      aria-labelledby="activity-heading"
-+      onClick={(e) => {
-+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-+          return;
-+        }
-+        const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
-+        if (!anchor) {
-+          return;
-+        }
-+        const href = anchor.getAttribute('href') ?? '';
-+        const qIdx = href.indexOf('?');
-+        if (qIdx === -1) {
-+          return;
-+        }
-+        const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
-+        if (execId) {
-+          e.preventDefault();
-+          handleOpenTranscript(execId);
-+        }
-+      }}
-+    >
-       {/* Header and 4-Tab Bar */}
-       <div className="activity-section__header">
-         <div className="activity-section__title-row">
-diff --git a/kanban/web/src/features/gates/GateTranscriptModal.tsx b/kanban/web/src/features/gates/GateTranscriptModal.tsx
-index 95228748..8d882ad6 100644
---- a/kanban/web/src/features/gates/GateTranscriptModal.tsx
-+++ b/kanban/web/src/features/gates/GateTranscriptModal.tsx
-@@ -1,7 +1,7 @@
- // Copyright 2026 Kanban Platform Contributors
- // Apache-2.0 License. See LICENSE for details.
+-    # Exceed MAX_SERIALIZED_ARRAY_BYTES and MAX_HARNESS_METADATA_BYTES
+     big_chunk = "A" * 16_500
+     for i in range(60):
+         col.record_message("assistant", f"msg-{i}-{big_chunk}")
+@@ -427,25 +384,34 @@ async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregatio
+         )
+     col.harness_metadata["huge"] = "B" * 60_000
+     col.set_outcome("timed_out", is_partial=True, error_code="GATE_TIMEOUT")
+-    persisted = col.to_persisted_fields(ephemeral_token="str-secret-456", verdict_nonce="nonce-abc")
++    persisted = col.to_persisted_fields(
++        ephemeral_token="str-secret-456",  # noqa: S106
++        verdict_nonce="nonce-abc",
++    )
+     assert persisted["harness_metadata"].get("truncated") is True
+     assert persisted["is_partial"] is True
+     assert persisted["duration_ms"] >= 0
+-    assert build_transcript_api_url("KAN-580", uuid.UUID(int=1)) == f"/api/v1/issues/KAN-580/gate-executions/{uuid.UUID(int=1)}/transcript"
+-    assert build_transcript_ui_link(uuid.UUID(int=1)) == f"?gateTranscript={uuid.UUID(int=1)}"
++    sample_id = uuid.UUID(int=1)
++    assert (
++        build_transcript_api_url("KAN-580", sample_id)
++        == f"/api/v1/issues/KAN-580/gate-executions/{sample_id}/transcript"
++    )
++    assert build_transcript_ui_link(sample_id) == f"?gateTranscript={sample_id}"
  
--import React, { useCallback, useEffect, useState, type JSX } from 'react';
-+import React, { useCallback, useEffect, useRef, useState, type JSX } from 'react';
- import { apiClient } from '../../api/client';
- import type { GateTranscriptData, GateTranscriptToolCall } from './types';
- import './gates.css';
-@@ -141,6 +141,19 @@ export function GateTranscriptModal({
-     errorMsg: string | null;
-   } | null>(null);
-   const [copyFeedback, setCopyFeedback] = useState<'json' | 'md' | null>(null);
-+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+-    # 2) Multi-hook entries + invocation upsert + issue_ref mismatch 404
 +
-+  useEffect(() => {
-+    if (!executionId) {
-+      return undefined;
-+    }
-+    const prevFocus =
-+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-+    closeBtnRef.current?.focus();
-+    return () => {
-+      prevFocus?.focus();
-+    };
-+  }, [executionId]);
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_persist_upsert_and_multi_entry_aggregation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[[SeededUser], httpx.AsyncClient],
++) -> None:
++    """Cover invocation upsert, multi-hook entries aggregation, and 404 mismatch."""
+     admin = await make_user("kan580_multi_admin", workspace_role="WORKSPACE_ADMIN")
+     proj_id = await make_project("K580M", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+     client = as_principal(admin)
  
-   useEffect(() => {
-     if (!executionId) {
-@@ -248,6 +261,7 @@ export function GateTranscriptModal({
-             <span className="gate-transcript-modal__exec-id">Execution {executionId}</span>
-           </div>
-           <button
-+            ref={closeBtnRef}
-             type="button"
-             className="gate-transcript-modal__close"
-             data-testid="gate-transcript-close-btn"
+-    from database.models.workflow import WorkflowHookInvocation
+-    from kanban.tests.workflows.test_transition_engine import (
+-        create_hook,
+-        make_wat_bytes,
+-        register_wasm_module,
+-    )
+-
+     states = await _get_states(api_env.seed, proj_id)
+     r1 = await client.post("/api/v1/projects/K580M/issues", json={"summary": "Issue One"})
+     r2 = await client.post("/api/v1/projects/K580M/issues", json={"summary": "Issue Two"})
+diff --git a/kanban/web/src/features/activity/ActivitySection.test.tsx b/kanban/web/src/features/activity/ActivitySection.test.tsx
+index 8804c9fd..e6cd6290 100644
+--- a/kanban/web/src/features/activity/ActivitySection.test.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.test.tsx
+@@ -73,7 +73,7 @@ const sampleComments: CommentList = {
+   next_cursor: null,
+ };
+ 
+-function createWrapper() {
++function createWrapper(initialEntries = ['/projects/KAN/issues?peek=KAN-142']) {
+   const queryClient = new QueryClient({
+     defaultOptions: {
+       queries: { retry: false },
+@@ -81,7 +81,7 @@ function createWrapper() {
+   });
+   return ({ children }: { children: React.ReactNode }) => (
+     <QueryClientProvider client={queryClient}>
+-      <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
++      <MemoryRouter initialEntries={initialEntries}>
+         {children}
+       </MemoryRouter>
+     </QueryClientProvider>
+@@ -673,5 +673,35 @@ describe('ActivitySection', () => {
+       expect(screen.queryByTestId('comment-composer')).toBeNull();
+       expect(screen.getByTestId('activity-readonly-banner').textContent).toContain('read-only');
+     });
++
++    it('KAN-580: opens GateTranscriptModal from ?gateTranscript= URL param and delegated comment links', async () => {
++      const Wrapper = createWrapper(['/issues/KAN-1?gateTranscript=exec-url-580']);
++      render(<ActivitySection issue={mockIssue} currentUserId="u1" />, { wrapper: Wrapper });
++
++      // Modal opens for URL query param execution id
++      expect(await screen.findByTestId('gate-transcript-modal')).toBeDefined();
++      expect(screen.getByText('Execution exec-url-580')).toBeDefined();
++
++      // Close modal
++      fireEvent.click(screen.getByTestId('gate-transcript-close-btn'));
++      await waitFor(() => {
++        expect(screen.queryByTestId('gate-transcript-modal')).toBeNull();
++      });
++
++      // Delegated click on comment transcript anchor (ctrl+click ignored, normal click opens)
++      const section = document.querySelector('.activity-section');
++      expect(section).toBeTruthy();
++      const anchor = document.createElement('a');
++      anchor.setAttribute('href', '?gateTranscript=exec-link-580');
++      anchor.textContent = 'View gate transcript ->';
++      section?.appendChild(anchor);
++
++      fireEvent.click(anchor, { ctrlKey: true });
++      expect(screen.queryByTestId('gate-transcript-modal')).toBeNull();
++
++      fireEvent.click(anchor);
++      expect(await screen.findByText('Execution exec-link-580')).toBeDefined();
++      anchor.remove();
++    });
+   });
+ });
 diff --git a/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx b/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
-index 00bc3953..8f53d7a7 100644
+index 8f53d7a7..f4f5065c 100644
 --- a/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
 +++ b/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
-@@ -7,7 +7,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+@@ -7,7 +7,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
  import { GateTranscriptModal, formatTranscriptMarkdown } from '../GateTranscriptModal';
  import { GateActivityRow } from '../GateActivityRow';
  import { GateStatusPill } from '../GateStatusPill';
-+import { ActivityEventRow } from '../../activity/ActivityEventRow';
+-import { ActivityEventRow } from '../../activity/ActivityEventRow';
++import { ActivityEventRow, formatEventSummary } from '../../activity/ActivityEventRow';
  import type { GateActivityItem, GateTranscriptData } from '../types';
-+import type { ActivityItem } from '../../activity/activityApi';
+ import type { ActivityItem } from '../../activity/activityApi';
  
- vi.mock('../../../api/client', () => ({
-   apiClient: {
-@@ -203,4 +205,245 @@ describe('GateStatusPill transcript link', () => {
+@@ -426,6 +426,32 @@ describe('ActivityEventRow gate events and transcript links', () => {
+     expect(link.textContent).toBe('View transcript ->');
      fireEvent.click(link);
-     expect(onOpenTranscript).toHaveBeenCalledWith('exec-580-1');
-   });
-+
-+  it('opens transcript from rejected pill popover', () => {
-+    const onOpenTranscript = vi.fn();
-+    render(
-+      <GateStatusPill
-+        status="rejected"
-+        issueKey="KAN-580"
-+        latestVerdict={{
-+          decision: 'reject',
-+          hook_name: 'Reality Checker',
-+          execution_id: 'exec-580-rej',
-+          latency_ms: 95,
-+        }}
-+        onOpenTranscript={onOpenTranscript}
-+      />
-+    );
-+    fireEvent.click(screen.getByTestId('gate-vetoed-KAN-580'));
-+    fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
-+    expect(onOpenTranscript).toHaveBeenCalledWith('exec-580-rej');
-+  });
-+});
-+
-+describe('GateTranscriptModal full interactions', () => {
-+  it('supports copy JSON/MD, download JSON/MD, backdrop close, tool toggle, and /transitions fallback', async () => {
-+    const partialTranscript: GateTranscriptData = {
-+      ...SAMPLE_TRANSCRIPT,
-+      outcome_status: 'timed_out',
-+      is_partial: true,
-+      error_code: 'GATE_TIMEOUT',
-+      duration_ms: null,
-+    };
-+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(partialTranscript);
-+
-+    const writeText = vi.fn().mockResolvedValue(undefined);
-+    Object.assign(navigator, { clipboard: { writeText } });
-+    const createObjectURL = vi.fn().mockReturnValue('blob:test-url');
-+    const revokeObjectURL = vi.fn();
-+    Object.assign(URL, { createObjectURL, revokeObjectURL });
-+    const onClose = vi.fn();
-+
-+    render(
-+      <div>
-+        <button type="button" data-testid="opener">Open</button>
-+        <GateTranscriptModal executionId="exec-580-partial" onClose={onClose} />
-+      </div>
-+    );
-+
-+    await waitFor(() => {
-+      expect(screen.getByTestId('gate-transcript-outcome')).toBeTruthy();
-+    });
-+
-+    expect(apiClient.get).toHaveBeenCalledWith('/api/v1/transitions/{execution_id}/transcript', {
-+      params: { execution_id: 'exec-580-partial' },
-+    });
-+    expect(screen.getByTestId('gate-transcript-outcome').textContent).toContain('(partial)');
-+    expect(screen.getByText('GATE_TIMEOUT')).toBeTruthy();
-+
-+    fireEvent.click(screen.getByTestId('transcript-copy-json-btn'));
-+    expect(writeText).toHaveBeenCalledTimes(1);
-+    expect(screen.getByTestId('transcript-copy-json-btn').textContent).toBe('Copied JSON');
-+
-+    fireEvent.click(screen.getByTestId('transcript-copy-md-btn'));
-+    expect(writeText).toHaveBeenCalledTimes(2);
-+    expect(screen.getByTestId('transcript-copy-md-btn').textContent).toBe('Copied Markdown');
-+
-+    fireEvent.click(screen.getByTestId('transcript-download-json-btn'));
-+    fireEvent.click(screen.getByTestId('transcript-download-md-btn'));
-+    expect(createObjectURL).toHaveBeenCalledTimes(2);
-+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
-+
-+    // Toggle tool card closed and back open
-+    const toolSummary = screen.getByTestId('transcript-tool-card-call-1').querySelector('button');
-+    expect(toolSummary).toBeTruthy();
-+    if (toolSummary) {
-+      fireEvent.click(toolSummary);
-+      expect(toolSummary.getAttribute('aria-expanded')).toBe('false');
-+    }
-+
-+    // Backdrop click closes modal
-+    fireEvent.click(screen.getByTestId('gate-transcript-modal-backdrop'));
-+    expect(onClose).toHaveBeenCalledTimes(1);
+     expect(onOpenTranscript).toHaveBeenCalledWith('exec-ev-1');
++    expect(formatEventSummary(item)).toBeTruthy();
 +  });
 +
-+  it('handles non-Error rejection, empty output_preview, error tool status, and fallback labels', async () => {
-+    (apiClient.get as ReturnType<typeof vi.fn>).mockRejectedValueOnce('string-failure');
-+    const { rerender } = render(
-+      <GateTranscriptModal executionId="exec-str-err" issueKey="KAN-580" onClose={vi.fn()} />
-+    );
-+    await waitFor(() => {
-+      expect(screen.getByTestId('gate-transcript-error').textContent).toContain(
-+        'Gate transcript not found or unavailable.'
-+      );
-+    });
-+
-+    const fallbackData: GateTranscriptData = {
-+      ...SAMPLE_TRANSCRIPT,
-+      execution_id: 'exec-fallback',
-+      hook_name: '',
-+      harness_label: '',
-+      tool_calls: [
-+        {
-+          call_id: 'call-err',
-+          turn_index: 0,
-+          tool_name: 'failing_tool',
-+          args_redacted: {},
-+          output_preview: '',
-+          output_bytes: 0,
-+          duration_ms: 5,
-+          status: 'error',
-+        },
-+      ],
-+    };
-+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(fallbackData);
-+    rerender(<GateTranscriptModal executionId="exec-fallback" issueKey="KAN-580" onClose={vi.fn()} />);
-+    await waitFor(() => {
-+      expect(screen.getByText('(empty)')).toBeTruthy();
-+    });
-+    const md = formatTranscriptMarkdown({
-+      ...fallbackData,
-+      duration_ms: null,
-+      error_code: null,
-+      transcript_sha256: null,
-+      tool_calls: [],
-+      messages: [],
-+    });
-+    expect(md).toContain('Duration:** N/A');
-+  });
-+
-+  it('renders error state when fetch fails and empty state when no tools/messages', async () => {
-+    (apiClient.get as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Transcript not found'));
-+    const { rerender } = render(
-+      <GateTranscriptModal executionId="exec-missing" issueKey="KAN-580" onClose={vi.fn()} />
-+    );
-+    await waitFor(() => {
-+      expect(screen.getByTestId('gate-transcript-error').textContent).toContain('Transcript not found');
-+    });
-+
-+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-+      ...SAMPLE_TRANSCRIPT,
-+      execution_id: 'exec-empty',
-+      messages: [],
-+      tool_calls: [],
-+      prompt_tokens: null,
-+      completion_tokens: null,
-+      transcript_sha256: null,
-+    });
-+    rerender(<GateTranscriptModal executionId="exec-empty" issueKey="KAN-580" onClose={vi.fn()} />);
-+    await waitFor(() => {
-+      expect(screen.getByTestId('gate-transcript-outcome')).toBeTruthy();
-+    });
-+    expect(screen.queryByText(/Tool Calls \(/)).toBeNull();
-+  });
-+});
-+
-+describe('GateActivityRow copy hash and jump to comment', () => {
-+  it('copies hash on approved row and jumps to comment on rejected row', () => {
-+    const writeText = vi.fn().mockResolvedValue(undefined);
-+    Object.assign(navigator, { clipboard: { writeText } });
-+    const onJumpToComment = vi.fn();
-+    const approvedItem: GateActivityItem = {
-+      id: 'act-hash-1',
++  it('dispatches custom event when onOpenTranscript is omitted on ActivityEventRow', () => {
++    const listener = vi.fn();
++    window.addEventListener('kb:open-gate-transcript', listener);
++    const approved: ActivityItem = {
++      id: 'ev-disp-1',
 +      category: 'AGENT_GATE',
 +      event_type: 'GATE_APPROVED',
-+      actor: { type: 'AGENT', display_name: 'Reality Checker' },
-+      created_at: '2026-11-30T20:00:00Z',
-+      payload: {
-+        hook_name: 'Reality Checker',
-+        execution_id: 'exec-580-1',
-+        verdict_sha256: 'deadbeef1234567890abcdef',
-+      },
-+    };
-+    const { rerender } = render(<GateActivityRow item={approvedItem} />);
-+    fireEvent.click(screen.getByTestId('activity-copy-hash-btn'));
-+    expect(writeText).toHaveBeenCalledWith('deadbeef1234567890abcdef');
-+
-+    const rejectedItem: GateActivityItem = {
-+      ...approvedItem,
-+      id: 'act-rej-1',
-+      event_type: 'GATE_REJECTED',
-+      payload: {
-+        hook_name: 'Reality Checker',
-+        execution_id: 'exec-580-1',
-+        audit_comment_id: 'cmt-99',
-+      },
-+    };
-+    rerender(<GateActivityRow item={rejectedItem} onJumpToComment={onJumpToComment} />);
-+    fireEvent.click(screen.getByTestId('jump-comment-btn-act-rej-1'));
-+    expect(onJumpToComment).toHaveBeenCalledWith('cmt-99');
-+  });
-+});
-+
-+describe('ActivityEventRow gate events and transcript links', () => {
-+  const gateEventsWithLink = [
-+    'GATE_APPROVED',
-+    'SYNC_HOOK_APPROVED',
-+    'GATE_REJECTED',
-+    'SYNC_HOOK_REJECTED',
-+    'GATE_TIMED_OUT',
-+  ];
-+
-+  it.each(gateEventsWithLink)('renders %s and opens transcript link', (evt) => {
-+    const onOpenTranscript = vi.fn();
-+    const item: ActivityItem = {
-+      id: `ev-${evt}`,
-+      category: 'AGENT_GATE',
-+      event_type: evt,
 +      actor: { type: 'AGENT', display_name: 'Gate Runner' },
 +      created_at: '2026-11-30T20:00:00Z',
-+      payload: {
-+        hook_name: 'Gate Runner',
-+        execution_id: 'exec-ev-1',
-+        tool_call_count: 2,
-+        has_transcript: true,
-+        reason: 'Missing proof',
-+      },
++      payload: { hook_name: 'Gate Runner', execution_id: 'exec-disp-1' },
 +    };
-+    render(<ActivityEventRow item={item} onOpenTranscript={onOpenTranscript} />);
-+    const link = screen.getByTestId(`activity-view-transcript-ev-${evt}`);
-+    expect(link.textContent).toBe('View transcript ->');
-+    fireEvent.click(link);
-+    expect(onOpenTranscript).toHaveBeenCalledWith('exec-ev-1');
-+  });
++    const { rerender } = render(<ActivityEventRow item={approved} />);
++    fireEvent.click(screen.getByTestId('activity-view-transcript-ev-disp-1'));
 +
-+  it.each(['GATE_CANCELLED', 'HOOK_FAIL_OPEN_WARN'])(
-+    'renders %s without crashing',
-+    (evt) => {
-+      const item: ActivityItem = {
-+        id: `ev-${evt}`,
-+        category: 'AGENT_GATE',
-+        event_type: evt,
-+        actor: { type: 'AGENT', display_name: 'Gate Runner' },
-+        created_at: '2026-11-30T20:00:00Z',
-+        payload: {
-+          hook_name: 'Gate Runner',
-+          execution_id: 'exec-ev-1',
-+        },
-+      };
-+      render(<ActivityEventRow item={item} />);
-+      expect(screen.getByTestId('history-row')).toBeTruthy();
-+    }
-+  );
- });
++    const rejected: ActivityItem = {
++      ...approved,
++      id: 'ev-disp-2',
++      event_type: 'GATE_REJECTED',
++    };
++    rerender(<ActivityEventRow item={rejected} />);
++    fireEvent.click(screen.getByTestId('activity-view-transcript-ev-disp-2'));
++    expect(listener).toHaveBeenCalledTimes(2);
++    window.removeEventListener('kb:open-gate-transcript', listener);
+   });
+ 
+   it.each(['GATE_CANCELLED', 'HOOK_FAIL_OPEN_WARN'])(
 diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
-index 6e1b137a..8a175881 100644
+index 8a175881..d5acfdb6 100644
 --- a/kanban/web/src/features/gates/gates.css
 +++ b/kanban/web/src/features/gates/gates.css
-@@ -217,11 +217,24 @@
- 
- .gate-activity-row__actions {
-   display: flex;
-+  flex-wrap: wrap;
-   align-items: center;
-   gap: var(--space-2, 8px);
-   margin-top: var(--space-1, 4px);
- }
- 
-+.gate-activity-row__actions .gate-popover__jump-link {
-+  white-space: nowrap;
-+  flex-shrink: 0;
-+}
-+
-+.gate-activity-row__actions .gate-popover__hash-code {
-+  max-width: 260px;
-+  overflow: hidden;
-+  text-overflow: ellipsis;
-+  white-space: nowrap;
-+}
-+
- /* Calm inline toast for stale-snapshot or gate cancellation */
- .gate-stale-toast {
-   position: fixed;
-@@ -337,7 +350,7 @@
- }
- 
- .gate-transcript-modal__state--error {
--  color: var(--status-danger, #dc2626);
-+  color: var(--danger-fg, #dc2626);
- }
- 
- .gate-transcript-summary-grid {
-@@ -372,27 +385,15 @@
+@@ -385,8 +385,8 @@
  }
  
  .gate-transcript-badge--approved {
--  background: rgba(22, 163, 74, 0.14);
--  color: #15803d;
--}
--
--[data-theme='dark'] .gate-transcript-badge--approved {
--  background: rgba(34, 197, 94, 0.16);
--  color: #4ade80;
-+  background: var(--ok-bg, rgba(22, 163, 74, 0.14));
-+  color: var(--ok-fg, #15803d);
+-  background: var(--ok-bg, rgba(22, 163, 74, 0.14));
+-  color: var(--ok-fg, #15803d);
++  background: var(--bg-success-subtle, #f0fdf4);
++  color: var(--text-success, #047857);
  }
  
  .gate-transcript-badge--rejected,
- .gate-transcript-badge--timed_out,
- .gate-transcript-badge--error {
--  background: rgba(220, 38, 38, 0.14);
--  color: #b91c1c;
--}
--
--[data-theme='dark'] .gate-transcript-badge--rejected,
--[data-theme='dark'] .gate-transcript-badge--timed_out,
--[data-theme='dark'] .gate-transcript-badge--error {
--  background: rgba(239, 68, 68, 0.16);
--  color: #f87171;
-+  background: var(--danger-bg, rgba(220, 38, 38, 0.14));
-+  color: var(--danger-fg, #b91c1c);
- }
- 
- .gate-transcript-actions {
 diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
-index 86db1e4f..2d8f9ba3 100644
+index 2d8f9ba3..f2763385 100644
 --- a/kanban/workflows/async_gate.py
 +++ b/kanban/workflows/async_gate.py
 @@ -603,7 +603,7 @@ class GateCoordinator:
                      grade=decision.grade,
                  )
                  veto_body = (
--                    f"{veto_body}\n\n---\n"
-+                    f"{veto_body}\n\n---\n\n"
+-                    f"{veto_body}\n\n---\n\n"
++                    f"{veto_body}\n\n"
                      f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
                  )
                  comment = IssueComment(
@@ -1037,8 +723,8 @@ index 86db1e4f..2d8f9ba3 100644
              grade=decision.grade,
          )
          approve_comment_body = (
--            f"{approve_comment_body}\n\n---\n"
-+            f"{approve_comment_body}\n\n---\n\n"
+-            f"{approve_comment_body}\n\n---\n\n"
++            f"{approve_comment_body}\n\n"
              f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
          )
          comment = IssueComment(
@@ -1046,66 +732,8 @@ index 86db1e4f..2d8f9ba3 100644
                      f"({effective_code}) during {from_name} -> {to_name} (not a QA content veto)"
                  )
              veto_comment_body = (
--                f"{header}\n\n{reason_text}\n\n---\n"
-+                f"{header}\n\n{reason_text}\n\n---\n\n"
+-                f"{header}\n\n{reason_text}\n\n---\n\n"
++                f"{header}\n\n{reason_text}\n\n"
                  f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
              )
              comment = IssueComment(
-diff --git a/kanban/workflows/engine.py b/kanban/workflows/engine.py
-index ee92f3fd..42cd0e57 100644
---- a/kanban/workflows/engine.py
-+++ b/kanban/workflows/engine.py
-@@ -572,24 +572,6 @@ class TransitionEngine:
-                 }
-                 execution.completed_at = dt.datetime.now(dt.UTC)
-                 await session.flush()
--                await record_activity(
--                    session=session,
--                    workspace_id=issue.workspace_id,
--                    object_id=issue.id,
--                    actor_principal_id=actor.principal_id,
--                    event_type=ActivityEventType.SYNC_HOOK_REJECTED,
--                    payload={
--                        "hook_name": hook.name,
--                        "hook_kind": hook.hook_kind,
--                        "reason": clean_reason,
--                        "execution_id": str(execution.id),
--                        "tool_call_count": 1,
--                        "has_transcript": True,
--                        "transcript_url": (
--                            f"/api/v1/issues/{issue.id}/gate-executions/{execution.id}/transcript"
--                        ),
--                    },
--                )
-                 raise ProblemException(
-                     code="TRANSITION_REJECTED_BY_HOOK",
-                     status=422,
-@@ -914,6 +896,28 @@ class TransitionEngine:
-                     output_payload=output_json,
-                     error_code=error_code,
-                 )
-+                if status == "rejected" or (
-+                    status == "error" and hook.failure_policy != "fail_open_warn"
-+                ):
-+                    await record_activity(
-+                        session=session,
-+                        workspace_id=workspace_id,
-+                        object_id=execution.issue_id,
-+                        actor_principal_id=execution.invoking_principal_id,
-+                        event_type=ActivityEventType.SYNC_HOOK_REJECTED,
-+                        payload={
-+                            "hook_name": hook.name,
-+                            "hook_kind": hook.hook_kind,
-+                            "reason": summary,
-+                            "execution_id": str(execution_id),
-+                            "tool_call_count": 1,
-+                            "has_transcript": True,
-+                            "transcript_url": (
-+                                f"/api/v1/issues/{execution.issue_id}"
-+                                f"/gate-executions/{execution_id}/transcript"
-+                            ),
-+                        },
-+                    )
- 
-     async def _build_hook_input(  # noqa: PLR0913, PLR0917
-         self,

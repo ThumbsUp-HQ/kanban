@@ -7,7 +7,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { GateTranscriptModal, formatTranscriptMarkdown } from '../GateTranscriptModal';
 import { GateActivityRow } from '../GateActivityRow';
 import { GateStatusPill } from '../GateStatusPill';
-import { ActivityEventRow } from '../../activity/ActivityEventRow';
+import { ActivityEventRow, formatEventSummary } from '../../activity/ActivityEventRow';
 import type { GateActivityItem, GateTranscriptData } from '../types';
 import type { ActivityItem } from '../../activity/activityApi';
 
@@ -426,6 +426,32 @@ describe('ActivityEventRow gate events and transcript links', () => {
     expect(link.textContent).toBe('View transcript ->');
     fireEvent.click(link);
     expect(onOpenTranscript).toHaveBeenCalledWith('exec-ev-1');
+    expect(formatEventSummary(item)).toBeTruthy();
+  });
+
+  it('dispatches custom event when onOpenTranscript is omitted on ActivityEventRow', () => {
+    const listener = vi.fn();
+    window.addEventListener('kb:open-gate-transcript', listener);
+    const approved: ActivityItem = {
+      id: 'ev-disp-1',
+      category: 'AGENT_GATE',
+      event_type: 'GATE_APPROVED',
+      actor: { type: 'AGENT', display_name: 'Gate Runner' },
+      created_at: '2026-11-30T20:00:00Z',
+      payload: { hook_name: 'Gate Runner', execution_id: 'exec-disp-1' },
+    };
+    const { rerender } = render(<ActivityEventRow item={approved} />);
+    fireEvent.click(screen.getByTestId('activity-view-transcript-ev-disp-1'));
+
+    const rejected: ActivityItem = {
+      ...approved,
+      id: 'ev-disp-2',
+      event_type: 'GATE_REJECTED',
+    };
+    rerender(<ActivityEventRow item={rejected} />);
+    fireEvent.click(screen.getByTestId('activity-view-transcript-ev-disp-2'));
+    expect(listener).toHaveBeenCalledTimes(2);
+    window.removeEventListener('kb:open-gate-transcript', listener);
   });
 
   it.each(['GATE_CANCELLED', 'HOOK_FAIL_OPEN_WARN'])(

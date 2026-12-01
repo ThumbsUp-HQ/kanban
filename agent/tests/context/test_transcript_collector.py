@@ -22,7 +22,35 @@ from agent.providers.base import (
     StructuredResponse,
 )
 from agent.providers.errors import ProviderTimeout
-from agent.runners.cli_pipe import CliPipeHarness, GateTimeoutError
+from agent.runners.cli_pipe import CliPipeHarness, GateTimeoutError, NsjailCLISubprocessRunner
+
+
+@pytest.mark.asyncio
+async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
+    """Verify NsjailCLISubprocessRunner._exec_process drains partial stdout/stderr on timeout."""
+    import os  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    runner = NsjailCLISubprocessRunner()
+    argv = [
+        sys.executable,
+        "-c",
+        (
+            "import sys, time; "
+            "sys.stdout.write('partial-out-line\\n'); sys.stdout.flush(); "
+            "sys.stderr.write('partial-err-line\\n'); sys.stderr.flush(); "
+            "time.sleep(5)"
+        ),
+    ]
+    with pytest.raises(GateTimeoutError) as exc_info:
+        await runner._exec_process(  # noqa: SLF001
+            argv,
+            stdin_bytes=b"",
+            timeout_s=0.2,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+        )
+    assert "partial-out-line" in exc_info.value.partial_stdout.decode("utf-8", errors="replace")
+    assert "partial-err-line" in exc_info.value.partial_stderr.decode("utf-8", errors="replace")
 
 
 @pytest.mark.asyncio

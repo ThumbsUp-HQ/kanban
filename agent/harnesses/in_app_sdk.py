@@ -508,7 +508,7 @@ class InAppSdkHarness:
                     )
                     if collector is not None:
                         collector.record_tool_call(
-                            call_id=call.id,
+                            call_id=call.id or f"call-{_turn + 1}",
                             turn_index=_turn + 1,
                             tool_name=call.name,
                             args=red_args,
@@ -542,7 +542,7 @@ class InAppSdkHarness:
                         img_path = call.arguments.get("path", "")
                         img_preview = f"[image path={img_path} bytes={out_len}]"
                     collector.record_tool_call(
-                        call_id=call.id,
+                        call_id=call.id or f"call-{_turn + 1}",
                         turn_index=_turn + 1,
                         tool_name=call.name,
                         args=red_args,

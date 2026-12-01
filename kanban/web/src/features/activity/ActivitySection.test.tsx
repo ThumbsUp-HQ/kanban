@@ -73,7 +73,7 @@ const sampleComments: CommentList = {
   next_cursor: null,
 };
 
-function createWrapper() {
+function createWrapper(initialEntries = ['/projects/KAN/issues?peek=KAN-142']) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -81,7 +81,7 @@ function createWrapper() {
   });
   return ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+      <MemoryRouter initialEntries={initialEntries}>
         {children}
       </MemoryRouter>
     </QueryClientProvider>
@@ -672,6 +672,36 @@ describe('ActivitySection', () => {
       );
       expect(screen.queryByTestId('comment-composer')).toBeNull();
       expect(screen.getByTestId('activity-readonly-banner').textContent).toContain('read-only');
+    });
+
+    it('KAN-580: opens GateTranscriptModal from ?gateTranscript= URL param and delegated comment links', async () => {
+      const Wrapper = createWrapper(['/issues/KAN-1?gateTranscript=exec-url-580']);
+      render(<ActivitySection issue={mockIssue} currentUserId="u1" />, { wrapper: Wrapper });
+
+      // Modal opens for URL query param execution id
+      expect(await screen.findByTestId('gate-transcript-modal')).toBeDefined();
+      expect(screen.getByText('Execution exec-url-580')).toBeDefined();
+
+      // Close modal
+      fireEvent.click(screen.getByTestId('gate-transcript-close-btn'));
+      await waitFor(() => {
+        expect(screen.queryByTestId('gate-transcript-modal')).toBeNull();
+      });
+
+      // Delegated click on comment transcript anchor (ctrl+click ignored, normal click opens)
+      const section = document.querySelector('.activity-section');
+      expect(section).toBeTruthy();
+      const anchor = document.createElement('a');
+      anchor.setAttribute('href', '?gateTranscript=exec-link-580');
+      anchor.textContent = 'View gate transcript ->';
+      section?.appendChild(anchor);
+
+      fireEvent.click(anchor, { ctrlKey: true });
+      expect(screen.queryByTestId('gate-transcript-modal')).toBeNull();
+
+      fireEvent.click(anchor);
+      expect(await screen.findByText('Execution exec-link-580')).toBeDefined();
+      anchor.remove();
     });
   });
 });

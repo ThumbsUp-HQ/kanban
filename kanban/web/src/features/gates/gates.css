@@ -385,8 +385,8 @@
 }
 
 .gate-transcript-badge--approved {
-  background: var(--ok-bg, rgba(22, 163, 74, 0.14));
-  color: var(--ok-fg, #15803d);
+  background: var(--bg-success-subtle, #f0fdf4);
+  color: var(--text-success, #047857);
 }
 
 .gate-transcript-badge--rejected,

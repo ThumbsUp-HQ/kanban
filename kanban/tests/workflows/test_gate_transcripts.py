@@ -12,15 +12,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
-from database.models.workflow import WorkflowTransitionExecution
+from database.models.issues import Issue
+from database.models.workflow import WorkflowHookInvocation, WorkflowTransitionExecution
 from kanban.api.problems import ProblemException
 from kanban.runners.hub import ConnectedRunner, RunnerWssHub
 from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
 from kanban.tests.workflows.test_async_gate import _get_states
+from kanban.tests.workflows.test_transition_engine import (
+    create_hook,
+    make_wat_bytes,
+    register_wasm_module,
+)
 from kanban.workflows.transcript_collector import TranscriptCollector
-from kanban.workflows.transcripts import persist_gate_transcript
+from kanban.workflows.transcripts import (
+    build_transcript_api_url,
+    build_transcript_ui_link,
+    persist_gate_transcript,
+    persist_sync_hook_transcript,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -253,36 +264,6 @@ async def test_transcript_persistence_rls_and_http_api(
     assert r4.status_code == 404
 
 
-@pytest.mark.asyncio
-async def test_cli_pipe_exec_process_timeout_captures_partial_streams() -> None:
-    """Verify NsjailCLISubprocessRunner._exec_process drains partial stdout/stderr on timeout."""
-    import os
-    import sys
-
-    from agent.runners.cli_pipe import GateTimeoutError, NsjailCLISubprocessRunner
-
-    runner = NsjailCLISubprocessRunner()
-    argv = [
-        sys.executable,
-        "-c",
-        (
-            "import sys, time; "
-            "sys.stdout.write('partial-out-line\\n'); sys.stdout.flush(); "
-            "sys.stderr.write('partial-err-line\\n'); sys.stderr.flush(); "
-            "time.sleep(5)"
-        ),
-    ]
-    with pytest.raises(GateTimeoutError) as exc_info:
-        await runner._exec_process(
-            argv,
-            stdin_bytes=b"",
-            timeout_s=0.2,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
-        )
-    assert "partial-out-line" in exc_info.value.partial_stdout.decode("utf-8", errors="replace")
-    assert "partial-err-line" in exc_info.value.partial_stderr.decode("utf-8", errors="replace")
-
-
 @pytest.mark.committed_db
 @pytest.mark.asyncio
 async def test_sync_hook_rejection_commits_transcript_and_activity_and_validation_rolls_back(
@@ -291,16 +272,7 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
     make_project: Callable[..., Awaitable[uuid.UUID]],
     as_principal: Callable[[SeededUser], httpx.AsyncClient],
 ) -> None:
-    """Sync Wasm rejection (422) commits transcript + SYNC_HOOK_REJECTED; oversized comment rolls back."""
-    from sqlalchemy import select
-
-    from database.models.issues import Issue
-    from kanban.tests.workflows.test_transition_engine import (
-        create_hook,
-        make_wat_bytes,
-        register_wasm_module,
-    )
-
+    """Sync Wasm rejection commits transcript + SYNC_HOOK_REJECTED; bad comment rolls back."""
     admin = await make_user("kan580_sync_admin", workspace_role="WORKSPACE_ADMIN")
     proj_id = await make_project("K580S", created_by=admin, roles={admin: "PROJECT_ADMIN"})
     client = as_principal(admin)
@@ -336,7 +308,7 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
     issue_key = resp.json()["key"]
     issue_id = uuid.UUID(resp.json()["id"])
 
-    # 1) Validation error (comment > 65536 bytes) must fail with 422 VALIDATION_FAILED and keep Backlog
+    # 1) Validation error (comment > 65536 bytes) must fail with 422 and keep Backlog
     bad_resp = await client.post(
         f"/api/v1/issues/{issue_key}/transitions",
         json={"to_state": "Done", "comment_markdown": "x" * 65_600},
@@ -364,7 +336,8 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
     exec_id = payload["execution_id"]
     assert payload["has_transcript"] is True
     assert payload["tool_call_count"] == 1
-    assert payload["transcript_url"] == f"/api/v1/issues/{issue_id}/gate-executions/{exec_id}/transcript"
+    expected_url = f"/api/v1/issues/{issue_id}/gate-executions/{exec_id}/transcript"
+    assert payload["transcript_url"] == expected_url
 
     tr_resp = await client.get(payload["transcript_url"])
     assert tr_resp.status_code == 200
@@ -375,28 +348,14 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
     assert tr_data["tool_call_count"] == 1
 
 
-@pytest.mark.committed_db
-@pytest.mark.asyncio
-async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregation(
-    api_env: ApiEnv,
-    make_user: Callable[..., Awaitable[SeededUser]],
-    make_project: Callable[..., Awaitable[uuid.UUID]],
-    as_principal: Callable[[SeededUser], httpx.AsyncClient],
-) -> None:
-    """Cover TranscriptCollector truncation, invocation upsert, multi-hook entries, and 404 mismatch."""
-    from kanban.workflows.transcripts import (
-        build_transcript_api_url,
-        build_transcript_ui_link,
-        persist_sync_hook_transcript,
-    )
-
-    # 1) TranscriptCollector truncation + stream + token helpers
+def test_transcript_collector_truncation_and_url_helpers() -> None:
+    """Cover TranscriptCollector truncation, stream, token, and URL helpers."""
     col = TranscriptCollector(harness_kind="cli_pipe", harness_label="CLI Pipe")
-    col.bind_secrets()  # None no-op branches
+    col.bind_secrets()
     col.bind_secrets(ephemeral_token=b"", verdict_nonce=None)
     col.bind_secrets(ephemeral_token=b"byte-secret-123", verdict_nonce="nonce-abc")
-    col.bind_secrets(ephemeral_token="str-secret-456")
-    col.record_stream("stdout", "")  # empty stream no-op
+    col.bind_secrets(ephemeral_token="str-secret-456")  # noqa: S106
+    col.record_stream("stdout", "")
     col.record_stream("stdout", "normal stdout", is_partial=False)
     col.record_stream("stderr", "err line with byte-secret-123", is_partial=True)
     col.add_tokens(prompt_tokens=0, completion_tokens=0)
@@ -405,13 +364,11 @@ async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregatio
     assert col.prompt_tokens == 12
     assert col.completion_tokens == 8
 
-    # Also test to_persisted_fields before set_outcome (elapsed_ms fallback)
     col2 = TranscriptCollector(harness_kind="in_app_sdk", harness_label="SDK")
     col2.set_outcome("approved")
-    col2.set_outcome("approved")  # completed_at already set branch
+    col2.set_outcome("approved")
     assert col2.to_persisted_fields()["duration_ms"] >= 0
 
-    # Exceed MAX_SERIALIZED_ARRAY_BYTES and MAX_HARNESS_METADATA_BYTES
     big_chunk = "A" * 16_500
     for i in range(60):
         col.record_message("assistant", f"msg-{i}-{big_chunk}")
@@ -427,24 +384,33 @@ async def test_transcript_collector_truncation_upsert_and_multi_entry_aggregatio
         )
     col.harness_metadata["huge"] = "B" * 60_000
     col.set_outcome("timed_out", is_partial=True, error_code="GATE_TIMEOUT")
-    persisted = col.to_persisted_fields(ephemeral_token="str-secret-456", verdict_nonce="nonce-abc")
+    persisted = col.to_persisted_fields(
+        ephemeral_token="str-secret-456",  # noqa: S106
+        verdict_nonce="nonce-abc",
+    )
     assert persisted["harness_metadata"].get("truncated") is True
     assert persisted["is_partial"] is True
     assert persisted["duration_ms"] >= 0
-    assert build_transcript_api_url("KAN-580", uuid.UUID(int=1)) == f"/api/v1/issues/KAN-580/gate-executions/{uuid.UUID(int=1)}/transcript"
-    assert build_transcript_ui_link(uuid.UUID(int=1)) == f"?gateTranscript={uuid.UUID(int=1)}"
+    sample_id = uuid.UUID(int=1)
+    assert (
+        build_transcript_api_url("KAN-580", sample_id)
+        == f"/api/v1/issues/KAN-580/gate-executions/{sample_id}/transcript"
+    )
+    assert build_transcript_ui_link(sample_id) == f"?gateTranscript={sample_id}"
 
-    # 2) Multi-hook entries + invocation upsert + issue_ref mismatch 404
+
+@pytest.mark.committed_db
+@pytest.mark.asyncio
+async def test_persist_upsert_and_multi_entry_aggregation(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[[SeededUser], httpx.AsyncClient],
+) -> None:
+    """Cover invocation upsert, multi-hook entries aggregation, and 404 mismatch."""
     admin = await make_user("kan580_multi_admin", workspace_role="WORKSPACE_ADMIN")
     proj_id = await make_project("K580M", created_by=admin, roles={admin: "PROJECT_ADMIN"})
     client = as_principal(admin)
-
-    from database.models.workflow import WorkflowHookInvocation
-    from kanban.tests.workflows.test_transition_engine import (
-        create_hook,
-        make_wat_bytes,
-        register_wasm_module,
-    )
 
     states = await _get_states(api_env.seed, proj_id)
     r1 = await client.post("/api/v1/projects/K580M/issues", json={"summary": "Issue One"})

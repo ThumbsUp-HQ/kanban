@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Persist full workflow gate transaction transcripts
+"""Persist full workflow gate transaction transcripts.
 
 Revision ID: p6_27_workflow_gate_transcripts
 Revises: p6_26_entity_icons_and_general_ws
