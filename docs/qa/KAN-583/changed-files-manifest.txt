@@ -1,3 +1,4 @@
+d67c8f6d6c70e0b649ce12c0dd8e8d3a042c716f8e96d7e3f4736f09f80a6183  docs/qa/KAN-583/api-specialist-review.md
 4ab0434e61c68de89b7421354e17ae0cc26ae9f748c1fee90cbd75bfbc186673  docs/qa/KAN-583/build-check.txt
 e2020ceed6aa32755336b6466fae71913c61a79430fb1d2a1b36aebe4764ef20  docs/qa/KAN-583/contract-sample.json
 6793c5e37f5948abdb9e1f5aa0df547d24c313280420d379eb8dad08e7e42a66  docs/qa/KAN-583/git-diff.patch
@@ -10,7 +11,8 @@ a26d667d78ecc58d9a7e2a125e60550574ceef4222cd88b346f08d1101251050  docs/qa/KAN-58
 b9b6781bf778619ca904f941e457b6acc1d4306a5fa3cc724145e2c245743a8b  docs/qa/KAN-583/screenshots/06-mobile-touch-board-card-dark.png
 3c0a4cee8e3f78e8909246e64f06a100704c353c7894e49cd73b818bdd9c32f8  docs/qa/KAN-583/screenshots/07-tablet-touch-board-card-light.png
 d6c5ed073fe2ee8fc8280773f38fbdaf17e43ad39d1d1a137922468f50b3438a  docs/qa/KAN-583/screenshots/08-tablet-touch-board-card-dark-popover.png
-247f51a292ff95529223d46b820a636429e9c7060747a555ce36fe26efa19983  docs/qa/KAN-583/unit-test-results.txt
+90cab23dc9b2a0570891879fdb38e1fa26e38ae327c46590256f5c035dc81239  docs/qa/KAN-583/ui-specialist-review.md
+757535f71a7194812915e58c6d16f324a903ae033cb114410c7114c674aad78a  docs/qa/KAN-583/unit-test-results.txt
 897f0bd04c28bd917cf51f7b2b1bd50dcba4d02714becb39d3795c8fa6ae05de  kanban/api/deps.py
 3e0934ab39a25e1caac26a07eb868045d6dee1110c956685c4ed84bb65105070  kanban/api/v1/media_proxy.py
 5a0d90099ce187a89fe5c1702326bab3d351f2e793e4d8b099975190d2cee9c0  kanban/media_proxy/client.py
