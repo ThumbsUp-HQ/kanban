@@ -193,6 +193,60 @@ export function renderInlineMarkdown(
   return nodes;
 }
 
+function splitTableCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  let inCode = false;
+  let codeFenceLen = 0;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      let run = 1;
+      while (trimmed[i + run] === '`') {
+        run += 1;
+      }
+      if (!inCode) {
+        inCode = true;
+        codeFenceLen = run;
+      } else if (run === codeFenceLen) {
+        inCode = false;
+        codeFenceLen = 0;
+      }
+      current += trimmed.slice(i, i + run);
+      i += run - 1;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch ?? '';
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableAlignments(separatorLine: string | undefined): ('left' | 'center' | 'right' | undefined)[] {
+  if (!separatorLine) return [];
+  return splitTableCells(separatorLine).map((cell) => {
+    const t = cell.trim();
+    const left = t.startsWith(':');
+    const right = t.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return undefined;
+  });
+}
+
 function parseMarkdownTable(
   lines: string[],
   keyPrefix: string,
@@ -203,18 +257,10 @@ function parseMarkdownTable(
   /* v8 ignore next */
   const headerLine = lines[0];
   if (!headerLine) return null;
+  const alignments = parseTableAlignments(lines[1]);
   const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
 
-  const splitCells = (line: string): string[] => {
-    return line
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
-  };
-
-  const headers = splitCells(headerLine);
+  const headers = splitTableCells(headerLine);
 
   return (
     <div key={keyPrefix} className="kb-doc-table-container">
@@ -222,7 +268,7 @@ function parseMarkdownTable(
         <thead>
           <tr className="kb-doc-tr">
             {headers.map((h, i) => (
-              <th key={`th-${String(i)}`} className="kb-doc-th">
+              <th key={`th-${String(i)}`} className="kb-doc-th" data-align={alignments[i]}>
                 {renderInlineMarkdown(
                   h,
                   `${keyPrefix}-th-${String(i)}`,
@@ -235,11 +281,15 @@ function parseMarkdownTable(
         </thead>
         <tbody>
           {bodyLines.map((b, rowIdx) => {
-            const cells = splitCells(b);
+            const cells = splitTableCells(b);
             return (
               <tr key={`tr-${String(rowIdx)}`} className="kb-doc-tr">
                 {cells.map((cell, colIdx) => (
-                  <td key={`td-${String(rowIdx)}-${String(colIdx)}`} className="kb-doc-td">
+                  <td
+                    key={`td-${String(rowIdx)}-${String(colIdx)}`}
+                    className="kb-doc-td"
+                    data-align={alignments[colIdx]}
+                  >
                     {renderInlineMarkdown(
                       cell,
                       `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
@@ -338,37 +388,63 @@ export function DocMarkdownViewer({
     listLines = [];
     isNumberedList = false;
 
-    if (numbered) {
-      blocks.push(
-        <ol key={`ol-${String(blockIdx++)}`} className="kb-doc-ol">
-          {currentLines.map((l, i) => (
-            <li key={`li-${String(i)}`} className="kb-doc-li">
-              {renderInlineMarkdown(
-                l.trim().replace(/^\d+\.\s*/, ''),
-                `ol-${String(blockIdx)}-${String(i)}`,
-                onNavigateSection,
-                onNavigateDoc,
-              )}
-            </li>
-          ))}
-        </ol>,
-      );
-    } else {
-      blocks.push(
-        <ul key={`ul-${String(blockIdx++)}`} className="kb-doc-ul">
-          {currentLines.map((l, i) => (
-            <li key={`li-${String(i)}`} className="kb-doc-li">
-              {renderInlineMarkdown(
-                l.trim().replace(/^[-*]\s*/, ''),
-                `ul-${String(blockIdx)}-${String(i)}`,
-                onNavigateSection,
-                onNavigateDoc,
-              )}
-            </li>
-          ))}
-        </ul>,
-      );
+    interface ListEntry {
+      indent: number;
+      ordered: boolean;
+      text: string;
+      children: ListEntry[];
     }
+
+    const parsed: ListEntry[] = currentLines.map((raw) => {
+      const indentMatch = /^(\s*)/.exec(raw);
+      const indent = indentMatch?.[1]?.length ?? 0;
+      const t = raw.trim();
+      const ordered = /^\d+\.\s/.test(t);
+      const text = ordered ? t.replace(/^\d+\.\s*/, '') : t.replace(/^[-*]\s*/, '');
+      return { indent, ordered, text, children: [] };
+    });
+
+    const roots: ListEntry[] = [];
+    const stack: ListEntry[] = [];
+    for (const entry of parsed) {
+      while (stack.length > 0 && (stack[stack.length - 1]?.indent ?? 0) >= entry.indent) {
+        stack.pop();
+      }
+      const parent = stack[stack.length - 1];
+      if (parent) {
+        parent.children.push(entry);
+      } else {
+        roots.push(entry);
+      }
+      stack.push(entry);
+    }
+
+    const renderListTree = (entries: ListEntry[], ordered: boolean, prefix: string): JSX.Element => {
+      const Tag = ordered ? 'ol' : 'ul';
+      const cls = ordered ? 'kb-doc-ol' : 'kb-doc-ul';
+      return (
+        <Tag key={prefix} className={cls}>
+          {entries.map((entry, idx) => (
+            <li key={`${prefix}-li-${String(idx)}`} className="kb-doc-li">
+              {renderInlineMarkdown(
+                entry.text,
+                `${prefix}-${String(idx)}`,
+                onNavigateSection,
+                onNavigateDoc,
+              )}
+              {entry.children.length > 0 &&
+                renderListTree(
+                  entry.children,
+                  entry.children[0]?.ordered ?? false,
+                  `${prefix}-${String(idx)}-sub`,
+                )}
+            </li>
+          ))}
+        </Tag>
+      );
+    };
+
+    blocks.push(renderListTree(roots, numbered, `${numbered ? 'ol' : 'ul'}-${String(blockIdx++)}`));
   };
 
   const flushAll = (): void => {
@@ -615,6 +691,38 @@ export function DocMarkdownViewer({
       continue;
     }
 
+    const h5Match = /^#####\s+(.+)$/.exec(trimmed);
+    if (h5Match?.[1] !== undefined) {
+      flushAll();
+      const rawTitle = h5Match[1]
+        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
+        .replace(/\s*\(`#[^`]+`\)$/, '')
+        .trim();
+      const headingId = slugifyAnchor(rawTitle);
+      blocks.push(
+        <h5 key={`h5-${String(blockIdx++)}`} id={headingId} className="kb-doc-h5">
+          {renderInlineMarkdown(rawTitle, `h5-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
+        </h5>,
+      );
+      continue;
+    }
+
+    const h6Match = /^######\s+(.+)$/.exec(trimmed);
+    if (h6Match?.[1] !== undefined) {
+      flushAll();
+      const rawTitle = h6Match[1]
+        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
+        .replace(/\s*\(`#[^`]+`\)$/, '')
+        .trim();
+      const headingId = slugifyAnchor(rawTitle);
+      blocks.push(
+        <h6 key={`h6-${String(blockIdx++)}`} id={headingId} className="kb-doc-h6">
+          {renderInlineMarkdown(rawTitle, `h6-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
+        </h6>,
+      );
+      continue;
+    }
+
     // Lists
     const isBulletItem = trimmed.startsWith('- ') || trimmed.startsWith('* ');
     const isNumberItem = /^\d+\.\s/.test(trimmed);
@@ -624,7 +732,7 @@ export function DocMarkdownViewer({
       if (listLines.length === 0) {
         isNumberedList = isNumberItem;
       }
-      listLines.push(trimmed);
+      listLines.push(line);
       continue;
     } else if (listLines.length > 0) {
       flushList();

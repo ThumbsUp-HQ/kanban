@@ -22,6 +22,7 @@ import {
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { ReportTemplateStudioModal } from './ReportTemplateStudioModal';
+import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -397,7 +398,10 @@ export function ReportExportModal({
             {/* Live Preview Container */}
             {previewContent && (
               <div className="reports-preview-container" data-testid="reports-preview-pane">
-                <pre className="reports-preview-content">{previewContent}</pre>
+                <SafeMarkdownPreview
+                  markdown={previewContent}
+                  className="reports-preview-content"
+                />
               </div>
             )}
           </div>

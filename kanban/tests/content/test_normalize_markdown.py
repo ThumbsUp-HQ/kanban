@@ -218,3 +218,86 @@ def test_normalize_markdown_alias() -> None:
     assert normalize_markdown is normalize_to_markdown
     text_input = "# Header\n\nSome paragraph text."
     assert normalize_markdown(text_input) == normalize_to_markdown(text_input)
+
+
+def test_kan579_autolinks_comparisons_details_and_comments_preserved() -> None:
+    """KAN-579: Preserve GFM autolinks, bare < / >, multi-line <details>, and MD comments."""
+    md = (
+        "<!-- markdownlint-disable MD013 -->\n"
+        "# Performance Report\n\n"
+        "See <https://example.com/docs?a=1>, <http://legacy.example.com>, "
+        "and <mailto:ops@example.com>.\n\n"
+        "Latency < 5ms and throughput > 10k req/s.\n\n"
+        "> Quoted text with <b>bold</b> and < 3ms target\n\n"
+        "| Metric | Target |\n"
+        "| :--- | ---: |\n"
+        "| Latency | < 5ms |\n\n"
+        "<details>\n"
+        "<summary>Expand Diagnostics</summary>\n\n"
+        "- Check 1: <https://status.example.com>\n"
+        "- Check 2: Latency < 5ms\n\n"
+        "~~~python\n"
+        "print('<not-html>')\n"
+        "~~~\n\n"
+        "</details>\n\n"
+        "<img src=x onerror=alert(1)> Latency < 5ms"
+    )
+    report = normalize_inspect(md, mode="auto")
+    assert report.input_kind == "markdown"
+    out = report.output_markdown
+    assert "<https://example.com/docs?a=1>" in out
+    assert "<http://legacy.example.com>" in out
+    assert "<mailto:ops@example.com>" in out
+    assert "Latency < 5ms" in out
+    assert "throughput > 10k req/s" in out
+    assert "&lt;" not in out
+    assert "&gt;" not in out
+    assert "> Quoted text with <b>bold</b> and < 3ms target" in out
+    assert "<details>" in out
+    assert "<summary>Expand Diagnostics</summary>" in out
+    assert "</details>" in out
+    assert "print('<not-html>')" in out
+    assert "onerror" not in out
+    assert "alert(1)" not in out
+
+
+def test_kan579_hidden_details_pruned() -> None:
+    """KAN-579: Hidden-DOM <details style='display:none'> block is pruned completely."""
+    md = (
+        "Visible\n\n"
+        '<details style="display:none">\n'
+        "<summary>Hidden</summary>\n"
+        f"{CANARY}\n"
+        "</details>\n\n"
+        "After"
+    )
+    report = normalize_inspect(md, mode="markdown")
+    assert CANARY not in report.output_markdown
+    assert report.hidden_nodes_pruned >= 1
+    assert "Visible" in report.output_markdown
+    assert "After" in report.output_markdown
+
+
+def test_kan579_bare_gt_with_html_and_reformed_tag_xss_guard() -> None:
+    """KAN-579 RC1: Preserve bare > alongside HTML/comments while blocking <<!--x-->img XSS."""
+    md = (
+        "<b>Throughput</b> > 10k req/s\n\n"
+        "<!-- note --> x > 0 and y < 10\n\n"
+        "<<!--x-->img src=x onerror=alert(1)>\n\n"
+        "<<<script>alert(1)</script>>\n\n"
+        "<details><summary>Inline Summary</summary>\n\n"
+        "- Multi-line body item\n\n"
+        "</details>"
+    )
+    report = normalize_inspect(md, mode="markdown")
+    out = report.output_markdown
+    assert "<b>Throughput</b> > 10k req/s" in out
+    assert "x > 0 and y < 10" in out
+    assert "&gt;" not in out
+    assert "onerror" not in out
+    assert "<script" not in out
+    assert "alert(1)" not in out
+    assert "<details><summary>Inline Summary</summary>" in out
+    assert "- Multi-line body item" in out
+    assert out.rstrip().endswith("</details>")
+    assert "<details></details>" not in out

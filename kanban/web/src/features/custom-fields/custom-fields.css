@@ -93,6 +93,37 @@
   font-size: 12px;
 }
 
+.custom-fields-rail-row:has(.custom-field-markdown-snippet) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2, 8px);
+  padding: var(--space-1, 4px);
+}
+
+.custom-fields-rail-pill:has(.custom-field-markdown-snippet) {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--radius-md, 8px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+}
+
+.custom-fields-rail-pill:has(.custom-field-markdown-snippet) .custom-fields-rail-value {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.custom-field-markdown-snippet {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  box-sizing: border-box;
+}
+
 .custom-fields-refresh-btn {
   display: inline-flex;
   align-items: center;

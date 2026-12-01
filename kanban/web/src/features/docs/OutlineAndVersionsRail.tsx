@@ -19,6 +19,7 @@ import {
   createLink,
   type PageResponse,
 } from './docsApi';
+import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 import './DocsWorkspaceView.css';
 
 export interface OutlineAndVersionsRailProps {
@@ -48,10 +49,12 @@ const SPACES_RE = /[\s-]+/g;
 
 /** Clean inline markdown from heading */
 export function stripInlineMarkdown(raw: string): string {
-  let cleaned = raw.replace(LINK_IMAGE_RE, (_, alt?: string, text?: string) => alt ?? text ?? '');
+  let cleaned = raw.replace(/<[^>]+>/g, '');
+  cleaned = cleaned.replace(LINK_IMAGE_RE, (_, alt?: string, text?: string) => alt ?? text ?? '');
   cleaned = cleaned.replace(INLINE_CODE_RE, '$1');
   cleaned = cleaned.replace(BOLD_ITALIC_RE, '$2');
   cleaned = cleaned.replace(STRIKE_RE, '$1');
+  cleaned = cleaned.replace(/\\([\\`*_{}[\]()#+\-.!|])/g, '$1');
   return cleaned.trim();
 }
 
@@ -238,7 +241,7 @@ export function OutlineAndVersionsRail({
   };
   const [activeHeadingAnchor, setActiveHeadingAnchor] = useState<string | null>(null);
   const [selectedVersionSeq, setSelectedVersionSeq] = useState<number | null>(null);
-  const [versionViewMode, setVersionViewMode] = useState<'diff' | 'raw'>('diff');
+  const [versionViewMode, setVersionViewMode] = useState<'diff' | 'preview' | 'raw'>('diff');
 
   // Link picker state
   const [isLinkPickerOpen, setIsLinkPickerOpen] = useState(false);
@@ -703,7 +706,7 @@ export function OutlineAndVersionsRail({
                 </button>
               </div>
 
-              {/* Diff vs Raw Toggle */}
+              {/* Diff vs Preview vs Raw Toggle */}
               <div className="docs-version-view-mode-toggle" role="tablist" aria-label="Version View Mode">
                 <button
                   type="button"
@@ -716,6 +719,18 @@ export function OutlineAndVersionsRail({
                   data-testid="version-view-diff-tab"
                 >
                   Diff vs Current
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={versionViewMode === 'preview'}
+                  className={`docs-version-view-btn ${versionViewMode === 'preview' ? 'docs-version-view-btn--active' : ''}`}
+                  onClick={() => {
+                    setVersionViewMode('preview');
+                  }}
+                  data-testid="version-view-preview-tab"
+                >
+                  Preview
                 </button>
                 <button
                   type="button"
@@ -753,8 +768,14 @@ export function OutlineAndVersionsRail({
                 </div>
               )}
 
+              {versionViewMode === 'preview' && (
+                <div className="docs-version-preview__rendered" data-testid="version-preview-rendered">
+                  <SafeMarkdownPreview markdown={selectedVersion.body_markdown} />
+                </div>
+              )}
+
               <pre
-                className={`docs-version-preview__body mono ${versionViewMode === 'diff' ? 'sr-only' : ''}`}
+                className={`docs-version-preview__body mono ${versionViewMode !== 'raw' ? 'sr-only' : ''}`}
                 data-testid="version-preview-body"
               >
                 {selectedVersion.body_markdown}

@@ -161,6 +161,33 @@ describe('CustomFieldValue', () => {
       expect(screen.getByTestId('cf-md-multi').textContent).toContain('First line');
       expect(screen.getByTestId('cf-md-multi').textContent).toContain('Second line with italic');
     });
+
+    it('preserves GFM autolinks and < / > comparisons while suppressing <script> and images', () => {
+      const snippet = [
+        'See <https://example.com/status> for Latency < 5ms and throughput > 10k.',
+        '',
+        '<script>alert(1)</script><style>body{}</style>![pic](https://example.com/a.png)',
+        '',
+        '```svg',
+        '<svg><circle r="5"/></svg>',
+        '```',
+      ].join('\n');
+      const { container } = render(
+        <CustomFieldValue
+          format="markdown_snippet"
+          value={snippet}
+          testId="cf-md-gfm"
+        />,
+      );
+      const link = container.querySelector('a[href="https://example.com/status"]');
+      expect(link).not.toBeNull();
+      expect(link?.textContent).toBe('https://example.com/status');
+      expect(container.textContent).toContain('Latency < 5ms and throughput > 10k.');
+      expect(container.querySelector('script')).toBeNull();
+      expect(container.querySelector('img')).toBeNull();
+      expect(container.querySelector('.media-viewport')).toBeNull();
+      expect(container.innerHTML).not.toContain('alert(1)');
+    });
   });
 
   describe('url format', () => {

@@ -2093,5 +2093,30 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
         unmount();
       }
     });
+    it('renders escaped pipes, inline-code pipes, table alignment, h5/h6, and nested lists in DocMarkdownViewer', () => {
+      const md = [
+        '##### Heading Five',
+        '###### Heading Six',
+        '',
+        '| Left | Center | Right |',
+        '| :--- | :---: | ---: |',
+        '| `a | b` | Escaped \\| Pipe | 42 |',
+        '',
+        '- Parent item',
+        '  - Nested bullet',
+        '  1. Nested ordered',
+      ].join('\n');
+      const { container } = render(<DocMarkdownViewer content={md} />);
+      expect(container.querySelector('h5')?.textContent).toBe('Heading Five');
+      expect(container.querySelector('h6')?.textContent).toBe('Heading Six');
+      const ths = container.querySelectorAll('th');
+      expect(ths[0]?.getAttribute('data-align')).toBe('left');
+      expect(ths[1]?.getAttribute('data-align')).toBe('center');
+      expect(ths[2]?.getAttribute('data-align')).toBe('right');
+      expect(container.querySelectorAll('td')).toHaveLength(3);
+      expect(container.textContent).toContain('a | b');
+      expect(container.textContent).toContain('Escaped | Pipe');
+      expect(container.querySelector('ul ul')).not.toBeNull();
+    });
   });
 });

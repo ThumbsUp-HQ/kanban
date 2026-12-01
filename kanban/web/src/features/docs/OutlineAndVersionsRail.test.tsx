@@ -125,7 +125,9 @@ def foo(): pass
   });
 
   it('strips inline markdown from heading texts properly', () => {
-    expect(stripInlineMarkdown('**Bold** [link](url) and `code`')).toBe('Bold link and code');
+    expect(stripInlineMarkdown('**Bold** [link](url) and `code` _ital_ <span>tag</span>')).toBe(
+      'Bold link and code ital tag',
+    );
   });
 
   it('renders outline headings and linked work items', () => {
@@ -187,6 +189,10 @@ def foo(): pass
     });
 
     expect(screen.getByTestId('version-preview-body').textContent).toContain('v5 content');
+
+    // Switch to Rendered Preview tab
+    fireEvent.click(screen.getByTestId('version-view-preview-tab'));
+    expect(screen.getByTestId('version-preview-rendered').textContent).toContain('v5 content');
 
     // Click Restore v5
     fireEvent.click(screen.getByTestId('restore-v5-btn'));
