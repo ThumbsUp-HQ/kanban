@@ -155,7 +155,16 @@ def _get_compose_template() -> str:
     mem_limit: 512m
     tmpfs:
       - /tmp
-    command: ["python", "-m", "kanban.mcp_placeholder"]
+    command:
+      - "uvicorn"
+      - "mcp.app:create_mcp_app"
+      - "--factory"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--proxy-headers"
+      - "--forwarded-allow-ips=*"
     networks:
       - app_net
 
@@ -318,6 +327,14 @@ def _get_caddyfile_content(domain: str) -> str:
 		-Server
 	}}
 
+	handle /.well-known/* {{
+		reverse_proxy kanban-api:8000
+	}}
+
+	handle /oauth/* {{
+		reverse_proxy kanban-api:8000
+	}}
+
 	handle /api/* {{
 		reverse_proxy kanban-api:8000
 	}}
@@ -334,7 +351,8 @@ def _get_caddyfile_content(domain: str) -> str:
 		}}
 	}}
 
-	handle /mcp/* {{
+	@mcp path /mcp /mcp/*
+	handle @mcp {{
 		reverse_proxy mcp-server:8000 {{
 			flush_interval -1
 		}}

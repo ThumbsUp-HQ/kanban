@@ -158,7 +158,16 @@ def _get_compose_template() -> str:
     mem_limit: 512m
     tmpfs:
       - /tmp
-    command: ["python", "-m", "kanban.mcp_placeholder"]
+    command:
+      - "uvicorn"
+      - "mcp.app:create_mcp_app"
+      - "--factory"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--proxy-headers"
+      - "--forwarded-allow-ips=*"
     networks:
       - app_net
 
@@ -327,6 +336,32 @@ def _get_caddyfile_content(domain: str) -> str:
 	@internal_routes path /internal/* /api/v1/internal/*
 	respond @internal_routes 404
 
+	handle /.well-known/* {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
+	handle /oauth/* {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
 	handle /api/* {{
 		reverse_proxy kanban-api:8000 {{
 			header_up -X-Client-Cert-Pem
@@ -368,7 +403,8 @@ def _get_caddyfile_content(domain: str) -> str:
 		}}
 	}}
 
-	handle /mcp/* {{
+	@mcp path /mcp /mcp/*
+	handle @mcp {{
 		reverse_proxy mcp-server:8000 {{
 			flush_interval -1
 			header_up -X-Client-Cert-Pem

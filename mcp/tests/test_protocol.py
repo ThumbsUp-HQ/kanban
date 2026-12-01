@@ -134,7 +134,7 @@ async def test_case_1_positive_initialize_and_tools_list(
             json={"jsonrpc": "2.0", "method": "notifications/initialized"},
             headers=headers,
         )
-        assert notif_resp.status_code == 204
+        assert notif_resp.status_code == 202
 
         # 4. Tools list
         tools_resp = await mcp_client.post(
@@ -444,7 +444,7 @@ async def test_protocol_additional_edge_cases(mcp_client: httpx.AsyncClient) -> 
         json={"jsonrpc": "2.0", "method": "custom/notification"},
         headers={"mcp-session-id": sess_id},
     )
-    assert notif_res.status_code == 204
+    assert notif_res.status_code == 202
 
     # 6. Store touch_session
     store = InMemorySessionStore()
@@ -775,7 +775,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
 
     # 3. Notification dispatch (req_id is None)
     res_notif = await handler._dispatch_method("any_method", None, {})
-    assert res_notif.status_code == 204
+    assert res_notif.status_code == 202
 
     # 4. Admin write scope check failure
     res_admin = await handler._dispatch_method(

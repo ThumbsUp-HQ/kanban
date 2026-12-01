@@ -249,4 +249,4 @@ def test_uvicorn_command_building(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
     monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
     cmd = build_uvicorn_command()
-    assert '--forwarded-allow-ips=""' in cmd
+    assert "--forwarded-allow-ips=" in cmd

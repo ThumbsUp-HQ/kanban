@@ -506,7 +506,16 @@ services:
     restart: unless-stopped
     depends_on:
       - kanban
-    command: ["uv", "run", "python", "-m", "kanban.mcp.server"]
+    command:
+      - "uvicorn"
+      - "mcp.app:create_mcp_app"
+      - "--factory"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--proxy-headers"
+      - "--forwarded-allow-ips=*"
     environment:
       KANBAN_API_BASE_URL: "http://kanban:8080"
       KANBAN_MASTER_KEK: "${MASTER_KEK}"

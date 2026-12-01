@@ -175,15 +175,16 @@ export function ConnectOAuthAppModal({
         mcpServers: {
           kanban: {
             serverUrl: resourceUrl,
-            auth: 'oauth',
-            scopes: selectedScopes,
+            headers: {
+              Authorization: 'Bearer <your-mcp-key>',
+            },
           },
         },
       },
       null,
       2,
     );
-    snippet = `${agyJson}\n\n# Or register via agy CLI:\nagy mcp add kanban ${resourceUrl} --auth oauth`;
+    snippet = `${agyJson}\n\n# Or register via agy CLI with a scoped Bearer token:\nagy mcp add --header "Authorization: Bearer <your-mcp-key>" kanban ${resourceUrl}`;
   } else if (activeTab === 'codex') {
     const codexJson = JSON.stringify(
       {
@@ -206,7 +207,7 @@ export function ConnectOAuthAppModal({
 # 2. Set MCP Server URL to:
 ${resourceUrl}
 
-# 3. Protocol: Streamable HTTP (SSE)
+# 3. Protocol: Streamable HTTP
 # 4. Authentication: OAuth 2.1 Authorization Code with PKCE S256
 # 5. Requested Scopes: ${scopesList}
 #

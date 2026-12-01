@@ -32,7 +32,7 @@ def _build_surface_sub_app(
     handler: McpProtocolHandler,
 ) -> Starlette:
     """Build an independent sub-app for a single MCP surface."""
-    return Starlette(
+    sub_app = Starlette(
         routes=[
             Route("/", handler.handle_request, methods=["GET", "POST", "DELETE", "HEAD"]),
             Route(
@@ -45,8 +45,27 @@ def _build_surface_sub_app(
                 handler.handle_request,
                 methods=["GET", "POST", "DELETE", "HEAD"],
             ),
-        ]
+        ],
     )
+    sub_app.router.redirect_slashes = False
+    return sub_app
+
+
+class _TrailingSlashNormalizeMiddleware:
+    """Normalize trailing slashes on /mcp* and /.well-known/* without 307 redirects."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: object, receive: object, send: object) -> None:
+        if isinstance(scope, dict) and scope.get("type") == "http":
+            path = scope.get("path", "")
+            if (path.startswith("/mcp/") and len(path) > len("/mcp") and path.endswith("/")) or (
+                path.startswith("/.well-known/oauth-protected-resource/") and path.endswith("/")
+            ):
+                scope = dict(scope)
+                scope["path"] = path.rstrip("/")
+        await self.app(scope, receive, send)  # type: ignore[arg-type]
 
 
 def create_mcp_app(  # noqa: PLR0913
@@ -141,47 +160,47 @@ def create_mcp_app(  # noqa: PLR0913
         Route(
             "/.well-known/oauth-protected-resource",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/mcp",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/mcp/w/{workspace_slug}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/mcp/w/{workspace_slug}/p/{project_key}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/w/{workspace_slug}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/w/{workspace_slug}/p/{project_key}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/mcp/{surface}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/mcp/{surface}/w/{workspace_slug}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         Route(
             "/.well-known/oauth-protected-resource/mcp/{surface}/w/{workspace_slug}/p/{project_key}",
             protected_resource_metadata_endpoint,
-            methods=["GET"],
+            methods=["GET", "OPTIONS"],
         ),
         # Bare /mcp routes (default to agent surface)
         Route("/mcp", agent_handler.handle_request, methods=["GET", "POST", "DELETE", "HEAD"]),
@@ -250,6 +269,7 @@ def create_mcp_app(  # noqa: PLR0913
     ]
 
     app = Starlette(routes=routes)
+    app.router.redirect_slashes = False
 
     # Attach references to app state
     app.state.settings = active_settings
@@ -265,5 +285,7 @@ def create_mcp_app(  # noqa: PLR0913
             internal_client=active_internal_client,
             settings=active_settings,
         )
+
+    app.add_middleware(_TrailingSlashNormalizeMiddleware)
 
     return app

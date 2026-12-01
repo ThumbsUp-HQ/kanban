@@ -694,7 +694,7 @@ def build_uvicorn_command() -> list[str]:
         (
             f"--forwarded-allow-ips={forwarded_allow_ips}"
             if forwarded_allow_ips
-            else '--forwarded-allow-ips=""'
+            else "--forwarded-allow-ips="
         ),
         "--loop",
         "uvloop",

@@ -1,0 +1,12 @@
+=== KAN-586 Google Gemini App OAuth 2.0/2.1 E2E Wire Trace ===
+KB_PUBLIC_ORIGIN=https://k.example.test ws_slug=ws-b6bbfddf628e
+[1] POST /mcp/agent (unauth) -> 401 Bearer realm="kanban-mcp", resource_metadata="https://k.example.test/.well-known/oauth-protected-resource/mcp/agent"
+[2] GET/OPTIONS /.well-known/oauth-protected-resource/mcp -> exact .../mcp + CORS
+[3] GET /.well-known/oauth-authorization-server -> scopes_supported present, no private_key_jwt
+[4] Confidential client registered: client_id=client_Cp_vTNhAHVOZ5AlXKLOeZA pkce_enforce=False
+[5] GET /oauth/authorize -> 200 COOP=unsafe-none, 1200-char state, meta-scopes accepted
+[6] POST /oauth/authorize/decision (cross-ws) -> 302 code issued
+[7] POST /oauth/token -> 200 scope_tier=workspace aud=target_resource
+[8] POST /oauth/token (refresh_token, omitted resource) -> 200 scope_tier=workspace preserved
+[9] MCP initialize + tools/list with refreshed OAuth JWT -> 200 ok
+[10] POST /oauth/revoke -> 200 + 0ms cache eviction (next MCP call -> 401)

@@ -344,24 +344,63 @@ class SecurityHeadersMiddleware:
                     )
                     return
 
+        path = str(scope.get("path", ""))
+        qs = scope.get("query_string", b"").decode("latin1")
+        is_oauth_popup = path.startswith("/oauth/authorize") or (
+            path == "/login"
+            and ("next=/oauth/" in qs or "next=%2Foauth%2F" in qs or "next=%2foauth%2f" in qs)
+        )
+        is_cross_origin_oauth = path.startswith(("/.well-known/", "/oauth/"))
+
+        if is_cross_origin_oauth and scope.get("method") == "OPTIONS":
+            cors_headers = self._inject_security_headers(
+                [
+                    (b"access-control-allow-origin", b"*"),
+                    (b"access-control-allow-methods", b"GET, POST, OPTIONS"),
+                    (
+                        b"access-control-allow-headers",
+                        b"Authorization, Content-Type, MCP-Protocol-Version",
+                    ),
+                    (b"vary", b"Origin, Host, X-Forwarded-Host, X-Forwarded-Proto"),
+                ],
+                coop_unsafe_none=is_oauth_popup,
+                corp_cross_origin=True,
+            )
+            await send({"type": "http.response.start", "status": 204, "headers": cors_headers})
+            await send({"type": "http.response.body", "body": b""})
+            return
+
         # Wrap send to inject security headers
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = self._inject_security_headers(message.get("headers", []))
+                message["headers"] = self._inject_security_headers(
+                    message.get("headers", []),
+                    coop_unsafe_none=is_oauth_popup,
+                    corp_cross_origin=is_cross_origin_oauth,
+                    add_oauth_cors=is_cross_origin_oauth,
+                )
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
 
     def _inject_security_headers(
-        self, existing_headers: list[tuple[bytes, bytes]]
+        self,
+        existing_headers: list[tuple[bytes, bytes]],
+        *,
+        coop_unsafe_none: bool = False,
+        corp_cross_origin: bool = False,
+        add_oauth_cors: bool = False,
     ) -> list[tuple[bytes, bytes]]:
         """Construct canonical security headers while preserving route-specific CSP."""
         custom_csp: bytes | None = None
         raw_headers: list[tuple[bytes, bytes]] = []
+        existing_names: set[bytes] = set()
         for name, value in existing_headers:
-            if name.lower() == b"content-security-policy":
+            lname = name.lower()
+            existing_names.add(lname)
+            if lname == b"content-security-policy":
                 custom_csp = value
-            elif name.lower() not in _SECURITY_HEADER_NAMES:
+            elif lname not in _SECURITY_HEADER_NAMES:
                 raw_headers.append((name, value))
 
         csp_val = custom_csp if custom_csp is not None else CSP_POLICY.encode("latin1")
@@ -369,9 +408,24 @@ class SecurityHeadersMiddleware:
         raw_headers.append((b"x-content-type-options", b"nosniff"))
         raw_headers.append((b"referrer-policy", b"no-referrer"))
         raw_headers.append((b"x-frame-options", b"DENY"))
-        raw_headers.append((b"cross-origin-opener-policy", b"same-origin"))
-        raw_headers.append((b"cross-origin-resource-policy", b"same-origin"))
+        raw_headers.append(
+            (
+                b"cross-origin-opener-policy",
+                b"unsafe-none" if coop_unsafe_none else b"same-origin",
+            )
+        )
+        raw_headers.append(
+            (
+                b"cross-origin-resource-policy",
+                b"cross-origin" if corp_cross_origin else b"same-origin",
+            )
+        )
         raw_headers.append((b"permissions-policy", b"camera=(), microphone=(), geolocation=()"))
+        if add_oauth_cors:
+            if b"access-control-allow-origin" not in existing_names:
+                raw_headers.append((b"access-control-allow-origin", b"*"))
+            if b"vary" not in existing_names:
+                raw_headers.append((b"vary", b"Origin, Host, X-Forwarded-Host, X-Forwarded-Proto"))
 
         if self.settings.deployment_mode == "production":
             hsts_value = f"max-age={self.settings.hsts_max_age}; includeSubDomains".encode("latin1")

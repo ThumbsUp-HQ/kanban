@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2473",
-    "x-build-commit": "af443a16745b",
-    "x-openapi-bundle-hash": "cb843ed95ac5c6656675d85f050ab8d89e8ca97fd64764fab2c866f7c4d004bf"
+    "version": "0.2.2486",
+    "x-build-commit": "c96dba242b24",
+    "x-openapi-bundle-hash": "7cdb71fd2dd2c2f4a3142016859dd59ce148b3cb3d1e0b4f56145786b11cb845"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -27532,54 +27532,96 @@
           {
             "name": "response_type",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Response Type"
             }
           },
           {
             "name": "client_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Client Id"
             }
           },
           {
             "name": "redirect_uri",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Redirect Uri"
             }
           },
           {
             "name": "code_challenge",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Code Challenge"
             }
           },
           {
             "name": "code_challenge_method",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Code Challenge Method"
             }
           },
           {
             "name": "state",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "State"
             }
           },
@@ -39650,7 +39692,7 @@
             "maximum": 255.0,
             "minimum": 0.0,
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [
@@ -39875,7 +39917,7 @@
           "capability_mask": {
             "type": "integer",
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [
@@ -40096,7 +40138,7 @@
           "capability_mask": {
             "type": "integer",
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [
@@ -42067,7 +42109,7 @@
           "capability_mask": {
             "type": "integer",
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           }
         },
         "type": "object",
@@ -42240,7 +42282,7 @@
             "maximum": 255.0,
             "minimum": 1.0,
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [
@@ -42441,7 +42483,7 @@
           "capability_mask": {
             "type": "integer",
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           }
         },
         "type": "object",
@@ -47993,6 +48035,14 @@
               }
             ],
             "title": "Frontend Bundle Hash"
+          },
+          "ephemeral_storage_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ephemeral Storage Warnings",
+            "description": "Ephemeral storage contract warnings visible only to SERVER_ADMIN principals (empty list for non-admin callers)."
           }
         },
         "additionalProperties": false,
@@ -48694,7 +48744,7 @@
           "capability_mask": {
             "type": "integer",
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [
@@ -48924,7 +48974,7 @@
             "maximum": 255.0,
             "minimum": 0.0,
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [
@@ -49144,7 +49194,7 @@
           "capability_mask": {
             "type": "integer",
             "title": "Capability Mask",
-            "default": 7
+            "default": 31
           },
           "allowed_tools": {
             "anyOf": [

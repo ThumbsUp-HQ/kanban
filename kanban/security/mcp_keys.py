@@ -271,7 +271,7 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
     project_id: uuid.UUID | None = None,
     allowed_workspace_ids: list[uuid.UUID] | None = None,
     allowed_project_ids: list[uuid.UUID] | None = None,
-    capability_mask: int = 7,
+    capability_mask: int = 31,
     allowed_tools: list[str] | None = None,
     disabled_tools: list[str] | None = None,
     allowed_cidrs: list[str] | None = None,
@@ -830,14 +830,109 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         if surface is not None and (token_surface != surface or aud_surface != surface):
             return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
 
-        # Check JTI revocation, Grant revocation, and Principal status via
-        # SECURITY DEFINER helper check_oauth_token_status
         jti_str = claims.get("jti")
         jti_uuid: uuid.UUID | None = None
         if jti_str:
             with contextlib.suppress(ValueError):
-                jti_uuid = uuid.UUID(jti_str)
+                jti_uuid = uuid.UUID(str(jti_str))
 
+        if claims.get("token_kind") == "workload":
+            if jti_uuid is not None:
+                stmt_jti = text(
+                    "SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)"
+                )
+                jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
+                if jti_row is not None and bool(jti_row[0]):
+                    return McpIntrospectionResult(active=False)
+
+            sub_str = str(claims.get("sub") or "")
+            if not sub_str:
+                return McpIntrospectionResult(active=False)
+            workload_pid: uuid.UUID | None = None
+            for cand in (
+                sub_str,
+                claims.get("principal_id"),
+                claims.get("agent_principal_id"),
+            ):
+                if cand:
+                    with contextlib.suppress(ValueError):
+                        workload_pid = uuid.UUID(str(cand))
+                        break
+            if workload_pid is None:
+                workload_pid = uuid.uuid5(uuid.NAMESPACE_OID, f"workload:{sub_str}")
+
+            ws_uuid: uuid.UUID | None = None
+            ws_id_str = claims.get("ws")
+            if ws_id_str:
+                try:
+                    ws_uuid = uuid.UUID(str(ws_id_str))
+                except ValueError:
+                    return McpIntrospectionResult(active=False)
+
+            allowed_projects_raw = claims.get("allowed_project_ids") or claims.get(
+                "allowed_projects"
+            )
+            wl_allowed_projects: list[uuid.UUID] | None = None
+            if allowed_projects_raw and isinstance(allowed_projects_raw, list):
+                with contextlib.suppress(ValueError):
+                    wl_allowed_projects = [uuid.UUID(str(p)) for p in allowed_projects_raw]
+
+            scope_str = str(claims.get("scope") or "")
+            scopes_list = scope_str.split() if scope_str else []
+            cap_mask = int(claims.get("capability_mask", 255))
+            allowed_cidrs_raw = claims.get("allowed_cidrs")
+            allowed_cidrs = (
+                [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
+            )
+            scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+
+            wl_ws_slug: str | None = None
+            if ws_uuid is not None:
+                ws_slug_res = (
+                    await session.execute(
+                        text("SELECT resolve_workspace_slug(:ws_id)"),
+                        {"ws_id": ws_uuid},
+                    )
+                ).scalar_one_or_none()
+                wl_ws_slug = str(ws_slug_res) if ws_slug_res else None
+
+            workload_proj_keys: list[str] = []
+            if wl_allowed_projects:
+                keys_res = (
+                    await session.execute(
+                        text("SELECT resolve_project_keys(:p_ids)"),
+                        {"p_ids": wl_allowed_projects},
+                    )
+                ).scalar_one_or_none()
+                if keys_res:
+                    workload_proj_keys = [str(pk) for pk in keys_res]
+
+            workload_res = McpIntrospectionResult(
+                active=True,
+                principal_id=workload_pid,
+                workspace_id=ws_uuid,
+                workspace_slug=wl_ws_slug,
+                surface=str(token_surface or surface or "agent"),
+                scopes=scopes_list,
+                token_kind="workload",  # noqa: S106
+                scope_tier=scope_tier,
+                allowed_projects=wl_allowed_projects,
+                allowed_project_ids=wl_allowed_projects,
+                allowed_project_keys=workload_proj_keys or None,
+                capability_mask=cap_mask,
+                allowed_cidrs=allowed_cidrs,
+            )
+            from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+
+            object.__setattr__(
+                workload_res,
+                "credential_boundary",
+                CredentialBoundary.from_introspection(workload_res),
+            )
+            return workload_res
+
+        # Check JTI revocation, Grant revocation, and Principal status via
+        # SECURITY DEFINER helper check_oauth_token_status
         grant_id_str = claims.get("grant_id")
         grant_uuid: uuid.UUID | None = None
         if grant_id_str:
@@ -874,15 +969,16 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         if grant_revoked or jti_revoked or not principal_active:
             return McpIntrospectionResult(active=False)
 
-        ws_id_str = claims.get("ws")
-        if not ws_id_str:
-            return McpIntrospectionResult(active=False)
-        try:
-            ws_uuid = uuid.UUID(ws_id_str)
-        except ValueError:
-            return McpIntrospectionResult(active=False)
-
         scope_tier = str(claims.get("scope_tier") or "workspace")
+        ws_id_str = claims.get("ws")
+        ws_uuid = None
+        if ws_id_str:
+            try:
+                ws_uuid = uuid.UUID(ws_id_str)
+            except ValueError:
+                return McpIntrospectionResult(active=False)
+        elif scope_tier != "server":
+            return McpIntrospectionResult(active=False)
 
         scope_str = claims.get("scope", "")
         scopes_list = scope_str.split() if scope_str else []
@@ -915,6 +1011,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
 
         oauth_res = McpIntrospectionResult(
             active=True,
+            key_id=grant_uuid,
             principal_id=principal_uuid,
             workspace_id=ws_uuid if scope_tier != "server" else None,
             workspace_slug=ws_slug if scope_tier != "server" else None,
@@ -1072,7 +1169,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         surface=raw_surf,
         workspace_allowlist=frozenset(ws_set),
         project_allowlist=frozenset(proj_set),
-        capability_mask=capability_mask if capability_mask is not None else 7,
+        capability_mask=capability_mask if capability_mask is not None else 31,
         allowed_tools=frozenset(allowed_tools) if allowed_tools is not None else None,
         allowed_cidrs=tuple(str(c) for c in (allowed_cidrs or ())),
         has_aal2_provenance=(raw_surf == "admin"),
@@ -1094,7 +1191,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         allowed_project_ids=list(allowed_project_ids) if allowed_project_ids else None,
         allowed_projects=list(allowed_project_ids) if allowed_project_ids else None,
         allowed_project_keys=resolved_proj_keys or None,
-        capability_mask=capability_mask if capability_mask is not None else 7,
+        capability_mask=capability_mask if capability_mask is not None else 31,
         allowed_tools=list(allowed_tools) if allowed_tools is not None else None,
         disabled_tools=list(disabled_tools) if disabled_tools is not None else [],
         allowed_cidrs=[str(c) for c in allowed_cidrs] if allowed_cidrs else None,
@@ -1226,9 +1323,9 @@ def evaluate_key_boundary(  # noqa: C901, PLR0912, PLR0913
 
     # 4. Capability Mask Check
     if required_capability is not None:
-        mask = getattr(key, "capability_mask", 7)
+        mask = getattr(key, "capability_mask", 31)
         if mask is None:
-            mask = 7
+            mask = 31
         if (mask & required_capability) != required_capability:
             raise ProblemException(
                 code="INSUFFICIENT_CAPABILITY",

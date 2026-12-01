@@ -142,6 +142,7 @@ _FROZEN_KAT_HEX: dict[str, str] = {
     "hmac_mp": "e4d80b434e4a9b19f87499c0bbf0b37b95a5ebd89efe1f6818ecb67849b5cac4",
     "hmac_oauth": "65e8cffe2d265db8f41b6d454c8949b3f64770bff1af43d5724b2c7b323e95ff",
     "hmac_att": "f6409be44fef8d0d9397414f670f9dbdc14366b5bf7e744ce0d314b1deb8b6bb",
+    "hmac_mcp_sess": "0abccaaadf859e3a0a2173aed73ee6c32fc3ee3d94d6d7e91191fe5a7fd0dbe5",
     "aad_secret": (
         "6b616e62616e2f636172642d7365637265742f76317c0196ed421111700080000000000000017c4f494443"
     ),
@@ -573,7 +574,7 @@ def test_frozen_hkdf_and_aes_gcm_aad_kat_vectors() -> None:
 
     assert len(MASTER_KEK_HKDF_PURPOSES) == 5
     assert len(AUTH_PEPPER_HKDF_PURPOSES) == 3
-    assert len(SESSION_HMAC_HKDF_PURPOSES) == 6
+    assert len(SESSION_HMAC_HKDF_PURPOSES) == 7
     assert STANDALONE_KBKP_HKDF_INFO == b"kanban-standalone-backup-v1"
 
     actual = {
@@ -599,6 +600,7 @@ def test_frozen_hkdf_and_aes_gcm_aad_kat_vectors() -> None:
         "hmac_mp": derive_subkey(root_hmac, "media-proxy/url").hex(),
         "hmac_oauth": derive_subkey(root_hmac, "oauth/consent-csrf").hex(),
         "hmac_att": derive_subkey(root_hmac, "attachment/signed-url").hex(),
+        "hmac_mcp_sess": derive_subkey(root_hmac, "mcp/session-v1").hex(),
         "aad_secret": _build_secret_aad(u1, "OIDC").hex(),
         "aad_dek": _build_dek_aad(u1, "kek-v1").hex(),
         "aad_bound": _build_bound_dek_aad(b"test-aad", "kek-v1").hex(),

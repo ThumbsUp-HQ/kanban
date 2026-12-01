@@ -355,6 +355,15 @@ async def oauth_as_metadata(request: Request, subpath: str | None = None) -> JSO
             "registration_endpoint": f"{base_url}/oauth/register",
             "device_authorization_endpoint": f"{base_url}/oauth/device/authorize",
             "jwks_uri": f"{base_url}/oauth/jwks.json",
+            "scopes_supported": [
+                "agent:read",
+                "agent:write",
+                "docs:read",
+                "docs:write",
+                "admin:read",
+                "admin:write",
+                "admin:destructive",
+            ],
             "code_challenge_methods_supported": ["S256"],
             "grant_types_supported": [
                 "authorization_code",
@@ -369,12 +378,15 @@ async def oauth_as_metadata(request: Request, subpath: str | None = None) -> JSO
             "response_types_supported": ["code"],
             "token_endpoint_auth_methods_supported": [
                 "none",
-                "private_key_jwt",
                 "client_secret_basic",
                 "client_secret_post",
             ],
         },
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "Vary": "Origin, Host, X-Forwarded-Host, X-Forwarded-Proto",
+            "Access-Control-Allow-Origin": "*",
+        },
     )
 
 
@@ -678,6 +690,22 @@ async def _resolve_target_scope(
 # =========================================================================
 
 
+_BENIGN_META_SCOPES: Final[frozenset[str]] = frozenset(
+    {"offline_access", "openid", "email", "profile"}
+)
+
+
+def _infer_surface_from_scopes(scopes: list[str]) -> str:
+    """Infer MCP surface from requested scopes when resource parameter is omitted."""
+    if not scopes:
+        return "agent"
+    if all(s.startswith("docs:") for s in scopes):
+        return "docs"
+    if all(s.startswith("admin:") for s in scopes):
+        return "admin"
+    return "agent"
+
+
 @oauth_root_router.get(
     "/oauth/authorize",
     summary="OAuth 2.1 Interactive Authorization / Consent Screen",
@@ -685,55 +713,68 @@ async def _resolve_target_scope(
 async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     request: Request,
     session: UnauthSession,
-    response_type: Annotated[str, Query()],
-    client_id: Annotated[str, Query()],
-    redirect_uri: Annotated[str, Query()],
-    code_challenge: Annotated[str, Query()],
-    code_challenge_method: Annotated[str, Query()],
-    state: Annotated[str, Query()],
+    response_type: Annotated[str | None, Query()] = None,
+    client_id: Annotated[str | None, Query()] = None,
+    redirect_uri: Annotated[str | None, Query()] = None,
+    code_challenge: Annotated[str | None, Query()] = None,
+    code_challenge_method: Annotated[str | None, Query()] = None,
+    state: Annotated[str | None, Query()] = None,
     resource: Annotated[str | None, Query()] = None,
     scope: Annotated[str, Query()] = "",
 ) -> Response:
     """Render interactive consent screen for authorization code grant with PKCE S256."""
     _check_no_token_in_query(request)
 
-    # 1. Validate response_type
+    # 1. Validate required parameters (RFC 6749 400, never 422)
+    if not response_type:
+        err_code = "invalid_request"
+        raise OAuth2Error(err_code, "response_type parameter is required", 400)
     if response_type != "code":
-        err = "unsupported_response_type"
-        desc = "response_type must be 'code'"
-        raise OAuth2Error(err, desc, 400)
-
-    # 2. Validate PKCE code_challenge_method (plain or absent -> invalid_request)
-    if code_challenge_method != "S256":
-        err = "invalid_request"
-        desc = "code_challenge_method must be S256"
-        raise OAuth2Error(err, desc, 400)
-    if not (MIN_CODE_CHALLENGE_LEN <= len(code_challenge) <= MAX_CODE_CHALLENGE_LEN):
-        err = "invalid_request"
-        desc = "code_challenge must be between 43 and 128 characters"
-        raise OAuth2Error(err, desc, 400)
-
-    # 3. Validate state parameter
+        err_code = "unsupported_response_type"
+        raise OAuth2Error(err_code, "response_type must be 'code'", 400)
+    if not client_id:
+        err_code = "invalid_request"
+        raise OAuth2Error(err_code, "client_id parameter is required", 400)
+    if not redirect_uri:
+        err_code = "invalid_request"
+        raise OAuth2Error(err_code, "redirect_uri parameter is required", 400)
     if not state or len(state) > MAX_STATE_LEN:
-        err = "invalid_request"
+        err_code = "invalid_request"
         desc = f"state parameter required and must be <= {MAX_STATE_LEN} chars"
-        raise OAuth2Error(err, desc, 400)
+        raise OAuth2Error(err_code, desc, 400)
 
-    # 4. Lookup client
+    # 2. Lookup client
     stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
     client_record = (await session.execute(stmt_client)).scalar_one_or_none()
     if client_record is None:
-        err = "invalid_client"
-        desc = f"Unknown client_id {client_id!r}"
-        raise OAuth2Error(err, desc, 400)
+        err_code = "invalid_client"
+        raise OAuth2Error(err_code, f"Unknown client_id {client_id!r}", 400)
 
-    # 5. Validate redirect_uri exact string match
+    # 3. Validate redirect_uri exact string match
     if not validate_redirect_uri(redirect_uri, client_record.redirect_uris):
-        err = "invalid_request"
-        desc = "redirect_uri does not match registered URIs"
-        raise OAuth2Error(err, desc, 400)
+        err_code = "invalid_request"
+        raise OAuth2Error(err_code, "redirect_uri does not match registered URIs", 400)
 
-    # 6. Check client approval status (client must be active)
+    # 4. Validate PKCE S256 (mandatory for public clients, pkce_enforce=True, or when provided)
+    pkce_required = (
+        client_record.client_type == "public"
+        or bool(getattr(client_record, "pkce_enforce", True))
+        or code_challenge is not None
+        or code_challenge_method is not None
+    )
+    if pkce_required:
+        if code_challenge_method != "S256":
+            err_code = "invalid_request"
+            raise OAuth2Error(err_code, "code_challenge_method must be S256", 400)
+        if not code_challenge or not (
+            MIN_CODE_CHALLENGE_LEN <= len(code_challenge) <= MAX_CODE_CHALLENGE_LEN
+        ):
+            err_code = "invalid_request"
+            raise OAuth2Error(err_code, "code_challenge must be between 43 and 128 characters", 400)
+    code_challenge = code_challenge or ""
+    code_challenge_method = code_challenge_method or ""
+
+    # 5. Check client approval status (client must be active)
     if client_record.status != "active":
         params = {
             "error": "unauthorized_client",
@@ -742,14 +783,20 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         }
         return _redirect_with_params(redirect_uri, params)
 
-    # 7. Validate resource & surface
+    # 6. Validate resource, meta-scopes & surface inference
     base_url = resolve_public_base_url(request)
-    effective_resource = (resource or "").strip() or f"{base_url}/mcp/agent"
-    surface = parse_surface_from_resource(effective_resource, base_url)
+    raw_scopes = [s for s in scope.split() if s]
+    non_meta_scopes = [s for s in raw_scopes if s not in _BENIGN_META_SCOPES]
+    if (resource or "").strip():
+        effective_resource = (resource or "").strip()
+        surface = parse_surface_from_resource(effective_resource, base_url)
+    else:
+        surface = _infer_surface_from_scopes(non_meta_scopes)
+        effective_resource = f"{base_url}/mcp/{surface}"
 
-    # 8. Scopes validation
+    # 7. Scopes validation
     allowed_surface_scopes = SURFACE_SCOPES[surface]
-    requested_scopes = scope.split() if scope else list(allowed_surface_scopes)
+    requested_scopes = non_meta_scopes or list(allowed_surface_scopes)
     for sc in requested_scopes:
         if sc not in allowed_surface_scopes:
             params = {
@@ -959,9 +1006,14 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
             detail="OAuth consent CSRF token is invalid, expired, or tampered.",
         )
 
-    # 4. Lookup client and validate redirect URI exact string match
+    # 4. Lookup client cross-workspace and validate redirect URI exact string match
+    await session.execute(text("SELECT set_config('app.workspace_id', '', true)"))
     stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
     client_record = (await session.execute(stmt_client)).scalar_one_or_none()
+    await session.execute(
+        text("SELECT set_config('app.workspace_id', :w_id, true)"),
+        {"w_id": str(caller.workspace_id)},
+    )
     if client_record is None or not validate_redirect_uri(
         redirect_uri, client_record.redirect_uris
     ):
@@ -1055,6 +1107,8 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
         surface=surface,
         scopes=approved_scopes,
         allowed_projects=allowed_projects,
+        scope_tier=_scope_tier,
+        resource=resource or f"{base_url}/mcp/{surface}",
     )
     session.add(grant)
     await session.flush()
@@ -1164,9 +1218,9 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
 
     # 1. Authorization Code Grant
     if eff_grant_type == "authorization_code":
-        if not eff_code or not eff_code_verifier or not eff_redirect_uri:
+        if not eff_code or not eff_redirect_uri:
             err = "invalid_request"
-            desc = "code, code_verifier, and redirect_uri required"
+            desc = "code and redirect_uri required"
             raise OAuth2Error(err, desc, 400)
 
         code_sha = hash_token(eff_code)
@@ -1228,8 +1282,16 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             desc = "resource mismatch"
             raise OAuth2Error(err, desc, 400)
 
-        # Validate PKCE S256 (MANDATORY IN ADDITION TO CLIENT SECRET)
-        if not verify_pkce_s256(eff_code_verifier, code_record.code_challenge):
+        # Validate PKCE S256 when required or when code_challenge was bound
+        pkce_required = (
+            client_record.client_type == "public"
+            or bool(getattr(client_record, "pkce_enforce", True))
+            or bool(code_record.code_challenge)
+        )
+        if pkce_required and (
+            not eff_code_verifier
+            or not verify_pkce_s256(eff_code_verifier, code_record.code_challenge)
+        ):
             err = "invalid_grant"
             desc = "PKCE code_verifier validation failed"
             raise OAuth2Error(err, desc, 400)
@@ -1344,20 +1406,25 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             raise OAuth2Error(err, desc, 400)
 
         surface_url = f"{base_url}/mcp/{grant.surface}"
-        eff_target_resource = eff_resource or surface_url
-        _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
-        if t_ws_slug is None:
-            scope_tier = "server"
-        elif grant.allowed_projects or t_proj_key:
-            scope_tier = "project"
+        eff_target_resource = eff_resource or grant.resource or surface_url
+        if eff_resource:
+            _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
+            if t_ws_slug is None:
+                scope_tier = "server"
+            elif grant.allowed_projects or t_proj_key:
+                scope_tier = "project"
+            else:
+                scope_tier = "workspace"
         else:
-            scope_tier = "workspace"
+            scope_tier = getattr(grant, "scope_tier", None) or (
+                "project" if grant.allowed_projects else "workspace"
+            )
 
         # Mint new access token
         new_access_token = mint_access_token(
             issuer=base_url,
             subject=grant.principal_id,
-            audience=surface_url,
+            audience=eff_target_resource,
             surface=grant.surface,
             scopes=grant.scopes,
             client_id=eff_client_id,
@@ -1411,11 +1478,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
         )
 
         surface_url = f"{base_url}/mcp/{grant.surface}"
+        dev_resource = getattr(grant, "resource", None) or surface_url
+        dev_scope_tier = getattr(grant, "scope_tier", None) or (
+            "project" if grant.allowed_projects else "workspace"
+        )
 
         access_token = mint_access_token(
             issuer=base_url,
             subject=grant.principal_id,
-            audience=surface_url,
+            audience=dev_resource,
             surface=grant.surface,
             scopes=grant.scopes,
             client_id=eff_client_id,
@@ -1423,6 +1494,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             workspace_id=grant.workspace_id,
             allowed_projects=grant.allowed_projects,
             ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+            scope_tier=dev_scope_tier,
         )
 
         rt_raw = secrets.token_urlsafe(32)
@@ -1878,6 +1950,7 @@ async def admin_register_oauth_client(
         client_type=eff_client_type,
         client_secret_hash=secret_hash,
         client_secret_prefix=secret_prefix,
+        pkce_enforce=True if eff_client_type == "public" else bool(payload.pkce_enforce),
         redirect_uris=payload.redirect_uris,
         status="active",
         workspace_id=caller.workspace_id,

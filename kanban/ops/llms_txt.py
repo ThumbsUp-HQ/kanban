@@ -283,10 +283,10 @@ If you are a human developer configuring your workspace, either:
 ### 1. Platform & 3-Surface MCP Quick-Map
 
 Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:
-- Agent Surface (/mcp/agent): 9 tools for ticket workflow (ping_agent, search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects).
+- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).
 - Docs Surface (/mcp/docs): 3 knowledge tools (search_docs, read_doc, manage_stickies, promote_sticky_to_doc).
 - Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.
-- Authentication: OAuth 2.1 with PKCE (S256) or scoped personal API tokens (kb_pat_* / kb_agt_*).
+- Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).
 - Level of Detail (LOD) Tiers: summary (strict 1,000-token cap), standard, and full.
 
 ### 1b. Low-Context Agent Workflow

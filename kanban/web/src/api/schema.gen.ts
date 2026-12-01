@@ -12174,7 +12174,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -12254,7 +12254,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -12327,7 +12327,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -13146,7 +13146,7 @@ export interface components {
             allowed_cidrs?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
         };
@@ -13197,7 +13197,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -13270,7 +13270,7 @@ export interface components {
             allowed_cidrs?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
         };
@@ -16043,6 +16043,11 @@ export interface components {
             openapi_bundle_hash?: string | null;
             /** Frontend Bundle Hash */
             frontend_bundle_hash?: string | null;
+            /**
+             * Ephemeral Storage Warnings
+             * @description Ephemeral storage contract warnings visible only to SERVER_ADMIN principals (empty list for non-admin callers).
+             */
+            ephemeral_storage_warnings?: string[];
         };
         /**
          * TierAWasmInfo
@@ -16328,7 +16333,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -16387,7 +16392,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -16465,7 +16470,7 @@ export interface components {
             allowed_projects?: string[] | null;
             /**
              * Capability Mask
-             * @default 7
+             * @default 31
              */
             capability_mask: number;
             /** Allowed Tools */
@@ -34609,13 +34614,13 @@ export interface operations {
     };
     oauth_authorize_oauth_authorize_get: {
         parameters: {
-            query: {
-                response_type: string;
-                client_id: string;
-                redirect_uri: string;
-                code_challenge: string;
-                code_challenge_method: string;
-                state: string;
+            query?: {
+                response_type?: string | null;
+                client_id?: string | null;
+                redirect_uri?: string | null;
+                code_challenge?: string | null;
+                code_challenge_method?: string | null;
+                state?: string | null;
                 resource?: string | null;
                 scope?: string;
             };

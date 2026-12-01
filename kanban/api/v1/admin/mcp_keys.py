@@ -48,7 +48,7 @@ class McpApiKeyMintRequest(BaseModel):
     allowed_workspace_ids: list[uuid.UUID] | None = None
     allowed_project_ids: list[uuid.UUID] | None = None
     allowed_projects: list[str] | None = None
-    capability_mask: int = Field(default=7, ge=0, le=255)
+    capability_mask: int = Field(default=31, ge=0, le=255)
     allowed_tools: list[str] | None = None
     disabled_tools: list[str] = Field(default_factory=list)
     allowed_cidrs: list[str] | None = None
@@ -93,7 +93,7 @@ class McpApiKeyMintResponse(BaseModel):
     allowed_workspace_ids: list[uuid.UUID] | None = None
     allowed_project_ids: list[uuid.UUID] | None = None
     allowed_projects: list[str] | None = None
-    capability_mask: int = 7
+    capability_mask: int = 31
     allowed_tools: list[str] | None = None
     disabled_tools: list[str] = Field(default_factory=list)
     allowed_cidrs: list[str] | None = None
@@ -123,7 +123,7 @@ class McpApiKeyResponse(BaseModel):
     allowed_workspace_ids: list[uuid.UUID] | None = None
     allowed_project_ids: list[uuid.UUID] | None = None
     allowed_projects: list[str] | None = None
-    capability_mask: int = 7
+    capability_mask: int = 31
     allowed_tools: list[str] | None = None
     disabled_tools: list[str] = Field(default_factory=list)
     allowed_cidrs: list[str] | None = None

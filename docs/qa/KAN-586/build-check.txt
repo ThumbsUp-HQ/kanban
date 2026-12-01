@@ -1,0 +1,81 @@
+=== ruff check ===
+E501 Line too long (101 > 100)
+   --> kanban/security/mcp_keys.py:887:101
+    |
+885 |                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
+886 |             )
+887 |             scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+    |                                                                                                     ^
+888 |
+889 |             wl_ws_slug: str | None = None
+    |
+
+Found 1 error.
+=== ruff format --check ===
+unformatted: File would be reformatted
+   --> kanban/security/mcp_keys.py:887:26
+    |
+886 |             )
+    -             scope_tier = "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+887 +             scope_tier = (
+888 +                 "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+889 +             )
+890 |
+    |
+
+1 file would be reformatted, 1118 files already formatted
+=== mypy ===
+Success: no issues found in 1113 source files
+=== lint-imports ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1273 files, 4920 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (61 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+=== check-migrations --static-only ===
+OK: All 93 migrations valid. Single head: p6_31_oauth_grant_resource_and_pkce_enforce
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan586-47f5077b/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== eslint --max-warnings 0 ===
+
+> @kanban/web@0.1.0 lint
+> eslint . --max-warnings 0
+
+=== vite build ===
+
+> @kanban/web@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 783 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-D6s7POGd.css            752.35 kB │ gzip: 105.18 kB
+dist/assets/index-Dyo6cXpv.js           3,412.82 kB │ gzip: 943.57 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.31s

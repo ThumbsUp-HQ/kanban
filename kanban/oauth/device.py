@@ -370,7 +370,7 @@ async def get_device_code_info(
     )
 
 
-async def activate_device_code(  # noqa: C901, PLR0913, PLR0915
+async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
     session: AsyncSession,
     *,
     raw_user_code: str,
@@ -477,6 +477,16 @@ async def activate_device_code(  # noqa: C901, PLR0913, PLR0915
         allowed_projects if allowed_projects is not None else code_record.allowed_projects
     )
 
+    from kanban.oauth.server import parse_resource_target  # noqa: PLC0415
+
+    _t_surface, t_ws_slug, t_proj_key = parse_resource_target(code_record.resource or "")
+    if t_ws_slug is None:
+        grant_scope_tier = "server"
+    elif final_projects or t_proj_key:
+        grant_scope_tier = "project"
+    else:
+        grant_scope_tier = "workspace"
+
     grant = OAuthGrant(
         workspace_id=workspace_id,
         principal_id=principal_id,
@@ -484,6 +494,8 @@ async def activate_device_code(  # noqa: C901, PLR0913, PLR0915
         surface=code_record.surface,
         scopes=final_scopes,
         allowed_projects=final_projects,
+        scope_tier=grant_scope_tier,
+        resource=code_record.resource,
     )
     session.add(grant)
     await session.flush()

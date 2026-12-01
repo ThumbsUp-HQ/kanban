@@ -387,12 +387,12 @@ async def test_standalone_idn_punycode_host_matching(dummy_dist: Path) -> None:
 
 def test_build_uvicorn_command_forwarded_allow_ips(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test build_uvicorn_command forwarded_allow_ips non-wildcard defaults and env vars."""
-    # Default is safe non-wildcard ('--forwarded-allow-ips=""')
+    # Default is safe non-wildcard ('--forwarded-allow-ips=')
     monkeypatch.delenv("KB_FORWARDED_ALLOW_IPS", raising=False)
     monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
     monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
     cmd = build_uvicorn_command()
-    assert '--forwarded-allow-ips=""' in cmd
+    assert "--forwarded-allow-ips=" in cmd
 
     # Explicit override
     monkeypatch.setenv("KB_FORWARDED_ALLOW_IPS", "127.0.0.1,10.0.0.1")

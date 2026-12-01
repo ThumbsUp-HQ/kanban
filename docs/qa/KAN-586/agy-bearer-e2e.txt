@@ -1,0 +1,8 @@
+=== KAN-586 agy Bearer E2E Wire Trace ===
+workspace_slug=ws-29244e4d4921 project_id=01a23297-5950-7fef-b65d-32e7b10fcd43
+[1] POST /api/v1/auth/mcp-keys -> 201 capability_mask=31
+[2] POST /mcp initialize -> 200 Mcp-Session-Id=mcss1.eyJmIjoiSkpxZ2lhS1...
+[3] POST /mcp/ notifications/initialized -> 202 Accepted
+[4] POST /mcp/agent/ tools/list -> 200 tools=['search_tickets', 'read_ticket', 'create_ticket', 'update_ticket', 'begin_work', 'transition_ticket', 'complete_work', 'add_comment', 'link_objects', 'update_workpad']
+[5] POST /mcp/agent tools/call search_tickets -> 200 ok (KANBA-1)
+[6] POST /mcp/agent tools/call update_workpad -> 200 ok

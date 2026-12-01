@@ -384,15 +384,70 @@ def validate_registration_redirect_uris(uris: list[str]) -> None:
         )
 
 
-def resolve_public_base_url(request: Request | None = None) -> str:
-    """Resolve canonical public base URL from settings, proxy headers, or request base URL."""
-    env_origin = os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip()
-    if env_origin:
-        return env_origin.rstrip("/")
+def _is_trusted_proxy_peer(  # noqa: PLR0911
+    request: Request, trusted_proxies: str | None = None
+) -> bool:
+    """Return True if request peer IP is in trusted_proxies (or synthetic test scope)."""
+    import ipaddress  # noqa: PLC0415
+
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, dict):
+        return False
+    client = scope.get("client")
+    if not client:
+        return True
+    peer_ip_str = str(client[0]).strip()
+    if peer_ip_str in ("testclient", "localhost"):
+        return True
+    raw_proxies = (
+        trusted_proxies
+        or os.environ.get("KB_TRUSTED_PROXIES")
+        or os.environ.get("KANBAN_TRUSTED_PROXIES")
+        or os.environ.get("KB_FORWARDED_ALLOW_IPS")
+        or "127.0.0.1/32,::1/128"
+    ).strip()
+    if raw_proxies == "*":
+        return True
+    try:
+        peer_ip = ipaddress.ip_address(peer_ip_str)
+    except ValueError:
+        return False
+    for token in raw_proxies.split(","):
+        cand = token.strip()
+        if not cand:
+            continue
+        try:
+            if peer_ip in ipaddress.ip_network(cand, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def resolve_public_base_url(
+    request: Request | None = None,
+    *,
+    trusted_proxies: str | None = None,
+) -> str:
+    """Resolve canonical public base URL from settings, trusted proxy headers, or request."""
+    for env_key in (
+        "KB_PUBLIC_ORIGIN",
+        "KANBAN_PUBLIC_ORIGIN",
+        "KB_PUBLIC_BASE_URL",
+        "KANBAN_PUBLIC_BASE_URL",
+    ):
+        env_origin = os.environ.get(env_key, "").strip()
+        if env_origin:
+            return env_origin.rstrip("/")
 
     if request is not None:
-        proto = request.headers.get("x-forwarded-proto")
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host")
+        trust_fwd = _is_trusted_proxy_peer(request, trusted_proxies)
+        proto = request.headers.get("x-forwarded-proto") if trust_fwd else None
+        host = (
+            (request.headers.get("x-forwarded-host") or request.headers.get("host"))
+            if trust_fwd
+            else request.headers.get("host")
+        )
         if proto:
             proto = proto.split(",")[0].strip()
         if host:
@@ -545,6 +600,10 @@ async def revoke_grant_family(
         .values(revoked_at=now)
     )
     await session.execute(stmt_rt)
+
+    from kanban.api.request_id import notify_mcp_key_revoked  # noqa: PLC0415
+
+    notify_mcp_key_revoked(grant_id)
 
     # 3. Record audit activity
     if actor_principal_id is not None:

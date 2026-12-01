@@ -369,6 +369,7 @@ SESSION_HMAC_HKDF_PURPOSES: Final[tuple[str, ...]] = (
     "media-proxy/url",
     "oauth/consent-csrf",
     "attachment/signed-url",
+    "mcp/session-v1",
 )
 
 CRYPTO_DERIVATION_CONTRACTS: Final[dict[str, CryptoDerivationContract]] = {

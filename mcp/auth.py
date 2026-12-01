@@ -77,6 +77,7 @@ SCOPE_REQUIREMENTS: Final[dict[str, frozenset[str]]] = {
     "complete_work": frozenset({"agent:write"}),
     "add_comment": frozenset({"agent:write"}),
     "link_objects": frozenset({"agent:write"}),
+    "update_workpad": frozenset({"agent:write"}),
     "test_agent_write": frozenset({"agent:write"}),
     # Docs surface tools
     "search": frozenset({"docs:read"}),
@@ -271,7 +272,7 @@ class McpAuthMiddleware:
             return Surface.AGENT
         return None
 
-    def _unauthorized_response(
+    def _unauthorized_response(  # noqa: C901, PLR0912
         self,
         surface: Surface,
         req_scope: ConnectionScope | None = None,
@@ -279,12 +280,47 @@ class McpAuthMiddleware:
         scope: Scope | None = None,
     ) -> Response:
         """Return 401 with WWW-Authenticate header carrying protected-resource metadata."""
-        env_origin = os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip()
+        env_origin = ""
+        for env_key in (
+            "KB_PUBLIC_ORIGIN",
+            "KANBAN_PUBLIC_ORIGIN",
+            "KB_PUBLIC_BASE_URL",
+            "KANBAN_PUBLIC_BASE_URL",
+        ):
+            val = os.environ.get(env_key, "").strip()
+            if val:
+                env_origin = val
+                break
+
         if env_origin:
             base_url = env_origin.rstrip("/")
         elif headers:
-            host = headers.get("x-forwarded-host") or headers.get("host")
-            proto = headers.get("x-forwarded-proto") or (
+            trust_fwd = True
+            if scope is not None and scope.get("client"):
+                peer_ip_str = str(scope["client"][0]).strip()
+                if peer_ip_str not in ("testclient", "localhost"):
+                    raw_proxies = (
+                        getattr(self.settings, "trusted_proxies", None)
+                        or os.environ.get("KB_TRUSTED_PROXIES")
+                        or os.environ.get("KANBAN_TRUSTED_PROXIES")
+                        or os.environ.get("KB_FORWARDED_ALLOW_IPS")
+                        or "127.0.0.1/32,::1/128"
+                    ).strip()
+                    if raw_proxies != "*":
+                        trust_fwd = False
+                        with contextlib.suppress(ValueError):
+                            peer_ip = ipaddress.ip_address(peer_ip_str)
+                            trust_fwd = any(
+                                peer_ip in ipaddress.ip_network(c.strip(), strict=False)
+                                for c in raw_proxies.split(",")
+                                if c.strip()
+                            )
+            host = (
+                (headers.get("x-forwarded-host") or headers.get("host"))
+                if trust_fwd
+                else headers.get("host")
+            )
+            proto = (headers.get("x-forwarded-proto") if trust_fwd else None) or (
                 str(scope.get("scheme", "https")) if scope else "https"
             )
             if proto:
@@ -299,7 +335,9 @@ class McpAuthMiddleware:
                 "testserver",
                 "test",
             )
-            if (host and host not in local_hosts) or (headers.get("x-forwarded-proto") and host):
+            if (host and host not in local_hosts) or (
+                trust_fwd and headers.get("x-forwarded-proto") and host
+            ):
                 base_url = f"{proto}://{host}".rstrip("/")
             else:
                 base_url = self.settings.kanban_api_base_url.rstrip("/")
@@ -415,8 +453,20 @@ class McpAuthMiddleware:
         if token.startswith("eyJ"):
             from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
 
+            expected_issuer: str | None = None
+            for env_key in (
+                "KB_PUBLIC_ORIGIN",
+                "KANBAN_PUBLIC_ORIGIN",
+                "KB_PUBLIC_BASE_URL",
+                "KANBAN_PUBLIC_BASE_URL",
+            ):
+                val = os.environ.get(env_key, "").strip()
+                if val:
+                    expected_issuer = val.rstrip("/")
+                    break
+
             try:
-                jwt_claims = verify_access_token(token)
+                jwt_claims = verify_access_token(token, expected_issuer=expected_issuer)
             except OAuthTokenError:
                 resp = self._unauthorized_response(
                     surface, req_scope=req_scope, headers=headers, scope=scope

@@ -415,7 +415,9 @@ def _build_internal_and_api_dispatcher(
     return _InternalAndApiDispatcher(public_app, target_internal_app)
 
 
-def _mount_mcp_surfaces(app: FastAPI, mcp_settings: McpSettings | None = None) -> None:
+def _mount_mcp_surfaces(  # noqa: C901
+    app: FastAPI, mcp_settings: McpSettings | None = None
+) -> None:
     """Mount live MCP surfaces and RFC 9728 protected-resource metadata endpoints."""
     internal_app: FastAPI = getattr(app.state, "internal_app", None) or create_internal_app(app)
     dispatcher = _build_internal_and_api_dispatcher(app, internal_app)
@@ -455,14 +457,34 @@ def _mount_mcp_surfaces(app: FastAPI, mcp_settings: McpSettings | None = None) -
                 root_path = scope.get("root_path", "")
                 if root_path and not path.startswith(root_path):
                     path = root_path + path
-                scope_copy["path"] = path
+                scope_copy["path"] = path.rstrip("/") if path.startswith("/mcp/") else path
                 scope_copy["root_path"] = ""
                 await target(scope_copy, receive, send)
             else:
                 await target(scope, receive, send)
 
+    from starlette.routing import BaseRoute, Match  # noqa: PLC0415
+
+    class _ExactPathAsgiRoute(BaseRoute):
+        """Exact-path ASGI route so POST /mcp never falls through to SPA 405."""
+
+        def __init__(self, exact_path: str, target_app: ASGIApp) -> None:
+            self.path = exact_path
+            self.app = target_app
+            self.name = None
+            self.include_in_schema = False
+
+        def matches(self, scope: Scope) -> tuple[Match, Scope]:
+            if scope["type"] == "http" and scope.get("path") == self.path:
+                return Match.FULL, {}
+            return Match.NONE, {}
+
+        async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+            await self.app(scope, receive, send)
+
     proxy = _McpProxyApp(app, mcp_app)
     app.mount("/.well-known/oauth-protected-resource", proxy)
+    app.router.routes.append(_ExactPathAsgiRoute("/mcp", proxy))
     app.mount("/mcp", proxy)
 
 
@@ -499,6 +521,7 @@ def create_app(  # noqa: PLR0915
         docs_url=None,
         redoc_url=None,
         openapi_url="/api/openapi.json",
+        redirect_slashes=False,
         lifespan=lifespan,
     )
 
@@ -537,10 +560,14 @@ def create_app(  # noqa: PLR0915
             exc.description,
             extra={"request_id": req_id, "log_user": actor, "status_code": exc.status_code},
         )
+        resp_headers = dict(exc.headers or {})
+        unauthorized_status = 401
+        if exc.status_code == unauthorized_status and exc.error == "invalid_client":
+            resp_headers.setdefault("WWW-Authenticate", 'Basic realm="kanban-oauth"')
         return JSONResponse(
             {"error": exc.error, "error_description": exc.description},
             status_code=exc.status_code,
-            headers=exc.headers,
+            headers=resp_headers,
         )
 
     # Mount canonical /api/v1 router tree and isolated internal app
@@ -618,8 +645,16 @@ def create_app(  # noqa: PLR0915
         return await handle_sse_endpoint(request)
 
     # RFC 9728 Protected-Resource Metadata
-    @app.get("/.well-known/oauth-protected-resource", include_in_schema=False)
-    @app.get("/.well-known/oauth-protected-resource/{subpath:path}", include_in_schema=False)
+    @app.api_route(
+        "/.well-known/oauth-protected-resource",
+        methods=["GET", "OPTIONS"],
+        include_in_schema=False,
+    )
+    @app.api_route(
+        "/.well-known/oauth-protected-resource/{subpath:path}",
+        methods=["GET", "OPTIONS"],
+        include_in_schema=False,
+    )
     async def oauth_protected_resource_endpoint(
         request: Request, subpath: str | None = None
     ) -> Response:

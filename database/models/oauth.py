@@ -8,7 +8,17 @@ import uuid
 from datetime import datetime  # noqa: TC003  # Runtime import required for SQLAlchemy Mapped[datetime]
 from typing import Literal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, BYTEA, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,6 +63,12 @@ class OAuthClient(Base):
     client_secret_prefix: Mapped[str | None] = mapped_column(
         String(16),
         nullable=True,
+    )
+    pkce_enforce: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
     )
     redirect_uris: Mapped[list[str]] = mapped_column(
         ARRAY(Text),
@@ -140,6 +156,16 @@ class OAuthGrant(Base):
         ARRAY(UUID(as_uuid=True)),
         nullable=True,
     )
+    scope_tier: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="workspace",
+        server_default="workspace",
+    )
+    resource: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -154,6 +180,10 @@ class OAuthGrant(Base):
         CheckConstraint(
             "surface IN ('agent', 'docs', 'admin')",
             name="oauth_grants_surface_check",
+        ),
+        CheckConstraint(
+            "scope_tier IN ('server', 'workspace', 'project')",
+            name="oauth_grants_scope_tier_check",
         ),
     )
 
@@ -228,6 +258,12 @@ class OAuthAuthorizationCode(Base):
     allowed_projects: Mapped[list[uuid.UUID] | None] = mapped_column(
         ARRAY(UUID(as_uuid=True)),
         nullable=True,
+    )
+    scope_tier: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="workspace",
+        server_default="workspace",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

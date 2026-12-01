@@ -50,6 +50,7 @@ export const SURFACE_TOOLS: Record<'agent' | 'docs' | 'admin', readonly string[]
     'complete_work',
     'add_comment',
     'link_objects',
+    'update_workpad',
   ],
   docs: [
     'ping_docs',
@@ -81,6 +82,7 @@ export const WRITE_MCP_TOOLS = new Set([
   'transition_ticket',
   'complete_work',
   'link_objects',
+  'update_workpad',
   'create_doc',
   'update_doc',
   'upsert_doc',

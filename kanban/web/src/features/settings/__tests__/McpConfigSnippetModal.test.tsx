@@ -92,7 +92,15 @@ describe('McpConfigSnippetModal direct unit tests', () => {
     expect(screen.getByTestId('snippet-code-box').textContent).toContain('"url":');
 
     fireEvent.click(screen.getByTestId('tab-gemini'));
+    expect(screen.getByTestId('snippet-code-box').textContent).toContain('"url":');
+    expect(screen.getByTestId('snippet-code-box').textContent).toContain('gemini mcp add --transport http');
+
+    fireEvent.click(screen.getByTestId('tab-antigravity'));
     expect(screen.getByTestId('snippet-code-box').textContent).toContain('serverUrl');
+    expect(screen.getByTestId('snippet-code-box').textContent).toContain('agy mcp add --header');
+
+    fireEvent.click(screen.getByTestId('tab-claude'));
+    expect(screen.getByTestId('snippet-code-box').textContent).toContain('"type": "http"');
 
     fireEvent.click(screen.getByTestId('tab-codex'));
     expect(screen.getByTestId('snippet-code-box').textContent).toContain('codex mcp add');

@@ -542,6 +542,7 @@ TOOL_REQUIRED_CAPABILITIES: Final[dict[str, Capability]] = {
     "complete_work": Capability.TRANSITION,
     "add_comment": Capability.COMMENT,
     "link_objects": Capability.LINK,
+    "update_workpad": Capability.EDIT,
     "test_agent_write": Capability.EDIT,
     # Docs surface tools
     "ping_docs": Capability.VIEW,

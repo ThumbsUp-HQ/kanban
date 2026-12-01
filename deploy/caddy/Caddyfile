@@ -105,7 +105,8 @@
 		}
 	}
 
-	handle /mcp/* {
+	@mcp path /mcp /mcp/*
+	handle @mcp {
 		reverse_proxy mcp-server:8000 {
 			flush_interval -1
 			header_up -X-Client-Cert-Pem

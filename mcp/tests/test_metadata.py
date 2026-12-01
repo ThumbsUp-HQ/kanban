@@ -88,7 +88,7 @@ async def test_protected_resource_metadata_endpoint_scoped_paths(mcp_app: ASGIAp
         # /mcp
         resp_mcp = await client.get("/.well-known/oauth-protected-resource/mcp")
         assert resp_mcp.status_code == 200
-        assert resp_mcp.json()["resource"] == "http://testserver/mcp/agent"
+        assert resp_mcp.json()["resource"] == "http://testserver/mcp"
 
         # /mcp/w/engineering
         resp_ws = await client.get("/.well-known/oauth-protected-resource/mcp/w/engineering")

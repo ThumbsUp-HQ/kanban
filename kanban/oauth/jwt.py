@@ -108,6 +108,7 @@ def mint_access_token(  # noqa: PLR0913, PLR0917
 def verify_access_token(
     token: str,
     expected_surface_url: str | None = None,
+    expected_issuer: str | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
     """Verify an ES256 JWT access token and return validated claims dict."""
@@ -136,9 +137,15 @@ def verify_access_token(
         msg = "Token has expired"
         raise OAuthTokenError(msg, code="invalid_token")
 
+    if expected_issuer is not None:
+        iss = claims.get("iss")
+        if str(iss or "").rstrip("/") != expected_issuer.rstrip("/"):
+            msg = f"Issuer mismatch: expected {expected_issuer}, got {iss}"
+            raise OAuthTokenError(msg, code="invalid_token")
+
     if expected_surface_url is not None:
         aud = claims.get("aud")
-        if aud != expected_surface_url:
+        if str(aud or "").rstrip("/") != expected_surface_url.rstrip("/"):
             msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
             raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
 

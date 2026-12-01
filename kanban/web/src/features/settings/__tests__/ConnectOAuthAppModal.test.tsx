@@ -163,7 +163,8 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
 
     // Antigravity tab
     fireEvent.click(screen.getByTestId('tab-antigravity'));
-    expect(screen.getByTestId('command-snippet').textContent).toContain('agy mcp add kanban');
+    expect(screen.getByTestId('command-snippet').textContent).toContain('agy mcp add --header');
+    expect(screen.getByTestId('command-snippet').textContent).not.toContain('--auth oauth');
 
     // Codex tab
     fireEvent.click(screen.getByTestId('tab-codex'));

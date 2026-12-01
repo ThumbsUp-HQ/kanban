@@ -1,0 +1,33 @@
+=== KAN-586 Unit & Integration Test Results ===
+
+1. Python MCP, OAuth 2.1, Contract, Security & DB Suites (coverage run -m pytest):
+   Command:
+     /home/adamoutler/kanban/.venv/bin/coverage run -m pytest \
+       mcp/tests/test_protocol.py mcp/tests/test_metadata.py mcp/tests/test_auth.py \
+       mcp/tests/test_workload_jwt_auth.py mcp/tests/test_kan586_stateless_and_catalog.py \
+       mcp/tests/test_app.py mcp/tests/test_connection_scoping.py \
+       kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py \
+       kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_flow.py \
+       kanban/tests/oauth/test_device_flow.py \
+       kanban/tests/contracts/test_storage_and_url_contracts.py \
+       kanban/tests/test_security_headers.py kanban/tests/security/test_headers.py \
+       database/tests/test_p1_17_models.py database/tests/test_p1_14_rls_catalog.py -q
+   Result: 165 passed in 63.17s
+   Key Touched Modules:
+     - kanban/oauth/jwt.py: 97%
+     - mcp/app.py: 97%
+     - kanban/oauth/device.py: 94%
+     - kanban/oauth/server.py: 92%
+
+2. Frontend Vitest Full Suite + Global Coverage (npm --prefix kanban/web run test:coverage):
+   Result: Test Files 309 passed (309), Tests 4878 passed (4878) in ~84s
+   Global Coverage:
+     - Statements: 98.71% (>= 95% threshold)
+     - Branches:   95.03% (>= 95% threshold)
+     - Functions:  98.58% (>= 95% threshold)
+     - Lines:      99.15% (>= 95% threshold)
+
+3. Zero-Mock Live Playwright Verification (docs/qa/KAN-586/screenshots/playwright-report.json):
+   - 9/9 screenshots captured (1440x900 Light/Dark & 390x844 Mobile) for /oauth/authorize, ConnectOAuthAppModal, McpConfigSnippetModal
+   - page_errors_count: 0
+   - csp_violations_count: 0

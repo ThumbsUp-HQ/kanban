@@ -65,7 +65,7 @@ export function McpConfigSnippetModal({
       {
         mcpServers: {
           kanban: {
-            type: 'sse',
+            type: 'http',
             url: endpointUrl,
             headers: {
               Authorization: `Bearer ${effectiveKey}`,
@@ -76,7 +76,7 @@ export function McpConfigSnippetModal({
       null,
       2,
     );
-    const claudeCmd = `claude mcp add kanban ${endpointUrl} --header "Authorization: Bearer ${effectiveKey}"`;
+    const claudeCmd = `claude mcp add --transport http kanban ${endpointUrl} --header "Authorization: Bearer ${effectiveKey}"`;
     snippet = `${claudeJson}\n\n# Or add via Claude Code CLI:\n${claudeCmd}`;
   } else if (activeTab === 'cursor') {
     snippet = JSON.stringify(
@@ -93,7 +93,24 @@ export function McpConfigSnippetModal({
       null,
       2,
     );
-  } else if (activeTab === 'gemini' || activeTab === 'antigravity') {
+  } else if (activeTab === 'gemini') {
+    const geminiJson = JSON.stringify(
+      {
+        mcpServers: {
+          kanban: {
+            url: endpointUrl,
+            headers: {
+              Authorization: `Bearer ${effectiveKey}`,
+            },
+          },
+        },
+      },
+      null,
+      2,
+    );
+    const geminiCmd = `gemini mcp add --transport http kanban ${endpointUrl} --header "Authorization: Bearer ${effectiveKey}"`;
+    snippet = `${geminiJson}\n\n# Or add via Gemini CLI:\n${geminiCmd}`;
+  } else if (activeTab === 'antigravity') {
     const agyJson = JSON.stringify(
       {
         mcpServers: {
@@ -148,9 +165,11 @@ claude mcp add --transport http kanban ${endpointUrl}
   }
 }
 
-# Codex / Antigravity CLI:
+# Codex CLI (OAuth 2.1):
 codex mcp add kanban ${endpointUrl} --auth oauth
-agy mcp add kanban ${endpointUrl} --auth oauth`;
+
+# Antigravity (agy) CLI (use scoped Bearer token):
+agy mcp add --header "Authorization: Bearer ${effectiveKey}" kanban ${endpointUrl}`;
   }
 
   const handleCopy = async (text: string, isKey: boolean): Promise<void> => {
