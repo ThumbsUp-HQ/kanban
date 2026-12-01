@@ -4,7 +4,7 @@
 - **Reviewer:** `api-spec-2` (API & Security Specialist)
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan579-a48201d9`
 - **Branch:** `feat/KAN-579-gfm-markdown`
-- **Commit SHA:** `cc2a12f46e43555f1e204cba25577da90515ddfc`
+- **Commit SHA:** `a8928169c6c0dbedfc30905f4c10d1e649e32342`
 - **Verdict:** **APPROVED**
 
 ## Scope Audited
@@ -25,6 +25,13 @@ Backend normalization and security sanitization changes in `kanban/content/norma
 
 ## Verification Results
 
-- **Backend Pytest + Coverage (`uv run pytest kanban/tests/content/`):** `167 passed` (`kanban/content/normalize.py`: `95%`, `kanban/content/html_to_gfm.py`: `97%`, combined `96%`; re-verified directly in worktree: `167 passed in 1.29s`).
+- **Backend Pytest + Coverage (`uv run pytest kanban/tests/content/`):** `168 passed` (`kanban/content/normalize.py`: `95%`, `kanban/content/html_to_gfm.py`: `97%`, combined `96%`; re-verified directly in worktree: `168 passed`).
 - **Lint & Typecheck:** `uv run ruff check` (`All checks passed!`), `uv run ruff format --check` (`3 files already formatted`), `uv run mypy kanban/content/normalize.py` (`Success: no issues found in 1 source file`).
 - **Hygiene:** `check_no_dashes.py --all` passed with exit code `0`.
+
+## Round 2 Re-Audit (RC1 fixes, cc2a12f4..a8928169)
+
+- **Bare `>` preservation (`_mask_bare_angles`, `HTML_TOKEN_RE`):** `<b>Throughput</b> > 10k req/s` and `<!-- note --> x > 0 and y < 10` no longer produce `&gt;`.
+- **Tag re-formation XSS guard:** the loop (max 5 passes, then a final `nh3_clean_html`) re-sanitizes whenever a masked `<` re-forms a tag after comment removal. Independently fuzzed: `<<!--x-->img src=x onerror=alert(1)>` -> `<img>`; `<<!--a--><!--b-->script>alert(1)</script>` -> empty; `<<!--x-->a href=javascript:alert(1)>click</a>` -> `<a>click</a>`; `<<!--x-->iframe src=//evil>` -> empty; six-deep nested `<<!--n-->` chain -> inert `<<<<<<img>`. No attributes or executable tags survive.
+- **Same-line `<details><summary>` opening (`_open_details_line`, `DETAILS_OPEN_LINE_RE`):** multi-line block preserved intact; hidden `<details style="display:none">` with same-line summary is pruned completely (`SECRET` body absent).
+- **Verification:** `uv run pytest kanban/tests/content/` -> `168 passed` (`normalize.py` 95%, `html_to_gfm.py` 97%, total 96%); `ruff check` and `mypy` clean; `check_no_dashes.py --all` exit 0. No API, migration, or RLS changes in the delta.

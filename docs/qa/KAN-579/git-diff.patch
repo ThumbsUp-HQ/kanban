@@ -410,7 +410,7 @@ index 900d2bab..b2593ed5 100644
 +    assert out.rstrip().endswith("</details>")
 +    assert "<details></details>" not in out
 diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
-index a2d31ad7..93e67492 100644
+index a2d31ad7..cc1c1c33 100644
 --- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
 +++ b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
 @@ -1,10 +1,12 @@
@@ -436,7 +436,7 @@ index a2d31ad7..93e67492 100644
        expect(container.querySelectorAll('ol')).toHaveLength(1);
        expect(container.querySelectorAll('h1')).toHaveLength(2);
        expect(container.querySelector('a[href="https://example.com"]')).not.toBeNull();
-@@ -243,5 +245,144 @@ describe('SafeMarkdownPreview', () => {
+@@ -243,5 +245,171 @@ describe('SafeMarkdownPreview', () => {
          registerCommentBodyRenderer(null);
        }
      });
@@ -578,6 +578,33 @@ index a2d31ad7..93e67492 100644
 +      expect(container.textContent).toContain('Nested body');
 +      expect(container.textContent).toContain('No summary body');
 +      expect(container.textContent).not.toContain('block comment');
++    });
++
++    it('supports disableMedia and suppressRawHtml at MDAST level', () => {
++      const md = [
++        'Safe text <script>evil()</script> after and [spec.pdf](attachment://att_1) and ![pic](https://example.com/a.png)',
++        '',
++        '<div>raw block html</div>',
++        '',
++        '```mermaid',
++        'graph TD; A-->B;',
++        '```',
++        '',
++        '```svg',
++        '<svg><circle r="4"/></svg>',
++        '```',
++      ].join('\n');
++      const { container } = render(
++        <SafeMarkdownPreview markdown={md} disableMedia={true} suppressRawHtml={true} />,
++      );
++      expect(container.textContent).toContain('Safe text');
++      expect(container.textContent).toContain('after');
++      expect(container.textContent).not.toContain('evil()');
++      expect(container.textContent).not.toContain('raw block html');
++      expect(container.querySelector('.media-viewport')).toBeNull();
++      expect(container.querySelector('[data-testid="mermaid-block"]')).toBeNull();
++      // PDF link renders as plain safe anchor when disableMedia is true
++      expect(container.querySelector('a[href="attachment://att_1"]')).not.toBeNull();
 +    });
    });
  });
@@ -1852,6 +1879,48 @@ index dfcb47b9..dfe9fdb8 100644
    });
  
    describe('url format', () => {
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index 981348c4..34cfcd60 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -93,6 +93,37 @@
+   font-size: 12px;
+ }
+ 
++.custom-fields-rail-row:has(.custom-field-markdown-snippet) {
++  flex-direction: column;
++  align-items: stretch;
++  gap: var(--space-2, 8px);
++  padding: var(--space-1, 4px);
++}
++
++.custom-fields-rail-pill:has(.custom-field-markdown-snippet) {
++  display: flex;
++  align-items: flex-start;
++  width: 100%;
++  box-sizing: border-box;
++  border-radius: var(--radius-md, 8px);
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++}
++
++.custom-fields-rail-pill:has(.custom-field-markdown-snippet) .custom-fields-rail-value {
++  display: block;
++  flex: 1 1 auto;
++  min-width: 0;
++  max-width: 100%;
++  overflow-x: auto;
++}
++
++.custom-field-markdown-snippet {
++  width: 100%;
++  max-width: 100%;
++  overflow-x: auto;
++  box-sizing: border-box;
++}
++
+ .custom-fields-refresh-btn {
+   display: inline-flex;
+   align-items: center;
 diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
 index c214f141..4c87bbd0 100644
 --- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css

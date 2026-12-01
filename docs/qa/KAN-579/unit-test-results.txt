@@ -11,18 +11,18 @@ kanban/content/html_to_gfm.py     364      5    176     13    97%   161->163, 24
 kanban/content/normalize.py       368      9    142     17    95%   153->exit, 154->153, 180, 183->exit, 236->238, 264->268, 329-330, 384, 387, 417->419, 442, 468, 499, 523, 539->541, 563->565
 ---------------------------------------------------------------------------
 TOTAL                             732     14    318     30    96%
-168 passed in 8.29s
+168 passed in 8.14s
 
 === Frontend vitest + coverage ===
 
 > @kanban/web@0.1.0 test
-> vitest run --run --coverage --coverage.include=src/features/activity/SafeMarkdownPreview.tsx --coverage.include=src/features/custom-fields/CustomFieldValue.tsx --coverage.include=src/features/reports/ReportExportModal.tsx --coverage.include=src/features/stickies/StickyPromotePreviewModal.tsx --coverage.include=src/features/docs/OutlineAndVersionsRail.tsx --coverage.include=src/features/docs-center/DocMarkdownViewer.tsx src/features/activity/SafeMarkdownPreview.test.tsx src/features/custom-fields/__tests__/CustomFieldValue.test.tsx src/features/reports/__tests__/ReportExportModal.test.tsx src/features/stickies/StickyPromotePreviewModal.test.tsx src/features/docs/OutlineAndVersionsRail.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx src/styles/__tests__/tokens.test.ts src/styles/__tests__/cssTokensAudit.test.ts
+> vitest run --run --coverage --coverage.include=src/features/activity/SafeMarkdownPreview.tsx --coverage.include=src/features/custom-fields/CustomFieldValue.tsx --coverage.include=src/features/reports/ReportExportModal.tsx --coverage.include=src/features/stickies/StickyPromotePreviewModal.tsx --coverage.include=src/features/docs/OutlineAndVersionsRail.tsx --coverage.include=src/features/docs-center/DocMarkdownViewer.tsx src/features/activity/SafeMarkdownPreview.test.tsx src/features/custom-fields/__tests__/CustomFieldValue.test.tsx src/features/reports/__tests__/ReportExportModal.test.tsx src/features/stickies/StickyPromotePreviewModal.test.tsx src/features/docs/OutlineAndVersionsRail.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx src/styles/__tests__/cssTokensAudit.test.ts
 
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan579-a48201d9/kanban/web
       Coverage enabled with v8
 
- ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 22ms
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 30ms
 stderr | src/features/docs/OutlineAndVersionsRail.test.tsx > OutlineAndVersionsRail > scrolls into view when an outline heading is clicked and handles observer callback
 An update to OutlineAndVersionsRail inside a test was not wrapped in act(...).
 
@@ -35,37 +35,37 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/custom-fields/__tests__/CustomFieldValue.test.tsx (34 tests) 276ms
- ✓ src/features/stickies/StickyPromotePreviewModal.test.tsx (15 tests) 285ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldValue.test.tsx (34 tests) 291ms
+ ✓ src/features/stickies/StickyPromotePreviewModal.test.tsx (15 tests) 295ms
 Not implemented: navigation to another Document
- ✓ src/features/activity/SafeMarkdownPreview.test.tsx (22 tests) 481ms
- ✓ src/features/docs/OutlineAndVersionsRail.test.tsx (14 tests) 595ms
+ ✓ src/features/activity/SafeMarkdownPreview.test.tsx (23 tests) 490ms
+ ✓ src/features/docs/OutlineAndVersionsRail.test.tsx (14 tests) 596ms
  ✓ src/features/reports/__tests__/ReportExportModal.test.tsx (25 tests) 715ms
 Not implemented: navigation to another Document
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (58 tests) 11186ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (58 tests) 11127ms
    ✓ DocsCenter & Help System (KAN-16) (58)
      ✓ DocsCenterPage Component (11)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 343ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 341ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (24)
-       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 312ms
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1558ms
-       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 474ms
-       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 412ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1824ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3279ms
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 320ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1507ms
+       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 469ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 375ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1779ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3269ms
 
  Test Files  7 passed (7)
-      Tests  175 passed (175)
-   Start at  21:48:15
-   Duration  12.74s (tests 63%, environment 24%, import 10%, worker 2%, transform 1%)
+      Tests  176 passed (176)
+   Start at  21:55:08
+   Duration  12.71s (tests 62%, environment 25%, import 10%, worker 2%, transform 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   97.12 |     87.7 |   98.67 |   97.96 |                   
- activity          |   94.16 |    79.57 |     100 |   95.41 |                   
-  ...wnPreview.tsx |   94.16 |    79.57 |     100 |   95.41 | ...84,539-540,700 
+All files          |   97.49 |    88.34 |   98.67 |   98.34 |                   
+ activity          |   95.62 |    81.69 |     100 |   96.94 |                   
+  ...wnPreview.tsx |   95.62 |    81.69 |     100 |   96.94 | ...84,539-540,700 
  custom-fields     |   98.86 |    97.08 |     100 |     100 |                   
   ...ieldValue.tsx |   98.86 |    97.08 |     100 |     100 | 37,216,292        
  docs              |   95.59 |       80 |   95.55 |   96.31 |                   
@@ -77,4 +77,4 @@ All files          |   97.12 |     87.7 |   98.67 |   97.96 |
  stickies          |     100 |      100 |     100 |     100 |                   
   ...viewModal.tsx |     100 |      100 |     100 |     100 |                   
 -------------------|---------|----------|---------|---------|-------------------
-ERROR: Coverage for branches (87.7%) does not meet global threshold (95%)
+ERROR: Coverage for branches (88.34%) does not meet global threshold (95%)

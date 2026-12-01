@@ -384,5 +384,32 @@ describe('SafeMarkdownPreview', () => {
       expect(container.textContent).toContain('No summary body');
       expect(container.textContent).not.toContain('block comment');
     });
+
+    it('supports disableMedia and suppressRawHtml at MDAST level', () => {
+      const md = [
+        'Safe text <script>evil()</script> after and [spec.pdf](attachment://att_1) and ![pic](https://example.com/a.png)',
+        '',
+        '<div>raw block html</div>',
+        '',
+        '```mermaid',
+        'graph TD; A-->B;',
+        '```',
+        '',
+        '```svg',
+        '<svg><circle r="4"/></svg>',
+        '```',
+      ].join('\n');
+      const { container } = render(
+        <SafeMarkdownPreview markdown={md} disableMedia={true} suppressRawHtml={true} />,
+      );
+      expect(container.textContent).toContain('Safe text');
+      expect(container.textContent).toContain('after');
+      expect(container.textContent).not.toContain('evil()');
+      expect(container.textContent).not.toContain('raw block html');
+      expect(container.querySelector('.media-viewport')).toBeNull();
+      expect(container.querySelector('[data-testid="mermaid-block"]')).toBeNull();
+      // PDF link renders as plain safe anchor when disableMedia is true
+      expect(container.querySelector('a[href="attachment://att_1"]')).not.toBeNull();
+    });
   });
 });
