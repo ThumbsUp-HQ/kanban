@@ -10,6 +10,7 @@ acf2e94cfcc2db2abc743662638d4b1019d6ccdc458e89f52ed6b1bf122d5ab3  database/model
 10d581820ee64eac90a2a1809816f1738c1d6d4906f5e9992832fdcb006e6daa  docs/qa/KAN-577/build-check.txt
 13211459bb55c1b392750d7e9000033f9af598344dba82c246c6afc5c72e4557  docs/qa/KAN-577/git-diff.patch
 a2730465592966acec3f3139a368ba61d9cdc56e2e8221d40685702d52d94fc4  docs/qa/KAN-577/message-to-reality-checker.md
+c5931d169cbbe21cb09409fb56b59bc72963cf82e7ec412e38683ed66be07af0  docs/qa/KAN-577/reality-checker-report.md
 a8c675ebf607869504f71d51a972cca5daa0a3cfada8f6e92f19406a4f1a1071  docs/qa/KAN-577/screenshots/01-admin-editable-custom-field-editor-light.png
 b5ae0fe7d613ae3730aa014758850f2d68d2964cda82d2185ac205ccc76e406b  docs/qa/KAN-577/screenshots/02-admin-editable-custom-field-editor-dark.png
 ad64275ac4f6f89c2fcbcbf1879efb4816ed7175664f5a51490ad832c7ec6f6b  docs/qa/KAN-577/screenshots/03-admin-editable-custom-field-editor-mobile.png
