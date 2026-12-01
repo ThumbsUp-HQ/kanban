@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2429",
-    "x-build-commit": "2fa33fa32250",
-    "x-openapi-bundle-hash": "a2064d54d694ca9afbef83552c9113fab54f5e31da48cf9b656240ce53991e53"
+    "version": "0.2.2432",
+    "x-build-commit": "fa4fb65a6c43",
+    "x-openapi-bundle-hash": "746236b530a3347942aa167e805f2bf5e0284416b17a9bfd7710c091bed8a46b"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -35368,10 +35368,8 @@
           "invoking_actor": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/NormalActorSummary"
-              },
-              {
-                "$ref": "#/components/schemas/RedactedActorSummary"
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
@@ -38195,6 +38193,18 @@
       },
       "LatestGateVerdictSummary": {
         "properties": {
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
           "decision": {
             "type": "string",
             "title": "Decision"

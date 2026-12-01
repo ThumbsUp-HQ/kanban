@@ -10192,7 +10192,9 @@ export interface components {
              */
             created_at: string;
             /** Invoking Actor */
-            invoking_actor?: components["schemas"]["NormalActorSummary"] | components["schemas"]["RedactedActorSummary"] | null;
+            invoking_actor?: {
+                [key: string]: unknown;
+            } | null;
             /** Entries */
             entries?: components["schemas"]["GateTranscriptEntryResponse"][];
         };
@@ -11444,6 +11446,8 @@ export interface components {
          * @description Latest completed agent transition gate verdict summary.
          */
         LatestGateVerdictSummary: {
+            /** Execution Id */
+            execution_id?: string | null;
             /** Decision */
             decision: string;
             /** Hook Name */

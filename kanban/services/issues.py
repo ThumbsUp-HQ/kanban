@@ -1474,6 +1474,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         if is_first_verdict and execution.verdict_json:  # pragma: no branch
             v = execution.verdict_json
             latest_verdicts_by_issue[execution.issue_id] = LatestGateVerdictSummary(
+                execution_id=execution.id,
                 decision=str(v.get("decision", execution.status)),
                 hook_name=str(v.get("hook_name", "agent_gate")),
                 completed_at=execution.completed_at or execution.created_at,

@@ -347,6 +347,10 @@ async def test_sync_hook_rejection_commits_transcript_and_activity_and_validatio
     assert tr_data["harness_kind"] == "sync_validator"
     assert tr_data["tool_call_count"] == 1
 
+    iss_resp = await client.get(f"/api/v1/issues/{issue_key}")
+    assert iss_resp.status_code == 200
+    assert iss_resp.json()["latest_gate_verdict"]["execution_id"] == exec_id
+
 
 def test_transcript_collector_truncation_and_url_helpers() -> None:
     """Cover TranscriptCollector truncation, stream, token, and URL helpers."""

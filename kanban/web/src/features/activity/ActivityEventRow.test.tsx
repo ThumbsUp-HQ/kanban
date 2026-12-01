@@ -339,6 +339,22 @@ describe('ActivityEventRow', () => {
       };
       render(<ActivityEventRow item={emptyOverride} />);
       expect(screen.getByText('changed Created by from Unknown to Unknown (Administrative adjustment)')).toBeDefined();
+
+      // Gate pending with in_app_sdk provider_kind + model_id formatting
+      const sdkPending: ActivityItem = {
+        id: 'pend-sdk',
+        event_type: 'GATE_PENDING',
+        actor: {},
+        payload: {
+          harness: 'sdk',
+          harness_kind: 'in_app_sdk',
+          provider_kind: 'gemini',
+          model_id: 'gemini-2.5-flash',
+        },
+        created_at: '2026-11-12T10:00:00Z',
+      };
+      render(<ActivityEventRow item={sdkPending} />);
+      expect(screen.getByText(/in_app_sdk \(gemini\/gemini-2\.5-flash\)/)).toBeDefined();
     });
   });
 });

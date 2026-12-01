@@ -26,7 +26,7 @@ Contracts: 2 kept, 0 broken.
 === RUFF CHECK ===
 All checks passed!
 === MYPY ===
-Success: no issues found in 18 source files
+Success: no issues found in 20 source files
 === ESLINT ===
 
 > @kanban/web@0.1.0 lint
@@ -52,6 +52,6 @@ dist/assets/index-D_VdqgIq.js           3,335.42 kB │ gzip: 925.31 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.41s
+✓ built in 1.28s
 === CHECK NO DASHES ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan580-0a24778a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
