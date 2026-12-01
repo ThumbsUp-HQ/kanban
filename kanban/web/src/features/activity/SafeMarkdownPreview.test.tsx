@@ -243,5 +243,19 @@ describe('SafeMarkdownPreview', () => {
         registerCommentBodyRenderer(null);
       }
     });
+
+    it('KAN-580: renders ?gateTranscript= anchor links while stripping arbitrary ?evil=1 and javascript: URLs', () => {
+      const md = [
+        '[View gate transcript ->](?gateTranscript=exec-580-1)',
+        '[Evil Query](?evil=1)',
+        '[Evil JS](javascript:alert(1))',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      const gateLink = container.querySelector('a[href="?gateTranscript=exec-580-1"]');
+      expect(gateLink).not.toBeNull();
+      expect(gateLink?.textContent).toBe('View gate transcript ->');
+      expect(container.querySelector('a[href="?evil=1"]')).toBeNull();
+      expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+    });
   });
 });

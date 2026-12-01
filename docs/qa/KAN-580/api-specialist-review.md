@@ -4,7 +4,7 @@
 - **Reviewer:** `api-spec-2` (API & Security Specialist)
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan580-0a24778a`
 - **Branch:** `feat/KAN-580-gate-transcripts`
-- **Commit SHA:** `fa4fb65a6c436579319d930a158468945fa8b41b`
+- **Commit SHA:** `a1ad69ba2a72ae46d6f2e00717f9b0002a4fabb6`
 - **Verdict:** **APPROVED**
 
 ## Scope Audited
@@ -33,3 +33,8 @@
 - **Backend, Agent & DB Pytest + Coverage:** `330 passed` (`kanban/security/scrubber.py`: `95%`, `kanban/workflows/transcript_collector.py`: `98%`, `kanban/workflows/transcripts.py`: `96%`, combined `96%`).
 - **Static & Architecture Gates:** `kanban-ctl db check-migrations --static-only` (`OK: All 89 migrations valid. Single head: p6_27_workflow_gate_transcripts`), `uv run lint-imports` (`Contracts: 2 kept, 0 broken`), `uv run ruff check` (`All checks passed!`), `uv run mypy` (`Success: no issues found in 21 source files`), and `python3 scripts/check_no_dashes.py --all` (`0`).
 - **Contract Artifact:** Verified `docs/qa/KAN-580/contract-sample.json` matches `GateTranscriptResponse` with `[REDACTED:KANBAN_KEY]`.
+
+## Delta Re-Audit (fa4fb65a..a1ad69ba)
+
+- Added `execution_id: uuid.UUID | None = None` to `LatestGateVerdictSummary` (`kanban/issues/serializers.py`, `kanban/services/issues.py`). The field is only a UUID returned inside the already VIEW-gated issue response; the transcript endpoints still enforce `Capability.VIEW`, OBO masking, and `404` on mismatch, so no new disclosure. OpenAPI and `schema.gen.ts` were regenerated in sync (`npm run check:api` exit 0 per builder), and `test_gate_transcripts.py` asserts `latest_gate_verdict.execution_id == exec_id`.
+- No other Python, migration, RLS, or scrubber changes in the delta.
