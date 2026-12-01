@@ -16,7 +16,7 @@ export interface UseIssueKeyboardMapOptions {
     rect: DOMRect | null
   ) => void) | undefined;
   onToggleAssigneeMe?: ((issue: IssueItem) => void) | undefined;
-  onOpenPeek?: ((issueKey: string) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   isPopoverOrModalOpen?: boolean | undefined;
 }
 

@@ -57,6 +57,7 @@ import ProjectCustomFieldsSettingsRoute from '../routes/projects/settings/custom
 import { apiClient, apiFetch } from '../api/client';
 import { RouteErrorBoundary } from '../components/error/AppErrorModal';
 import type { IssueDetail } from '../features/drawer/slots';
+import { toPeekPath } from '../features/drawer/useIssueSurfaceRoute';
 import { ProjectSettingsPage } from '../features/settings/ProjectSettingsPage';
 import { WorkspaceSettingsPage } from '../features/settings/WorkspaceSettingsPage';
 import { LoginPage } from '../features/auth/LoginPage';
@@ -204,14 +205,19 @@ export function ProjectIssuesRoute(): JSX.Element {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleOpenPeek = useCallback(
-    (issueKey: string) => {
+    (issueKey: string | null) => {
+      if (issueKey === null) {
+        void navigate(toPeekPath(location, null), { state: { suppressAutoPeek: true } });
+        return;
+      }
       const next = new URLSearchParams(searchParams);
       next.set('peek', issueKey);
       setSearchParams(next);
     },
-    [searchParams, setSearchParams],
+    [location, navigate, searchParams, setSearchParams],
   );
 
   const resolvedProjectKey = paramKey ?? ctx.projectKey;

@@ -163,7 +163,7 @@
 
 .board-column-header {
   min-height: 40px;
-  margin-bottom: var(--space-3, 12px);
+  margin-bottom: var(--space-2, 8px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -253,6 +253,11 @@
   overflow-x: hidden;
   overscroll-behavior-y: contain;
   position: relative;
+  padding-top: 2px;
+  padding-bottom: var(--space-1, 4px);
+  margin-inline: calc(-1 * var(--space-1, 4px));
+  padding-inline: var(--space-1, 4px);
+  scroll-padding-top: 6px;
 }
 
 .board-column-virtual-container {
@@ -297,14 +302,14 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .board-card:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
+  .board-card:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping-forward):not(.board-card--flipping-reverse):hover {
     transform: translate3d(0, -2px, 0);
     border-color: var(--border-strong);
     border-left-color: var(--card-state-accent);
     box-shadow: var(--shadow-md);
   }
 
-  .board-card.board-card--active:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
+  .board-card.board-card--active:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping-forward):not(.board-card--flipping-reverse):hover {
     border-color: var(--accent-primary);
     border-left-color: var(--accent-primary);
   }
@@ -342,10 +347,33 @@
   }
 }
 
-.board-card.board-card--flipping:not([data-dragging='true']) {
+@keyframes kb-board-card-flip-y-reverse {
+  0% {
+    transform: perspective(900px) rotateY(0deg) scale(1);
+  }
+  49.9% {
+    transform: perspective(900px) rotateY(-90deg) scale(0.985);
+  }
+  50% {
+    transform: perspective(900px) rotateY(90deg) scale(0.985);
+  }
+  100% {
+    transform: perspective(900px) rotateY(0deg) scale(1);
+  }
+}
+
+.board-card.board-card--flipping-forward:not([data-dragging='true']),
+.swimlane-card.board-card--flipping-forward {
   backface-visibility: hidden;
   will-change: transform;
   animation: kb-board-card-flip-y 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.board-card.board-card--flipping-reverse:not([data-dragging='true']),
+.swimlane-card.board-card--flipping-reverse {
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: kb-board-card-flip-y-reverse 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Card State Group Accents (KAN-383) */
@@ -766,7 +794,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .board-card,
-  .board-card--flipping,
+  .board-card--flipping-forward,
+  .board-card--flipping-reverse,
+  .swimlane-card,
   .board-card:hover {
     animation: none !important;
     animation-duration: 0.01ms !important;

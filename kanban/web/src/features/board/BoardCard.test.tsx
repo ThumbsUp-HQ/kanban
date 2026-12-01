@@ -443,43 +443,128 @@ describe('BoardCard Component', () => {
       const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
 
       expect(card.className).not.toContain('board-card--flipping');
+      expect(card.getAttribute('aria-expanded')).toBe('false');
+      expect(card.getAttribute('data-flip-direction')).toBeNull();
 
       // 1. Card body click
       fireEvent.click(card);
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
       expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
-      expect(card.className).toContain('board-card--flipping');
+      expect(card.className).toContain('board-card--flipping-forward');
+      expect(card.getAttribute('data-flip-direction')).toBe('forward');
 
       // Child animationEnd bubbling does NOT clear flipping prematurely
       fireEvent.animationEnd(summaryLink);
-      expect(card.className).toContain('board-card--flipping');
+      expect(card.className).toContain('board-card--flipping-forward');
 
       // Self animationEnd clears flipping
       fireEvent.animationEnd(card);
       expect(card.className).not.toContain('board-card--flipping');
+      expect(card.getAttribute('data-flip-direction')).toBeNull();
 
       // 2. Anchor click (key & summary)
       onOpenPeek.mockClear();
       fireEvent.click(keyLink);
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
-      expect(card.className).toContain('board-card--flipping');
+      expect(card.className).toContain('board-card--flipping-forward');
       fireEvent.animationEnd(card);
       expect(card.className).not.toContain('board-card--flipping');
 
       onOpenPeek.mockClear();
       fireEvent.click(summaryLink);
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
-      expect(card.className).toContain('board-card--flipping');
+      expect(card.className).toContain('board-card--flipping-forward');
       fireEvent.animationEnd(card);
       expect(card.className).not.toContain('board-card--flipping');
 
-      // 3. Enter keydown
+      // 3. Enter and Space keydown
       onOpenPeek.mockClear();
       fireEvent.keyDown(card, { key: 'Enter' });
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
-      expect(card.className).toContain('board-card--flipping');
+      expect(card.className).toContain('board-card--flipping-forward');
       fireEvent.animationEnd(card);
       expect(card.className).not.toContain('board-card--flipping');
+
+      onOpenPeek.mockClear();
+      fireEvent.keyDown(card, { key: ' ' });
+      expect(onOpenPeek).toHaveBeenCalledTimes(1);
+      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+      expect(card.className).toContain('board-card--flipping-forward');
+      fireEvent.animationEnd(card);
+      expect(card.className).not.toContain('board-card--flipping');
+    });
+
+    it('reverse-flips and calls onOpenPeek(null) on active card click, anchor click, Enter, and Space while keeping focus (KAN-581)', () => {
+      const onOpenPeek = vi.fn();
+      render(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          isActive={true}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+
+      const card = screen.getByTestId('board-card-KAN-142');
+      const keyLink = screen.getByTestId('board-card-key-KAN-142');
+      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
+
+      expect(card.getAttribute('aria-expanded')).toBe('true');
+
+      // 1. Active card body click
+      fireEvent.click(card);
+      expect(onOpenPeek).toHaveBeenCalledTimes(1);
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      expect(card.className).toContain('board-card--flipping-reverse');
+      expect(card.getAttribute('data-flip-direction')).toBe('reverse');
+      expect(document.activeElement).toBe(card);
+      fireEvent.animationEnd(card);
+      expect(card.className).not.toContain('board-card--flipping-reverse');
+      expect(card.getAttribute('data-flip-direction')).toBeNull();
+
+      // 2. Active card anchor click (key & summary)
+      onOpenPeek.mockClear();
+      fireEvent.click(keyLink);
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      expect(card.className).toContain('board-card--flipping-reverse');
+      expect(document.activeElement).toBe(card);
+      fireEvent.animationEnd(card);
+
+      onOpenPeek.mockClear();
+      fireEvent.click(summaryLink);
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      expect(card.className).toContain('board-card--flipping-reverse');
+      expect(document.activeElement).toBe(card);
+      fireEvent.animationEnd(card);
+
+      // 3. Active card Enter and Space keydown
+      onOpenPeek.mockClear();
+      fireEvent.keyDown(card, { key: 'Enter' });
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      expect(card.className).toContain('board-card--flipping-reverse');
+      fireEvent.animationEnd(card);
+
+      onOpenPeek.mockClear();
+      fireEvent.keyDown(card, { key: ' ' });
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      expect(card.className).toContain('board-card--flipping-reverse');
+      fireEvent.animationEnd(card);
+    });
+
+    it('clears peek URL with suppressAutoPeek when active card is clicked without onOpenPeek (KAN-581)', () => {
+      const pushStateSpy = vi.spyOn(window.history, 'pushState');
+      window.history.replaceState({}, '', '/projects/KAN/issues?layout=board&peek=KAN-142');
+
+      render(<BoardCard issue={baseIssue} stateGroup="started" isActive={true} />);
+      const card = screen.getByTestId('board-card-KAN-142');
+      fireEvent.click(card);
+
+      expect(pushStateSpy).toHaveBeenCalledWith(
+        { suppressAutoPeek: true },
+        '',
+        expect.not.stringContaining('peek='),
+      );
+      pushStateSpy.mockRestore();
     });
 
     it('suppresses flip animation when isDragging is true or prefers-reduced-motion is reduce', () => {

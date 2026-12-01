@@ -315,4 +315,15 @@ describe('BoardColumn Component', () => {
     expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(false);
     expect(screen.getByTestId('board-card-KAN-1').getAttribute('aria-current')).toBeNull();
   });
+
+  it('configures virtualizer paddingStart=4 and paddingEnd=4 for top/bottom hover headroom (KAN-581)', () => {
+    const issues = generateIssues(2);
+    const { container } = render(
+      <BoardColumn state={baseState} issues={issues} />,
+    );
+
+    const firstWrapper = container.querySelector<HTMLElement>('.board-card-wrapper[data-index="0"]');
+    expect(firstWrapper).not.toBeNull();
+    expect(firstWrapper?.style.transform).toBe('translateY(4px)');
+  });
 });

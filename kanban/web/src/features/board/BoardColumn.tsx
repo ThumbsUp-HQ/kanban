@@ -19,7 +19,7 @@ export interface BoardColumnProps {
   canManageWorkflows?: boolean | undefined;
   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
   onJumpToComment?: ((commentId: string) => void) | undefined;
-  onOpenPeek?: ((issueKey: string) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   onKeyboardMove?: ((issue: BoardIssue, direction: 'up' | 'down' | 'left' | 'right') => void) | undefined;
   onNewItem?: ((stateId: string) => void) | undefined;
   dropTargetFactory?: typeof dropTargetForElements | undefined;
@@ -175,6 +175,8 @@ export function BoardColumn({
     estimateSize: () => 124,
     gap: 12,
     overscan: 6,
+    paddingStart: 4,
+    paddingEnd: 4,
   });
 
   const totalHeight = virtualizer.getTotalSize();

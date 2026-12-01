@@ -197,10 +197,14 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
     expect(boardCss).toMatch(/\.board-column\s*\{[^}]*height:\s*100%;/);
     expect(boardCss).toMatch(/\.board-column\s*\{[^}]*max-height:\s*100%;/);
 
-    // Verify .board-column-scroll-area flex and vertical scroll containment
+    // Verify .board-column-scroll-area flex, vertical scroll containment, and hover headroom (KAN-581)
     expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*flex:\s*1 1 0%;/);
     expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*overflow-y:\s*auto;/);
     expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*overflow-x:\s*hidden;/);
+    expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*padding-top:\s*2px;/);
+    expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*scroll-padding-top:\s*6px;/);
+    expect(boardCss).toContain('@keyframes kb-board-card-flip-y-reverse');
+    expect(boardCss).toContain('.board-card--flipping-reverse');
 
     const filterBulkCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/filterBulk.css'), 'utf8');
     expect(filterBulkCss).toContain('.issues-workspace-route:has(.swimlane-board-grid)');

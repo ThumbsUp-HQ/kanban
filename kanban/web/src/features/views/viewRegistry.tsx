@@ -147,7 +147,7 @@ export interface ViewComponentProps {
   onLoadMore?: (() => void) | undefined;
   isLoading?: boolean | undefined;
   focusedKey?: string | null | undefined;
-  onOpenPeek?: ((issueKey: string) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   capabilities?: string[] | undefined;
   totalProjectIssueCount?: number | undefined;
   hiddenByStateCount?: number | undefined;
@@ -197,7 +197,7 @@ export interface IssuesWorkspaceRouteProps {
   initialIssues?: IssueItem[] | undefined;
   initialLayout?: ViewLayout | undefined;
   queryClient?: QueryClient | undefined;
-  onOpenPeek?: ((issueKey: string) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   capabilities?: string[] | undefined;
   isProjectAdmin?: boolean | undefined;
   workspaceSlug?: string | undefined;
@@ -466,16 +466,17 @@ export function IssuesWorkspaceRoute({
         setClosedSplitKey(null);
       }
       if (propOnOpenPeek) {
-        if (issueKey) propOnOpenPeek(issueKey);
+        propOnOpenPeek(issueKey);
         return;
       }
       const url = new URL(window.location.href);
       if (issueKey) {
         url.searchParams.set('peek', issueKey);
+        window.history.pushState({}, '', url.toString());
       } else {
         url.searchParams.delete('peek');
+        window.history.pushState({ suppressAutoPeek: true }, '', url.toString());
       }
-      window.history.pushState({}, '', url.toString());
       window.dispatchEvent(new PopStateEvent('popstate'));
     },
     [propOnOpenPeek],
@@ -1776,6 +1777,7 @@ export function IssuesWorkspaceRoute({
           focusedKey={focusedKey}
           activeKey={boardActiveKey}
           onCardClick={handleRowClick}
+          onOpenPeek={handleOpenPeek}
           currentUserCapabilities={effectiveCaps}
           onStateTransition={(issueKey, targetStateId) => {
             handleFieldSelect('state', targetStateId, issueKey);

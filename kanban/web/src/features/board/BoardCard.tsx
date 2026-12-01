@@ -18,7 +18,7 @@ export interface BoardCardProps {
   stateGroup: StateGroup;
   workspaceSlug?: string | undefined;
   projectKey?: string | undefined;
-  onOpenPeek?: ((issueKey: string) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   onKeyboardMove?: ((issue: BoardIssue, direction: 'up' | 'down' | 'left' | 'right') => void) | undefined;
   isDragging?: boolean | undefined;
   isActive?: boolean | undefined;
@@ -122,7 +122,7 @@ export function BoardCard({
   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
-  const [isFlipping, setIsFlipping] = useState(false);
+  const [flipDirection, setFlipDirection] = useState<'forward' | 'reverse' | null>(null);
   const { isTouchLifted, touchHandlers, isScrollingRef } = useTouchDragSensor({
     delay: 200,
     tolerance: 8,
@@ -172,7 +172,7 @@ export function BoardCard({
       'default');
   const canonicalHref = `/w/${encodeURIComponent(resolvedWorkspaceSlug)}/p/${encodeURIComponent(resolvedProjectKey)}/issues/${encodeURIComponent(issue.key)}`;
 
-  const triggerFlip = (): void => {
+  const triggerFlip = (direction: 'forward' | 'reverse'): void => {
     if (isDragging) {
       return;
     }
@@ -181,17 +181,16 @@ export function BoardCard({
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!reducedMotion) {
-      setIsFlipping(true);
+      setFlipDirection(direction);
     }
   };
 
   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
-    // Normal left-click without modifier keys opens peek drawer in-page
+    // Normal left-click without modifier keys toggles peek drawer in-page
     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
-      triggerFlip();
-      handleOpenPeek(e.currentTarget);
+      togglePeekFromCard(e.currentTarget);
     }
   };
 
@@ -234,7 +233,7 @@ export function BoardCard({
 
     const onNativeAnimationEnd = (e: Event): void => {
       if (e.target === e.currentTarget) {
-        setIsFlipping(false);
+        setFlipDirection(null);
       }
     };
     el.addEventListener('animationend', onNativeAnimationEnd);
@@ -259,6 +258,28 @@ export function BoardCard({
     }
   };
 
+  const handleClosePeek = (): void => {
+    cardRef.current?.focus({ preventScroll: true });
+    if (onOpenPeek) {
+      onOpenPeek(null);
+    } else {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('peek');
+      window.history.pushState({ suppressAutoPeek: true }, '', url.toString());
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  };
+
+  const togglePeekFromCard = (targetEl?: HTMLElement | null): void => {
+    if (isActive) {
+      triggerFlip('reverse');
+      handleClosePeek();
+    } else {
+      triggerFlip('forward');
+      handleOpenPeek(targetEl);
+    }
+  };
+
   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>): void => {
     const target = e.target as HTMLElement | null;
     if (
@@ -268,15 +289,21 @@ export function BoardCard({
     ) {
       return;
     }
-    triggerFlip();
-    handleOpenPeek(cardRef.current);
+    togglePeekFromCard(cardRef.current);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (e.key === 'Enter') {
+    if ((e.key === 'Enter' || e.key === ' ') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target !== e.currentTarget &&
+        target.closest('button, input, select, textarea')
+      ) {
+        return;
+      }
       e.preventDefault();
-      triggerFlip();
-      handleOpenPeek(cardRef.current);
+      togglePeekFromCard(cardRef.current);
       return;
     }
 
@@ -308,16 +335,24 @@ export function BoardCard({
   ): void => {
     /* v8 ignore next 3 */
     if (e.target === e.currentTarget) {
-      setIsFlipping(false);
+      setFlipDirection(null);
     }
   };
+
+  const activeFlipDirection = flipDirection && !isDragging ? flipDirection : null;
+  const flipClassName =
+    activeFlipDirection === 'reverse'
+      ? 'board-card--flipping-reverse'
+      : activeFlipDirection === 'forward'
+        ? 'board-card--flipping-forward'
+        : '';
 
   return (
     <div
       ref={cardRef}
       role="button"
       tabIndex={0}
-      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${isFlipping && !isDragging ? 'board-card--flipping' : ''}`}
+      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${flipClassName}`}
       data-testid={`board-card-${issue.key}`}
       data-issue-key={issue.key}
       data-state-group={stateGroup}
@@ -327,7 +362,9 @@ export function BoardCard({
       title={isGatePending ? 'Transition gate in progress' : undefined}
       data-dragging={isDragging ? 'true' : undefined}
       data-active={isActive ? 'true' : undefined}
+      data-flip-direction={activeFlipDirection ?? undefined}
       aria-current={isActive ? 'true' : undefined}
+      aria-expanded={isActive ? 'true' : 'false'}
       data-drop-target={dropEdge ?? undefined}
       data-touch-lifted={isTouchLifted ? 'true' : undefined}
       onKeyDown={handleKeyDown}

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { RouterProvider, MemoryRouter, Routes, Route } from 'react-router';
+import { RouterProvider, MemoryRouter, Routes, Route, createMemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
 import * as client from '../api/client';
@@ -2132,6 +2132,58 @@ describe('IssuesWorkspaceRoute', () => {
       const rowKeyCard = await screen.findByTestId('issue-list-card-KAN-140');
       fireEvent.click(rowKeyCard);
       uIssuesPeek();
+
+      // 6c. handleOpenPeek(null) in ProjectIssuesRoute closes peek with suppressAutoPeek (KAN-581)
+      const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+      const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+      const origGetBcr = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getBoundingClientRect');
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 900 });
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 124 });
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ top: 0, left: 0, bottom: 900, right: 324, width: 324, height: 900, x: 0, y: 0, toJSON: () => undefined }),
+      });
+      try {
+        const routerPeekClose = createMemoryRouter(
+          [
+            {
+              path: '/projects/:projectKey/issues',
+              element: (
+                <ProjectRouteContext.Provider
+                  value={{
+                    projectKey: 'KAN',
+                    projectName: 'kanban',
+                    modulesEnabled: true,
+                    capabilities: ['EDIT', 'ADMIN'],
+                    isProjectAdmin: true,
+                  }}
+                >
+                  <ProjectIssuesRoute />
+                </ProjectRouteContext.Provider>
+              ),
+            },
+          ],
+          { initialEntries: ['/projects/KAN/issues?layout=board&peek=KAN-140'] },
+        );
+        const qcPeekClose = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const { unmount: uPeekClose } = render(
+          <QueryClientProvider client={qcPeekClose}>
+            <RouterProvider router={routerPeekClose} />
+          </QueryClientProvider>,
+        );
+        const activeBoardCard = await screen.findByTestId('board-card-KAN-140');
+        expect(activeBoardCard.classList.contains('board-card--active')).toBe(true);
+        fireEvent.click(screen.getByTestId('board-card-KAN-140'));
+        await waitFor(() => {
+          expect(routerPeekClose.state.location.search).toBe('?layout=board');
+          expect(routerPeekClose.state.location.state).toEqual({ suppressAutoPeek: true });
+        });
+        uPeekClose();
+      } finally {
+        if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+        if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+        if (origGetBcr) Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', origGetBcr);
+      }
 
       // 7. DraftsWorkspaceView with cached object having key instead of identifier
       vi.spyOn(window, 'fetch').mockImplementation((input) => {
