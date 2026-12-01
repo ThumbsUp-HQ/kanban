@@ -1,0 +1,1002 @@
+diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
+index 0ef17426..efaab3ee 100644
+--- a/.forgejo/workflows/ci.yml
++++ b/.forgejo/workflows/ci.yml
+@@ -279,6 +279,13 @@ jobs:
+           build-args: |
+             KB_GIT_COMMIT=${{ github.sha }}
+ 
++      - name: Sync Docker Hub README
++        shell: bash
++        env:
++          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
++          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
++        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
++
+       - name: Upload logs to Dash
+         if: always()
+         shell: bash
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index eecefb3d..fa07b69d 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -147,3 +147,11 @@ jobs:
+           tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
+           build-args: |
+             KB_GIT_COMMIT=${{ github.sha }}
++
++      - name: Sync Docker Hub README
++        if: steps.check-auth.outputs.configured == 'true'
++        shell: bash
++        env:
++          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
++          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
++        run: python3 scripts/ci/sync_dockerhub_readme.py
+diff --git a/README.md b/README.md
+index 01b053c2..c4be24e9 100644
+--- a/README.md
++++ b/README.md
+@@ -37,7 +37,7 @@ docker run -d \
+   --name thumbs-up-kanban \
+   -p 8080:8080 \
+   -v kanban_data:/var/lib/kanban/data \
+-  adamoutler/dash-dev:latest
++  thumbs-up-kanban:latest
+ ```
+ 
+ ### First-Boot Claim Flow (Zero Default Passwords)
+@@ -57,7 +57,7 @@ docker run -d \
+    - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+    - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
+ 
+-> **Deployment Accuracy Note:** `adamoutler/dash-dev:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/dash-dev:latest .` (repository CI publishes `thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++> **Deployment Accuracy Note:** `thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t thumbs-up-kanban:latest .` (repository CI publishes `${DOCKERHUB_USERNAME}/thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+ 
+ ---
+ 
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+new file mode 100644
+index 00000000..d9c6e03b
+--- /dev/null
++++ b/deploy/dockerhub/README.md
+@@ -0,0 +1,170 @@
++# 👍kanban (`thumbs-up-kanban`)
++
++**The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
++
++Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 24-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey AAL2, and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
++
++- **Source Repository:** <https://github.com/ThumbsUp-HQ/kanban>
++- **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
++- **MCP & Agent Onboarding:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture>
++- **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
++- **Security Policy:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
++- **Feature Comparison:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md>
++- **License (Apache-2.0):** <https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE>
++
++---
++
++## Platform Overview
++
++- **Zero-Trust Security (Priority #0):** PostgreSQL 16 `FORCE RLS` (`NOBYPASSRLS`) enforces tenant isolation at the database row level, failing closed on missing context. Includes Multi-Card Authentication (`OIDC` PKCE `S256`, `OAuth2`, `LDAPS/StartTLS`, `WebAuthn` Passkeys, `TOTP`, Local Admin), mandatory `AAL2` on `/api/v1/admin/*`, SHA-256 hash-chained `activity_records`, and the `🛡️` Effective Access Inspector.
++- **Agent-First MCP & Clean-Room Gates (Priority #1):** Three isolated Streamable HTTP MCP surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) support Bearer API keys and OAuth 2.1 (`PKCE S256`) with compact LOD YAML (`summary`, `standard`, `full`). Non-blocking workflow transition gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) run Wasmtime validators or read-only agent checks (`OpenAI`, `Gemini`, `Ollama`, `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`).
++- **Breathable Workspace (Priority #2):** Five native views (`Board`, `List`, `Table`, `Calendar`, `Timeline`), 2D swimlanes, `17`-feature issue drawer with zero-remount fullscreen, 6-color Project Stickies with 1-click ACL-preserving Doc promotion (`💡📄`), and canonical UTF-8 Markdown with paste-jacking sanitization.
++
++---
++
++## Quick Start: `docker run`
++
++Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
++
++```bash
++docker run -d \
++  --name thumbs-up-kanban \
++  --restart unless-stopped \
++  -p 8080:8080 \
++  -v kanban_data:/var/lib/kanban/data \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -e KB_WEBAUTHN_RP_ID=localhost \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
++  <dockerhub-namespace>/thumbs-up-kanban:latest
++```
++
++> Replace `<dockerhub-namespace>` with your Docker Hub namespace (for example `adamoutler` or your organization handle). For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
++
++---
++
++## Quick Start: `docker-compose.yml` (Standalone)
++
++Save this `docker-compose.yml` into an empty directory and run `docker compose up -d`:
++
++```yaml
++services:
++  kanban:
++    image: <dockerhub-namespace>/thumbs-up-kanban:latest
++    container_name: thumbs-up-kanban
++    restart: unless-stopped
++    ports:
++      - "8080:8080"
++    environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++      KB_WEBAUTHN_RP_ID: "${KB_WEBAUTHN_RP_ID:-localhost}"
++    volumes:
++      - kanban_data:/var/lib/kanban/data
++    healthcheck:
++      test:
++        [
++          "CMD",
++          "/opt/kanban/.venv/bin/python",
++          "-c",
++          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)",
++        ]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++      start_period: 45s
++
++volumes:
++  kanban_data:
++```
++
++### Multi-Container 5-Network Production Topology
++
++For hardened production deployments with external PostgreSQL 16 + `pgvector`, Valkey 8, Caddy TLS 1.3, and isolated internal networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), use the reference [`deploy/compose/docker-compose.yml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml) and the [System Topology Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++
++Canonical `STOR-01..07` named volumes in the multi-container stack:
++- `pgdata`: External PostgreSQL 16 + `pgvector` data directory.
++- `valkeydata`: Valkey 8 cache and rate-limit state.
++- `attachments_data`: Content-addressed attachments and entity icons (`/var/lib/kanban/data/attachments`).
++- `git_mirrors_data`: Shared bare git mirrors (`/var/lib/kanban/data/git-mirrors`) mounted across API and agent workers.
++- `backups_data`: Encrypted `.kbbak` archives (`/var/lib/kanban/data/backups`).
++- `imports_data`: External migration bundles (`/var/lib/kanban/data/imports`).
++
++---
++
++## First-Boot Admin Claim (Zero Default Passwords)
++
++`👍kanban` never ships default `admin/admin` passwords and intentionally redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
++
++1. **Wait for healthy startup** (embedded PostgreSQL 16 initializes automatically and Uvicorn drops privileges to UID `65532` on port `8080`):
++   ```bash
++   docker logs -f thumbs-up-kanban
++   ```
++2. **Retrieve the single-use 256-bit setup token** (`kb_setup_*`, 60-minute TTL, mode `0600`):
++   ```bash
++   docker exec thumbs-up-kanban cat /run/kanban/setup_token
++   ```
++3. **Complete `/setup` in your browser:**
++   - Open `${KB_PUBLIC_ORIGIN}/setup` (for example `http://localhost:8080/setup`).
++   - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
++   - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
++
++---
++
++## Supported Tags, Targets, and Ports
++
++| Tag / Target | Base / Role | Default Port | Notes |
++| :--- | :--- | :--- | :--- |
++| `latest` (`standalone`) | All-in-one FastAPI + React SPA + embedded PG16 + `pgvector` | `8080` | Turnkey single-container deployment |
++| `runtime-slim` | FastAPI + React SPA (`USER 65532:65532`, read-only friendly) | `8000` | Multi-container Compose with external PG16 + Valkey |
++| `agent-runner` | Outbound TLS 1.3 mTLS remote agent worker (`USER 65532:65532`) | None (`EXPOSE` omitted) | Persists enrollment state in `/var/lib/kanban-runner` |
++| `sandbox` | Isolated script worker (`USER 10001:10001`) | None | Hardened `sandbox_net` profile |
++
++---
++
++## Persistent Volume Layout & Encrypted Backups
++
++In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all stateful data (`STOR-01..07`):
++
++- `/var/lib/kanban/data/pgdata` - Embedded PostgreSQL 16 + `pgvector` cluster (`0700`, `postgres:postgres`)
++- `/var/lib/kanban/data/attachments` - Content-addressed blobs (`sha256/aa/bb/<64hex>`) and entity icons
++- `/var/lib/kanban/data/git-mirrors` - Bare git mirrors for read-only agent gates
++- `/var/lib/kanban/data/backups` - Scheduled and on-demand encrypted `.kbbak` archives
++- `/var/lib/kanban/data/imports` - Staged import bundles
++- `/var/lib/kanban/data/secrets/keyring.json` - Auto-generated `0600` CSPRNG `MASTER_KEK` and `KB_AUTH_PEPPER` keyring
++- `/run/kanban` - Ephemeral runtime tmpfs (`setup_token`, `standalone_status.json`; never stateful blobs)
++
++### Encrypted `.kbbak` Backup & Promotion
++
++`kanban-ctl` exports and restores AES-256-GCM encrypted `.kbbak` (`KBBAK1`) archives bundling PostgreSQL state, `attachments/`, and root cryptographic keys (`MASTER_KEK` and `KB_AUTH_PEPPER`) so standalone instances promote cleanly to multi-container production without invalidating encrypted provider secrets or auth tokens. See the [Production Promotion & Backup Runbook](https://github.com/ThumbsUp-HQ/kanban/wiki/Production-Promotion-and-Backup-Runbook).
++
++---
++
++## Canonical Environment Variables
++
++| Variable | Default | Purpose |
++| :--- | :--- | :--- |
++| `KB_PUBLIC_ORIGIN` | `None` (inferred) | External HTTPS/HTTP origin for OAuth 2.1, MCP metadata, and WebAuthn origins |
++| `KB_WEBAUTHN_RP_ID` | `None` (from origin) | Strict ASCII FQDN for WebAuthn Passkeys (for example `kanban.example.com`) |
++| `KB_WEBAUTHN_RP_NAME` | `👍kanban` | Human-readable WebAuthn Relying Party display name |
++| `KB_TRUSTED_PROXIES` | `127.0.0.1/32` | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
++| `KB_BLOCK_CLEARTEXT_HTTP` | `false` | Reject non-loopback cleartext HTTP requests when `true` |
++| `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state (`STOR-01`) |
++| `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory (`STOR-04`) |
++| `KB_AIR_GAP_MODE` | `false` | Fail-closed egress block for external LLM providers when `true` |
++| `KB_LOG_LEVEL` | `info` | Application log verbosity (`debug`, `info`, `warning`, `error`) |
++
++---
++
++## Project Links & Resources
++
++- **GitHub Repository:** <https://github.com/ThumbsUp-HQ/kanban>
++- **Full Wiki & Runbooks:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
++- **MCP Server Architecture & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))
++- **Multi-Card Auth Studio:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Card-Authentication-Studio>
++- **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
++- **Security Policy & Reporting (`security@hackedyour.info`):** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
++- **Feature Comparison Matrix:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md>
++- **Apache-2.0 License:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE>
+diff --git a/docs/CI.md b/docs/CI.md
+index 9e858b9c..71b267be 100644
+--- a/docs/CI.md
++++ b/docs/CI.md
+@@ -20,7 +20,7 @@ Both pipelines enforce `contents: read` token permissions, bounded timeouts (`<=
+ | `license-gate` | `uv sync --locked && pnpm install --frozen-lockfile --ignore-scripts && make license` |
+ | `docker-build` | `docker buildx build --target runtime-slim -t kanban:runtime-slim --load .`; same for `--target standalone`; `docker image ls kanban` |
+ | `perf-budgets` | `make testdb-up`; `uv run python scripts/perf_budget_gate.py --report-out docs/qa/KANBA-151/perf-report.json`; `make testdb-down` (`if: always()`) |
+-| `docker-push` | `needs` all seven jobs above; runs only for `push` to `refs/heads/main`; `docker/login-action` then `docker/build-push-action` push `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` |
++| `docker-push` | `needs` all seven jobs above; runs only for `push` to `refs/heads/main`; `docker/login-action` then `docker/build-push-action` push `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest`, then `python3 scripts/ci/sync_dockerhub_readme.py` updates Docker Hub overview |
+ 
+ ### GitHub Actions Pipeline (`ubuntu-latest`)
+ 
+@@ -29,7 +29,7 @@ Both pipelines enforce `contents: read` token permissions, bounded timeouts (`<=
+ | `lint-and-syntax` | `uv sync --locked`; `uv run ruff check .`; `uv run ruff format --check .`; `uv run python -m scripts.check_no_dashes --all` |
+ | `web-smoke` | `pnpm install --frozen-lockfile --ignore-scripts`; `pnpm --dir kanban/web typecheck`; `pnpm --dir kanban/web build` |
+ | `docker-smoke` | `docker buildx build --target runtime-slim -t kanban:runtime-slim --load .`; `docker buildx build --target standalone -t kanban:standalone --load .`; `docker image ls kanban` |
+-| `docker-publish` | `needs` smoke jobs above; checks if `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are set; publishes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` if configured |
++| `docker-publish` | `needs` smoke jobs above; checks if `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are set; publishes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `python3 scripts/ci/sync_dockerhub_readme.py` if configured |
+ 
+ ## Reading Logs
+ 
+diff --git a/docs/qa/KAN-587/build-check.txt b/docs/qa/KAN-587/build-check.txt
+new file mode 100644
+index 00000000..6e9c9214
+--- /dev/null
++++ b/docs/qa/KAN-587/build-check.txt
+@@ -0,0 +1,9 @@
++=== ruff check ===
++All checks passed!
++=== ruff format --check ===
++3 files already formatted
++=== mypy ===
++Success: no issues found in 3 source files
++=== check_no_dashes ===
++=== sync_dockerhub_readme --dry-run ===
++[dry-run] Validated deploy/dockerhub/README.md (10173/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
+diff --git a/docs/qa/KAN-587/message-to-reality-checker.md b/docs/qa/KAN-587/message-to-reality-checker.md
+new file mode 100644
+index 00000000..d5d4e091
+--- /dev/null
++++ b/docs/qa/KAN-587/message-to-reality-checker.md
+@@ -0,0 +1,24 @@
++# Message to Reality Checker (KAN-587)
++
++## Summary of Changes
++
++Implemented `KAN-587` (`[KB-DOCKERHUB-README-AND-SYNC] Author Docker Hub README (Full docker run + docker compose + Links) & Automate CI Overview Sync`) on branch `feat/KAN-587-dockerhub-readme-sync` from `main` (`c96dba24`):
++
++1. **`deploy/dockerhub/README.md` (`10,173` UTF-8 bytes <= `24,000` limit):**
++   - Platform overview (`Apache-2.0`, PostgreSQL 16 + `pgvector` with `FORCE RLS`, 24-tool 3-surface MCP `/mcp/agent`, `/mcp/docs`, `/mcp/admin` with Bearer + OAuth 2.1, Multi-Card Auth + Passkey AAL2, Clean-Room Transition Gates).
++   - Full copy-pasteable `docker run -d` command (`--name thumbs-up-kanban`, `--restart unless-stopped`, `-p 8080:8080`, `-v kanban_data:/var/lib/kanban/data`, `KB_PUBLIC_ORIGIN`, `KB_WEBAUTHN_RP_ID`, and Python `urllib.request` `--health-cmd` with zero `curl`).
++   - Complete `yaml.safe_load`-valid standalone `docker-compose.yml` snippet + volume summary (`pgdata`, `valkeydata`, `attachments_data`, `git_mirrors_data`, `backups_data`, `imports_data`, `STOR-01..07`) linking to `deploy/compose/docker-compose.yml`.
++   - Exact 3-step First-Boot Admin Claim walkthrough (`docker logs` readiness -> `docker exec thumbs-up-kanban cat /run/kanban/setup_token` -> `${KB_PUBLIC_ORIGIN}/setup`).
++   - Supported tags/targets (`latest`, `runtime-slim`, `agent-runner`, `sandbox`), ports, `/var/lib/kanban/data/*` layout, encrypted `.kbbak` backup/promotion summary, canonical `KB_*` env table, and 100% absolute `https://github.com/ThumbsUp-HQ/kanban...` links (zero relative links, zero `mermaid` blocks, zero em/en-dashes).
++2. **`README.md`:**
++   - Replaced stale `adamoutler/dash-dev:latest` references with `thumbs-up-kanban:latest` while preserving all `kanban/tests/test_wiki_bundle_sync.py` assertions.
++3. **`scripts/ci/sync_dockerhub_readme.py` + CI Workflows (`.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `docs/CI.md`):**
++   - Zero-external-dependency stdlib `urllib.request` script validating `<= 24,000` UTF-8 bytes and `<= 100` char short description locally first, supporting `--dry-run`, authenticating to `POST https://hub.docker.com/v2/users/login/`, and `PATCH`ing `description` + `full_description` with strict timeouts and secret/JWT scrubbing on error.
++   - Wired into GitHub `docker-publish` (gated on `steps.check-auth.outputs.configured == 'true'`) and Forgejo `docker-push` (via step `env:` only, placed before `Upload logs to Dash`).
++
++## Evidence Index (`docs/qa/KAN-587/`)
++
++- `unit-test-results.txt`: `44 passed` across `test_sync_dockerhub_readme.py`, `test_ci_workflow.py`, `test_github_workflows.py`, and `test_wiki_bundle_sync.py` with `97%` branch/statement coverage on `scripts/ci/sync_dockerhub_readme.py`.
++- `build-check.txt`: `ruff check` clean, `ruff format --check` clean, `mypy` clean (`0` errors across 3 files), `check_no_dashes.py --all` exit `0`, and `sync_dockerhub_readme.py --dry-run` exit `0`.
++- `api-specialist-review.md`: API/CI Specialist (`@api-spec-4`) sign-off.
++- `git-diff.patch` and `changed-files-manifest.txt`: Full diff and SHA-256 verification manifest against `c96dba24`.
+diff --git a/docs/qa/KAN-587/unit-test-results.txt b/docs/qa/KAN-587/unit-test-results.txt
+new file mode 100644
+index 00000000..93810169
+--- /dev/null
++++ b/docs/qa/KAN-587/unit-test-results.txt
+@@ -0,0 +1,62 @@
++============================= test session starts ==============================
++platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan587-70ef726b/.venv/bin/python
++rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan587-70ef726b
++configfile: pyproject.toml
++plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
++asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
++collecting ... collected 44 items
++
++scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_size_and_links_contract PASSED [  2%]
++scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_embedded_compose_is_valid_yaml PASSED [  4%]
++scripts/tests/test_sync_dockerhub_readme.py::test_root_readme_has_no_stale_dash_dev_image PASSED [  6%]
++scripts/tests/test_sync_dockerhub_readme.py::test_ci_workflows_wire_sync_dockerhub_readme_safely PASSED [  9%]
++scripts/tests/test_sync_dockerhub_readme.py::test_validate_payload_boundaries PASSED [ 11%]
++scripts/tests/test_sync_dockerhub_readme.py::test_scrub_secrets_redacts_tokens_and_bearer PASSED [ 13%]
++scripts/tests/test_sync_dockerhub_readme.py::test_dry_run_mode_skips_network PASSED [ 15%]
++scripts/tests/test_sync_dockerhub_readme.py::test_main_live_sync_success PASSED [ 18%]
++scripts/tests/test_sync_dockerhub_readme.py::test_http_error_and_url_error_scrub_secrets PASSED [ 20%]
++scripts/tests/test_sync_dockerhub_readme.py::test_cli_validation_and_edge_errors PASSED [ 22%]
++scripts/tests/test_ci_workflow.py::test_forgejo_jobs_exist_on_inferrence1 PASSED [ 25%]
++scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_permissions_field PASSED [ 27%]
++scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 29%]
++scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 31%]
++scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 34%]
++scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 36%]
++scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 38%]
++scripts/tests/test_ci_workflow.py::test_forgejo_docker_push_gating_and_dependencies PASSED [ 40%]
++scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 43%]
++scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 45%]
++scripts/tests/test_ci_workflow.py::test_forgejo_python_tests_enforce_coverage_threshold PASSED [ 47%]
++scripts/tests/test_ci_workflow.py::test_forgejo_testdb_teardown_always_runs PASSED [ 50%]
++scripts/tests/test_ci_workflow.py::test_github_jobs_use_ubuntu_latest PASSED [ 52%]
++scripts/tests/test_ci_workflow.py::test_github_workflow_has_zero_dash_or_inferrence_dependencies PASSED [ 54%]
++scripts/tests/test_ci_workflow.py::test_github_permissions_are_read_only PASSED [ 56%]
++scripts/tests/test_ci_workflow.py::test_github_every_job_has_bounded_timeout PASSED [ 59%]
++scripts/tests/test_ci_workflow.py::test_github_concurrency_cancels_superseded_runs PASSED [ 61%]
++scripts/tests/test_ci_workflow.py::test_github_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 63%]
++scripts/tests/test_ci_workflow.py::test_github_docker_publish_is_non_blocking_without_secrets PASSED [ 65%]
++scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 68%]
++kanban/tests/ci/test_github_workflows.py::test_workflow_syntax_and_runner_targets PASSED [ 70%]
++kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides0-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 72%]
++kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides1-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 75%]
++kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides2-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 77%]
++kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [ 79%]
++kanban/tests/ci/test_github_workflows.py::test_github_workflow_secrets_isolation PASSED [ 81%]
++kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 84%]
++kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 86%]
++kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 88%]
++kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 90%]
++kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 93%]
++kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 95%]
++kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 97%]
++kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
++
++================================ tests coverage ================================
++_______________ coverage: platform linux, python 3.12.7-final-0 ________________
++
++Name                                  Stmts   Miss Branch BrPart  Cover   Missing
++---------------------------------------------------------------------------------
++scripts/ci/sync_dockerhub_readme.py     146      4     30      1    97%   98-99, 121-122
++---------------------------------------------------------------------------------
++TOTAL                                   146      4     30      1    97%
++============================== 44 passed in 0.96s ==============================
+diff --git a/scripts/ci/__init__.py b/scripts/ci/__init__.py
+new file mode 100644
+index 00000000..a5a0cbdc
+--- /dev/null
++++ b/scripts/ci/__init__.py
+@@ -0,0 +1,3 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""CI helper scripts package."""
+diff --git a/scripts/ci/sync_dockerhub_readme.py b/scripts/ci/sync_dockerhub_readme.py
+new file mode 100644
+index 00000000..27c8d444
+--- /dev/null
++++ b/scripts/ci/sync_dockerhub_readme.py
+@@ -0,0 +1,294 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Sync Docker Hub repository short description and overview README via Hub API v2."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import sys
++import urllib.error
++import urllib.request
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Final
++
++if TYPE_CHECKING:
++    from collections.abc import Iterable, Sequence
++
++DEFAULT_README_PATH: Final[Path] = Path("deploy/dockerhub/README.md")
++DEFAULT_SHORT_DESCRIPTION: Final[str] = (
++    "Apache-2.0 Zero-Trust Kanban with PostgreSQL FORCE RLS, 24-tool MCP, and AI Transition Gates."
++)
++DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
++MAX_README_BYTES: Final[int] = 24_000
++MAX_SHORT_DESCRIPTION_CHARS: Final[int] = 100
++DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
++DOCKERHUB_LOGIN_URL: Final[str] = "https://hub.docker.com/v2/users/login/"
++DOCKERHUB_REPO_URL_TEMPLATE: Final[str] = (
++    "https://hub.docker.com/v2/repositories/{namespace}/{repository}/"
++)
++_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
++_BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
++
++
++class DockerHubValidationError(ValueError):
++    """Raised when local Docker Hub README or identifier validation fails."""
++
++
++class DockerHubSyncError(RuntimeError):
++    """Raised when Docker Hub API authentication or metadata update fails."""
++
++
++@dataclass(frozen=True, slots=True)
++class _HttpRequestSpec:
++    url: str
++    method: str
++    payload: dict[str, str]
++    headers: dict[str, str]
++    timeout: float
++    secrets: tuple[str, ...]
++
++
++def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
++    """Redact any secret tokens, JWTs, or Bearer headers from error output."""
++    cleaned = _BEARER_RE.sub(r"\1[REDACTED]", text)
++    for secret in secrets:
++        if secret:
++            cleaned = cleaned.replace(secret, "[REDACTED]")
++    return cleaned
++
++
++def validate_payload(readme_text: str, short_description: str) -> int:
++    """Validate README UTF-8 byte budget and short description length locally."""
++    if not readme_text.strip():
++        msg = "Docker Hub README content must not be empty."
++        raise DockerHubValidationError(msg)
++    readme_bytes = len(readme_text.encode("utf-8"))
++    if readme_bytes > MAX_README_BYTES:
++        msg = (
++            f"Docker Hub README exceeds {MAX_README_BYTES} UTF-8 bytes (got {readme_bytes} bytes)."
++        )
++        raise DockerHubValidationError(msg)
++    if not short_description.strip():
++        msg = "Docker Hub short description must not be empty."
++        raise DockerHubValidationError(msg)
++    if len(short_description) > MAX_SHORT_DESCRIPTION_CHARS:
++        msg = (
++            f"Docker Hub short description exceeds {MAX_SHORT_DESCRIPTION_CHARS} characters "
++            f"(got {len(short_description)})."
++        )
++        raise DockerHubValidationError(msg)
++    return readme_bytes
++
++
++def _validate_slug(value: str, label: str) -> str:
++    normalized = value.strip()
++    if not _SLUG_RE.match(normalized):
++        msg = f"Invalid Docker Hub {label}: must match {_SLUG_RE.pattern}."
++        raise DockerHubValidationError(msg)
++    return normalized
++
++
++def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
++    """Execute a JSON HTTP request via urllib.request with strict timeout and scrubbing."""
++    if not spec.url.startswith("https://hub.docker.com/"):
++        msg = "Refusing non-Docker-Hub HTTPS URL."
++        raise DockerHubSyncError(msg)
++    body = json.dumps(spec.payload).encode("utf-8")
++    req = urllib.request.Request(  # noqa: S310
++        spec.url,
++        data=body,
++        method=spec.method,
++        headers={
++            "Content-Type": "application/json",
++            "Accept": "application/json",
++            **spec.headers,
++        },
++    )
++    try:
++        with urllib.request.urlopen(req, timeout=spec.timeout) as resp:  # noqa: S310
++            raw = resp.read().decode("utf-8", errors="replace")
++            if not raw.strip():
++                return {}
++            parsed = json.loads(raw)
++    except urllib.error.HTTPError as exc:
++        err_body = ""
++        try:
++            err_body = exc.read().decode("utf-8", errors="replace")
++        except OSError:
++            err_body = ""
++        scrubbed = scrub_secrets(err_body, spec.secrets)[:400]
++        msg = f"Docker Hub API {spec.method} {spec.url} failed with HTTP {exc.code}: {scrubbed}"
++        raise DockerHubSyncError(msg) from None
++    except urllib.error.URLError as exc:
++        reason = scrub_secrets(str(exc.reason), spec.secrets)
++        msg = f"Docker Hub API {spec.method} {spec.url} network error: {reason}"
++        raise DockerHubSyncError(msg) from None
++    if not isinstance(parsed, dict):
++        msg = f"Unexpected JSON response type from {spec.url}."
++        raise DockerHubSyncError(msg)
++    return parsed
++
++
++def login_dockerhub(
++    *,
++    username: str,
++    token: str,
++    timeout: float = DEFAULT_TIMEOUT_SECONDS,
++) -> str:
++    """Authenticate to Docker Hub API v2 and return a short-lived JWT."""
++    data = _http_json(
++        _HttpRequestSpec(
++            url=DOCKERHUB_LOGIN_URL,
++            method="POST",
++            payload={"username": username, "password": token},
++            headers={},
++            timeout=timeout,
++            secrets=(token,),
++        )
++    )
++    jwt = data.get("token")
++    if not isinstance(jwt, str) or not jwt.strip():
++        msg = "Docker Hub login response did not contain a valid JWT."
++        raise DockerHubSyncError(msg)
++    return jwt
++
++
++def patch_repository_readme(
++    *,
++    repo_slug: str,
++    jwt: str,
++    short_description: str,
++    readme_text: str,
++    timeout: float = DEFAULT_TIMEOUT_SECONDS,
++) -> None:
++    """Update repository description and full_description on Docker Hub."""
++    namespace, repository = repo_slug.split("/", 1)
++    url = DOCKERHUB_REPO_URL_TEMPLATE.format(namespace=namespace, repository=repository)
++    _http_json(
++        _HttpRequestSpec(
++            url=url,
++            method="PATCH",
++            payload={
++                "description": short_description,
++                "full_description": readme_text,
++            },
++            headers={"Authorization": f"Bearer {jwt}"},
++            timeout=timeout,
++            secrets=(jwt,),
++        )
++    )
++
++
++def _build_parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(
++        description="Validate and sync Docker Hub repository overview README via Hub API v2."
++    )
++    parser.add_argument(
++        "--readme",
++        type=Path,
++        default=DEFAULT_README_PATH,
++        help=f"Path to Docker Hub README markdown (default: {DEFAULT_README_PATH}).",
++    )
++    parser.add_argument(
++        "--short-description",
++        default=DEFAULT_SHORT_DESCRIPTION,
++        help=f"Docker Hub short description (<= {MAX_SHORT_DESCRIPTION_CHARS} chars).",
++    )
++    parser.add_argument(
++        "--namespace",
++        default="",
++        help="Docker Hub namespace (defaults to DOCKERHUB_NAMESPACE or DOCKERHUB_USERNAME).",
++    )
++    parser.add_argument(
++        "--repository",
++        default=DEFAULT_REPOSITORY_NAME,
++        help=f"Docker Hub repository slug (default: {DEFAULT_REPOSITORY_NAME}).",
++    )
++    parser.add_argument(
++        "--timeout",
++        type=float,
++        default=DEFAULT_TIMEOUT_SECONDS,
++        help=f"HTTP request timeout in seconds (default: {DEFAULT_TIMEOUT_SECONDS}).",
++    )
++    parser.add_argument(
++        "--dry-run",
++        action="store_true",
++        help="Validate README and short description locally without calling Docker Hub.",
++    )
++    return parser
++
++
++def _validate_cli_inputs(args: argparse.Namespace) -> tuple[str, int, str]:
++    if args.timeout <= 0:
++        msg = "--timeout must be positive."
++        raise DockerHubValidationError(msg)
++    if not args.readme.is_file():
++        msg = f"README file not found: {args.readme}"
++        raise DockerHubValidationError(msg)
++    readme_text = args.readme.read_text(encoding="utf-8")
++    readme_bytes = validate_payload(readme_text, args.short_description)
++    repository = _validate_slug(args.repository, "repository")
++    return readme_text, readme_bytes, repository
++
++
++def _execute_sync(args: argparse.Namespace) -> int:
++    try:
++        readme_text, readme_bytes, repository = _validate_cli_inputs(args)
++    except DockerHubValidationError as exc:
++        sys.stderr.write(f"Error: {exc}\n")
++        return 2
++
++    username = os.environ.get("DOCKERHUB_USERNAME", "").strip()
++    token = os.environ.get("DOCKERHUB_TOKEN", "").strip()
++    raw_namespace = (
++        args.namespace.strip() or os.environ.get("DOCKERHUB_NAMESPACE", "").strip() or username
++    )
++
++    if args.dry_run:
++        ns_display = raw_namespace or "<unset>"
++        sys.stdout.write(
++            f"[dry-run] Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
++            f"and short description ({len(args.short_description)}/{MAX_SHORT_DESCRIPTION_CHARS} "
++            f"chars) for {ns_display}/{repository}.\n"
++        )
++        return 0
++
++    if not username or not token:
++        sys.stderr.write(
++            "Error: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be set in environment.\n"
++        )
++        return 2
++
++    try:
++        namespace = _validate_slug(raw_namespace, "namespace")
++        jwt = login_dockerhub(username=username, token=token, timeout=args.timeout)
++        patch_repository_readme(
++            repo_slug=f"{namespace}/{repository}",
++            jwt=jwt,
++            short_description=args.short_description,
++            readme_text=readme_text,
++            timeout=args.timeout,
++        )
++    except (DockerHubValidationError, DockerHubSyncError) as exc:
++        sys.stderr.write(f"Error: {scrub_secrets(str(exc), (token,))}\n")
++        return 1
++
++    sys.stdout.write(
++        f"Synced Docker Hub overview for {namespace}/{repository} "
++        f"({readme_bytes} UTF-8 bytes, short description {len(args.short_description)} chars).\n"
++    )
++    return 0
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    """CLI entrypoint for Docker Hub README validation and synchronization."""
++    args = _build_parser().parse_args(list(argv) if argv is not None else None)
++    return _execute_sync(args)
++
++
++if __name__ == "__main__":  # pragma: no cover
++    raise SystemExit(main())
+diff --git a/scripts/tests/test_sync_dockerhub_readme.py b/scripts/tests/test_sync_dockerhub_readme.py
+new file mode 100644
+index 00000000..0585fec3
+--- /dev/null
++++ b/scripts/tests/test_sync_dockerhub_readme.py
+@@ -0,0 +1,320 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and contract tests for Docker Hub README and CI overview sync (KAN-587)."""
++
++from __future__ import annotations
++
++import io
++import json
++import re
++import urllib.error
++import urllib.request
++from pathlib import Path
++from typing import Any, Self
++
++import pytest
++import yaml
++
++from scripts.ci import sync_dockerhub_readme
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++DOCKERHUB_README = REPO_ROOT / "deploy" / "dockerhub" / "README.md"
++ROOT_README = REPO_ROOT / "README.md"
++GITHUB_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
++FORGEJO_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
++
++_MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
++_COMPOSE_BLOCK_RE = re.compile(r"```yaml\n(.*?)```", re.DOTALL)
++
++
++class _FakeResponse:
++    def __init__(self, payload: dict[str, Any] | str) -> None:
++        self._raw = payload if isinstance(payload, str) else json.dumps(payload)
++
++    def read(self) -> bytes:
++        return self._raw.encode("utf-8")
++
++    def __enter__(self) -> Self:
++        return self
++
++    def __exit__(self, *_args: object) -> None:
++        return None
++
++
++# --- Docker Hub & Root README Contract Tests ---
++
++
++def test_dockerhub_readme_size_and_links_contract() -> None:
++    """Verify deploy/dockerhub/README.md obeys byte cap, absolute URLs, and zero mermaid/curl."""
++    text = DOCKERHUB_README.read_text(encoding="utf-8")
++    raw_bytes = text.encode("utf-8")
++    assert 0 < len(raw_bytes) <= sync_dockerhub_readme.MAX_README_BYTES
++    assert len(sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION) <= 100
++
++    assert "```mermaid" not in text
++    assert "\u2014" not in text
++    assert "\u2013" not in text
++    assert "curl" not in text.lower()
++    assert "urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)" in text
++    assert "docker exec thumbs-up-kanban cat /run/kanban/setup_token" in text
++    assert "[REDACTED:SETUP_TOKEN]" in text
++
++    for match in _MD_LINK_RE.finditer(text):
++        target = match.group(1).strip()
++        assert target.startswith("https://"), f"Non-HTTPS or relative link found: {target}"
++
++    for expected_url in (
++        "https://github.com/ThumbsUp-HQ/kanban",
++        "https://github.com/ThumbsUp-HQ/kanban/wiki",
++        "https://github.com/ThumbsUp-HQ/kanban/issues",
++        "https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md",
++        "https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md",
++        "https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE",
++        "https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml",
++    ):
++        assert expected_url in text
++
++
++def test_dockerhub_readme_embedded_compose_is_valid_yaml() -> None:
++    """Verify the embedded standalone docker-compose.yml snippet parses cleanly with safe_load."""
++    text = DOCKERHUB_README.read_text(encoding="utf-8")
++    match = _COMPOSE_BLOCK_RE.search(text)
++    assert match is not None, (
++        "Expected ```yaml docker-compose.yml block in deploy/dockerhub/README.md"
++    )
++    parsed = yaml.safe_load(match.group(1))
++    assert isinstance(parsed, dict)
++    assert "services" in parsed
++    assert "kanban" in parsed["services"]
++    svc = parsed["services"]["kanban"]
++    assert "kanban_data:/var/lib/kanban/data" in svc["volumes"]
++    assert "healthcheck" in svc
++    hc_cmd = " ".join(svc["healthcheck"]["test"])
++    assert "urllib.request" in hc_cmd
++    assert "curl" not in hc_cmd.lower()
++    assert "kanban_data" in parsed["volumes"]
++
++
++def test_root_readme_has_no_stale_dash_dev_image() -> None:
++    """Verify stale adamoutler/dash-dev:latest references were removed from root README.md."""
++    text = ROOT_README.read_text(encoding="utf-8")
++    assert "dash-dev" not in text
++    assert "thumbs-up-kanban:latest" in text
++
++
++def test_ci_workflows_wire_sync_dockerhub_readme_safely() -> None:
++    """Verify both GitHub and Forgejo workflows invoke sync_dockerhub_readme.py via env secrets."""
++    gh = yaml.safe_load(GITHUB_WORKFLOW.read_text(encoding="utf-8"))
++    gh_steps = gh["jobs"]["docker-publish"]["steps"]
++    gh_sync = next(s for s in gh_steps if s.get("name") == "Sync Docker Hub README")
++    assert gh_sync["if"] == "steps.check-auth.outputs.configured == 'true'"
++    assert gh_sync["env"] == {
++        "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}",
++        "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
++    }
++    assert "sync_dockerhub_readme.py" in gh_sync["run"]
++    assert "secrets." not in gh_sync["run"]
++
++    fg = yaml.safe_load(FORGEJO_WORKFLOW.read_text(encoding="utf-8"))
++    fg_steps = fg["jobs"]["docker-push"]["steps"]
++    fg_sync = next(s for s in fg_steps if s.get("name") == "Sync Docker Hub README")
++    assert fg_sync["env"] == {
++        "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}",
++        "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
++    }
++    assert "sync_dockerhub_readme.py" in fg_sync["run"]
++    assert "secrets." not in fg_sync["run"]
++    assert fg_steps[-1]["name"] == "Upload logs to Dash"
++
++
++# --- sync_dockerhub_readme.py Unit Tests ---
++
++
++def test_validate_payload_boundaries() -> None:
++    """Validate byte cap and short description boundaries."""
++    assert sync_dockerhub_readme.validate_payload("hello", "short") == 5
++
++    with pytest.raises(ValueError, match="must not be empty"):
++        sync_dockerhub_readme.validate_payload("   ", "short")
++
++    with pytest.raises(ValueError, match="exceeds 24000"):
++        sync_dockerhub_readme.validate_payload("a" * 24_001, "short")
++
++    with pytest.raises(ValueError, match="must not be empty"):
++        sync_dockerhub_readme.validate_payload("hello", "   ")
++
++    with pytest.raises(ValueError, match="exceeds 100"):
++        sync_dockerhub_readme.validate_payload("hello", "x" * 101)
++
++
++def test_scrub_secrets_redacts_tokens_and_bearer() -> None:
++    """Verify scrub_secrets redacts raw secrets and Bearer headers."""
++    raw = "Authorization: Bearer my.jwt.token error with dckr_pat_secret123"
++    cleaned = sync_dockerhub_readme.scrub_secrets(raw, ("dckr_pat_secret123", ""))
++    assert "my.jwt.token" not in cleaned
++    assert "dckr_pat_secret123" not in cleaned
++    assert "[REDACTED]" in cleaned
++
++
++def test_dry_run_mode_skips_network(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    tmp_path: Path,
++) -> None:
++    """Verify --dry-run validates locally without calling urllib.request.urlopen."""
++    readme = tmp_path / "README.md"
++    readme.write_text("# Test README\n", encoding="utf-8")
++
++    def _boom(*_args: object, **_kwargs: object) -> None:
++        msg = "urlopen must not be called during --dry-run"
++        raise AssertionError(msg)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _boom)
++    rc = sync_dockerhub_readme.main(["--readme", str(readme), "--dry-run"])
++    assert rc == 0
++    out = capsys.readouterr().out
++    assert "[dry-run] Validated" in out
++
++
++def test_main_live_sync_success(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    tmp_path: Path,
++) -> None:
++    """Verify full login POST + repository PATCH flow with mocked urllib.request."""
++    readme = tmp_path / "README.md"
++    readme.write_text("# Live README\n", encoding="utf-8")
++    calls: list[tuple[str, str, dict[str, Any], dict[str, str], float]] = []
++
++    def _fake_urlopen(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert req.data is not None
++        assert isinstance(req.data, bytes)
++        body = json.loads(req.data.decode("utf-8"))
++        headers = {k.lower(): v for k, v in req.header_items()}
++        calls.append((req.get_method(), req.full_url, body, headers, timeout))
++        if req.full_url.endswith("/users/login/"):
++            return _FakeResponse({"token": "jwt-secret-value"})
++        return _FakeResponse("")
++
++    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
++    monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_supersecret")
++    monkeypatch.delenv("DOCKERHUB_NAMESPACE", raising=False)
++
++    rc = sync_dockerhub_readme.main(["--readme", str(readme), "--timeout", "12"])
++    assert rc == 0
++    assert len(calls) == 2
++
++    login_method, login_url, login_body, _, login_timeout = calls[0]
++    assert login_method == "POST"
++    assert login_url == sync_dockerhub_readme.DOCKERHUB_LOGIN_URL
++    assert login_body == {"username": "thumbsupuser", "password": "dckr_pat_supersecret"}
++    assert login_timeout == 12.0
++
++    patch_method, patch_url, patch_body, patch_headers, patch_timeout = calls[1]
++    assert patch_method == "PATCH"
++    assert patch_url == "https://hub.docker.com/v2/repositories/thumbsupuser/thumbs-up-kanban/"
++    assert patch_body["full_description"] == "# Live README\n"
++    assert patch_body["description"] == sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION
++    assert patch_headers["authorization"] == "Bearer jwt-secret-value"
++    assert patch_timeout == 12.0
++
++    out = capsys.readouterr().out
++    assert "Synced Docker Hub overview for thumbsupuser/thumbs-up-kanban" in out
++    assert "dckr_pat_supersecret" not in out
++    assert "jwt-secret-value" not in out
++
++
++def test_http_error_and_url_error_scrub_secrets(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    tmp_path: Path,
++) -> None:
++    """Verify HTTP and network errors scrub secrets and JWTs from stderr."""
++    readme = tmp_path / "README.md"
++    readme.write_text("# Fail README\n", encoding="utf-8")
++
++    def _http_err(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/users/login/"):
++            return _FakeResponse({"token": "jwt-leak-candidate"})
++        raise urllib.error.HTTPError(
++            url=req.full_url,
++            code=403,
++            msg="Forbidden",
++            hdrs=None,  # type: ignore[arg-type]
++            fp=io.BytesIO(b"Denied for Bearer jwt-leak-candidate and dckr_pat_secret999"),
++        )
++
++    monkeypatch.setattr(urllib.request, "urlopen", _http_err)
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
++    monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_secret999")
++
++    rc = sync_dockerhub_readme.main(["--readme", str(readme)])
++    assert rc == 1
++    err = capsys.readouterr().err
++    assert "HTTP 403" in err
++    assert "jwt-leak-candidate" not in err
++    assert "dckr_pat_secret999" not in err
++    assert "[REDACTED]" in err
++
++    def _url_err(_req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        reason = "timed out with dckr_pat_secret999"
++        raise urllib.error.URLError(reason)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _url_err)
++    rc2 = sync_dockerhub_readme.main(["--readme", str(readme)])
++    assert rc2 == 1
++    err2 = capsys.readouterr().err
++    assert "network error" in err2
++    assert "dckr_pat_secret999" not in err2
++
++
++def test_cli_validation_and_edge_errors(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    tmp_path: Path,
++) -> None:
++    """Cover invalid CLI flags, missing files, missing credentials, and malformed JSON responses."""
++    missing = tmp_path / "missing.md"
++    assert sync_dockerhub_readme.main(["--readme", str(missing)]) == 2
++    assert "not found" in capsys.readouterr().err
++
++    readme = tmp_path / "README.md"
++    readme.write_text("ok", encoding="utf-8")
++
++    assert sync_dockerhub_readme.main(["--readme", str(readme), "--timeout", "0"]) == 2
++    assert "positive" in capsys.readouterr().err
++
++    oversize = tmp_path / "big.md"
++    oversize.write_text("x" * 24_001, encoding="utf-8")
++    assert sync_dockerhub_readme.main(["--readme", str(oversize), "--dry-run"]) == 2
++    assert "exceeds 24000" in capsys.readouterr().err
++
++    monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
++    monkeypatch.delenv("DOCKERHUB_TOKEN", raising=False)
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 2
++    assert "DOCKERHUB_USERNAME" in capsys.readouterr().err
++
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "INVALID/NS")
++    monkeypatch.setenv("DOCKERHUB_TOKEN", "tok")
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
++    assert "Invalid Docker Hub namespace" in capsys.readouterr().err
++
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "validuser")
++    monkeypatch.setattr(
++        urllib.request,
++        "urlopen",
++        lambda *_args, **_kwargs: _FakeResponse({"token": ""}),
++    )
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
++    assert "did not contain a valid JWT" in capsys.readouterr().err
++
++    monkeypatch.setattr(
++        urllib.request,
++        "urlopen",
++        lambda *_args, **_kwargs: _FakeResponse("[]"),
++    )
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
++    assert "Unexpected JSON response type" in capsys.readouterr().err

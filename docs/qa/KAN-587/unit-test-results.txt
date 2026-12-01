@@ -1,0 +1,62 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan587-70ef726b/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan587-70ef726b
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 44 items
+
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_size_and_links_contract PASSED [  2%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_embedded_compose_is_valid_yaml PASSED [  4%]
+scripts/tests/test_sync_dockerhub_readme.py::test_root_readme_has_no_stale_dash_dev_image PASSED [  6%]
+scripts/tests/test_sync_dockerhub_readme.py::test_ci_workflows_wire_sync_dockerhub_readme_safely PASSED [  9%]
+scripts/tests/test_sync_dockerhub_readme.py::test_validate_payload_boundaries PASSED [ 11%]
+scripts/tests/test_sync_dockerhub_readme.py::test_scrub_secrets_redacts_tokens_and_bearer PASSED [ 13%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dry_run_mode_skips_network PASSED [ 15%]
+scripts/tests/test_sync_dockerhub_readme.py::test_main_live_sync_success PASSED [ 18%]
+scripts/tests/test_sync_dockerhub_readme.py::test_http_error_and_url_error_scrub_secrets PASSED [ 20%]
+scripts/tests/test_sync_dockerhub_readme.py::test_cli_validation_and_edge_errors PASSED [ 22%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_exist_on_inferrence1 PASSED [ 25%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_permissions_field PASSED [ 27%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 29%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 31%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 34%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 36%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 38%]
+scripts/tests/test_ci_workflow.py::test_forgejo_docker_push_gating_and_dependencies PASSED [ 40%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 43%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 45%]
+scripts/tests/test_ci_workflow.py::test_forgejo_python_tests_enforce_coverage_threshold PASSED [ 47%]
+scripts/tests/test_ci_workflow.py::test_forgejo_testdb_teardown_always_runs PASSED [ 50%]
+scripts/tests/test_ci_workflow.py::test_github_jobs_use_ubuntu_latest PASSED [ 52%]
+scripts/tests/test_ci_workflow.py::test_github_workflow_has_zero_dash_or_inferrence_dependencies PASSED [ 54%]
+scripts/tests/test_ci_workflow.py::test_github_permissions_are_read_only PASSED [ 56%]
+scripts/tests/test_ci_workflow.py::test_github_every_job_has_bounded_timeout PASSED [ 59%]
+scripts/tests/test_ci_workflow.py::test_github_concurrency_cancels_superseded_runs PASSED [ 61%]
+scripts/tests/test_ci_workflow.py::test_github_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 63%]
+scripts/tests/test_ci_workflow.py::test_github_docker_publish_is_non_blocking_without_secrets PASSED [ 65%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 68%]
+kanban/tests/ci/test_github_workflows.py::test_workflow_syntax_and_runner_targets PASSED [ 70%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides0-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 72%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides1-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 75%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides2-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 77%]
+kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [ 79%]
+kanban/tests/ci/test_github_workflows.py::test_github_workflow_secrets_isolation PASSED [ 81%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 84%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 86%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 88%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 90%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 93%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 95%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 97%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+scripts/ci/sync_dockerhub_readme.py     146      4     30      1    97%   98-99, 121-122
+---------------------------------------------------------------------------------
+TOTAL                                   146      4     30      1    97%
+============================== 44 passed in 0.96s ==============================

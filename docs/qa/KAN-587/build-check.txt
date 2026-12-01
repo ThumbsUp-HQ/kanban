@@ -1,0 +1,9 @@
+=== ruff check ===
+All checks passed!
+=== ruff format --check ===
+3 files already formatted
+=== mypy ===
+Success: no issues found in 3 source files
+=== check_no_dashes ===
+=== sync_dockerhub_readme --dry-run ===
+[dry-run] Validated deploy/dockerhub/README.md (10173/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.

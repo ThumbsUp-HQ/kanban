@@ -20,7 +20,7 @@ Both pipelines enforce `contents: read` token permissions, bounded timeouts (`<=
 | `license-gate` | `uv sync --locked && pnpm install --frozen-lockfile --ignore-scripts && make license` |
 | `docker-build` | `docker buildx build --target runtime-slim -t kanban:runtime-slim --load .`; same for `--target standalone`; `docker image ls kanban` |
 | `perf-budgets` | `make testdb-up`; `uv run python scripts/perf_budget_gate.py --report-out docs/qa/KANBA-151/perf-report.json`; `make testdb-down` (`if: always()`) |
-| `docker-push` | `needs` all seven jobs above; runs only for `push` to `refs/heads/main`; `docker/login-action` then `docker/build-push-action` push `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` |
+| `docker-push` | `needs` all seven jobs above; runs only for `push` to `refs/heads/main`; `docker/login-action` then `docker/build-push-action` push `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest`, then `python3 scripts/ci/sync_dockerhub_readme.py` updates Docker Hub overview |
 
 ### GitHub Actions Pipeline (`ubuntu-latest`)
 
@@ -29,7 +29,7 @@ Both pipelines enforce `contents: read` token permissions, bounded timeouts (`<=
 | `lint-and-syntax` | `uv sync --locked`; `uv run ruff check .`; `uv run ruff format --check .`; `uv run python -m scripts.check_no_dashes --all` |
 | `web-smoke` | `pnpm install --frozen-lockfile --ignore-scripts`; `pnpm --dir kanban/web typecheck`; `pnpm --dir kanban/web build` |
 | `docker-smoke` | `docker buildx build --target runtime-slim -t kanban:runtime-slim --load .`; `docker buildx build --target standalone -t kanban:standalone --load .`; `docker image ls kanban` |
-| `docker-publish` | `needs` smoke jobs above; checks if `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are set; publishes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` if configured |
+| `docker-publish` | `needs` smoke jobs above; checks if `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are set; publishes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `python3 scripts/ci/sync_dockerhub_readme.py` if configured |
 
 ## Reading Logs
 

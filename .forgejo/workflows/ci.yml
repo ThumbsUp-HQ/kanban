@@ -279,6 +279,13 @@ jobs:
           build-args: |
             KB_GIT_COMMIT=${{ github.sha }}
 
+      - name: Sync Docker Hub README
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
+
       - name: Upload logs to Dash
         if: always()
         shell: bash
