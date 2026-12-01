@@ -3,8 +3,8 @@
 ## Summary
 - **Ticket:** `KAN-576` - `[KB-WS-CREATE-CAPABILITY-DEDUPE] Align Workspace Creation Permission Gating (CREATE_WORKSPACE), Fail-Closed Sidebar UI, and Deduplicate /api/v1/workspaces Rows`
 - **Branch:** `feat/KAN-576-ws-create-dedupe` (branched cleanly from `583623cf` / `p6_27_workflow_gate_transcripts`)
-- **API Specialist Gate:** `docs/qa/KAN-576/api-specialist-review.md`
-- **UI Specialist Gate:** `docs/qa/KAN-576/ui-specialist-review.md`
+- **API Specialist Gate:** `APPROVED` (verbatim report in `docs/qa/KAN-576/api-specialist-review.md`)
+- **UI Specialist Gate:** `APPROVED` (verbatim report in `docs/qa/KAN-576/ui-specialist-review.md`)
 
 ## Implemented Deliverables
 1. **Linear Forward Migration `p6_28_dedupe_list_user_workspaces` (`database/migrations/`):**
