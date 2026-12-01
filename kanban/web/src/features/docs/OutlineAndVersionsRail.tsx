@@ -25,6 +25,8 @@ import './DocsWorkspaceView.css';
 export interface OutlineAndVersionsRailProps {
   pageId: string;
   projectKey?: string | undefined;
+  scope?: 'project' | 'workspace' | undefined;
+  readOnly?: boolean | undefined;
   page?: PageResponse | undefined;
   markdownContent?: string | undefined;
   onAnnounce?: ((message: string) => void) | undefined;
@@ -225,6 +227,8 @@ export function computeLineDiff(oldText: string, newText: string): DiffResult {
 export function OutlineAndVersionsRail({
   pageId,
   projectKey = 'KAN',
+  scope = 'project',
+  readOnly = false,
   page,
   markdownContent,
   onAnnounce,
@@ -254,7 +258,7 @@ export function OutlineAndVersionsRail({
   const { data: projectIssues = [], isLoading: isLoadingIssues } = useQuery({
     queryKey: ['project-issues', projectKey],
     queryFn: () => fetchProjectIssues(projectKey),
-    enabled: isLinkPickerOpen,
+    enabled: isLinkPickerOpen && scope === 'project',
   });
 
   const filteredIssues = useMemo(() => {
@@ -304,6 +308,9 @@ export function OutlineAndVersionsRail({
     onSuccess: (updatedPage) => {
       void queryClient.setQueryData(qk.page(pageId), updatedPage);
       void queryClient.invalidateQueries({ queryKey: ['docs', 'page', pageId, 'versions'] });
+      void queryClient.invalidateQueries({
+        queryKey: scope === 'workspace' ? qk.workspaceDocsTree() : qk.docsTree(projectKey),
+      });
       setSelectedVersionSeq(null);
       setActiveTab('outline');
       onAnnounce?.(`Restored to v${String(updatedPage.version_seq)}`);
@@ -467,19 +474,21 @@ export function OutlineAndVersionsRail({
           <div className="docs-linked-items-section">
             <div className="docs-linked-items-header">
               <h2 className="docs-rail-heading">Linked Work Items</h2>
-              <button
-                type="button"
-                className="docs-tree-btn docs-tree-btn--secondary docs-open-link-picker-btn"
-                data-testid="open-link-issue-picker-btn"
-                onClick={() => {
-                  setIsLinkPickerOpen(true);
-                  setIssueSearchQuery('');
-                  setSelectedIssueId(null);
-                  setLinkError(null);
-                }}
-              >
-                + Link Issue
-              </button>
+              {!readOnly && scope === 'project' && (
+                <button
+                  type="button"
+                  className="docs-tree-btn docs-tree-btn--secondary docs-open-link-picker-btn"
+                  data-testid="open-link-issue-picker-btn"
+                  onClick={() => {
+                    setIsLinkPickerOpen(true);
+                    setIssueSearchQuery('');
+                    setSelectedIssueId(null);
+                    setLinkError(null);
+                  }}
+                >
+                  + Link Issue
+                </button>
+              )}
             </div>
             {objectLinks.length === 0 ? (
               <p className="docs-rail-empty">No linked issues.</p>
@@ -690,20 +699,22 @@ export function OutlineAndVersionsRail({
                 <span className="docs-version-preview__title mono">
                   v{selectedVersion.version_seq} Preview
                 </span>
-                <button
-                  type="button"
-                  className="docs-tree-btn docs-tree-btn--primary docs-version-restore-btn"
-                  onClick={() => {
-                    restoreMutation.mutate(selectedVersion.version_seq);
-                  }}
-                  disabled={restoreMutation.isPending}
-                  data-testid={`restore-v${String(selectedVersion.version_seq)}-btn`}
-                  aria-label={`Restore v${String(selectedVersion.version_seq)}`}
-                >
-                  {restoreMutation.isPending
-                    ? 'Restoring...'
-                    : `Restore v${String(selectedVersion.version_seq)}`}
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    className="docs-tree-btn docs-tree-btn--primary docs-version-restore-btn"
+                    onClick={() => {
+                      restoreMutation.mutate(selectedVersion.version_seq);
+                    }}
+                    disabled={restoreMutation.isPending}
+                    data-testid={`restore-v${String(selectedVersion.version_seq)}-btn`}
+                    aria-label={`Restore v${String(selectedVersion.version_seq)}`}
+                  >
+                    {restoreMutation.isPending
+                      ? 'Restoring...'
+                      : `Restore v${String(selectedVersion.version_seq)}`}
+                  </button>
+                )}
               </div>
 
               {/* Diff vs Preview vs Raw Toggle */}

@@ -1,0 +1,1532 @@
+=== BACKEND PYTEST & COVERAGE (KAN-578) ===
+============================= test session starts ==============================
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+kanban/tests/api/test_workspace_docs.py::test_member_creates_page_and_tree_lists_it PASSED [  1%]
+kanban/tests/api/test_workspace_docs.py::test_non_writers_cannot_create_workspace_docs[WORKSPACE_GUEST] PASSED [  3%]
+kanban/tests/api/test_workspace_docs.py::test_non_writers_cannot_create_workspace_docs[None] PASSED [  4%]
+kanban/tests/api/test_workspace_docs.py::test_project_viewer_cannot_create_workspace_docs PASSED [  6%]
+kanban/tests/api/test_workspace_docs.py::test_read_scope_and_read_only_cannot_create PASSED [  7%]
+kanban/tests/api/test_workspace_docs.py::test_confined_callers_cannot_create PASSED [  9%]
+kanban/tests/api/test_workspace_docs.py::test_boundary_blocks_reading_workspace_docs PASSED [ 10%]
+kanban/tests/api/test_workspace_docs.py::test_viewer_sees_tree_but_page_caps_exclude_edit PASSED [ 12%]
+kanban/tests/api/test_workspace_docs.py::test_server_admin_flag_creates_workspace_doc PASSED [ 13%]
+kanban/tests/api/test_workspace_docs.py::test_comment_scope_cannot_create_workspace_page PASSED [ 15%]
+kanban/tests/api/test_workspace_docs.py::test_create_workspace_page_skips_denied_root_doc_and_delete_denied_for_member PASSED [ 16%]
+kanban/tests/api/test_workspace_docs.py::test_permissions_edge_branches_ephemeral_and_swapped_effective_caps PASSED [ 18%]
+kanban/tests/api/test_docs_pages.py::test_case_1_positive_lifecycle PASSED [ 20%]
+kanban/tests/api/test_docs_pages.py::test_case_2_tree_move_and_dag_guards PASSED [ 21%]
+kanban/tests/api/test_docs_pages.py::test_lexorank_sibling_ordering PASSED [ 23%]
+kanban/tests/api/test_docs_pages.py::test_concurrency_and_boundaries PASSED [ 24%]
+kanban/tests/api/test_docs_pages.py::test_security_and_restricted_ancestor_masking PASSED [ 26%]
+kanban/tests/api/test_docs_pages.py::test_soft_delete_lifecycle PASSED   [ 27%]
+kanban/tests/api/test_docs_pages.py::test_doc_patch_and_etag_caching PASSED [ 29%]
+kanban/tests/api/test_docs_pages.py::test_workspace_level_docs_and_duplicate_slugs PASSED [ 30%]
+kanban/tests/api/test_docs_pages.py::test_version_history_edge_cases PASSED [ 32%]
+kanban/tests/api/test_auto_created_root_doc.py::test_get_project_docs_tree_fresh_project_no_500 PASSED [ 33%]
+kanban/tests/api/test_auto_created_root_doc.py::test_post_project_docs_pages_fresh_project_auto_creates_root_doc PASSED [ 35%]
+kanban/tests/api/test_auto_created_root_doc.py::test_auto_create_root_doc_fallback_resolution PASSED [ 36%]
+kanban/tests/api/test_auto_created_root_doc.py::test_resolve_doc_id_with_existing_doc_and_project_uuid PASSED [ 38%]
+kanban/tests/api/test_auto_created_root_doc.py::test_docs_service_not_found_branches PASSED [ 40%]
+kanban/tests/services/test_docs_service_unit.py::test_extract_ancestor_uuids PASSED [ 41%]
+kanban/tests/services/test_docs_service_unit.py::test_format_etag PASSED [ 43%]
+kanban/tests/services/test_docs_service_unit.py::test_verify_if_match PASSED [ 44%]
+kanban/tests/services/test_docs_service_unit.py::test_capabilities_to_list PASSED [ 46%]
+kanban/tests/services/test_docs_service_unit.py::test_handle_page_db_error PASSED [ 47%]
+kanban/tests/services/test_docs_service_unit.py::test_clean_title_and_body PASSED [ 49%]
+kanban/tests/services/test_docs_service_unit.py::test_to_slug PASSED     [ 50%]
+kanban/tests/services/test_docs_service_unit.py::test_compute_new_sort_rank PASSED [ 52%]
+kanban/tests/security/test_permissions_and_obo.py::test_token_scope_parsing_and_names PASSED [ 53%]
+kanban/tests/security/test_permissions_and_obo.py::test_case_1_rbac_and_direct_acl_union PASSED [ 55%]
+kanban/tests/security/test_permissions_and_obo.py::test_case_2_explicit_deny_precedence_and_group_closure PASSED [ 56%]
+kanban/tests/security/test_permissions_and_obo.py::test_case_3_obo_intersection_narrowing PASSED [ 58%]
+kanban/tests/security/test_permissions_and_obo.py::test_case_4_disabled_principal_and_unknown_scope PASSED [ 60%]
+kanban/tests/security/test_permissions_and_obo.py::test_case_7_404_vs_403_discipline PASSED [ 61%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_1_boundary_model_immutability_and_defaults PASSED [ 63%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_1_from_introspection_mapping PASSED [ 64%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_1_session_resolver_attaches_boundary PASSED [ 66%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_2_rest_bearer_cidr_allowlist_validation PASSED [ 67%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_2_rest_bearer_workspace_allowlist_validation PASSED [ 69%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_2_rest_bearer_surface_restrictions PASSED [ 70%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_3_compute_effective_capabilities_matrix PASSED [ 72%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_3_evaluate_capabilities_and_require_capability PASSED [ 73%]
+kanban/tests/security/test_credential_boundary_rest.py::test_action_4_require_admin_aal2_headless_rejection PASSED [ 75%]
+kanban/tests/security/test_credential_boundary_rest.py::test_boundary_model_and_introspection_edge_cases PASSED [ 76%]
+kanban/tests/security/test_credential_boundary_rest.py::test_boundary_scoping_and_capabilities_edge_cases PASSED [ 78%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_1_positive_mint_and_token_format PASSED [ 80%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_2_validation_and_db_checks PASSED [ 81%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_3_surface_isolation_and_revocation PASSED [ 83%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_4_triple_intersection_and_project_pin PASSED [ 84%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_5_internal_endpoints_and_mtls_boundary PASSED [ 86%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_6_concurrent_budget_exhaustion PASSED [ 87%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_7_edge_cases_and_branch_coverage PASSED [ 89%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_markdown_parity PASSED [ 90%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_tables_and_shipped_status PASSED [ 92%]
+kanban/tests/test_feature_comparison_parity.py::test_shipped_tickets_documented PASSED [ 93%]
+kanban/tests/test_feature_comparison_parity.py::test_mcp_tool_counts_and_architecture_delta_parity PASSED [ 95%]
+kanban/tests/test_feature_comparison_parity.py::test_codebase_metrics_parity PASSED [ 96%]
+kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronization PASSED [ 98%]
+kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [100%]
+================================ tests coverage ================================
+Name                                                                  Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------------------------------------
+kanban/api/v1/docs.py                                                   109      2      6      1    97%   124-125
+kanban/security/permissions.py                                          113      3     46      2    96%   159->181, 299-305
+kanban/services/docs.py                                                 494     14    166     15    95%   431-450, 460, 730, 794, 1014->1016, 1020->985, 1076, 1169, 1277->1293, 1290, 1316, 1380, 1437, 1502, 1612
+kanban/tests/agents/test_agent_definitions_api.py                       700    700     12      0     0%   3-2025
+kanban/tests/agents/test_cli_policy.py                                   80     80      0      0     0%   3-202
+kanban/tests/ai_config/test_net_guard.py                                126    126      2      0     0%   5-240
+kanban/tests/ai_config/test_service.py                                  468    468      6      0     0%   5-1073
+kanban/tests/api/admin/test_ai_providers_api.py                         356    356      4      0     0%   5-945
+kanban/tests/api/test_activity_feed.py                                  391    391     28      0     0%   6-877
+kanban/tests/api/test_admin_acl.py                                      162    162      2      0     0%   5-538
+kanban/tests/api/test_admin_diagnostics.py                              471    471     36      0     0%   7-902
+kanban/tests/api/test_admin_imports.py                                  170    170      4      0     0%   7-444
+kanban/tests/api/test_admin_link_auditor.py                             224    224      2      0     0%   5-603
+kanban/tests/api/test_admin_mcp_keys_api.py                             310    310     18      0     0%   6-812
+kanban/tests/api/test_admin_principals.py                               639    639      4      0     0%   5-1530
+kanban/tests/api/test_admin_trash_api.py                                238    238      6      0     0%   5-494
+kanban/tests/api/test_agent_definitions.py                               82     82      2      0     0%   3-196
+kanban/tests/api/test_agent_onboarding_preferences.py                   283    283      4      0     0%   9-671
+kanban/tests/api/test_ai_providers_commit_sync.py                        58     58      2      0     0%   5-139
+kanban/tests/api/test_ai_schemas_num_ctx.py                              29     29      6      0     0%   6-60
+kanban/tests/api/test_assignees.py                                      274    274      8      0     0%   5-709
+kanban/tests/api/test_attachments_pdf.py                                144    144      2      0     0%   6-296
+kanban/tests/api/test_auto_created_root_doc.py                          106      0      0      0   100%
+kanban/tests/api/test_comments.py                                       378    378      0      0     0%   5-875
+kanban/tests/api/test_cycles.py                                         309    309      4      0     0%   16-746
+kanban/tests/api/test_destructive_lifecycle.py                          268    268      6      0     0%   5-786
+kanban/tests/api/test_destructive_lifecycle_coverage.py                 276    276      6      0     0%   7-1171
+kanban/tests/api/test_docs_pages.py                                     366      0      4      0   100%
+kanban/tests/api/test_entity_icons.py                                   307    307      4      0     0%   5-720
+kanban/tests/api/test_flow_metrics_api.py                                56     56      0      0     0%   13-147
+kanban/tests/api/test_gate_enforcement_hardening.py                     152    152      0      0     0%   15-570
+kanban/tests/api/test_gate_hold_response.py                              44     44      0      0     0%   7-76
+kanban/tests/api/test_global_and_scoped_resolution.py                   152    152      0      0     0%   5-529
+kanban/tests/api/test_granular_rbac_api.py                              231    231      6      0     0%   5-563
+kanban/tests/api/test_issue_archive.py                                  148    148      0      0     0%   3-340
+kanban/tests/api/test_issue_copy.py                                     279    279      8      0     0%   19-713
+kanban/tests/api/test_issue_delete.py                                   325    325     12      0     0%   3-712
+kanban/tests/api/test_issue_move.py                                     189    189     12      0     0%   4-543
+kanban/tests/api/test_issue_patch_etag_parity.py                         93     93      0      0     0%   18-289
+kanban/tests/api/test_issue_provenance.py                               295    295      6      0     0%   3-778
+kanban/tests/api/test_issue_trees.py                                    368    368      4      0     0%   6-882
+kanban/tests/api/test_issue_workflow.py                                 282    282      0      0     0%   14-771
+kanban/tests/api/test_issues.py                                         745    745     20      0     0%   14-1962
+kanban/tests/api/test_json_limits_middleware.py                         159    159      6      0     0%   5-362
+kanban/tests/api/test_links.py                                          288    288      2      0     0%   6-665
+kanban/tests/api/test_llms_txt.py                                       293    293     30      0     0%   5-430
+kanban/tests/api/test_media_proxy.py                                    140    140      0      0     0%   17-260
+kanban/tests/api/test_modules.py                                        329    329      6      0     0%   5-727
+kanban/tests/api/test_notifications.py                                  164    164      8      0     0%   7-583
+kanban/tests/api/test_objects_access_endpoint.py                        212    212      2      0     0%   3-553
+kanban/tests/api/test_problems.py                                       176    176      4      0     0%   3-274
+kanban/tests/api/test_project_blueprint.py                              227    227     12      0     0%   5-789
+kanban/tests/api/test_project_config.py                                 630    630      2      0     0%   5-1908
+kanban/tests/api/test_projects.py                                       491    491     30      0     0%   3-1108
+kanban/tests/api/test_request_id.py                                      85     85      2      0     0%   3-174
+kanban/tests/api/test_resolve.py                                        295    295      2      0     0%   4-716
+kanban/tests/api/test_rls_dependency.py                                 127    127      0      0     0%   3-237
+kanban/tests/api/test_search.py                                         277    277      4      0     0%   5-878
+kanban/tests/api/test_sparkle.py                                        168    168     20      0     0%   5-345
+kanban/tests/api/test_stickies.py                                       316    316      0      0     0%   5-749
+kanban/tests/api/test_subscriptions.py                                  147    147      0      0     0%   5-310
+kanban/tests/api/test_system_about.py                                   276    276      2      0     0%   5-475
+kanban/tests/api/test_system_status.py                                  544    544     10      0     0%   6-1325
+kanban/tests/api/test_timing.py                                         183    183      2      0     0%   3-330
+kanban/tests/api/test_unified_mcp_keys_api.py                           350    350      2      0     0%   5-994
+kanban/tests/api/test_user_personal_settings.py                         318    318      4      0     0%   8-735
+kanban/tests/api/test_views.py                                          302    302      8      0     0%   16-964
+kanban/tests/api/test_workspace_docs.py                                 130      0      4      0   100%
+kanban/tests/api/test_workspace_project_ai_agents.py                    493    493     10      0     0%   6-1175
+kanban/tests/api/test_workspace_settings.py                             259    259      4      0     0%   5-663
+kanban/tests/api/test_workspaces_api.py                                 430    430     16      0     0%   5-1133
+kanban/tests/attachments/test_attachments_api.py                        530    530      2      0     0%   4-1202
+kanban/tests/attachments/test_pdf_resource_limits.py                    138    138     28      0     0%   5-259
+kanban/tests/attachments/test_pdf_validation.py                         359    359      8      0     0%   5-746
+kanban/tests/attachments/test_sniff_and_raster.py                       443    443      4      0     0%   3-730
+kanban/tests/auth/test_aal2_policy.py                                   172    172      6      0     0%   8-390
+kanban/tests/auth/test_admin_auth_cards_access.py                       200    200      4      0     0%   5-649
+kanban/tests/auth/test_auth_cards_admin_api.py                          357    357      8      0     0%   6-982
+kanban/tests/auth/test_auth_cards_handshake_unit.py                     121    121      0      0     0%   6-240
+kanban/tests/auth/test_auth_cards_public_api.py                         158    158      4      0     0%   5-401
+kanban/tests/auth/test_auth_cards_service_unit.py                       422    422      4      0     0%   6-1149
+kanban/tests/auth/test_auth_use_cases.py                                137    137      8      0     0%   19-402
+kanban/tests/auth/test_card_repository.py                               107    107      4      0     0%   3-295
+kanban/tests/auth/test_cookies.py                                        88     88      4      0     0%   5-154
+kanban/tests/auth/test_csrf.py                                          290    290      6      0     0%   5-717
+kanban/tests/auth/test_csrf_bearer_exemption.py                          69     69      0      0     0%   6-155
+kanban/tests/auth/test_google_oauth_json.py                              81     81      0      0     0%   5-160
+kanban/tests/auth/test_identity_linking.py                              636    636     18      0     0%   6-1522
+kanban/tests/auth/test_identity_linking_real_pg_e2e.py                  169    169     12      0     0%   5-494
+kanban/tests/auth/test_identity_resolution.py                           142    142      0      0     0%   5-413
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py             500    500      4      0     0%   16-1183
+kanban/tests/auth/test_kan27_targeted_coverage.py                       574    574      6      0     0%   6-1570
+kanban/tests/auth/test_ldap_escape.py                                   143    143      6      0     0%   5-269
+kanban/tests/auth/test_ldap_group_sync.py                               147    147      0      0     0%   5-429
+kanban/tests/auth/test_ldap_service_unit.py                             131    131      0      0     0%   5-324
+kanban/tests/auth/test_ldap_tls_and_bind.py                             927    927     26      0     0%   6-2231
+kanban/tests/auth/test_local_hashing.py                                  95     95      0      0     0%   5-181
+kanban/tests/auth/test_local_login.py                                   329    329     16      0     0%   6-859
+kanban/tests/auth/test_lockout_mapping.py                               106    106      0      0     0%   5-276
+kanban/tests/auth/test_oidc_discovery.py                                189    189      2      0     0%   5-351
+kanban/tests/auth/test_oidc_flow.py                                     557    557      8      0     0%   5-1821
+kanban/tests/auth/test_oidc_tokens.py                                   197    197      0      0     0%   5-602
+kanban/tests/auth/test_recovery_codes.py                                142    142     10      0     0%   5-287
+kanban/tests/auth/test_session_persistence.py                           198    198      6      0     0%   8-466
+kanban/tests/auth/test_sessions.py                                      257    257      0      0     0%   5-597
+kanban/tests/auth/test_setup.py                                         253    253      4      0     0%   6-508
+kanban/tests/auth/test_setup_claim.py                                   411    411      4      0     0%   6-1007
+kanban/tests/auth/test_standard_user_rbac_matrix.py                     120    120      2      0     0%   5-253
+kanban/tests/auth/test_totp.py                                          394    394     26      0     0%   9-887
+kanban/tests/auth/test_webauthn.py                                      738    738      8      0     0%   6-1988
+kanban/tests/auth/test_websudo_sliding_aal2.py                          533    533      4      0     0%   15-1174
+kanban/tests/auth/test_workload_oidc_exchange.py                        254    254      2      0     0%   8-811
+kanban/tests/auth/test_workspace_switch_session_persistence.py          232    232      4      0     0%   16-616
+kanban/tests/ci/test_github_workflows.py                                 71     71     14      0     0%   10-148
+kanban/tests/cli/test_emergency_unlock.py                               186    186      0      0     0%   5-537
+kanban/tests/cli/test_import_plane_cli.py                               334    334      2      0     0%   7-794
+kanban/tests/content/test_coverage_boost.py                             149    149      0      0     0%   7-284
+kanban/tests/content/test_hidden_dom_pruner.py                           71     71      2      0     0%   3-125
+kanban/tests/content/test_icon_validator.py                              24     24      0      0     0%   5-121
+kanban/tests/content/test_normalize_markdown.py                         149    149     10      0     0%   14-303
+kanban/tests/content/test_svg_sanitizer.py                              318    318      8      0     0%   14-740
+kanban/tests/content/test_svg_use_dag.py                                132    132      0      0     0%   12-292
+kanban/tests/content/test_unicode_and_links.py                          103    103      0      0     0%   3-170
+kanban/tests/custom_fields/test_approvals_matrix.py                     206    206      4      0     0%   8-691
+kanban/tests/custom_fields/test_builtin_wasm_preset.py                  136    136      4      0     0%   5-321
+kanban/tests/custom_fields/test_custom_field_approvals_api.py           273    273      6      0     0%   5-698
+kanban/tests/custom_fields/test_custom_fields_api.py                    217    217      2      0     0%   5-674
+kanban/tests/custom_fields/test_execution_api.py                        194    194     10      0     0%   5-521
+kanban/tests/custom_fields/test_executor_cache.py                       222    222      6      0     0%   8-716
+kanban/tests/custom_fields/test_executor_unit.py                        363    363      2      0     0%   7-627
+kanban/tests/custom_fields/test_manifest_and_formula_security.py        207    207      4      0     0%   5-549
+kanban/tests/custom_fields/test_output_formats.py                       184    184      0      0     0%   5-365
+kanban/tests/custom_fields/test_preset_formulas_e2e.py                  201    201     48      0     0%   9-552
+kanban/tests/custom_fields/test_safe_formula_unit.py                     79     79      0      0     0%   8-156
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py               134    134      2      0     0%   5-358
+kanban/tests/docs/test_check_docs_taxonomy.py                           200    200     12      0     0%   3-414
+kanban/tests/docs/test_wiki_media_audit.py                              291    291     82      0     0%   3-520
+kanban/tests/exporter/test_portable_bundle_determinism.py               227    227      6      0     0%   6-586
+kanban/tests/importer/test_cutover_verifier.py                          354    354      8      0     0%   7-851
+kanban/tests/importer/test_merge_into_existing_project_realistic.py     216    216     24      0     0%   7-748
+kanban/tests/importer/test_multi_source_importers.py                    554    554      6      0     0%   6-1993
+kanban/tests/importer/test_plane_client.py                              125    125      4      0     0%   7-269
+kanban/tests/importer/test_plane_db_exporter.py                         406    406     72      0     0%   7-934
+kanban/tests/importer/test_plane_importer.py                            231    231      4      0     0%   7-672
+kanban/tests/importer/test_plane_mapper.py                               84     84      0      0     0%   5-208
+kanban/tests/importer/test_plane_merge_into_project.py                  163    163      8      0     0%   7-719
+kanban/tests/importer/test_plane_merge_mode.py                          164    164      4      0     0%   7-569
+kanban/tests/issues/test_issue_leases_and_fencing.py                    196    196      0      0     0%   17-488
+kanban/tests/issues/test_issue_workpad.py                               101    101      0      0     0%   16-241
+kanban/tests/issues/test_proof.py                                        52     52      0      0     0%   5-114
+kanban/tests/issues/test_proof_validation.py                             38     38      0      0     0%   5-102
+kanban/tests/jobs/test_auto_archive.py                                  169    169      0      0     0%   3-394
+kanban/tests/jobs/test_board_rebalance.py                               131    131     14      0     0%   4-368
+kanban/tests/jobs/test_trash_purge.py                                   236    236      0      0     0%   3-698
+kanban/tests/mcp/test_complete_work_enforcement.py                       83     83      0      0     0%   5-275
+kanban/tests/mcp/test_live_mcp_mount.py                                 125    125      4      0     0%   5-277
+kanban/tests/media_proxy/test_media_proxy_api.py                        448    448      4      0     0%   3-883
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py                     154    154      6      0     0%   3-282
+kanban/tests/oauth/test_device_flow.py                                  255    255      8      0     0%   5-784
+kanban/tests/oauth/test_oauth_coverage.py                               686    686      2      0     0%   6-1311
+kanban/tests/oauth/test_oauth_flow.py                                  1069   1069     22      0     0%   5-3326
+kanban/tests/oauth/test_oauth_unit.py                                   338    338      4      0     0%   5-1100
+kanban/tests/ops/test_backup_crypto.py                                  166    166      0      0     0%   3-283
+kanban/tests/ops/test_backup_restore.py                                 244    244      8      0     0%   3-692
+kanban/tests/ops/test_compose_export.py                                  83     83      4      0     0%   3-153
+kanban/tests/ops/test_dockerfile_stages.py                               16     16      0      0     0%   5-27
+kanban/tests/ops/test_ops_coverage.py                                   443    443      8      0     0%   10-876
+kanban/tests/ops/test_sbom.py                                           248    248      2      0     0%   5-606
+kanban/tests/ops/test_scheduled_backup.py                                57     57      2      0     0%   5-110
+kanban/tests/platform/test_brand_terminology_audit.py                   233    233     78      0     0%   8-461
+kanban/tests/platform/test_world_class_standards.py                     151    151      0      0     0%   5-309
+kanban/tests/realtime/test_hub_unit.py                                  643    643      8      0     0%   7-1690
+kanban/tests/realtime/test_notification_realtime_isolation.py           242    242      6      0     0%   7-757
+kanban/tests/realtime/test_realtime_e2e_pipeline.py                     240    240      8      0     0%   12-622
+kanban/tests/realtime/test_rls_event_filter.py                           99     99      0      0     0%   5-192
+kanban/tests/realtime/test_sse_resume.py                                170    170      8      0     0%   5-435
+kanban/tests/realtime/test_ws_hub.py                                    240    240      8      0     0%   5-603
+kanban/tests/repos/test_commit_signature_verifier.py                    171    171      2      0     0%   14-398
+kanban/tests/repos/test_mirror.py                                        66     66      0      0     0%   5-147
+kanban/tests/repos/test_mirror_manager.py                               162    162      2      0     0%   5-336
+kanban/tests/repos/test_mirror_ssh_known_hosts.py                        61     61     10      0     0%   5-157
+kanban/tests/repos/test_repo_bindings_api.py                            188    188      0      0     0%   5-499
+kanban/tests/repos/test_url_policy.py                                   117    117      2      0     0%   5-255
+kanban/tests/resolve/test_legacy_key_aliases.py                         118    118      6      0     0%   6-329
+kanban/tests/runners/test_pki_and_enrollment.py                         254    254      4      0     0%   5-562
+kanban/tests/runners/test_remote_runners.py                             265    265      8      0     0%   6-679
+kanban/tests/runners/test_wss_hub.py                                    343    343      2      0     0%   5-778
+kanban/tests/sandbox/test_egress_proxy.py                               286    286     18      0     0%   6-574
+kanban/tests/sandbox/test_nsjail_runner.py                              249    249     24      0     0%   16-567
+kanban/tests/sandbox/test_script_depth_middleware.py                     97     97      0      0     0%   6-186
+kanban/tests/sandbox/test_seccomp_profile.py                             37     37      6      0     0%   5-89
+kanban/tests/sandbox/test_userns_probe.py                               158    158      0      0     0%   6-263
+kanban/tests/sandbox/test_wasm_runner.py                                227    227      4      0     0%   5-443
+kanban/tests/security/test_access_manifest.py                           176    176      6      0     0%   4-510
+kanban/tests/security/test_admin_routes_protected.py                     27     27     10      0     0%   5-40
+kanban/tests/security/test_ai_provider_kek_enforcement.py                65     65      0      0     0%   14-167
+kanban/tests/security/test_audit_crypto_shred.py                        165    165      6      0     0%   5-463
+kanban/tests/security/test_caddy_and_trusted_proxies.py                 160    160      2      0     0%   3-434
+kanban/tests/security/test_client_ip.py                                  95     95      4      0     0%   3-224
+kanban/tests/security/test_credential_boundary_rest.py                  365      3      0      0    99%   371, 378, 403
+kanban/tests/security/test_envelope.py                                  185    185      2      0     0%   3-385
+kanban/tests/security/test_ephemeral_mcp_tokens.py                      316      0      2      0   100%
+kanban/tests/security/test_flow_metrics_dos_bounds.py                    45     45      0      0     0%   13-131
+kanban/tests/security/test_headers.py                                   135    135      2      0     0%   6-252
+kanban/tests/security/test_importer_push_protection.py                  123    123      0      0     0%   6-435
+kanban/tests/security/test_internal_route_isolation.py                  228    169     14      1    26%   49, 55-59, 149->192, 222-312, 320-371, 379-564, 568-590, 598-826
+kanban/tests/security/test_keyring_permissions.py                       149    149      0      0     0%   5-290
+kanban/tests/security/test_keys.py                                      158    158      2      0     0%   3-315
+kanban/tests/security/test_mcp_keys.py                                  237    237      2      0     0%   5-621
+kanban/tests/security/test_mcp_scopable_keys.py                         160    160      0      0     0%   5-451
+kanban/tests/security/test_permissions_and_obo.py                       132      0      0      0   100%
+kanban/tests/security/test_push_protection.py                           110    110      2      0     0%   5-265
+kanban/tests/security/test_ratelimit_decorator.py                       211    211      0      0     0%   3-390
+kanban/tests/security/test_ratelimit_pg.py                              146    146     12      0     0%   3-253
+kanban/tests/security/test_ratelimit_valkey.py                           90     90     10      0     0%   3-154
+kanban/tests/security/test_redteam_attacker_audit.py                    134    134     12      0     0%   15-324
+kanban/tests/security/test_runner_hub_frame_ownership.py                 69     69      0      0     0%   15-192
+kanban/tests/security/test_scheduled_backup_kek_guard.py                 49     49      0      0     0%   14-156
+kanban/tests/security/test_scoped_key_no_read_taint.py                  178    178      6      0     0%   16-646
+kanban/tests/security/test_scrubber.py                                  203    203     20      0     0%   3-406
+kanban/tests/security/test_scrubber_entropy.py                           83     83      0      0     0%   5-168
+kanban/tests/security/test_secret_push_protection.py                    121    121      0      0     0%   5-205
+kanban/tests/security/test_security_model_contract.py                   196    196     40      0     0%   15-337
+kanban/tests/security/test_shared_ssrf_transport.py                     128    128      6      0     0%   5-275
+kanban/tests/security/test_totp_re_enrollment_protection.py             130    130      0      0     0%   6-302
+kanban/tests/security/test_untrusted_content_taint.py                   129    129      4      0     0%   13-457
+kanban/tests/security/test_workspace_switch_isolation.py                109    109      0      0     0%   6-310
+kanban/tests/services/test_activity.py                                   83     83      0      0     0%   3-189
+kanban/tests/services/test_agent_safe_sequences.py                      175    175      2      0     0%   5-447
+kanban/tests/services/test_board_rank.py                                121    121     14      0     0%   4-212
+kanban/tests/services/test_burndown.py                                  160    160      4      0     0%   14-510
+kanban/tests/services/test_docs_service_unit.py                          91      0      0      0   100%
+kanban/tests/services/test_flow_metrics.py                              157    157      2      0     0%   18-351
+kanban/tests/services/test_issue_keys.py                                 84     84      0      0     0%   3-177
+kanban/tests/services/test_lexorank.py                                   34     34      2      0     0%   4-63
+kanban/tests/services/test_markdown_outline.py                           65     65      0      0     0%   4-161
+kanban/tests/services/test_mentions.py                                   74     74      0      0     0%   5-177
+kanban/tests/services/test_notifications.py                             238    238      6      0     0%   5-794
+kanban/tests/services/test_object_ref.py                                 99     99      0      0     0%   6-238
+kanban/tests/services/test_predicate_compiler_fts_hnsw.py               392    392      2      0     0%   14-843
+kanban/tests/services/test_query_engine.py                              197    197      2      0     0%   4-614
+kanban/tests/services/test_realtime_outbox.py                            98     98      4      0     0%   14-233
+kanban/tests/services/test_snippets.py                                   83     83      2      0     0%   5-143
+kanban/tests/services/test_sticky_heuristic.py                           99     99      0      0     0%   5-162
+kanban/tests/services/test_synaptic_search.py                           347    347     12      0     0%   5-1299
+kanban/tests/standalone/test_compose_export.py                          117    117      4      0     0%   3-219
+kanban/tests/standalone/test_entrypoint_env.py                          431    431     16      0     0%   7-877
+kanban/tests/stickies/test_sticky_promo_ai_api.py                       255    255      2      0     0%   6-585
+kanban/tests/test_api_docs.py                                           173    173      2      0     0%   3-328
+kanban/tests/test_app.py                                                187    187      2      0     0%   3-313
+kanban/tests/test_contract_recorder.py                                   50     50      2      0     0%   3-94
+kanban/tests/test_docs_agent_safety_guide.py                             74     74      4      0     0%   5-115
+kanban/tests/test_docs_custom_fields_guide.py                            74     74     12      0     0%   5-140
+kanban/tests/test_docs_diagnostics_guide.py                              64     64      6      0     0%   5-114
+kanban/tests/test_docs_flow_telemetry_guide.py                           69     69      6      0     0%   5-114
+kanban/tests/test_docs_migration_guide.py                                65     65      4      0     0%   5-104
+kanban/tests/test_docs_service_auth_guide.py                             67     67      4      0     0%   5-106
+kanban/tests/test_export_openapi.py                                     196    196      6      0     0%   3-375
+kanban/tests/test_feature_comparison_parity.py                          125      2     22      4    96%   58-59, 75->94, 88->75, 212->211
+kanban/tests/test_issue_csv_import_export.py                            406    406      8      0     0%   28-970
+kanban/tests/test_jinja_reports.py                                      364    364      8      0     0%   8-930
+kanban/tests/test_logging_standard.py                                   546    546      2      0     0%   5-988
+kanban/tests/test_security_headers.py                                   206    206     10      0     0%   3-406
+kanban/tests/test_smoke.py                                                3      3      0      0     0%   3-8
+kanban/tests/test_standalone_entrypoint.py                               13     13      0      0     0%   7-33
+kanban/tests/test_startup_schema_check.py                                38     38      0      0     0%   5-71
+kanban/tests/test_web_static.py                                         249    249      4      0     0%   3-403
+kanban/tests/test_wiki_bundle_sync.py                                   188    188     56      0     0%   5-300
+kanban/tests/util/test_fractional_rank.py                                80     80     12      0     0%   6-143
+kanban/tests/webhooks/test_inbound_scm_webhooks.py                      219    219      0      0     0%   5-739
+kanban/tests/webhooks/test_outbound_webhook_dispatcher.py               285    285      4      0     0%   5-680
+kanban/tests/workflows/test_async_gate.py                               654    654      2      0     0%   6-1801
+kanban/tests/workflows/test_async_gate_offline_edges.py                  46     46      0      0     0%   4-75
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py            427    427      0      0     0%   6-1001
+kanban/tests/workflows/test_default_workflow_hooks.py                   313    313      6      0     0%   6-953
+kanban/tests/workflows/test_dry_run.py                                  293    293      4      0     0%   10-973
+kanban/tests/workflows/test_gate_sweeper.py                             135    135      4      0     0%   6-387
+kanban/tests/workflows/test_gate_system_error_semantics.py              118    118      0      0     0%   6-253
+kanban/tests/workflows/test_gate_transcripts.py                         230    230      2      0     0%   5-569
+kanban/tests/workflows/test_gate_wait_real_rls.py                        28     28      0      0     0%   5-69
+kanban/tests/workflows/test_manifest.py                                  39     39      0      0     0%   5-140
+kanban/tests/workflows/test_mutations.py                                111    111      4      0     0%   5-300
+kanban/tests/workflows/test_per_project_gate_timeout.py                 113    113      0      0     0%   13-289
+kanban/tests/workflows/test_qa_proof_validator_wasm.py                   61     61      0      0     0%   14-175
+kanban/tests/workflows/test_rework_circuit_breaker.py                    78     78      0      0     0%   14-193
+kanban/tests/workflows/test_transition_engine.py                        493    493     14      0     0%   6-1513
+kanban/tests/workflows/test_wait_for_gate_execution.py                   60     60      0      0     0%   4-104
+kanban/tests/workflows/test_workflow_hooks_api.py                       402    402      4      0     0%   6-1128
+-----------------------------------------------------------------------------------------------------------------
+TOTAL                                                                116360  98584  18040    419    14%
+======================== 65 passed in 61.38s (0:01:01) =========================
+
+=== FRONTEND TARGETED VITEST & COVERAGE (KAN-578) ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/docs/docsApi.test.ts (12 tests) 83ms
+stderr | src/features/docs/PageEditorPaneIsolated.test.tsx > PageEditorPaneIsolated > handles markdown change, shortcut save with active debounce, and blur save
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx (3 tests) 453ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (21 tests) 419ms
+ ✓ src/features/docs/SelectionToIssueToolbar.test.tsx (4 tests) 500ms
+   ✓ SelectionToIssueToolbar (4)
+     ✓ handles empty summary validation, link fallback to RELATES_TO, and modal close 302ms
+stderr | src/features/docs/PageEditorPaneIsolated.test.tsx > PageEditorPaneIsolated > handles copy draft timeout and clipboard rejection fallback
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/docs/OutlineAndVersionsRail.test.tsx > OutlineAndVersionsRail > scrolls into view when an outline heading is clicked and handles observer callback
+An update to OutlineAndVersionsRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/DocsTreeNav.test.tsx (9 tests) 1010ms
+stderr | src/app/Sidebar.test.tsx > Sidebar > renders sidebar navigation items with WorkspaceBadge and workspace brand
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/api/queryKeys.test.ts (2 tests) 15ms
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+An update to SparkleOverlayPortal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/__tests__/DocsWorkspaceView.test.tsx (4 tests) 846ms
+   ✓ DocsWorkspaceView Conflict Bar & Validation Alert Tokens (KAN-443) (4)
+     ✓ renders conflict banner and executes draft actions in Light Theme 508ms
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/PageEditorPane.test.tsx (10 tests) 940ms
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to SparkleOverlayPortal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to SparkleOverlayPortal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/OutlineAndVersionsRail.test.tsx (15 tests) 1095ms
+stderr | src/app/Sidebar.test.tsx > Sidebar > collapses and expands project subitems section
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > renders and dismisses/reverts SanitizedPastePill on HTML paste in WYSIWYG and Raw modes
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > renders and dismisses/reverts SanitizedPastePill on HTML paste in WYSIWYG and Raw modes
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-573: omits workspace gear and renders Workspace Settings in WORKSPACE nav & dropdown for admins only (including server-only admin)
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MarkdownEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/editor/MarkdownEditor.test.tsx (14 tests) 1505ms
+   ✓ MarkdownEditor Component (14)
+     ✓ connects toolbar buttons (Bold, Italic, Code, Link, Tasklist, Mermaid, Media, Raw) in WYSIWYG and Raw modes 387ms
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > toggles mobile sidebar via hamburger button and closes it
+An update to AppShell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > renders with all optional props passed explicitly
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/docs/PageEditorPaneIsolated.test.tsx > PageEditorPaneIsolated > handles copy draft timeout and clipboard rejection fallback
+An update to InnerEditorForm inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/PageEditorPaneIsolated.test.tsx (3 tests) 2633ms
+   ✓ PageEditorPaneIsolated (3)
+     ✓ handles copy draft timeout and clipboard rejection fallback 2433ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > toggles sidebar collapse state via [ shortcut and header buttons
+An update to AppShell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > does not mount duplicate global IssueSurface drawer when layout is list on project issues route
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-58: does not mount duplicate global drawer when layout is omitted on /issues route
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-58: Topbar & Hamburger Always Accessible Above Ticket Views and auto-closes mobile sidebar on resize
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to AppShell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-568: supports /w/:workspaceSlug/p/:projectKey and resolves active workspace identity without hardcoded kanban
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/DocsWorkspaceView.test.tsx (22 tests) 1386ms
+   ✓ DocsWorkspaceView (22)
+     ✓ covers ProjectCustomFieldsSettingsRoute capabilities PROJECT_ADMIN, empty capabilities, role query params, and query error 398ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > focuses #main when skip link is clicked
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > focuses #main when skip link is clicked
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+An update to AppShell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+An update to NotificationsBell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/docsCoverageBooster.test.tsx (20 tests) 2870ms
+   ✓ Docs Coverage Boosters (20)
+     ✓ DocsWorkspaceView handles auto navigation through restricted ancestor and rail toggle 315ms
+     ✓ DocsTreeNav handles mutation errors with non-Error objects 377ms
+     ✓ PageEditorPane handles control characters in title and title typing validation 1050ms
+stderr | src/app/routes.test.tsx > routes and AppShell integration > opens CommandPalette with Ctrl/Cmd+K even from a focused input
+An update to AppShell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/AppShell.test.tsx (13 tests) 2424ms
+   ✓ AppShell (13)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 683ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 382ms
+     ✓ toggles sidebar collapse state via [ shortcut and header buttons 316ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+stderr | src/features/docs/DocsWorkspaceViewIsolated.test.tsx > DocsWorkspaceViewIsolated > executes own tree and page queryFn and handles announcement timeout
+An update to DocsWorkspaceView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs/DocsWorkspaceViewIsolated.test.tsx (1 test) 4245ms
+   ✓ DocsWorkspaceViewIsolated (1)
+     ✓ executes own tree and page queryFn and handles announcement timeout 4237ms
+stderr | src/app/Sidebar.test.tsx > Sidebar > renders project layout view links (List, Board, Table, Calendar, Timeline) with SVG icons (KANBA-174)
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders various project routes, auth routes, and dev story routes
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)
+TypeError: Cannot read properties of undefined (reading 'toLowerCase')
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/issueFilterCookie.ts:399:23
+    at Array.filter (<anonymous>)
+    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
+    at updateMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+    at Object.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
+    at Object.react_stack_bottom_frame (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22) {
+  [stack]: [Getter/Setter],
+  [message]: "Cannot read properties of undefined (reading 'toLowerCase')"
+}
+
+The above error occurred in the <StateFilterPopover> component.
+
+React will try to recreate this component tree from scratch using the error boundary you provided, RenderErrorBoundary.
+
+React Router caught the following error during render TypeError: Cannot read properties of undefined (reading 'toLowerCase')
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/issueFilterCookie.ts:399:23
+    at Array.filter (<anonymous>)
+    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
+    at updateMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+    at Object.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
+    at Object.react_stack_bottom_frame (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan578-10d28c03/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > closes StandaloneStatusRoute and navigates back on Close click
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > routes and AppShell integration > closes StandaloneStatusRoute and navigates back on Close click
+An update to AppShell inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders TableView when layout=table in search params
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectCyclesView supports start and end dates and displays error banner on failure
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectModulesView displays error banner on failure and renders module description
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-573: omits sidebar-project-bar completely when no active project is selected on Workspace Home
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders ProjectViewsRedirect, ProjectSavedViewsView, and fallback views without query client
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/CommandPalette.test.tsx (33 tests) 7172ms
+   ✓ CommandPalette (33)
+     ✓ renders dialog, combobox, and options when isOpen is true 471ms
+     ✓ executes navigation and theme commands on select 390ms
+     ✓ covers sticky without project and issue without key in search results 303ms
+     ✓ handles live search with empty title, snippet, summary fallbacks and items null 598ms
+     ✓ covers clicking navigation and action commands and backdrop click 1877ms
+     ✓ covers search edge cases: empty items, keyless issue navigation, duplicate keys, and tab trapping 321ms
+     ✓ handles live search debounce reset and deduplication with seen keys 428ms
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > Strict RBAC Route Guards (KANBA-209) > gates /admin/standalone behind SERVER_ADMIN and AAL2
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/Sidebar.test.tsx > Sidebar workspace wiki link (KAN-578) > renders the Wiki link directly after Stickies pointing to /wiki
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/Sidebar.test.tsx (41 tests) 7726ms
+   ✓ Sidebar (40)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 873ms
+     ✓ sets aria-current on active workspace and project subitem links 1423ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 350ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 425ms
+     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 312ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 366ms
+     ✓ KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji 330ms
+     ✓ KAN-575: covers Sidebar mobile hotkey open/escape, toggle close, blur, and remote workspace/project autocomplete 305ms
+Not implemented: navigation to another Document
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+No routes matched location "/settings/mcp?scope=custom&project=OVERRIDE" 
+No routes matched location "/settings/mcp?scope=project&project=PRJ" 
+
+ ✓ src/app/routes.test.tsx (42 tests) 7129ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 919ms
+     ✓ normalizes ?layout=<script> to list via navigate replace 337ms
+     ✓ renders various project routes, auth routes, and dev story routes 1206ms
+     ✓ fetches project metadata and applies modules_enabled 453ms
+   ✓ IssuesWorkspaceRoute (27)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 608ms
+ ✓ src/features/docs-center/DocsCenter.test.tsx (58 tests) 13514ms
+   ✓ DocsCenter & Help System (KAN-16) (58)
+     ✓ DocMarkdownViewer Component (8)
+       ✓ renders headings with generated anchor IDs and handles anchor navigation 411ms
+     ✓ DocsCenterPage Component (11)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 415ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (24)
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 469ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1793ms
+       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 559ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 435ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1961ms
+       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 335ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3542ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (58 tests) 13556ms
+   ✓ DocsCenter & Help System (KAN-16) (58)
+     ✓ DocMarkdownViewer Component (8)
+       ✓ renders headings with generated anchor IDs and handles anchor navigation 362ms
+     ✓ DocsCenterPage Component (11)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 428ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (24)
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 432ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1761ms
+       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 561ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 499ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1861ms
+       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 353ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3552ms
+
+ Test Files  20 passed (20)
+      Tests  385 passed (385)
+   Start at  22:49:15
+   Duration  16.86s (tests 57%, environment 27%, import 11%, transform 4%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |    96.2 |    90.74 |   95.53 |   96.76 |                   
+ api               |    91.3 |      100 |    90.9 |    91.3 |                   
+  queryKeys.ts     |    91.3 |      100 |    90.9 |    91.3 | 20,29             
+ app               |   94.36 |    89.11 |   93.99 |   95.28 |                   
+  AppShell.tsx     |   94.58 |    94.09 |   92.68 |   95.43 | ...00,271,512-516 
+  ...ndPalette.tsx |   99.53 |     95.3 |     100 |     100 | ...84,545,592,651 
+  Sidebar.tsx      |   97.46 |    92.92 |   95.96 |   97.96 | ...1120-1121,1906 
+  routes.tsx       |   89.44 |     81.8 |   90.56 |   90.83 | ...1830,2125-2142 
+ editor            |   96.83 |     89.7 |   96.96 |   96.82 |                   
+  ...ownEditor.tsx |   96.83 |     89.7 |   96.96 |   96.82 | 156-157,436-444   
+ features/docs     |   99.05 |    94.15 |   98.58 |   99.22 |                   
+  ...ramViewer.tsx |     100 |    95.89 |     100 |     100 | 179,219,244       
+  DocsTreeNav.tsx  |   99.46 |    94.76 |     100 |     100 | ...14-216,230,266 
+  ...spaceView.tsx |   95.57 |    94.16 |   97.05 |   95.32 | 168-172           
+  ...sionsRail.tsx |   99.12 |    92.23 |   97.77 |   99.54 | 536               
+  ...ditorPane.tsx |   99.16 |    95.78 |   96.29 |   99.16 | 250               
+  ...ueToolbar.tsx |     100 |    95.45 |     100 |     100 | 146,320           
+  docsApi.ts       |     100 |     92.3 |     100 |     100 | 23,309            
+-------------------|---------|----------|---------|---------|-------------------
+
+=== FULL FRONTEND VITEST SUMMARY (305 FILES / 4832 TESTS) ===
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > renders WorkspaceHomeView with direct array response, opens modal, creates project, and renders subviews
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
+     ✓ routes.tsx views & WorkspaceHomeView branches (5)
+     ✓ 5. routes.tsx views & helpers (2)
+     ✓ KAN-44 Mobile & Touch View Routing Tests (18)
+   ✓ MediaLightbox Component Direct Tests (3)
+   ✓ DocsCenterImages & Visual Media Tests (KAN-323 / KAN-311) (21)
+ Test Files  305 passed (305)
+      Tests  4832 passed (4832)
+All files          |   98.65 |     94.9 |   98.54 |   99.11 |                   
+  queryKeys.ts     |   95.65 |      100 |   95.45 |   95.65 | 20                
+  AppShell.tsx     |   97.04 |    96.81 |   92.68 |   97.96 | 271,512-516       
+  Sidebar.tsx      |   97.46 |    92.92 |   95.96 |   97.96 | ...1120-1121,1906 
+  routes.tsx       |   94.63 |    89.36 |   95.59 |   95.61 | ...1830,2139-2142 
+  ...ownEditor.tsx |   97.62 |     89.7 |     100 |   97.61 | 436-444           
+  DocsTreeNav.tsx  |   99.46 |    94.76 |     100 |     100 | ...14-216,230,266 
+  ...spaceView.tsx |   98.23 |    96.66 |     100 |   98.13 | 171-172           
+  ...sionsRail.tsx |   99.12 |    92.23 |   97.77 |   99.54 | 536               
+  ...ditorPane.tsx |   99.16 |    95.78 |   96.29 |   99.16 | 250               
+  docsApi.ts       |     100 |     92.3 |     100 |     100 | 23,309            

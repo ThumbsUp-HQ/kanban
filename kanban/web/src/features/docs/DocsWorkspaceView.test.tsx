@@ -4,7 +4,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import { ProjectRouteContext } from '../../app/ProjectRouteContext';
-import { DocsWorkspaceView } from './DocsWorkspaceView';
+import { DocsWorkspaceView, deriveDocsCapabilities } from './DocsWorkspaceView';
 import * as docsApi from './docsApi';
 import * as clientModule from '../../api/client';
 import { ApiProblem } from '../../api/problem';
@@ -66,6 +66,38 @@ describe('DocsWorkspaceView', () => {
   it('renders 3-pane shell and loads page editor for active page', async () => {
     render(
       <QueryClientProvider client={queryClient}>
+        <ProjectRouteContext.Provider
+          value={{
+            projectKey: 'KAN',
+            projectName: 'Kanban',
+            modulesEnabled: true,
+            capabilities: ['VIEW', 'EDIT'],
+            isProjectAdmin: false,
+          }}
+        >
+          <MemoryRouter initialEntries={['/projects/KAN/docs/page-auth-studio']}>
+            <Routes>
+              <Route path="/projects/:projectKey/docs/:pageId" element={<DocsWorkspaceView />} />
+            </Routes>
+          </MemoryRouter>
+        </ProjectRouteContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('docs-workspace-view')).toBeDefined();
+    });
+
+    expect(screen.getByTestId('docs-tree-wrapper')).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByTestId('page-title-input')).toBeDefined();
+    });
+    expect(screen.getByTestId('docs-rail-wrapper')).toBeDefined();
+  });
+
+  it('fails closed (read-only) when no project capabilities are supplied', async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={['/projects/KAN/docs/page-auth-studio']}>
           <Routes>
             <Route path="/projects/:projectKey/docs/:pageId" element={<DocsWorkspaceView />} />
@@ -75,12 +107,192 @@ describe('DocsWorkspaceView', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('docs-workspace-view')).toBeDefined();
+      expect(screen.getByTestId('page-title-static')).toBeDefined();
+    });
+    expect(screen.queryByTestId('page-title-input')).toBeNull();
+    expect(screen.queryByTestId('create-root-doc-btn')).toBeNull();
+  });
+
+  describe('workspace scope (/wiki)', () => {
+    function renderWiki(entry = '/wiki/page-auth-studio') {
+      return render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/wiki" element={<DocsWorkspaceView scope="workspace" />} />
+              <Route path="/wiki/:pageId" element={<DocsWorkspaceView scope="workspace" />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    }
+
+    beforeEach(() => {
+      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue(mockTreeData);
+      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
+        workspace_role: 'WORKSPACE_MEMBER',
+      });
     });
 
-    expect(screen.getByTestId('docs-tree-wrapper')).toBeDefined();
-    expect(screen.getByTestId('page-title-input')).toBeDefined();
-    expect(screen.getByTestId('docs-rail-wrapper')).toBeDefined();
+    it('uses the workspace tree endpoint, never the project one, and is editable with EDIT caps', async () => {
+      vi.spyOn(docsApi, 'fetchPage').mockResolvedValue({
+        ...mockPageData,
+        capabilities: ['VIEW', 'EDIT'],
+      });
+      const projectTree = vi.spyOn(docsApi, 'fetchDocsTree');
+      renderWiki();
+      await waitFor(() => {
+        expect(screen.getByTestId('page-title-input')).toBeDefined();
+      });
+      expect(docsApi.fetchWorkspaceDocsTree).toHaveBeenCalled();
+      expect(projectTree).not.toHaveBeenCalled();
+    });
+
+    it('is read-only for a page without EDIT capability (VIEWER)', async () => {
+      renderWiki();
+      await waitFor(() => {
+        expect(screen.getByTestId('page-title-static')).toBeDefined();
+      });
+      expect(screen.queryByTestId('page-title-input')).toBeNull();
+    });
+
+    it('stays read-only for an empty wiki when the user is a workspace guest', async () => {
+      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
+      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
+        workspace_role: 'WORKSPACE_GUEST',
+      });
+      renderWiki('/wiki');
+      await waitFor(() => {
+        expect(screen.getByTestId('docs-empty-state')).toBeDefined();
+      });
+      expect(screen.queryByTestId('create-root-doc-btn')).toBeNull();
+    });
+
+    it('offers page creation on an empty wiki for a workspace member', async () => {
+      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
+      renderWiki('/wiki');
+      await waitFor(() => {
+        expect(screen.getByTestId('create-root-doc-btn')).toBeDefined();
+      });
+    });
+
+    it('creates the first workspace page through createWorkspacePage', async () => {
+      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
+      const create = vi
+        .spyOn(docsApi, 'createWorkspacePage')
+        .mockResolvedValue({ ...mockPageData, id: 'new-page', title: 'Runbook' });
+      renderWiki('/wiki');
+      fireEvent.click(await screen.findByTestId('create-root-doc-btn'));
+      fireEvent.change(await screen.findByTestId('new-page-title-input'), {
+        target: { value: 'Runbook' },
+      });
+      fireEvent.click(screen.getByTestId('submit-create-page-btn'));
+      await waitFor(() => {
+        expect(create).toHaveBeenCalled();
+      });
+    });
+
+    it('invalidates the workspace tree on kb:workspace-switched', async () => {
+      renderWiki();
+      await waitFor(() => {
+        expect(docsApi.fetchWorkspaceDocsTree).toHaveBeenCalledTimes(1);
+      });
+      act(() => {
+        window.dispatchEvent(new CustomEvent('kb:workspace-switched'));
+      });
+      await waitFor(() => {
+        expect(docsApi.fetchWorkspaceDocsTree).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it('treats a failing /auth/me as non-writer', async () => {
+      vi.spyOn(docsApi, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
+      vi.spyOn(clientModule, 'apiFetch').mockRejectedValue(new Error('offline'));
+      renderWiki('/wiki');
+      await waitFor(() => {
+        expect(screen.getByTestId('docs-empty-state')).toBeDefined();
+      });
+      expect(screen.queryByTestId('create-root-doc-btn')).toBeNull();
+    });
+
+    it('derives fail-closed canEdit and canDelete across project and workspace scopes', () => {
+      expect(
+        deriveDocsCapabilities({
+          scope: 'workspace',
+          activePageId: 'p1',
+          pageCapabilities: undefined,
+          canCreateInWorkspace: true,
+          projectCapabilities: ['EDIT', 'DELETE'],
+          isProjectAdmin: true,
+        }),
+      ).toEqual({ canEdit: false, canDelete: false });
+
+      expect(
+        deriveDocsCapabilities({
+          scope: 'workspace',
+          activePageId: 'p1',
+          pageCapabilities: ['VIEW'],
+          canCreateInWorkspace: true,
+          projectCapabilities: [],
+          isProjectAdmin: false,
+        }),
+      ).toEqual({ canEdit: false, canDelete: false });
+
+      expect(
+        deriveDocsCapabilities({
+          scope: 'workspace',
+          activePageId: 'p1',
+          pageCapabilities: ['VIEW', 'EDIT', 'DELETE'],
+          canCreateInWorkspace: true,
+          projectCapabilities: [],
+          isProjectAdmin: false,
+        }),
+      ).toEqual({ canEdit: true, canDelete: true });
+
+      expect(
+        deriveDocsCapabilities({
+          scope: 'workspace',
+          activePageId: 'p1',
+          pageCapabilities: ['VIEW', 'ADMIN'],
+          canCreateInWorkspace: false,
+          projectCapabilities: [],
+          isProjectAdmin: false,
+        }),
+      ).toEqual({ canEdit: true, canDelete: true });
+
+      expect(
+        deriveDocsCapabilities({
+          scope: 'project',
+          activePageId: 'p1',
+          pageCapabilities: undefined,
+          canCreateInWorkspace: false,
+          projectCapabilities: [],
+          isProjectAdmin: false,
+        }),
+      ).toEqual({ canEdit: false, canDelete: false });
+
+      expect(
+        deriveDocsCapabilities({
+          scope: 'project',
+          activePageId: 'p1',
+          pageCapabilities: undefined,
+          canCreateInWorkspace: false,
+          projectCapabilities: ['VIEW', 'DELETE'],
+          isProjectAdmin: false,
+        }),
+      ).toEqual({ canEdit: false, canDelete: true });
+
+      expect(
+        deriveDocsCapabilities({
+          scope: 'project',
+          activePageId: 'p1',
+          pageCapabilities: undefined,
+          canCreateInWorkspace: false,
+          projectCapabilities: ['VIEW', 'ADMIN'],
+          isProjectAdmin: false,
+        }),
+      ).toEqual({ canEdit: true, canDelete: true });
+    });
   });
 
   it('toggles mobile sheets and closes via backdrop', async () => {

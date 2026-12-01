@@ -160,6 +160,18 @@ async def _check_boundary_project_allowlist(
         proj_id, obj_type = obj_row[0], obj_row[1]
         target_proj_id = object_id if str(obj_type) == "project" else proj_id
         allows_project_fn = getattr(boundary, "allows_project", None)
+        # Workspace-level docs and pages (project_id IS NULL) are outside every project
+        # allowlist: a project-restricted boundary must fail closed on them.
+        if (
+            target_proj_id is None
+            and str(obj_type) in ("doc", "page")
+            and (
+                getattr(boundary, "scope_tier", None) == "project"
+                or bool(getattr(boundary, "project_allowlist", None))
+                or bool(getattr(boundary, "allowed_project_ids", None))
+            )
+        ):
+            return False
         if (
             target_proj_id is not None
             and callable(allows_project_fn)

@@ -18,6 +18,8 @@ import { qk } from '../../api/queryKeys';
 import {
   fetchDocsTree,
   createPage,
+  createWorkspacePage,
+  fetchWorkspaceDocsTree,
   movePage,
   DEFAULT_DOC_MARKDOWN_TEMPLATE,
   type PageTreeNode,
@@ -25,7 +27,9 @@ import {
 import './DocsWorkspaceView.css';
 
 export interface DocsTreeNavProps {
-  projectKey: string;
+  projectKey?: string | undefined;
+  /** 'workspace' targets workspace-level docs (project_id IS NULL); default 'project'. */
+  scope?: 'project' | 'workspace' | undefined;
   activePageId?: string | undefined;
   readOnly?: boolean | undefined;
   onSelectPage: (pageId: string) => void;
@@ -76,13 +80,16 @@ export function getDescendantIds(node: PageTreeNode): Set<string> {
 }
 
 export function DocsTreeNav({
-  projectKey,
+  projectKey = '',
+  scope = 'project',
   activePageId,
   readOnly = false,
   onSelectPage,
   onAnnounce,
 }: DocsTreeNavProps): JSX.Element {
   const queryClient = useQueryClient();
+  const isWorkspace = scope === 'workspace';
+  const treeKey = isWorkspace ? qk.workspaceDocsTree() : qk.docsTree(projectKey);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
@@ -100,8 +107,8 @@ export function DocsTreeNav({
     isLoading,
     isError,
   } = useQuery({
-    queryKey: qk.docsTree(projectKey),
-    queryFn: () => fetchDocsTree(projectKey),
+    queryKey: treeKey,
+    queryFn: () => (isWorkspace ? fetchWorkspaceDocsTree() : fetchDocsTree(projectKey)),
   });
 
   // Automatically expand parent of activePageId on load
@@ -244,14 +251,15 @@ export function DocsTreeNav({
   // Mutations
   const createMutation = useMutation({
     mutationFn: async ({ parentId, title }: { parentId: string | null; title: string }) => {
-      return createPage(projectKey, {
+      const payload = {
         title,
         body_markdown: DEFAULT_DOC_MARKDOWN_TEMPLATE,
         parent_page_id: parentId,
-      });
+      };
+      return isWorkspace ? createWorkspacePage(payload) : createPage(projectKey, payload);
     },
     onSuccess: (newPage) => {
-      void queryClient.invalidateQueries({ queryKey: qk.docsTree(projectKey) });
+      void queryClient.invalidateQueries({ queryKey: treeKey });
       setCreatingParentId(undefined);
       setNewPageTitle('');
       setErrorMessage(null);
@@ -272,7 +280,7 @@ export function DocsTreeNav({
       });
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: qk.docsTree(projectKey) });
+      void queryClient.invalidateQueries({ queryKey: treeKey });
       setMovingNode(null);
       setSelectedMoveTargetId(null);
       setErrorMessage(null);

@@ -179,6 +179,8 @@ describe('AppShell', () => {
     expect(computeCurrentSection('/drafts')).toBe('Drafts');
     expect(computeCurrentSection('/your-work')).toBe('Your Work');
     expect(computeCurrentSection('/stickies')).toBe('Stickies');
+    expect(computeCurrentSection('/wiki')).toBe('Wiki');
+    expect(computeCurrentSection('/wiki/page-1')).toBe('Wiki');
     expect(computeCurrentSection('/workspaces/settings/ai')).toBe('AI Providers');
     expect(computeCurrentSection('/workspaces/settings/agents')).toBe('Autonomous Agents');
     expect(computeCurrentSection('/workspaces/settings')).toBe('Workspace Settings');

@@ -687,4 +687,30 @@ This is a breathable technical description.
       '```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n',
     );
   });
+
+  it('KAN-578: hides the formatting toolbar when readOnly and shows it when editable', () => {
+    const { unmount } = render(
+      <MarkdownEditor
+        surface="doc"
+        value={SAMPLE_MARKDOWN}
+        onChange={vi.fn()}
+        ariaLabel="Read only"
+        testId="ro-editor"
+        readOnly
+      />,
+    );
+    expect(screen.queryByTestId('ro-editor-toolbar')).toBeNull();
+    unmount();
+
+    render(
+      <MarkdownEditor
+        surface="doc"
+        value={SAMPLE_MARKDOWN}
+        onChange={vi.fn()}
+        ariaLabel="Editable"
+        testId="rw-editor"
+      />,
+    );
+    expect(screen.getByTestId('rw-editor-toolbar')).toBeDefined();
+  });
 });

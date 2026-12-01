@@ -138,6 +138,9 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
   if (pathname.includes('/modules')) {
     return 'Modules';
   }
+  if (pathname === '/wiki' || pathname.startsWith('/wiki/')) {
+    return 'Wiki';
+  }
   if (pathname.includes('/docs')) {
     return 'Docs';
   }

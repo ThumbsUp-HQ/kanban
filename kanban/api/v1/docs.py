@@ -73,6 +73,40 @@ async def get_doc_tree(
 
 
 @router.get(
+    "/workspaces/docs/tree",
+    response_model=list[PageTreeNode],
+    summary="Get workspace page tree",
+)
+async def get_workspace_docs_tree(
+    caller: Caller,
+    session: Session,
+) -> list[PageTreeNode]:
+    """Retrieve the hierarchical page tree of workspace-level docs (project_id IS NULL)."""
+    async with timing_floor(floor_ms=25.0):
+        return await svc.get_workspace_docs_tree(session, caller)
+
+
+@router.post(
+    "/workspaces/docs/pages",
+    status_code=201,
+    response_model=PageResponse,
+    summary="Create page in the workspace wiki",
+)
+async def create_workspace_page(
+    body: PageCreate,
+    caller: Caller,
+    session: Session,
+    response: Response,
+) -> PageResponse:
+    """Create a workspace-level page, auto-creating the default root doc if none exists."""
+    async with timing_floor(floor_ms=25.0):
+        result, etag = await svc.create_workspace_page(session, caller, body)
+    response.headers["ETag"] = etag
+    response.headers["Location"] = f"/api/v1/pages/{result.canonical_key}"
+    return result
+
+
+@router.get(
     "/projects/{project_ref}/docs/tree",
     response_model=list[PageTreeNode],
     summary="Get project page tree",

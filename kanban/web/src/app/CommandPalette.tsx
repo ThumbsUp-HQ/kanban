@@ -269,6 +269,15 @@ export function CommandPalette({
         },
       },
       {
+        id: 'nav-workspace-wiki',
+        title: 'Go to Workspace Wiki',
+        icon: '📚',
+        category: 'navigation',
+        onSelect: () => {
+          void navigate('/wiki');
+        },
+      },
+      {
         id: 'nav-project-settings',
         title: 'Go to Project Settings',
         icon: '⚙️',

@@ -4,7 +4,7 @@
     "title": "\ud83d\udc4dkanban API",
     "version": "0.2.2432",
     "x-build-commit": "fa4fb65a6c43",
-    "x-openapi-bundle-hash": "746236b530a3347942aa167e805f2bf5e0284416b17a9bfd7710c091bed8a46b"
+    "x-openapi-bundle-hash": "9cf17a66aad00eda51761236716519651cd404b57149b3edb0ff958a6cda8e95"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -10238,6 +10238,111 @@
         "security": [
           {
             "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/docs/tree": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "summary": "Get workspace page tree",
+        "description": "Retrieve the hierarchical page tree of workspace-level docs (project_id IS NULL).",
+        "operationId": "get_workspace_docs_tree_api_v1_workspaces_docs_tree_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PageTreeNode"
+                  },
+                  "type": "array",
+                  "title": "Response Get Workspace Docs Tree Api V1 Workspaces Docs Tree Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/docs/pages": {
+      "post": {
+        "tags": [
+          "docs"
+        ],
+        "summary": "Create page in the workspace wiki",
+        "description": "Create a workspace-level page, auto-creating the default root doc if none exists.",
+        "operationId": "create_workspace_page_api_v1_workspaces_docs_pages_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": [],
+            "CsrfHeaderAuth": []
           },
           {
             "BearerTokenAuth": []

@@ -21,7 +21,8 @@ import './DocsWorkspaceView.css';
 
 export interface PageEditorPaneProps {
   pageId: string;
-  projectKey: string;
+  projectKey?: string | undefined;
+  scope?: 'project' | 'workspace' | undefined;
   readOnly?: boolean | undefined;
   onToggleRail?: (() => void) | undefined;
   onOpenHistory?: (() => void) | undefined;
@@ -33,7 +34,8 @@ export interface PageEditorPaneProps {
 interface InnerEditorFormProps {
   page: PageResponse;
   pageId: string;
-  projectKey: string;
+  projectKey?: string | undefined;
+  scope?: 'project' | 'workspace' | undefined;
   readOnly?: boolean | undefined;
   onToggleRail?: (() => void) | undefined;
   onOpenHistory?: (() => void) | undefined;
@@ -46,7 +48,8 @@ interface InnerEditorFormProps {
 function InnerEditorForm({
   page,
   pageId,
-  projectKey,
+  projectKey = '',
+  scope = 'project',
   readOnly = false,
   onToggleRail,
   onOpenHistory,
@@ -96,7 +99,9 @@ function InnerEditorForm({
       setConflictRemoteVersion(null);
       setValidationError(null);
       void queryClient.setQueryData(qk.page(pageId), updatedPage);
-      void queryClient.invalidateQueries({ queryKey: qk.docsTree(projectKey) });
+      void queryClient.invalidateQueries({
+        queryKey: scope === 'workspace' ? qk.workspaceDocsTree() : qk.docsTree(projectKey),
+      });
       onAnnounce?.(`Saved v${String(updatedPage.version_seq)}`);
     },
     onError: (err: unknown) => {
@@ -421,7 +426,8 @@ function InnerEditorForm({
 
 export function PageEditorPane({
   pageId,
-  projectKey,
+  projectKey = '',
+  scope = 'project',
   readOnly = false,
   onToggleRail,
   onOpenHistory,
@@ -469,6 +475,7 @@ export function PageEditorPane({
       page={page}
       pageId={pageId}
       projectKey={projectKey}
+      scope={scope}
       readOnly={readOnly}
       onToggleRail={onToggleRail}
       onOpenHistory={onOpenHistory}

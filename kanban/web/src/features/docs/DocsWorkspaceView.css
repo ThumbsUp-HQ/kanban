@@ -1144,6 +1144,21 @@
     display: flex;
   }
 
+  .docs-metadata-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 16px;
+  }
+
+  .docs-breadcrumbs {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .docs-metadata-bar__actions {
+    gap: 8px;
+  }
+
   .docs-center-pane {
     flex: 1 1 auto;
     width: 100%;

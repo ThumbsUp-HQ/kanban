@@ -284,6 +284,8 @@ describe('Sidebar', () => {
       { path: '/drafts', name: 'Drafts' },
       { path: '/your-work', name: 'Your work' },
       { path: '/stickies', name: 'Stickies' },
+      { path: '/wiki', name: 'Wiki' },
+      { path: '/wiki/page-1', name: 'Wiki' },
       { path: '/projects/KAN/cycles', name: 'Cycles' },
       { path: '/projects/KAN/modules', name: 'Modules' },
       { path: '/projects/KAN/docs', name: 'Docs' },
@@ -2314,5 +2316,22 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByTestId('sidebar-project-dropdown-create-btn'));
     expect(screen.getByTestId('create-project-modal')).toBeDefined();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('Sidebar workspace wiki link (KAN-578)', () => {
+  it('renders the Wiki link directly after Stickies pointing to /wiki', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar projectKey="KAN" projectName="kanban" modulesEnabled={true} />
+      </MemoryRouter>,
+    );
+    const wiki = screen.getByTestId('sidebar-workspace-wiki');
+    expect(wiki.getAttribute('href')).toBe('/wiki');
+    expect(wiki.textContent).toContain('Wiki');
+    expect(wiki.textContent).toContain('📚');
+    const stickies = screen.getByRole('link', { name: /Stickies/ });
+    expect(stickies.closest('li')?.nextElementSibling?.contains(wiki)).toBe(true);
+    expect(wiki.getAttribute('aria-current')).toBeNull();
   });
 });

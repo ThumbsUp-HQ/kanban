@@ -180,6 +180,20 @@ export async function fetchDocsTree(projectKey: string): Promise<PageTreeNode[]>
   }
 }
 
+export async function fetchWorkspaceDocsTree(): Promise<PageTreeNode[]> {
+  return typedFetch<PageTreeNode[]>('GET', '/api/v1/workspaces/docs/tree');
+}
+
+export async function createWorkspacePage(payload: {
+  title: string;
+  body_markdown?: string;
+  parent_page_id?: string | null;
+}): Promise<PageResponse> {
+  return typedFetch<PageResponse>('POST', '/api/v1/workspaces/docs/pages', {
+    body: payload,
+  });
+}
+
 export async function fetchPage(pageId: string): Promise<PageResponse> {
   return typedFetch<PageResponse>('GET', '/api/v1/pages/{page_ref}', {
     params: { page_ref: pageId },

@@ -566,103 +566,105 @@ export function MarkdownEditor({
       data-testid={testId}
     >
       {/* Rich Markdown Formatting Toolbar */}
-      <div
-        className="kb-editor__toolbar"
-        role="toolbar"
-        aria-label="Markdown formatting"
-        data-testid={`${testId}-toolbar`}
-      >
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Bold text"
-          title="Bold (Cmd+B)"
-          onClick={handleToolbarBold}
-          data-testid={`${testId}-tool-bold`}
+      {!readOnly && (
+        <div
+          className="kb-editor__toolbar"
+          role="toolbar"
+          aria-label="Markdown formatting"
+          data-testid={`${testId}-toolbar`}
         >
-          <strong>B</strong>
-        </button>
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Italic text"
-          title="Italic (Cmd+I)"
-          onClick={handleToolbarItalic}
-          data-testid={`${testId}-tool-italic`}
-        >
-          <em>I</em>
-        </button>
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Insert code"
-          title="Code (Cmd+`)"
-          onClick={handleToolbarCode}
-          data-testid={`${testId}-tool-code`}
-        >
-          <code>&lt;/&gt;</code>
-        </button>
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Insert link"
-          title="Link"
-          onClick={handleToolbarLink}
-          data-testid={`${testId}-tool-link`}
-        >
-          🔗
-        </button>
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Insert tasklist"
-          title="Tasklist (- [ ] )"
-          onClick={handleToolbarTasklist}
-          data-testid={`${testId}-tool-tasklist`}
-        >
-          ☑
-        </button>
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Insert Mermaid diagram"
-          title="Mermaid diagram"
-          onClick={handleToolbarMermaid}
-          data-testid={`${testId}-tool-mermaid`}
-        >
-          📊
-        </button>
-        <button
-          type="button"
-          className="kb-editor__tool-btn"
-          aria-label="Attach media or SVG"
-          title="Attach media, SVG, or PDF (<=25MB)"
-          onClick={handleTriggerMediaUpload}
-          data-testid={`${testId}-tool-media`}
-        >
-          📎
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*,.svg,.pdf,application/pdf"
-          tabIndex={-1}
-          aria-hidden="true"
-          className="kb-editor__file-input"
-          onChange={(e) => { void handleFileSelected(e); }}
-          data-testid={`${testId}-file-input`}
-        />
-        <button
-          type="button"
-          className={`kb-editor__tool-btn kb-editor__tool-btn--raw${isRawMode ? ' is-active' : ''}`}
-          aria-label="Raw markdown source view"
-          title="Raw markdown source view (Cmd/Ctrl+Shift+M)"
-          onClick={handleToggleRaw}
-          data-testid={`${testId}-tool-raw`}
-        >
-          📝
-        </button>
-      </div>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Bold text"
+            title="Bold (Cmd+B)"
+            onClick={handleToolbarBold}
+            data-testid={`${testId}-tool-bold`}
+          >
+            <strong>B</strong>
+          </button>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Italic text"
+            title="Italic (Cmd+I)"
+            onClick={handleToolbarItalic}
+            data-testid={`${testId}-tool-italic`}
+          >
+            <em>I</em>
+          </button>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Insert code"
+            title="Code (Cmd+`)"
+            onClick={handleToolbarCode}
+            data-testid={`${testId}-tool-code`}
+          >
+            <code>&lt;/&gt;</code>
+          </button>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Insert link"
+            title="Link"
+            onClick={handleToolbarLink}
+            data-testid={`${testId}-tool-link`}
+          >
+            🔗
+          </button>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Insert tasklist"
+            title="Tasklist (- [ ] )"
+            onClick={handleToolbarTasklist}
+            data-testid={`${testId}-tool-tasklist`}
+          >
+            ☑
+          </button>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Insert Mermaid diagram"
+            title="Mermaid diagram"
+            onClick={handleToolbarMermaid}
+            data-testid={`${testId}-tool-mermaid`}
+          >
+            📊
+          </button>
+          <button
+            type="button"
+            className="kb-editor__tool-btn"
+            aria-label="Attach media or SVG"
+            title="Attach media, SVG, or PDF (<=25MB)"
+            onClick={handleTriggerMediaUpload}
+            data-testid={`${testId}-tool-media`}
+          >
+            📎
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,.svg,.pdf,application/pdf"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="kb-editor__file-input"
+            onChange={(e) => { void handleFileSelected(e); }}
+            data-testid={`${testId}-file-input`}
+          />
+          <button
+            type="button"
+            className={`kb-editor__tool-btn kb-editor__tool-btn--raw${isRawMode ? ' is-active' : ''}`}
+            aria-label="Raw markdown source view"
+            title="Raw markdown source view (Cmd/Ctrl+Shift+M)"
+            onClick={handleToggleRaw}
+            data-testid={`${testId}-tool-raw`}
+          >
+            📝
+          </button>
+        </div>
+      )}
 
       {/* 📝 Raw Markdown Source View Pill */}
       <div
