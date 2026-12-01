@@ -205,9 +205,7 @@ async def get_issue_gate_transcript(
 ) -> GateTranscriptResponse:
     """Return full scrubbed gate transcript scoped to an issue."""
     async with timing_floor(floor_ms=25.0):
-        result = await get_gate_transcript(
-            session, caller, execution_id, issue_ref=issue_ref
-        )
+        result = await get_gate_transcript(session, caller, execution_id, issue_ref=issue_ref)
     response.headers["Cache-Control"] = "private, no-store"
     return result
 

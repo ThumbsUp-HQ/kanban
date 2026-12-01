@@ -26,6 +26,14 @@ __all__ = [
 ]
 
 
+def _hub_tool_events(hub: object, job_id: str) -> list[dict[str, Any]]:
+    """Return buffered tool events for ``job_id``; ``[]`` when the hub lacks the getter."""
+    getter = getattr(hub, "get_job_tool_events", None)
+    if getter is None:
+        return []
+    return list(getter(job_id))
+
+
 class RemoteRunnerHarness(Harness):
     """Transition gate execution harness delegating work to remote runner hosts."""
 
@@ -190,7 +198,7 @@ class RemoteRunnerHarness(Harness):
                 )
         except Exception as exc:
             if collector is not None:
-                for ev in self.hub.get_job_tool_events(job_id):
+                for ev in _hub_tool_events(self.hub, job_id):
                     collector.record_tool_call(
                         call_id=str(ev.get("call_id") or f"remote-{len(collector.tool_calls)}"),
                         turn_index=int(ev.get("turn_index") or 0),
@@ -209,7 +217,7 @@ class RemoteRunnerHarness(Harness):
             raise
 
         if collector is not None:
-            for ev in self.hub.get_job_tool_events(job_id):
+            for ev in _hub_tool_events(self.hub, job_id):
                 collector.record_tool_call(
                     call_id=str(ev.get("call_id") or f"remote-{len(collector.tool_calls)}"),
                     turn_index=int(ev.get("turn_index") or 0),

@@ -33,7 +33,7 @@ interface SafeMarkdownPreviewProps {
   readonly suppressRawHtml?: boolean;
 }
 
-interface MdastNode {
+export interface MdastNode {
   type: string;
   value?: string;
   children?: MdastNode[];
@@ -96,7 +96,7 @@ function stripTagsToText(raw: string): string {
     .trim();
 }
 
-interface RenderContext {
+export interface RenderContext {
   blockIdx: number;
   svgIdx: number;
   disableMedia: boolean;
@@ -109,7 +109,7 @@ interface InlineOptions {
   readonly suppressRawHtml?: boolean;
 }
 
-function renderInlineNodes(
+export function renderInlineNodes(
   nodes: MdastNode[] | undefined,
   keyPrefix: string,
   options?: InlineOptions,
@@ -525,7 +525,7 @@ function renderSingleHtmlDetails(rawHtml: string, keyPrefix: string): JSX.Elemen
   );
 }
 
-function renderBlockNodes(
+export function renderBlockNodes(
   nodes: MdastNode[],
   ctx: RenderContext,
   scopePrefix = '',

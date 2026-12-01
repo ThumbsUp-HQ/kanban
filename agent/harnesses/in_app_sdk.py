@@ -849,9 +849,7 @@ class InAppSdkHarness:
                     ctx.transcript_collector.record_message("system", system_prompt, turn_index=0)
                     ctx.transcript_collector.record_message("user", user_message, turn_index=0)
                     ctx.transcript_collector.add_tokens(p_tok, c_tok)
-                    ctx.transcript_collector.record_message(
-                        "assistant", raw_json_s, turn_index=1
-                    )
+                    ctx.transcript_collector.record_message("assistant", raw_json_s, turn_index=1)
 
             actual_tokens = p_tok + c_tok
             if reservation is not None and budget_enforcer is not None:

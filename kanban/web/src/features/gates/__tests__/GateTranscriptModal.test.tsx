@@ -123,6 +123,62 @@ describe('GateTranscriptModal', () => {
     window.removeEventListener('keydown', drawerEscapeSpy);
   });
 
+  it('KAN-580 branch coverage: ignores late fetch results after unmount (resolve and reject)', async () => {
+    let resolveFn: (v: GateTranscriptData) => void = () => undefined;
+    let rejectFn: (e: unknown) => void = () => undefined;
+    vi.mocked(apiClient.get).mockReturnValueOnce(
+      new Promise((res) => {
+        resolveFn = res;
+      })
+    );
+    const a = render(<GateTranscriptModal executionId="late-1" issueKey="KAN-580" onClose={vi.fn()} />);
+    a.unmount();
+    resolveFn(SAMPLE_TRANSCRIPT);
+    vi.mocked(apiClient.get).mockReturnValueOnce(
+      new Promise((_res, rej) => {
+        rejectFn = rej;
+      })
+    );
+    const b = render(<GateTranscriptModal executionId="late-2" issueKey="KAN-580" onClose={vi.fn()} />);
+    b.unmount();
+    rejectFn(new Error('late'));
+    await Promise.resolve();
+    expect(screen.queryByTestId('gate-transcript-error')).toBeNull();
+  });
+
+  it('KAN-580 branch coverage: omits Tokens row when both token counts are null and restores focus', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      ...SAMPLE_TRANSCRIPT,
+      prompt_tokens: null,
+      completion_tokens: null,
+    });
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const { unmount } = render(
+      <GateTranscriptModal executionId="exec-nulltok" issueKey="KAN-580" onClose={vi.fn()} />
+    );
+    await waitFor(() => {
+      expect(screen.queryByText('Tokens')).toBeNull();
+      expect(screen.getByTestId('gate-transcript-modal')).toBeTruthy();
+    });
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
+  it('KAN-580 branch coverage: renders only prompt tokens with 0 fallback for null completion', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      ...SAMPLE_TRANSCRIPT,
+      prompt_tokens: 7,
+      completion_tokens: null,
+    });
+    render(<GateTranscriptModal executionId="exec-halftok" issueKey="KAN-580" onClose={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getByText(/7 in \/ 0 out/)).toBeTruthy();
+    });
+  });
+
   it('renders error state on 404', async () => {
     vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('Gate transcript not found'));
     render(<GateTranscriptModal executionId="missing-id" issueKey="KAN-580" onClose={vi.fn()} />);
@@ -454,22 +510,188 @@ describe('ActivityEventRow gate events and transcript links', () => {
     window.removeEventListener('kb:open-gate-transcript', listener);
   });
 
-  it.each(['GATE_CANCELLED', 'HOOK_FAIL_OPEN_WARN'])(
-    'renders %s without crashing',
-    (evt) => {
-      const item: ActivityItem = {
-        id: `ev-${evt}`,
-        category: 'AGENT_GATE',
-        event_type: evt,
-        actor: { type: 'AGENT', display_name: 'Gate Runner' },
-        created_at: '2026-11-30T20:00:00Z',
-        payload: {
-          hook_name: 'Gate Runner',
-          execution_id: 'exec-ev-1',
+    it.each(['GATE_CANCELLED', 'HOOK_FAIL_OPEN_WARN', 'GATE_FAIL_OPEN_WARN'])(
+      'renders %s without crashing',
+      (evt) => {
+        const item: ActivityItem = {
+          id: `ev-${evt}`,
+          category: 'AGENT_GATE',
+          event_type: evt,
+          actor: { type: 'AGENT', display_name: 'Gate Runner' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: {
+            hook_name: 'Gate Runner',
+            execution_id: 'exec-ev-1',
+          },
+        };
+        render(<ActivityEventRow item={item} />);
+        expect(screen.getByTestId('history-row')).toBeTruthy();
+      }
+    );
+
+    it('KAN-580 branch coverage: covers fallback labels, SDK harness variants, pill/row event dispatch, and modal non-Escape/token branches', async () => {
+      // ActivityEventRow fallback hook_name & timeout error variants + GATE_PENDING SDK variants
+      const variants: ActivityItem[] = [
+        {
+          id: 'ev-to-empty',
+          category: 'AGENT_GATE',
+          event_type: 'GATE_TIMED_OUT',
+          actor: { type: 'AGENT', display_name: 'Gate' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: {},
         },
+        {
+          id: 'ev-to-err',
+          category: 'AGENT_GATE',
+          event_type: 'GATE_TIMED_OUT',
+          actor: { type: 'AGENT', display_name: 'Gate' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: { error: 'CUSTOM_TIMEOUT' },
+        },
+        {
+          id: 'ev-warn-empty',
+          category: 'AGENT_GATE',
+          event_type: 'GATE_FAIL_OPEN_WARN',
+          actor: { type: 'AGENT', display_name: 'Gate' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: {},
+        },
+        {
+          id: 'ev-pend-formatted',
+          category: 'AGENT_GATE',
+          event_type: 'GATE_PENDING',
+          actor: { type: 'AGENT', display_name: 'Gate' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: { harness_label: 'in_app_sdk (gemini/2.5-flash)' },
+        },
+        {
+          id: 'ev-pend-sdk',
+          category: 'AGENT_GATE',
+          event_type: 'GATE_PENDING',
+          actor: { type: 'AGENT', display_name: 'Gate' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: { harness_label: 'sdk' },
+        },
+        {
+          id: 'ev-pend-custom-sdk',
+          category: 'AGENT_GATE',
+          event_type: 'GATE_PENDING',
+          actor: { type: 'AGENT', display_name: 'Gate' },
+          created_at: '2026-11-30T20:00:00Z',
+          payload: { harness_label: 'custom_sdk', harness_kind: 'in_app_sdk' },
+        },
+      ];
+      for (const v of variants) {
+        const { unmount } = render(<ActivityEventRow item={v} />);
+        expect(formatEventSummary(v)).toBeTruthy();
+        unmount();
+      }
+
+      // GateActivityRow redacted fallback + custom event dispatch + GATE_TIMED_OUT empty payload
+      const listener = vi.fn();
+      window.addEventListener('kb:open-gate-transcript', listener);
+      const redactedApproved: GateActivityItem = {
+        id: 'gar-redacted',
+        category: 'AGENT_GATE',
+        event_type: 'GATE_APPROVED',
+        actor: { type: 'USER', redacted: true },
+        created_at: '2026-11-30T20:00:00Z',
+        payload: { execution_id: 'exec-gar-1' },
       };
-      render(<ActivityEventRow item={item} />);
-      expect(screen.getByTestId('history-row')).toBeTruthy();
-    }
-  );
-});
+      const { rerender: rerenderGar, unmount: unmountGar } = render(
+        <GateActivityRow item={redactedApproved} />
+      );
+      fireEvent.click(screen.getByTestId('view-transcript-btn-gar-redacted'));
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      rerenderGar(
+        <GateActivityRow
+          item={{
+            id: 'gar-to-empty',
+            category: 'AGENT_GATE',
+            event_type: 'GATE_TIMED_OUT',
+            actor: { type: 'AGENT', display_name: 'Gate' },
+            created_at: '2026-11-30T20:00:00Z',
+            payload: {},
+          }}
+        />
+      );
+      expect(screen.getByTestId('gate-activity-timed-out-gar-to-empty')).toBeTruthy();
+      unmountGar();
+
+      // GateStatusPill: pending without issueKey + repeated visibility hidden + approved/rejected without onOpenTranscript
+      const onCancel = vi.fn();
+      const { unmount: unmountPend } = render(
+        <GateStatusPill
+          status="pending"
+          canCancel
+          onCancelGate={onCancel}
+          pendingGate={{
+            hook_name: 'Reality Checker',
+            agent_slug: 'reality-checker',
+            harness_label: 'cli: agy -p',
+            execution_id: 'exec-pend-1',
+            started_at: '2026-11-30T20:00:00Z',
+          }}
+        />
+      );
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      document.dispatchEvent(new Event('visibilitychange'));
+      fireEvent.click(screen.getByTestId('gate-pending-pill'));
+      fireEvent.click(screen.getByTestId('cancel-gate-button'));
+      expect(onCancel).toHaveBeenCalledWith('exec-pend-1');
+      unmountPend();
+
+      const { unmount: unmountRej } = render(
+        <GateStatusPill
+          status="rejected"
+          latestVerdict={{
+            decision: 'reject',
+            hook_name: 'Reality Checker',
+            execution_id: 'exec-pill-rej',
+          }}
+        />
+      );
+      fireEvent.click(screen.getByTestId('gate-vetoed-pill'));
+      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+      unmountRej();
+
+      const { unmount: unmountApp } = render(
+        <GateStatusPill
+          status="approved"
+          latestVerdict={{
+            decision: 'approve',
+            hook_name: 'Reality Checker',
+            execution_id: 'exec-pill-app',
+          }}
+        />
+      );
+      fireEvent.click(screen.getByTestId('gate-approved-pill'));
+      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+      expect(listener).toHaveBeenCalledTimes(3);
+      unmountApp();
+      window.removeEventListener('kb:open-gate-transcript', listener);
+
+      // GateTranscriptModal: null activeElement, non-Escape keydown, null prompt_tokens with completion_tokens
+      const activeSpy = vi.spyOn(document, 'activeElement', 'get').mockReturnValueOnce(null);
+      const onCloseModal = vi.fn();
+      vi.mocked(apiClient.get).mockResolvedValueOnce({
+        ...SAMPLE_TRANSCRIPT,
+        prompt_tokens: null,
+        completion_tokens: 12,
+      });
+      const { unmount: unmountModal } = render(
+        <GateTranscriptModal executionId="exec-comp-only" issueKey="KAN-580" onClose={onCloseModal} />
+      );
+      await waitFor(() => {
+        expect(screen.getByText(/0 in \/ 12 out/)).toBeTruthy();
+      });
+      fireEvent.keyDown(window, { key: 'Enter' });
+      expect(onCloseModal).not.toHaveBeenCalled();
+      unmountModal();
+      activeSpy.mockRestore();
+    });
+  });

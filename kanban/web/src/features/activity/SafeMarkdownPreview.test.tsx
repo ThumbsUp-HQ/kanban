@@ -6,7 +6,11 @@ import {
   registerCommentBodyRenderer,
   getCommentBodyRenderer,
   renderInlineContent,
+  renderInlineNodes,
+  renderBlockNodes,
   isSafeUrl,
+  type MdastNode,
+  type RenderContext,
 } from './SafeMarkdownPreview';
 
 describe('SafeMarkdownPreview', () => {
@@ -424,6 +428,213 @@ describe('SafeMarkdownPreview', () => {
       expect(container.querySelector('[data-testid="mermaid-block"]')).toBeNull();
       // PDF link renders as plain safe anchor when disableMedia is true
       expect(container.querySelector('a[href="attachment://att_1"]')).not.toBeNull();
+    });
+
+    it('KAN-579 branch coverage: renders a mixed GFM corpus without unsafe DOM', () => {
+      const md = [
+        '# Heading **bold** *em* ~~del~~ `code`',
+        '',
+        '<!-- hidden comment -->',
+        'line one<br>line two <br/> inline <b>html</b> tail',
+        '',
+        '![alt text](https://example.com/a.png "title") and ![](blob:abc)',
+        '',
+        '[ref link][r1] and [titled](https://example.com "Tip") and [empty]() and [mail](mailto:a@b.co)',
+        '',
+        '[r1]: https://example.com/ref',
+        '',
+        '- [x] done',
+        '- [ ] todo',
+        '  - nested',
+        '',
+        '3. three',
+        '4. four',
+        '',
+        '> quote **inner**',
+        '> > deeper',
+        '',
+        '---',
+        '',
+        '| A | B |',
+        '| - | - |',
+        '| `x` | [l](/api/x) |',
+        '',
+        '```ts',
+        'const a = 1;',
+        '```',
+        '',
+        '    indented code',
+        '',
+        'Footnote[^1] and https://auto.link/path.',
+        '',
+        '[^1]: the note',
+        '',
+        '<div>block html</div>',
+        '',
+        '<script>',
+        'alert(1)',
+        '</script>',
+        '',
+        '[bad](data:text/html;base64,AA) [rel](#frag) [abs](/docs/x)',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      expect(container.querySelector('script')).toBeNull();
+      expect(container.querySelector('a[href^="data:"]')).toBeNull();
+      expect(container.textContent).toContain('line two');
+      const { container: c2 } = render(
+        <SafeMarkdownPreview markdown={md} disableMedia suppressRawHtml />,
+      );
+      expect(c2.querySelector('script')).toBeNull();
+      expect(c2.querySelector('div')).not.toBeNull();
+    });
+
+    it('KAN-579 branch coverage: details blocks, PDF cards, nested lists and gate-link clicks', () => {
+      const md = [
+        '<details open><summary>Open <b>sum</b></summary>inner one</details>',
+        '',
+        '<details><summary></summary>no summary text</details>',
+        '',
+        '<details>',
+        '<summary>Multi</summary>',
+        '',
+        'body para',
+        '',
+        '<details>',
+        '<summary>Nested</summary>',
+        '',
+        'deep',
+        '',
+        '</details>',
+        '',
+        '</details>',
+        '',
+        '<details>',
+        '',
+        '<summary>Later summary</summary>',
+        '',
+        'x',
+        '',
+        '</details>',
+        '',
+        '<details>',
+        '',
+        'unterminated body',
+        '',
+        '[manual.pdf](attachment://att_9) [](attachment://att_10.pdf) [doc](/x/attachments/y/file.pdf)',
+        '',
+        '1. one',
+        '   - sub a',
+        '   - sub b',
+        '2. two',
+        '',
+        '- loose',
+        '',
+        '- items',
+        '',
+        '[go](?gateTranscript=exec-1)',
+        '',
+        '```mermaid',
+        'graph TD; A-->B',
+        '```',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      expect(container.querySelectorAll('details').length).toBeGreaterThanOrEqual(3);
+      const link = container.querySelector('a[href="?gateTranscript=exec-1"]');
+      expect(link).not.toBeNull();
+      const pop = vi.fn();
+      window.addEventListener('popstate', pop);
+      link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(pop).toHaveBeenCalled();
+      window.removeEventListener('popstate', pop);
+      const { container: c2 } = render(
+        <SafeMarkdownPreview markdown={md} disableMedia suppressRawHtml />,
+      );
+      expect(c2.querySelector('script')).toBeNull();
+    });
+
+    it('KAN-579 branch coverage: nested link children, path gateTranscript click, disabled image paragraph, and sparse MDAST nodes', () => {
+      const md = [
+        '[![img-alt](https://example.com/a.png)](https://example.com) and [**bold**](https://example.com) and [](javascript:alert(1))',
+        '',
+        '[/issues/KAN-1?gateTranscript=exec-2](/issues/KAN-1?gateTranscript=exec-2)',
+        '',
+        '<details>',
+        '',
+        '<div>not a summary</div>',
+        '',
+        '</details>',
+      ].join('\n');
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+      const pathGateLink = container.querySelector('a[href="/issues/KAN-1?gateTranscript=exec-2"]');
+      expect(pathGateLink).not.toBeNull();
+      const pop = vi.fn();
+      window.addEventListener('popstate', pop);
+      pathGateLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(pop).toHaveBeenCalled();
+      window.removeEventListener('popstate', pop);
+
+      // Image-only paragraph with disableMedia produces empty inline content (skip empty <p>)
+      const { container: imgDisabled } = render(
+        <SafeMarkdownPreview markdown="![pic](https://example.com/a.png)" disableMedia />,
+      );
+      expect(imgDisabled.querySelector('p')).toBeNull();
+
+      // Defensive sparse/partial MDAST node shapes (optional value/children/align/depth omitted)
+      expect(renderInlineNodes(undefined, 'empty')).toEqual([]);
+      const inlineSparse = renderInlineNodes(
+        [
+          { type: 'html' },
+          { type: 'text' },
+          { type: 'inlineCode' },
+          { type: 'image' },
+          { type: 'link' },
+          { type: 'unknownInline', value: 'raw-val' },
+          { type: 'unknownEmpty' },
+        ],
+        'sp',
+        { suppressRawHtml: false },
+      );
+      expect(inlineSparse.length).toBeGreaterThan(0);
+
+      const inlineSuppressed = renderInlineNodes(
+        [{ type: 'html' }],
+        'sup',
+        { suppressRawHtml: true },
+      );
+      expect(inlineSuppressed).toEqual([]);
+
+      const ctx: RenderContext = {
+        blockIdx: 0,
+        svgIdx: 0,
+        disableMedia: false,
+        suppressRawHtml: false,
+      };
+      const sparseBlocks: MdastNode[] = [
+        undefined as unknown as MdastNode,
+        { type: 'heading' },
+        { type: 'blockquote' },
+        { type: 'list', children: [{}] as MdastNode[] },
+        { type: 'list' },
+        { type: 'table' },
+        {
+          type: 'table',
+          children: [{ type: 'tableRow' }, { type: 'tableRow' }],
+        },
+        { type: 'code' },
+        { type: 'html' },
+        {
+          type: 'html',
+          value: '<details>',
+        },
+        { type: 'html' },
+        { type: 'html', value: '</details>' },
+        { type: 'html', value: '<details>' },
+        undefined as unknown as MdastNode,
+        { type: 'html', value: '</details>' },
+        { type: 'unknownBlock' },
+      ];
+      const renderedSparse = renderBlockNodes(sparseBlocks, ctx);
+      expect(renderedSparse.length).toBeGreaterThan(0);
     });
   });
 });

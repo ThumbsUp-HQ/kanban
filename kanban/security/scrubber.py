@@ -382,8 +382,7 @@ def contains_lone_surrogates(value: Any) -> bool:  # noqa: ANN401
         return bool(_RE_LONE_SURROGATE.search(value))
     if isinstance(value, dict):
         return any(
-            contains_lone_surrogates(k) or contains_lone_surrogates(v)
-            for k, v in value.items()
+            contains_lone_surrogates(k) or contains_lone_surrogates(v) for k, v in value.items()
         )
     if isinstance(value, (list, tuple)):
         return any(contains_lone_surrogates(item) for item in value)
