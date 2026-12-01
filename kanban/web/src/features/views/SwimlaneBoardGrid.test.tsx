@@ -705,5 +705,78 @@ describe('SwimlaneBoardGrid (KB-P3-40, S6.4 item 2)', () => {
       expect(activeCard?.getAttribute('data-active')).toBeNull();
       expect(activeCard?.getAttribute('aria-current')).toBeNull();
     });
+
+    it('supports forward/reverse flip and onOpenPeek(null) toggle on active swimlane card click and Enter/Space (KAN-581)', () => {
+      const onOpenPeek = vi.fn();
+      const { rerender } = render(
+        <SwimlaneBoardGrid
+          issues={FIXTURE_12_ISSUES}
+          projectKey="KAN"
+          groupBy="state"
+          subGroupBy="priority"
+          modulesEnabled={true}
+          activeKey={null}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+
+      const card = document.querySelector<HTMLElement>('[data-issue-key="KAN-142"]');
+      expect(card).not.toBeNull();
+      if (!card) throw new Error('Expected KAN-142 card');
+      expect(card.getAttribute('aria-expanded')).toBe('false');
+
+      // Inactive card click -> forward flip + onOpenPeek('KAN-142')
+      fireEvent.click(card);
+      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+      expect(card.classList.contains('board-card--flipping-forward')).toBe(true);
+      expect(card.getAttribute('data-flip-direction')).toBe('forward');
+      fireEvent.animationEnd(card);
+      expect(card.classList.contains('board-card--flipping-forward')).toBe(false);
+
+      // Active card click -> reverse flip + onOpenPeek(null)
+      onOpenPeek.mockClear();
+      rerender(
+        <SwimlaneBoardGrid
+          issues={FIXTURE_12_ISSUES}
+          projectKey="KAN"
+          groupBy="state"
+          subGroupBy="priority"
+          modulesEnabled={true}
+          activeKey="KAN-142"
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+      expect(card.getAttribute('aria-expanded')).toBe('true');
+
+      fireEvent.click(card);
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      expect(card.classList.contains('board-card--flipping-reverse')).toBe(true);
+      expect(card.getAttribute('data-flip-direction')).toBe('reverse');
+      fireEvent.animationEnd(card);
+      expect(card.classList.contains('board-card--flipping-reverse')).toBe(false);
+
+      // Enter / Space on active card -> reverse flip + onOpenPeek(null)
+      onOpenPeek.mockClear();
+      fireEvent.keyDown(card, { key: 'Enter' });
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      fireEvent.animationEnd(card);
+
+      onOpenPeek.mockClear();
+      fireEvent.keyDown(card, { key: ' ' });
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+      fireEvent.animationEnd(card);
+
+      // Ctrl/Cmd-click on key anchor preserves new-tab navigation without calling onOpenPeek
+      onOpenPeek.mockClear();
+      const keyAnchor = card.querySelector<HTMLAnchorElement>('.swimlane-card-key');
+      expect(keyAnchor).not.toBeNull();
+      if (!keyAnchor) throw new Error('Expected key anchor');
+      fireEvent.click(keyAnchor, { ctrlKey: true });
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // Unmodified key anchor click toggles peek
+      fireEvent.click(keyAnchor, { button: 0 });
+      expect(onOpenPeek).toHaveBeenCalledWith(null);
+    });
   });
 });

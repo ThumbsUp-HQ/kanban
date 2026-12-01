@@ -3492,5 +3492,33 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
 
       unmount();
     });
+
+    it('clears boardActiveKey and calls propOnOpenPeek(null) when clicking active board card (KAN-581)', async () => {
+      const propOnOpenPeek = vi.fn();
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=board&peek=KAN-142');
+
+      const { unmount } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="board"
+          initialIssues={FIXTURE_12_ISSUES}
+          onOpenPeek={propOnOpenPeek}
+        />,
+      );
+
+      const activeCard = document.querySelector<HTMLElement>('[data-issue-key="KAN-142"]');
+      expect(activeCard).not.toBeNull();
+      if (!activeCard) throw new Error('Expected KAN-142 card');
+      expect(activeCard.classList.contains('board-card--active')).toBe(true);
+
+      fireEvent.click(activeCard);
+
+      expect(propOnOpenPeek).toHaveBeenCalledWith(null);
+      await waitFor(() => {
+        expect(activeCard.classList.contains('board-card--active')).toBe(false);
+      });
+
+      unmount();
+    });
   });
 });

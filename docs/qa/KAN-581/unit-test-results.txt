@@ -1,0 +1,62 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan581-735bf768/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 31ms
+ ✓ src/features/views/useIssueKeyboardMap.test.tsx (13 tests) 246ms
+ ✓ src/features/board/BoardColumn.test.tsx (12 tests) 413ms
+ ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (12 tests) 597ms
+   ✓ BoardCardQuickMove (KAN-384) (12)
+     ✓ 2. BoardView State Transition Wiring (1)
+       ✓ clicking board-card-state-btn opens QuickFieldPopover with workflow states and transitions card 351ms
+ ✓ src/features/board/BoardCard.test.tsx (19 tests) 736ms
+ ✓ src/features/views/SwimlaneBoardGrid.test.tsx (19 tests) 1609ms
+   ✓ SwimlaneBoardGrid (KB-P3-40, S6.4 item 2) (19)
+     ✓ partitions board into 2D grid with Priority swimlanes across State columns (Test Case 1) 489ms
+ ✓ src/features/board/BoardView.test.tsx (23 tests) 1805ms
+ ✓ src/app/routes.test.tsx (42 tests) 6545ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 759ms
+     ✓ renders various project routes, auth routes, and dev story routes 923ms
+     ✓ fetches project metadata and applies modules_enabled 462ms
+   ✓ IssuesWorkspaceRoute (27)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 659ms
+ ✓ src/features/views/viewRegistry.test.tsx (69 tests) 18529ms
+   ✓ viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2) (69)
+     ✓ renders TableView when layout is table 374ms
+     ✓ IssuesWorkspaceRoute: creates a new issue via QuickCreateIssueModal and updates state/priority via field popover 973ms
+     ✓ IssuesWorkspaceRoute: handles multi-select, batch archive, and batch delete in BulkActionBar 897ms
+     ✓ IssuesWorkspaceRoute: filters by Priority, Assignee (unassigned and alice), Cycle, Module, Due Date 2333ms
+     ✓ IssuesWorkspaceRoute: tests state filter Active preset, alice assignee, and select-all 845ms
+     ✓ IssuesWorkspaceRoute: covers batch update state with Shift (todo) and batch update priority with Shift (medium) 382ms
+     ✓ IssuesWorkspaceRoute: tests field popovers for high/low priority and in-progress/backlog state, and / shortcut 423ms
+     ✓ IssuesWorkspaceRoute: covers handleToggleSelect 100 cap and unassigned I shortcut 3144ms
+     ✓ Live Mode API Wiring & Board State Normalization (KANBA-164) (21)
+       ✓ creates, updates, and bulk-operates on issues in live mode via REST endpoints 1007ms
+       ✓ covers live mode optimistic creation with new key, backlog state selection, and wip_hard/wip_soft aliases 332ms
+       ✓ enforces Hard WIP limits on state transition: blocks standard member with snapback, prompts admin for override 363ms
+       ✓ handles live mode patch failure and state fetch failure gracefully 337ms
+       ✓ covers opening, cancelling, and saving custom view via SaveViewModal in IssuesWorkspaceRoute 640ms
+       ✓ covers BulkActionBar batch delete and archive in table layout 386ms
+     ✓ KAN-44 Mobile & Touch View Routing Tests (18)
+       ✓ exercises Swimlane with groupBy=priority, live mode transitions, WIP override, and batch update 468ms
+
+ Test Files  9 passed (9)
+      Tests  216 passed (216)
+   Start at  20:34:25
+   Duration  21.64s (tests 63%, environment 25%, import 8%, transform 3%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   96.94 |     91.8 |   95.08 |   97.72 |                   
+ board             |   99.05 |    95.62 |   97.87 |   99.02 |                   
+  BoardCard.tsx    |   98.73 |    94.73 |   96.87 |   98.68 | 210,303           
+  BoardColumn.tsx  |     100 |      100 |     100 |     100 |                   
+ views             |   96.58 |    90.95 |   94.57 |   97.48 |                   
+  ...BoardGrid.tsx |   97.25 |    91.86 |   97.72 |   96.84 | 398-403,412       
+  ...eyboardMap.ts |   99.39 |     94.9 |     100 |   99.34 | 260               
+  viewRegistry.tsx |    95.8 |     89.9 |    93.4 |   97.29 | ...1727,1752-1762 
+-------------------|---------|----------|---------|---------|-------------------

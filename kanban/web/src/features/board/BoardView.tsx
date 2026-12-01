@@ -30,7 +30,7 @@ export interface BoardViewProps {
   issues?: BoardIssue[] | undefined;
   currentUserCapabilities?: string[] | undefined;
   realtimeClient?: RealtimeClient | undefined;
-  onOpenPeek?: ((issueKey: string) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   activeKey?: string | null | undefined;
   onNewItem?: ((stateId: string) => void) | undefined;
   onMoveSuccess?: ((res: IssueMoveResponse) => void) | undefined;

@@ -1,0 +1,921 @@
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index 6fd51406..22b68127 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -1,7 +1,7 @@
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
+ import React from 'react';
+-import { RouterProvider, MemoryRouter, Routes, Route } from 'react-router';
++import { RouterProvider, MemoryRouter, Routes, Route, createMemoryRouter } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { qk } from '../api/queryKeys';
+ import * as client from '../api/client';
+@@ -2133,6 +2133,58 @@ describe('IssuesWorkspaceRoute', () => {
+       fireEvent.click(rowKeyCard);
+       uIssuesPeek();
+ 
++      // 6c. handleOpenPeek(null) in ProjectIssuesRoute closes peek with suppressAutoPeek (KAN-581)
++      const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
++      const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
++      const origGetBcr = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getBoundingClientRect');
++      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 900 });
++      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 124 });
++      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
++        configurable: true,
++        value: () => ({ top: 0, left: 0, bottom: 900, right: 324, width: 324, height: 900, x: 0, y: 0, toJSON: () => undefined }),
++      });
++      try {
++        const routerPeekClose = createMemoryRouter(
++          [
++            {
++              path: '/projects/:projectKey/issues',
++              element: (
++                <ProjectRouteContext.Provider
++                  value={{
++                    projectKey: 'KAN',
++                    projectName: 'kanban',
++                    modulesEnabled: true,
++                    capabilities: ['EDIT', 'ADMIN'],
++                    isProjectAdmin: true,
++                  }}
++                >
++                  <ProjectIssuesRoute />
++                </ProjectRouteContext.Provider>
++              ),
++            },
++          ],
++          { initialEntries: ['/projects/KAN/issues?layout=board&peek=KAN-140'] },
++        );
++        const qcPeekClose = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++        const { unmount: uPeekClose } = render(
++          <QueryClientProvider client={qcPeekClose}>
++            <RouterProvider router={routerPeekClose} />
++          </QueryClientProvider>,
++        );
++        const activeBoardCard = await screen.findByTestId('board-card-KAN-140');
++        expect(activeBoardCard.classList.contains('board-card--active')).toBe(true);
++        fireEvent.click(screen.getByTestId('board-card-KAN-140'));
++        await waitFor(() => {
++          expect(routerPeekClose.state.location.search).toBe('?layout=board');
++          expect(routerPeekClose.state.location.state).toEqual({ suppressAutoPeek: true });
++        });
++        uPeekClose();
++      } finally {
++        if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
++        if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
++        if (origGetBcr) Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', origGetBcr);
++      }
++
+       // 7. DraftsWorkspaceView with cached object having key instead of identifier
+       vi.spyOn(window, 'fetch').mockImplementation((input) => {
+         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 387f09df..3be27468 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -57,6 +57,7 @@ import ProjectCustomFieldsSettingsRoute from '../routes/projects/settings/custom
+ import { apiClient, apiFetch } from '../api/client';
+ import { RouteErrorBoundary } from '../components/error/AppErrorModal';
+ import type { IssueDetail } from '../features/drawer/slots';
++import { toPeekPath } from '../features/drawer/useIssueSurfaceRoute';
+ import { ProjectSettingsPage } from '../features/settings/ProjectSettingsPage';
+ import { WorkspaceSettingsPage } from '../features/settings/WorkspaceSettingsPage';
+ import { LoginPage } from '../features/auth/LoginPage';
+@@ -204,14 +205,19 @@ export function ProjectIssuesRoute(): JSX.Element {
+   const queryClient = useQueryClient();
+   const [searchParams, setSearchParams] = useSearchParams();
+   const navigate = useNavigate();
++  const location = useLocation();
+ 
+   const handleOpenPeek = useCallback(
+-    (issueKey: string) => {
++    (issueKey: string | null) => {
++      if (issueKey === null) {
++        void navigate(toPeekPath(location, null), { state: { suppressAutoPeek: true } });
++        return;
++      }
+       const next = new URLSearchParams(searchParams);
+       next.set('peek', issueKey);
+       setSearchParams(next);
+     },
+-    [searchParams, setSearchParams],
++    [location, navigate, searchParams, setSearchParams],
+   );
+ 
+   const resolvedProjectKey = paramKey ?? ctx.projectKey;
+diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
+index fe086d85..a0a48e06 100644
+--- a/kanban/web/src/features/board/BoardCard.test.tsx
++++ b/kanban/web/src/features/board/BoardCard.test.tsx
+@@ -443,43 +443,128 @@ describe('BoardCard Component', () => {
+       const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
+ 
+       expect(card.className).not.toContain('board-card--flipping');
++      expect(card.getAttribute('aria-expanded')).toBe('false');
++      expect(card.getAttribute('data-flip-direction')).toBeNull();
+ 
+       // 1. Card body click
+       fireEvent.click(card);
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+       expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+-      expect(card.className).toContain('board-card--flipping');
++      expect(card.className).toContain('board-card--flipping-forward');
++      expect(card.getAttribute('data-flip-direction')).toBe('forward');
+ 
+       // Child animationEnd bubbling does NOT clear flipping prematurely
+       fireEvent.animationEnd(summaryLink);
+-      expect(card.className).toContain('board-card--flipping');
++      expect(card.className).toContain('board-card--flipping-forward');
+ 
+       // Self animationEnd clears flipping
+       fireEvent.animationEnd(card);
+       expect(card.className).not.toContain('board-card--flipping');
++      expect(card.getAttribute('data-flip-direction')).toBeNull();
+ 
+       // 2. Anchor click (key & summary)
+       onOpenPeek.mockClear();
+       fireEvent.click(keyLink);
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+-      expect(card.className).toContain('board-card--flipping');
++      expect(card.className).toContain('board-card--flipping-forward');
+       fireEvent.animationEnd(card);
+       expect(card.className).not.toContain('board-card--flipping');
+ 
+       onOpenPeek.mockClear();
+       fireEvent.click(summaryLink);
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+-      expect(card.className).toContain('board-card--flipping');
++      expect(card.className).toContain('board-card--flipping-forward');
+       fireEvent.animationEnd(card);
+       expect(card.className).not.toContain('board-card--flipping');
+ 
+-      // 3. Enter keydown
++      // 3. Enter and Space keydown
+       onOpenPeek.mockClear();
+       fireEvent.keyDown(card, { key: 'Enter' });
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+-      expect(card.className).toContain('board-card--flipping');
++      expect(card.className).toContain('board-card--flipping-forward');
+       fireEvent.animationEnd(card);
+       expect(card.className).not.toContain('board-card--flipping');
++
++      onOpenPeek.mockClear();
++      fireEvent.keyDown(card, { key: ' ' });
++      expect(onOpenPeek).toHaveBeenCalledTimes(1);
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++      expect(card.className).toContain('board-card--flipping-forward');
++      fireEvent.animationEnd(card);
++      expect(card.className).not.toContain('board-card--flipping');
++    });
++
++    it('reverse-flips and calls onOpenPeek(null) on active card click, anchor click, Enter, and Space while keeping focus (KAN-581)', () => {
++      const onOpenPeek = vi.fn();
++      render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          isActive={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      const keyLink = screen.getByTestId('board-card-key-KAN-142');
++      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
++
++      expect(card.getAttribute('aria-expanded')).toBe('true');
++
++      // 1. Active card body click
++      fireEvent.click(card);
++      expect(onOpenPeek).toHaveBeenCalledTimes(1);
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      expect(card.className).toContain('board-card--flipping-reverse');
++      expect(card.getAttribute('data-flip-direction')).toBe('reverse');
++      expect(document.activeElement).toBe(card);
++      fireEvent.animationEnd(card);
++      expect(card.className).not.toContain('board-card--flipping-reverse');
++      expect(card.getAttribute('data-flip-direction')).toBeNull();
++
++      // 2. Active card anchor click (key & summary)
++      onOpenPeek.mockClear();
++      fireEvent.click(keyLink);
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      expect(card.className).toContain('board-card--flipping-reverse');
++      expect(document.activeElement).toBe(card);
++      fireEvent.animationEnd(card);
++
++      onOpenPeek.mockClear();
++      fireEvent.click(summaryLink);
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      expect(card.className).toContain('board-card--flipping-reverse');
++      expect(document.activeElement).toBe(card);
++      fireEvent.animationEnd(card);
++
++      // 3. Active card Enter and Space keydown
++      onOpenPeek.mockClear();
++      fireEvent.keyDown(card, { key: 'Enter' });
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      expect(card.className).toContain('board-card--flipping-reverse');
++      fireEvent.animationEnd(card);
++
++      onOpenPeek.mockClear();
++      fireEvent.keyDown(card, { key: ' ' });
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      expect(card.className).toContain('board-card--flipping-reverse');
++      fireEvent.animationEnd(card);
++    });
++
++    it('clears peek URL with suppressAutoPeek when active card is clicked without onOpenPeek (KAN-581)', () => {
++      const pushStateSpy = vi.spyOn(window.history, 'pushState');
++      window.history.replaceState({}, '', '/projects/KAN/issues?layout=board&peek=KAN-142');
++
++      render(<BoardCard issue={baseIssue} stateGroup="started" isActive={true} />);
++      const card = screen.getByTestId('board-card-KAN-142');
++      fireEvent.click(card);
++
++      expect(pushStateSpy).toHaveBeenCalledWith(
++        { suppressAutoPeek: true },
++        '',
++        expect.not.stringContaining('peek='),
++      );
++      pushStateSpy.mockRestore();
+     });
+ 
+     it('suppresses flip animation when isDragging is true or prefers-reduced-motion is reduce', () => {
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index cbc2ac15..e3f28956 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -18,7 +18,7 @@ export interface BoardCardProps {
+   stateGroup: StateGroup;
+   workspaceSlug?: string | undefined;
+   projectKey?: string | undefined;
+-  onOpenPeek?: ((issueKey: string) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   onKeyboardMove?: ((issue: BoardIssue, direction: 'up' | 'down' | 'left' | 'right') => void) | undefined;
+   isDragging?: boolean | undefined;
+   isActive?: boolean | undefined;
+@@ -122,7 +122,7 @@ export function BoardCard({
+   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
+   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
+   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
+-  const [isFlipping, setIsFlipping] = useState(false);
++  const [flipDirection, setFlipDirection] = useState<'forward' | 'reverse' | null>(null);
+   const { isTouchLifted, touchHandlers, isScrollingRef } = useTouchDragSensor({
+     delay: 200,
+     tolerance: 8,
+@@ -172,7 +172,7 @@ export function BoardCard({
+       'default');
+   const canonicalHref = `/w/${encodeURIComponent(resolvedWorkspaceSlug)}/p/${encodeURIComponent(resolvedProjectKey)}/issues/${encodeURIComponent(issue.key)}`;
+ 
+-  const triggerFlip = (): void => {
++  const triggerFlip = (direction: 'forward' | 'reverse'): void => {
+     if (isDragging) {
+       return;
+     }
+@@ -181,17 +181,16 @@ export function BoardCard({
+       typeof window.matchMedia === 'function' &&
+       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+     if (!reducedMotion) {
+-      setIsFlipping(true);
++      setFlipDirection(direction);
+     }
+   };
+ 
+   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
+-    // Normal left-click without modifier keys opens peek drawer in-page
++    // Normal left-click without modifier keys toggles peek drawer in-page
+     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+       e.preventDefault();
+       e.stopPropagation();
+-      triggerFlip();
+-      handleOpenPeek(e.currentTarget);
++      togglePeekFromCard(e.currentTarget);
+     }
+   };
+ 
+@@ -234,7 +233,7 @@ export function BoardCard({
+ 
+     const onNativeAnimationEnd = (e: Event): void => {
+       if (e.target === e.currentTarget) {
+-        setIsFlipping(false);
++        setFlipDirection(null);
+       }
+     };
+     el.addEventListener('animationend', onNativeAnimationEnd);
+@@ -259,6 +258,28 @@ export function BoardCard({
+     }
+   };
+ 
++  const handleClosePeek = (): void => {
++    cardRef.current?.focus({ preventScroll: true });
++    if (onOpenPeek) {
++      onOpenPeek(null);
++    } else {
++      const url = new URL(window.location.href);
++      url.searchParams.delete('peek');
++      window.history.pushState({ suppressAutoPeek: true }, '', url.toString());
++      window.dispatchEvent(new PopStateEvent('popstate'));
++    }
++  };
++
++  const togglePeekFromCard = (targetEl?: HTMLElement | null): void => {
++    if (isActive) {
++      triggerFlip('reverse');
++      handleClosePeek();
++    } else {
++      triggerFlip('forward');
++      handleOpenPeek(targetEl);
++    }
++  };
++
+   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>): void => {
+     const target = e.target as HTMLElement | null;
+     if (
+@@ -268,15 +289,21 @@ export function BoardCard({
+     ) {
+       return;
+     }
+-    triggerFlip();
+-    handleOpenPeek(cardRef.current);
++    togglePeekFromCard(cardRef.current);
+   };
+ 
+   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+-    if (e.key === 'Enter') {
++    if ((e.key === 'Enter' || e.key === ' ') && !e.altKey && !e.ctrlKey && !e.metaKey) {
++      const target = e.target as HTMLElement | null;
++      if (
++        target &&
++        target !== e.currentTarget &&
++        target.closest('button, input, select, textarea')
++      ) {
++        return;
++      }
+       e.preventDefault();
+-      triggerFlip();
+-      handleOpenPeek(cardRef.current);
++      togglePeekFromCard(cardRef.current);
+       return;
+     }
+ 
+@@ -308,16 +335,24 @@ export function BoardCard({
+   ): void => {
+     /* v8 ignore next 3 */
+     if (e.target === e.currentTarget) {
+-      setIsFlipping(false);
++      setFlipDirection(null);
+     }
+   };
+ 
++  const activeFlipDirection = flipDirection && !isDragging ? flipDirection : null;
++  const flipClassName =
++    activeFlipDirection === 'reverse'
++      ? 'board-card--flipping-reverse'
++      : activeFlipDirection === 'forward'
++        ? 'board-card--flipping-forward'
++        : '';
++
+   return (
+     <div
+       ref={cardRef}
+       role="button"
+       tabIndex={0}
+-      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${isFlipping && !isDragging ? 'board-card--flipping' : ''}`}
++      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${flipClassName}`}
+       data-testid={`board-card-${issue.key}`}
+       data-issue-key={issue.key}
+       data-state-group={stateGroup}
+@@ -327,7 +362,9 @@ export function BoardCard({
+       title={isGatePending ? 'Transition gate in progress' : undefined}
+       data-dragging={isDragging ? 'true' : undefined}
+       data-active={isActive ? 'true' : undefined}
++      data-flip-direction={activeFlipDirection ?? undefined}
+       aria-current={isActive ? 'true' : undefined}
++      aria-expanded={isActive ? 'true' : 'false'}
+       data-drop-target={dropEdge ?? undefined}
+       data-touch-lifted={isTouchLifted ? 'true' : undefined}
+       onKeyDown={handleKeyDown}
+diff --git a/kanban/web/src/features/board/BoardColumn.test.tsx b/kanban/web/src/features/board/BoardColumn.test.tsx
+index a16f6a87..311b514d 100644
+--- a/kanban/web/src/features/board/BoardColumn.test.tsx
++++ b/kanban/web/src/features/board/BoardColumn.test.tsx
+@@ -315,4 +315,15 @@ describe('BoardColumn Component', () => {
+     expect(screen.getByTestId('board-card-KAN-1').classList.contains('board-card--active')).toBe(false);
+     expect(screen.getByTestId('board-card-KAN-1').getAttribute('aria-current')).toBeNull();
+   });
++
++  it('configures virtualizer paddingStart=4 and paddingEnd=4 for top/bottom hover headroom (KAN-581)', () => {
++    const issues = generateIssues(2);
++    const { container } = render(
++      <BoardColumn state={baseState} issues={issues} />,
++    );
++
++    const firstWrapper = container.querySelector<HTMLElement>('.board-card-wrapper[data-index="0"]');
++    expect(firstWrapper).not.toBeNull();
++    expect(firstWrapper?.style.transform).toBe('translateY(4px)');
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardColumn.tsx b/kanban/web/src/features/board/BoardColumn.tsx
+index 6f6b8276..1b1f9524 100644
+--- a/kanban/web/src/features/board/BoardColumn.tsx
++++ b/kanban/web/src/features/board/BoardColumn.tsx
+@@ -19,7 +19,7 @@ export interface BoardColumnProps {
+   canManageWorkflows?: boolean | undefined;
+   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
+   onJumpToComment?: ((commentId: string) => void) | undefined;
+-  onOpenPeek?: ((issueKey: string) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   onKeyboardMove?: ((issue: BoardIssue, direction: 'up' | 'down' | 'left' | 'right') => void) | undefined;
+   onNewItem?: ((stateId: string) => void) | undefined;
+   dropTargetFactory?: typeof dropTargetForElements | undefined;
+@@ -175,6 +175,8 @@ export function BoardColumn({
+     estimateSize: () => 124,
+     gap: 12,
+     overscan: 6,
++    paddingStart: 4,
++    paddingEnd: 4,
+   });
+ 
+   const totalHeight = virtualizer.getTotalSize();
+diff --git a/kanban/web/src/features/board/BoardView.tsx b/kanban/web/src/features/board/BoardView.tsx
+index 40250f80..907833f6 100644
+--- a/kanban/web/src/features/board/BoardView.tsx
++++ b/kanban/web/src/features/board/BoardView.tsx
+@@ -30,7 +30,7 @@ export interface BoardViewProps {
+   issues?: BoardIssue[] | undefined;
+   currentUserCapabilities?: string[] | undefined;
+   realtimeClient?: RealtimeClient | undefined;
+-  onOpenPeek?: ((issueKey: string) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   activeKey?: string | null | undefined;
+   onNewItem?: ((stateId: string) => void) | undefined;
+   onMoveSuccess?: ((res: IssueMoveResponse) => void) | undefined;
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index d6e35a8a..1b28fa7b 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -163,7 +163,7 @@
+ 
+ .board-column-header {
+   min-height: 40px;
+-  margin-bottom: var(--space-3, 12px);
++  margin-bottom: var(--space-2, 8px);
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+@@ -253,6 +253,11 @@
+   overflow-x: hidden;
+   overscroll-behavior-y: contain;
+   position: relative;
++  padding-top: 2px;
++  padding-bottom: var(--space-1, 4px);
++  margin-inline: calc(-1 * var(--space-1, 4px));
++  padding-inline: var(--space-1, 4px);
++  scroll-padding-top: 6px;
+ }
+ 
+ .board-column-virtual-container {
+@@ -297,14 +302,14 @@
+ }
+ 
+ @media (hover: hover) and (pointer: fine) {
+-  .board-card:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
++  .board-card:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping-forward):not(.board-card--flipping-reverse):hover {
+     transform: translate3d(0, -2px, 0);
+     border-color: var(--border-strong);
+     border-left-color: var(--card-state-accent);
+     box-shadow: var(--shadow-md);
+   }
+ 
+-  .board-card.board-card--active:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping):hover {
++  .board-card.board-card--active:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping-forward):not(.board-card--flipping-reverse):hover {
+     border-color: var(--accent-primary);
+     border-left-color: var(--accent-primary);
+   }
+@@ -342,12 +347,35 @@
+   }
+ }
+ 
+-.board-card.board-card--flipping:not([data-dragging='true']) {
++@keyframes kb-board-card-flip-y-reverse {
++  0% {
++    transform: perspective(900px) rotateY(0deg) scale(1);
++  }
++  49.9% {
++    transform: perspective(900px) rotateY(-90deg) scale(0.985);
++  }
++  50% {
++    transform: perspective(900px) rotateY(90deg) scale(0.985);
++  }
++  100% {
++    transform: perspective(900px) rotateY(0deg) scale(1);
++  }
++}
++
++.board-card.board-card--flipping-forward:not([data-dragging='true']),
++.swimlane-card.board-card--flipping-forward {
+   backface-visibility: hidden;
+   will-change: transform;
+   animation: kb-board-card-flip-y 280ms cubic-bezier(0.22, 1, 0.36, 1);
+ }
+ 
++.board-card.board-card--flipping-reverse:not([data-dragging='true']),
++.swimlane-card.board-card--flipping-reverse {
++  backface-visibility: hidden;
++  will-change: transform;
++  animation: kb-board-card-flip-y-reverse 280ms cubic-bezier(0.22, 1, 0.36, 1);
++}
++
+ /* Card State Group Accents (KAN-383) */
+ .board-card.board-card--state-backlog,
+ .board-card[data-state-group='backlog'] {
+@@ -766,7 +794,9 @@
+ 
+ @media (prefers-reduced-motion: reduce) {
+   .board-card,
+-  .board-card--flipping,
++  .board-card--flipping-forward,
++  .board-card--flipping-reverse,
++  .swimlane-card,
+   .board-card:hover {
+     animation: none !important;
+     animation-duration: 0.01ms !important;
+diff --git a/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx b/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+index 0f484878..1bbde9c9 100644
+--- a/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
++++ b/kanban/web/src/features/views/SwimlaneBoardGrid.test.tsx
+@@ -705,5 +705,78 @@ describe('SwimlaneBoardGrid (KB-P3-40, S6.4 item 2)', () => {
+       expect(activeCard?.getAttribute('data-active')).toBeNull();
+       expect(activeCard?.getAttribute('aria-current')).toBeNull();
+     });
++
++    it('supports forward/reverse flip and onOpenPeek(null) toggle on active swimlane card click and Enter/Space (KAN-581)', () => {
++      const onOpenPeek = vi.fn();
++      const { rerender } = render(
++        <SwimlaneBoardGrid
++          issues={FIXTURE_12_ISSUES}
++          projectKey="KAN"
++          groupBy="state"
++          subGroupBy="priority"
++          modulesEnabled={true}
++          activeKey={null}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const card = document.querySelector<HTMLElement>('[data-issue-key="KAN-142"]');
++      expect(card).not.toBeNull();
++      if (!card) throw new Error('Expected KAN-142 card');
++      expect(card.getAttribute('aria-expanded')).toBe('false');
++
++      // Inactive card click -> forward flip + onOpenPeek('KAN-142')
++      fireEvent.click(card);
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++      expect(card.classList.contains('board-card--flipping-forward')).toBe(true);
++      expect(card.getAttribute('data-flip-direction')).toBe('forward');
++      fireEvent.animationEnd(card);
++      expect(card.classList.contains('board-card--flipping-forward')).toBe(false);
++
++      // Active card click -> reverse flip + onOpenPeek(null)
++      onOpenPeek.mockClear();
++      rerender(
++        <SwimlaneBoardGrid
++          issues={FIXTURE_12_ISSUES}
++          projectKey="KAN"
++          groupBy="state"
++          subGroupBy="priority"
++          modulesEnabled={true}
++          activeKey="KAN-142"
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      expect(card.getAttribute('aria-expanded')).toBe('true');
++
++      fireEvent.click(card);
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      expect(card.classList.contains('board-card--flipping-reverse')).toBe(true);
++      expect(card.getAttribute('data-flip-direction')).toBe('reverse');
++      fireEvent.animationEnd(card);
++      expect(card.classList.contains('board-card--flipping-reverse')).toBe(false);
++
++      // Enter / Space on active card -> reverse flip + onOpenPeek(null)
++      onOpenPeek.mockClear();
++      fireEvent.keyDown(card, { key: 'Enter' });
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      fireEvent.animationEnd(card);
++
++      onOpenPeek.mockClear();
++      fireEvent.keyDown(card, { key: ' ' });
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++      fireEvent.animationEnd(card);
++
++      // Ctrl/Cmd-click on key anchor preserves new-tab navigation without calling onOpenPeek
++      onOpenPeek.mockClear();
++      const keyAnchor = card.querySelector<HTMLAnchorElement>('.swimlane-card-key');
++      expect(keyAnchor).not.toBeNull();
++      if (!keyAnchor) throw new Error('Expected key anchor');
++      fireEvent.click(keyAnchor, { ctrlKey: true });
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Unmodified key anchor click toggles peek
++      fireEvent.click(keyAnchor, { button: 0 });
++      expect(onOpenPeek).toHaveBeenCalledWith(null);
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/views/SwimlaneBoardGrid.tsx b/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+index 09eac8f7..3110fa1c 100644
+--- a/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
++++ b/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+@@ -1,4 +1,4 @@
+-import React, { useState, useMemo, type JSX } from 'react';
++import React, { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import { QuickFieldPopover } from './QuickFieldPopover';
+ import * as railApi from '../drawer-rail/railApi';
+@@ -24,6 +24,7 @@ export interface SwimlaneBoardGridProps {
+   focusedKey?: string | null | undefined;
+   activeKey?: string | null | undefined;
+   onCardClick?: ((key: string, isShift: boolean) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   onCardMove?: ((issueKey: string, targetColId: string, targetLaneId: string) => void) | undefined;
+   onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
+   currentUserCapabilities?: string[] | undefined;
+@@ -126,6 +127,7 @@ export function SwimlaneBoardGrid({
+   focusedKey = null,
+   activeKey = null,
+   onCardClick,
++  onOpenPeek,
+   onCardMove,
+   onStateTransition,
+   currentUserCapabilities,
+@@ -133,6 +135,29 @@ export function SwimlaneBoardGrid({
+   // Collapsed bands map: laneId -> boolean
+   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
+   const [rovingKey, setRovingKey] = useState<string | null>(null);
++  const [flippingCard, setFlippingCard] = useState<{
++    key: string;
++    direction: 'forward' | 'reverse';
++  } | null>(null);
++  const gridRef = useRef<HTMLDivElement | null>(null);
++
++  useEffect(() => {
++    const grid = gridRef.current;
++    /* v8 ignore next 3 */
++    if (!grid || !flippingCard) {
++      return;
++    }
++    const handleNativeAnimationEnd = (e: Event): void => {
++      const target = e.target as HTMLElement | null;
++      if (target?.dataset.issueKey === flippingCard.key) {
++        setFlippingCard(null);
++      }
++    };
++    grid.addEventListener('animationend', handleNativeAnimationEnd);
++    return () => {
++      grid.removeEventListener('animationend', handleNativeAnimationEnd);
++    };
++  }, [flippingCard]);
+   const [popoverState, setPopoverState] = useState<{
+     isOpen: boolean;
+     issue: IssueItem | null;
+@@ -332,6 +357,29 @@ export function SwimlaneBoardGrid({
+     return laneCols ? Object.values(laneCols).reduce((sum, list) => sum + list.length, 0) : 0;
+   };
+ 
++  const triggerCardToggle = (issueKey: string, isShift: boolean): void => {
++    const isCardActive = Boolean(activeKey && activeKey === issueKey);
++    const reducedMotion =
++      typeof window !== 'undefined' &&
++      typeof window.matchMedia === 'function' &&
++      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++    if (!reducedMotion && !isShift) {
++      setFlippingCard({
++        key: issueKey,
++        direction: isCardActive ? 'reverse' : 'forward',
++      });
++    }
++    onCardClick?.(issueKey, isShift);
++    if (!isShift && onOpenPeek) {
++      if (isCardActive) {
++        document.querySelector<HTMLElement>(`[data-issue-key="${issueKey}"]`)?.focus({ preventScroll: true });
++        onOpenPeek(null);
++      } else {
++        onOpenPeek(issueKey);
++      }
++    }
++  };
++
+   const handleCardKeyDown = (
+     e: React.KeyboardEvent<HTMLDivElement>,
+     currentKey: string
+@@ -354,13 +402,22 @@ export function SwimlaneBoardGrid({
+         setRovingKey(nextKey);
+         document.querySelector<HTMLElement>(`[data-issue-key="${nextKey}"]`)?.focus();
+       }
+-    } else if (e.key === 'Enter') {
+-      onCardClick?.(currentKey, e.shiftKey);
++    } else if ((e.key === 'Enter' || e.key === ' ') && !e.altKey && !e.ctrlKey && !e.metaKey) {
++      const target = e.target as HTMLElement | null;
++      if (
++        target &&
++        target !== e.currentTarget &&
++        target.closest('button, input, select, textarea')
++      ) {
++        return;
++      }
++      e.preventDefault();
++      triggerCardToggle(currentKey, e.shiftKey);
+     }
+   };
+ 
+   return (
+-    <div className="swimlane-board-grid" role="region" aria-label="2D Swimlane Board Grid">
++    <div ref={gridRef} className="swimlane-board-grid" role="region" aria-label="2D Swimlane Board Grid">
+       <div
+         className="swimlane-grid-table"
+         role="grid"
+@@ -457,18 +514,35 @@ export function SwimlaneBoardGrid({
+                             cardCaps.includes('EDIT') ||
+                             cardCaps.includes('ADMIN');
+ 
++                          const cardFlipDir =
++                            flippingCard?.key === issue.key ? flippingCard.direction : null;
++                          const cardFlipClass =
++                            cardFlipDir === 'reverse'
++                              ? 'board-card--flipping-reverse'
++                              : cardFlipDir === 'forward'
++                                ? 'board-card--flipping-forward'
++                                : '';
++
+                           return (
+                             <div
+                               key={issue.key}
+-                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''} ${isActive ? 'swimlane-card--active' : ''}`}
++                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''} ${isActive ? 'swimlane-card--active' : ''} ${cardFlipClass}`}
+                               data-issue-key={issue.key}
+                               data-focused={isFocused ? 'true' : 'false'}
+                               data-active={isActive ? 'true' : undefined}
++                              data-flip-direction={cardFlipDir ?? undefined}
+                               aria-current={isActive ? 'true' : undefined}
++                              aria-expanded={isActive ? 'true' : 'false'}
+                               tabIndex={isFocused ? 0 : -1}
+                               onClick={(e) => {
+                                 setRovingKey(issue.key);
+-                                onCardClick?.(issue.key, e.shiftKey);
++                                triggerCardToggle(issue.key, e.shiftKey);
++                              }}
++                              onAnimationEnd={(e) => {
++                                /* v8 ignore next 3 */
++                                if (e.target === e.currentTarget) {
++                                  setFlippingCard((prev) => (prev?.key === issue.key ? null : prev));
++                                }
+                               }}
+                               onFocus={() => {
+                                 setRovingKey(issue.key);
+@@ -495,7 +569,21 @@ export function SwimlaneBoardGrid({
+                                 <a
+                                   href={`/projects/${encodeURIComponent(projectKey)}/issues?layout=board&peek=${encodeURIComponent(issue.key)}`}
+                                   className="swimlane-card-key mono"
+-                                  onClick={(e) => { e.stopPropagation(); }}
++                                  onClick={(e) => {
++                                    e.stopPropagation();
++                                    if (
++                                      onOpenPeek &&
++                                      e.button === 0 &&
++                                      !e.ctrlKey &&
++                                      !e.metaKey &&
++                                      !e.shiftKey &&
++                                      !e.altKey
++                                    ) {
++                                      e.preventDefault();
++                                      setRovingKey(issue.key);
++                                      triggerCardToggle(issue.key, false);
++                                    }
++                                  }}
+                                 >
+                                   {issue.key}
+                                 </a>
+diff --git a/kanban/web/src/features/views/useIssueKeyboardMap.ts b/kanban/web/src/features/views/useIssueKeyboardMap.ts
+index 0f9ee3e0..e041450e 100644
+--- a/kanban/web/src/features/views/useIssueKeyboardMap.ts
++++ b/kanban/web/src/features/views/useIssueKeyboardMap.ts
+@@ -16,7 +16,7 @@ export interface UseIssueKeyboardMapOptions {
+     rect: DOMRect | null
+   ) => void) | undefined;
+   onToggleAssigneeMe?: ((issue: IssueItem) => void) | undefined;
+-  onOpenPeek?: ((issueKey: string) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   isPopoverOrModalOpen?: boolean | undefined;
+ }
+ 
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 03ac8ccc..5c6b1c5d 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -3492,5 +3492,33 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       unmount();
+     });
++
++    it('clears boardActiveKey and calls propOnOpenPeek(null) when clicking active board card (KAN-581)', async () => {
++      const propOnOpenPeek = vi.fn();
++      window.history.pushState({}, '', '/projects/KAN/issues?layout=board&peek=KAN-142');
++
++      const { unmount } = render(
++        <IssuesWorkspaceRoute
++          projectKey="KAN"
++          initialLayout="board"
++          initialIssues={FIXTURE_12_ISSUES}
++          onOpenPeek={propOnOpenPeek}
++        />,
++      );
++
++      const activeCard = document.querySelector<HTMLElement>('[data-issue-key="KAN-142"]');
++      expect(activeCard).not.toBeNull();
++      if (!activeCard) throw new Error('Expected KAN-142 card');
++      expect(activeCard.classList.contains('board-card--active')).toBe(true);
++
++      fireEvent.click(activeCard);
++
++      expect(propOnOpenPeek).toHaveBeenCalledWith(null);
++      await waitFor(() => {
++        expect(activeCard.classList.contains('board-card--active')).toBe(false);
++      });
++
++      unmount();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
+index 68685b91..dcb34b92 100644
+--- a/kanban/web/src/features/views/viewRegistry.tsx
++++ b/kanban/web/src/features/views/viewRegistry.tsx
+@@ -147,7 +147,7 @@ export interface ViewComponentProps {
+   onLoadMore?: (() => void) | undefined;
+   isLoading?: boolean | undefined;
+   focusedKey?: string | null | undefined;
+-  onOpenPeek?: ((issueKey: string) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   capabilities?: string[] | undefined;
+   totalProjectIssueCount?: number | undefined;
+   hiddenByStateCount?: number | undefined;
+@@ -197,7 +197,7 @@ export interface IssuesWorkspaceRouteProps {
+   initialIssues?: IssueItem[] | undefined;
+   initialLayout?: ViewLayout | undefined;
+   queryClient?: QueryClient | undefined;
+-  onOpenPeek?: ((issueKey: string) => void) | undefined;
++  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   capabilities?: string[] | undefined;
+   isProjectAdmin?: boolean | undefined;
+   workspaceSlug?: string | undefined;
+@@ -466,16 +466,17 @@ export function IssuesWorkspaceRoute({
+         setClosedSplitKey(null);
+       }
+       if (propOnOpenPeek) {
+-        if (issueKey) propOnOpenPeek(issueKey);
++        propOnOpenPeek(issueKey);
+         return;
+       }
+       const url = new URL(window.location.href);
+       if (issueKey) {
+         url.searchParams.set('peek', issueKey);
++        window.history.pushState({}, '', url.toString());
+       } else {
+         url.searchParams.delete('peek');
++        window.history.pushState({ suppressAutoPeek: true }, '', url.toString());
+       }
+-      window.history.pushState({}, '', url.toString());
+       window.dispatchEvent(new PopStateEvent('popstate'));
+     },
+     [propOnOpenPeek],
+@@ -1776,6 +1777,7 @@ export function IssuesWorkspaceRoute({
+           focusedKey={focusedKey}
+           activeKey={boardActiveKey}
+           onCardClick={handleRowClick}
++          onOpenPeek={handleOpenPeek}
+           currentUserCapabilities={effectiveCaps}
+           onStateTransition={(issueKey, targetStateId) => {
+             handleFieldSelect('state', targetStateId, issueKey);
+diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+index d2e38730..2f8b3583 100644
+--- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
++++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+@@ -197,10 +197,14 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+     expect(boardCss).toMatch(/\.board-column\s*\{[^}]*height:\s*100%;/);
+     expect(boardCss).toMatch(/\.board-column\s*\{[^}]*max-height:\s*100%;/);
+ 
+-    // Verify .board-column-scroll-area flex and vertical scroll containment
++    // Verify .board-column-scroll-area flex, vertical scroll containment, and hover headroom (KAN-581)
+     expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*flex:\s*1 1 0%;/);
+     expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*overflow-y:\s*auto;/);
+     expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*overflow-x:\s*hidden;/);
++    expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*padding-top:\s*2px;/);
++    expect(boardCss).toMatch(/\.board-column-scroll-area\s*\{[^}]*scroll-padding-top:\s*6px;/);
++    expect(boardCss).toContain('@keyframes kb-board-card-flip-y-reverse');
++    expect(boardCss).toContain('.board-card--flipping-reverse');
+ 
+     const filterBulkCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/filterBulk.css'), 'utf8');
+     expect(filterBulkCss).toContain('.issues-workspace-route:has(.swimlane-board-grid)');

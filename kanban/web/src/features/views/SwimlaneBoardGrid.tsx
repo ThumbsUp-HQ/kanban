@@ -1,4 +1,4 @@
-import React, { useState, useMemo, type JSX } from 'react';
+import React, { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { QuickFieldPopover } from './QuickFieldPopover';
 import * as railApi from '../drawer-rail/railApi';
@@ -24,6 +24,7 @@ export interface SwimlaneBoardGridProps {
   focusedKey?: string | null | undefined;
   activeKey?: string | null | undefined;
   onCardClick?: ((key: string, isShift: boolean) => void) | undefined;
+  onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   onCardMove?: ((issueKey: string, targetColId: string, targetLaneId: string) => void) | undefined;
   onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
   currentUserCapabilities?: string[] | undefined;
@@ -126,6 +127,7 @@ export function SwimlaneBoardGrid({
   focusedKey = null,
   activeKey = null,
   onCardClick,
+  onOpenPeek,
   onCardMove,
   onStateTransition,
   currentUserCapabilities,
@@ -133,6 +135,29 @@ export function SwimlaneBoardGrid({
   // Collapsed bands map: laneId -> boolean
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
   const [rovingKey, setRovingKey] = useState<string | null>(null);
+  const [flippingCard, setFlippingCard] = useState<{
+    key: string;
+    direction: 'forward' | 'reverse';
+  } | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    /* v8 ignore next 3 */
+    if (!grid || !flippingCard) {
+      return;
+    }
+    const handleNativeAnimationEnd = (e: Event): void => {
+      const target = e.target as HTMLElement | null;
+      if (target?.dataset.issueKey === flippingCard.key) {
+        setFlippingCard(null);
+      }
+    };
+    grid.addEventListener('animationend', handleNativeAnimationEnd);
+    return () => {
+      grid.removeEventListener('animationend', handleNativeAnimationEnd);
+    };
+  }, [flippingCard]);
   const [popoverState, setPopoverState] = useState<{
     isOpen: boolean;
     issue: IssueItem | null;
@@ -332,6 +357,29 @@ export function SwimlaneBoardGrid({
     return laneCols ? Object.values(laneCols).reduce((sum, list) => sum + list.length, 0) : 0;
   };
 
+  const triggerCardToggle = (issueKey: string, isShift: boolean): void => {
+    const isCardActive = Boolean(activeKey && activeKey === issueKey);
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reducedMotion && !isShift) {
+      setFlippingCard({
+        key: issueKey,
+        direction: isCardActive ? 'reverse' : 'forward',
+      });
+    }
+    onCardClick?.(issueKey, isShift);
+    if (!isShift && onOpenPeek) {
+      if (isCardActive) {
+        document.querySelector<HTMLElement>(`[data-issue-key="${issueKey}"]`)?.focus({ preventScroll: true });
+        onOpenPeek(null);
+      } else {
+        onOpenPeek(issueKey);
+      }
+    }
+  };
+
   const handleCardKeyDown = (
     e: React.KeyboardEvent<HTMLDivElement>,
     currentKey: string
@@ -354,13 +402,22 @@ export function SwimlaneBoardGrid({
         setRovingKey(nextKey);
         document.querySelector<HTMLElement>(`[data-issue-key="${nextKey}"]`)?.focus();
       }
-    } else if (e.key === 'Enter') {
-      onCardClick?.(currentKey, e.shiftKey);
+    } else if ((e.key === 'Enter' || e.key === ' ') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target !== e.currentTarget &&
+        target.closest('button, input, select, textarea')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      triggerCardToggle(currentKey, e.shiftKey);
     }
   };
 
   return (
-    <div className="swimlane-board-grid" role="region" aria-label="2D Swimlane Board Grid">
+    <div ref={gridRef} className="swimlane-board-grid" role="region" aria-label="2D Swimlane Board Grid">
       <div
         className="swimlane-grid-table"
         role="grid"
@@ -457,18 +514,35 @@ export function SwimlaneBoardGrid({
                             cardCaps.includes('EDIT') ||
                             cardCaps.includes('ADMIN');
 
+                          const cardFlipDir =
+                            flippingCard?.key === issue.key ? flippingCard.direction : null;
+                          const cardFlipClass =
+                            cardFlipDir === 'reverse'
+                              ? 'board-card--flipping-reverse'
+                              : cardFlipDir === 'forward'
+                                ? 'board-card--flipping-forward'
+                                : '';
+
                           return (
                             <div
                               key={issue.key}
-                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''} ${isActive ? 'swimlane-card--active' : ''}`}
+                              className={`swimlane-card ${isSelected ? 'swimlane-card--selected' : ''} ${isActive ? 'swimlane-card--active' : ''} ${cardFlipClass}`}
                               data-issue-key={issue.key}
                               data-focused={isFocused ? 'true' : 'false'}
                               data-active={isActive ? 'true' : undefined}
+                              data-flip-direction={cardFlipDir ?? undefined}
                               aria-current={isActive ? 'true' : undefined}
+                              aria-expanded={isActive ? 'true' : 'false'}
                               tabIndex={isFocused ? 0 : -1}
                               onClick={(e) => {
                                 setRovingKey(issue.key);
-                                onCardClick?.(issue.key, e.shiftKey);
+                                triggerCardToggle(issue.key, e.shiftKey);
+                              }}
+                              onAnimationEnd={(e) => {
+                                /* v8 ignore next 3 */
+                                if (e.target === e.currentTarget) {
+                                  setFlippingCard((prev) => (prev?.key === issue.key ? null : prev));
+                                }
                               }}
                               onFocus={() => {
                                 setRovingKey(issue.key);
@@ -495,7 +569,21 @@ export function SwimlaneBoardGrid({
                                 <a
                                   href={`/projects/${encodeURIComponent(projectKey)}/issues?layout=board&peek=${encodeURIComponent(issue.key)}`}
                                   className="swimlane-card-key mono"
-                                  onClick={(e) => { e.stopPropagation(); }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (
+                                      onOpenPeek &&
+                                      e.button === 0 &&
+                                      !e.ctrlKey &&
+                                      !e.metaKey &&
+                                      !e.shiftKey &&
+                                      !e.altKey
+                                    ) {
+                                      e.preventDefault();
+                                      setRovingKey(issue.key);
+                                      triggerCardToggle(issue.key, false);
+                                    }
+                                  }}
                                 >
                                   {issue.key}
                                 </a>
