@@ -130,6 +130,7 @@ def _collect_targets_to_audit(
     settings: Settings | None,
     *,
     include_runner: bool,
+    check_host_fs: bool = True,
 ) -> list[tuple[str, Path]]:
     deployment_mode = getattr(settings, "deployment_mode", None) or os.environ.get(
         "KB_DEPLOYMENT_MODE",
@@ -162,7 +163,7 @@ def _collect_targets_to_audit(
     if (
         is_standalone
         or keyring_explicit
-        or keyring_path.exists()
+        or (check_host_fs and keyring_path.exists())
         or _is_tmp_path(str(keyring_path))
     ):
         targets.append(("STOR-06", keyring_path))
@@ -217,7 +218,11 @@ def audit_storage_persistence(
     )
 
     findings: list[EphemeralStorageFinding] = []
-    for contract_id, raw_path in _collect_targets_to_audit(settings, include_runner=include_runner):
+    for contract_id, raw_path in _collect_targets_to_audit(
+        settings,
+        include_runner=include_runner,
+        check_host_fs=(mounts_text is None),
+    ):
         contract = STORAGE_CONTRACTS[contract_id]
         raw_str = str(raw_path)
         norm_str = _normalize_target_path(raw_path)

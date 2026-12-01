@@ -919,6 +919,59 @@ index 00000000..341c0196
 +- `build-check.txt` - Raw outputs and exit codes (`0`) for `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check-migrations --static-only`, `eslint --max-warnings 0`, `vite build`, `check:api`, and `check_no_dashes --all`.
 +- `api-specialist-review.md` & `ui-specialist-review.md` - Dual specialist audits (`@api-spec-3` and `@ui-spec-3`).
 +- `git-diff.patch` & `changed-files-manifest.txt` - Complete diff against `main` and `sha256sum -c` verified file manifest.
+diff --git a/docs/qa/KAN-584/reality-checker-report.md b/docs/qa/KAN-584/reality-checker-report.md
+new file mode 100644
+index 00000000..85671b19
+--- /dev/null
++++ b/docs/qa/KAN-584/reality-checker-report.md
+@@ -0,0 +1,47 @@
++# Integration Agent Reality-Based Report
++
++- **Ticket:** `KAN-584` (`[KB-STORAGE-CONTRACTS-AND-PERSISTENCE] Fix /tmp Attachment & Backup Data-Loss Bugs, Mount Compose Volumes & Enforce CASCADING CONTRACT Guardrails`)
++- **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan584-410bed75`
++- **Commit:** `0fbe5247596e07a874cbd58977ce4be2996b07e1`
++- **Mode:** Passive Forensic Audit (zero test/build execution, zero git mutations)
++- **Overall Quality Rating:** `A`
++- **Production Readiness Assessment:** `READY`
++
++## Reality Check Validation
++
++**Files Inspected:**
++- `docs/qa/KAN-584/message-to-reality-checker.md`
++- `docs/qa/KAN-584/api-specialist-review.md`
++- `docs/qa/KAN-584/ui-specialist-review.md`
++- `docs/qa/KAN-584/compose-storage-check.txt`
++- `docs/qa/KAN-584/contract-gate-output.txt`
++- `docs/qa/KAN-584/unit-test-results.txt`
++- `docs/qa/KAN-584/build-check.txt`
++- Source cross-checks: `kanban/storage_contracts.py`, `kanban/ops/storage_audit.py`, `deploy/standalone/entrypoint.py`, `kanban/web/src/editor/clipboard/autoConvertPaste.ts`
++
++**QA Cross-Validation:**
++- Confirmed `@api-spec-3` (`api-specialist-review.md`: `APPROVED`) and `@ui-spec-3` (`ui-specialist-review.md`: `APPROVED`) audits match the raw logs in `build-check.txt`, `contract-gate-output.txt`, `compose-storage-check.txt`, and `unit-test-results.txt`.
++- Screenshots: `N/A - Non-UI Storage, Backup & Compose Contract Ticket` (as explicitly specified in `KAN-584`).
++
++## Specification vs. Implementation
++
++1. **Contract Registry & Settings Unification (`kanban/storage_contracts.py`, `kanban/settings.py`):**
++   - `STORAGE_CONTRACTS` (`STOR-01`..`STOR-08`), `PERSISTED_URI_CONTRACTS` (`URI-01`..`URI-04`), and `CRYPTO_DERIVATION_CONTRACTS` (`CRYP-01`..`CRYP-04`) are defined with zero `/tmp` production defaults and `AliasChoices` for all singular/plural legacy env aliases.
++   - **Status:** PASS
++
++2. **Storage, Compose, Importer, Exporter, Backup, Cutover & Paste Fixes:**
++   - `attachments.py`, `entity_icons.py`, `user_settings.py`, `PlaneImporter`/`imports.py`, `portable_bundle.py`, `mirror.py`, `scheduled_backup.py`, and `deploy/standalone/entrypoint.py` (`os.execve` + `attachments_dir`/`keyring_path`) are wired to unified resolvers.
++   - `docker-compose.yml`, `deploy/compose/docker-compose.yml`, `kanban/ops/compose_export.py`, `kanban/standalone/compose_export.py`, and `kanban/standalone/export_service.py` mount `attachments_data`, `git_mirrors_data`, `backups_data`, `imports_data`, and `/run/kanban` tmpfs (`docker compose config --quiet` exit `0`).
++   - `autoConvertPaste.ts` normalizes paste fallback URIs to `attachment://att_<uuid>` while preserving compatibility for all 3 historical URI forms.
++   - **Status:** PASS
++
++3. **Startup Ephemeral-Mount Detector & CI Parity Gate:**
++   - `kanban/ops/storage_audit.py` logs `EPHEMERAL_STORAGE_WARNING [<CONTRACT_ID>]` and surfaces `ephemeral_storage_warnings` on `GET /api/v1/system/status` strictly for `SERVER_ADMIN` callers.
++   - `kanban/tests/contracts/test_storage_and_url_contracts.py` passed (`11 passed in 3.60s`, exit `0`).
++   - **Status:** PASS
++
++4. **Test, Coverage & Static Gates:**
++   - Backend pytest: `99 passed` (`kanban`) + `74 passed` (`agent`), `TOTAL 96%` coverage (`>=95%` met).
++   - Frontend vitest: `7 passed (7)`, `95 passed (95)` (`100%` statements, `>=98.59%` branches on touched files).
++   - `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check-migrations --static-only`, `eslint --max-warnings 0`, `vite build`, `check:api`, and `scripts.check_no_dashes --all`: all exit `0`.
++   - **Status:** PASS
 diff --git a/docs/qa/KAN-584/ui-specialist-review.md b/docs/qa/KAN-584/ui-specialist-review.md
 new file mode 100644
 index 00000000..329dd4df
@@ -2403,10 +2456,10 @@ index 939fd4a6..080257f8 100644
  
 diff --git a/kanban/ops/storage_audit.py b/kanban/ops/storage_audit.py
 new file mode 100644
-index 00000000..c7c3568a
+index 00000000..0b504e0f
 --- /dev/null
 +++ b/kanban/ops/storage_audit.py
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,300 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Startup and runtime ephemeral-mount detector for cascading storage contracts.
@@ -2539,6 +2592,7 @@ index 00000000..c7c3568a
 +    settings: Settings | None,
 +    *,
 +    include_runner: bool,
++    check_host_fs: bool = True,
 +) -> list[tuple[str, Path]]:
 +    deployment_mode = getattr(settings, "deployment_mode", None) or os.environ.get(
 +        "KB_DEPLOYMENT_MODE",
@@ -2571,7 +2625,7 @@ index 00000000..c7c3568a
 +    if (
 +        is_standalone
 +        or keyring_explicit
-+        or keyring_path.exists()
++        or (check_host_fs and keyring_path.exists())
 +        or _is_tmp_path(str(keyring_path))
 +    ):
 +        targets.append(("STOR-06", keyring_path))
@@ -2626,7 +2680,11 @@ index 00000000..c7c3568a
 +    )
 +
 +    findings: list[EphemeralStorageFinding] = []
-+    for contract_id, raw_path in _collect_targets_to_audit(settings, include_runner=include_runner):
++    for contract_id, raw_path in _collect_targets_to_audit(
++        settings,
++        include_runner=include_runner,
++        check_host_fs=(mounts_text is None),
++    ):
 +        contract = STORAGE_CONTRACTS[contract_id]
 +        raw_str = str(raw_path)
 +        norm_str = _normalize_target_path(raw_path)
@@ -3891,10 +3949,10 @@ index 00000000..d73c23f4
 +"""Cascading storage, persisted URI, and cryptographic key-derivation contract tests."""
 diff --git a/kanban/tests/contracts/test_storage_and_url_contracts.py b/kanban/tests/contracts/test_storage_and_url_contracts.py
 new file mode 100644
-index 00000000..2fa9509c
+index 00000000..f8b597ba
 --- /dev/null
 +++ b/kanban/tests/contracts/test_storage_and_url_contracts.py
-@@ -0,0 +1,1344 @@
+@@ -0,0 +1,1359 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""CI parity and round-trip gate for cascading storage, URI, and crypto contracts (KAN-584)."""
@@ -4011,6 +4069,8 @@ index 00000000..2fa9509c
 +_MIN_EXPECTED_TEST_FILES = 2
 +
 +_ALL_STORAGE_ENV_KEYS: tuple[str, ...] = (
++    "KB_DEPLOYMENT_MODE",
++    "KANBAN_DEPLOYMENT_MODE",
 +    *DATA_DIR_ENV_VARS,
 +    *ATTACHMENT_DIR_ENV_VARS,
 +    *GIT_MIRRORS_DIR_ENV_VARS,
@@ -4556,6 +4616,19 @@ index 00000000..2fa9509c
 +        "/dev/sda1 /var/lib/kanban/data/imports ext4 rw,relatime 0 0"
 +    )
 +    assert audit_storage_persistence(mounts_text=persistent_compose_mounts) == []
++    with patch.object(Path, "exists", return_value=True):
++        assert audit_storage_persistence(mounts_text=persistent_compose_mounts) == []
++        from kanban.ops.storage_audit import _collect_targets_to_audit  # noqa: PLC0415
++
++        host_ids = {
++            cid
++            for cid, _ in _collect_targets_to_audit(
++                None,
++                include_runner=False,
++                check_host_fs=True,
++            )
++        }
++        assert "STOR-06" in host_ids
 +
 +    # 3. Standalone persistent volume -> 0 warnings
 +    standalone_settings = Settings(

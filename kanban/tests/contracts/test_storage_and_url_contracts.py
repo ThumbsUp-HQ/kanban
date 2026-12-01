@@ -114,6 +114,8 @@ PLANE_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "plane_export_kanba"
 _MIN_EXPECTED_TEST_FILES = 2
 
 _ALL_STORAGE_ENV_KEYS: tuple[str, ...] = (
+    "KB_DEPLOYMENT_MODE",
+    "KANBAN_DEPLOYMENT_MODE",
     *DATA_DIR_ENV_VARS,
     *ATTACHMENT_DIR_ENV_VARS,
     *GIT_MIRRORS_DIR_ENV_VARS,
@@ -659,6 +661,19 @@ def test_storage_audit_detector_persistent_vs_ephemeral(
         "/dev/sda1 /var/lib/kanban/data/imports ext4 rw,relatime 0 0"
     )
     assert audit_storage_persistence(mounts_text=persistent_compose_mounts) == []
+    with patch.object(Path, "exists", return_value=True):
+        assert audit_storage_persistence(mounts_text=persistent_compose_mounts) == []
+        from kanban.ops.storage_audit import _collect_targets_to_audit  # noqa: PLC0415
+
+        host_ids = {
+            cid
+            for cid, _ in _collect_targets_to_audit(
+                None,
+                include_runner=False,
+                check_host_fs=True,
+            )
+        }
+        assert "STOR-06" in host_ids
 
     # 3. Standalone persistent volume -> 0 warnings
     standalone_settings = Settings(
