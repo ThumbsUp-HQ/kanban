@@ -2915,10 +2915,10 @@ index 808dde00..57a0b936 100644
          return None
      if icon_sha256 is not None:
 diff --git a/kanban/settings.py b/kanban/settings.py
-index b18b07a0..3e4b7800 100644
+index 07c4d33f..a2c461c3 100644
 --- a/kanban/settings.py
 +++ b/kanban/settings.py
-@@ -142,6 +142,76 @@ class Settings(BaseSettings):
+@@ -150,6 +150,76 @@ class Settings(BaseSettings):
              "enable_issue_import",
          ),
      )
@@ -2995,7 +2995,7 @@ index b18b07a0..3e4b7800 100644
  
      @field_validator("trash_retention_days")
      @classmethod
-@@ -242,11 +312,27 @@ class Settings(BaseSettings):
+@@ -278,11 +348,27 @@ class Settings(BaseSettings):
      @property
      def effective_rp_id(self) -> str:
          """Effective WebAuthn RP ID (e.g. 'kanban.hackedyour.info')."""
@@ -5262,54 +5262,6 @@ index 06e54404..c88bbd1e 100644
      monkeypatch.delenv("DATABASE_URL", raising=False)
  
      # 2. Non-root user rejection (exit 78)
-diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
-index e5a07852..486d6e86 100644
---- a/kanban/web/openapi.json
-+++ b/kanban/web/openapi.json
-@@ -2,9 +2,9 @@
-   "openapi": "3.1.0",
-   "info": {
-     "title": "\ud83d\udc4dkanban API",
--    "version": "0.2.2469",
--    "x-build-commit": "cb3123276a6d",
--    "x-openapi-bundle-hash": "66fe3c69609936e6fc0d9d0a060fbe1cd45614b74a33b900cdedf1916c303b85"
-+    "version": "0.2.2473",
-+    "x-build-commit": "af443a16745b",
-+    "x-openapi-bundle-hash": "1efd62ee80bb946bcc7ad48d6fa74f8762e4c455f199df86703e7dba7eff6fa5"
-   },
-   "paths": {
-     "/api/v1/healthz": {
-@@ -47986,6 +47986,14 @@
-               }
-             ],
-             "title": "Frontend Bundle Hash"
-+          },
-+          "ephemeral_storage_warnings": {
-+            "items": {
-+              "type": "string"
-+            },
-+            "type": "array",
-+            "title": "Ephemeral Storage Warnings",
-+            "description": "Ephemeral storage contract warnings visible only to SERVER_ADMIN principals (empty list for non-admin callers)."
-           }
-         },
-         "additionalProperties": false,
-diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
-index 8ade0853..f5e128cb 100644
---- a/kanban/web/src/api/schema.gen.ts
-+++ b/kanban/web/src/api/schema.gen.ts
-@@ -16042,6 +16042,11 @@ export interface components {
-             openapi_bundle_hash?: string | null;
-             /** Frontend Bundle Hash */
-             frontend_bundle_hash?: string | null;
-+            /**
-+             * Ephemeral Storage Warnings
-+             * @description Ephemeral storage contract warnings visible only to SERVER_ADMIN principals (empty list for non-admin callers).
-+             */
-+            ephemeral_storage_warnings?: string[];
-         };
-         /**
-          * TierAWasmInfo
 diff --git a/kanban/web/src/app/useSystemStatus.test.tsx b/kanban/web/src/app/useSystemStatus.test.tsx
 index 2a2967a0..240b26e7 100644
 --- a/kanban/web/src/app/useSystemStatus.test.tsx
