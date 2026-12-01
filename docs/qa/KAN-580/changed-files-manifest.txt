@@ -16,6 +16,7 @@ b71d9fa4c8e1ecb7a682f1d4cf9999a20b72a5fbe63d874408fdb3445679821b  database/model
 edb76e837f5757ef27c8be69352207c45efcee8f7ee52d7c5fb9f673cb5bebe1  docs/qa/KAN-580/contract-sample.json
 05f39393155f879d1242e895296b8518eb362d18390aa3034e4171ab920b9ae9  docs/qa/KAN-580/git-diff.patch
 916fdcb90495eb50729b57e185207e9f1ae5a2d9ac9be9cd18bcad4db5190dbc  docs/qa/KAN-580/message-to-reality-checker.md
+000f7ab7ff420a84a585d6463f5332f4e00a9888140a80ba875c1cf7fbe1103d  docs/qa/KAN-580/reality-checker-report.md
 73617d589aaed9bddab7acbd4fa91c71d9d54236a8ae5273bf3444eedd6547ba  docs/qa/KAN-580/screenshots/01-gates-tab-desktop-light.png
 f65a057a1168730d81fd459067cc5f8bb979fbf13e0e8099047079ff49984a65  docs/qa/KAN-580/screenshots/02-transcript-modal-desktop-light.png
 27d4b8adbd91925067c94483e41761b62a4ef96d2d1de68957b8836c06c54744  docs/qa/KAN-580/screenshots/03-transcript-modal-desktop-dark.png
