@@ -3,6 +3,7 @@ acf283d756e521a5058a53ea34ad87dff75807db559d4dbc1e4d90a570a0f560  docs/qa/KAN-57
 4b8b715da8eae20c8f6d4eb3bd252429686e1592aa51820a48c498f63215ce36  docs/qa/KAN-578/build-or-typecheck.txt
 72ccaaa6807f0cda795af366c27e905ab9463c32e7942f8ab6b648c9aee4728c  docs/qa/KAN-578/git-diff.patch
 8794d4433cda9e51055241619d92b9f7cd7daa283cc6ceabc72ecc37362c43e2  docs/qa/KAN-578/message-to-reality-checker.md
+7a6f2daf6b6c00ac3c02108cf53f531283102c94b46f5e1c30f60076d40ea4c0  docs/qa/KAN-578/reality-checker-report.md
 d2410a39a4a897e30e90d3b052fffc52b339931ad862edd5f65a00f82543a0a0  docs/qa/KAN-578/screenshots/docs-center-intact-light-1440x900.png
 cc8e65ceb2f5507d1062604b0715c7f096cb802441713549bab0fc0bee73b062  docs/qa/KAN-578/screenshots/sidebar-wiki-link-light.png
 3361215d3a4023dfdda1512029bed433c62d5ecc7062259a270ea13b9a45a1d4  docs/qa/KAN-578/screenshots/wiki-editor-dark-1440x900.png
