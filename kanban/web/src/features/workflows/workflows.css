@@ -180,7 +180,7 @@
   flex-wrap: wrap;
 }
 
-.state-badge {
+.workflow-state-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -192,13 +192,40 @@
   border: 1px solid var(--border-strong);
 }
 
-.state-badge-from {
+.workflow-state-badge-from {
   border-color: var(--border-strong);
 }
 
-.state-badge-to {
+.workflow-state-badge-to {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
+}
+
+.workflow-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--accent-primary);
+  text-decoration: none;
+  margin-bottom: 4px;
+}
+
+.workflow-back-link:hover {
+  text-decoration: underline;
+}
+
+.workflow-sync-alert {
+  margin-bottom: 1rem;
+}
+
+.workflow-sync-dismiss-btn {
+  margin-left: auto;
+}
+
+.workflow-timeout-input {
+  width: 130px;
 }
 
 .transition-arrow-connector {

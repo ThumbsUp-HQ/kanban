@@ -796,6 +796,7 @@ async def serialize_issue(
             id=state.id,
             name=state.name,
             group=state.state_group,
+            emoji=state.emoji,
             color_hex=state.color_hex,
         ),
         priority=PrioritySummary(slug=priority.slug, label=priority.label, emoji=priority.emoji),
@@ -1708,6 +1709,7 @@ async def serialize_issues_batch(
                 id=state.id,
                 name=state.name,
                 group=state.state_group,
+                emoji=state.emoji,
                 color_hex=state.color_hex,
             ),
             priority=PrioritySummary(

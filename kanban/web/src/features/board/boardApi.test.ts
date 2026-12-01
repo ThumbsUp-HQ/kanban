@@ -269,5 +269,22 @@ describe('boardApi', () => {
     // Empty envelope
     const emptyRes = applyOptimisticMove({ items: [] }, { projectKey: 'KAN', issueKey: 'KAN-1' });
     expect(emptyRes).toEqual({ items: [] });
+
+    // Custom emoji on targetState is preserved on optimistic move (KAN-582)
+    const emojiRes = applyOptimisticMove(
+      [
+        {
+          id: '1',
+          key: 'KAN-1',
+          summary: 'Idea',
+          state_id: 'st-1',
+          state: { id: 'st-1', name: 'Todo', group: 'unstarted', emoji: null },
+          board_rank: 'r1',
+        },
+      ],
+      { projectKey: 'KAN', issueKey: 'KAN-1', targetStateId: 'st-crazy' },
+      [{ id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡', color_hex: '#7c3aed' }],
+    );
+    expect(emojiRes[0]?.state).toMatchObject({ emoji: '💡' });
   });
 });

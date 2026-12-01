@@ -999,7 +999,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
 
   if (isLoading) {
     return (
-      <div data-testid="workspace-settings-page" className="kb-settings-container">
+      <div data-testid="workspace-settings-page" className="kb-settings-container kb-workspace-settings-container">
         <div className="kb-settings-loading">Loading workspace settings...</div>
       </div>
     );
@@ -1007,7 +1007,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
 
   if (currentUser && !isWsOrServerAdmin && !isProjectAdminOnly) {
     return (
-      <div data-testid="workspace-settings-page" className="kb-settings-container">
+      <div data-testid="workspace-settings-page" className="kb-settings-container kb-workspace-settings-container">
         <div data-testid="access-denied-message" className="kb-settings-alert kb-settings-alert-error" role="alert">
           <h2>Not found or no access</h2>
           <p>You do not have administrative privileges to manage this workspace.</p>
@@ -1048,7 +1048,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
   const selectedGroup = groupsList.find((g) => g.id === selectedGroupId) ?? groupsList[0] ?? null;
 
   return (
-    <div data-testid="workspace-settings-page" className="kb-settings-container">
+    <div data-testid="workspace-settings-page" className="kb-settings-container kb-workspace-settings-container">
       <header className="kb-settings-header">
         <div>
           <h1 className="kb-settings-title">Workspace Settings</h1>
@@ -1998,7 +1998,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                       <div data-testid="group-cycle-alert" id="group-cycle-alert" className="kb-settings-alert kb-settings-alert-error" role="alert">
                         <span>{groupActionError}</span>
                         {/(cycle|cyclic)/i.test(groupActionError) && (
-                          <span className="kb-badge kb-badge-error" data-testid="group-cycle-alert-badge" style={{ marginLeft: '8px' }}>
+                          <span className="kb-badge kb-badge-error kb-group-cycle-badge" data-testid="group-cycle-alert-badge">
                             Cycle Detected
                           </span>
                         )}
@@ -2093,7 +2093,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                                         {isNestedGroup ? 'Nested Group' : mType.charAt(0) + mType.slice(1).toLowerCase()}
                                       </span>
                                       {groupActionError && /(cycle|cyclic)/i.test(groupActionError) && m.id === selectedAddMemberId && (
-                                        <span className="kb-badge kb-badge-error" data-testid="group-cycle-pill" style={{ marginLeft: '6px' }}>
+                                        <span className="kb-badge kb-badge-error kb-group-cycle-badge" data-testid="group-cycle-pill">
                                           Cycle Detected
                                         </span>
                                       )}

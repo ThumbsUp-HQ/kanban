@@ -127,7 +127,7 @@ export function TransitionRuleCard({
       <div className="transition-arrow-bar">
         <div className="transition-states-container">
           <span>Transition:</span>
-          <span className="state-badge state-badge-from">
+          <span className="workflow-state-badge workflow-state-badge-from">
             {fromLabel.includes('Review') ? '🟣 ' : '⚪ '}
             {fromLabel}
           </span>
@@ -138,7 +138,7 @@ export function TransitionRuleCard({
             </span>
             <span>)========&gt;</span>
           </div>
-          <span className="state-badge state-badge-to">
+          <span className="workflow-state-badge workflow-state-badge-to">
             {toLabel.includes('Done') ? '🟢 ' : '⚪ '}
             {toLabel}
           </span>

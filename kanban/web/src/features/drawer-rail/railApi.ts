@@ -67,6 +67,7 @@ export interface ProjectWorkflowState {
   id: string;
   name: string;
   group: 'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled';
+  emoji?: string | null;
   wip_soft?: number | null;
   wip_hard?: number | null;
   color_hex?: string | null;
@@ -89,6 +90,22 @@ export async function fetchProjectMetadata(projectKey: string): Promise<ProjectM
     params: { project_ref: projectKey },
   });
   return res as ProjectMetadata;
+}
+
+export async function fetchProjectWorkflowStates(
+  projectKey: string,
+): Promise<ProjectWorkflowState[]> {
+  if (!projectKey || projectKey === 'undefined') {
+    return [];
+  }
+  const res = await apiFetch('GET', '/api/v1/projects/{project_ref}/states' as never, {
+    params: { project_ref: projectKey },
+  });
+  const data = res as { items?: ProjectWorkflowState[] } | ProjectWorkflowState[] | undefined;
+  if (Array.isArray(data)) {
+    return data;
+  }
+  return data?.items ?? [];
 }
 
 export async function patchIssue(

@@ -13,6 +13,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from kanban.content.icon_validator import validate_custom_emoji
+
 HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
 PRIORITY_SLUG_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
 EXCLUSIVE_GROUP_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
@@ -37,6 +39,7 @@ class StateCreate(BaseModel):
 
     name: StateName
     group: StateGroupName
+    emoji: str | None = None
     color_hex: HexColor
     sort_order: int = 0
     is_default: bool = False
@@ -44,8 +47,10 @@ class StateCreate(BaseModel):
     wip_hard_limit: int | None = Field(default=None, ge=1, le=999)
 
     @model_validator(mode="after")
-    def validate_wip_limits(self) -> StateCreate:
-        """Enforce wip_soft_limit <= wip_hard_limit when both are present."""
+    def validate_wip_limits_and_emoji(self) -> StateCreate:
+        """Enforce wip_soft_limit <= wip_hard_limit and strict custom emoji safety."""
+        if self.emoji is not None:
+            self.emoji = validate_custom_emoji(self.emoji)
         if (
             self.wip_soft_limit is not None
             and self.wip_hard_limit is not None
@@ -63,6 +68,7 @@ class StatePatch(BaseModel):
 
     name: StateName | None = None
     group: StateGroupName | None = None
+    emoji: str | None = None
     color_hex: HexColor | None = None
     sort_order: int | None = None
     is_default: bool | None = None
@@ -70,8 +76,10 @@ class StatePatch(BaseModel):
     wip_hard_limit: int | None = Field(default=None, ge=1, le=999)
 
     @model_validator(mode="after")
-    def validate_wip_limits(self) -> StatePatch:
-        """Enforce wip_soft_limit <= wip_hard_limit when both are present."""
+    def validate_wip_limits_and_emoji(self) -> StatePatch:
+        """Enforce wip_soft_limit <= wip_hard_limit and strict custom emoji safety."""
+        if self.emoji is not None:
+            self.emoji = validate_custom_emoji(self.emoji)
         if (
             self.wip_soft_limit is not None
             and self.wip_hard_limit is not None
@@ -91,6 +99,7 @@ class StateResponse(BaseModel):
     project_id: uuid.UUID
     name: str
     group: StateGroupName
+    emoji: str | None = None
     color_hex: str
     sort_order: int
     is_default: bool
@@ -113,10 +122,9 @@ class PriorityCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_emoji(self) -> PriorityCreate:
-        """Enforce emoji length 1..8 code points if provided."""
-        if self.emoji is not None and not (1 <= len(self.emoji) <= MAX_EMOJI_LENGTH):
-            msg = "emoji must be between 1 and 8 code points"
-            raise ValueError(msg)
+        """Enforce strict 1..2 emoji grapheme cluster safety if provided."""
+        if self.emoji is not None:
+            self.emoji = validate_custom_emoji(self.emoji)
         return self
 
 
@@ -134,10 +142,9 @@ class PriorityPatch(BaseModel):
 
     @model_validator(mode="after")
     def validate_emoji(self) -> PriorityPatch:
-        """Enforce emoji length 1..8 code points if provided."""
-        if self.emoji is not None and not (1 <= len(self.emoji) <= MAX_EMOJI_LENGTH):
-            msg = "emoji must be between 1 and 8 code points"
-            raise ValueError(msg)
+        """Enforce strict 1..2 emoji grapheme cluster safety if provided."""
+        if self.emoji is not None:
+            self.emoji = validate_custom_emoji(self.emoji)
         return self
 
 

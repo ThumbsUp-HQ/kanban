@@ -1,0 +1,69 @@
+=== KAN-582 Backend Migration, Model Parity, Validator, Project Config & Blueprint Tests ===
+
+Command:
+  uv run pytest \
+    database/tests/migrations/test_p6_30_workflow_state_emoji_migration.py \
+    database/tests/test_p1_17_models.py \
+    kanban/tests/test_feature_comparison_parity.py \
+    kanban/tests/content/test_icon_validator.py \
+    kanban/tests/api/test_project_config.py \
+    kanban/tests/api/test_project_blueprint.py \
+    kanban/tests/api/test_issues_api.py \
+    kanban/tests/exporter/test_portable_bundle.py -q
+
+Result:
+  Exit code: 0 (all targeted suites passed; migration head verified at p6_30_workflow_state_emoji, 92 linear migrations)
+
+Backend Coverage Across Touched Modules (uv run coverage report):
+Name                                      Stmts   Miss Branch BrPart  Cover
+---------------------------------------------------------------------------
+database/models/projects.py                 115      1      0      0    99%
+kanban/api/v1/schemas/issues.py             178      1     30      2    99%
+kanban/api/v1/schemas/project_config.py     152      0     12      0   100%
+kanban/content/icon_validator.py            202      2    104      2    99%
+kanban/exporter/portable_bundle.py          206      4     34      4    97%
+kanban/projects/blueprint_service.py        387      5    164     21    95%
+kanban/services/issue_delete.py             166      3     42      7    95%
+kanban/services/issues.py                   882     27    364     24    96%
+kanban/services/project_config.py           467     15    228     12    95%
+---------------------------------------------------------------------------
+TOTAL                                      2755     58    978     72    96%
+
+
+=== KAN-582 Full Frontend Unit & Coverage Suite (npm --prefix kanban/web run test:coverage) ===
+
+Command:
+  npm --prefix kanban/web run test:coverage
+
+Summary:
+  Test Files  309 passed (309)
+       Tests  4871 passed (4871)
+  Exit code: 0
+
+Global & Touched Frontend File Coverage:
+-----------------------------------|---------|----------|---------|---------|-------------------
+File                               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+-----------------------------------|---------|----------|---------|---------|-------------------
+All files                          |    98.7 |       95 |   98.58 |   99.14 |
+ src/components/emoji              |   99.74 |     96.8 |   98.57 |   99.74 |
+  SingleEmojiPicker.tsx            |     100 |    97.79 |     100 |     100 | 239,277,440
+ src/components/state              |   97.87 |    97.64 |     100 |     100 |
+  StateBadge.tsx                   |   97.87 |    97.64 |     100 |     100 | 79,95
+ src/features/board                |   99.01 |    96.44 |     100 |   99.31 |
+  BoardColumn.tsx                  |     100 |      100 |     100 |     100 |
+  boardApi.ts                      |   98.75 |    95.68 |     100 |   98.75 |
+ src/features/drawer               |   97.37 |     93.6 |   97.19 |   98.14 |
+  IssueHeader.tsx                  |     100 |    99.13 |     100 |     100 | 154
+  slots.tsx                        |     100 |      100 |     100 |     100 |
+ src/features/drawer-rail          |   98.43 |    97.22 |   96.77 |   98.97 |
+  StatePriorityRows.tsx            |     100 |    97.91 |     100 |     100 | 62
+  railApi.ts                       |     100 |    98.64 |     100 |     100 | 200
+ src/features/settings             |   98.93 |    94.51 |   99.13 |   99.56 |
+  ProjectSettingsPage.tsx          |   99.48 |    96.57 |   99.04 |     100 | 370,392,485,581
+  WorkspaceSettingsPage.tsx        |    98.1 |    91.63 |   96.29 |   99.25 | 678,787-788,1167
+ src/features/views                |   98.36 |    93.42 |   97.92 |   98.78 |
+  QuickFieldPopover.tsx            |     100 |    96.66 |     100 |     100 | 100,151
+  StateFilterPopover.tsx           |   99.03 |    95.12 |     100 |     100 | 117,221-228,237
+  SwimlaneBoardGrid.tsx            |    99.6 |    93.98 |   97.72 |   99.54 | 419
+  viewsApi.ts                      |    98.7 |     94.9 |     100 |   98.61 | 611,620,624
+-----------------------------------|---------|----------|---------|---------|-------------------

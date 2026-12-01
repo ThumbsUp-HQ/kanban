@@ -63,27 +63,43 @@ export function IssueHeader({
           id: issue.state.id ?? 'state-current',
           name: issue.state.name,
           group: issue.state.group,
+          emoji: issue.state.emoji ?? null,
+          color_hex: issue.state.color_hex ?? null,
         });
       }
       return list;
     }
-    const defaultStates = [
-      { id: 'state-backlog', name: 'Backlog', group: 'backlog' as const },
-      { id: 'state-todo', name: 'Todo', group: 'unstarted' as const },
-      { id: 'state-in-progress', name: 'In Progress', group: 'started' as const },
-      { id: 'state-in-review', name: 'In Review', group: 'started' as const },
-      { id: 'state-done', name: 'Done', group: 'completed' as const },
-      { id: 'state-cancelled', name: 'Cancelled', group: 'cancelled' as const },
+    const defaultStates: StateSummary[] = [
+      { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
+      { id: 'state-todo', name: 'Todo', group: 'unstarted' },
+      { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+      { id: 'state-in-review', name: 'In Review', group: 'started' },
+      { id: 'state-done', name: 'Done', group: 'completed' },
+      { id: 'state-cancelled', name: 'Cancelled', group: 'cancelled' },
     ];
     if (issue.state && !defaultStates.some((s) => s.id === issue.state?.id)) {
       defaultStates.push({
         id: issue.state.id ?? 'state-current',
         name: issue.state.name,
-        group: issue.state.group as 'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled',
+        group: issue.state.group,
+        emoji: issue.state.emoji ?? null,
+        color_hex: issue.state.color_hex ?? null,
       });
     }
     return defaultStates;
   }, [projectStates, issue.state]);
+
+  const activeHeaderState = useMemo(() => {
+    const matched = availableStates.find((s) => s.id === issue.state?.id);
+    if (matched && issue.state) {
+      return {
+        ...matched,
+        emoji: matched.emoji ?? issue.state.emoji ?? null,
+        color_hex: matched.color_hex ?? issue.state.color_hex ?? null,
+      };
+    }
+    return matched ?? issue.state ?? undefined;
+  }, [availableStates, issue.state]);
 
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [transitionError, setTransitionError] = useState<string | null>(null);
@@ -188,24 +204,31 @@ export function IssueHeader({
       )}
 
       {canTransition ? (
-        <select
-          data-testid="header-state-select"
-          className="header-state-select"
-          aria-label="Workflow State"
-          value={issue.state?.id ?? ''}
-          disabled={isTransitioning}
-          onChange={(e) => {
-            void handleStateSelect(e.target.value);
-          }}
-        >
-          {availableStates.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+        <div className="issue-header__state-control">
+          <StateBadge
+            state={activeHeaderState}
+            showLabel={false}
+            testId="header-state-emoji-badge"
+          />
+          <select
+            data-testid="header-state-select"
+            className="header-state-select"
+            aria-label="Workflow State"
+            value={issue.state?.id ?? ''}
+            disabled={isTransitioning}
+            onChange={(e) => {
+              void handleStateSelect(e.target.value);
+            }}
+          >
+            {availableStates.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.emoji?.trim() ? `${s.emoji.trim()} ${s.name}` : s.name}
+              </option>
+            ))}
+          </select>
+        </div>
       ) : (
-        <StateBadge state={issue.state ?? undefined} testId="header-state-badge" />
+        <StateBadge state={activeHeaderState} testId="header-state-badge" />
       )}
       {transitionError && (
         <div

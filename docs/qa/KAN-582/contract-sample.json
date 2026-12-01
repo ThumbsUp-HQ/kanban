@@ -1,0 +1,285 @@
+{
+  "ticket": "KAN-582",
+  "csp_violations_count": 0,
+  "page_errors_count": 13,
+  "samples": {
+    "project": {
+      "id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+      "identifier": "KAN",
+      "name": "Kanban Security Core",
+      "description_markdown": "Security-first, agent-first Kanban platform.",
+      "modules_enabled": true,
+      "skip_loaded_sequence_numbers": false,
+      "default_module_ids": [],
+      "auto_archive_days": null,
+      "default_gate_timeout_ms": null,
+      "access_manifest": {
+        "pill_label": "Workspace",
+        "explicit_grant_count": 0,
+        "inherited_scope": {
+          "kind": "workspace",
+          "scope_label": "Workspace: Engineering",
+          "workspace_id": "01a230e3-3063-7805-a158-74ddda236bf1",
+          "workspace_name": "Engineering",
+          "project_id": null,
+          "project_key": null,
+          "project_name": null
+        },
+        "users": [
+          {
+            "principal_id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+            "handle": "@alice",
+            "display_name": "Alice Security",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK",
+              "SHARE",
+              "ADMIN",
+              "DELETE"
+            ],
+            "grant_source": "project_owner"
+          },
+          {
+            "principal_id": "01a230e3-306d-7b42-a1a5-07f6d9e1d1ad",
+            "handle": "@bob",
+            "display_name": "Bob Engineer",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK"
+            ],
+            "grant_source": "workspace_role"
+          }
+        ],
+        "groups": [],
+        "agents": [],
+        "deny_overrides": [],
+        "redacted_entries": [],
+        "redacted_count": 0,
+        "caller_capabilities": [
+          "VIEW",
+          "COMMENT",
+          "EDIT",
+          "TRANSITION",
+          "LINK",
+          "SHARE",
+          "ADMIN",
+          "DELETE"
+        ],
+        "canonical_key": "KAN",
+        "object_type": "project"
+      },
+      "capabilities": [
+        "VIEW",
+        "COMMENT",
+        "EDIT",
+        "TRANSITION",
+        "LINK",
+        "SHARE",
+        "ADMIN",
+        "DELETE"
+      ],
+      "is_project_admin": true,
+      "project_role": "PROJECT_ADMIN",
+      "icon_type": "letters",
+      "icon_emoji": null,
+      "icon_url": null,
+      "workspace_id": "01a230e3-3063-7805-a158-74ddda236bf1",
+      "workspace_slug": "engineering",
+      "workspace_name": "Engineering",
+      "workspace_icon_type": "letters",
+      "workspace_icon_emoji": null,
+      "workspace_icon_url": null
+    },
+    "patchedStateEmoji": {
+      "id": "01a230e3-326f-7a3a-b8f1-fe978703fb0c",
+      "project_id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+      "name": "Crazy_Ideas",
+      "group": "started",
+      "emoji": "💡",
+      "color_hex": "#7C3AED",
+      "sort_order": 25,
+      "is_default": false,
+      "wip_soft_limit": null,
+      "wip_hard_limit": null,
+      "issue_count": 1
+    },
+    "resetStateEmoji": {
+      "id": "01a230e3-326f-7a3a-b8f1-fe978703fb0c",
+      "project_id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+      "name": "Crazy_Ideas",
+      "group": "started",
+      "emoji": null,
+      "color_hex": "#7C3AED",
+      "sort_order": 25,
+      "is_default": false,
+      "wip_soft_limit": null,
+      "wip_hard_limit": null,
+      "issue_count": 1
+    },
+    "issueWithCustomStateEmoji": {
+      "id": "01a230e3-333b-72ef-9af9-ab7395ea6422",
+      "object_id": "01a230e3-333b-72ef-9af9-ab7395ea6422",
+      "key": "KAN-1",
+      "summary": "Overhaul mobile settings cards and custom state emojis",
+      "description_markdown": "## Responsive Audit Matrix\n\n| Surface | Viewport | Theme | Status |\n| --- | --- | --- | --- |\n| Workflow States | 390x844 | Dark | Verified |\n| Kanban Board | 1440x900 | Light | Verified |\n| QuickFieldPopover | 1440x900 | Dark | Verified |",
+      "description_sha256": "05c7d79e7ef4763dc22c5d5e4abc5d37a3b3afad48d818bcfe7bce5d01ed5e73",
+      "etag": "\"23f8cec9d6937b78800b640c59c72e96df0fbe42e0fa1fa6896dbfa08019de59\"",
+      "state": {
+        "id": "01a230e3-326f-7a3a-b8f1-fe978703fb0c",
+        "name": "Crazy_Ideas",
+        "group": "started",
+        "emoji": "💡",
+        "color_hex": "#7C3AED"
+      },
+      "priority": {
+        "slug": "none",
+        "label": "None",
+        "emoji": null
+      },
+      "start_date": null,
+      "due_date": null,
+      "cycle_id": null,
+      "cycle": null,
+      "parent": null,
+      "labels": [],
+      "module_ids": [],
+      "modules": [],
+      "assignees": [],
+      "board_rank": "a000001",
+      "created_by_id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+      "provenance": {
+        "created_by": {
+          "id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+          "handle": "alice"
+        },
+        "original_created_by": {
+          "id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+          "handle": "alice"
+        },
+        "overridden": false,
+        "creator_modified_by": null,
+        "creator_modified_at": null,
+        "reason": null
+      },
+      "access_manifest": {
+        "pill_label": "Project",
+        "explicit_grant_count": 0,
+        "inherited_scope": {
+          "kind": "project",
+          "scope_label": "Project: KAN",
+          "workspace_id": "01a230e3-3063-7805-a158-74ddda236bf1",
+          "workspace_name": "Engineering",
+          "project_id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+          "project_key": "KAN",
+          "project_name": "Kanban Security Core"
+        },
+        "users": [
+          {
+            "principal_id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+            "handle": "@alice",
+            "display_name": "Alice Security",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK",
+              "SHARE",
+              "ADMIN",
+              "DELETE"
+            ],
+            "grant_source": "project_owner"
+          },
+          {
+            "principal_id": "01a230e3-306d-7b42-a1a5-07f6d9e1d1ad",
+            "handle": "@bob",
+            "display_name": "Bob Engineer",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK"
+            ],
+            "grant_source": "project_role"
+          }
+        ],
+        "groups": [],
+        "agents": [],
+        "deny_overrides": [],
+        "redacted_entries": [
+          {
+            "redacted": true,
+            "label": "1 External Collaborator"
+          }
+        ],
+        "redacted_count": 1,
+        "caller_capabilities": [
+          "VIEW",
+          "COMMENT",
+          "EDIT",
+          "TRANSITION",
+          "LINK",
+          "SHARE",
+          "ADMIN",
+          "DELETE"
+        ],
+        "canonical_key": "KAN-1",
+        "object_type": "issue"
+      },
+      "capabilities": [
+        "VIEW",
+        "COMMENT",
+        "EDIT",
+        "TRANSITION",
+        "LINK",
+        "SHARE",
+        "ADMIN",
+        "DELETE"
+      ],
+      "editable_fields": [
+        "assignees",
+        "attachments",
+        "custom_fields",
+        "cycle",
+        "dates",
+        "description",
+        "labels",
+        "modules",
+        "parent",
+        "priority",
+        "state",
+        "summary"
+      ],
+      "issue_permissions": [
+        "issue:archive",
+        "issue:comment",
+        "issue:copy",
+        "issue:create",
+        "issue:delete",
+        "issue:link",
+        "issue:manage_acl",
+        "issue:move_rank",
+        "issue:transition",
+        "issue:view"
+      ],
+      "created_at": "2026-12-01T09:15:25.883521Z",
+      "updated_at": "2026-12-01T09:15:25.883521Z",
+      "archived_at": null,
+      "archive_eligibility": {
+        "allowed": false,
+        "reason": "Only completed or canceled work items can be archived"
+      },
+      "note": null,
+      "pending_gate": null,
+      "latest_gate_verdict": null,
+      "custom_fields": {}
+    }
+  }
+}

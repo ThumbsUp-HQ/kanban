@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { StateBadge } from '../../components/state/StateBadge';
 import { QuickFieldPopover } from './QuickFieldPopover';
 import * as railApi from '../drawer-rail/railApi';
 import {
@@ -33,6 +34,9 @@ export interface SwimlaneBoardGridProps {
 interface ColumnDef {
   id: string;
   name: string;
+  group?: string | undefined;
+  emoji?: string | null | undefined;
+  colorHex?: string | null | undefined;
   sortOrder: number;
 }
 
@@ -237,16 +241,19 @@ export function SwimlaneBoardGrid({
       return projectStates.map((st, idx) => ({
         id: st.id,
         name: st.name,
+        group: st.group,
+        emoji: st.emoji ?? null,
+        colorHex: st.color_hex ?? null,
         sortOrder: st.sort_order ?? (idx + 1) * 10,
       }));
     }
     return [
-      { id: 'backlog', name: 'Backlog', sortOrder: 10 },
-      { id: 'todo', name: 'Todo', sortOrder: 20 },
-      { id: 'in-progress', name: 'In Progress', sortOrder: 30 },
-      { id: 'in-review', name: 'In Review', sortOrder: 40 },
-      { id: 'done', name: 'Done', sortOrder: 50 },
-      { id: 'cancelled', name: 'Cancelled', sortOrder: 60 },
+      { id: 'backlog', name: 'Backlog', group: 'backlog', sortOrder: 10 },
+      { id: 'todo', name: 'Todo', group: 'unstarted', sortOrder: 20 },
+      { id: 'in-progress', name: 'In Progress', group: 'started', sortOrder: 30 },
+      { id: 'in-review', name: 'In Review', group: 'started', sortOrder: 40 },
+      { id: 'done', name: 'Done', group: 'completed', sortOrder: 50 },
+      { id: 'cancelled', name: 'Cancelled', group: 'cancelled', sortOrder: 60 },
     ];
   }, [groupBy, allCycles, allModules, modulesEnabled, projectStates]);
 
@@ -434,6 +441,18 @@ export function SwimlaneBoardGrid({
               role="columnheader"
               aria-colindex={colIdx + 1}
             >
+              {groupBy === 'state' && (
+                <StateBadge
+                  state={{
+                    id: col.id,
+                    name: col.name,
+                    group: col.group,
+                    emoji: col.emoji,
+                    color_hex: col.colorHex,
+                  }}
+                  showLabel={false}
+                />
+              )}
               <span>{col.name}</span>
             </div>
           ))}
@@ -605,6 +624,9 @@ export function SwimlaneBoardGrid({
                                     }}
                                   >
                                     <span className="board-card-state-btn-glyph" aria-hidden="true">⇄</span>
+                                    {issue.state.emoji?.trim() ? (
+                                      <span aria-hidden="true">{issue.state.emoji.trim()} </span>
+                                    ) : null}
                                     <span>{issue.state.name ? issue.state.name : 'Move'}</span>
                                   </button>
                                 )}

@@ -65,6 +65,10 @@ class StateSummary(BaseModel):
     group: str = Field(
         description="Workflow state group: backlog, unstarted, started, completed, or cancelled",
     )
+    emoji: str | None = Field(
+        default=None,
+        description="Optional custom workflow state emoji override (e.g. 💡)",
+    )
     color_hex: str | None = Field(
         default=None,
         description="Workflow state display color hex (e.g. #7c3aed)",

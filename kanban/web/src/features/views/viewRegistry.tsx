@@ -211,8 +211,8 @@ export interface IssuesWorkspaceRouteProps {
 function resolveIssueStateSummary(
   issue: IssueItem,
   projectStates: StateSummary[],
-): { id?: string; name?: string; group?: string; color_hex?: string | null } | undefined {
-  const rawState = (issue as { state?: { id?: string; name?: string; group?: string; color_hex?: string | null } }).state;
+): { id?: string; name?: string; group?: string; emoji?: string | null; color_hex?: string | null } | undefined {
+  const rawState = (issue as { state?: { id?: string; name?: string; group?: string; emoji?: string | null; color_hex?: string | null } }).state;
   const explicitStateId = (issue as { state_id?: string }).state_id ?? rawState?.id;
   if (explicitStateId && projectStates.length > 0) {
     const found = projectStates.find((s) => s.id === explicitStateId);
@@ -224,7 +224,12 @@ function resolveIssueStateSummary(
   if (explicitStateId) {
     const found = projectStates.find((s) => s.id === explicitStateId);
     if (found) return found;
-    return { id: explicitStateId, name: rawState?.name ?? '', group: rawState?.group ?? 'unstarted' };
+    return {
+      id: explicitStateId,
+      name: rawState?.name ?? '',
+      group: rawState?.group ?? 'unstarted',
+      emoji: rawState?.emoji ?? null,
+    };
   }
   return rawState;
 }
@@ -245,6 +250,7 @@ export function computeStateSummary(
         id: matched.id,
         name: matched.name,
         group: matched.group,
+        ...(matched.emoji !== undefined ? { emoji: matched.emoji } : {}),
         color_hex: matched.color_hex ?? null,
       };
     }
@@ -948,6 +954,7 @@ export function IssuesWorkspaceRoute({
             ? s.group
             : 'unstarted') as BoardWorkflowState['group'],
           sort_order: s.sort_order ?? idx + 1,
+          emoji: s.emoji ?? null,
           color_hex: s.color_hex ?? null,
           ...(isDefault ? { is_default: true } : (s.is_default === false ? { is_default: false } : {})),
           ...(wipHard != null ? { wip_hard_limit: wipHard } : {}),
@@ -1261,6 +1268,7 @@ export function IssuesWorkspaceRoute({
               id: resolvedState.id ?? resolvedStateId,
               name: resolvedState.name ?? stateName,
               group: (resolvedState.group ?? 'unstarted') as StateGroup,
+              emoji: (resolvedState as { emoji?: string | null | undefined }).emoji ?? null,
               color_hex: (resolvedState as { color_hex?: string | null | undefined }).color_hex ?? null,
             }
           : undefined,

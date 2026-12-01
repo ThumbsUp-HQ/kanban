@@ -2,6 +2,10 @@ import React, { useState, useRef, useLayoutEffect, useEffect, useMemo, type JSX 
 import { createPortal } from 'react-dom';
 import type { IssueItem } from './viewsApi';
 import {
+  STATE_EMOJI_MAP,
+  normalizeStateGroup,
+} from '../../components/state/StateBadge';
+import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
 } from '../../hooks/useBackdropDismiss';
@@ -23,13 +27,14 @@ export interface QuickFieldPopoverProps {
   onClose: () => void;
   onSelect: (field: QuickFieldType, value: unknown) => void;
   modulesEnabled?: boolean | undefined;
-  states?: { id: string; name: string; group?: string; color_hex?: string | null }[] | undefined;
+  states?: { id: string; name: string; group?: string; emoji?: string | null; color_hex?: string | null }[] | undefined;
 }
 
 interface OptionItem {
   id: string;
   label: string;
   emoji?: string;
+  emojiDecorative?: boolean;
   value: unknown;
 }
 
@@ -84,19 +89,27 @@ export function QuickFieldPopover({
     } else if (field === 'state') {
       t = 'State';
       if (states && states.length > 0) {
-        opts = states.map((s) => ({
-          id: s.id,
-          label: s.name,
-          value: s.id,
-        }));
+        opts = states.map((s) => {
+          const trimmed = s.emoji?.trim();
+          return {
+            id: s.id,
+            label: s.name,
+            emoji:
+              trimmed && trimmed.length > 0
+                ? trimmed
+                : STATE_EMOJI_MAP[normalizeStateGroup(s.group ?? s.name)],
+            emojiDecorative: true,
+            value: s.id,
+          };
+        });
       } else {
         opts = [
-          { id: 'backlog', label: 'Backlog', value: 'state-backlog' },
-          { id: 'todo', label: 'Todo', value: 'state-todo' },
-          { id: 'in-progress', label: 'In Progress', value: 'state-in-progress' },
-          { id: 'in-review', label: 'In Review', value: 'state-in-review' },
-          { id: 'done', label: 'Done', value: 'state-done' },
-          { id: 'cancelled', label: 'Cancelled', value: 'state-cancelled' },
+          { id: 'backlog', label: 'Backlog', emoji: STATE_EMOJI_MAP.backlog, emojiDecorative: true, value: 'state-backlog' },
+          { id: 'todo', label: 'Todo', emoji: STATE_EMOJI_MAP.unstarted, emojiDecorative: true, value: 'state-todo' },
+          { id: 'in-progress', label: 'In Progress', emoji: STATE_EMOJI_MAP.started, emojiDecorative: true, value: 'state-in-progress' },
+          { id: 'in-review', label: 'In Review', emoji: STATE_EMOJI_MAP.started, emojiDecorative: true, value: 'state-in-review' },
+          { id: 'done', label: 'Done', emoji: STATE_EMOJI_MAP.completed, emojiDecorative: true, value: 'state-done' },
+          { id: 'cancelled', label: 'Cancelled', emoji: STATE_EMOJI_MAP.cancelled, emojiDecorative: true, value: 'state-cancelled' },
         ];
       }
     } else if (field === 'assignee') {
@@ -217,7 +230,9 @@ export function QuickFieldPopover({
                 onClose();
               }}
             >
-              {opt.emoji ? <span>{opt.emoji} </span> : null}
+              {opt.emoji ? (
+                <span aria-hidden={opt.emojiDecorative ? 'true' : undefined}>{opt.emoji} </span>
+              ) : null}
               <span>{opt.label}</span>
             </button>
           ))}

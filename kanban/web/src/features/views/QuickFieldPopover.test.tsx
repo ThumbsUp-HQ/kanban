@@ -323,5 +323,23 @@ describe('QuickFieldPopover (KB-P3-40, S6.4 item 4, S1.3 item 3, S7.2 8f)', () =
         Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
       }
     });
+
+    it('renders custom emoji on workflow state options in QuickFieldPopover (KAN-582)', () => {
+      render(
+        <QuickFieldPopover
+          isOpen={true}
+          field="state"
+          anchorRect={dummyRect}
+          issue={FIXTURE_12_ISSUES[0]}
+          onClose={vi.fn()}
+          onSelect={vi.fn()}
+          states={[
+            { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+          ]}
+        />,
+      );
+      const option = screen.getByRole('option', { name: /Crazy_Ideas/i });
+      expect(option.textContent).toContain('💡');
+    });
   });
 });

@@ -30,6 +30,7 @@ export interface BoardIssueState {
   id: string;
   name: string;
   group: StateGroup;
+  emoji?: string | null | undefined;
   color_hex?: string | null | undefined;
   slug?: string | undefined;
 }
@@ -60,6 +61,7 @@ export interface BoardWorkflowState {
   name: string;
   slug?: string;
   group: StateGroup;
+  emoji?: string | null;
   sort_order: number;
   wip_soft_limit?: number | null;
   wip_hard_limit?: number | null;
@@ -231,6 +233,7 @@ export interface AvailableStateRef {
   id: string;
   name?: string | undefined;
   group?: string | undefined;
+  emoji?: string | null | undefined;
   color_hex?: string | null | undefined;
 }
 
@@ -313,12 +316,17 @@ export function applyOptimisticMove<
 
   let updatedState = target.state;
   if (params.targetStateId !== undefined) {
-    const rawTargetState = target.state as { name?: string | undefined; group?: string | undefined; color_hex?: string | null | undefined } | undefined;
+    const rawTargetState = target.state as { name?: string | undefined; group?: string | undefined; emoji?: string | null | undefined; color_hex?: string | null | undefined } | undefined;
     updatedState = {
       ...(rawTargetState ?? {}),
       id: params.targetStateId,
       name: targetState?.name ?? rawTargetState?.name ?? '',
       group: targetState?.group ?? rawTargetState?.group ?? 'unstarted',
+      ...(targetState?.emoji !== undefined
+        ? { emoji: targetState.emoji }
+        : rawTargetState?.emoji !== undefined
+          ? { emoji: rawTargetState.emoji }
+          : {}),
       color_hex: targetState?.color_hex ?? rawTargetState?.color_hex ?? null,
     };
   }

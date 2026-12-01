@@ -342,6 +342,7 @@ async def list_trash(
                     id=state.id,
                     name=state.name,
                     group=state.state_group,
+                    emoji=state.emoji,
                     color_hex=state.color_hex,
                 )
         priority_summary: PrioritySummary | None = None

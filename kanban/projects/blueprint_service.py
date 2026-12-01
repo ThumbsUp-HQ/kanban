@@ -40,6 +40,7 @@ from kanban.api.v1.schemas.project_config import (
     HEX_COLOR_PATTERN,
     MAX_EMOJI_LENGTH,
 )
+from kanban.content.icon_validator import validate_custom_emoji
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.projects import (
@@ -70,6 +71,7 @@ class BlueprintState(BaseModel):
 
     name: str = Field(min_length=1, max_length=64)
     group: StateGroupName
+    emoji: str | None = None
     color: str = Field(pattern=HEX_COLOR_PATTERN)
     sort_order: int = 0
     is_default: bool = False
@@ -78,6 +80,11 @@ class BlueprintState(BaseModel):
 
     @model_validator(mode="after")
     def _validate_wip(self) -> BlueprintState:
+        if self.emoji is not None:
+            if self.emoji == "":
+                self.emoji = None
+            else:
+                self.emoji = validate_custom_emoji(self.emoji)
         if (
             self.wip_soft_limit is not None
             and self.wip_hard_limit is not None
@@ -329,6 +336,7 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
             expected_hard = wip_override.get("hard", s.wip_hard_limit)
             if (
                 curr.state_group != s.group
+                or (curr.emoji or None) != (s.emoji or None)
                 or curr.color_hex != s.color
                 or curr.wip_soft_limit != expected_soft
                 or curr.wip_hard_limit != expected_hard
@@ -570,6 +578,7 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
             if bp_st.name in curr_state_map:
                 existing_st = curr_state_map[bp_st.name]
                 existing_st.state_group = bp_st.group
+                existing_st.emoji = bp_st.emoji or None
                 existing_st.color_hex = bp_st.color
                 existing_st.sort_order = bp_st.sort_order if bp_st.sort_order != 0 else idx
                 existing_st.is_default = bp_st.is_default
@@ -581,6 +590,7 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
                     project_id=project_id,
                     name=bp_st.name,
                     state_group=bp_st.group,
+                    emoji=bp_st.emoji or None,
                     color_hex=bp_st.color,
                     sort_order=bp_st.sort_order if bp_st.sort_order != 0 else idx,
                     is_default=bp_st.is_default,
@@ -806,6 +816,7 @@ async def get_blueprint(
             BlueprintState(
                 name=s.name,
                 group=s.state_group,  # type: ignore[arg-type]
+                emoji=s.emoji,
                 color=s.color_hex,
                 sort_order=s.sort_order,
                 is_default=s.is_default,

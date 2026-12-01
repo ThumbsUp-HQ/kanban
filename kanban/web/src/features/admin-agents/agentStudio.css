@@ -79,6 +79,26 @@
   margin: 0 0 20px 0;
 }
 
+.kb-empty-agents-placeholder {
+  padding: 32px;
+  text-align: center;
+  background-color: var(--kb-color-bg-surface, #ffffff);
+  border-radius: 8px;
+  border: 1px dashed var(--kb-color-border-subtle, #d1d5db);
+}
+
+.kb-empty-agents-text {
+  margin: 0;
+  color: var(--kb-color-text-secondary, #4b5563);
+}
+
+.kb-agent-tools-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
 /* Agents Grid & Cards */
 .kb-agents-grid {
   display: grid;

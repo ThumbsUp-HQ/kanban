@@ -203,6 +203,7 @@ export function BoardColumn({
         <div className="board-column-header-left">
           <StateBadge
             state={state}
+            emoji={state.emoji}
             colorHex={state.color_hex}
             showLabel={false}
             className="board-column-glyph"

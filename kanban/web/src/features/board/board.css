@@ -761,7 +761,7 @@
 /* Alert toast for WIP enforcement and errors */
 .board-alert-toast {
   position: fixed;
-  bottom: 24px;
+  bottom: calc(24px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
   right: 24px;
   background: var(--bg-surface, #ffffff);
   border: 1px solid var(--danger-fg);

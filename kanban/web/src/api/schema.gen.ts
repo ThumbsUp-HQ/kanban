@@ -8114,6 +8114,8 @@ export interface components {
              * @enum {string}
              */
             group: "backlog" | "unstarted" | "started" | "completed" | "cancelled";
+            /** Emoji */
+            emoji?: string | null;
             /** Color */
             color: string;
             /**
@@ -15404,6 +15406,8 @@ export interface components {
              * @enum {string}
              */
             group: "backlog" | "unstarted" | "started" | "completed" | "cancelled";
+            /** Emoji */
+            emoji?: string | null;
             /** Color Hex */
             color_hex: string;
             /**
@@ -15430,6 +15434,8 @@ export interface components {
             name?: string | null;
             /** Group */
             group?: ("backlog" | "unstarted" | "started" | "completed" | "cancelled") | null;
+            /** Emoji */
+            emoji?: string | null;
             /** Color Hex */
             color_hex?: string | null;
             /** Sort Order */
@@ -15463,6 +15469,8 @@ export interface components {
              * @enum {string}
              */
             group: "backlog" | "unstarted" | "started" | "completed" | "cancelled";
+            /** Emoji */
+            emoji?: string | null;
             /** Color Hex */
             color_hex: string;
             /** Sort Order */
@@ -15500,6 +15508,11 @@ export interface components {
              * @description Workflow state group: backlog, unstarted, started, completed, or cancelled
              */
             group: string;
+            /**
+             * Emoji
+             * @description Optional custom workflow state emoji override (e.g. 💡)
+             */
+            emoji?: string | null;
             /**
              * Color Hex
              * @description Workflow state display color hex (e.g. #7c3aed)

@@ -8,6 +8,7 @@ export interface StateObject {
   id?: string | undefined;
   name?: string | undefined;
   group?: StateGroupKey | (string & {}) | undefined;
+  emoji?: string | null | undefined;
   color_hex?: string | null | undefined;
 }
 
@@ -33,6 +34,7 @@ export interface StateBadgeProps {
   state?: StateObject | string | undefined;
   name?: string | undefined;
   group?: StateGroupKey | (string & {}) | undefined;
+  emoji?: string | null | undefined;
   color_hex?: string | null | undefined;
   colorHex?: string | null | undefined;
   showEmoji?: boolean | undefined;
@@ -43,15 +45,16 @@ export interface StateBadgeProps {
 }
 
 /**
- * Color-coded Workflow State Badge (KB-UX-02).
+ * Color-coded Workflow State Badge (KB-UX-02, KAN-582).
  * Distinct semantic state emojis (🗂️ Backlog, 📋 Unstarted/Todo, ⚙️ Started/In Progress, ✅ Completed/Done, 🚫 Cancelled)
- * paired with an SVG state progress ring and tokens.css semantic palette.
+ * with optional custom state emoji override paired with an SVG state progress ring and tokens.css semantic palette.
  * Strict CSP Invariant: Zero inline styles.
  */
 export function StateBadge({
   state,
   name,
   group,
+  emoji: customEmojiProp,
   color_hex,
   colorHex,
   showEmoji = true,
@@ -99,7 +102,11 @@ export function StateBadge({
     resolvedName = resolvedGroup.charAt(0).toUpperCase() + resolvedGroup.slice(1);
   }
 
-  const emoji = STATE_EMOJI_MAP[resolvedGroup];
+  const customEmojiRaw =
+    customEmojiProp ?? (typeof state === 'object' ? state.emoji : null);
+  const trimmedEmoji = customEmojiRaw?.trim();
+  const emoji =
+    trimmedEmoji && trimmedEmoji.length > 0 ? trimmedEmoji : STATE_EMOJI_MAP[resolvedGroup];
   const isReview = resolvedName.toLowerCase().includes('review');
   const ringState = isReview ? 'in_review' : resolvedGroup;
   const isCompact = !showLabel;

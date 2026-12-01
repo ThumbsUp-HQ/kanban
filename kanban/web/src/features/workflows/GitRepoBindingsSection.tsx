@@ -203,7 +203,7 @@ export function GitRepoBindingsSection({
   };
 
   return (
-    <section className="repo-bindings-section" aria-label="Git Repository Bindings">
+    <section id="repo-bindings" className="repo-bindings-section" aria-label="Git Repository Bindings">
       <header className="repo-bindings-header">
         <div className="repo-bindings-title-group">
           <h2 className="repo-bindings-title">

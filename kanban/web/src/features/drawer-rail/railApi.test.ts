@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import * as client from '../../api/client';
 import {
   fetchProjectMetadata,
+  fetchProjectWorkflowStates,
   fetchProjectPriorities,
   patchIssue,
   fetchAssigneeSuggestions,
@@ -363,5 +364,27 @@ describe('railApi', () => {
         body: { name: 'label3', color_hex: '#00ff00', exclusive_group: null },
       },
     );
+  });
+
+  it('fetchProjectWorkflowStates handles empty keys, array responses, and items envelopes (KAN-582)', async () => {
+    expect(await fetchProjectWorkflowStates('')).toEqual([]);
+    expect(await fetchProjectWorkflowStates('undefined')).toEqual([]);
+
+    vi.mocked(client.apiFetch).mockResolvedValueOnce([
+      { id: 'st-1', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+    ] as never);
+    const arrRes = await fetchProjectWorkflowStates('KAN');
+    expect(arrRes).toEqual([
+      { id: 'st-1', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+    ]);
+
+    vi.mocked(client.apiFetch).mockResolvedValueOnce({
+      items: [{ id: 'st-2', name: 'Todo', group: 'unstarted' }],
+    });
+    const envRes = await fetchProjectWorkflowStates('KAN');
+    expect(envRes).toHaveLength(1);
+
+    vi.mocked(client.apiFetch).mockResolvedValueOnce(undefined);
+    expect(await fetchProjectWorkflowStates('KAN')).toEqual([]);
   });
 });

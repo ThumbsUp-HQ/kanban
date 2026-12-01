@@ -9,6 +9,7 @@ import {
   fetchProjectMetadata,
   fetchProjectModules,
   fetchProjectPriorities,
+  fetchProjectWorkflowStates,
   overrideCreator,
   patchIssue,
   removeAssignee,
@@ -19,6 +20,7 @@ import {
   type ProjectMetadata,
   type ProjectModule,
   type ProjectPriority,
+  type ProjectWorkflowState,
 } from './railApi';
 import { StatePriorityRows } from './StatePriorityRows';
 import { AssigneesRow } from './AssigneesRow';
@@ -51,6 +53,9 @@ export function PropertiesRail({
   }
 
   const [metadata, setMetadata] = useState<ProjectMetadata | undefined>(initialMetadata);
+  const [workflowStates, setWorkflowStates] = useState<ProjectWorkflowState[]>(
+    initialMetadata?.states ?? [],
+  );
   const [priorities, setPriorities] = useState<ProjectPriority[]>(initialMetadata?.priorities ?? []);
   const [modules, setModules] = useState<ProjectModule[]>([]);
   const [cycles, setCycles] = useState<ProjectCycle[]>([]);
@@ -107,10 +112,26 @@ export function PropertiesRail({
         if (resolvedMeta?.modules_enabled === undefined) {
           const fetched = await fetchProjectMetadata(projectKey);
           resolvedMeta = resolvedMeta ? { ...resolvedMeta, ...fetched } : fetched;
-          if (isMounted) setMetadata(resolvedMeta);
+          if (isMounted) {
+            setMetadata(resolvedMeta);
+            if (resolvedMeta.states && resolvedMeta.states.length > 0) {
+              setWorkflowStates(resolvedMeta.states);
+            }
+          }
         }
       } catch {
         // Fallback gracefully
+      }
+
+      if (!resolvedMeta?.states || resolvedMeta.states.length === 0) {
+        try {
+          const sts = await fetchProjectWorkflowStates(projectKey);
+          if (isMounted && Array.isArray(sts) && sts.length > 0) {
+            setWorkflowStates(sts);
+          }
+        } catch {
+          // Ignore in offline/mocked tests
+        }
       }
 
       try {
@@ -155,11 +176,20 @@ export function PropertiesRail({
     });
   };
 
+  const effectiveStates =
+    workflowStates.length > 0 ? workflowStates : metadata?.states;
+
   const handleStateChange = async (stateId: string): Promise<void> => {
-    const selectedState = metadata?.states?.find((s) => s.id === stateId);
+    const selectedState = effectiveStates?.find((s) => s.id === stateId);
     updateLocalIssue({
       state: selectedState
-        ? { id: selectedState.id, name: selectedState.name, group: selectedState.group }
+        ? {
+            id: selectedState.id,
+            name: selectedState.name,
+            group: selectedState.group,
+            emoji: selectedState.emoji ?? null,
+            color_hex: selectedState.color_hex ?? null,
+          }
         : { id: stateId, name: stateId, group: 'started' },
     });
     try {
@@ -278,7 +308,7 @@ export function PropertiesRail({
     <aside className="surface__rail" aria-label="Properties">
       <StatePriorityRows
         issue={currentIssue}
-        projectStates={metadata?.states}
+        projectStates={effectiveStates}
         projectPriorities={priorities}
         canEdit={canEditPriority}
         canTransition={canTransition}

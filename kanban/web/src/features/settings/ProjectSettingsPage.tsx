@@ -24,7 +24,8 @@ import {
   EntityIconPicker,
   type EntityIconPickerValue,
 } from '../../components/entity/EntityIconPicker';
-import { StateBadge } from '../../components/state/StateBadge';
+import { SingleEmojiPicker } from '../../components/emoji/SingleEmojiPicker';
+import { STATE_EMOJI_MAP, StateBadge } from '../../components/state/StateBadge';
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { ColorPresetPicker, ColoredPill } from './ColorPresetPicker';
 import { DeleteAuditModal } from './DeleteAuditModal';
@@ -84,12 +85,46 @@ export interface WorkflowStateItem {
   id: string;
   name: string;
   group: 'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled';
+  emoji?: string | null;
   color_hex: string;
   sort_order: number;
   is_default: boolean;
   wip_soft_limit?: number | null;
   wip_hard_limit?: number | null;
   issue_count?: number;
+}
+
+const STATE_STAGE_LABELS: Readonly<Record<WorkflowStateItem['group'], string>> = Object.freeze({
+  backlog: 'Backlog',
+  unstarted: 'Unstarted',
+  started: 'Started',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+});
+
+/**
+ * Normalizes optional WIP limit inputs: blank or <= 0 ("0" = Unlimited) maps to null.
+ */
+export function parseOptionalWipLimit(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  const parsed = parseInt(trimmed, 10);
+  if (Number.isNaN(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
+/**
+ * Computes auto-incremented sort_order = max + 10 for newly created states and priorities.
+ */
+export function computeNextSortOrder(items: readonly { sort_order: number }[]): number {
+  if (items.length === 0) return 10;
+  let maxOrder = 0;
+  for (const item of items) {
+    if (Number.isFinite(item.sort_order) && item.sort_order > maxOrder) {
+      maxOrder = item.sort_order;
+    }
+  }
+  return maxOrder + 10;
 }
 
 export interface ProjectPriorityItem {
@@ -262,8 +297,9 @@ export function ProjectSettingsPage(): JSX.Element {
   const [stateGroup, setStateGroup] = useState<
     'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled'
   >('started');
+  const [stateEmoji, setStateEmoji] = useState<string | null>(null);
   const [stateColor, setStateColor] = useState<string>('#4f46e5');
-  const [stateSortOrder, setStateSortOrder] = useState<string>('0');
+  const [stateSortOrder, setStateSortOrder] = useState<string>('');
   const [stateIsDefault, setStateIsDefault] = useState<boolean>(false);
   const [stateWipSoft, setStateWipSoft] = useState<string>('');
   const [stateWipHard, setStateWipHard] = useState<string>('');
@@ -274,7 +310,7 @@ export function ProjectSettingsPage(): JSX.Element {
   const [priorityLabel, setPriorityLabel] = useState<string>('');
   const [priorityEmoji, setPriorityEmoji] = useState<string>('🔥');
   const [priorityColor, setPriorityColor] = useState<string>('#dc2626');
-  const [prioritySortOrder, setPrioritySortOrder] = useState<string>('0');
+  const [prioritySortOrder, setPrioritySortOrder] = useState<string>('');
   const [priorityIsDefault, setPriorityIsDefault] = useState<boolean>(false);
 
   // Labels Form State
@@ -299,6 +335,8 @@ export function ProjectSettingsPage(): JSX.Element {
   const [editStateGroup, setEditStateGroup] = useState<
     'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled'
   >('started');
+  const [editStateEmoji, setEditStateEmoji] = useState<string | null>(null);
+  const [editStateEmojiTouched, setEditStateEmojiTouched] = useState<boolean>(false);
   const [editStateColor, setEditStateColor] = useState<string>('#4f46e5');
   const [editStateSortOrder, setEditStateSortOrder] = useState<string>('0');
   const [editStateWipSoft, setEditStateWipSoft] = useState<string>('');
@@ -778,13 +816,11 @@ export function ProjectSettingsPage(): JSX.Element {
     e.preventDefault();
     if (!stateName.trim()) return;
 
-    if (stateWipSoft !== '' && stateWipHard !== '') {
-      const s = parseInt(stateWipSoft, 10);
-      const h = parseInt(stateWipHard, 10);
-      if (!isNaN(s) && !isNaN(h) && s > h) {
-        setWipLimitError('Soft WIP limit cannot exceed Hard WIP limit');
-        return;
-      }
+    const parsedSoft = parseOptionalWipLimit(stateWipSoft);
+    const parsedHard = parseOptionalWipLimit(stateWipHard);
+    if (parsedSoft !== null && parsedHard !== null && parsedSoft > parsedHard) {
+      setWipLimitError('Soft WIP limit cannot exceed Hard WIP limit');
+      return;
     }
     setWipLimitError(null);
 
@@ -796,14 +832,21 @@ export function ProjectSettingsPage(): JSX.Element {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (csrf) headers['X-CSRF-Token'] = csrf;
 
+        const normalizedEmoji = stateEmoji && stateEmoji.trim().length > 0 ? stateEmoji.trim() : null;
+        const resolvedSortOrder =
+          stateSortOrder.trim() !== ''
+            ? parseInt(stateSortOrder, 10) || 0
+            : computeNextSortOrder(states);
+
         const payload = {
           name: stateName.trim(),
           group: stateGroup,
+          ...(normalizedEmoji !== null ? { emoji: normalizedEmoji } : {}),
           color_hex: stateColor.trim(),
-          sort_order: parseInt(stateSortOrder, 10) || 0,
+          sort_order: resolvedSortOrder,
           is_default: stateIsDefault,
-          wip_soft_limit: stateWipSoft !== '' ? parseInt(stateWipSoft, 10) : null,
-          wip_hard_limit: stateWipHard !== '' ? parseInt(stateWipHard, 10) : null,
+          wip_soft_limit: parsedSoft,
+          wip_hard_limit: parsedHard,
         };
 
         const created = (await apiFetch(
@@ -817,6 +860,8 @@ export function ProjectSettingsPage(): JSX.Element {
 
         setStates((prev) => [...prev, created]);
         setStateName('');
+        setStateEmoji(null);
+        setStateSortOrder('');
         setStateWipSoft('');
         setStateWipHard('');
         setSuccessMessage(`Workflow state "${created.name}" created.`);
@@ -848,10 +893,12 @@ export function ProjectSettingsPage(): JSX.Element {
   const handleReorderState = (stateId: string, direction: 'up' | 'down') => {
     const idx = states.findIndex((s) => s.id === stateId);
     const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    /* v8 ignore next */
     if (idx < 0 || targetIdx < 0 || targetIdx >= states.length) return;
 
     const current = states[idx];
     const target = states[targetIdx];
+    /* v8 ignore next */
     if (!current || !target) return;
 
     let newCurrentOrder = target.sort_order;
@@ -928,6 +975,8 @@ export function ProjectSettingsPage(): JSX.Element {
     setEditingStateId(st.id);
     setEditStateName(st.name);
     setEditStateGroup(st.group);
+    setEditStateEmoji(st.emoji ?? null);
+    setEditStateEmojiTouched(false);
     setEditStateColor(st.color_hex || '#4f46e5');
     setEditStateSortOrder(String(st.sort_order));
     setEditStateWipSoft(st.wip_soft_limit != null ? String(st.wip_soft_limit) : '');
@@ -946,13 +995,11 @@ export function ProjectSettingsPage(): JSX.Element {
       return;
     }
 
-    if (editStateWipSoft !== '' && editStateWipHard !== '') {
-      const s = parseInt(editStateWipSoft, 10);
-      const h = parseInt(editStateWipHard, 10);
-      if (!isNaN(s) && !isNaN(h) && s > h) {
-        setErrorMessage('Soft WIP limit cannot exceed Hard WIP limit');
-        return;
-      }
+    const parsedEditSoft = parseOptionalWipLimit(editStateWipSoft);
+    const parsedEditHard = parseOptionalWipLimit(editStateWipHard);
+    if (parsedEditSoft !== null && parsedEditHard !== null && parsedEditSoft > parsedEditHard) {
+      setErrorMessage('Soft WIP limit cannot exceed Hard WIP limit');
+      return;
     }
 
     void (async () => {
@@ -963,13 +1010,19 @@ export function ProjectSettingsPage(): JSX.Element {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (csrf) headers['X-CSRF-Token'] = csrf;
 
+        const normalizedEditEmoji =
+          editStateEmoji && editStateEmoji.trim().length > 0 ? editStateEmoji.trim() : null;
+
         const payload = {
           name: trimmedName,
           group: editStateGroup,
+          ...(editStateEmojiTouched || normalizedEditEmoji !== null
+            ? { emoji: normalizedEditEmoji }
+            : {}),
           color_hex: editStateColor.trim(),
           sort_order: parseInt(editStateSortOrder, 10) || 0,
-          wip_soft_limit: editStateWipSoft !== '' ? parseInt(editStateWipSoft, 10) : null,
-          wip_hard_limit: editStateWipHard !== '' ? parseInt(editStateWipHard, 10) : null,
+          wip_soft_limit: parsedEditSoft,
+          wip_hard_limit: parsedEditHard,
           is_default: editStateIsDefault,
         };
 
@@ -994,6 +1047,7 @@ export function ProjectSettingsPage(): JSX.Element {
           }),
         );
         setEditingStateId(null);
+        setEditStateEmojiTouched(false);
         setSuccessMessage(`Workflow state "${updated.name}" updated.`);
         invalidateProjectCaches();
       } catch (err: unknown) {
@@ -1047,12 +1101,17 @@ export function ProjectSettingsPage(): JSX.Element {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (csrf) headers['X-CSRF-Token'] = csrf;
 
+        const resolvedPriorityOrder =
+          prioritySortOrder.trim() !== ''
+            ? parseInt(prioritySortOrder, 10) || 0
+            : computeNextSortOrder(priorities);
+
         const payload = {
           slug: prioritySlug.trim(),
           label: priorityLabel.trim(),
           emoji: priorityEmoji.trim() || null,
           color_hex: priorityColor.trim(),
-          sort_order: parseInt(prioritySortOrder, 10) || 0,
+          sort_order: resolvedPriorityOrder,
           is_default: priorityIsDefault,
         };
 
@@ -1068,6 +1127,7 @@ export function ProjectSettingsPage(): JSX.Element {
         setPriorities((prev) => [...prev, created]);
         setPrioritySlug('');
         setPriorityLabel('');
+        setPrioritySortOrder('');
         setSuccessMessage(`Priority "${created.label}" created.`);
         invalidateProjectCaches();
       } catch (err: unknown) {
@@ -1536,9 +1596,22 @@ export function ProjectSettingsPage(): JSX.Element {
   const isProjectAdmin =
     project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
 
+  const backToBoardHref = `/projects/${encodeURIComponent(projectKey)}/issues`;
+  const boardDisplayKey =
+    project?.identifier !== undefined && project.identifier.length > 0
+      ? project.identifier
+      : projectKey;
+
   if (!isProjectAdmin) {
     return (
       <div data-testid="project-settings-page" className="kb-settings-container">
+        <Link
+          to={backToBoardHref}
+          className="kb-settings-back-link"
+          data-testid="back-to-board-link"
+        >
+          &larr; Back to {boardDisplayKey} Board
+        </Link>
         <div className="kb-settings-error" role="alert">
           <h2>Not found or no access</h2>
           <p>You do not have project administrator permissions for {projectKey}.</p>
@@ -1589,6 +1662,13 @@ export function ProjectSettingsPage(): JSX.Element {
 
   return (
     <div data-testid="project-settings-page" className="kb-settings-container">
+      <Link
+        to={backToBoardHref}
+        className="kb-settings-back-link"
+        data-testid="back-to-board-link"
+      >
+        &larr; Back to {boardDisplayKey} Board
+      </Link>
       <header className="kb-settings-header">
         <div>
           <h1 className="kb-settings-title">
@@ -2065,6 +2145,16 @@ export function ProjectSettingsPage(): JSX.Element {
             {/* Add State Form */}
             <form className="kb-add-member-form" onSubmit={handleCreateState}>
               <h3>Add Workflow State</h3>
+              <div className="kb-state-create-preview-row">
+                <span className="kb-state-create-preview-label">Preview:</span>
+                <StateBadge
+                  state={stateName.trim() || 'Preview'}
+                  group={stateGroup}
+                  emoji={stateEmoji}
+                  colorHex={stateColor}
+                  testId="state-create-preview"
+                />
+              </div>
               <div className="kb-form-row">
                 <label htmlFor="state-name-input" className="kb-visually-hidden">
                   State name
@@ -2089,15 +2179,16 @@ export function ProjectSettingsPage(): JSX.Element {
                   data-testid="state-group-select"
                   className="kb-select"
                   value={stateGroup}
-                  onChange={(e) => { setStateGroup(
+                  onChange={(e) => {
+                    setStateGroup(
                       e.target.value as
                         | 'backlog'
                         | 'unstarted'
                         | 'started'
                         | 'completed'
                         | 'cancelled',
-                    ); }
-                  }
+                    );
+                  }}
                 >
                   <option value="backlog">Backlog</option>
                   <option value="unstarted">Unstarted</option>
@@ -2105,6 +2196,14 @@ export function ProjectSettingsPage(): JSX.Element {
                   <option value="completed">Completed</option>
                   <option value="cancelled">Cancelled</option>
                 </select>
+                <SingleEmojiPicker
+                  value={stateEmoji}
+                  onChange={setStateEmoji}
+                  defaultEmoji={STATE_EMOJI_MAP[stateGroup]}
+                  resetLabel="Use group default"
+                  label="Custom workflow state emoji"
+                  testId="state-emoji-picker"
+                />
                 <ColorPresetPicker
                   testId="state-color-input"
                   value={stateColor}
@@ -2144,7 +2243,7 @@ export function ProjectSettingsPage(): JSX.Element {
                       <FieldHelpHint
                         title="Sort Order"
                         summary="Numeric sequence ordering determining column position on the Kanban board (lower numbers appear first)."
-                        defaultValue="0"
+                        defaultValue="Auto (+10)"
                         docHref="/docs/studio-configuration-reference#workflow-states"
                         testId="state-sort-order-help"
                       />
@@ -2155,7 +2254,7 @@ export function ProjectSettingsPage(): JSX.Element {
                       aria-label="Sort order"
                       data-testid="state-sort-order-input"
                       className="kb-input"
-                      placeholder="Order (0)"
+                      placeholder={`Auto (${String(computeNextSortOrder(states))})`}
                       value={stateSortOrder}
                       onChange={(e) => { setStateSortOrder(e.target.value); }}
                     />
@@ -2237,130 +2336,180 @@ export function ProjectSettingsPage(): JSX.Element {
               <thead>
                 <tr>
                   <th>Order</th>
-                  <th>State Name</th>
-                  <th>Group</th>
-                  <th>WIP Soft</th>
-                  <th>WIP Hard</th>
-                  <th>Default</th>
+                  <th>State</th>
+                  <th>Lifecycle Stage</th>
+                  <th>WIP Limits</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {states.map((st) => {
+                {states.map((st, idx) => {
                   const isEditing = editingStateId === st.id;
                   if (isEditing) {
                     return (
-                      <tr key={st.id} data-testid={`state-row-${st.id}`}>
-                        <td>
-                          <input
-                            type="number"
-                            aria-label={`Edit order for state ${st.name}`}
-                            data-testid={`state-edit-order-${st.id}`}
-                            className="kb-input"
-                            value={editStateSortOrder}
-                            onChange={(e) => {
-                              setEditStateSortOrder(e.target.value);
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <div className="kb-edit-cell-row">
-                            <StateBadge
-                              state={editStateName || 'Preview'}
-                              group={editStateGroup}
-                              colorHex={editStateColor}
-                              testId={`state-edit-preview-${st.id}`}
-                            />
-                            <input
-                              type="text"
-                              aria-label={`Edit name for state ${st.name}`}
-                              data-testid={`state-edit-name-${st.id}`}
-                              className="kb-input"
-                              maxLength={64}
-                              value={editStateName}
-                              onChange={(e) => { setEditStateName(e.target.value); }}
-                            />
-                            <ColorPresetPicker
-                              testId={`state-edit-color-${st.id}-input`}
-                              value={editStateColor}
-                              onChange={setEditStateColor}
-                            />
+                      <tr key={st.id} data-testid={`state-row-${st.id}`} className="kb-state-editor-row">
+                        <td colSpan={5} className="kb-state-editor-cell">
+                          <div className="kb-state-inline-editor">
+                            <div className="kb-state-inline-editor__header">
+                              <h4 className="kb-state-inline-editor__title">Edit Workflow State</h4>
+                              <StateBadge
+                                state={editStateName || 'Preview'}
+                                group={editStateGroup}
+                                emoji={editStateEmoji}
+                                colorHex={editStateColor}
+                                testId={`state-edit-preview-${st.id}`}
+                              />
+                            </div>
+                            <div className="kb-state-inline-editor__grid">
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`state-edit-name-${st.id}`}>State Name</label>
+                                <input
+                                  id={`state-edit-name-${st.id}`}
+                                  type="text"
+                                  aria-label={`Edit name for state ${st.name}`}
+                                  data-testid={`state-edit-name-${st.id}`}
+                                  className="kb-input"
+                                  maxLength={64}
+                                  value={editStateName}
+                                  onChange={(e) => { setEditStateName(e.target.value); }}
+                                />
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <span className="kb-state-inline-editor__field-label">Custom Emoji</span>
+                                <SingleEmojiPicker
+                                  value={editStateEmoji}
+                                  onChange={(next) => {
+                                    setEditStateEmoji(next);
+                                    setEditStateEmojiTouched(true);
+                                  }}
+                                  defaultEmoji={STATE_EMOJI_MAP[editStateGroup]}
+                                  resetLabel="Use group default"
+                                  label={`Custom emoji for state ${st.name}`}
+                                  testId={`state-edit-emoji-${st.id}`}
+                                />
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`state-edit-group-${st.id}`}>Lifecycle Stage</label>
+                                <select
+                                  id={`state-edit-group-${st.id}`}
+                                  data-testid={`state-edit-group-${st.id}`}
+                                  aria-label={`Edit group for state ${st.name}`}
+                                  className="kb-select"
+                                  value={editStateGroup}
+                                  onChange={(e) => {
+                                    setEditStateGroup(
+                                      e.target.value as
+                                        | 'backlog'
+                                        | 'unstarted'
+                                        | 'started'
+                                        | 'completed'
+                                        | 'cancelled',
+                                    );
+                                  }}
+                                >
+                                  <option value="backlog">Backlog</option>
+                                  <option value="unstarted">Unstarted</option>
+                                  <option value="started">Started</option>
+                                  <option value="completed">Completed</option>
+                                  <option value="cancelled">Cancelled</option>
+                                </select>
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <span className="kb-state-inline-editor__field-label">Badge Color</span>
+                                <ColorPresetPicker
+                                  testId={`state-edit-color-${st.id}-input`}
+                                  value={editStateColor}
+                                  onChange={setEditStateColor}
+                                />
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`state-edit-order-${st.id}`}>Sort Order</label>
+                                <input
+                                  id={`state-edit-order-${st.id}`}
+                                  type="number"
+                                  aria-label={`Edit order for state ${st.name}`}
+                                  data-testid={`state-edit-order-${st.id}`}
+                                  className="kb-input"
+                                  value={editStateSortOrder}
+                                  onChange={(e) => {
+                                    setEditStateSortOrder(e.target.value);
+                                  }}
+                                />
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`state-edit-wip-soft-${st.id}`}>
+                                  Soft WIP (0 = Unlimited)
+                                </label>
+                                <input
+                                  id={`state-edit-wip-soft-${st.id}`}
+                                  type="number"
+                                  aria-label={`Edit soft WIP limit for state ${st.name}`}
+                                  data-testid={`state-edit-wip-soft-${st.id}`}
+                                  className="kb-input"
+                                  placeholder="Unlimited"
+                                  value={editStateWipSoft}
+                                  onChange={(e) => { setEditStateWipSoft(e.target.value); }}
+                                />
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`state-edit-wip-hard-${st.id}`}>
+                                  Hard WIP (0 = Unlimited)
+                                </label>
+                                <input
+                                  id={`state-edit-wip-hard-${st.id}`}
+                                  type="number"
+                                  aria-label={`Edit hard WIP limit for state ${st.name}`}
+                                  data-testid={`state-edit-wip-hard-${st.id}`}
+                                  className="kb-input"
+                                  placeholder="Unlimited"
+                                  value={editStateWipHard}
+                                  onChange={(e) => { setEditStateWipHard(e.target.value); }}
+                                />
+                              </div>
+
+                              <div className="kb-state-inline-editor__field">
+                                <span className="kb-state-inline-editor__field-label">Default State</span>
+                                <label className="kb-checkbox-label" htmlFor={`state-edit-default-${st.id}`}>
+                                  <input
+                                    type="checkbox"
+                                    id={`state-edit-default-${st.id}`}
+                                    aria-label={`Edit default for state ${st.name}`}
+                                    data-testid={`state-edit-default-${st.id}`}
+                                    checked={editStateIsDefault}
+                                    onChange={(e) => { setEditStateIsDefault(e.target.checked); }}
+                                  />
+                                  <span>Default</span>
+                                </label>
+                              </div>
+                            </div>
+                            <div className="kb-state-inline-editor__actions">
+                              <button
+                                type="button"
+                                data-testid={`save-state-btn-${st.id}`}
+                                className="kb-btn kb-btn-primary"
+                                onClick={() => { handleSaveStateEdit(st.id); }}
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`cancel-state-btn-${st.id}`}
+                                className="kb-btn kb-btn-secondary"
+                                onClick={() => {
+                                  setEditingStateId(null);
+                                  setEditStateEmojiTouched(false);
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
                           </div>
-                        </td>
-                        <td>
-                          <select
-                            data-testid={`state-edit-group-${st.id}`}
-                            aria-label={`Edit group for state ${st.name}`}
-                            className="kb-select"
-                            value={editStateGroup}
-                            onChange={(e) => {
-                              setEditStateGroup(
-                                e.target.value as
-                                  | 'backlog'
-                                  | 'unstarted'
-                                  | 'started'
-                                  | 'completed'
-                                  | 'cancelled',
-                              );
-                            }}
-                          >
-                            <option value="backlog">Backlog</option>
-                            <option value="unstarted">Unstarted</option>
-                            <option value="started">Started</option>
-                            <option value="completed">Completed</option>
-                            <option value="cancelled">Cancelled</option>
-                          </select>
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            aria-label={`Edit soft WIP limit for state ${st.name}`}
-                            data-testid={`state-edit-wip-soft-${st.id}`}
-                            className="kb-input"
-                            value={editStateWipSoft}
-                            onChange={(e) => { setEditStateWipSoft(e.target.value); }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            aria-label={`Edit hard WIP limit for state ${st.name}`}
-                            data-testid={`state-edit-wip-hard-${st.id}`}
-                            className="kb-input"
-                            value={editStateWipHard}
-                            onChange={(e) => { setEditStateWipHard(e.target.value); }}
-                          />
-                        </td>
-                        <td>
-                          <label className="kb-checkbox-label" htmlFor={`state-edit-default-${st.id}`}>
-                            <input
-                              type="checkbox"
-                              id={`state-edit-default-${st.id}`}
-                              aria-label={`Edit default for state ${st.name}`}
-                              data-testid={`state-edit-default-${st.id}`}
-                              checked={editStateIsDefault}
-                              onChange={(e) => { setEditStateIsDefault(e.target.checked); }}
-                            />
-                            <span>Default</span>
-                          </label>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            data-testid={`save-state-btn-${st.id}`}
-                            className="kb-btn kb-btn-primary"
-                            onClick={() => { handleSaveStateEdit(st.id); }}
-                          >
-                            Save
-                          </button>{' '}
-                          <button
-                            type="button"
-                            data-testid={`cancel-state-btn-${st.id}`}
-                            className="kb-btn kb-btn-secondary"
-                            onClick={() => { setEditingStateId(null); }}
-                          >
-                            Cancel
-                          </button>
                         </td>
                       </tr>
                     );
@@ -2368,69 +2517,100 @@ export function ProjectSettingsPage(): JSX.Element {
 
                   return (
                     <tr key={st.id} data-testid={`state-row-${st.id}`}>
-                      <td>
-                        <button
-                          type="button"
-                          data-testid={`state-up-${st.id}`}
-                          className="kb-btn kb-btn-secondary"
-                          onClick={() => { handleReorderState(st.id, 'up'); }}
-                          title="Move Up"
-                        >
-                          ▲
-                        </button>{' '}
-                        <button
-                          type="button"
-                          data-testid={`state-down-${st.id}`}
-                          className="kb-btn kb-btn-secondary"
-                          onClick={() => { handleReorderState(st.id, 'down'); }}
-                          title="Move Down"
-                        >
-                          ▼
-                        </button>{' '}
-                        {st.sort_order}
+                      <td data-label="Order">
+                        <div className="kb-table-cell-content">
+                          <span className="kb-state-order-badge" data-testid={`state-order-badge-${st.id}`}>
+                            #{idx + 1}
+                          </span>
+                        </div>
                       </td>
-                      <td>
-                        <ColoredPill
-                          colorHex={st.color_hex}
-                          text={st.name}
-                          testId={`state-pill-${st.id}`}
-                        />
+                      <td data-label="State">
+                        <div className="kb-table-cell-content">
+                          <StateBadge
+                            state={st}
+                            group={st.group}
+                            emoji={st.emoji}
+                            colorHex={st.color_hex}
+                            testId={`state-pill-${st.id}`}
+                          />
+                          {st.is_default && (
+                            <span className="kb-state-default-pill" data-testid={`state-default-pill-${st.id}`}>
+                              ⭐ Default
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td>
-                        <span className="kb-role-badge kb-role-member">{st.group}</span>
+                      <td data-label="Lifecycle Stage">
+                        <div className="kb-table-cell-content">
+                          <span
+                            className={`kb-stage-pill kb-stage-pill--${st.group}`}
+                            data-testid={`state-stage-pill-${st.id}`}
+                          >
+                            {STATE_STAGE_LABELS[st.group]}
+                          </span>
+                        </div>
                       </td>
-                      <td>
-                        {st.wip_soft_limit != null ? (
-                          <span className="kb-wip-pill">Soft: {st.wip_soft_limit}</span>
-                        ) : (
-                          '-'
-                        )}
+                      <td data-label="WIP Limits">
+                        <div className="kb-table-cell-content" data-testid={`state-wip-cell-${st.id}`}>
+                          {st.wip_soft_limit == null && st.wip_hard_limit == null ? (
+                            <span className="kb-cell-muted">WIP: Unlimited</span>
+                          ) : (
+                            <>
+                              {st.wip_soft_limit != null && (
+                                <span className="kb-wip-pill">Soft: {st.wip_soft_limit}</span>
+                              )}
+                              {st.wip_hard_limit != null && (
+                                <span className="kb-wip-pill">Hard: {st.wip_hard_limit}</span>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </td>
-                      <td>
-                        {st.wip_hard_limit != null ? (
-                          <span className="kb-wip-pill">Hard: {st.wip_hard_limit}</span>
-                        ) : (
-                          '-'
-                        )}
-                      </td>
-                      <td>{st.is_default ? '⭐ Default' : '-'}</td>
-                      <td>
-                        <button
-                          type="button"
-                          data-testid={`edit-state-btn-${st.id}`}
-                          className="kb-btn kb-btn-secondary"
-                          onClick={() => { handleStartEditState(st); }}
-                        >
-                          Edit
-                        </button>{' '}
-                        <button
-                          type="button"
-                          data-testid={`delete-state-btn-${st.id}`}
-                          className="kb-btn-danger-sm"
-                          onClick={() => { handleDeleteState(st.id); }}
-                        >
-                          Delete
-                        </button>
+                      <td className="kb-state-cell-actions">
+                        <div className="kb-state-actions-bar">
+                          <div className="kb-state-reorder-group">
+                            <button
+                              type="button"
+                              data-testid={`state-up-${st.id}`}
+                              className="kb-btn kb-btn-secondary kb-state-move-btn"
+                              disabled={idx === 0}
+                              onClick={() => { handleReorderState(st.id, 'up'); }}
+                              title="Move Up"
+                              aria-label={`Move ${st.name} up`}
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`state-down-${st.id}`}
+                              className="kb-btn kb-btn-secondary kb-state-move-btn"
+                              disabled={idx === states.length - 1}
+                              onClick={() => { handleReorderState(st.id, 'down'); }}
+                              title="Move Down"
+                              aria-label={`Move ${st.name} down`}
+                            >
+                              ▼
+                            </button>
+                          </div>
+                          <div className="kb-state-crud-group">
+                            <button
+                              type="button"
+                              data-testid={`edit-state-btn-${st.id}`}
+                              className="kb-btn kb-btn-secondary kb-state-action-btn"
+                              onClick={() => { handleStartEditState(st); }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`delete-state-btn-${st.id}`}
+                              className="kb-btn-danger-sm kb-state-action-btn"
+                              onClick={() => { handleDeleteState(st.id); }}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -2445,10 +2625,12 @@ export function ProjectSettingsPage(): JSX.Element {
         {activeTab === 'priorities' && (
           <div className="kb-members-section" data-testid="priorities-section">
             <div className="kb-settings-header">
-              <h3>Project Priorities</h3>
-              <p className="kb-settings-subtitle">
-                Custom priorities with semantic emojis, colors, and ranking.
-              </p>
+              <div>
+                <h3>Project Priorities</h3>
+                <p className="kb-settings-subtitle">
+                  Custom priorities with semantic emojis, colors, and ranking.
+                </p>
+              </div>
             </div>
 
             {/* Add Priority Form */}
@@ -2486,32 +2668,18 @@ export function ProjectSettingsPage(): JSX.Element {
                 <label htmlFor="priority-emoji-input" className="kb-visually-hidden">
                   Priority emoji
                 </label>
-                <div className="kb-priority-emoji-wrapper">
-                  <input
-                    type="text"
-                    id="priority-emoji-input"
-                    aria-label="Priority emoji"
-                    data-testid="priority-emoji-input"
-                    className="kb-input"
-                    placeholder="Emoji (🔥)"
-                    value={priorityEmoji}
-                    onChange={(e) => { setPriorityEmoji(e.target.value); }}
-                  />
-                  <div className="kb-priority-emoji-palette" data-testid="priority-emoji-palette">
-                    {['🔴', '🟠', '🟡', '🔵', '✅', '🔥', '⚡', '⏳'].map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        className="kb-priority-emoji-btn"
-                        data-testid={`priority-emoji-btn-${emoji}`}
-                        onClick={() => { setPriorityEmoji(emoji); }}
-                        title={`Select ${emoji}`}
-                      >
-                        {emoji}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <SingleEmojiPicker
+                  value={priorityEmoji || null}
+                  onChange={(next) => { setPriorityEmoji(next ?? ''); }}
+                  defaultEmoji="🔥"
+                  resetLabel="Clear emoji"
+                  label="Priority emoji"
+                  testId="priority-emoji-picker"
+                  inputTestId="priority-emoji-input"
+                  inputAriaLabel="Priority emoji"
+                  paletteTestId="priority-emoji-palette"
+                  quickEmojiBtnTestIdPrefix="priority-emoji-btn-"
+                />
                 <ColorPresetPicker
                   testId="priority-color-input"
                   value={priorityColor}
@@ -2526,7 +2694,7 @@ export function ProjectSettingsPage(): JSX.Element {
                   aria-label="Priority sort order"
                   data-testid="priority-sort-order-input"
                   className="kb-input"
-                  placeholder="Sort Order"
+                  placeholder={`Auto (${String(computeNextSortOrder(priorities))})`}
                   value={prioritySortOrder}
                   onChange={(e) => { setPrioritySortOrder(e.target.value); }}
                 />
@@ -2570,84 +2738,108 @@ export function ProjectSettingsPage(): JSX.Element {
                     const isEditing = editingPriorityId === p.id;
                     if (isEditing) {
                       return (
-                        <tr key={p.id} data-testid={`priority-row-${p.id}`}>
-                          <td>
-                            <input
-                              type="number"
-                              aria-label={`Edit sort order for priority ${p.label}`}
-                              data-testid={`priority-edit-sort-${p.id}`}
-                              className="kb-input"
-                              value={editPrioritySortOrder}
-                              onChange={(e) => { setEditPrioritySortOrder(e.target.value); }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="text"
-                              aria-label={`Edit emoji for priority ${p.label}`}
-                              data-testid={`priority-edit-emoji-${p.id}`}
-                              className="kb-input"
-                              value={editPriorityEmoji}
-                              onChange={(e) => { setEditPriorityEmoji(e.target.value); }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="text"
-                              aria-label={`Edit label for priority ${p.label}`}
-                              data-testid={`priority-edit-label-${p.id}`}
-                              className="kb-input"
-                              value={editPriorityLabel}
-                              onChange={(e) => { setEditPriorityLabel(e.target.value); }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="text"
-                              aria-label={`Edit slug for priority ${p.label}`}
-                              data-testid={`priority-edit-slug-${p.id}`}
-                              className="kb-input"
-                              value={editPrioritySlug}
-                              onChange={(e) => { setEditPrioritySlug(e.target.value); }}
-                            />
-                          </td>
-                          <td>
-                            <ColorPresetPicker
-                              testId={`priority-edit-color-${p.id}-input`}
-                              value={editPriorityColor}
-                              onChange={setEditPriorityColor}
-                            />
-                          </td>
-                          <td>
-                            <label className="kb-checkbox-label" htmlFor={`priority-edit-default-${p.id}`}>
-                              <input
-                                type="checkbox"
-                                id={`priority-edit-default-${p.id}`}
-                                aria-label={`Edit default for priority ${p.label}`}
-                                data-testid={`priority-edit-default-${p.id}`}
-                                checked={editPriorityIsDefault}
-                                onChange={(e) => { setEditPriorityIsDefault(e.target.checked); }}
-                              />
-                              <span>Default</span>
-                            </label>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              data-testid={`save-priority-btn-${p.id}`}
-                              className="kb-btn kb-btn-primary"
-                              onClick={() => { handleSavePriorityEdit(p.id); }}
-                            >
-                              Save
-                            </button>{' '}
-                            <button
-                              type="button"
-                              data-testid={`cancel-priority-btn-${p.id}`}
-                              className="kb-btn kb-btn-secondary"
-                              onClick={() => { setEditingPriorityId(null); }}
-                            >
-                              Cancel
-                            </button>
+                        <tr key={p.id} data-testid={`priority-row-${p.id}`} className="kb-state-editor-row">
+                          <td colSpan={7} className="kb-state-editor-cell">
+                            <div className="kb-state-inline-editor">
+                              <div className="kb-state-inline-editor__header">
+                                <h4 className="kb-state-inline-editor__title">Edit Priority</h4>
+                                <ColoredPill
+                                  colorHex={editPriorityColor}
+                                  text={`${editPriorityEmoji ? `${editPriorityEmoji} ` : ''}${editPriorityLabel || p.label}`}
+                                />
+                              </div>
+                              <div className="kb-state-inline-editor__grid">
+                                <div className="kb-state-inline-editor__field">
+                                  <label htmlFor={`priority-edit-sort-${p.id}`}>Sort Order</label>
+                                  <input
+                                    id={`priority-edit-sort-${p.id}`}
+                                    type="number"
+                                    aria-label={`Edit sort order for priority ${p.label}`}
+                                    data-testid={`priority-edit-sort-${p.id}`}
+                                    className="kb-input"
+                                    value={editPrioritySortOrder}
+                                    onChange={(e) => { setEditPrioritySortOrder(e.target.value); }}
+                                  />
+                                </div>
+                                <div className="kb-state-inline-editor__field">
+                                  <span className="kb-state-inline-editor__field-label">Emoji</span>
+                                  <SingleEmojiPicker
+                                    value={editPriorityEmoji || null}
+                                    onChange={(next) => { setEditPriorityEmoji(next ?? ''); }}
+                                    defaultEmoji="🔥"
+                                    resetLabel="Clear emoji"
+                                    label={`Edit emoji for priority ${p.label}`}
+                                    testId={`priority-edit-emoji-picker-${p.id}`}
+                                    inputTestId={`priority-edit-emoji-${p.id}`}
+                                    inputAriaLabel={`Edit emoji for priority ${p.label}`}
+                                  />
+                                </div>
+                                <div className="kb-state-inline-editor__field">
+                                  <label htmlFor={`priority-edit-label-${p.id}`}>Label</label>
+                                  <input
+                                    id={`priority-edit-label-${p.id}`}
+                                    type="text"
+                                    aria-label={`Edit label for priority ${p.label}`}
+                                    data-testid={`priority-edit-label-${p.id}`}
+                                    className="kb-input"
+                                    value={editPriorityLabel}
+                                    onChange={(e) => { setEditPriorityLabel(e.target.value); }}
+                                  />
+                                </div>
+                                <div className="kb-state-inline-editor__field">
+                                  <label htmlFor={`priority-edit-slug-${p.id}`}>Slug</label>
+                                  <input
+                                    id={`priority-edit-slug-${p.id}`}
+                                    type="text"
+                                    aria-label={`Edit slug for priority ${p.label}`}
+                                    data-testid={`priority-edit-slug-${p.id}`}
+                                    className="kb-input"
+                                    value={editPrioritySlug}
+                                    onChange={(e) => { setEditPrioritySlug(e.target.value); }}
+                                  />
+                                </div>
+                                <div className="kb-state-inline-editor__field">
+                                  <span className="kb-state-inline-editor__field-label">Color</span>
+                                  <ColorPresetPicker
+                                    testId={`priority-edit-color-${p.id}-input`}
+                                    value={editPriorityColor}
+                                    onChange={setEditPriorityColor}
+                                  />
+                                </div>
+                                <div className="kb-state-inline-editor__field">
+                                  <span className="kb-state-inline-editor__field-label">Default</span>
+                                  <label className="kb-checkbox-label" htmlFor={`priority-edit-default-${p.id}`}>
+                                    <input
+                                      type="checkbox"
+                                      id={`priority-edit-default-${p.id}`}
+                                      aria-label={`Edit default for priority ${p.label}`}
+                                      data-testid={`priority-edit-default-${p.id}`}
+                                      checked={editPriorityIsDefault}
+                                      onChange={(e) => { setEditPriorityIsDefault(e.target.checked); }}
+                                    />
+                                    <span>Default</span>
+                                  </label>
+                                </div>
+                              </div>
+                              <div className="kb-state-inline-editor__actions">
+                                <button
+                                  type="button"
+                                  data-testid={`save-priority-btn-${p.id}`}
+                                  className="kb-btn kb-btn-primary"
+                                  onClick={() => { handleSavePriorityEdit(p.id); }}
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`cancel-priority-btn-${p.id}`}
+                                  className="kb-btn kb-btn-secondary"
+                                  onClick={() => { setEditingPriorityId(null); }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2655,38 +2847,62 @@ export function ProjectSettingsPage(): JSX.Element {
 
                     return (
                       <tr key={p.id} data-testid={`priority-row-${p.id}`}>
-                        <td>{p.sort_order}</td>
-                        <td>{p.emoji ?? '-'}</td>
-                        <td>
-                          <strong>{p.label}</strong>
+                        <td data-label="Order">
+                          <div className="kb-table-cell-content">
+                            <span className="kb-state-order-badge">{p.sort_order}</span>
+                          </div>
                         </td>
-                        <td>
-                          <code>{p.slug}</code>
+                        <td data-label="Emoji">
+                          <div className="kb-table-cell-content">
+                            {p.emoji ? <span>{p.emoji}</span> : <span className="kb-cell-muted">None</span>}
+                          </div>
                         </td>
-                        <td>
-                          <ColoredPill
-                            colorHex={p.color_hex}
-                            testId={`priority-pill-${p.id}`}
-                          />
+                        <td data-label="Label">
+                          <div className="kb-table-cell-content">
+                            <strong>{p.label}</strong>
+                          </div>
                         </td>
-                        <td>{p.is_default ? '⭐ Default' : '-'}</td>
-                        <td>
-                          <button
-                            type="button"
-                            data-testid={`edit-priority-btn-${p.id}`}
-                            className="kb-btn kb-btn-secondary"
-                            onClick={() => { handleStartEditPriority(p); }}
-                          >
-                            Edit
-                          </button>{' '}
-                          <button
-                            type="button"
-                            data-testid={`delete-priority-btn-${p.id}`}
-                            className="kb-btn-danger-sm"
-                            onClick={() => { handleDeletePriority(p.id); }}
-                          >
-                            Delete
-                          </button>
+                        <td data-label="Slug">
+                          <div className="kb-table-cell-content">
+                            <code>{p.slug}</code>
+                          </div>
+                        </td>
+                        <td data-label="Color">
+                          <div className="kb-table-cell-content">
+                            <ColoredPill
+                              colorHex={p.color_hex}
+                              testId={`priority-pill-${p.id}`}
+                            />
+                          </div>
+                        </td>
+                        <td data-label="Default">
+                          <div className="kb-table-cell-content">
+                            {p.is_default ? (
+                              <span className="kb-state-default-pill">⭐ Default</span>
+                            ) : (
+                              <span className="kb-cell-muted">None</span>
+                            )}
+                          </div>
+                        </td>
+                        <td data-label="Actions">
+                          <div className="kb-table-cell-content kb-table-actions-group">
+                            <button
+                              type="button"
+                              data-testid={`edit-priority-btn-${p.id}`}
+                              className="kb-btn kb-btn-secondary"
+                              onClick={() => { handleStartEditPriority(p); }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`delete-priority-btn-${p.id}`}
+                              className="kb-btn-danger-sm"
+                              onClick={() => { handleDeletePriority(p.id); }}
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -2785,52 +3001,72 @@ export function ProjectSettingsPage(): JSX.Element {
                   const isEditing = editingLabelId === lbl.id;
                   if (isEditing) {
                     return (
-                      <tr key={lbl.id} data-testid={`label-row-${lbl.id}`}>
-                        <td>
-                          <input
-                            type="text"
-                            aria-label={`Edit name for label ${lbl.name}`}
-                            data-testid={`label-edit-name-${lbl.id}`}
-                            className="kb-input"
-                            value={editLabelName}
-                            onChange={(e) => { setEditLabelName(e.target.value); }}
-                          />
-                        </td>
-                        <td>
-                          <ColorPresetPicker
-                            testId={`label-edit-color-${lbl.id}-input`}
-                            value={editLabelColor}
-                            onChange={setEditLabelColor}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            aria-label={`Edit exclusive group for label ${lbl.name}`}
-                            data-testid={`label-edit-group-${lbl.id}`}
-                            className="kb-input"
-                            placeholder="Exclusive Group (optional)"
-                            value={editLabelExclusiveGroup}
-                            onChange={(e) => { setEditLabelExclusiveGroup(e.target.value); }}
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            data-testid={`save-label-btn-${lbl.id}`}
-                            className="kb-btn kb-btn-primary"
-                            onClick={() => { handleSaveLabelEdit(lbl.id); }}
-                          >
-                            Save
-                          </button>{' '}
-                          <button
-                            type="button"
-                            data-testid={`cancel-label-btn-${lbl.id}`}
-                            className="kb-btn kb-btn-secondary"
-                            onClick={() => { setEditingLabelId(null); }}
-                          >
-                            Cancel
-                          </button>
+                      <tr key={lbl.id} data-testid={`label-row-${lbl.id}`} className="kb-state-editor-row">
+                        <td colSpan={4} className="kb-state-editor-cell">
+                          <div className="kb-state-inline-editor">
+                            <div className="kb-state-inline-editor__header">
+                              <h4 className="kb-state-inline-editor__title">Edit Label</h4>
+                              <ColoredPill
+                                colorHex={editLabelColor}
+                                text={editLabelName || lbl.name}
+                              />
+                            </div>
+                            <div className="kb-state-inline-editor__grid">
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`label-edit-name-${lbl.id}`}>Label Name</label>
+                                <input
+                                  id={`label-edit-name-${lbl.id}`}
+                                  type="text"
+                                  aria-label={`Edit name for label ${lbl.name}`}
+                                  data-testid={`label-edit-name-${lbl.id}`}
+                                  className="kb-input"
+                                  value={editLabelName}
+                                  onChange={(e) => { setEditLabelName(e.target.value); }}
+                                />
+                              </div>
+                              <div className="kb-state-inline-editor__field">
+                                <span className="kb-state-inline-editor__field-label">Color</span>
+                                <ColorPresetPicker
+                                  testId={`label-edit-color-${lbl.id}-input`}
+                                  value={editLabelColor}
+                                  onChange={setEditLabelColor}
+                                />
+                              </div>
+                              <div className="kb-state-inline-editor__field">
+                                <label htmlFor={`label-edit-group-${lbl.id}`}>
+                                  Exclusive Group (optional)
+                                </label>
+                                <input
+                                  id={`label-edit-group-${lbl.id}`}
+                                  type="text"
+                                  aria-label={`Edit exclusive group for label ${lbl.name}`}
+                                  data-testid={`label-edit-group-${lbl.id}`}
+                                  className="kb-input"
+                                  placeholder="Exclusive Group (optional)"
+                                  value={editLabelExclusiveGroup}
+                                  onChange={(e) => { setEditLabelExclusiveGroup(e.target.value); }}
+                                />
+                              </div>
+                            </div>
+                            <div className="kb-state-inline-editor__actions">
+                              <button
+                                type="button"
+                                data-testid={`save-label-btn-${lbl.id}`}
+                                className="kb-btn kb-btn-primary"
+                                onClick={() => { handleSaveLabelEdit(lbl.id); }}
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`cancel-label-btn-${lbl.id}`}
+                                className="kb-btn kb-btn-secondary"
+                                onClick={() => { setEditingLabelId(null); }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -2838,43 +3074,51 @@ export function ProjectSettingsPage(): JSX.Element {
 
                   return (
                     <tr key={lbl.id} data-testid={`label-row-${lbl.id}`}>
-                      <td>
-                        <ColoredPill
-                          colorHex={lbl.color_hex}
-                          text={lbl.name}
-                          testId={`label-pill-${lbl.id}`}
-                        />
+                      <td data-label="Label Name">
+                        <div className="kb-table-cell-content">
+                          <ColoredPill
+                            colorHex={lbl.color_hex}
+                            text={lbl.name}
+                            testId={`label-pill-${lbl.id}`}
+                          />
+                        </div>
                       </td>
-                      <td>
-                        <ColoredPill
-                          colorHex={lbl.color_hex}
-                          testId={`label-color-pill-${lbl.id}`}
-                        />
+                      <td data-label="Color">
+                        <div className="kb-table-cell-content">
+                          <ColoredPill
+                            colorHex={lbl.color_hex}
+                            testId={`label-color-pill-${lbl.id}`}
+                          />
+                        </div>
                       </td>
-                      <td>
-                        {lbl.exclusive_group ? (
-                          <span className="kb-exclusive-pill">{lbl.exclusive_group}</span>
-                        ) : (
-                          '-'
-                        )}
+                      <td data-label="Exclusive Group">
+                        <div className="kb-table-cell-content">
+                          {lbl.exclusive_group ? (
+                            <span className="kb-exclusive-pill">{lbl.exclusive_group}</span>
+                          ) : (
+                            <span className="kb-cell-muted">None</span>
+                          )}
+                        </div>
                       </td>
-                      <td>
-                        <button
-                          type="button"
-                          data-testid={`edit-label-btn-${lbl.id}`}
-                          className="kb-btn kb-btn-secondary"
-                          onClick={() => { handleStartEditLabel(lbl); }}
-                        >
-                          Edit
-                        </button>{' '}
-                        <button
-                          type="button"
-                          data-testid={`delete-label-btn-${lbl.id}`}
-                          className="kb-btn-danger-sm"
-                          onClick={() => { handleDeleteLabel(lbl.id); }}
-                        >
-                          Delete
-                        </button>
+                      <td data-label="Actions">
+                        <div className="kb-table-cell-content kb-table-actions-group">
+                          <button
+                            type="button"
+                            data-testid={`edit-label-btn-${lbl.id}`}
+                            className="kb-btn kb-btn-secondary"
+                            onClick={() => { handleStartEditLabel(lbl); }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`delete-label-btn-${lbl.id}`}
+                            className="kb-btn-danger-sm"
+                            onClick={() => { handleDeleteLabel(lbl.id); }}
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -2969,8 +3213,9 @@ export function ProjectSettingsPage(): JSX.Element {
                   data-testid="member-role-select"
                   className="kb-select"
                   value={newRole}
-                  onChange={(e) => { setNewRole(e.target.value as 'PROJECT_ADMIN' | 'MEMBER' | 'VIEWER'); }
-                  }
+                  onChange={(e) => {
+                    setNewRole(e.target.value as 'PROJECT_ADMIN' | 'MEMBER' | 'VIEWER');
+                  }}
                 >
                   <option value="MEMBER">Member (Read &amp; Write)</option>
                   <option value="PROJECT_ADMIN">Project Admin (Full Control)</option>
@@ -3000,8 +3245,8 @@ export function ProjectSettingsPage(): JSX.Element {
               <tbody>
                 {members.map((m) => (
                   <tr key={m.id || m.principal_id}>
-                    <td>
-                      <div>
+                    <td data-label="Principal">
+                      <div className="kb-table-cell-content">
                         <strong>{m.display_name ?? m.principal_id}</strong>
                         {formatPrincipalHandle(m.handle, m.principal) && (
                           <span className="kb-principal-handle">
@@ -3010,24 +3255,28 @@ export function ProjectSettingsPage(): JSX.Element {
                         )}
                       </div>
                     </td>
-                    <td>
-                      <span
-                        data-testid="member-role-badge"
-                        className={`kb-role-badge kb-role-${((m.role as string | null | undefined) ?? '').toLowerCase()}`}
-                      >
-                        {m.role}
-                      </span>
-                      <RoleLabelPicker principalId={m.principal_id} />
+                    <td data-label="Role">
+                      <div className="kb-table-cell-content">
+                        <span
+                          data-testid="member-role-badge"
+                          className={`kb-role-badge kb-role-${((m.role as string | null | undefined) ?? '').toLowerCase()}`}
+                        >
+                          {(m.role as string | null | undefined) ?? 'None'}
+                        </span>
+                        <RoleLabelPicker principalId={m.principal_id} />
+                      </div>
                     </td>
-                    <td>
-                      <button
-                        type="button"
-                        data-testid={`remove-member-${m.principal_id}`}
-                        className="kb-btn-danger-sm"
-                        onClick={() => { handleRemoveMember(m.principal_id); }}
-                      >
-                        Remove
-                      </button>
+                    <td data-label="Actions">
+                      <div className="kb-table-cell-content kb-table-actions-group">
+                        <button
+                          type="button"
+                          data-testid={`remove-member-${m.principal_id}`}
+                          className="kb-btn-danger-sm"
+                          onClick={() => { handleRemoveMember(m.principal_id); }}
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -3063,6 +3312,18 @@ export function ProjectSettingsPage(): JSX.Element {
             </Link>
 
             <Link
+              to={`/projects/${projectKey}/settings/workflows#repo-bindings`}
+              className="kb-integration-card"
+              data-testid="integration-repo-bindings-card"
+            >
+              <div className="kb-card-icon">🔗</div>
+              <div className="kb-card-content">
+                <h3>Git Repository Bindings</h3>
+                <p>Bind remote Git repositories and mTLS read-only runners for automated verification.</p>
+              </div>
+            </Link>
+
+            <Link
               to={`/projects/${projectKey}/settings/custom-fields`}
               className="kb-integration-card"
               data-testid="integration-custom-fields-card"
@@ -3092,11 +3353,13 @@ export function ProjectSettingsPage(): JSX.Element {
         {activeTab === 'trash' && (
           <div className="kb-members-section" data-testid="trash-section">
             <div className="kb-settings-header">
-              <h3>Project Trash &amp; Retention</h3>
-              <p className="kb-settings-subtitle">
-                Soft-deleted work items, cycles, modules, stickies, and docs. Restorable before
-                retention period expires.
-              </p>
+              <div>
+                <h3>Project Trash &amp; Retention</h3>
+                <p className="kb-settings-subtitle">
+                  Soft-deleted work items, cycles, modules, stickies, and docs. Restorable before
+                  retention period expires.
+                </p>
+              </div>
             </div>
 
             {/* Filter Pills */}
@@ -3135,46 +3398,56 @@ export function ProjectSettingsPage(): JSX.Element {
                 <tbody>
                   {filteredTrashed.map((item) => (
                     <tr key={item.id} data-testid={`trash-row-${item.id}`}>
-                      <td>
-                        <span className="kb-role-badge kb-role-member">
-                          {item.kind === 'issue'
-                            ? '📋 Issue'
-                            : item.kind === 'cycle'
-                              ? '🔄 Cycle'
-                              : item.kind === 'module'
-                                ? '🧩 Module'
-                                : item.kind === 'sticky'
-                                  ? '🟨 Sticky'
-                                  : item.kind === 'doc' || item.kind === 'page'
-                                    ? '📄 Doc'
-                                    : '📁 ' + item.kind}
-                        </span>
+                      <td data-label="Type">
+                        <div className="kb-table-cell-content">
+                          <span className="kb-role-badge kb-role-member">
+                            {item.kind === 'issue'
+                              ? '📋 Issue'
+                              : item.kind === 'cycle'
+                                ? '🔄 Cycle'
+                                : item.kind === 'module'
+                                  ? '🧩 Module'
+                                  : item.kind === 'sticky'
+                                    ? '🟨 Sticky'
+                                    : item.kind === 'doc' || item.kind === 'page'
+                                      ? '📄 Doc'
+                                      : `📁 ${item.kind}`}
+                          </span>
+                        </div>
                       </td>
-                      <td>
-                        <strong data-testid="trash-item-key">{item.key}</strong>
+                      <td data-label="Key / Identifier">
+                        <div className="kb-table-cell-content">
+                          <strong data-testid="trash-item-key">{item.key}</strong>
+                        </div>
                       </td>
-                      <td>
-                        <span data-testid="trash-item-title">{item.title}</span>
+                      <td data-label="Title / Summary">
+                        <div className="kb-table-cell-content">
+                          <span data-testid="trash-item-title">{item.title}</span>
+                        </div>
                       </td>
-                      <td>
-                        <span
-                          data-testid="trash-remaining-days"
-                          className={`kb-retention-pill ${item.remaining_days <= 3 ? 'kb-retention-pill-expired' : ''}`}
-                        >
-                          {item.remaining_days > 0
-                            ? `${String(item.remaining_days)} days remaining`
-                            : 'Expires today'}
-                        </span>
+                      <td data-label="Retention Remaining">
+                        <div className="kb-table-cell-content">
+                          <span
+                            data-testid="trash-remaining-days"
+                            className={`kb-retention-pill ${item.remaining_days <= 3 ? 'kb-retention-pill-expired' : ''}`}
+                          >
+                            {item.remaining_days > 0
+                              ? `${String(item.remaining_days)} days remaining`
+                              : 'Expires today'}
+                          </span>
+                        </div>
                       </td>
-                      <td>
-                        <button
-                          type="button"
-                          data-testid={`restore-btn-${item.id}`}
-                          className="kb-btn kb-btn-secondary"
-                          onClick={() => { handleRestoreItem(item); }}
-                        >
-                          ↩️ Restore
-                        </button>
+                      <td data-label="Actions">
+                        <div className="kb-table-cell-content kb-table-actions-group">
+                          <button
+                            type="button"
+                            data-testid={`restore-btn-${item.id}`}
+                            className="kb-btn kb-btn-secondary"
+                            onClick={() => { handleRestoreItem(item); }}
+                          >
+                            ↩️ Restore
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

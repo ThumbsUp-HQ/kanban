@@ -778,5 +778,30 @@ describe('SwimlaneBoardGrid (KB-P3-40, S6.4 item 2)', () => {
       fireEvent.click(keyAnchor, { button: 0 });
       expect(onOpenPeek).toHaveBeenCalledWith(null);
     });
+
+    it('renders custom workflow state emoji in SwimlaneBoardGrid column header (KAN-582)', () => {
+      const base = FIXTURE_12_ISSUES[0];
+      if (!base) throw new Error('missing fixture');
+      render(
+        <SwimlaneBoardGrid
+          issues={[
+            {
+              ...base,
+              key: 'KAN-582',
+              state: { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+            },
+          ]}
+          projectKey="KAN"
+          groupBy="state"
+          subGroupBy="none"
+          modulesEnabled={true}
+          projectStates={[
+            { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+          ]}
+        />,
+      );
+      const colHeader = screen.getByRole('columnheader', { name: /Crazy_Ideas/i });
+      expect(colHeader.textContent).toContain('💡');
+    });
   });
 });

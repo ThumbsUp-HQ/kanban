@@ -309,4 +309,21 @@ describe('StateFilterPopover (KAN-308 Problem 2)', () => {
     fireEvent.click(screen.getByTestId('navigator-filter-state'));
     expect(screen.getByTestId('state-count-state-todo').textContent).toBe('1');
   });
+
+  it('renders custom workflow state emoji in StateFilterPopover rows (KAN-582)', () => {
+    render(
+      <StateFilterPopover
+        value={createActionableStateFilterPreference()}
+        onChange={vi.fn()}
+        projectStates={[
+          { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+        ]}
+        issues={[]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('navigator-filter-state'));
+    expect(screen.getByTestId('state-checkbox-st-crazy')).toBeDefined();
+    expect(screen.getByTestId('navigator-state-popover').textContent).toContain('💡');
+    expect(screen.getByTestId('navigator-state-popover').textContent).toContain('Crazy_Ideas');
+  });
 });

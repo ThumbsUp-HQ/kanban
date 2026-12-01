@@ -403,6 +403,26 @@
   flex-direction: column;
 }
 
+.custom-fields-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-primary);
+  text-decoration: none;
+}
+
+.custom-fields-back-link:hover {
+  text-decoration: underline;
+}
+
+.custom-fields-back-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .custom-fields-editor-sidebar__header {
   display: flex;
   align-items: center;

@@ -6,6 +6,7 @@ export interface StateSummary {
   id: string;
   name: string;
   group: string;
+  emoji?: string | null;
   sort_order?: number;
   color_hex?: string | null;
   is_default?: boolean;

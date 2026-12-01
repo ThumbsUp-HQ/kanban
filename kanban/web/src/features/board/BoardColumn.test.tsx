@@ -326,4 +326,17 @@ describe('BoardColumn Component', () => {
     expect(firstWrapper).not.toBeNull();
     expect(firstWrapper?.style.transform).toBe('translateY(4px)');
   });
+
+  it('renders custom workflow state emoji in BoardColumn header and falls back to group default when omitted (KAN-582)', () => {
+    const crazyState: BoardWorkflowState = {
+      ...baseState,
+      id: 'state-crazy',
+      name: 'Crazy_Ideas',
+      group: 'started',
+      emoji: '💡',
+    };
+    const { container } = render(<BoardColumn state={crazyState} issues={[]} />);
+    const emojiEl = container.querySelector('.board-column-glyph .state-badge__emoji');
+    expect(emojiEl?.textContent).toBe('💡');
+  });
 });

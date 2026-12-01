@@ -6,7 +6,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
-import { ProjectSettingsPage, formatPrincipalHandle } from '../ProjectSettingsPage';
+import {
+  ProjectSettingsPage,
+  computeNextSortOrder,
+  formatPrincipalHandle,
+  parseOptionalWipLimit,
+  type WorkflowStateItem,
+} from '../ProjectSettingsPage';
 import * as clientModule from '../../../api/client';
 import { ApiProblem } from '../../../api/problem';
 
@@ -4222,6 +4228,166 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       );
       expect(screen.queryByTestId('project-icon-picker')).toBeNull();
       expect(screen.queryByTestId('save-general-btn')).toBeNull();
+      expect(screen.getByTestId('back-to-board-link').getAttribute('href')).toBe(
+        '/projects/KAN/issues',
+      );
+    });
+
+    it('supports custom state emojis, WIP 0/Unlimited normalization, auto sort_order +10, labeled cells, and repo bindings card (KAN-582)', async () => {
+      const createdBodies: Record<string, unknown>[] = [];
+      const patchedBodies: Record<string, unknown>[] = [];
+      let statesData: WorkflowStateItem[] = [
+        {
+          id: 'st-todo',
+          name: 'Todo',
+          group: 'unstarted',
+          emoji: null,
+          color_hex: '#2563eb',
+          sort_order: 10,
+          is_default: true,
+          wip_soft_limit: null,
+          wip_hard_limit: null,
+        },
+        {
+          id: 'st-crazy',
+          name: 'Crazy_Ideas',
+          group: 'started',
+          emoji: null,
+          color_hex: '#7c3aed',
+          sort_order: 20,
+          is_default: false,
+          wip_soft_limit: 4,
+          wip_hard_limit: 8,
+        },
+      ];
+
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
+        await Promise.resolve();
+        const url: string = path;
+        const m = method.toUpperCase();
+        if (url === '/api/v1/projects/KAN' && m === 'GET') {
+          return { id: 'p-582', identifier: 'KAN', name: 'Kanban', is_project_admin: true };
+        }
+        if (url === '/api/v1/projects/KAN/states' && m === 'GET') {
+          return statesData;
+        }
+        if (url === '/api/v1/projects/KAN/states' && m === 'POST') {
+          const body = JSON.parse(String((options as { body?: string }).body)) as Record<
+            string,
+            unknown
+          >;
+          createdBodies.push(body);
+          const created = {
+            id: `st-new-${String(createdBodies.length)}`,
+            name: String(body.name),
+            group: String(body.group) as 'started',
+            emoji: (body.emoji as string | null | undefined) ?? null,
+            color_hex: String(body.color_hex),
+            sort_order: Number(body.sort_order),
+            is_default: Boolean(body.is_default),
+            wip_soft_limit: (body.wip_soft_limit as number | null) ?? null,
+            wip_hard_limit: (body.wip_hard_limit as number | null) ?? null,
+          };
+          statesData = [...statesData, created];
+          return created;
+        }
+        if (url.startsWith('/api/v1/projects/KAN/states/') && m === 'PATCH') {
+          const body = JSON.parse(String((options as { body?: string }).body)) as Record<
+            string,
+            unknown
+          >;
+          patchedBodies.push(body);
+          const id = url.split('/').pop() ?? '';
+          const existing = statesData.find((s) => s.id === id) ?? statesData[0];
+          if (!existing) return {};
+          const updated: typeof existing = {
+            ...existing,
+            ...(body as Partial<typeof existing>),
+          };
+          statesData = statesData.map((s) => (s.id === id ? updated : s));
+          return updated;
+        }
+        return [];
+      });
+
+      renderComponent('KAN');
+      expect(await screen.findByTestId('back-to-board-link')).toBeDefined();
+
+      // Switch to Workflow States
+      fireEvent.click(screen.getByTestId('tab-states'));
+      expect(await screen.findByTestId('state-order-badge-st-todo')).toBeDefined();
+      expect(screen.getByTestId('state-order-badge-st-todo').textContent).toBe('#1');
+      expect(screen.getByTestId('state-order-badge-st-crazy').textContent).toBe('#2');
+      expect(screen.getByTestId('state-wip-cell-st-todo').textContent).toContain('WIP: Unlimited');
+      expect(screen.queryByTestId('state-default-pill-st-crazy')).toBeNull();
+      expect(screen.getByTestId('state-up-st-todo').hasAttribute('disabled')).toBe(true);
+      expect(screen.getByTestId('state-down-st-crazy').hasAttribute('disabled')).toBe(true);
+
+      // Edit Crazy_Ideas: set custom emoji 💡 and normalize WIP "0" -> null (Unlimited)
+      fireEvent.click(screen.getByTestId('edit-state-btn-st-crazy'));
+      fireEvent.click(screen.getByTestId('state-edit-emoji-st-crazy-trigger'));
+      fireEvent.click(screen.getByTestId('state-edit-emoji-st-crazy-option-idea'));
+      fireEvent.change(screen.getByTestId('state-edit-wip-soft-st-crazy'), {
+        target: { value: '0' },
+      });
+      fireEvent.change(screen.getByTestId('state-edit-wip-hard-st-crazy'), {
+        target: { value: '0' },
+      });
+      fireEvent.click(screen.getByTestId('save-state-btn-st-crazy'));
+
+      await waitFor(() => {
+        expect(patchedBodies.length).toBe(1);
+      });
+      expect(patchedBodies[0]).toMatchObject({
+        emoji: '💡',
+        wip_soft_limit: null,
+        wip_hard_limit: null,
+      });
+      expect(screen.getByTestId('state-pill-st-crazy').textContent).toContain('💡');
+
+      // Reset Crazy_Ideas emoji back to group default (null)
+      fireEvent.click(screen.getByTestId('edit-state-btn-st-crazy'));
+      fireEvent.click(screen.getByTestId('state-edit-emoji-st-crazy-inline-reset'));
+      fireEvent.click(screen.getByTestId('save-state-btn-st-crazy'));
+
+      await waitFor(() => {
+        expect(patchedBodies.length).toBe(2);
+      });
+      expect(patchedBodies[1]?.emoji).toBeNull();
+
+      // Create new state with custom emoji and untouched sort order -> auto max + 10 (30) and WIP 0 -> null
+      fireEvent.change(screen.getByTestId('state-name-input'), { target: { value: 'QA_Gate' } });
+      fireEvent.click(screen.getByTestId('state-emoji-picker-trigger'));
+      fireEvent.click(screen.getByTestId('state-emoji-picker-option-qa'));
+      fireEvent.click(screen.getByTestId('state-advanced-section-toggle'));
+      fireEvent.change(screen.getByTestId('state-wip-soft-input'), { target: { value: '0' } });
+      fireEvent.change(screen.getByTestId('state-wip-hard-input'), { target: { value: '0' } });
+      fireEvent.click(screen.getByTestId('create-state-btn'));
+
+      await waitFor(() => {
+        expect(createdBodies.length).toBe(1);
+      });
+      expect(createdBodies[0]).toMatchObject({
+        name: 'QA_Gate',
+        emoji: '🧪',
+        sort_order: 30,
+        wip_soft_limit: null,
+        wip_hard_limit: null,
+      });
+
+      // Verify Git Repository Bindings card in Automation & Integrations
+      fireEvent.click(screen.getByTestId('tab-integrations'));
+      const repoCard = await screen.findByTestId('integration-repo-bindings-card');
+      expect(repoCard.getAttribute('href')).toBe('/projects/KAN/settings/workflows#repo-bindings');
+
+      // Direct unit coverage for parseOptionalWipLimit & computeNextSortOrder edge cases
+      expect(parseOptionalWipLimit('')).toBeNull();
+      expect(parseOptionalWipLimit('0')).toBeNull();
+      expect(parseOptionalWipLimit('-3')).toBeNull();
+      expect(parseOptionalWipLimit('abc')).toBeNull();
+      expect(parseOptionalWipLimit('7')).toBe(7);
+      expect(computeNextSortOrder([])).toBe(10);
+      expect(computeNextSortOrder([{ sort_order: Number.NaN }, { sort_order: -5 }, { sort_order: 20 }])).toBe(30);
     });
   });
 });

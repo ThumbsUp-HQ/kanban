@@ -1848,7 +1848,7 @@ function IssueSurfaceContent({
                             >
                               {headerStates.map((s) => (
                                 <option key={s.id} value={s.id}>
-                                  {s.name}
+                                  {s.emoji?.trim() ? `${s.emoji.trim()} ${s.name}` : s.name}
                                 </option>
                               ))}
                             </select>

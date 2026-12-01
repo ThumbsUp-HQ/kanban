@@ -69,27 +69,27 @@
     font-size: 0.875rem;
   }
 
-  /* Responsive column stacking for multi-column tables (KAN-344) */
-  .kb-table-scroll-container,
-  .kb-members-table-wrapper,
-  .kb-group-members-table-wrapper {
+  /* Responsive column stacking for multi-column tables (KAN-344, KAN-582 scoped) */
+  .kb-workspace-settings-container .kb-table-scroll-container,
+  .kb-workspace-settings-container .kb-members-table-wrapper,
+  .kb-workspace-settings-container .kb-group-members-table-wrapper {
     overflow-x: visible;
   }
 
-  .kb-table,
-  .kb-table tbody,
-  .kb-table tr,
-  .kb-table td {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table),
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) tbody,
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) tr,
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td {
     display: block;
     width: 100%;
     box-sizing: border-box;
   }
 
-  .kb-table thead {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) thead {
     display: none;
   }
 
-  .kb-table tr {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) tr {
     margin-bottom: var(--space-3, 12px);
     border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
     border-radius: var(--radius-md, 8px);
@@ -97,7 +97,7 @@
     padding: var(--space-3, 12px);
   }
 
-  .kb-table td {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -106,11 +106,11 @@
     text-align: right;
   }
 
-  .kb-table td:last-child {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td:last-child {
     border-bottom: none;
   }
 
-  .kb-table td::before {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td::before {
     content: attr(data-label);
     font-weight: 600;
     color: var(--kb-color-text-secondary, var(--text-secondary, #64748b));
@@ -120,18 +120,24 @@
     flex-shrink: 0;
   }
 
-  .kb-table td[data-label="Role Grant"] {
+  .kb-workspace-settings-container .kb-table td:not([data-label])::before,
+  .kb-workspace-settings-container .kb-table td[colspan]::before {
+    content: none;
+    display: none;
+  }
+
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td[data-label="Role Grant"] {
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-2, 8px);
     text-align: left;
   }
 
-  .kb-table td[data-label="Role Grant"]::before {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td[data-label="Role Grant"]::before {
     margin-bottom: var(--space-1, 4px);
   }
 
-  .kb-table td[data-label="Role Grant"] .kb-member-role-select {
+  .kb-workspace-settings-container .kb-table:not(.ProseMirror table) td[data-label="Role Grant"] .kb-member-role-select {
     width: 100%;
     max-width: 100%;
   }
@@ -143,7 +149,7 @@
     bottom: 0;
     background: var(--kb-color-bg-surface, var(--bg-surface, #ffffff));
     border-top: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
-    padding: var(--space-3, 12px) 0;
+    padding: var(--space-3, 12px) 0 calc(var(--space-3, 12px) + var(--safe-area-bottom, 0px)) 0;
     z-index: 5;
     display: flex;
     gap: var(--space-2, 8px);
@@ -294,4 +300,9 @@
 [data-theme="dark"] .kb-link-btn {
   color: #60a5fa;
 }
+
+.kb-group-cycle-badge {
+  margin-left: var(--space-2, 8px);
+}
+
 

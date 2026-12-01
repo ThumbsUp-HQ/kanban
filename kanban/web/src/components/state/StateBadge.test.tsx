@@ -153,4 +153,25 @@ describe('StateBadge (KB-UX-02)', () => {
     );
     expect(badge.classList.contains('state-badge--custom')).toBe(false);
   });
+
+  it('prefers custom workflow state emoji over group default and falls back when null/blank (KAN-582)', () => {
+    const { rerender } = render(
+      <StateBadge
+        state={{ id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' }}
+        testId="crazy-badge"
+      />,
+    );
+    expect(screen.getByTestId('crazy-badge').textContent).toContain('💡');
+    expect(screen.getByTestId('crazy-badge').textContent).not.toContain('⚙️');
+
+    // Explicit emoji prop overrides state.emoji, and whitespace-only falls back to STATE_EMOJI_MAP
+    rerender(
+      <StateBadge
+        state={{ id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '   ' }}
+        emoji={null}
+        testId="crazy-badge"
+      />,
+    );
+    expect(screen.getByTestId('crazy-badge').textContent).toContain('⚙️');
+  });
 });

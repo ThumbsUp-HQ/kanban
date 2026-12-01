@@ -147,16 +147,10 @@ export function AgentStudioPage({
         </div>
       ) : agents.length === 0 ? (
         <div
-          style={{
-            padding: '32px',
-            textAlign: 'center',
-            backgroundColor: 'var(--kb-color-bg-surface, #ffffff)',
-            borderRadius: '8px',
-            border: '1px dashed var(--kb-color-border-subtle, #d1d5db)',
-          }}
+          className="kb-empty-agents-placeholder"
           data-testid="empty-agents-placeholder"
         >
-          <p style={{ margin: 0, color: 'var(--kb-color-text-secondary, #4b5563)' }}>
+          <p className="kb-empty-agents-text">
             No autonomous agents registered yet. Click <strong>+ Register Agent</strong> to add one.
           </p>
         </div>
@@ -215,7 +209,7 @@ export function AgentStudioPage({
 
                 <div className="kb-agent-tools-container">
                   <span>Allowed Tools: </span>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                  <div className="kb-agent-tools-chips">
                     {ag.mcp_allowed_tools.map((t) => (
                       <span key={t} className="kb-model-chip">
                         {t}

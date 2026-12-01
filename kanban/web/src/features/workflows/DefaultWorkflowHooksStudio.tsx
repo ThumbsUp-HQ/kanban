@@ -492,7 +492,7 @@ export function DefaultWorkflowHooksStudio({
 
                   {/* Transition Rule Badge */}
                   <span
-                    className="state-badge"
+                    className="workflow-state-badge"
                     data-testid={`template-transition-${tpl.id}`}
                     style={{ fontSize: '0.8rem', padding: '2px 8px' }}
                   >

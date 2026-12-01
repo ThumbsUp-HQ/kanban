@@ -163,7 +163,8 @@ export function StateFilterPopover({
     return effectiveStates.filter(
       (st) =>
         st.name.toLowerCase().includes(q) ||
-        st.group.toLowerCase().includes(q),
+        st.group.toLowerCase().includes(q) ||
+        Boolean(st.emoji?.includes(q)),
     );
   }, [effectiveStates, stateSearch]);
 

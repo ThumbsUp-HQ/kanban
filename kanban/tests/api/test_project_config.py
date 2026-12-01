@@ -1906,3 +1906,136 @@ def test_kan43_migrate_id_nested_containers() -> None:
     )
     assert mod_del is True
     assert migrated_del[0]["state_ids"] == []
+
+
+async def test_kan582_custom_state_and_priority_emoji_end_to_end(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Verify KAN-582 custom state and priority emojis, null reset, and issue serialization."""
+    proj_id, pref, admin, edit_user, _, _, client = await _setup_project_with_roles(
+        api_env, make_user, as_principal, identifier="EMJ582"
+    )
+    as_principal(admin)
+
+    # 1. Create workflow state with custom emoji 💡 (Crazy_Ideas) and two-grapheme emoji 🧪✨
+    create_resp = await client.post(
+        f"/api/v1/projects/{pref}/states",
+        json={
+            "name": "Crazy_Ideas",
+            "group": "started",
+            "emoji": "💡",
+            "color_hex": "#7C3AED",
+            "sort_order": 25,
+            "is_default": False,
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    crazy_state = create_resp.json()
+    assert crazy_state["emoji"] == "💡"
+    assert crazy_state["wip_soft_limit"] is None
+    assert crazy_state["wip_hard_limit"] is None
+
+    two_cluster_resp = await client.post(
+        f"/api/v1/projects/{pref}/states",
+        json={
+            "name": "QA_Sparkle",
+            "group": "started",
+            "emoji": "🧪✨",
+            "color_hex": "#2563EB",
+            "sort_order": 35,
+        },
+    )
+    assert two_cluster_resp.status_code == 201, two_cluster_resp.text
+    assert two_cluster_resp.json()["emoji"] == "🧪✨"
+
+    # 2. Reject hostile / invalid custom emojis on state & priority with 422
+    for bad_emoji in ["<script>", "abc", "💡🚀✨", "💡 "]:
+        bad_state = await client.post(
+            f"/api/v1/projects/{pref}/states",
+            json={
+                "name": "BadState",
+                "group": "started",
+                "emoji": bad_emoji,
+                "color_hex": "#000000",
+            },
+        )
+        assert bad_state.status_code == 422
+        assert bad_state.json()["code"] == "INVALID_CUSTOM_EMOJI"
+
+        bad_prio = await client.post(
+            f"/api/v1/projects/{pref}/priorities",
+            json={
+                "slug": "badprio",
+                "label": "Bad Prio",
+                "emoji": bad_emoji,
+                "color_hex": "#000000",
+            },
+        )
+        assert bad_prio.status_code == 422
+        assert bad_prio.json()["code"] == "INVALID_CUSTOM_EMOJI"
+
+    # 3. Verify GET /states returns custom emoji
+    states_list = (await client.get(f"/api/v1/projects/{pref}/states")).json()
+    fetched_crazy = next(s for s in states_list if s["id"] == crazy_state["id"])
+    assert fetched_crazy["emoji"] == "💡"
+
+    # 4. Seed issue in Crazy_Ideas and verify issue GET/list serialize state.emoji
+    prios = (await client.get(f"/api/v1/projects/{pref}/priorities")).json()
+    await _seed_issue(
+        api_env,
+        proj_id,
+        pref,
+        admin.id,
+        crazy_state["id"],
+        prios[0]["id"],
+        "Brainstorm quantum caching",
+    )
+    as_principal(edit_user)
+    issues_resp = await client.get(f"/api/v1/projects/{pref}/issues")
+    assert issues_resp.status_code == 200
+    items = issues_resp.json()["items"]
+    assert len(items) == 1
+    assert items[0]["state"]["name"] == "Crazy_Ideas"
+    assert items[0]["state"]["emoji"] == "💡"
+
+    single_issue_resp = await client.get(f"/api/v1/issues/{items[0]['key']}")
+    assert single_issue_resp.status_code == 200
+    assert single_issue_resp.json()["state"]["emoji"] == "💡"
+
+    # 5. Patch partial WIP limits without resetting emoji, then patch emoji -> 🚀, then reset
+    as_principal(admin)
+    patch_wip = await client.patch(
+        f"/api/v1/projects/{pref}/states/{crazy_state['id']}",
+        json={"wip_soft_limit": 3, "wip_hard_limit": 6},
+    )
+    assert patch_wip.status_code == 200
+    assert patch_wip.json()["emoji"] == "💡"
+    assert patch_wip.json()["wip_soft_limit"] == 3
+    assert patch_wip.json()["wip_hard_limit"] == 6
+
+    # Partial patch clearing hard limit to null while soft remains 3
+    patch_clear_hard = await client.patch(
+        f"/api/v1/projects/{pref}/states/{crazy_state['id']}",
+        json={"wip_hard_limit": None},
+    )
+    assert patch_clear_hard.status_code == 200
+    assert patch_clear_hard.json()["wip_soft_limit"] == 3
+    assert patch_clear_hard.json()["wip_hard_limit"] is None
+
+    # Patch emoji to 🚀
+    patch_emoji = await client.patch(
+        f"/api/v1/projects/{pref}/states/{crazy_state['id']}",
+        json={"emoji": "🚀"},
+    )
+    assert patch_emoji.status_code == 200
+    assert patch_emoji.json()["emoji"] == "🚀"
+
+    # Reset emoji to group default via explicit {"emoji": null}
+    reset_emoji = await client.patch(
+        f"/api/v1/projects/{pref}/states/{crazy_state['id']}",
+        json={"emoji": None},
+    )
+    assert reset_emoji.status_code == 200
+    assert reset_emoji.json()["emoji"] is None

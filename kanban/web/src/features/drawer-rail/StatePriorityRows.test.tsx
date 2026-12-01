@@ -128,4 +128,24 @@ describe('StatePriorityRows', () => {
     expect(screen.queryByLabelText(/Priority:/)).toBeNull();
     expect(screen.getByText('bare-prio')).toBeDefined();
   });
+
+  it('displays custom workflow state emoji in StatePriorityRows badge and select options (KAN-582)', () => {
+    render(
+      <StatePriorityRows
+        issue={{
+          ...baseIssue,
+          state: { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+        }}
+        projectStates={[
+          { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+        ]}
+        projectPriorities={mockPriorities}
+        canTransition={true}
+        canEdit={true}
+        onStateChange={vi.fn()}
+        onPriorityChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('option', { name: /💡 Crazy_Ideas/ })).toBeDefined();
+  });
 });

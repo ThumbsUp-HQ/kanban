@@ -3,6 +3,7 @@
 
 import type { JSX } from 'react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSystemStatus } from '../../app/useSystemStatus';
 import { NotFoundView } from '../../app/routes';
@@ -287,6 +288,7 @@ export function CustomFieldDefinitionEditor({
   projectKey,
   isAdmin = true,
 }: CustomFieldDefinitionEditorProps): JSX.Element {
+  const inRouter = useInRouterContext();
   const queryClient = useQueryClient();
   const { data: systemStatus } = useSystemStatus();
   const isTierBAvailable = systemStatus?.tier_b_sandbox_available !== false;
@@ -857,10 +859,30 @@ export function CustomFieldDefinitionEditor({
     return <NotFoundView />;
   }
 
+  const backToSettingsHref = `/projects/${encodeURIComponent(projectKey)}/settings`;
+
   return (
     <div className="custom-fields-editor-layout" data-testid="custom-fields-editor-layout">
       {/* Sidebar: Existing Definitions List */}
       <aside className="custom-fields-editor-sidebar">
+        {/* v8 ignore next 16 */}
+        {inRouter ? (
+          <Link
+            to={backToSettingsHref}
+            className="custom-fields-back-link"
+            data-testid="back-to-project-settings-link"
+          >
+            &larr; Back to Project Settings
+          </Link>
+        ) : (
+          <a
+            href={backToSettingsHref}
+            className="custom-fields-back-link"
+            data-testid="back-to-project-settings-link"
+          >
+            &larr; Back to Project Settings
+          </a>
+        )}
         <div className="custom-fields-editor-sidebar__header">
           <h3 className="custom-fields-editor-sidebar__title">Custom Fields</h3>
           <button

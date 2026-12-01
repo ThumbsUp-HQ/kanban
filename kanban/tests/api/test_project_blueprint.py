@@ -787,3 +787,64 @@ async def test_case_5_updates_and_blueprint_validation(
     )
     assert bad_target_resp.status_code == 422
     assert bad_target_resp.json()["code"] == "VALIDATION_FAILED"
+
+
+async def test_kan582_blueprint_state_custom_emoji_roundtrip(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+) -> None:
+    """Verify BlueprintState custom emoji plan, apply, update, and GET roundtrip (KAN-582)."""
+    admin = await make_user("admin_bp_emj", workspace_role="WORKSPACE_ADMIN")
+    await _as_admin_aal2(api_env, admin)
+    client = api_env.client
+
+    bp = {
+        "identifier": "EMJB",
+        "name": "Emoji Blueprint Project",
+        "states": [
+            {"name": "Backlog", "group": "backlog", "color": "#64748B"},
+            {"name": "Todo", "group": "unstarted", "color": "#2563EB"},
+            {"name": "Crazy_Ideas", "group": "started", "color": "#7C3AED", "emoji": "💡"},
+            {"name": "Done", "group": "completed", "color": "#10B981"},
+            {"name": "Cancelled", "group": "cancelled", "color": "#EF4444"},
+        ],
+        "priorities": [{"name": "Urgent", "color": "#DC2626", "emoji": "🔥"}],
+    }
+    plan_resp = await client.post("/api/v1/admin/projects/blueprint:plan", json={"blueprint": bp})
+    assert plan_resp.status_code == 200, plan_resp.text
+    apply_resp = await client.post(
+        "/api/v1/admin/projects/blueprint:apply",
+        json={"blueprint": bp, "plan_sha256": plan_resp.json()["plan_sha256"]},
+    )
+    assert apply_resp.status_code == 200, apply_resp.text
+
+    get_resp = await client.get("/api/v1/admin/projects/EMJB/blueprint")
+    assert get_resp.status_code == 200
+    states_by_name = {s["name"]: s for s in get_resp.json()["states"]}
+    assert states_by_name["Crazy_Ideas"]["emoji"] == "💡"
+    assert states_by_name["Backlog"]["emoji"] is None
+
+    # Update Crazy_Ideas emoji -> 🚀 via blueprint diff
+    bp_updated = {
+        **bp,
+        "states": [
+            {"name": "Backlog", "group": "backlog", "color": "#64748B"},
+            {"name": "Todo", "group": "unstarted", "color": "#2563EB"},
+            {"name": "Crazy_Ideas", "group": "started", "color": "#7C3AED", "emoji": "🚀"},
+            {"name": "Done", "group": "completed", "color": "#10B981"},
+            {"name": "Cancelled", "group": "cancelled", "color": "#EF4444"},
+        ],
+    }
+    plan2 = await client.post(
+        "/api/v1/admin/projects/blueprint:plan", json={"blueprint": bp_updated}
+    )
+    assert plan2.status_code == 200
+    assert "Crazy_Ideas" in plan2.json()["changes"]["states"]["update"]
+    apply2 = await client.post(
+        "/api/v1/admin/projects/blueprint:apply",
+        json={"blueprint": bp_updated, "plan_sha256": plan2.json()["plan_sha256"]},
+    )
+    assert apply2.status_code == 200
+    get2 = await client.get("/api/v1/admin/projects/EMJB/blueprint")
+    states2 = {s["name"]: s for s in get2.json()["states"]}
+    assert states2["Crazy_Ideas"]["emoji"] == "🚀"

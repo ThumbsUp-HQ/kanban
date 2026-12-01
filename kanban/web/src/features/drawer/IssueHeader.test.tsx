@@ -678,6 +678,27 @@ describe('IssueHeader', () => {
       );
       expect(screen.getByTestId('header-state-select')).toBeDefined();
       unmount8();
+
+      // Branch 9: custom state emoji rendered in IssueHeader select wrapper (KAN-582)
+      render(
+        <Wrapper>
+          <IssueHeader
+            issue={{
+              ...baseIssue,
+              state: { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+            }}
+            mode="drawer"
+            onClose={vi.fn()}
+            toggleFullScreen={vi.fn()}
+            currentUserCapabilities={['TRANSITION']}
+            projectStates={[
+              { id: 'st-crazy', name: 'Crazy_Ideas', group: 'started', emoji: '💡' },
+            ]}
+          />
+        </Wrapper>,
+      );
+      expect(screen.getByTestId('header-state-emoji-badge').textContent).toContain('💡');
+      expect(screen.getByRole('option', { name: '💡 Crazy_Ideas' })).toBeDefined();
     });
   });
 });

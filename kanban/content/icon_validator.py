@@ -10,6 +10,7 @@ from typing import Final, NoReturn
 from kanban.api.problems import ProblemException
 
 MAX_ICON_EMOJI_BYTES: Final[int] = 32
+MAX_CUSTOM_EMOJI_CLUSTERS: Final[int] = 2
 
 _SURROGATE_MIN: Final[int] = 0xD800
 _SURROGATE_MAX: Final[int] = 0xDFFF
@@ -241,3 +242,117 @@ def validate_icon_emoji(value: str) -> str:
         return value
 
     _raise_invalid_emoji("Icon emoji must be a single valid emoji grapheme cluster.")
+
+
+def _raise_invalid_custom_emoji(detail: str) -> NoReturn:
+    raise ProblemException(
+        code="INVALID_CUSTOM_EMOJI",
+        status=422,
+        title="Invalid Custom Emoji",
+        detail=detail,
+    )
+
+
+def _consume_emoji_segment(cps: list[int], start: int) -> int | None:
+    """Consume one base emoji + optional VS15/VS16 + optional skin tone modifier."""
+    if start >= len(cps) or not _is_base_emoji_cp(cps[start]):
+        return None
+    pos = start + 1
+    has_vs = False
+    has_skin = False
+    while pos < len(cps):
+        cp = cps[pos]
+        if cp in (_VS15, _VS16) and not has_vs:
+            has_vs = True
+            pos += 1
+        elif _SKIN_TONE_MIN <= cp <= _SKIN_TONE_MAX and not has_skin:
+            has_skin = True
+            pos += 1
+        else:
+            break
+    return pos
+
+
+def _consume_subdivision_flag(cps: list[int], start: int) -> int | None:
+    """Consume a subdivision flag sequence starting at ``start`` if valid."""
+    pos = start + 1
+    while pos < len(cps) and _is_tag_payload_cp(cps[pos]) and (pos - start - 1) <= _MAX_TAG_CHARS:
+        pos += 1
+    tag_count = pos - (start + 1)
+    if 1 <= tag_count <= _MAX_TAG_CHARS and pos < len(cps) and cps[pos] == _TAG_CANCEL:
+        return pos + 1
+    return None
+
+
+def _consume_zwj_emoji_cluster(cps: list[int], start: int) -> int | None:
+    """Consume a single base emoji or ZWJ emoji sequence starting at ``start``."""
+    end_seg = _consume_emoji_segment(cps, start)
+    if end_seg is None:
+        return None
+    pos = end_seg
+    while pos < len(cps) and cps[pos] == _ZWJ:
+        next_seg = _consume_emoji_segment(cps, pos + 1)
+        if next_seg is None:
+            return None
+        pos = next_seg
+    return pos
+
+
+def _consume_emoji_cluster(cps: list[int], start: int) -> int | None:
+    """Consume exactly one valid emoji grapheme cluster starting at ``start``."""
+    rem = len(cps) - start
+    if rem >= _KEYCAP_VS_LEN and _is_valid_keycap(cps[start : start + _KEYCAP_VS_LEN]):
+        return start + _KEYCAP_VS_LEN
+    if rem >= _KEYCAP_SHORT_LEN and _is_valid_keycap(cps[start : start + _KEYCAP_SHORT_LEN]):
+        return start + _KEYCAP_SHORT_LEN
+    if rem >= _RI_PAIR_LEN and all(
+        _RI_MIN <= cp <= _RI_MAX for cp in cps[start : start + _RI_PAIR_LEN]
+    ):
+        return start + _RI_PAIR_LEN
+    if (
+        cps[start] == _BLACK_FLAG
+        and rem >= _MIN_SUBDIVISION_LEN
+        and _is_tag_payload_cp(cps[start + 1])
+    ):
+        return _consume_subdivision_flag(cps, start)
+    if _PLANE_14_MIN <= cps[start] <= _PLANE_14_MAX:
+        return None
+    return _consume_zwj_emoji_cluster(cps, start)
+
+
+def validate_custom_emoji(value: str) -> str:
+    """Validate that ``value`` is 1..2 valid emoji grapheme clusters (<= 32 UTF-8 bytes).
+
+    Rejects UTF-16 lone surrogates (0xD800..0xDFFF) first with ``422 INVALID_UTF8_SURROGATE``,
+    and rejects empty strings, ASCII/HTML tags (e.g. ``<script>``), whitespace, C0/C1/BiDi
+    controls, and > 2 emoji clusters with ``422 INVALID_CUSTOM_EMOJI``.
+    """
+    if not isinstance(value, str):
+        _raise_invalid_custom_emoji("Custom emoji must be a string.")
+
+    try:
+        cps = _extract_safe_codepoints(value)
+    except ProblemException as exc:
+        if exc.code == "INVALID_UTF8_SURROGATE":
+            raise
+        _raise_invalid_custom_emoji(exc.detail or "Invalid custom emoji.")
+
+    if "<" in value or ">" in value:
+        _raise_invalid_custom_emoji("Custom emoji must not contain HTML angle brackets.")
+
+    pos = 0
+    clusters = 0
+    while pos < len(cps):
+        next_pos = _consume_emoji_cluster(cps, pos)
+        if next_pos is None:
+            _raise_invalid_custom_emoji(
+                "Custom emoji must consist strictly of 1 to 2 valid emoji grapheme clusters."
+            )
+        clusters += 1
+        if clusters > MAX_CUSTOM_EMOJI_CLUSTERS:
+            _raise_invalid_custom_emoji(
+                f"Custom emoji must not exceed {MAX_CUSTOM_EMOJI_CLUSTERS} emoji grapheme clusters."
+            )
+        pos = next_pos
+
+    return value

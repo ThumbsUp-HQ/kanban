@@ -2,7 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, useMemo, type JSX } from 'react';
-import { useParams, useSearchParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
@@ -311,8 +311,20 @@ export function WorkflowStudioPage({
     }
   };
 
+  const backToSettingsHref = `/projects/${encodeURIComponent(projectKey)}/settings`;
+
   return (
     <div className="workflow-studio" data-testid="workflow-studio-page">
+      <div>
+        <Link
+          to={backToSettingsHref}
+          className="workflow-back-link"
+          data-testid="back-to-project-settings-link"
+        >
+          &larr; Back to Project Settings
+        </Link>
+      </div>
+
       {/* Studio Header */}
       <header className="workflow-studio-header">
         <h1 className="workflow-studio-title">
@@ -358,16 +370,14 @@ export function WorkflowStudioPage({
       {/* Sync Status Banner */}
       {syncAlert && (
         <div
-          className={`workflow-alert ${syncAlert.kind === 'danger' ? 'workflow-alert-danger' : 'workflow-alert-info'}`}
+          className={`workflow-alert workflow-sync-alert ${syncAlert.kind === 'danger' ? 'workflow-alert-danger' : 'workflow-alert-info'}`}
           role={syncAlert.kind === 'danger' ? 'alert' : 'status'}
           data-testid="sync-defaults-status"
-          style={{ marginBottom: '1rem' }}
         >
           <span>{syncAlert.text}</span>
           <button
             type="button"
-            className="workflow-btn workflow-btn-secondary workflow-btn-sm"
-            style={{ marginLeft: 'auto' }}
+            className="workflow-btn workflow-btn-secondary workflow-btn-sm workflow-sync-dismiss-btn"
             onClick={() => { setSyncAlert(null); }}
           >
             Dismiss
@@ -409,8 +419,7 @@ export function WorkflowStudioPage({
               min="1000"
               max="600000"
               step="1000"
-              className="workflow-form-control"
-              style={{ width: '130px' }}
+              className="workflow-form-control workflow-timeout-input"
               placeholder="Inherit agent"
               value={projectDefaultTimeout !== null ? String(projectDefaultTimeout) : ''}
               onChange={(e) => {

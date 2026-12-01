@@ -219,6 +219,7 @@ async def list_states(
             project_id=s.project_id,
             name=s.name,
             group=s.state_group,  # type: ignore[arg-type]
+            emoji=s.emoji,
             color_hex=s.color_hex,
             sort_order=s.sort_order,
             is_default=s.is_default,
@@ -282,6 +283,7 @@ async def create_state(
         project_id=project.id,
         name=data.name,
         state_group=data.group,
+        emoji=data.emoji,
         color_hex=data.color_hex,
         sort_order=data.sort_order,
         is_default=data.is_default,
@@ -311,6 +313,7 @@ async def create_state(
             "state_id": str(new_state.id),
             "name": new_state.name,
             "group": new_state.state_group,
+            "emoji": new_state.emoji,
             "color_hex": new_state.color_hex,
             "sort_order": new_state.sort_order,
             "is_default": new_state.is_default,
@@ -322,6 +325,7 @@ async def create_state(
         project_id=new_state.project_id,
         name=new_state.name,
         group=new_state.state_group,  # type: ignore[arg-type]
+        emoji=new_state.emoji,
         color_hex=new_state.color_hex,
         sort_order=new_state.sort_order,
         is_default=new_state.is_default,
@@ -354,10 +358,14 @@ async def update_state(  # noqa: C901, PLR0912, PLR0915
 
     # Validate combined WIP limits if partial updates given
     effective_soft = (
-        data.wip_soft_limit if data.wip_soft_limit is not None else state.wip_soft_limit
+        data.wip_soft_limit
+        if (data.wip_soft_limit is not None or "wip_soft_limit" in data.model_fields_set)
+        else state.wip_soft_limit
     )
     effective_hard = (
-        data.wip_hard_limit if data.wip_hard_limit is not None else state.wip_hard_limit
+        data.wip_hard_limit
+        if (data.wip_hard_limit is not None or "wip_hard_limit" in data.model_fields_set)
+        else state.wip_hard_limit
     )
     if (
         effective_soft is not None
@@ -436,6 +444,10 @@ async def update_state(  # noqa: C901, PLR0912, PLR0915
         changes["group"] = {"old": state.state_group, "new": data.group}
         state.state_group = data.group
 
+    if (data.emoji is not None or "emoji" in data.model_fields_set) and data.emoji != state.emoji:
+        changes["emoji"] = {"old": state.emoji, "new": data.emoji}
+        state.emoji = data.emoji
+
     if data.color_hex is not None and data.color_hex != state.color_hex:
         changes["color_hex"] = {"old": state.color_hex, "new": data.color_hex}
         state.color_hex = data.color_hex
@@ -503,6 +515,7 @@ async def update_state(  # noqa: C901, PLR0912, PLR0915
         project_id=state.project_id,
         name=state.name,
         group=state.state_group,  # type: ignore[arg-type]
+        emoji=state.emoji,
         color_hex=state.color_hex,
         sort_order=state.sort_order,
         is_default=state.is_default,

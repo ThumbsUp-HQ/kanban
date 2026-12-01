@@ -52,6 +52,8 @@ export interface IssueDetail {
     id?: string | undefined;
     name: string;
     group: string;
+    emoji?: string | null | undefined;
+    color_hex?: string | null | undefined;
   } | null | undefined;
   etag?: string | undefined;
   capabilities?: string[] | undefined;

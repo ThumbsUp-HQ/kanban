@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2466",
-    "x-build-commit": "531b8392f98c",
-    "x-openapi-bundle-hash": "a39d0bb62192e8c8ae1f053dbecd013814fb8ad8ba489ae483960c2a7507b344"
+    "version": "0.2.2469",
+    "x-build-commit": "cb3123276a6d",
+    "x-openapi-bundle-hash": "66fe3c69609936e6fc0d9d0a060fbe1cd45614b74a33b900cdedf1916c303b85"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -30932,6 +30932,17 @@
             ],
             "title": "Group"
           },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
           "color": {
             "type": "string",
             "pattern": "^#[0-9A-Fa-f]{6}$",
@@ -46663,6 +46674,17 @@
             ],
             "title": "Group"
           },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
           "color_hex": {
             "type": "string",
             "pattern": "^#[0-9A-Fa-f]{6}$",
@@ -46747,6 +46769,17 @@
               }
             ],
             "title": "Group"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
           },
           "color_hex": {
             "anyOf": [
@@ -46841,6 +46874,17 @@
             ],
             "title": "Group"
           },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
           "color_hex": {
             "type": "string",
             "title": "Color Hex"
@@ -46912,6 +46956,18 @@
             "type": "string",
             "title": "Group",
             "description": "Workflow state group: backlog, unstarted, started, completed, or cancelled"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji",
+            "description": "Optional custom workflow state emoji override (e.g. \ud83d\udca1)"
           },
           "color_hex": {
             "anyOf": [

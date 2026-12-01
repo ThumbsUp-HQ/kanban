@@ -123,6 +123,12 @@ class WorkflowState(Base):
     __tablename__ = "workflow_states"
     __table_args__ = (
         UniqueConstraint("project_id", "name", name="workflow_states_project_id_name_key"),
+        CheckConstraint(
+            "emoji IS NULL OR ("
+            "octet_length(emoji) BETWEEN 1 AND 32 AND emoji !~ '[[:cntrl:][:space:]<>]'"
+            ")",
+            name="chk_workflow_states_emoji",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("uuidv7()"))
@@ -134,6 +140,7 @@ class WorkflowState(Base):
     )
     name: Mapped[str] = mapped_column(String, nullable=False)
     state_group: Mapped[str] = mapped_column(String, nullable=False)
+    emoji: Mapped[str | None] = mapped_column(String, nullable=True)
     color_hex: Mapped[str] = mapped_column(String, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

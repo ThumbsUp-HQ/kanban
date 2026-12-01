@@ -211,4 +211,45 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
     expect(filterBulkCss).toMatch(/\.swimlane-board-grid\s*\{[^}]*min-width:\s*0;/);
     expect(filterBulkCss).toMatch(/\.swimlane-board-grid\s*\{[^}]*overflow-x:\s*auto;/);
   });
+
+  it('verifies KAN-582 settings table scoping, data-label guards, workflow-state-badge isolation, and zero inline styles', () => {
+    const projSettingsCss = fs.readFileSync(
+      path.join(SRC_DIR, 'features/settings/ProjectSettingsPage.css'),
+      'utf8',
+    );
+    expect(projSettingsCss).toContain('.kb-settings-container .kb-table:not(.ProseMirror table)');
+    expect(projSettingsCss).toContain('.kb-settings-container .kb-table td:not([data-label])::before');
+    expect(projSettingsCss).toContain('.kb-settings-container .kb-table td[colspan]::before');
+
+    const wsSettingsCss = fs.readFileSync(
+      path.join(SRC_DIR, 'features/settings/WorkspaceSettingsPage.css'),
+      'utf8',
+    );
+    expect(wsSettingsCss).toContain(
+      '.kb-workspace-settings-container .kb-table:not(.ProseMirror table)',
+    );
+    expect(wsSettingsCss).toContain(
+      '.kb-workspace-settings-container .kb-table td:not([data-label])::before',
+    );
+
+    const workflowsCss = fs.readFileSync(
+      path.join(SRC_DIR, 'features/workflows/workflows.css'),
+      'utf8',
+    );
+    expect(workflowsCss).toContain('.workflow-state-badge');
+    expect(workflowsCss).not.toMatch(/(^|\s)\.state-badge\s*\{/);
+
+    for (const relTsx of [
+      'features/admin-agents/AgentStudioPage.tsx',
+      'features/workflows/WorkflowStudioPage.tsx',
+      'features/settings/WorkspaceSettingsPage.tsx',
+      'features/settings/ProjectSettingsPage.tsx',
+      'components/emoji/SingleEmojiPicker.tsx',
+    ]) {
+      const tsx = fs.readFileSync(path.join(SRC_DIR, relTsx), 'utf8');
+      expect(tsx, `${relTsx} must not contain CSP-violating inline style={{}}`).not.toContain(
+        'style={{',
+      );
+    }
+  });
 });

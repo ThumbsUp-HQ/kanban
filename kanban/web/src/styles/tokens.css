@@ -53,4 +53,5 @@
   --card-state-accent: #60a5fa;
   --kb-list-split-w: 340px;
   --kb-switcher-max-h: calc(100dvh - 120px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
 }

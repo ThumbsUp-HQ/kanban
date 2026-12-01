@@ -689,3 +689,33 @@ async def test_issue_custom_field_value_model_roundtrip(db_session: AsyncSession
     assert loaded_val.value_json == "https://docs.thumbsup.dev/runbooks/auth"
     assert loaded_val.field_id == editable_def.id
     assert loaded_val.issue_id == iss_id
+
+
+@pytest.mark.asyncio
+async def test_workflow_state_custom_emoji_roundtrip(db_session: AsyncSession) -> None:
+    """Verify WorkflowState.emoji nullable ORM column round-trip and reset (KAN-582)."""
+    ws_id, _u_id, proj_id, _state, _priority = await _setup_test_project_spine(db_session)
+
+    custom_state = WorkflowState(
+        workspace_id=ws_id,
+        project_id=proj_id,
+        name="Crazy_Ideas",
+        state_group="backlog",
+        emoji="💡",
+        color_hex="#f59e0b",
+        sort_order=5,
+        is_default=False,
+    )
+    db_session.add(custom_state)
+    await db_session.flush()
+
+    loaded_state = await db_session.get(WorkflowState, custom_state.id)
+    assert loaded_state is not None
+    assert loaded_state.emoji == "💡"
+    assert loaded_state.name == "Crazy_Ideas"
+
+    loaded_state.emoji = None
+    await db_session.flush()
+    reloaded = await db_session.get(WorkflowState, custom_state.id)
+    assert reloaded is not None
+    assert reloaded.emoji is None
