@@ -1,10 +1,10 @@
 {
   "ticket": "KAN-582",
   "csp_violations_count": 0,
-  "page_errors_count": 13,
+  "page_errors_count": 0,
   "samples": {
     "project": {
-      "id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+      "id": "01a230f4-2983-712c-a2ba-98be448cc5ae",
       "identifier": "KAN",
       "name": "Kanban Security Core",
       "description_markdown": "Security-first, agent-first Kanban platform.",
@@ -19,7 +19,7 @@
         "inherited_scope": {
           "kind": "workspace",
           "scope_label": "Workspace: Engineering",
-          "workspace_id": "01a230e3-3063-7805-a158-74ddda236bf1",
+          "workspace_id": "01a230f4-2669-734a-bc12-0f3596cb4e75",
           "workspace_name": "Engineering",
           "project_id": null,
           "project_key": null,
@@ -27,7 +27,7 @@
         },
         "users": [
           {
-            "principal_id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+            "principal_id": "01a230f4-2670-75b3-b5f6-ee547abe91b3",
             "handle": "@alice",
             "display_name": "Alice Security",
             "capabilities": [
@@ -43,7 +43,7 @@
             "grant_source": "project_owner"
           },
           {
-            "principal_id": "01a230e3-306d-7b42-a1a5-07f6d9e1d1ad",
+            "principal_id": "01a230f4-267f-740f-abcf-034882842cdf",
             "handle": "@bob",
             "display_name": "Bob Engineer",
             "capabilities": [
@@ -89,7 +89,7 @@
       "icon_type": "letters",
       "icon_emoji": null,
       "icon_url": null,
-      "workspace_id": "01a230e3-3063-7805-a158-74ddda236bf1",
+      "workspace_id": "01a230f4-2669-734a-bc12-0f3596cb4e75",
       "workspace_slug": "engineering",
       "workspace_name": "Engineering",
       "workspace_icon_type": "letters",
@@ -97,8 +97,8 @@
       "workspace_icon_url": null
     },
     "patchedStateEmoji": {
-      "id": "01a230e3-326f-7a3a-b8f1-fe978703fb0c",
-      "project_id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+      "id": "01a230f4-2aaf-702c-a812-24dc8fbf7ca2",
+      "project_id": "01a230f4-2983-712c-a2ba-98be448cc5ae",
       "name": "Crazy_Ideas",
       "group": "started",
       "emoji": "💡",
@@ -110,8 +110,8 @@
       "issue_count": 1
     },
     "resetStateEmoji": {
-      "id": "01a230e3-326f-7a3a-b8f1-fe978703fb0c",
-      "project_id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+      "id": "01a230f4-2aaf-702c-a812-24dc8fbf7ca2",
+      "project_id": "01a230f4-2983-712c-a2ba-98be448cc5ae",
       "name": "Crazy_Ideas",
       "group": "started",
       "emoji": null,
@@ -123,15 +123,15 @@
       "issue_count": 1
     },
     "issueWithCustomStateEmoji": {
-      "id": "01a230e3-333b-72ef-9af9-ab7395ea6422",
-      "object_id": "01a230e3-333b-72ef-9af9-ab7395ea6422",
+      "id": "01a230f4-2bc5-7815-953c-f1a3b6d9a401",
+      "object_id": "01a230f4-2bc5-7815-953c-f1a3b6d9a401",
       "key": "KAN-1",
       "summary": "Overhaul mobile settings cards and custom state emojis",
       "description_markdown": "## Responsive Audit Matrix\n\n| Surface | Viewport | Theme | Status |\n| --- | --- | --- | --- |\n| Workflow States | 390x844 | Dark | Verified |\n| Kanban Board | 1440x900 | Light | Verified |\n| QuickFieldPopover | 1440x900 | Dark | Verified |",
       "description_sha256": "05c7d79e7ef4763dc22c5d5e4abc5d37a3b3afad48d818bcfe7bce5d01ed5e73",
-      "etag": "\"23f8cec9d6937b78800b640c59c72e96df0fbe42e0fa1fa6896dbfa08019de59\"",
+      "etag": "\"3612f3e0e42010bb79e2069c563c371bdc98ad65d289a6c67fdfa658475ad74e\"",
       "state": {
-        "id": "01a230e3-326f-7a3a-b8f1-fe978703fb0c",
+        "id": "01a230f4-2aaf-702c-a812-24dc8fbf7ca2",
         "name": "Crazy_Ideas",
         "group": "started",
         "emoji": "💡",
@@ -152,14 +152,14 @@
       "modules": [],
       "assignees": [],
       "board_rank": "a000001",
-      "created_by_id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+      "created_by_id": "01a230f4-2670-75b3-b5f6-ee547abe91b3",
       "provenance": {
         "created_by": {
-          "id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+          "id": "01a230f4-2670-75b3-b5f6-ee547abe91b3",
           "handle": "alice"
         },
         "original_created_by": {
-          "id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+          "id": "01a230f4-2670-75b3-b5f6-ee547abe91b3",
           "handle": "alice"
         },
         "overridden": false,
@@ -173,15 +173,15 @@
         "inherited_scope": {
           "kind": "project",
           "scope_label": "Project: KAN",
-          "workspace_id": "01a230e3-3063-7805-a158-74ddda236bf1",
+          "workspace_id": "01a230f4-2669-734a-bc12-0f3596cb4e75",
           "workspace_name": "Engineering",
-          "project_id": "01a230e3-31d4-74ff-87c5-7c36883c43c3",
+          "project_id": "01a230f4-2983-712c-a2ba-98be448cc5ae",
           "project_key": "KAN",
           "project_name": "Kanban Security Core"
         },
         "users": [
           {
-            "principal_id": "01a230e3-3066-7394-9b2a-481c2ae8418c",
+            "principal_id": "01a230f4-2670-75b3-b5f6-ee547abe91b3",
             "handle": "@alice",
             "display_name": "Alice Security",
             "capabilities": [
@@ -197,7 +197,7 @@
             "grant_source": "project_owner"
           },
           {
-            "principal_id": "01a230e3-306d-7b42-a1a5-07f6d9e1d1ad",
+            "principal_id": "01a230f4-267f-740f-abcf-034882842cdf",
             "handle": "@bob",
             "display_name": "Bob Engineer",
             "capabilities": [
@@ -269,8 +269,8 @@
         "issue:transition",
         "issue:view"
       ],
-      "created_at": "2026-12-01T09:15:25.883521Z",
-      "updated_at": "2026-12-01T09:15:25.883521Z",
+      "created_at": "2026-12-01T09:33:58.086168Z",
+      "updated_at": "2026-12-01T09:33:58.086168Z",
       "archived_at": null,
       "archive_eligibility": {
         "allowed": false,

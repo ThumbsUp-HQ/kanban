@@ -1,43 +1,71 @@
-=== KAN-582 Static Linters, Type Checks, Schema Parity & Production Build ===
-
-1. Ruff Lint:
 $ uv run ruff check .
-All checks passed! (exit 0)
+All checks passed!
 
-2. Ruff Format:
 $ uv run ruff format --check .
-3318 files already formatted (exit 0)
+3319 files already formatted
 
-3. Mypy Strict Type Check:
 $ uv run mypy
-Success: no issues found in 1435 source files (exit 0)
+Success: no issues found in 1513 source files
 
-4. Import-Linter Architectural Boundaries:
 $ uv run lint-imports
-Contracts: 2 kept, 0 broken (exit 0)
 
-5. Migration Linear Chain & Checksum Validator:
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1264 files, 4839 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (61 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+
 $ uv run python -m database.migrations.cli check-migrations --static-only
-OK: All 92 migrations valid. Single head: p6_30_workflow_state_emoji (exit 0)
+OK: All 92 migrations valid. Single head: p6_30_workflow_state_emoji
 
-6. No-Dashes Gate:
-$ uv run python -m scripts.check_no_dashes --all
-OK: No typographic dashes found across tracked files (exit 0)
-
-7. OpenAPI & TypeScript Schema Sync:
-$ npm --prefix kanban/web run check:api
-OpenAPI schema and generated TypeScript definitions are in sync (exit 0)
-
-8. ESLint (--max-warnings 0):
 $ npm --prefix kanban/web run lint
-0 errors, 0 warnings (exit 0)
 
-9. TypeScript Project References + Vite Production Bundle:
+> @kanban/web@0.1.0 lint
+> eslint . --max-warnings 0
+
+
 $ npm --prefix kanban/web run build
-> @kanban/web@0.2.2469 build
-> tsc -b && vite build
-✓ built in 1.30s (exit 0)
 
-10. Design Token & CSS Token Audit Tests:
-$ npx --prefix kanban/web vitest run src/styles/__tests__/tokens.test.ts src/styles/__tests__/cssTokensAudit.test.ts src/features/a11y/__tests__/formInputsA11y.test.tsx
-Test Files  3 passed (3) (exit 0)
+> @kanban/web@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 783 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.31 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-BH8_bPbw.css            751.38 kB │ gzip: 105.03 kB
+dist/assets/index-Wk92QuF2.js           3,404.44 kB │ gzip: 940.48 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.29s
+
+$ npm --prefix kanban/web run check:api
+
+> @kanban/web@0.1.0 check:api
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan582-1fbe7160/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-kan582-1fbe7160/kanban/web/src/api/schema.gen.ts [653.9ms]

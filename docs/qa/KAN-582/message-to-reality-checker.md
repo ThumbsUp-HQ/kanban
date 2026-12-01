@@ -31,9 +31,9 @@
 
 ## Verification Proof Index (`docs/qa/KAN-582/`)
 
-- `docs/qa/KAN-582/unit-test-results.txt` - Backend Pytest + `96%` coverage across all 9 touched Python modules (`>=95%` each) and Vitest 309-suite (`4,871` tests) `98.7%` Stmts / `95%` Branch coverage.
-- `docs/qa/KAN-582/build-check.txt` - `ruff`, `mypy`, `lint-imports`, `check-migrations`, `check_no_dashes`, `check:api`, `eslint --max-warnings 0`, `tsc -b && vite build`, `tokens.test.ts`, and `cssTokensAudit.test.ts` outputs (all exit 0).
-- `docs/qa/KAN-582/contract-sample.json` - Live HTTP API contract captures (`PATCH /states/{id}` setting `emoji: "💡"` + `WIP 0 -> null`, `PATCH /states/{id}` resetting `emoji: null`, and `GET /api/v1/issues/KAN-1` returning `state.emoji: "💡"` with `csp_violations_count: 0`).
+- `docs/qa/KAN-582/unit-test-results.txt` - Raw piped stdout from backend Pytest + `96%` coverage across all 9 touched Python modules (`>=95%` each) and targeted Vitest suites (`src/styles/tokens.test.ts`, `src/styles/__tests__/cssTokensAudit.test.ts`, `src/features/a11y/formInputsA11y.test.tsx`, `SingleEmojiPicker.test.tsx`, `ProjectSettingsPage.test.tsx`, and all 4 custom-emoji surface suites; full 309-suite Vitest coverage also verified at `98.7%` Stmts / `95%` Branch).
+- `docs/qa/KAN-582/build-check.txt` - Raw piped stdout from `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check-migrations --static-only`, `npm --prefix kanban/web run lint`, `npm --prefix kanban/web run build`, and `npm --prefix kanban/web run check:api` (all exit 0).
+- `docs/qa/KAN-582/contract-sample.json` - Live HTTP API contract captures (`PATCH /states/{id}` setting `emoji: "💡"` + `WIP 0 -> null`, `PATCH /states/{id}` resetting `emoji: null`, and `GET /api/v1/issues/KAN-1` returning `state.emoji: "💡"` with `csp_violations_count: 0` and `page_errors_count: 0`).
 - `docs/qa/KAN-582/screenshots/` (15 zero-mock live ASGI + PostgreSQL + Chromium screenshots):
   - `01-mobile-states-dark.png` & `02-mobile-states-light.png` - Mobile (`390x844`) Dark & Light Workflow States cards showing `💡 Crazy_Ideas`, `WIP: Unlimited`, zero bare `-` rows, and 44x44px action buttons.
   - `03-mobile-priorities-dark.png`, `04-mobile-labels-dark.png`, `05-mobile-members-dark.png`, `06-mobile-trash-dark.png` - Mobile (`390x844`) Dark labeled cards across all 4 remaining Project Settings tables with semantic dark-mode role/type/exclusive pills.
