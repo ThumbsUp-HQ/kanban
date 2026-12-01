@@ -12,8 +12,9 @@ b694904d5175edebf129b762803cef9bedcbd16129e6a5cbe68259f87b2021bc  database/tests
 3d30e3028b50e527daf69cc414a71b6e57c2c405515a3274c774309f6b3a7efb  docs/qa/KAN-586/api-specialist-review.md
 4d1f1d7948c655c8228d75ed625c3beb385d0141c7c1ccc916207ec926d0c73c  docs/qa/KAN-586/build-check.txt
 f960a0f9175be2d5278f4bdf5e225a31c08bf05b3f6507b76a3aab177728dd74  docs/qa/KAN-586/gemini-oauth-e2e.txt
-cdec09b7314164700141dfef1c5f1fd447630aa09b3ac9e7d36b70c0adad21df  docs/qa/KAN-586/git-diff.patch
+ccad60194b790603dc01e1c1180b4c5c3a8ead826c5b930e28f9708e44765f75  docs/qa/KAN-586/git-diff.patch
 35e2280d794bc32dff76b02a689a82104b44aaee000034e7ccffc2631b8b8eb5  docs/qa/KAN-586/message-to-reality-checker.md
+2dc76b8ca79eec9d9c438fd103ecda4db82457fdc26c8db3ea6d9b1610de23eb  docs/qa/KAN-586/reality-checker-report.md
 16365edf928b9ce6ea775ff762a38e5198b60feb60eba61f99c026f3d54c6f79  docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-dark.png
 bf177934fadebe2b5497ec230d4fa61399ca0c73eed49107f4e29770e88937b5  docs/qa/KAN-586/screenshots/connect-oauth-modal-desktop-light.png
 d5aff4c553975c39035fbbdd8e7c5c2fabdc17382325345b4b98eaa99d8e81c8  docs/qa/KAN-586/screenshots/connect-oauth-modal-mobile.png
