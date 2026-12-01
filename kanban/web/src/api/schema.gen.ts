@@ -36,8 +36,9 @@ export interface paths {
          * Cookieless SSRF-defended external media proxy
          * @description Retrieve external Markdown image over DNS-pinned cookieless socket.
          *
-         *     Requires authenticated principal and enforces MEDIA_PROXY_PRINCIPAL rate limits.
-         *     Validates HMAC signature and expiration before URL parsing or DNS lookup.
+         *     Permits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer
+         *     principal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers
+         *     without valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.
          */
         get: operations["get_media_proxy_api_v1_media_proxy_get"];
         put?: never;
@@ -17787,9 +17788,9 @@ export interface operations {
             query: {
                 /** @description Target external HTTPS image URL */
                 u: string;
-                /** @description HMAC-SHA256 signature for media URL */
-                sig: string;
-                /** @description Expiration timestamp (UNIX epoch seconds) */
+                /** @description Optional HMAC-SHA256 signature for media URL */
+                sig?: string | null;
+                /** @description Optional expiration timestamp (UNIX epoch seconds) */
                 exp?: number | null;
             };
             header?: never;

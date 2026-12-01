@@ -525,6 +525,35 @@
   flex-shrink: 0;
 }
 
+.board-card-touch-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border-subtle, #334155);
+  background: var(--bg-surface-raised, #1e293b);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.board-card-touch-action-btn:hover,
+.board-card-touch-action-btn:focus-visible {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+  border-color: var(--border-strong);
+}
+
 /* Hide redundant touch quick-move button on fine-pointer desktop viewports (KAN-384) */
 @media (hover: hover) and (pointer: fine) {
   .board-card-touch-action-btn {
@@ -532,7 +561,15 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse), (any-pointer: coarse) {
+  .board-card-touch-action-btn {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .board-card-state-btn {
     min-height: 44px;
     height: 44px;

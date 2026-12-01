@@ -38,6 +38,75 @@ const BACKDROP_CYCLE: readonly MediaBackdropKind[] = Object.freeze([
   'checkerboard',
 ]);
 
+/**
+ * Unwrap /api/v1/media-proxy?u=<encoded> URLs to recover the target external http(s) URL.
+ */
+export function unwrapMediaProxyTarget(rawSrc: string): string {
+  const trimmed = rawSrc.trim();
+  if (trimmed.includes('/api/v1/media-proxy') && trimmed.includes('?')) {
+    try {
+      const parsed = new URL(trimmed, 'https://kanban.local');
+      const target = parsed.searchParams.get('u')?.trim() ?? '';
+      if (target.startsWith('https://') || target.startsWith('http://')) {
+        return target;
+      }
+    } catch {
+      // Fall back to trimmed input if URL construction fails
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Derive a sanitized download/display filename from explicit props or the media URL basename,
+ * falling back to 'media.svg' only for blob:, data:, raw <svg, attachment://, or extensionless URLs.
+ */
+export function deriveSafeMediaFilename(rawSrc: string, explicitFilename?: string): string {
+  const explicitTrimmed = explicitFilename?.trim() ?? '';
+  if (explicitTrimmed.length > 0) {
+    const cleanedExplicit = explicitTrimmed
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/^\.+/, '');
+    return cleanedExplicit || 'media.svg';
+  }
+
+  const trimmed = rawSrc.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('<svg') ||
+    trimmed.startsWith('<?xml') ||
+    trimmed.startsWith('attachment://')
+  ) {
+    return 'media.svg';
+  }
+
+  const unwrapped = unwrapMediaProxyTarget(trimmed);
+  try {
+    const parsed = new URL(unwrapped, 'https://kanban.local');
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const rawBasename = segments[segments.length - 1];
+    if (!rawBasename) {
+      return 'media.svg';
+    }
+    let decoded = rawBasename;
+    try {
+      decoded = decodeURIComponent(rawBasename);
+    } catch {
+      decoded = rawBasename;
+    }
+    const sanitized = decoded.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
+    if (/^.+?\.[a-zA-Z0-9]{1,8}$/.test(sanitized)) {
+      return sanitized;
+    }
+  } catch {
+    return 'media.svg';
+  }
+
+  return 'media.svg';
+}
+
 export interface MediaViewportProps {
   src?: string | undefined;
   blobUrl?: string | undefined;
@@ -70,7 +139,10 @@ export function MediaViewport({
   testId = 'media-viewport',
 }: MediaViewportProps): JSX.Element {
   const effectiveSrc = blobUrl ?? src ?? '';
-  const effectiveSafeFilename = downloadFilename ?? safeFilename ?? 'media.svg';
+  const cleanedFilename = deriveSafeMediaFilename(
+    src ?? effectiveSrc,
+    downloadFilename ?? safeFilename,
+  );
   const [backdrop, setBackdrop] = useState<MediaBackdropKind>(initialBackdrop);
   const [prevInitial, setPrevInitial] = useState(initialBackdrop);
   if (initialBackdrop !== prevInitial) {
@@ -86,6 +158,7 @@ export function MediaViewport({
     setPrevSrc(effectiveSrc);
     setHasError(false);
     setIsLoaded(false);
+    setTransform(INITIAL_TRANSFORM);
   }
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [copyAnnounce, setCopyAnnounce] = useState('');
@@ -104,6 +177,11 @@ export function MediaViewport({
     resolved.url.startsWith('/api/v1/attachments/') && !resolved.url.includes('download=')
       ? `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}download=1`
       : resolved.url;
+  const unwrappedExternalUrl = unwrapMediaProxyTarget(resolved.originalUrl);
+  const isExternalHttpFallback =
+    resolved.isExternalProxied &&
+    (unwrappedExternalUrl.startsWith('https://') || unwrappedExternalUrl.startsWith('http://'));
+  const errorFallbackHref = isExternalHttpFallback ? unwrappedExternalUrl : downloadHref;
 
   // Apply CSSOM transform strictly to maintain CSP style-src 'self'
   useEffect(() => {
@@ -141,6 +219,13 @@ export function MediaViewport({
 
   const handleWheel = useCallback(
     (e: ReactWheelEvent<HTMLDivElement>) => {
+      if (hasError) {
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('a, button')) {
+        return;
+      }
       // Support Ctrl/Cmd+Wheel or general wheel inside lightbox
       if (e.ctrlKey || e.metaKey || isLightbox) {
         e.preventDefault();
@@ -151,22 +236,31 @@ export function MediaViewport({
         setTransform((prev) => zoomAtPoint(prev, focalPoint, factor));
       }
     },
-    [isLightbox],
+    [hasError, isLightbox],
   );
 
-  const handlePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return; // Main button only
-    isDraggingRef.current = true;
-    hasMovedRef.current = false;
-    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
-    try {
-      if ('setPointerCapture' in e.currentTarget) {
-        e.currentTarget.setPointerCapture(e.pointerId);
+  const handlePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (hasError || e.button !== 0) {
+        return;
       }
-    } catch {
-      // Ignored if pointer capture not supported
-    }
-  }, []);
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('a, button')) {
+        return;
+      }
+      isDraggingRef.current = true;
+      hasMovedRef.current = false;
+      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+      try {
+        if ('setPointerCapture' in e.currentTarget) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignored if pointer capture not supported
+      }
+    },
+    [hasError],
+  );
 
   const handlePointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (!isDraggingRef.current) return;
@@ -211,9 +305,6 @@ export function MediaViewport({
     }
   }, [rawSource]);
 
-  // Clean filename for download attribute
-  const cleanedFilename = effectiveSafeFilename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'media.svg';
-
   // Render air-gap offline placeholder card if blocked
   if (resolved.isAirGapBlocked) {
     return (
@@ -232,6 +323,7 @@ export function MediaViewport({
   const containerClasses = [
     'media-viewport',
     isLightbox ? 'media-viewport--lightbox' : '',
+    hasError ? 'media-viewport--error' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -239,7 +331,10 @@ export function MediaViewport({
   const canvasClasses = [
     'media-viewport__canvas',
     `media-bg--${backdrop}`,
-  ].join(' ');
+    hasError ? 'media-viewport__canvas--error' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const imgClasses = [
     'media-viewport__img',
@@ -275,12 +370,14 @@ export function MediaViewport({
               Unable to render media preview{alt ? ` (${alt})` : ''}.
             </span>
             <a
-              download={cleanedFilename}
-              href={downloadHref}
+              download={isExternalHttpFallback ? undefined : cleanedFilename}
+              href={errorFallbackHref}
+              target={isExternalHttpFallback ? '_blank' : undefined}
+              rel={isExternalHttpFallback ? 'noopener noreferrer' : undefined}
               className="media-btn media-viewport__error-download"
               data-testid={`${testId}-error-download`}
             >
-              Download {cleanedFilename}
+              {isExternalHttpFallback ? `Open ${cleanedFilename}` : `Download ${cleanedFilename}`}
             </a>
           </div>
         ) : (
@@ -299,6 +396,7 @@ export function MediaViewport({
             onError={() => {
               setIsLoaded(true);
               setHasError(true);
+              setIsLightboxOpen(false);
             }}
           />
         )}
@@ -311,99 +409,101 @@ export function MediaViewport({
         </div>
       )}
 
-      {/* Floating Controls Bar */}
-      <div className="media-viewport__controls" data-testid={`${testId}-controls`}>
-        {/* Contrast Backdrop Toggle */}
-        <EmojiHint
-          kind="mediaBackdrop"
-          variant="interactive"
-          onActivate={handleBackdropCycle}
-          testId={`${testId}-backdrop-toggle`}
-        />
-
-        {/* Zoom Out Button */}
-        <button
-          type="button"
-          className="media-btn"
-          aria-label="Zoom out"
-          onClick={handleZoomOut}
-          data-testid={`${testId}-zoom-out`}
-        >
-          -
-        </button>
-
-        {/* Zoom Level Indicator / Reset Button */}
-        <button
-          type="button"
-          className="media-btn media-btn--zoom-readout"
-          aria-label="Reset zoom to 100%"
-          onClick={handleZoomReset}
-          data-testid={`${testId}-zoom-readout`}
-        >
-          {formatZoomPercentage(transform.scale)}
-        </button>
-
-        {/* Zoom In Button */}
-        <button
-          type="button"
-          className="media-btn"
-          aria-label="Zoom in"
-          onClick={handleZoomIn}
-          data-testid={`${testId}-zoom-in`}
-        >
-          +
-        </button>
-
-        {/* Proxied External Media Badge */}
-        {resolved.isExternalProxied && (
+      {/* Floating Controls Bar (hidden when media fails to load) */}
+      {!hasError && (
+        <div className="media-viewport__controls" data-testid={`${testId}-controls`}>
+          {/* Contrast Backdrop Toggle */}
           <EmojiHint
-            kind="externalMedia"
-            testId={`${testId}-proxied-badge`}
+            kind="mediaBackdrop"
+            variant="interactive"
+            onActivate={handleBackdropCycle}
+            testId={`${testId}-backdrop-toggle`}
           />
-        )}
 
-        {/* Copy Raw Source Button (if SVG / text source available) */}
-        {rawSource && (
+          {/* Zoom Out Button */}
           <button
             type="button"
             className="media-btn"
-            aria-label="Copy raw source"
-            onClick={() => {
-              void handleCopyRaw();
-            }}
-            data-testid={`${testId}-copy-source`}
+            aria-label="Zoom out"
+            onClick={handleZoomOut}
+            data-testid={`${testId}-zoom-out`}
           >
-            {copyAnnounce || 'Copy'}
+            -
           </button>
-        )}
 
-        {/* Download Media Asset Button */}
-        <a
-          download={cleanedFilename}
-          href={downloadHref}
-          className="media-btn"
-          aria-label="Download media asset"
-          data-testid={`${testId}-download`}
-        >
-          ⬇
-        </a>
-
-        {/* Expand in Lightbox Button */}
-        {!isLightbox && (
+          {/* Zoom Level Indicator / Reset Button */}
           <button
-            ref={triggerRef}
             type="button"
-            className="media-btn media-btn--icon"
-            aria-label="Expand in lightbox"
-            onClick={() => {
-              setIsLightboxOpen(true);
-            }}
-            data-testid={`${testId}-expand`}
+            className="media-btn media-btn--zoom-readout"
+            aria-label="Reset zoom to 100%"
+            onClick={handleZoomReset}
+            data-testid={`${testId}-zoom-readout`}
           >
-            ⤢
+            {formatZoomPercentage(transform.scale)}
           </button>
-        )}
-      </div>
+
+          {/* Zoom In Button */}
+          <button
+            type="button"
+            className="media-btn"
+            aria-label="Zoom in"
+            onClick={handleZoomIn}
+            data-testid={`${testId}-zoom-in`}
+          >
+            +
+          </button>
+
+          {/* Proxied External Media Badge */}
+          {resolved.isExternalProxied && (
+            <EmojiHint
+              kind="externalMedia"
+              testId={`${testId}-proxied-badge`}
+            />
+          )}
+
+          {/* Copy Raw Source Button (if SVG / text source available) */}
+          {rawSource && (
+            <button
+              type="button"
+              className="media-btn"
+              aria-label="Copy raw source"
+              onClick={() => {
+                void handleCopyRaw();
+              }}
+              data-testid={`${testId}-copy-source`}
+            >
+              {copyAnnounce || 'Copy'}
+            </button>
+          )}
+
+          {/* Download Media Asset Button */}
+          <a
+            download={cleanedFilename}
+            href={downloadHref}
+            className="media-btn"
+            aria-label="Download media asset"
+            data-testid={`${testId}-download`}
+          >
+            ⬇
+          </a>
+
+          {/* Expand in Lightbox Button */}
+          {!isLightbox && (
+            <button
+              ref={triggerRef}
+              type="button"
+              className="media-btn media-btn--icon"
+              aria-label="Expand in lightbox"
+              onClick={() => {
+                setIsLightboxOpen(true);
+              }}
+              data-testid={`${testId}-expand`}
+            >
+              ⤢
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Screen Reader Announcement for Copy */}
       <span className="sr-only" aria-live="polite">
@@ -411,7 +511,7 @@ export function MediaViewport({
       </span>
 
       {/* Lightbox Dialog Portal */}
-      {!isLightbox && (
+      {!isLightbox && !hasError && (
         <MediaLightbox
           isOpen={isLightboxOpen}
           onClose={() => {

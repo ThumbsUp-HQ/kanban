@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import TYPE_CHECKING, Final
+import ipaddress
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, NoReturn
+from urllib.parse import SplitResult, urljoin, urlsplit
 
 from kanban.api.problems import ProblemException
+from kanban.media_proxy.ssrf import (
+    AsyncHostResolver,
+    is_media_host_allowlisted,
+    is_public_global_ip,
+    resolve_and_select_pinned_ip,
+)
 from kanban.security.ssrf import (
     DefaultPinnedConnectionTransport,
     PinnedConnectionTransport,
@@ -17,14 +26,18 @@ if TYPE_CHECKING:
     from ipaddress import IPv4Address, IPv6Address
 
 MAX_PROXY_BYTES: Final[int] = 10_485_760  # 10 MiB
+MAX_REDIRECT_HOPS: Final[int] = 3
 _CONNECT_TIMEOUT: Final[float] = 3.0
 _READ_TIMEOUT: Final[float] = 5.0
 _TOTAL_TIMEOUT: Final[float] = 8.0
 
 _HTTP_OK: Final[int] = 200
-_HTTP_REDIRECT_MIN: Final[int] = 300
-_HTTP_REDIRECT_MAX: Final[int] = 399
+_HTTPS_PORT: Final[int] = 443
+_HTTP_PORT: Final[int] = 80
+_MAX_URL_LENGTH: Final[int] = 2048
+_MAX_HOST_LENGTH: Final[int] = 253
 _STATUS_LINE_MIN_PARTS: Final[int] = 2
+_FOLLOWABLE_REDIRECT_CODES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
 _MIN_SIGNATURE_BYTES: Final[int] = 4
 _CONTAINER_SIGNATURE_BYTES: Final[int] = 12
@@ -39,6 +52,42 @@ _ALLOWED_CONTENT_TYPES: Final[frozenset[str]] = frozenset(
         "image/gif",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MediaFetchOptions:
+    """Per-request scheme, port, and redirect SSRF options for PinnedTlsMediaClient."""
+
+    scheme: str = "https"
+    port: int | None = None
+    resolver: AsyncHostResolver | None = None
+    allowed_hosts: frozenset[str] | None = None
+    max_redirects: int = MAX_REDIRECT_HOPS
+
+
+@dataclass(frozen=True, slots=True)
+class _HopTarget:
+    """Validated target parameters for a single pinned HTTP/HTTPS hop."""
+
+    scheme: str
+    host: str
+    port: int
+    path_and_query: str
+
+    @property
+    def host_header(self) -> str:
+        """Format HTTP Host header omitting default scheme ports."""
+        default_port = _HTTPS_PORT if self.scheme == "https" else _HTTP_PORT
+        if self.port != default_port:
+            return f"{self.host}:{self.port}"
+        return self.host
+
+    @property
+    def canonical_url(self) -> str:
+        """Build canonical URL used for relative Location header resolution."""
+        raw_path = self.path_and_query
+        path = raw_path if raw_path.startswith("/") else f"/{raw_path}"
+        return f"{self.scheme}://{self.host_header}{path}"
 
 
 def _verify_magic_signature(content_type: str, data: bytes) -> bool:
@@ -60,8 +109,13 @@ def _verify_magic_signature(content_type: str, data: bytes) -> bool:
     return valid
 
 
-def _parse_status_code(status_line_bytes: bytes, original_host: str) -> int:
-    """Parse HTTP status line and validate non-redirect 200 status."""
+def _parse_status_code(
+    status_line_bytes: bytes,
+    original_host: str,
+    *,
+    allow_redirects: bool = False,
+) -> int:
+    """Parse HTTP status line and validate 200 or followable redirect status."""
     if not status_line_bytes:
         msg = f"Empty response received from media host '{original_host}'"
         raise ProblemException(
@@ -93,6 +147,9 @@ def _parse_status_code(status_line_bytes: bytes, original_host: str) -> int:
             detail=msg,
         ) from None
 
+    if allow_redirects and status_code in _FOLLOWABLE_REDIRECT_CODES:
+        return status_code
+
     validate_not_redirect(
         status_code,
         original_host,
@@ -110,6 +167,96 @@ def _parse_status_code(status_line_bytes: bytes, original_host: str) -> int:
         )
 
     return status_code
+
+
+def _fail_redirect_blocked(detail: str, *, cause: Exception | None = None) -> NoReturn:
+    """Raise 502 MEDIA_REDIRECT_BLOCKED ProblemException with explicit message."""
+    raise ProblemException(
+        code="MEDIA_REDIRECT_BLOCKED",
+        status=502,
+        title="Media Redirect Blocked",
+        detail=detail,
+    ) from cause
+
+
+def _parse_redirect_url(current: _HopTarget, location: str) -> tuple[SplitResult, int | None]:
+    """Validate raw Location header, resolve against current URL, and parse components."""
+    cleaned_loc = location.strip()
+    if not cleaned_loc or any(ch in cleaned_loc for ch in ("\r", "\n", "\x00")):
+        _fail_redirect_blocked(
+            f"Upstream host '{current.host}' returned empty or invalid redirect Location header"
+        )
+
+    next_url = urljoin(current.canonical_url, cleaned_loc)
+    if len(next_url) > _MAX_URL_LENGTH:
+        _fail_redirect_blocked("Redirect target URL exceeds maximum allowed length")
+
+    try:
+        parsed = urlsplit(next_url)
+        raw_port = parsed.port
+    except ValueError as err:
+        _fail_redirect_blocked(f"Malformed redirect target URL: {err}", cause=err)
+
+    if parsed.username is not None or parsed.password is not None or parsed.fragment:
+        _fail_redirect_blocked("Redirect target URL must not include credentials or fragments")
+
+    return parsed, raw_port
+
+
+def _resolve_and_validate_redirect_target(
+    current: _HopTarget,
+    location: str,
+    *,
+    allowed_hosts: frozenset[str] | None = None,
+) -> _HopTarget:
+    """Resolve relative or absolute Location header and enforce redirect security bounds."""
+    parsed, raw_port = _parse_redirect_url(current, location)
+
+    next_scheme = parsed.scheme.lower()
+    if next_scheme not in ("https", "http"):
+        _fail_redirect_blocked(
+            f"Disallowed redirect scheme '{parsed.scheme}'; only http/https are supported"
+        )
+
+    next_host = parsed.hostname or ""
+    if not next_host or len(next_host) > _MAX_HOST_LENGTH:
+        _fail_redirect_blocked("Redirect target URL contains missing or oversized host")
+
+    host_allowlisted = is_media_host_allowlisted(next_host, allowed_hosts=allowed_hosts)
+    if current.scheme == "https" and next_scheme == "http" and not host_allowlisted:
+        _fail_redirect_blocked(
+            f"Blocked HTTPS-to-HTTP redirect downgrade from '{current.host}' to '{next_host}'"
+        )
+
+    default_port = _HTTPS_PORT if next_scheme == "https" else _HTTP_PORT
+    next_port = raw_port if raw_port is not None else default_port
+    if not host_allowlisted and next_port != default_port:
+        _fail_redirect_blocked(
+            f"Disallowed redirect port '{next_port}' for non-allowlisted host '{next_host}'"
+        )
+
+    stripped_ip_candidate = next_host.strip("[]")
+    with contextlib.suppress(ValueError):
+        ip_literal = ipaddress.ip_address(stripped_ip_candidate)
+        if not is_public_global_ip(ip_literal):
+            msg = f"Redirect target literal IP '{next_host}' is in a blocked range"
+            raise ProblemException(
+                code="MEDIA_HOST_BLOCKED",
+                status=403,
+                title="Media Host Blocked",
+                detail=msg,
+            )
+
+    next_path = parsed.path or "/"
+    if parsed.query:
+        next_path = f"{next_path}?{parsed.query}"
+
+    return _HopTarget(
+        scheme=next_scheme,
+        host=next_host,
+        port=next_port,
+        path_and_query=next_path,
+    )
 
 
 async def _read_http_headers(reader: asyncio.StreamReader) -> dict[str, str]:
@@ -166,46 +313,153 @@ def _validate_content_type_and_length(raw_headers: dict[str, str]) -> str:
 
 __all__ = [
     "MAX_PROXY_BYTES",
+    "MAX_REDIRECT_HOPS",
     "DefaultPinnedConnectionTransport",
+    "MediaFetchOptions",
     "PinnedConnectionTransport",
     "PinnedTlsMediaClient",
 ]
 
 
 class PinnedTlsMediaClient:
-    """Cookieless media retrieval client pinning DNS-resolved IP literals."""
+    """Cookieless media retrieval client pinning DNS-resolved IP literals per hop."""
 
-    def __init__(self, transport: PinnedConnectionTransport | None = None) -> None:
-        """Initialize client with optional socket transport double."""
+    def __init__(
+        self,
+        transport: PinnedConnectionTransport | None = None,
+        resolver: AsyncHostResolver | None = None,
+        allowed_hosts: frozenset[str] | None = None,
+    ) -> None:
+        """Initialize client with optional socket transport and DNS resolver doubles."""
         self._transport = transport or DefaultPinnedConnectionTransport()
+        self._resolver = resolver
+        self._allowed_hosts = allowed_hosts
 
     async def fetch_media(
         self,
         pinned_ip: IPv4Address | IPv6Address,
         original_host: str,
         path_and_query: str,
+        *,
+        options: MediaFetchOptions | None = None,
     ) -> tuple[str, bytes]:
         """Retrieve external media payload over pinned IP socket without cookie forwarding.
 
-        Enforces zero redirects (3xx -> 502), raster content-type verification (415),
-        magic signature validation (502), and strict 10 MiB size limit (502).
+        Follows up to max_redirects (default 3) HTTP 301/302/303/307/308 redirects,
+        re-running DNS resolution, SSRF IP pinning, and TLS SNI verification on every hop.
         """
+        opts = options or MediaFetchOptions()
+        norm_scheme = opts.scheme.lower()
+        effective_port = (
+            opts.port
+            if opts.port is not None
+            else (_HTTPS_PORT if norm_scheme == "https" else _HTTP_PORT)
+        )
+        initial_target = _HopTarget(
+            scheme=norm_scheme,
+            host=original_host,
+            port=effective_port,
+            path_and_query=path_and_query,
+        )
+        active_resolver = opts.resolver or self._resolver
+        active_allowed = (
+            opts.allowed_hosts if opts.allowed_hosts is not None else self._allowed_hosts
+        )
+
         return await asyncio.wait_for(
-            self._fetch_internal(pinned_ip, original_host, path_and_query),
+            self._fetch_with_redirects(
+                initial_ip=pinned_ip,
+                initial_target=initial_target,
+                resolver=active_resolver,
+                allowed_hosts=active_allowed,
+                max_redirects=opts.max_redirects,
+            ),
             timeout=_TOTAL_TIMEOUT,
         )
 
-    async def _fetch_internal(
+    async def _open_hop_connection(
         self,
         pinned_ip: IPv4Address | IPv6Address,
-        original_host: str,
-        path_and_query: str,
+        target: _HopTarget,
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Open pinned TCP or TLS+SNI socket for the given hop target."""
+        try:
+            if target.scheme == "http" and isinstance(
+                self._transport, DefaultPinnedConnectionTransport
+            ):
+                return await asyncio.wait_for(
+                    asyncio.open_connection(host=str(pinned_ip), port=target.port),
+                    timeout=_CONNECT_TIMEOUT,
+                )
+            sni_hostname = target.host if target.scheme == "https" else ""
+            return await self._transport.open_connection(
+                ip=str(pinned_ip),
+                port=target.port,
+                server_hostname=sni_hostname,
+                connect_timeout=_CONNECT_TIMEOUT,
+            )
+        except Exception as err:
+            msg = f"Failed to connect to media host '{target.host}': {err}"
+            raise ProblemException(
+                code="MEDIA_UPSTREAM_ERROR",
+                status=502,
+                title="Media Upstream Error",
+                detail=msg,
+            ) from err
+
+    async def _fetch_with_redirects(
+        self,
+        initial_ip: IPv4Address | IPv6Address,
+        initial_target: _HopTarget,
+        resolver: AsyncHostResolver | None,
+        allowed_hosts: frozenset[str] | None,
+        max_redirects: int,
     ) -> tuple[str, bytes]:
-        """Handle internal HTTP wire exchange, status validation, and payload reading."""
-        path = path_and_query if path_and_query.startswith("/") else f"/{path_and_query}"
+        """Execute bounded multi-hop retrieval re-validating SSRF policy on every redirect."""
+        current_ip = initial_ip
+        current_target = initial_target
+
+        for hop_idx in range(max_redirects + 1):
+            status_code, raw_headers, body_result = await self._execute_single_hop(
+                current_ip, current_target
+            )
+            if status_code == _HTTP_OK and body_result is not None:
+                return body_result
+
+            if hop_idx >= max_redirects:
+                _fail_redirect_blocked(
+                    f"Upstream host '{current_target.host}' exceeded maximum of "
+                    f"{max_redirects} media redirects"
+                )
+
+            next_target = _resolve_and_validate_redirect_target(
+                current_target,
+                raw_headers.get("location", ""),
+                allowed_hosts=allowed_hosts,
+            )
+            current_ip = await resolve_and_select_pinned_ip(
+                next_target.host,
+                resolver=resolver,
+                allowed_hosts=allowed_hosts,
+            )
+            current_target = next_target
+
+        _fail_redirect_blocked("Exceeded maximum media redirects")  # pragma: no cover
+
+    async def _execute_single_hop(
+        self,
+        pinned_ip: IPv4Address | IPv6Address,
+        target: _HopTarget,
+    ) -> tuple[int, dict[str, str], tuple[str, bytes] | None]:
+        """Perform one cookieless HTTP GET exchange over a pinned IP connection."""
+        path = (
+            target.path_and_query
+            if target.path_and_query.startswith("/")
+            else f"/{target.path_and_query}"
+        )
         req_lines = [
             f"GET {path} HTTP/1.1",
-            f"Host: {original_host}",
+            f"Host: {target.host_header}",
             "User-Agent: Kanban-Media-Proxy/1.0",
             "Accept: image/png, image/jpeg, image/webp, image/avif, image/gif",
             "Accept-Encoding: identity",
@@ -215,32 +469,23 @@ class PinnedTlsMediaClient:
         ]
         req_payload = "\r\n".join(req_lines).encode("ascii")
 
-        try:
-            reader, writer = await self._transport.open_connection(
-                ip=str(pinned_ip),
-                port=443,
-                server_hostname=original_host,
-                connect_timeout=_CONNECT_TIMEOUT,
-            )
-        except Exception as err:
-            msg = f"Failed to connect to media host '{original_host}': {err}"
-            raise ProblemException(
-                code="MEDIA_UPSTREAM_ERROR",
-                status=502,
-                title="Media Upstream Error",
-                detail=msg,
-            ) from err
-
+        reader, writer = await self._open_hop_connection(pinned_ip, target)
         try:
             writer.write(req_payload)
             await asyncio.wait_for(writer.drain(), timeout=_READ_TIMEOUT)
 
             status_line_bytes = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
-            _parse_status_code(status_line_bytes, original_host)
-
+            status_code = _parse_status_code(
+                status_line_bytes,
+                target.host,
+                allow_redirects=True,
+            )
             raw_headers = await _read_http_headers(reader)
-            content_type = _validate_content_type_and_length(raw_headers)
 
+            if status_code in _FOLLOWABLE_REDIRECT_CODES:
+                return status_code, raw_headers, None
+
+            content_type = _validate_content_type_and_length(raw_headers)
             is_chunked = raw_headers.get("transfer-encoding", "").lower() == "chunked"
             if is_chunked:
                 body_bytes = await self._read_chunked_body(reader)
@@ -265,8 +510,7 @@ class PinnedTlsMediaClient:
                     detail=msg,
                 )
 
-            return content_type, body_bytes
-
+            return status_code, raw_headers, (content_type, body_bytes)
         finally:
             writer.close()
             with contextlib.suppress(OSError):

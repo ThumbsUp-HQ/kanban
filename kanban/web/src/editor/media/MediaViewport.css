@@ -27,6 +27,11 @@
   background-color: transparent;
 }
 
+.media-viewport--error {
+  touch-action: auto;
+  user-select: text;
+}
+
 /* Canvas Area */
 .media-viewport__canvas {
   position: relative;
@@ -43,6 +48,11 @@
 
 .media-viewport__canvas:active {
   cursor: grabbing;
+}
+
+.media-viewport__canvas--error,
+.media-viewport__canvas--error:active {
+  cursor: default;
 }
 
 /* Image Element */
@@ -115,9 +125,11 @@
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: center;
+  width: max-content;
   max-width: calc(100% - 24px);
+  overflow-x: auto;
   gap: 6px;
   padding: 4px 8px;
   background-color: var(--bg-surface-raised);
@@ -305,5 +317,8 @@
 
 .media-viewport__error-download {
   text-decoration: none;
-  padding: 4px 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 6px);
+  background-color: var(--bg-surface-raised);
 }

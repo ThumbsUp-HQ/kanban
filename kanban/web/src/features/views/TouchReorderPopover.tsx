@@ -1,4 +1,5 @@
 import React, { useEffect, useState, type JSX } from 'react';
+import { createPortal } from 'react-dom';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -107,10 +108,13 @@ export function TouchReorderPopover({
     onClose();
   };
 
-  return (
+  const overlayContent = (
     <div
       className="touch-reorder-overlay"
       data-testid="touch-reorder-overlay"
+      onClick={(e) => {
+        e.stopPropagation();
+      }}
     >
       <div
         className="touch-reorder-backdrop"
@@ -222,4 +226,6 @@ export function TouchReorderPopover({
       </div>
     </div>
   );
+
+  return createPortal(overlayContent, document.body);
 }

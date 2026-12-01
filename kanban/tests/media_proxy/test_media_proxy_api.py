@@ -434,11 +434,17 @@ async def test_case_9_air_gap_mode_and_rate_limit(
         assert resolver.call_count == 0
         assert transport.connect_count == 0
 
-        # Step 2: Unauthenticated request returns 401 AUTHENTICATION_REQUIRED
+        # Step 2: Unauthenticated unsigned request returns 401 AUTHENTICATION_REQUIRED,
+        # while unauthenticated HMAC-signed request is permitted (KAN-583).
         app.state.principal_resolver = _TestPrincipalResolver(None)
-        res_unauth = await client.get(signed_path)
-        assert res_unauth.status_code == 401
-        assert res_unauth.json()["code"] == "AUTHENTICATION_REQUIRED"
+        res_unauth_unsigned = await client.get(
+            "/api/v1/media-proxy?u=https%3A%2F%2Fimg.example.com%2Fdiagram.png"
+        )
+        assert res_unauth_unsigned.status_code == 401
+        assert res_unauth_unsigned.json()["code"] == "AUTHENTICATION_REQUIRED"
+
+        res_unauth_signed = await client.get(signed_path)
+        assert res_unauth_signed.status_code == 200
 
         # Restore auth for rate limit testing
         app.state.principal_resolver = _TestPrincipalResolver(auth_principal)

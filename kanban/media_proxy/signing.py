@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Final
 from urllib.parse import quote, urlsplit
 
 from kanban.api.problems import ProblemException
-from kanban.media_proxy.ssrf import is_public_global_ip
+from kanban.media_proxy.ssrf import (
+    get_media_proxy_allowed_hosts,
+    is_media_host_allowlisted,
+    is_public_global_ip,
+)
 from kanban.security.keys import derive_subkey
 
 if TYPE_CHECKING:
@@ -64,9 +68,15 @@ def _validate_host(hostname: str | None) -> None:
         pass
 
 
-def _validate_components(parsed: SplitResult) -> None:
+def _validate_components(
+    parsed: SplitResult,
+    *,
+    is_allowlisted_host: bool = False,
+) -> None:
     """Validate URL scheme, credentials, fragment, and port."""
-    if parsed.scheme.lower() != "https":
+    scheme = parsed.scheme.lower()
+    allowed_schemes = ("https", "http") if is_allowlisted_host else ("https",)
+    if scheme not in allowed_schemes:
         msg = f"Disallowed URL scheme '{parsed.scheme}'; media proxy requires HTTPS"
         raise ProblemException(
             code="INVALID_MEDIA_URL",
@@ -93,8 +103,19 @@ def _validate_components(parsed: SplitResult) -> None:
             detail=msg,
         )
 
-    if parsed.port not in (None, _HTTPS_PORT):
-        msg = f"Disallowed media port '{parsed.port}'; media proxy requires port {_HTTPS_PORT}"
+    try:
+        port = parsed.port
+    except ValueError as err:
+        msg = f"Invalid media port in URL: {err}"
+        raise ProblemException(
+            code="INVALID_MEDIA_URL",
+            status=400,
+            title="Invalid Media URL",
+            detail=msg,
+        ) from err
+
+    if not is_allowlisted_host and port not in (None, _HTTPS_PORT):
+        msg = f"Disallowed media port '{port}'; media proxy requires port {_HTTPS_PORT}"
         raise ProblemException(
             code="INVALID_MEDIA_URL",
             status=400,
@@ -103,11 +124,16 @@ def _validate_components(parsed: SplitResult) -> None:
         )
 
 
-def validate_external_image_url(url: str) -> SplitResult:
+def validate_external_image_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] | None = None,
+) -> SplitResult:
     """Validate external image URL against strict security boundaries.
 
-    Requires exact scheme 'https', non-empty ASCII/IDNA hostname <= 253 chars,
-    total URL length <= 2048, zero userinfo, zero fragment, and port None or 443.
+    Requires exact scheme 'https' (or 'http' for explicitly allowlisted hosts),
+    non-empty ASCII/IDNA hostname <= 253 chars, total URL length <= 2048,
+    zero userinfo, zero fragment, and port None or 443 unless allowlisted.
     Rejects literal IP hostnames in blocked or private ranges immediately.
     """
     if not url or not url.strip():
@@ -139,8 +165,9 @@ def validate_external_image_url(url: str) -> SplitResult:
             detail=msg,
         ) from err
 
-    _validate_components(parsed)
     _validate_host(parsed.hostname)
+    host_allowed = is_media_host_allowlisted(parsed.hostname, allowed_hosts=allowed_hosts)
+    _validate_components(parsed, is_allowlisted_host=host_allowed)
     return parsed
 
 
@@ -155,7 +182,7 @@ def sign_media_proxy_url(
 
     Returns canonical relative proxy URL '/api/v1/media-proxy?u=...&exp=...&sig=...'.
     """
-    validate_external_image_url(url)
+    validate_external_image_url(url, allowed_hosts=get_media_proxy_allowed_hosts())
     now_ts = int(datetime.now(UTC).timestamp())
     if exp is None:
         if expires_in <= 0 or expires_in > MAX_MEDIA_PROXY_TTL_SECONDS:

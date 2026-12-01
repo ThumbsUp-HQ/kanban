@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoardCard } from '../BoardCard.tsx';
 import { BoardView } from '../BoardView.tsx';
+import { TouchReorderPopover } from '../../views/TouchReorderPopover.tsx';
 import * as boardApi from '../boardApi.ts';
 import type { BoardIssue, BoardWorkflowState } from '../boardApi.ts';
 
@@ -419,6 +420,76 @@ describe('BoardCardQuickMove (KAN-384)', () => {
       expect(cssContent).toMatch(
         /@media\s*\(\s*hover:\s*hover\s*\)\s*and\s*\(\s*pointer:\s*fine\s*\)\s*\{[\s\S]*?\.board-card-touch-action-btn\s*\{[\s\S]*?display:\s*none;?/,
       );
+      expect(cssContent).toContain('overflow: hidden');
+      expect(cssContent).toContain('var(--bg-surface-raised');
+      expect(cssContent).toContain('@media (max-width: 768px), (pointer: coarse)');
+      expect(cssContent).toContain('width: 44px');
+      expect(cssContent).toContain('height: 44px');
+    });
+
+    it('KAN-583: base.css defines canonical .visually-hidden, .sr-only and board.css aligns 44x44px coarse-pointer touch buttons', () => {
+      const baseCssPath = resolve(__dirname, '../../../styles/base.css');
+      const baseCss = readFileSync(baseCssPath, 'utf-8');
+      expect(baseCss).toMatch(/\.visually-hidden,\s*\.sr-only\s*\{/);
+      expect(baseCss).toContain('clip-path: inset(50%)');
+      expect(baseCss).toContain('overflow: hidden');
+
+      const boardCssPath = resolve(__dirname, '../board.css');
+      const boardCss = readFileSync(boardCssPath, 'utf-8');
+      expect(boardCss).toMatch(/\.board-card-touch-action-btn\s*\{[^}]*background:\s*var\(--bg-surface-raised/);
+      expect(boardCss).toMatch(/\.board-card-touch-action-btn\s*\{[^}]*border:\s*1px solid var\(--border-subtle/);
+      expect(boardCss).toMatch(/\.board-card-touch-action-btn\s*\{[^}]*overflow:\s*hidden/);
+      expect(boardCss).toContain('@media (max-width: 768px), (pointer: coarse)');
+    });
+
+    it('KAN-583: portals TouchReorderPopover to document.body and covers currentStateId sync, sticky mode, and Escape', () => {
+      const onClose = vi.fn();
+      const onReorderSticky = vi.fn();
+      const { container, rerender } = render(
+        <div className="board-card">
+          <TouchReorderPopover
+            isOpen={true}
+            itemKey="STK-1"
+            currentStateId="st-todo"
+            states={mockStates}
+            kind="sticky"
+            onClose={onClose}
+            onReorderSticky={onReorderSticky}
+          />
+        </div>,
+      );
+
+      // Must portal outside .board-card onto document.body so 3D card transform never clips position:fixed
+      expect(container.querySelector('.touch-reorder-overlay')).toBeNull();
+      expect(document.body.querySelector('.touch-reorder-overlay')).not.toBeNull();
+
+      // Update currentStateId prop and verify sticky rank + apply + Escape
+      rerender(
+        <div className="board-card">
+          <TouchReorderPopover
+            isOpen={true}
+            itemKey="STK-1"
+            currentStateId={undefined}
+            states={[]}
+            kind="sticky"
+            onClose={onClose}
+            onReorderSticky={onReorderSticky}
+          />
+        </div>,
+      );
+      fireEvent.click(screen.getByTestId('touch-rank-top'));
+      expect(onReorderSticky).toHaveBeenCalledWith('top');
+      fireEvent.click(screen.getByTestId('touch-reorder-apply-btn'));
+      expect(onClose).toHaveBeenCalled();
+
+      fireEvent.keyDown(window, { key: 'Enter' });
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(2);
+
+      rerender(
+        <TouchReorderPopover isOpen={false} itemKey="STK-1" onClose={onClose} />,
+      );
+      expect(document.body.querySelector('.touch-reorder-overlay')).toBeNull();
     });
   });
 });

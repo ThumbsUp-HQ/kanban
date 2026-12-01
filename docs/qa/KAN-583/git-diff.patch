@@ -1,0 +1,2959 @@
+diff --git a/kanban/api/deps.py b/kanban/api/deps.py
+index 2ea72474..05f6314d 100644
+--- a/kanban/api/deps.py
++++ b/kanban/api/deps.py
+@@ -151,6 +151,53 @@ async def get_principal(request: Request) -> PrincipalContext:
+     return principal
+ 
+ 
++async def get_optional_principal(request: Request) -> PrincipalContext | None:
++    """Resolve optional authenticated principal context without failing on unauthenticated callers.
++
++    Caches resolution on request.state so rate-limit key functions and route handlers share a
++    single lookup. Sessions with mfa_pending=True are treated as unauthenticated for protected
++    routes (recording mfa_pending_principal on request.state).
++    """
++    if getattr(request.state, "optional_principal_resolved", False):
++        cached: PrincipalContext | None = getattr(request.state, "caller_principal", None)
++        return cached
++
++    resolver: PrincipalResolver = getattr(
++        request.app.state, "principal_resolver", DenyAllResolver()
++    )
++    principal = await resolver.resolve(request)
++    request.state.optional_principal_resolved = True
++
++    if principal is None:
++        request.state.caller_principal = None
++        return None
++
++    bind_request_log_user(
++        request,
++        format_log_actor(
++            principal.principal_id,
++            agent_principal_id=principal.agent_principal_id,
++            mfa_pending=principal.mfa_pending,
++        ),
++    )
++
++    allow_mfa = getattr(request.state, "allow_mfa_pending", False)
++    endpoint = request.scope.get("endpoint")
++    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
++        allow_mfa = True
++
++    if principal.mfa_pending and not allow_mfa:
++        request.state.mfa_pending_principal = True
++        request.state.caller_principal = None
++        return None
++
++    if principal.credential_boundary is not None:
++        principal.credential_boundary.validate_request(request, principal.workspace_id)
++
++    request.state.caller_principal = principal
++    return principal
++
++
+ async def get_rls_session(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+diff --git a/kanban/api/v1/media_proxy.py b/kanban/api/v1/media_proxy.py
+index 11a00cad..84276822 100644
+--- a/kanban/api/v1/media_proxy.py
++++ b/kanban/api/v1/media_proxy.py
+@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING, Annotated
+ from fastapi import APIRouter, Depends, Query, Response
+ from starlette.requests import Request  # noqa: TC002
+ 
+-from kanban.api.deps import PrincipalContext, get_principal
++from kanban.api.deps import PrincipalContext, get_optional_principal
+ from kanban.api.problems import ProblemException
+ from kanban.media_proxy.service import MediaProxyService
+ from kanban.media_proxy.signing import validate_external_image_url, verify_media_proxy_url
++from kanban.media_proxy.ssrf import get_media_proxy_allowed_hosts
++from kanban.security.client_ip import resolve_client_ip
+ from kanban.security.keys import load_key_material
+ from kanban.security.ratelimit import MEDIA_PROXY_PRINCIPAL, rate_limited
+ 
+@@ -18,20 +20,22 @@ if TYPE_CHECKING:
+     from collections.abc import Sequence
+ 
+     from kanban.security.keys import KeyMaterial
++    from kanban.settings import Settings
+ 
+ router = APIRouter(tags=["media-proxy"])
+ 
+ 
+-async def _media_proxy_principal_key(request: Request) -> Sequence[str]:
+-    """Extract authenticated principal ID for rate limit keying."""
+-    caller = await get_principal(request)
+-    request.state.caller_principal = caller
+-    return [str(caller.principal_id)]
++async def _media_proxy_rate_limit_key(request: Request) -> Sequence[str]:
++    """Extract authenticated principal ID or spoof-resistant client IP for rate limit keying."""
++    caller = await get_optional_principal(request)
++    if caller is not None:
++        return [str(caller.principal_id)]
++    return [f"anon:{resolve_client_ip(request)}"]
+ 
+ 
+ _media_rate_limit_dep = rate_limited(
+     MEDIA_PROXY_PRINCIPAL,
+-    key_func=_media_proxy_principal_key,
++    key_func=_media_proxy_rate_limit_key,
+ )
+ 
+ 
+@@ -43,44 +47,68 @@ _media_rate_limit_dep = rate_limited(
+ async def get_media_proxy(
+     request: Request,
+     u: Annotated[str, Query(description="Target external HTTPS image URL")],
+-    sig: Annotated[str, Query(description="HMAC-SHA256 signature for media URL")],
++    sig: Annotated[
++        str | None,
++        Query(description="Optional HMAC-SHA256 signature for media URL"),
++    ] = None,
+     exp: Annotated[
+         int | None,
+-        Query(description="Expiration timestamp (UNIX epoch seconds)"),
++        Query(description="Optional expiration timestamp (UNIX epoch seconds)"),
+     ] = None,
++    caller: Annotated[PrincipalContext | None, Depends(get_optional_principal)] = None,
+ ) -> Response:
+     """Retrieve external Markdown image over DNS-pinned cookieless socket.
+ 
+-    Requires authenticated principal and enforces MEDIA_PROXY_PRINCIPAL rate limits.
+-    Validates HMAC signature and expiration before URL parsing or DNS lookup.
++    Permits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer
++    principal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers
++    without valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.
+     """
+-    caller: PrincipalContext = getattr(
+-        request.state, "caller_principal", None
+-    ) or await get_principal(request)
+-
+-    key_mat: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+-    if key_mat is None:
+-        key_mat = load_key_material()
+-
+-    # S5.4: Validate HMAC signature and expiration BEFORE URL parsing or DNS lookup
+-    if exp is None or not verify_media_proxy_url(u, sig, key_mat, exp=exp):
+-        msg = "Missing, expired, or invalid HMAC signature for media proxy URL"
++    if sig is not None or exp is not None:
++        key_mat: KeyMaterial | None = getattr(request.app.state, "key_material", None)
++        if key_mat is None:
++            key_mat = load_key_material()
++
++        if sig is None or exp is None or not verify_media_proxy_url(u, sig, key_mat, exp=exp):
++            msg = "Missing, expired, or invalid HMAC signature for media proxy URL"
++            raise ProblemException(
++                code="INVALID_SIGNATURE",
++                status=403,
++                title="Invalid Signature",
++                detail=msg,
++            )
++    elif caller is None:
++        if getattr(request.state, "mfa_pending_principal", False):
++            raise ProblemException(
++                code="MFA_REQUIRED",
++                status=401,
++                title="Multi-Factor Authentication Required",
++                detail=(
++                    "Session requires second-factor verification before accessing this resource."
++                ),
++            )
+         raise ProblemException(
+-            code="INVALID_SIGNATURE",
+-            status=403,
+-            title="Invalid Signature",
+-            detail=msg,
++            code="AUTHENTICATION_REQUIRED",
++            status=401,
++            title="Authentication Required",
++            detail=None,
+         )
+ 
+-    # Validate external image URL format and boundaries
+-    validate_external_image_url(u)
++    app_settings: Settings | None = getattr(request.app.state, "settings", None)
++    allowed_hosts = get_media_proxy_allowed_hosts(app_settings)
++
++    validate_external_image_url(u, allowed_hosts=allowed_hosts)
+ 
+     service: MediaProxyService = getattr(
+         request.app.state, "media_proxy_service", None
+-    ) or MediaProxyService(air_gap_checker=getattr(request.app.state, "air_gap_checker", None))
++    ) or MediaProxyService(
++        air_gap_checker=getattr(request.app.state, "air_gap_checker", None),
++        allowed_hosts=allowed_hosts,
++    )
+ 
+     content_type, body_bytes, extra_headers = await service.fetch_proxy_media(
+-        u, workspace_id=caller.workspace_id
++        u,
++        workspace_id=caller.workspace_id if caller is not None else None,
++        allowed_hosts=allowed_hosts,
+     )
+ 
+     response_headers = {
+diff --git a/kanban/media_proxy/__init__.py b/kanban/media_proxy/__init__.py
+index 47e58ed0..c414c918 100644
+--- a/kanban/media_proxy/__init__.py
++++ b/kanban/media_proxy/__init__.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ 
+ from kanban.media_proxy.client import (
+     MAX_PROXY_BYTES,
++    MAX_REDIRECT_HOPS,
+     PinnedConnectionTransport,
+     PinnedTlsMediaClient,
+ )
+@@ -24,7 +25,11 @@ from kanban.media_proxy.signing import (
+ from kanban.media_proxy.ssrf import (
+     AsyncHostResolver,
+     DefaultAsyncHostResolver,
++    get_media_proxy_allowed_hosts,
++    is_allowed_split_horizon_ip,
++    is_media_host_allowlisted,
+     is_public_global_ip,
++    normalize_allowed_hosts,
+     resolve_and_select_pinned_ip,
+ )
+ 
+@@ -34,6 +39,7 @@ __all__ = [
+     "DEFAULT_MEDIA_PROXY_TTL_SECONDS",
+     "MAX_MEDIA_PROXY_TTL_SECONDS",
+     "MAX_PROXY_BYTES",
++    "MAX_REDIRECT_HOPS",
+     "AirGapChecker",
+     "AsyncHostResolver",
+     "DefaultAirGapChecker",
+@@ -41,7 +47,11 @@ __all__ = [
+     "MediaProxyService",
+     "PinnedConnectionTransport",
+     "PinnedTlsMediaClient",
++    "get_media_proxy_allowed_hosts",
++    "is_allowed_split_horizon_ip",
++    "is_media_host_allowlisted",
+     "is_public_global_ip",
++    "normalize_allowed_hosts",
+     "resolve_and_select_pinned_ip",
+     "sign_media_proxy_url",
+     "validate_external_image_url",
+diff --git a/kanban/media_proxy/client.py b/kanban/media_proxy/client.py
+index ed488c98..0ac753b9 100644
+--- a/kanban/media_proxy/client.py
++++ b/kanban/media_proxy/client.py
+@@ -4,9 +4,18 @@ from __future__ import annotations
+ 
+ import asyncio
+ import contextlib
+-from typing import TYPE_CHECKING, Final
++import ipaddress
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, Final, NoReturn
++from urllib.parse import SplitResult, urljoin, urlsplit
+ 
+ from kanban.api.problems import ProblemException
++from kanban.media_proxy.ssrf import (
++    AsyncHostResolver,
++    is_media_host_allowlisted,
++    is_public_global_ip,
++    resolve_and_select_pinned_ip,
++)
+ from kanban.security.ssrf import (
+     DefaultPinnedConnectionTransport,
+     PinnedConnectionTransport,
+@@ -17,14 +26,18 @@ if TYPE_CHECKING:
+     from ipaddress import IPv4Address, IPv6Address
+ 
+ MAX_PROXY_BYTES: Final[int] = 10_485_760  # 10 MiB
++MAX_REDIRECT_HOPS: Final[int] = 3
+ _CONNECT_TIMEOUT: Final[float] = 3.0
+ _READ_TIMEOUT: Final[float] = 5.0
+ _TOTAL_TIMEOUT: Final[float] = 8.0
+ 
+ _HTTP_OK: Final[int] = 200
+-_HTTP_REDIRECT_MIN: Final[int] = 300
+-_HTTP_REDIRECT_MAX: Final[int] = 399
++_HTTPS_PORT: Final[int] = 443
++_HTTP_PORT: Final[int] = 80
++_MAX_URL_LENGTH: Final[int] = 2048
++_MAX_HOST_LENGTH: Final[int] = 253
+ _STATUS_LINE_MIN_PARTS: Final[int] = 2
++_FOLLOWABLE_REDIRECT_CODES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+ 
+ _MIN_SIGNATURE_BYTES: Final[int] = 4
+ _CONTAINER_SIGNATURE_BYTES: Final[int] = 12
+@@ -41,6 +54,42 @@ _ALLOWED_CONTENT_TYPES: Final[frozenset[str]] = frozenset(
+ )
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class MediaFetchOptions:
++    """Per-request scheme, port, and redirect SSRF options for PinnedTlsMediaClient."""
++
++    scheme: str = "https"
++    port: int | None = None
++    resolver: AsyncHostResolver | None = None
++    allowed_hosts: frozenset[str] | None = None
++    max_redirects: int = MAX_REDIRECT_HOPS
++
++
++@dataclass(frozen=True, slots=True)
++class _HopTarget:
++    """Validated target parameters for a single pinned HTTP/HTTPS hop."""
++
++    scheme: str
++    host: str
++    port: int
++    path_and_query: str
++
++    @property
++    def host_header(self) -> str:
++        """Format HTTP Host header omitting default scheme ports."""
++        default_port = _HTTPS_PORT if self.scheme == "https" else _HTTP_PORT
++        if self.port != default_port:
++            return f"{self.host}:{self.port}"
++        return self.host
++
++    @property
++    def canonical_url(self) -> str:
++        """Build canonical URL used for relative Location header resolution."""
++        raw_path = self.path_and_query
++        path = raw_path if raw_path.startswith("/") else f"/{raw_path}"
++        return f"{self.scheme}://{self.host_header}{path}"
++
++
+ def _verify_magic_signature(content_type: str, data: bytes) -> bool:
+     """Verify first bytes match expected raster image magic signature."""
+     if len(data) < _MIN_SIGNATURE_BYTES:
+@@ -60,8 +109,13 @@ def _verify_magic_signature(content_type: str, data: bytes) -> bool:
+     return valid
+ 
+ 
+-def _parse_status_code(status_line_bytes: bytes, original_host: str) -> int:
+-    """Parse HTTP status line and validate non-redirect 200 status."""
++def _parse_status_code(
++    status_line_bytes: bytes,
++    original_host: str,
++    *,
++    allow_redirects: bool = False,
++) -> int:
++    """Parse HTTP status line and validate 200 or followable redirect status."""
+     if not status_line_bytes:
+         msg = f"Empty response received from media host '{original_host}'"
+         raise ProblemException(
+@@ -93,6 +147,9 @@ def _parse_status_code(status_line_bytes: bytes, original_host: str) -> int:
+             detail=msg,
+         ) from None
+ 
++    if allow_redirects and status_code in _FOLLOWABLE_REDIRECT_CODES:
++        return status_code
++
+     validate_not_redirect(
+         status_code,
+         original_host,
+@@ -112,6 +169,96 @@ def _parse_status_code(status_line_bytes: bytes, original_host: str) -> int:
+     return status_code
+ 
+ 
++def _fail_redirect_blocked(detail: str, *, cause: Exception | None = None) -> NoReturn:
++    """Raise 502 MEDIA_REDIRECT_BLOCKED ProblemException with explicit message."""
++    raise ProblemException(
++        code="MEDIA_REDIRECT_BLOCKED",
++        status=502,
++        title="Media Redirect Blocked",
++        detail=detail,
++    ) from cause
++
++
++def _parse_redirect_url(current: _HopTarget, location: str) -> tuple[SplitResult, int | None]:
++    """Validate raw Location header, resolve against current URL, and parse components."""
++    cleaned_loc = location.strip()
++    if not cleaned_loc or any(ch in cleaned_loc for ch in ("\r", "\n", "\x00")):
++        _fail_redirect_blocked(
++            f"Upstream host '{current.host}' returned empty or invalid redirect Location header"
++        )
++
++    next_url = urljoin(current.canonical_url, cleaned_loc)
++    if len(next_url) > _MAX_URL_LENGTH:
++        _fail_redirect_blocked("Redirect target URL exceeds maximum allowed length")
++
++    try:
++        parsed = urlsplit(next_url)
++        raw_port = parsed.port
++    except ValueError as err:
++        _fail_redirect_blocked(f"Malformed redirect target URL: {err}", cause=err)
++
++    if parsed.username is not None or parsed.password is not None or parsed.fragment:
++        _fail_redirect_blocked("Redirect target URL must not include credentials or fragments")
++
++    return parsed, raw_port
++
++
++def _resolve_and_validate_redirect_target(
++    current: _HopTarget,
++    location: str,
++    *,
++    allowed_hosts: frozenset[str] | None = None,
++) -> _HopTarget:
++    """Resolve relative or absolute Location header and enforce redirect security bounds."""
++    parsed, raw_port = _parse_redirect_url(current, location)
++
++    next_scheme = parsed.scheme.lower()
++    if next_scheme not in ("https", "http"):
++        _fail_redirect_blocked(
++            f"Disallowed redirect scheme '{parsed.scheme}'; only http/https are supported"
++        )
++
++    next_host = parsed.hostname or ""
++    if not next_host or len(next_host) > _MAX_HOST_LENGTH:
++        _fail_redirect_blocked("Redirect target URL contains missing or oversized host")
++
++    host_allowlisted = is_media_host_allowlisted(next_host, allowed_hosts=allowed_hosts)
++    if current.scheme == "https" and next_scheme == "http" and not host_allowlisted:
++        _fail_redirect_blocked(
++            f"Blocked HTTPS-to-HTTP redirect downgrade from '{current.host}' to '{next_host}'"
++        )
++
++    default_port = _HTTPS_PORT if next_scheme == "https" else _HTTP_PORT
++    next_port = raw_port if raw_port is not None else default_port
++    if not host_allowlisted and next_port != default_port:
++        _fail_redirect_blocked(
++            f"Disallowed redirect port '{next_port}' for non-allowlisted host '{next_host}'"
++        )
++
++    stripped_ip_candidate = next_host.strip("[]")
++    with contextlib.suppress(ValueError):
++        ip_literal = ipaddress.ip_address(stripped_ip_candidate)
++        if not is_public_global_ip(ip_literal):
++            msg = f"Redirect target literal IP '{next_host}' is in a blocked range"
++            raise ProblemException(
++                code="MEDIA_HOST_BLOCKED",
++                status=403,
++                title="Media Host Blocked",
++                detail=msg,
++            )
++
++    next_path = parsed.path or "/"
++    if parsed.query:
++        next_path = f"{next_path}?{parsed.query}"
++
++    return _HopTarget(
++        scheme=next_scheme,
++        host=next_host,
++        port=next_port,
++        path_and_query=next_path,
++    )
++
++
+ async def _read_http_headers(reader: asyncio.StreamReader) -> dict[str, str]:
+     """Read RFC 7230 HTTP headers until terminating CRLF."""
+     raw_headers: dict[str, str] = {}
+@@ -166,64 +313,93 @@ def _validate_content_type_and_length(raw_headers: dict[str, str]) -> str:
+ 
+ __all__ = [
+     "MAX_PROXY_BYTES",
++    "MAX_REDIRECT_HOPS",
+     "DefaultPinnedConnectionTransport",
++    "MediaFetchOptions",
+     "PinnedConnectionTransport",
+     "PinnedTlsMediaClient",
+ ]
+ 
+ 
+ class PinnedTlsMediaClient:
+-    """Cookieless media retrieval client pinning DNS-resolved IP literals."""
++    """Cookieless media retrieval client pinning DNS-resolved IP literals per hop."""
+ 
+-    def __init__(self, transport: PinnedConnectionTransport | None = None) -> None:
+-        """Initialize client with optional socket transport double."""
++    def __init__(
++        self,
++        transport: PinnedConnectionTransport | None = None,
++        resolver: AsyncHostResolver | None = None,
++        allowed_hosts: frozenset[str] | None = None,
++    ) -> None:
++        """Initialize client with optional socket transport and DNS resolver doubles."""
+         self._transport = transport or DefaultPinnedConnectionTransport()
++        self._resolver = resolver
++        self._allowed_hosts = allowed_hosts
+ 
+     async def fetch_media(
+         self,
+         pinned_ip: IPv4Address | IPv6Address,
+         original_host: str,
+         path_and_query: str,
++        *,
++        options: MediaFetchOptions | None = None,
+     ) -> tuple[str, bytes]:
+         """Retrieve external media payload over pinned IP socket without cookie forwarding.
+ 
+-        Enforces zero redirects (3xx -> 502), raster content-type verification (415),
+-        magic signature validation (502), and strict 10 MiB size limit (502).
++        Follows up to max_redirects (default 3) HTTP 301/302/303/307/308 redirects,
++        re-running DNS resolution, SSRF IP pinning, and TLS SNI verification on every hop.
+         """
++        opts = options or MediaFetchOptions()
++        norm_scheme = opts.scheme.lower()
++        effective_port = (
++            opts.port
++            if opts.port is not None
++            else (_HTTPS_PORT if norm_scheme == "https" else _HTTP_PORT)
++        )
++        initial_target = _HopTarget(
++            scheme=norm_scheme,
++            host=original_host,
++            port=effective_port,
++            path_and_query=path_and_query,
++        )
++        active_resolver = opts.resolver or self._resolver
++        active_allowed = (
++            opts.allowed_hosts if opts.allowed_hosts is not None else self._allowed_hosts
++        )
++
+         return await asyncio.wait_for(
+-            self._fetch_internal(pinned_ip, original_host, path_and_query),
++            self._fetch_with_redirects(
++                initial_ip=pinned_ip,
++                initial_target=initial_target,
++                resolver=active_resolver,
++                allowed_hosts=active_allowed,
++                max_redirects=opts.max_redirects,
++            ),
+             timeout=_TOTAL_TIMEOUT,
+         )
+ 
+-    async def _fetch_internal(
++    async def _open_hop_connection(
+         self,
+         pinned_ip: IPv4Address | IPv6Address,
+-        original_host: str,
+-        path_and_query: str,
+-    ) -> tuple[str, bytes]:
+-        """Handle internal HTTP wire exchange, status validation, and payload reading."""
+-        path = path_and_query if path_and_query.startswith("/") else f"/{path_and_query}"
+-        req_lines = [
+-            f"GET {path} HTTP/1.1",
+-            f"Host: {original_host}",
+-            "User-Agent: Kanban-Media-Proxy/1.0",
+-            "Accept: image/png, image/jpeg, image/webp, image/avif, image/gif",
+-            "Accept-Encoding: identity",
+-            "Connection: close",
+-            "",
+-            "",
+-        ]
+-        req_payload = "\r\n".join(req_lines).encode("ascii")
+-
++        target: _HopTarget,
++    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
++        """Open pinned TCP or TLS+SNI socket for the given hop target."""
+         try:
+-            reader, writer = await self._transport.open_connection(
++            if target.scheme == "http" and isinstance(
++                self._transport, DefaultPinnedConnectionTransport
++            ):
++                return await asyncio.wait_for(
++                    asyncio.open_connection(host=str(pinned_ip), port=target.port),
++                    timeout=_CONNECT_TIMEOUT,
++                )
++            sni_hostname = target.host if target.scheme == "https" else ""
++            return await self._transport.open_connection(
+                 ip=str(pinned_ip),
+-                port=443,
+-                server_hostname=original_host,
++                port=target.port,
++                server_hostname=sni_hostname,
+                 connect_timeout=_CONNECT_TIMEOUT,
+             )
+         except Exception as err:
+-            msg = f"Failed to connect to media host '{original_host}': {err}"
++            msg = f"Failed to connect to media host '{target.host}': {err}"
+             raise ProblemException(
+                 code="MEDIA_UPSTREAM_ERROR",
+                 status=502,
+@@ -231,16 +407,85 @@ class PinnedTlsMediaClient:
+                 detail=msg,
+             ) from err
+ 
++    async def _fetch_with_redirects(
++        self,
++        initial_ip: IPv4Address | IPv6Address,
++        initial_target: _HopTarget,
++        resolver: AsyncHostResolver | None,
++        allowed_hosts: frozenset[str] | None,
++        max_redirects: int,
++    ) -> tuple[str, bytes]:
++        """Execute bounded multi-hop retrieval re-validating SSRF policy on every redirect."""
++        current_ip = initial_ip
++        current_target = initial_target
++
++        for hop_idx in range(max_redirects + 1):
++            status_code, raw_headers, body_result = await self._execute_single_hop(
++                current_ip, current_target
++            )
++            if status_code == _HTTP_OK and body_result is not None:
++                return body_result
++
++            if hop_idx >= max_redirects:
++                _fail_redirect_blocked(
++                    f"Upstream host '{current_target.host}' exceeded maximum of "
++                    f"{max_redirects} media redirects"
++                )
++
++            next_target = _resolve_and_validate_redirect_target(
++                current_target,
++                raw_headers.get("location", ""),
++                allowed_hosts=allowed_hosts,
++            )
++            current_ip = await resolve_and_select_pinned_ip(
++                next_target.host,
++                resolver=resolver,
++                allowed_hosts=allowed_hosts,
++            )
++            current_target = next_target
++
++        _fail_redirect_blocked("Exceeded maximum media redirects")  # pragma: no cover
++
++    async def _execute_single_hop(
++        self,
++        pinned_ip: IPv4Address | IPv6Address,
++        target: _HopTarget,
++    ) -> tuple[int, dict[str, str], tuple[str, bytes] | None]:
++        """Perform one cookieless HTTP GET exchange over a pinned IP connection."""
++        path = (
++            target.path_and_query
++            if target.path_and_query.startswith("/")
++            else f"/{target.path_and_query}"
++        )
++        req_lines = [
++            f"GET {path} HTTP/1.1",
++            f"Host: {target.host_header}",
++            "User-Agent: Kanban-Media-Proxy/1.0",
++            "Accept: image/png, image/jpeg, image/webp, image/avif, image/gif",
++            "Accept-Encoding: identity",
++            "Connection: close",
++            "",
++            "",
++        ]
++        req_payload = "\r\n".join(req_lines).encode("ascii")
++
++        reader, writer = await self._open_hop_connection(pinned_ip, target)
+         try:
+             writer.write(req_payload)
+             await asyncio.wait_for(writer.drain(), timeout=_READ_TIMEOUT)
+ 
+             status_line_bytes = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+-            _parse_status_code(status_line_bytes, original_host)
+-
++            status_code = _parse_status_code(
++                status_line_bytes,
++                target.host,
++                allow_redirects=True,
++            )
+             raw_headers = await _read_http_headers(reader)
+-            content_type = _validate_content_type_and_length(raw_headers)
+ 
++            if status_code in _FOLLOWABLE_REDIRECT_CODES:
++                return status_code, raw_headers, None
++
++            content_type = _validate_content_type_and_length(raw_headers)
+             is_chunked = raw_headers.get("transfer-encoding", "").lower() == "chunked"
+             if is_chunked:
+                 body_bytes = await self._read_chunked_body(reader)
+@@ -265,8 +510,7 @@ class PinnedTlsMediaClient:
+                     detail=msg,
+                 )
+ 
+-            return content_type, body_bytes
+-
++            return status_code, raw_headers, (content_type, body_bytes)
+         finally:
+             writer.close()
+             with contextlib.suppress(OSError):
+diff --git a/kanban/media_proxy/service.py b/kanban/media_proxy/service.py
+index 1f13d627..a189b5a2 100644
+--- a/kanban/media_proxy/service.py
++++ b/kanban/media_proxy/service.py
+@@ -4,14 +4,17 @@ from __future__ import annotations
+ 
+ from typing import TYPE_CHECKING
+ 
+-from kanban.media_proxy.client import PinnedTlsMediaClient
++from kanban.media_proxy.client import MediaFetchOptions, PinnedTlsMediaClient
+ from kanban.media_proxy.placeholder import (
+     AIR_GAP_PLACEHOLDER_PNG,
+     AIR_GAP_STATUS_HEADER,
+     DefaultAirGapChecker,
+ )
+ from kanban.media_proxy.signing import validate_external_image_url
+-from kanban.media_proxy.ssrf import resolve_and_select_pinned_ip
++from kanban.media_proxy.ssrf import (
++    get_media_proxy_allowed_hosts,
++    resolve_and_select_pinned_ip,
++)
+ 
+ if TYPE_CHECKING:
+     from uuid import UUID
+@@ -30,16 +33,24 @@ class MediaProxyService:
+         client: PinnedTlsMediaClient | None = None,
+         air_gap_checker: AirGapChecker | None = None,
+         transport: PinnedConnectionTransport | None = None,
++        allowed_hosts: frozenset[str] | None = None,
+     ) -> None:
+         """Initialize service with optional custom resolver, client, or air-gap checker."""
+         self._resolver = resolver
+-        self._client = client or PinnedTlsMediaClient(transport=transport)
++        self._allowed_hosts = allowed_hosts
++        self._client = client or PinnedTlsMediaClient(
++            transport=transport,
++            resolver=resolver,
++            allowed_hosts=allowed_hosts,
++        )
+         self._air_gap_checker = air_gap_checker or DefaultAirGapChecker()
+ 
+     async def fetch_proxy_media(
+         self,
+         url: str,
+         workspace_id: UUID | None = None,
++        *,
++        allowed_hosts: frozenset[str] | None = None,
+     ) -> tuple[str, bytes, dict[str, str]]:
+         """Retrieve external media or return air-gap placeholder.
+ 
+@@ -52,19 +63,40 @@ class MediaProxyService:
+             }
+             return "image/png", AIR_GAP_PLACEHOLDER_PNG, headers
+ 
+-        parsed = validate_external_image_url(url)
++        active_allowed = (
++            allowed_hosts
++            if allowed_hosts is not None
++            else (
++                self._allowed_hosts
++                if self._allowed_hosts is not None
++                else get_media_proxy_allowed_hosts()
++            )
++        )
++
++        parsed = validate_external_image_url(url, allowed_hosts=active_allowed)
+         hostname = parsed.hostname or ""
+ 
+-        pinned_ip = await resolve_and_select_pinned_ip(hostname, resolver=self._resolver)
++        pinned_ip = await resolve_and_select_pinned_ip(
++            hostname,
++            resolver=self._resolver,
++            allowed_hosts=active_allowed,
++        )
+ 
+         path_and_query = parsed.path or "/"
+         if parsed.query:
+             path_and_query = f"{path_and_query}?{parsed.query}"
+ 
++        fetch_opts = MediaFetchOptions(
++            scheme=parsed.scheme.lower(),
++            port=parsed.port,
++            resolver=self._resolver,
++            allowed_hosts=active_allowed,
++        )
+         content_type, body_bytes = await self._client.fetch_media(
+             pinned_ip=pinned_ip,
+             original_host=hostname,
+             path_and_query=path_and_query,
++            options=fetch_opts,
+         )
+ 
+         headers = {
+diff --git a/kanban/media_proxy/signing.py b/kanban/media_proxy/signing.py
+index 2a6a6e46..37260ec6 100644
+--- a/kanban/media_proxy/signing.py
++++ b/kanban/media_proxy/signing.py
+@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Final
+ from urllib.parse import quote, urlsplit
+ 
+ from kanban.api.problems import ProblemException
+-from kanban.media_proxy.ssrf import is_public_global_ip
++from kanban.media_proxy.ssrf import (
++    get_media_proxy_allowed_hosts,
++    is_media_host_allowlisted,
++    is_public_global_ip,
++)
+ from kanban.security.keys import derive_subkey
+ 
+ if TYPE_CHECKING:
+@@ -64,9 +68,15 @@ def _validate_host(hostname: str | None) -> None:
+         pass
+ 
+ 
+-def _validate_components(parsed: SplitResult) -> None:
++def _validate_components(
++    parsed: SplitResult,
++    *,
++    is_allowlisted_host: bool = False,
++) -> None:
+     """Validate URL scheme, credentials, fragment, and port."""
+-    if parsed.scheme.lower() != "https":
++    scheme = parsed.scheme.lower()
++    allowed_schemes = ("https", "http") if is_allowlisted_host else ("https",)
++    if scheme not in allowed_schemes:
+         msg = f"Disallowed URL scheme '{parsed.scheme}'; media proxy requires HTTPS"
+         raise ProblemException(
+             code="INVALID_MEDIA_URL",
+@@ -93,8 +103,19 @@ def _validate_components(parsed: SplitResult) -> None:
+             detail=msg,
+         )
+ 
+-    if parsed.port not in (None, _HTTPS_PORT):
+-        msg = f"Disallowed media port '{parsed.port}'; media proxy requires port {_HTTPS_PORT}"
++    try:
++        port = parsed.port
++    except ValueError as err:
++        msg = f"Invalid media port in URL: {err}"
++        raise ProblemException(
++            code="INVALID_MEDIA_URL",
++            status=400,
++            title="Invalid Media URL",
++            detail=msg,
++        ) from err
++
++    if not is_allowlisted_host and port not in (None, _HTTPS_PORT):
++        msg = f"Disallowed media port '{port}'; media proxy requires port {_HTTPS_PORT}"
+         raise ProblemException(
+             code="INVALID_MEDIA_URL",
+             status=400,
+@@ -103,11 +124,16 @@ def _validate_components(parsed: SplitResult) -> None:
+         )
+ 
+ 
+-def validate_external_image_url(url: str) -> SplitResult:
++def validate_external_image_url(
++    url: str,
++    *,
++    allowed_hosts: frozenset[str] | None = None,
++) -> SplitResult:
+     """Validate external image URL against strict security boundaries.
+ 
+-    Requires exact scheme 'https', non-empty ASCII/IDNA hostname <= 253 chars,
+-    total URL length <= 2048, zero userinfo, zero fragment, and port None or 443.
++    Requires exact scheme 'https' (or 'http' for explicitly allowlisted hosts),
++    non-empty ASCII/IDNA hostname <= 253 chars, total URL length <= 2048,
++    zero userinfo, zero fragment, and port None or 443 unless allowlisted.
+     Rejects literal IP hostnames in blocked or private ranges immediately.
+     """
+     if not url or not url.strip():
+@@ -139,8 +165,9 @@ def validate_external_image_url(url: str) -> SplitResult:
+             detail=msg,
+         ) from err
+ 
+-    _validate_components(parsed)
+     _validate_host(parsed.hostname)
++    host_allowed = is_media_host_allowlisted(parsed.hostname, allowed_hosts=allowed_hosts)
++    _validate_components(parsed, is_allowlisted_host=host_allowed)
+     return parsed
+ 
+ 
+@@ -155,7 +182,7 @@ def sign_media_proxy_url(
+ 
+     Returns canonical relative proxy URL '/api/v1/media-proxy?u=...&exp=...&sig=...'.
+     """
+-    validate_external_image_url(url)
++    validate_external_image_url(url, allowed_hosts=get_media_proxy_allowed_hosts())
+     now_ts = int(datetime.now(UTC).timestamp())
+     if exp is None:
+         if expires_in <= 0 or expires_in > MAX_MEDIA_PROXY_TTL_SECONDS:
+diff --git a/kanban/media_proxy/ssrf.py b/kanban/media_proxy/ssrf.py
+index 5c39a050..9aad0fbc 100644
+--- a/kanban/media_proxy/ssrf.py
++++ b/kanban/media_proxy/ssrf.py
+@@ -1,27 +1,44 @@
+ """DNS-resolve-then-pin SSRF protection for external media proxy (S5.4, S10.2).
+ 
+ Delegates core IP verification, unwrapping, and host resolution to shared
+-kanban.security.ssrf while preserving MEDIA_HOST_BLOCKED error codes.
++kanban.security.ssrf while preserving MEDIA_HOST_BLOCKED error codes and
++supporting operator-configured split-horizon hostnames (KANBAN_MEDIA_PROXY_ALLOWED_HOSTS).
+ """
+ 
+ from __future__ import annotations
+ 
++import ipaddress
++import json
++import os
++from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+ from typing import TYPE_CHECKING
+ 
++from kanban.api.problems import ProblemException
+ from kanban.security.ssrf import (
+     _BLOCKED_NETWORKS,
+     _NAT64_PREFIX,
+     AsyncHostResolver,
+     DefaultAsyncHostResolver,
++    SSRFBlockedError,
++    _execute_resolution,
+     _unwrap_ip,
+     is_public_global_ip,
+ )
+ from kanban.security.ssrf import (
+     resolve_and_select_pinned_ip as _shared_resolve_and_select_pinned_ip,
+ )
++from kanban.settings import Settings, get_settings
+ 
+ if TYPE_CHECKING:
+-    from ipaddress import IPv4Address, IPv6Address
++    from collections.abc import Iterable
++
++_SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
++    ipaddress.ip_network("10.0.0.0/8"),
++    ipaddress.ip_network("172.16.0.0/12"),
++    ipaddress.ip_network("192.168.0.0/16"),
++    ipaddress.ip_network("100.64.0.0/10"),
++    ipaddress.ip_network("fc00::/7"),
++)
+ 
+ __all__ = [
+     "_BLOCKED_NETWORKS",
+@@ -29,22 +46,175 @@ __all__ = [
+     "AsyncHostResolver",
+     "DefaultAsyncHostResolver",
+     "_unwrap_ip",
++    "get_media_proxy_allowed_hosts",
++    "is_allowed_split_horizon_ip",
++    "is_media_host_allowlisted",
+     "is_public_global_ip",
++    "normalize_allowed_hosts",
+     "resolve_and_select_pinned_ip",
+ ]
+ 
+ 
++def _is_ip_literal(value: str) -> bool:
++    """Return True when value parses as a literal IPv4 or IPv6 address."""
++    cleaned = value.strip().strip("[]")
++    if not cleaned:
++        return False
++    try:
++        ipaddress.ip_address(cleaned)
++    except ValueError:
++        return False
++    return True
++
++
++def normalize_allowed_hosts(raw: str | Iterable[str] | None) -> frozenset[str]:
++    """Normalize exact lowercase DNS hostnames, rejecting wildcards and IP literals."""
++    if raw is None:
++        return frozenset()
++
++    candidates: list[str] = []
++    if isinstance(raw, str):
++        stripped = raw.strip()
++        if not stripped:
++            return frozenset()
++        if stripped.startswith("["):
++            try:
++                parsed = json.loads(stripped)
++                candidates = [str(item) for item in parsed]
++            except ValueError:
++                candidates = stripped.replace(",", " ").split()
++        else:
++            candidates = stripped.replace(",", " ").split()
++    else:
++        candidates = [str(item) for item in raw]
++
++    result: set[str] = set()
++    for item in candidates:
++        host = item.strip().lower().rstrip(".")
++        if not host or not all(ch.isalnum() or ch in ".-" for ch in host):
++            continue
++        if _is_ip_literal(host):
++            continue
++        result.add(host)
++    return frozenset(result)
++
++
++def get_media_proxy_allowed_hosts(settings: Settings | None = None) -> frozenset[str]:
++    """Resolve active KANBAN_MEDIA_PROXY_ALLOWED_HOSTS set from settings or live environment."""
++    if settings is not None:
++        return normalize_allowed_hosts(settings.media_proxy_allowed_hosts)
++
++    for env_key in ("KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "KB_MEDIA_PROXY_ALLOWED_HOSTS"):
++        if env_key in os.environ:
++            return normalize_allowed_hosts(os.environ.get(env_key, ""))
++
++    return normalize_allowed_hosts(get_settings().media_proxy_allowed_hosts)
++
++
++def is_media_host_allowlisted(
++    host: str | None,
++    allowed_hosts: frozenset[str] | None = None,
++) -> bool:
++    """Return True iff host is an exact lowercase DNS match in allowed_hosts."""
++    if not host:
++        return False
++    candidate = host.strip().lower().rstrip(".")
++    if not candidate or "*" in candidate or _is_ip_literal(candidate):
++        return False
++    active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
++    return candidate in active
++
++
++def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
++    """Return True if IP is public global OR an internal LAN/ULA unicast address.
++
++    Strictly rejects loopback (127.0.0.0/8, ::1), unspecified (0.0.0.0/8, ::),
++    link-local / cloud metadata IMDS (169.254.0.0/16, fe80::/10), multicast, and
++    reserved ranges even for explicitly allowlisted split-horizon hostnames.
++    """
++    if isinstance(addr, str):
++        cleaned = addr.strip().strip("[]")
++        try:
++            raw_ip = ipaddress.ip_address(cleaned)
++        except ValueError:
++            return False
++    else:
++        raw_ip = addr
++
++    ip = _unwrap_ip(raw_ip)
++    if is_public_global_ip(ip):
++        return True
++
++    if ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast:
++        return False
++
++    return any(ip in net for net in _SPLIT_HORIZON_INTERNAL_NETWORKS)
++
++
+ async def resolve_and_select_pinned_ip(
+     host: str,
+     resolver: AsyncHostResolver | None = None,
++    *,
++    allowed_hosts: frozenset[str] | None = None,
++    timeout: float = 2.0,  # noqa: ASYNC109
+ ) -> IPv4Address | IPv6Address:
+-    """Resolve host once with DNS timeout and enforce all returned IPs are public global.
++    """Resolve host once with DNS timeout and enforce SSRF IP policy.
+ 
+-    Preserves MEDIA_HOST_BLOCKED error code for media proxy backwards compatibility.
++    Non-allowlisted hosts must pass is_public_global_ip on every returned record.
++    Allowlisted exact hostnames permit split-horizon RFC1918/CGNAT/ULA records while
++    continuing to reject loopback, unspecified, and link-local/IMDS records.
+     """
+-    return await _shared_resolve_and_select_pinned_ip(
+-        host,
+-        resolver,
+-        error_code="MEDIA_HOST_BLOCKED",
+-        error_title="Media Host Blocked",
+-    )
++    if not is_media_host_allowlisted(host, allowed_hosts=allowed_hosts):
++        return await _shared_resolve_and_select_pinned_ip(
++            host,
++            resolver,
++            timeout=timeout,
++            error_code="MEDIA_HOST_BLOCKED",
++            error_title="Media Host Blocked",
++        )
++
++    active_resolver = resolver or DefaultAsyncHostResolver()
++    try:
++        records = await _execute_resolution(active_resolver, host, timeout)
++    except TimeoutError as err:
++        msg = f"DNS resolution timed out for host '{host}'"
++        raise SSRFBlockedError(
++            code="MEDIA_HOST_BLOCKED",
++            status=403,
++            title="Media Host Blocked",
++            detail=msg,
++        ) from err
++    except ProblemException:
++        raise
++    except Exception as err:
++        msg = f"DNS resolution failed for host '{host}': {err}"
++        raise SSRFBlockedError(
++            code="MEDIA_HOST_BLOCKED",
++            status=403,
++            title="Media Host Blocked",
++            detail=msg,
++        ) from err
++
++    if not records:
++        msg = f"DNS resolution returned zero records for host '{host}'"
++        raise SSRFBlockedError(
++            code="MEDIA_HOST_BLOCKED",
++            status=403,
++            title="Media Host Blocked",
++            detail=msg,
++        )
++
++    for rec in records:
++        if not is_allowed_split_horizon_ip(rec):
++            msg = (
++                f"Allowlisted host '{host}' resolved to forbidden loopback, unspecified, "
++                f"or link-local/metadata IP address '{rec}' (SSRF guard)"
++            )
++            raise SSRFBlockedError(
++                code="MEDIA_HOST_BLOCKED",
++                status=403,
++                title="Media Host Blocked",
++                detail=msg,
++            )
++
++    return records[0]
+diff --git a/kanban/settings.py b/kanban/settings.py
+index b18b07a0..07c4d33f 100644
+--- a/kanban/settings.py
++++ b/kanban/settings.py
+@@ -49,6 +49,14 @@ class Settings(BaseSettings):
+     standalone_cleartext_hosts: Annotated[frozenset[str], NoDecode] = frozenset(
+         {"localhost", "127.0.0.1", "[::1]"}
+     )
++    media_proxy_allowed_hosts: Annotated[frozenset[str], NoDecode] = Field(
++        default=frozenset(),
++        validation_alias=AliasChoices(
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS",
++            "KB_MEDIA_PROXY_ALLOWED_HOSTS",
++            "media_proxy_allowed_hosts",
++        ),
++    )
+     hsts_max_age: int = 63072000
+     public_base_url: str = Field(
+         default="https://kanban.example",
+@@ -174,6 +182,34 @@ class Settings(BaseSettings):
+             return frozenset(defaults | entries)
+         return frozenset(defaults)
+ 
++    @field_validator("media_proxy_allowed_hosts", mode="before")
++    @classmethod
++    def _parse_media_proxy_allowed_hosts(cls, v: object) -> frozenset[str]:
++        raw_items: list[str] = []
++        if isinstance(v, str):
++            raw = v.strip()
++            if raw.startswith("["):
++                try:
++                    parsed = json.loads(raw)
++                    raw_items = [str(s) for s in parsed]
++                except ValueError:
++                    raw_items = raw.replace(",", " ").split()
++            elif raw:
++                raw_items = raw.replace(",", " ").split()
++        elif isinstance(v, (set, frozenset, list, tuple)):
++            raw_items = [str(s) for s in v]
++
++        cleaned: set[str] = set()
++        for item in raw_items:
++            host = item.strip().lower().rstrip(".")
++            if (
++                host
++                and all(ch.isalnum() or ch in ".-" for ch in host)
++                and not all(part.isdigit() for part in host.split("."))
++            ):
++                cleaned.add(host)
++        return frozenset(cleaned)
++
+     @model_validator(mode="after")
+     def _validate_public_base_url(self) -> Self:
+         url = self.public_base_url.strip().rstrip("/")
+diff --git a/kanban/tests/media_proxy/test_kan583_media_proxy.py b/kanban/tests/media_proxy/test_kan583_media_proxy.py
+new file mode 100644
+index 00000000..8d273a1b
+--- /dev/null
++++ b/kanban/tests/media_proxy/test_kan583_media_proxy.py
+@@ -0,0 +1,793 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Comprehensive unit and security tests for KAN-583 media proxy fixes.
++
++Covers:
++1. Dual authentication: authenticated unsigned ?u=... returns 200 (never 422),
++   unauthenticated unsigned returns 401, unauthenticated valid (sig, exp) returns 200,
++   invalid/partial/expired (sig, exp) returns 403 before DNS lookup, mfa_pending handling.
++2. Bounded HTTP 301/302/303/307/308 redirects (<= 3 hops), relative Location resolution,
++   per-hop DNS resolution + SSRF IP pinning + TLS SNI verification, cookieless cross-origin
++   header hygiene, >3 hop rejection, scheme downgrade rejection, and SSRF redirect blocks.
++3. KANBAN_MEDIA_PROXY_ALLOWED_HOSTS parsing, exact lowercase split-horizon LAN/ULA allowlisting,
++   strict rejection of wildcards/IP literals/subdomains, and continued blocking of loopback,
++   unspecified, and link-local/cloud metadata IPs even for allowlisted hosts.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import ipaddress
++import uuid
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import httpx
++import pytest
++
++from kanban.api.deps import (
++    PrincipalContext,
++    get_optional_principal,
++    get_principal,
++    get_rls_session,
++)
++from kanban.api.deps import (
++    get_settings as get_dep_settings,
++)
++from kanban.api.problems import ProblemException
++from kanban.app import create_app
++from kanban.media_proxy.client import (
++    DefaultPinnedConnectionTransport,
++    MediaFetchOptions,
++    PinnedTlsMediaClient,
++    _HopTarget,
++    _resolve_and_validate_redirect_target,
++)
++from kanban.media_proxy.service import MediaProxyService
++from kanban.media_proxy.signing import sign_media_proxy_url, validate_external_image_url
++from kanban.media_proxy.ssrf import (
++    get_media_proxy_allowed_hosts,
++    is_allowed_split_horizon_ip,
++    is_media_host_allowlisted,
++    normalize_allowed_hosts,
++    resolve_and_select_pinned_ip,
++)
++from kanban.security.keys import KeyMaterial
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.settings import Settings
++from kanban.tests.security.fakes import FakeValkey
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++    from ipaddress import IPv4Address, IPv6Address
++
++VALID_JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
++
++
++class _ResolverStub:
++    """Host-aware DNS resolver spy supporting per-host or sequential IP responses."""
++
++    def __init__(
++        self,
++        host_map: dict[str, Sequence[IPv4Address | IPv6Address]] | None = None,
++        default_records: Sequence[IPv4Address | IPv6Address] | None = None,
++    ) -> None:
++        self.host_map = host_map or {}
++        self.default_records = (
++            list(default_records)
++            if default_records is not None
++            else [ipaddress.ip_address("93.184.216.34")]
++        )
++        self.calls: list[str] = []
++
++    async def resolve(self, host: str) -> Sequence[IPv4Address | IPv6Address]:
++        self.calls.append(host)
++        if host in self.host_map:
++            return self.host_map[host]
++        return self.default_records
++
++
++class _MultiHopTransport:
++    """Queued HTTP response transport recording per-hop IP, port, SNI, and raw request bytes."""
++
++    def __init__(self, responses: Sequence[bytes]) -> None:
++        self._responses = list(responses)
++        self.connections: list[dict[str, object]] = []
++        self.requests: list[bytes] = []
++
++    async def open_connection(
++        self,
++        ip: str,
++        port: int,
++        server_hostname: str,
++        connect_timeout: float,
++    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
++        idx = min(len(self.connections), len(self._responses) - 1)
++        payload = self._responses[idx]
++        self.connections.append(
++            {
++                "ip": ip,
++                "port": port,
++                "server_hostname": server_hostname,
++                "connect_timeout": connect_timeout,
++            }
++        )
++
++        reader = asyncio.StreamReader()
++        reader.feed_data(payload)
++        reader.feed_eof()
++
++        captured = bytearray()
++        writer = MagicMock()
++        writer.write = MagicMock(side_effect=captured.extend)
++
++        async def _drain() -> None:
++            self.requests.append(bytes(captured))
++
++        async def _wait_closed() -> None:
++            return None
++
++        writer.drain = _drain
++        writer.close = MagicMock()
++        writer.wait_closed = _wait_closed
++        return reader, writer
++
++
++class _PrincipalResolverStub:
++    def __init__(self, principal: PrincipalContext | None) -> None:
++        self.principal = principal
++        self.calls = 0
++
++    async def resolve(self, _request: object) -> PrincipalContext | None:
++        self.calls += 1
++        return self.principal
++
++
++@pytest.fixture
++def keys() -> KeyMaterial:
++    """Provide static test KeyMaterial for HMAC verification."""
++    return KeyMaterial(
++        master_kek=b"K" * 32,
++        auth_pepper=b"P" * 32,
++        session_hmac_key=b"S" * 32,
++        master_kek_kid="kan583-kek",
++    )
++
++
++@pytest.fixture
++def user_principal() -> PrincipalContext:
++    """Provide standard authenticated PrincipalContext."""
++    return PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        token_scopes=("session",),
++    )
++
++
++def _jpeg_200_response(body: bytes = VALID_JPEG_BYTES) -> bytes:
++    return (
++        b"HTTP/1.1 200 OK\r\n"
++        b"Content-Type: image/jpeg\r\n"
++        b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
++    )
++
++
++@pytest.mark.asyncio
++async def test_kan583_dual_auth_unsigned_authenticated_and_signed_unauthenticated(
++    keys: KeyMaterial,
++    user_principal: PrincipalContext,
++) -> None:
++    """Verify authenticated unsigned ?u=... returns 200 and unauthenticated fails 401."""
++    resolver = _ResolverStub()
++    transport = _MultiHopTransport([_jpeg_200_response(), _jpeg_200_response()])
++    service = MediaProxyService(
++        resolver=resolver,
++        client=PinnedTlsMediaClient(transport=transport, resolver=resolver),
++    )
++
++    settings = Settings(deployment_mode="standalone", public_base_url="http://localhost:8080")
++    app = create_app(settings)
++    app.state.key_material = keys
++    principal_stub = _PrincipalResolverStub(user_principal)
++    app.state.principal_resolver = principal_stub
++    app.state.media_proxy_service = service
++    app.state.rate_limiter = ValkeyRateLimiter(FakeValkey())
++
++    raw_url = "https://git.example.com/ThumbsUp-HQ/kanban/raw/branch/main/meatloaf-rookie-card.jpg"
++    asgi = httpx.ASGITransport(app=app)
++
++    async with httpx.AsyncClient(transport=asgi, base_url="http://testserver") as client:
++        # 1. Authenticated session WITHOUT sig/exp -> 200 OK (zero 422!)
++        resp_auth = await client.get("/api/v1/media-proxy", params={"u": raw_url})
++        assert resp_auth.status_code == 200
++        assert resp_auth.headers["content-type"] == "image/jpeg"
++        assert resp_auth.content == VALID_JPEG_BYTES
++        assert principal_stub.calls == 1
++
++        # 2. Unauthenticated caller WITHOUT sig/exp -> 401 AUTHENTICATION_REQUIRED, zero DNS calls
++        before_dns = len(resolver.calls)
++        app.state.principal_resolver = _PrincipalResolverStub(None)
++        resp_unauth = await client.get("/api/v1/media-proxy", params={"u": raw_url})
++        assert resp_unauth.status_code == 401
++        assert resp_unauth.json()["code"] == "AUTHENTICATION_REQUIRED"
++        assert len(resolver.calls) == before_dns
++
++        # 3. Unauthenticated caller WITH invalid/partial sig -> 403 INVALID_SIGNATURE
++        resp_partial_exp = await client.get(
++            "/api/v1/media-proxy", params={"u": raw_url, "exp": "1999999999"}
++        )
++        assert resp_partial_exp.status_code == 403
++        assert resp_partial_exp.json()["code"] == "INVALID_SIGNATURE"
++        assert len(resolver.calls) == before_dns
++
++        # 4. Unauthenticated caller WITH valid (sig, exp) -> 200 OK
++        signed_url = sign_media_proxy_url(raw_url, keys)
++        resp_signed = await client.get(signed_url)
++        assert resp_signed.status_code == 200
++        assert resp_signed.content == VALID_JPEG_BYTES
++
++
++@pytest.mark.asyncio
++async def test_kan583_mfa_pending_and_default_service_instantiation(
++    keys: KeyMaterial,
++) -> None:
++    """Verify mfa_pending principal is rejected on unsigned media-proxy but allowed when signed."""
++    mfa_principal = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        token_scopes=("session",),
++        mfa_pending=True,
++    )
++    settings = Settings(deployment_mode="standalone", public_base_url="http://localhost:8080")
++    app = create_app(settings)
++    app.state.key_material = keys
++    app.state.principal_resolver = _PrincipalResolverStub(mfa_principal)
++    app.state.rate_limiter = ValkeyRateLimiter(FakeValkey())
++
++    raw_url = "https://cdn.example.com/photo.jpg"
++    asgi = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=asgi, base_url="http://testserver") as client:
++        resp_unsigned = await client.get("/api/v1/media-proxy", params={"u": raw_url})
++        assert resp_unsigned.status_code == 401
++        assert resp_unsigned.json()["code"] == "MFA_REQUIRED"
++
++        with patch.object(
++            MediaProxyService,
++            "fetch_proxy_media",
++            new=AsyncMock(return_value=("image/jpeg", VALID_JPEG_BYTES, {})),
++        ):
++            signed_url = sign_media_proxy_url(raw_url, keys)
++            resp_signed = await client.get(signed_url)
++            assert resp_signed.status_code == 200
++
++
++@pytest.mark.asyncio
++async def test_get_optional_principal_boundary_and_allow_mfa_flags() -> None:
++    """Exercise get_optional_principal allow_mfa_pending and credential_boundary branches."""
++    boundary_mock = MagicMock()
++    principal = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        token_scopes=("session",),
++        mfa_pending=True,
++        credential_boundary=boundary_mock,
++    )
++
++    def _endpoint() -> None:
++        return None
++
++    _endpoint.allow_mfa_pending = True  # type: ignore[attr-defined]
++
++    req = MagicMock()
++    req.state = MagicMock()
++    req.state.optional_principal_resolved = False
++    req.state.allow_mfa_pending = False
++    req.scope = {"endpoint": _endpoint}
++    req.app.state.principal_resolver = _PrincipalResolverStub(principal)
++
++    resolved = await get_optional_principal(req)
++    assert resolved is principal
++    boundary_mock.validate_request.assert_called_once_with(req, principal.workspace_id)
++
++
++@pytest.mark.asyncio
++async def test_kan583_bounded_redirects_and_per_hop_sni_ssrf_pinning() -> None:
++    """Verify <=3 redirects (301/302/303/307/308) re-pin DNS+SNI per hop and >3 hops fail 502."""
++    ip_hop0 = ipaddress.ip_address("93.184.216.34")
++    ip_hop1 = ipaddress.ip_address("93.184.216.35")
++    ip_hop2 = ipaddress.ip_address("198.51.100.10")
++    ip_cdn = ipaddress.ip_address("1.1.1.1")
++
++    resolver = _ResolverStub(
++        host_map={
++            "git.example.com": [ip_hop0],
++            "mirror.example.org": [ip_hop1],
++            "cdn.example.net": [ip_cdn],
++            "blocked-redir.example.org": [ip_hop2],
++        }
++    )
++
++    responses_3_hops = [
++        (
++            b"HTTP/1.1 301 Moved Permanently\r\n"
++            b"Location: /ThumbsUp-HQ/kanban/raw/branch/main/card.jpg\r\n\r\n"
++        ),
++        (
++            b"HTTP/1.1 302 Found\r\n"
++            b"Location: https://mirror.example.org/assets/card.jpg?raw=1\r\n\r\n"
++        ),
++        (
++            b"HTTP/1.1 308 Permanent Redirect\r\n"
++            b"Location: https://cdn.example.net/final/card.jpg\r\n\r\n"
++        ),
++        _jpeg_200_response(),
++    ]
++    transport = _MultiHopTransport(responses_3_hops)
++    service = MediaProxyService(resolver=resolver, transport=transport)
++
++    ctype, data, _ = await service.fetch_proxy_media(
++        "https://git.example.com/AI/thumbs-up-kanban/raw/branch/main/card.jpg"
++    )
++    assert ctype == "image/jpeg"
++    assert data == VALID_JPEG_BYTES
++
++    assert resolver.calls == [
++        "git.example.com",
++        "git.example.com",
++        "mirror.example.org",
++        "cdn.example.net",
++    ]
++    assert [c["ip"] for c in transport.connections] == [
++        "93.184.216.34",
++        "93.184.216.34",
++        "93.184.216.35",
++        "1.1.1.1",
++    ]
++    assert [c["server_hostname"] for c in transport.connections] == [
++        "git.example.com",
++        "git.example.com",
++        "mirror.example.org",
++        "cdn.example.net",
++    ]
++    assert b"GET /ThumbsUp-HQ/kanban/raw/branch/main/card.jpg HTTP/1.1" in transport.requests[1]
++    assert b"Host: mirror.example.org\r\n" in transport.requests[2]
++    assert b"Host: cdn.example.net\r\n" in transport.requests[3]
++    for req_wire in transport.requests:
++        assert b"Cookie:" not in req_wire
++        assert b"Authorization:" not in req_wire
++
++    transport_303_307 = _MultiHopTransport(
++        [
++            b"HTTP/1.1 303 See Other\r\nLocation: /step2.jpg\r\n\r\n",
++            b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /step3.jpg\r\n\r\n",
++            _jpeg_200_response(),
++        ]
++    )
++    service_303 = MediaProxyService(resolver=resolver, transport=transport_303_307)
++    ctype2, _, _ = await service_303.fetch_proxy_media("https://git.example.com/step1.jpg")
++    assert ctype2 == "image/jpeg"
++
++    transport_4_hops = _MultiHopTransport(
++        [
++            b"HTTP/1.1 302 Found\r\nLocation: /hop1.jpg\r\n\r\n",
++            b"HTTP/1.1 302 Found\r\nLocation: /hop2.jpg\r\n\r\n",
++            b"HTTP/1.1 302 Found\r\nLocation: /hop3.jpg\r\n\r\n",
++            b"HTTP/1.1 302 Found\r\nLocation: /hop4.jpg\r\n\r\n",
++        ]
++    )
++    service_loop = MediaProxyService(resolver=resolver, transport=transport_4_hops)
++    with pytest.raises(ProblemException) as exc_loop:
++        await service_loop.fetch_proxy_media("https://git.example.com/start.jpg")
++    assert exc_loop.value.status == 502
++    assert exc_loop.value.code == "MEDIA_REDIRECT_BLOCKED"
++    assert len(transport_4_hops.connections) == 4
++
++    transport_ssrf_hop = _MultiHopTransport(
++        [
++            b"HTTP/1.1 302 Found\r\nLocation: https://blocked-redir.example.org/x.jpg\r\n\r\n",
++            _jpeg_200_response(),
++        ]
++    )
++    service_ssrf_hop = MediaProxyService(resolver=resolver, transport=transport_ssrf_hop)
++    with pytest.raises(ProblemException) as exc_ssrf:
++        await service_ssrf_hop.fetch_proxy_media("https://git.example.com/start.jpg")
++    assert exc_ssrf.value.status == 403
++    assert exc_ssrf.value.code == "MEDIA_HOST_BLOCKED"
++    assert len(transport_ssrf_hop.connections) == 1
++
++    transport_304 = _MultiHopTransport([b"HTTP/1.1 304 Not Modified\r\n\r\n"])
++    service_304 = MediaProxyService(resolver=resolver, transport=transport_304)
++    with pytest.raises(ProblemException) as exc_304:
++        await service_304.fetch_proxy_media("https://git.example.com/cached.jpg")
++    assert exc_304.value.status == 502
++    assert exc_304.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++
++def test_kan583_redirect_target_validation_edge_cases() -> None:
++    """Exercise all defensive error branches in _resolve_and_validate_redirect_target."""
++    origin = _HopTarget(scheme="https", host="git.example.com", port=443, path_and_query="/a.jpg")
++
++    for bad_loc in ("", "   ", "https://git.example.com/b.jpg\r\nX-Injected: 1"):
++        with pytest.raises(ProblemException) as exc:
++            _resolve_and_validate_redirect_target(origin, bad_loc)
++        assert exc.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    with pytest.raises(ProblemException) as exc_len:
++        _resolve_and_validate_redirect_target(origin, "/" + ("x" * 2050))
++    assert exc_len.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    with pytest.raises(ProblemException) as exc_port_parse:
++        _resolve_and_validate_redirect_target(origin, "https://git.example.com:badport/a.jpg")
++    assert exc_port_parse.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    with pytest.raises(ProblemException) as exc_scheme:
++        _resolve_and_validate_redirect_target(origin, "ftp://git.example.com/a.jpg")
++    assert exc_scheme.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    with pytest.raises(ProblemException) as exc_host:
++        _resolve_and_validate_redirect_target(origin, f"https://{'a' * 255}/a.jpg")
++    assert exc_host.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    for cred_or_frag in (
++        "https://user:secret@git.example.com/a.jpg",
++        "https://git.example.com/a.jpg#frag",
++    ):
++        with pytest.raises(ProblemException) as exc_cf:
++            _resolve_and_validate_redirect_target(origin, cred_or_frag)
++        assert exc_cf.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    with pytest.raises(ProblemException) as exc_downgrade:
++        _resolve_and_validate_redirect_target(origin, "http://internal.lan/a.jpg")
++    assert exc_downgrade.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    allowed_hop = _resolve_and_validate_redirect_target(
++        origin,
++        "http://git.adamoutler.com:3000/img.jpg?raw=1",
++        allowed_hosts=frozenset({"git.adamoutler.com"}),
++    )
++    assert allowed_hop.scheme == "http"
++    assert allowed_hop.port == 3000
++    assert allowed_hop.host_header == "git.adamoutler.com:3000"
++    assert allowed_hop.canonical_url == "http://git.adamoutler.com:3000/img.jpg?raw=1"
++
++    with pytest.raises(ProblemException) as exc_nonstd:
++        _resolve_and_validate_redirect_target(origin, "https://git.example.com:8443/a.jpg")
++    assert exc_nonstd.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    with pytest.raises(ProblemException) as exc_imds:
++        _resolve_and_validate_redirect_target(origin, "https://169.254.169.254/latest/meta-data/")
++    assert exc_imds.value.status == 403
++    assert exc_imds.value.code == "MEDIA_HOST_BLOCKED"
++
++    pub_ip_hop = _resolve_and_validate_redirect_target(origin, "https://93.184.216.34/a.jpg")
++    assert pub_ip_hop.host == "93.184.216.34"
++
++
++def test_kan583_allowed_hosts_settings_and_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify KANBAN_MEDIA_PROXY_ALLOWED_HOSTS parsing across CSV, JSON, and sequences."""
++    raw_csv = "Git.AdamOutler.com., forgejo.internal , *.bad.wildcard, 192.168.1.107, bad:port"
++    s_csv = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": raw_csv,
++        }
++    )
++    assert s_csv.media_proxy_allowed_hosts == frozenset({"git.adamoutler.com", "forgejo.internal"})
++    assert get_media_proxy_allowed_hosts(s_csv) == frozenset(
++        {"git.adamoutler.com", "forgejo.internal"}
++    )
++
++    s_json = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": '["Git.AdamOutler.com.", "gitea.lan"]',
++        }
++    )
++    assert s_json.media_proxy_allowed_hosts == frozenset({"git.adamoutler.com", "gitea.lan"})
++
++    s_bad_json = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": "[not-valid-json, git.lan",
++        }
++    )
++    assert s_bad_json.media_proxy_allowed_hosts == frozenset({"git.lan"})
++
++    s_seq = Settings(
++        deployment_mode="standalone",
++        public_base_url="http://localhost:8080",
++        media_proxy_allowed_hosts=frozenset({"git.adamoutler.com"}),
++    )
++    assert s_seq.media_proxy_allowed_hosts == frozenset({"git.adamoutler.com"})
++
++    assert normalize_allowed_hosts(None) == frozenset()
++    assert normalize_allowed_hosts("   ") == frozenset()
++    assert normalize_allowed_hosts('{"not": "list"}') == frozenset()
++    assert normalize_allowed_hosts('["Git.AdamOutler.com.", "forgejo.lan"]') == frozenset(
++        {"git.adamoutler.com", "forgejo.lan"}
++    )
++    assert normalize_allowed_hosts("[broken, git.lan") == frozenset({"git.lan"})
++    assert normalize_allowed_hosts(["git.adamoutler.com", "192.168.1.1", "*.wild"]) == frozenset(
++        {"git.adamoutler.com"}
++    )
++    assert is_media_host_allowlisted("", frozenset({"git.adamoutler.com"})) is False
++    assert is_media_host_allowlisted("...", frozenset({"git.adamoutler.com"})) is False
++    assert is_media_host_allowlisted("[]", frozenset({"git.adamoutler.com"})) is False
++    assert is_media_host_allowlisted("192.168.1.107", frozenset({"git.adamoutler.com"})) is False
++    assert is_allowed_split_horizon_ip("93.184.216.34") is True
++
++    s_empty = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": "",
++        }
++    )
++    assert s_empty.media_proxy_allowed_hosts == frozenset()
++    s_none = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": None,
++        }
++    )
++    assert s_none.media_proxy_allowed_hosts == frozenset()
++
++    monkeypatch.delenv("KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", raising=False)
++    monkeypatch.delenv("KB_MEDIA_PROXY_ALLOWED_HOSTS", raising=False)
++    assert isinstance(get_media_proxy_allowed_hosts(), frozenset)
++
++    monkeypatch.setenv("KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "git.adamoutler.com")
++    assert get_media_proxy_allowed_hosts() == frozenset({"git.adamoutler.com"})
++    assert is_media_host_allowlisted("GIT.ADAMOUTLER.COM.") is True
++    assert is_media_host_allowlisted("sub.git.adamoutler.com") is False
++
++    parsed_internal = validate_external_image_url("http://git.adamoutler.com:3000/repo/img.jpg")
++    assert parsed_internal.hostname == "git.adamoutler.com"
++    assert parsed_internal.port == 3000
++
++    with pytest.raises(ProblemException) as exc_bad_port:
++        validate_external_image_url("https://git.adamoutler.com:99999/repo/img.jpg")
++    assert exc_bad_port.value.code == "INVALID_MEDIA_URL"
++
++
++@pytest.mark.asyncio
++async def test_kan583_split_horizon_resolution_and_ssrf_blocks(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify allowlisted hosts permit RFC1918/ULA while keeping loopback/IMDS blocked."""
++    monkeypatch.setenv("KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "git.adamoutler.com")
++
++    for lan_ip in ("192.168.1.107", "10.10.20.5", "172.20.0.9", "100.90.1.2", "fd00::1234"):
++        assert is_allowed_split_horizon_ip(lan_ip) is True
++        resolver_ok = _ResolverStub(default_records=[ipaddress.ip_address(lan_ip)])
++        pinned = await resolve_and_select_pinned_ip("git.adamoutler.com", resolver=resolver_ok)
++        assert str(pinned) == lan_ip
++
++        with pytest.raises(ProblemException) as exc_other:
++            await resolve_and_select_pinned_ip("untrusted.internal.lan", resolver=resolver_ok)
++        assert exc_other.value.status == 403
++        assert exc_other.value.code == "MEDIA_HOST_BLOCKED"
++
++    assert is_allowed_split_horizon_ip("not-an-ip") is False
++    for forbidden_ip in (
++        "127.0.0.1",
++        "::1",
++        "::ffff:127.0.0.1",
++        "0.0.0.0",  # noqa: S104
++        "::",
++        "169.254.169.254",
++        "fe80::1",
++        "::ffff:169.254.169.254",
++        "64:ff9b::a9fe:a9fe",
++        "224.0.0.1",
++        "255.255.255.255",
++    ):
++        assert is_allowed_split_horizon_ip(forbidden_ip) is False
++        resolver_bad = _ResolverStub(default_records=[ipaddress.ip_address(forbidden_ip)])
++        with pytest.raises(ProblemException) as exc_forbid:
++            await resolve_and_select_pinned_ip("git.adamoutler.com", resolver=resolver_bad)
++        assert exc_forbid.value.status == 403
++        assert exc_forbid.value.code == "MEDIA_HOST_BLOCKED"
++
++    empty_res = _ResolverStub(default_records=[])
++    with pytest.raises(ProblemException) as exc_empty:
++        await resolve_and_select_pinned_ip("git.adamoutler.com", resolver=empty_res)
++    assert exc_empty.value.code == "MEDIA_HOST_BLOCKED"
++
++    class _TimeoutResolver:
++        async def resolve(self, _h: str) -> Sequence[IPv4Address]:
++            await asyncio.sleep(0.2)
++            return []
++
++    with pytest.raises(ProblemException) as exc_to:
++        await resolve_and_select_pinned_ip(
++            "git.adamoutler.com", resolver=_TimeoutResolver(), timeout=0.02
++        )
++    assert exc_to.value.code == "MEDIA_HOST_BLOCKED"
++
++    class _BoomResolver:
++        async def resolve(self, _h: str) -> Sequence[IPv4Address]:
++            msg = "resolver exploded"
++            raise RuntimeError(msg)
++
++    with pytest.raises(ProblemException) as exc_boom:
++        await resolve_and_select_pinned_ip("git.adamoutler.com", resolver=_BoomResolver())
++    assert exc_boom.value.code == "MEDIA_HOST_BLOCKED"
++
++    class _ProblemResolver:
++        async def resolve(self, _h: str) -> Sequence[IPv4Address]:
++            raise ProblemException(
++                code="MEDIA_HOST_BLOCKED",
++                status=403,
++                title="Media Host Blocked",
++                detail="gaierror",
++            )
++
++    with pytest.raises(ProblemException) as exc_prob:
++        await resolve_and_select_pinned_ip("git.adamoutler.com", resolver=_ProblemResolver())
++    assert exc_prob.value.code == "MEDIA_HOST_BLOCKED"
++
++
++@pytest.mark.asyncio
++async def test_kan583_plain_http_transport_and_connect_failure() -> None:
++    """Verify plain HTTP connection path for allowlisted hosts and 502 on connect failure."""
++    client = PinnedTlsMediaClient(transport=DefaultPinnedConnectionTransport())
++    reader = asyncio.StreamReader()
++    reader.feed_data(_jpeg_200_response())
++    reader.feed_eof()
++    writer = MagicMock()
++    writer.write = MagicMock()
++    writer.drain = AsyncMock()
++    writer.close = MagicMock()
++    writer.wait_closed = AsyncMock()
++
++    opts = MediaFetchOptions(
++        scheme="http",
++        port=3000,
++        allowed_hosts=frozenset({"git.adamoutler.com"}),
++    )
++
++    mock_conn = AsyncMock(return_value=(reader, writer))
++    with patch("asyncio.open_connection", new=mock_conn) as mock_open:
++        ctype, body = await client.fetch_media(
++            ipaddress.ip_address("192.168.1.107"),
++            "git.adamoutler.com",
++            "/card.jpg",
++            options=opts,
++        )
++        assert ctype == "image/jpeg"
++        assert body == VALID_JPEG_BYTES
++        mock_open.assert_awaited_once_with(host="192.168.1.107", port=3000)
++
++    with (
++        patch("asyncio.open_connection", new=AsyncMock(side_effect=OSError("Connection refused"))),
++        pytest.raises(ProblemException) as exc_conn,
++    ):
++        await client.fetch_media(
++            ipaddress.ip_address("192.168.1.107"),
++            "git.adamoutler.com",
++            "/card.jpg",
++            options=opts,
++        )
++    assert exc_conn.value.status == 502
++    assert exc_conn.value.code == "MEDIA_UPSTREAM_ERROR"
++
++
++@pytest.mark.asyncio
++async def test_kan583_settings_and_deps_branch_parity() -> None:
++    """Exercise remaining branches in Settings and deps.py for >=95% touched-file coverage."""
++    # Settings cleartext hosts & URL/origin validators
++    s1 = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "standalone_cleartext_hosts": '["dev.local"]',
++        }
++    )
++    assert "dev.local" in s1.standalone_cleartext_hosts
++    assert s1.effective_origin == "http://localhost:8080"
++
++    s2 = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "standalone_cleartext_hosts": "[bad-json",
++        }
++    )
++    assert "localhost" in s2.standalone_cleartext_hosts
++
++    s3 = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "standalone_cleartext_hosts": ("lan.local",),
++        }
++    )
++    assert "lan.local" in s3.standalone_cleartext_hosts
++
++    s4 = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "standalone_cleartext_hosts": 123,
++        }
++    )
++    assert "localhost" in s4.standalone_cleartext_hosts
++
++    for bad_cfg in (
++        {
++            "deployment_mode": "standalone",
++            "block_cleartext_http": True,
++            "public_base_url": "http://192.168.1.50:8080",
++        },
++        {"deployment_mode": "production", "public_base_url": "http://kanban.example"},
++        {
++            "deployment_mode": "standalone",
++            "block_cleartext_http": True,
++            "public_base_url": "https://kanban.example",
++            "public_origin": "http://192.168.1.50:8080",
++        },
++        {
++            "deployment_mode": "production",
++            "public_base_url": "https://kanban.example",
++            "public_origin": "ftp://kanban.example",
++        },
++    ):
++        with pytest.raises(ValueError, match=r".+"):
++            Settings.model_validate(bad_cfg)
++
++    # PrincipalContext & deps helpers
++    uid = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    assert PrincipalContext(uid, ws_id, principal_type="AGENT").is_agent_or_mcp_caller is True
++    assert PrincipalContext(uid, ws_id, agent_principal_id=uid).is_agent_or_mcp_caller is True
++    assert PrincipalContext(uid, ws_id, is_mcp_credential=True).is_agent_or_mcp_caller is True
++    assert PrincipalContext(uid, ws_id, token_scopes=("agent:read",)).is_agent_or_mcp_caller is True
++    assert PrincipalContext(uid, ws_id, token_scopes=("session",)).is_agent_or_mcp_caller is False
++
++    req_mfa = MagicMock()
++    req_mfa.state = MagicMock()
++    req_mfa.state.allow_mfa_pending = False
++    req_mfa.scope = {"endpoint": None}
++    req_mfa.url.path = "/api/v1/projects"
++    req_mfa.app.state.principal_resolver = _PrincipalResolverStub(
++        PrincipalContext(uid, ws_id, mfa_pending=True)
++    )
++    with pytest.raises(ProblemException) as exc_mfa:
++        await get_principal(req_mfa)
++    assert exc_mfa.value.code == "MFA_REQUIRED"
++
++    req_settings = MagicMock()
++    req_settings.app.state.settings = s1
++    assert get_dep_settings(req_settings) is s1
++    req_settings.app.state.settings = None
++    assert isinstance(get_dep_settings(req_settings), Settings)
++
++    # get_rls_session slug lookup branch
++    resolved_ws = uuid.uuid4()
++    mock_db_session = AsyncMock()
++    mock_result = MagicMock()
++    mock_result.scalar_one_or_none.return_value = resolved_ws
++    mock_db_session.execute = AsyncMock(return_value=mock_result)
++
++    class _FakeFactory:
++        def session(self, _ctx: object) -> MagicMock:
++            cm = MagicMock()
++            cm.__aenter__ = AsyncMock(return_value=mock_db_session)
++            cm.__aexit__ = AsyncMock(return_value=False)
++            return cm
++
++    req_rls = MagicMock()
++    req_rls.app.state.session_factory = _FakeFactory()
++    req_rls.headers = {"x-kb-scope-workspace": "general"}
++    sessions = [
++        s
++        async for s in get_rls_session(
++            req_rls, PrincipalContext(uid, ws_id, user_access_hash=b"x" * 32)
++        )
++    ]
++    assert sessions == [mock_db_session]
+diff --git a/kanban/tests/media_proxy/test_media_proxy_api.py b/kanban/tests/media_proxy/test_media_proxy_api.py
+index 03ff9ea9..e459e02f 100644
+--- a/kanban/tests/media_proxy/test_media_proxy_api.py
++++ b/kanban/tests/media_proxy/test_media_proxy_api.py
+@@ -434,11 +434,17 @@ async def test_case_9_air_gap_mode_and_rate_limit(
+         assert resolver.call_count == 0
+         assert transport.connect_count == 0
+ 
+-        # Step 2: Unauthenticated request returns 401 AUTHENTICATION_REQUIRED
++        # Step 2: Unauthenticated unsigned request returns 401 AUTHENTICATION_REQUIRED,
++        # while unauthenticated HMAC-signed request is permitted (KAN-583).
+         app.state.principal_resolver = _TestPrincipalResolver(None)
+-        res_unauth = await client.get(signed_path)
+-        assert res_unauth.status_code == 401
+-        assert res_unauth.json()["code"] == "AUTHENTICATION_REQUIRED"
++        res_unauth_unsigned = await client.get(
++            "/api/v1/media-proxy?u=https%3A%2F%2Fimg.example.com%2Fdiagram.png"
++        )
++        assert res_unauth_unsigned.status_code == 401
++        assert res_unauth_unsigned.json()["code"] == "AUTHENTICATION_REQUIRED"
++
++        res_unauth_signed = await client.get(signed_path)
++        assert res_unauth_signed.status_code == 200
+ 
+         # Restore auth for rate limit testing
+         app.state.principal_resolver = _TestPrincipalResolver(auth_principal)
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index e5a07852..961f6618 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -2,9 +2,9 @@
+   "openapi": "3.1.0",
+   "info": {
+     "title": "\ud83d\udc4dkanban API",
+-    "version": "0.2.2469",
+-    "x-build-commit": "cb3123276a6d",
+-    "x-openapi-bundle-hash": "66fe3c69609936e6fc0d9d0a060fbe1cd45614b74a33b900cdedf1916c303b85"
++    "version": "0.2.2473",
++    "x-build-commit": "af443a16745b",
++    "x-openapi-bundle-hash": "cb843ed95ac5c6656675d85f050ab8d89e8ca97fd64764fab2c866f7c4d004bf"
+   },
+   "paths": {
+     "/api/v1/healthz": {
+@@ -40,7 +40,7 @@
+           "media-proxy"
+         ],
+         "summary": "Cookieless SSRF-defended external media proxy",
+-        "description": "Retrieve external Markdown image over DNS-pinned cookieless socket.\n\nRequires authenticated principal and enforces MEDIA_PROXY_PRINCIPAL rate limits.\nValidates HMAC signature and expiration before URL parsing or DNS lookup.",
++        "description": "Retrieve external Markdown image over DNS-pinned cookieless socket.\n\nPermits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer\nprincipal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers\nwithout valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.",
+         "operationId": "get_media_proxy_api_v1_media_proxy_get",
+         "parameters": [
+           {
+@@ -57,13 +57,20 @@
+           {
+             "name": "sig",
+             "in": "query",
+-            "required": true,
++            "required": false,
+             "schema": {
+-              "type": "string",
+-              "description": "HMAC-SHA256 signature for media URL",
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "description": "Optional HMAC-SHA256 signature for media URL",
+               "title": "Sig"
+             },
+-            "description": "HMAC-SHA256 signature for media URL"
++            "description": "Optional HMAC-SHA256 signature for media URL"
+           },
+           {
+             "name": "exp",
+@@ -78,10 +85,10 @@
+                   "type": "null"
+                 }
+               ],
+-              "description": "Expiration timestamp (UNIX epoch seconds)",
++              "description": "Optional expiration timestamp (UNIX epoch seconds)",
+               "title": "Exp"
+             },
+-            "description": "Expiration timestamp (UNIX epoch seconds)"
++            "description": "Optional expiration timestamp (UNIX epoch seconds)"
+           }
+         ],
+         "responses": {
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index 8ade0853..e30cb6a1 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -36,8 +36,9 @@ export interface paths {
+          * Cookieless SSRF-defended external media proxy
+          * @description Retrieve external Markdown image over DNS-pinned cookieless socket.
+          *
+-         *     Requires authenticated principal and enforces MEDIA_PROXY_PRINCIPAL rate limits.
+-         *     Validates HMAC signature and expiration before URL parsing or DNS lookup.
++         *     Permits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer
++         *     principal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers
++         *     without valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.
+          */
+         get: operations["get_media_proxy_api_v1_media_proxy_get"];
+         put?: never;
+@@ -17787,9 +17788,9 @@ export interface operations {
+             query: {
+                 /** @description Target external HTTPS image URL */
+                 u: string;
+-                /** @description HMAC-SHA256 signature for media URL */
+-                sig: string;
+-                /** @description Expiration timestamp (UNIX epoch seconds) */
++                /** @description Optional HMAC-SHA256 signature for media URL */
++                sig?: string | null;
++                /** @description Optional expiration timestamp (UNIX epoch seconds) */
+                 exp?: number | null;
+             };
+             header?: never;
+diff --git a/kanban/web/src/editor/media/MediaViewport.css b/kanban/web/src/editor/media/MediaViewport.css
+index 635436e0..4837c5fd 100644
+--- a/kanban/web/src/editor/media/MediaViewport.css
++++ b/kanban/web/src/editor/media/MediaViewport.css
+@@ -27,6 +27,11 @@
+   background-color: transparent;
+ }
+ 
++.media-viewport--error {
++  touch-action: auto;
++  user-select: text;
++}
++
+ /* Canvas Area */
+ .media-viewport__canvas {
+   position: relative;
+@@ -45,6 +50,11 @@
+   cursor: grabbing;
+ }
+ 
++.media-viewport__canvas--error,
++.media-viewport__canvas--error:active {
++  cursor: default;
++}
++
+ /* Image Element */
+ .media-viewport__img {
+   max-width: 100%;
+@@ -115,9 +125,11 @@
+   transform: translateX(-50%);
+   display: flex;
+   align-items: center;
+-  flex-wrap: wrap;
++  flex-wrap: nowrap;
+   justify-content: center;
++  width: max-content;
+   max-width: calc(100% - 24px);
++  overflow-x: auto;
+   gap: 6px;
+   padding: 4px 8px;
+   background-color: var(--bg-surface-raised);
+@@ -305,5 +317,8 @@
+ 
+ .media-viewport__error-download {
+   text-decoration: none;
+-  padding: 4px 10px;
++  padding: 6px 12px;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  background-color: var(--bg-surface-raised);
+ }
+diff --git a/kanban/web/src/editor/media/MediaViewport.test.tsx b/kanban/web/src/editor/media/MediaViewport.test.tsx
+index 93e1d554..0462d191 100644
+--- a/kanban/web/src/editor/media/MediaViewport.test.tsx
++++ b/kanban/web/src/editor/media/MediaViewport.test.tsx
+@@ -5,7 +5,11 @@
+ import React from 'react';
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+-import { MediaViewport } from './MediaViewport';
++import {
++  MediaViewport,
++  deriveSafeMediaFilename,
++  unwrapMediaProxyTarget,
++} from './MediaViewport';
+ 
+ describe('MediaViewport & Lightbox Components', () => {
+   const SAMPLE_BLOB = 'blob:http://localhost:3000/sample-diagram-uuid';
+@@ -535,7 +539,137 @@ describe('MediaViewport & Lightbox Components', () => {
+ 
+     const fallback = screen.getByTestId('test-err-error');
+     expect(fallback.textContent).toContain('Unable to render media preview');
++    expect(screen.queryByTestId('test-err-controls')).toBeNull();
+     const dlLink = screen.getByTestId('test-err-error-download');
+     expect(dlLink.getAttribute('href')).toBe('/api/v1/attachments/broken_svg?download=1');
++    expect(dlLink.getAttribute('download')).toBe('diagram.svg');
++  });
++
++  it('KAN-583: unwraps /api/v1/media-proxy?u=... filenames and falls back to media.svg only when appropriate', () => {
++    const rawExternal =
++      'https://git.adamoutler.com/ThumbsUp-HQ/kanban/raw/branch/main/docs/meatloaf-rookie-card.jpg';
++    const proxied = `/api/v1/media-proxy?u=${encodeURIComponent(rawExternal)}`;
++
++    expect(unwrapMediaProxyTarget(proxied)).toBe(rawExternal);
++    expect(unwrapMediaProxyTarget('/api/v1/media-proxy?u=http%3A%2F%2Finternal.lan%2Fa.png')).toBe(
++      'http://internal.lan/a.png',
++    );
++    expect(unwrapMediaProxyTarget('/api/v1/media-proxy?u=javascript:alert(1)')).toBe(
++      '/api/v1/media-proxy?u=javascript:alert(1)',
++    );
++    expect(unwrapMediaProxyTarget('/api/v1/media-proxy?sig=only')).toBe(
++      '/api/v1/media-proxy?sig=only',
++    );
++    expect(unwrapMediaProxyTarget('http://[::1]:bad_port/api/v1/media-proxy?u=x')).toBe(
++      'http://[::1]:bad_port/api/v1/media-proxy?u=x',
++    );
++
++    expect(deriveSafeMediaFilename(proxied)).toBe('meatloaf-rookie-card.jpg');
++    expect(deriveSafeMediaFilename('https://cdn.example.com/my%20photo.png')).toBe('my_photo.png');
++    expect(deriveSafeMediaFilename('https://cdn.example.com/bad%ZZname.webp')).toBe(
++      'bad_ZZname.webp',
++    );
++    expect(deriveSafeMediaFilename(proxied, 'custom-card.jpg')).toBe('custom-card.jpg');
++    expect(deriveSafeMediaFilename(proxied, '...')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('blob:http://localhost/uuid')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('data:image/png;base64,AAAA')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('<svg viewBox="0 0 1 1"></svg>')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('<?xml version="1.0"?><svg/>')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('attachment://att_1234')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('https://cdn.example.com/')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('https://cdn.example.com/extensionless-id')).toBe('media.svg');
++    expect(deriveSafeMediaFilename('http://[::1]:bad_port/file.png')).toBe('media.svg');
++  });
++
++  it('KAN-583: hides controls & lightbox on external error, links to originalUrl with _blank, and guards pointer/wheel', () => {
++    const externalUrl =
++      'https://git.adamoutler.com/ThumbsUp-HQ/kanban/raw/branch/main/docs/meatloaf-rookie-card.jpg';
++    const preProxied = `/api/v1/media-proxy?u=${encodeURIComponent(externalUrl)}`;
++
++    const { rerender } = render(
++      <MediaViewport
++        src={preProxied}
++        alt="Meatloaf Rookie Card"
++        testId="test-kan583"
++      />,
++    );
++
++    // Before error: download button has meatloaf-rookie-card.jpg, and clicking interactive button inside canvas is guarded
++    const dlBefore = screen.getByTestId('test-kan583-download');
++    expect(dlBefore.getAttribute('download')).toBe('meatloaf-rookie-card.jpg');
++
++    const canvas = screen.getByTestId('test-kan583-canvas');
++    const setCaptureSpy = vi.fn();
++    (canvas as unknown as { setPointerCapture: unknown }).setPointerCapture = setCaptureSpy;
++
++    // Trigger image error
++    fireEvent.error(screen.getByTestId('test-kan583-img'));
++
++    // Controls and lightbox must be completely unmounted
++    expect(screen.queryByTestId('test-kan583-controls')).toBeNull();
++    expect(screen.queryByRole('dialog', { name: /media lightbox/i })).toBeNull();
++
++    // Error fallback links directly to unwrapped originalUrl in a new tab
++    const errLink = screen.getByTestId('test-kan583-error-download');
++    expect(errLink.getAttribute('href')).toBe(externalUrl);
++    expect(errLink.getAttribute('target')).toBe('_blank');
++    expect(errLink.getAttribute('rel')).toBe('noopener noreferrer');
++    expect(errLink.getAttribute('download')).toBeNull();
++    expect(errLink.textContent).toBe('Open meatloaf-rookie-card.jpg');
++
++    // Pointer and wheel events inside error state must NOT capture pointer or open lightbox
++    fireEvent.pointerDown(errLink, { button: 0, clientX: 10, clientY: 10, pointerId: 7 });
++    fireEvent.pointerUp(errLink, { pointerId: 7 });
++    fireEvent.wheel(errLink, { ctrlKey: true, deltaY: -100 });
++    fireEvent.pointerDown(canvas, { button: 0, clientX: 10, clientY: 10, pointerId: 8 });
++    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -100 });
++    expect(setCaptureSpy).not.toHaveBeenCalled();
++    expect(screen.queryByRole('dialog', { name: /media lightbox/i })).toBeNull();
++
++    // Rerendering with a fresh valid src resets error state and restores controls
++    rerender(
++      <MediaViewport
++        src="https://cdn.example.com/recovered.png"
++        alt=""
++        testId="test-kan583"
++      />,
++    );
++    expect(screen.getByTestId('test-kan583-controls')).toBeDefined();
++    expect(screen.getByTestId('test-kan583-download').getAttribute('download')).toBe(
++      'recovered.png',
++    );
++
++    // Also verify pointer/wheel guard on interactive child element when not in error state
++    const dummyBtn = document.createElement('button');
++    canvas.appendChild(dummyBtn);
++    fireEvent.pointerDown(dummyBtn, { button: 0, clientX: 5, clientY: 5, pointerId: 9 });
++    fireEvent.wheel(dummyBtn, { ctrlKey: true, deltaY: -100 });
++    expect(setCaptureSpy).not.toHaveBeenCalled();
++    canvas.removeChild(dummyBtn);
++
++    // Cover blobUrl prop without src, empty props, query-bearing attachment URL, and http:// external fallback
++    rerender(<MediaViewport blobUrl={SAMPLE_BLOB} testId="test-kan583" />);
++    expect(screen.getByTestId('test-kan583-img').getAttribute('src')).toBe(SAMPLE_BLOB);
++
++    rerender(
++      <MediaViewport
++        src="attachment://att_q"
++        resolveAttachmentUrl={(id) => `/api/v1/attachments/${id}?sig=1`}
++        testId="test-kan583"
++      />,
++    );
++    expect(screen.getByTestId('test-kan583-download').getAttribute('href')).toBe(
++      '/api/v1/attachments/q?sig=1&download=1',
++    );
++
++    rerender(<MediaViewport src="http://internal.lan/chart.png" testId="test-kan583" />);
++    fireEvent.error(screen.getByTestId('test-kan583-img'));
++    expect(screen.getByTestId('test-kan583-error-download').getAttribute('href')).toBe(
++      'http://internal.lan/chart.png',
++    );
++
++    rerender(<MediaViewport testId="test-kan583" />);
++    expect(screen.getByTestId('test-kan583-download').getAttribute('download')).toBe('media.svg');
+   });
+ });
+diff --git a/kanban/web/src/editor/media/MediaViewport.tsx b/kanban/web/src/editor/media/MediaViewport.tsx
+index d7c192de..8ca1ee76 100644
+--- a/kanban/web/src/editor/media/MediaViewport.tsx
++++ b/kanban/web/src/editor/media/MediaViewport.tsx
+@@ -38,6 +38,75 @@ const BACKDROP_CYCLE: readonly MediaBackdropKind[] = Object.freeze([
+   'checkerboard',
+ ]);
+ 
++/**
++ * Unwrap /api/v1/media-proxy?u=<encoded> URLs to recover the target external http(s) URL.
++ */
++export function unwrapMediaProxyTarget(rawSrc: string): string {
++  const trimmed = rawSrc.trim();
++  if (trimmed.includes('/api/v1/media-proxy') && trimmed.includes('?')) {
++    try {
++      const parsed = new URL(trimmed, 'https://kanban.local');
++      const target = parsed.searchParams.get('u')?.trim() ?? '';
++      if (target.startsWith('https://') || target.startsWith('http://')) {
++        return target;
++      }
++    } catch {
++      // Fall back to trimmed input if URL construction fails
++    }
++  }
++  return trimmed;
++}
++
++/**
++ * Derive a sanitized download/display filename from explicit props or the media URL basename,
++ * falling back to 'media.svg' only for blob:, data:, raw <svg, attachment://, or extensionless URLs.
++ */
++export function deriveSafeMediaFilename(rawSrc: string, explicitFilename?: string): string {
++  const explicitTrimmed = explicitFilename?.trim() ?? '';
++  if (explicitTrimmed.length > 0) {
++    const cleanedExplicit = explicitTrimmed
++      .replace(/[^a-zA-Z0-9._-]/g, '_')
++      .replace(/^\.+/, '');
++    return cleanedExplicit || 'media.svg';
++  }
++
++  const trimmed = rawSrc.trim();
++  if (
++    !trimmed ||
++    trimmed.startsWith('blob:') ||
++    trimmed.startsWith('data:') ||
++    trimmed.startsWith('<svg') ||
++    trimmed.startsWith('<?xml') ||
++    trimmed.startsWith('attachment://')
++  ) {
++    return 'media.svg';
++  }
++
++  const unwrapped = unwrapMediaProxyTarget(trimmed);
++  try {
++    const parsed = new URL(unwrapped, 'https://kanban.local');
++    const segments = parsed.pathname.split('/').filter(Boolean);
++    const rawBasename = segments[segments.length - 1];
++    if (!rawBasename) {
++      return 'media.svg';
++    }
++    let decoded = rawBasename;
++    try {
++      decoded = decodeURIComponent(rawBasename);
++    } catch {
++      decoded = rawBasename;
++    }
++    const sanitized = decoded.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
++    if (/^.+?\.[a-zA-Z0-9]{1,8}$/.test(sanitized)) {
++      return sanitized;
++    }
++  } catch {
++    return 'media.svg';
++  }
++
++  return 'media.svg';
++}
++
+ export interface MediaViewportProps {
+   src?: string | undefined;
+   blobUrl?: string | undefined;
+@@ -70,7 +139,10 @@ export function MediaViewport({
+   testId = 'media-viewport',
+ }: MediaViewportProps): JSX.Element {
+   const effectiveSrc = blobUrl ?? src ?? '';
+-  const effectiveSafeFilename = downloadFilename ?? safeFilename ?? 'media.svg';
++  const cleanedFilename = deriveSafeMediaFilename(
++    src ?? effectiveSrc,
++    downloadFilename ?? safeFilename,
++  );
+   const [backdrop, setBackdrop] = useState<MediaBackdropKind>(initialBackdrop);
+   const [prevInitial, setPrevInitial] = useState(initialBackdrop);
+   if (initialBackdrop !== prevInitial) {
+@@ -86,6 +158,7 @@ export function MediaViewport({
+     setPrevSrc(effectiveSrc);
+     setHasError(false);
+     setIsLoaded(false);
++    setTransform(INITIAL_TRANSFORM);
+   }
+   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+   const [copyAnnounce, setCopyAnnounce] = useState('');
+@@ -104,6 +177,11 @@ export function MediaViewport({
+     resolved.url.startsWith('/api/v1/attachments/') && !resolved.url.includes('download=')
+       ? `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}download=1`
+       : resolved.url;
++  const unwrappedExternalUrl = unwrapMediaProxyTarget(resolved.originalUrl);
++  const isExternalHttpFallback =
++    resolved.isExternalProxied &&
++    (unwrappedExternalUrl.startsWith('https://') || unwrappedExternalUrl.startsWith('http://'));
++  const errorFallbackHref = isExternalHttpFallback ? unwrappedExternalUrl : downloadHref;
+ 
+   // Apply CSSOM transform strictly to maintain CSP style-src 'self'
+   useEffect(() => {
+@@ -141,6 +219,13 @@ export function MediaViewport({
+ 
+   const handleWheel = useCallback(
+     (e: ReactWheelEvent<HTMLDivElement>) => {
++      if (hasError) {
++        return;
++      }
++      const targetEl = e.target as HTMLElement | null;
++      if (targetEl?.closest('a, button')) {
++        return;
++      }
+       // Support Ctrl/Cmd+Wheel or general wheel inside lightbox
+       if (e.ctrlKey || e.metaKey || isLightbox) {
+         e.preventDefault();
+@@ -151,22 +236,31 @@ export function MediaViewport({
+         setTransform((prev) => zoomAtPoint(prev, focalPoint, factor));
+       }
+     },
+-    [isLightbox],
++    [hasError, isLightbox],
+   );
+ 
+-  const handlePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+-    if (e.button !== 0) return; // Main button only
+-    isDraggingRef.current = true;
+-    hasMovedRef.current = false;
+-    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+-    try {
+-      if ('setPointerCapture' in e.currentTarget) {
+-        e.currentTarget.setPointerCapture(e.pointerId);
++  const handlePointerDown = useCallback(
++    (e: ReactPointerEvent<HTMLDivElement>) => {
++      if (hasError || e.button !== 0) {
++        return;
+       }
+-    } catch {
+-      // Ignored if pointer capture not supported
+-    }
+-  }, []);
++      const targetEl = e.target as HTMLElement | null;
++      if (targetEl?.closest('a, button')) {
++        return;
++      }
++      isDraggingRef.current = true;
++      hasMovedRef.current = false;
++      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
++      try {
++        if ('setPointerCapture' in e.currentTarget) {
++          e.currentTarget.setPointerCapture(e.pointerId);
++        }
++      } catch {
++        // Ignored if pointer capture not supported
++      }
++    },
++    [hasError],
++  );
+ 
+   const handlePointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+     if (!isDraggingRef.current) return;
+@@ -211,9 +305,6 @@ export function MediaViewport({
+     }
+   }, [rawSource]);
+ 
+-  // Clean filename for download attribute
+-  const cleanedFilename = effectiveSafeFilename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'media.svg';
+-
+   // Render air-gap offline placeholder card if blocked
+   if (resolved.isAirGapBlocked) {
+     return (
+@@ -232,6 +323,7 @@ export function MediaViewport({
+   const containerClasses = [
+     'media-viewport',
+     isLightbox ? 'media-viewport--lightbox' : '',
++    hasError ? 'media-viewport--error' : '',
+   ]
+     .filter(Boolean)
+     .join(' ');
+@@ -239,7 +331,10 @@ export function MediaViewport({
+   const canvasClasses = [
+     'media-viewport__canvas',
+     `media-bg--${backdrop}`,
+-  ].join(' ');
++    hasError ? 'media-viewport__canvas--error' : '',
++  ]
++    .filter(Boolean)
++    .join(' ');
+ 
+   const imgClasses = [
+     'media-viewport__img',
+@@ -275,12 +370,14 @@ export function MediaViewport({
+               Unable to render media preview{alt ? ` (${alt})` : ''}.
+             </span>
+             <a
+-              download={cleanedFilename}
+-              href={downloadHref}
++              download={isExternalHttpFallback ? undefined : cleanedFilename}
++              href={errorFallbackHref}
++              target={isExternalHttpFallback ? '_blank' : undefined}
++              rel={isExternalHttpFallback ? 'noopener noreferrer' : undefined}
+               className="media-btn media-viewport__error-download"
+               data-testid={`${testId}-error-download`}
+             >
+-              Download {cleanedFilename}
++              {isExternalHttpFallback ? `Open ${cleanedFilename}` : `Download ${cleanedFilename}`}
+             </a>
+           </div>
+         ) : (
+@@ -299,6 +396,7 @@ export function MediaViewport({
+             onError={() => {
+               setIsLoaded(true);
+               setHasError(true);
++              setIsLightboxOpen(false);
+             }}
+           />
+         )}
+@@ -311,99 +409,101 @@ export function MediaViewport({
+         </div>
+       )}
+ 
+-      {/* Floating Controls Bar */}
+-      <div className="media-viewport__controls" data-testid={`${testId}-controls`}>
+-        {/* Contrast Backdrop Toggle */}
+-        <EmojiHint
+-          kind="mediaBackdrop"
+-          variant="interactive"
+-          onActivate={handleBackdropCycle}
+-          testId={`${testId}-backdrop-toggle`}
+-        />
+-
+-        {/* Zoom Out Button */}
+-        <button
+-          type="button"
+-          className="media-btn"
+-          aria-label="Zoom out"
+-          onClick={handleZoomOut}
+-          data-testid={`${testId}-zoom-out`}
+-        >
+-          -
+-        </button>
+-
+-        {/* Zoom Level Indicator / Reset Button */}
+-        <button
+-          type="button"
+-          className="media-btn media-btn--zoom-readout"
+-          aria-label="Reset zoom to 100%"
+-          onClick={handleZoomReset}
+-          data-testid={`${testId}-zoom-readout`}
+-        >
+-          {formatZoomPercentage(transform.scale)}
+-        </button>
+-
+-        {/* Zoom In Button */}
+-        <button
+-          type="button"
+-          className="media-btn"
+-          aria-label="Zoom in"
+-          onClick={handleZoomIn}
+-          data-testid={`${testId}-zoom-in`}
+-        >
+-          +
+-        </button>
+-
+-        {/* Proxied External Media Badge */}
+-        {resolved.isExternalProxied && (
++      {/* Floating Controls Bar (hidden when media fails to load) */}
++      {!hasError && (
++        <div className="media-viewport__controls" data-testid={`${testId}-controls`}>
++          {/* Contrast Backdrop Toggle */}
+           <EmojiHint
+-            kind="externalMedia"
+-            testId={`${testId}-proxied-badge`}
++            kind="mediaBackdrop"
++            variant="interactive"
++            onActivate={handleBackdropCycle}
++            testId={`${testId}-backdrop-toggle`}
+           />
+-        )}
+ 
+-        {/* Copy Raw Source Button (if SVG / text source available) */}
+-        {rawSource && (
++          {/* Zoom Out Button */}
+           <button
+             type="button"
+             className="media-btn"
+-            aria-label="Copy raw source"
+-            onClick={() => {
+-              void handleCopyRaw();
+-            }}
+-            data-testid={`${testId}-copy-source`}
++            aria-label="Zoom out"
++            onClick={handleZoomOut}
++            data-testid={`${testId}-zoom-out`}
+           >
+-            {copyAnnounce || 'Copy'}
++            -
+           </button>
+-        )}
+ 
+-        {/* Download Media Asset Button */}
+-        <a
+-          download={cleanedFilename}
+-          href={downloadHref}
+-          className="media-btn"
+-          aria-label="Download media asset"
+-          data-testid={`${testId}-download`}
+-        >
+-          ⬇
+-        </a>
+-
+-        {/* Expand in Lightbox Button */}
+-        {!isLightbox && (
++          {/* Zoom Level Indicator / Reset Button */}
+           <button
+-            ref={triggerRef}
+             type="button"
+-            className="media-btn media-btn--icon"
+-            aria-label="Expand in lightbox"
+-            onClick={() => {
+-              setIsLightboxOpen(true);
+-            }}
+-            data-testid={`${testId}-expand`}
++            className="media-btn media-btn--zoom-readout"
++            aria-label="Reset zoom to 100%"
++            onClick={handleZoomReset}
++            data-testid={`${testId}-zoom-readout`}
+           >
+-            ⤢
++            {formatZoomPercentage(transform.scale)}
+           </button>
+-        )}
+-      </div>
++
++          {/* Zoom In Button */}
++          <button
++            type="button"
++            className="media-btn"
++            aria-label="Zoom in"
++            onClick={handleZoomIn}
++            data-testid={`${testId}-zoom-in`}
++          >
++            +
++          </button>
++
++          {/* Proxied External Media Badge */}
++          {resolved.isExternalProxied && (
++            <EmojiHint
++              kind="externalMedia"
++              testId={`${testId}-proxied-badge`}
++            />
++          )}
++
++          {/* Copy Raw Source Button (if SVG / text source available) */}
++          {rawSource && (
++            <button
++              type="button"
++              className="media-btn"
++              aria-label="Copy raw source"
++              onClick={() => {
++                void handleCopyRaw();
++              }}
++              data-testid={`${testId}-copy-source`}
++            >
++              {copyAnnounce || 'Copy'}
++            </button>
++          )}
++
++          {/* Download Media Asset Button */}
++          <a
++            download={cleanedFilename}
++            href={downloadHref}
++            className="media-btn"
++            aria-label="Download media asset"
++            data-testid={`${testId}-download`}
++          >
++            ⬇
++          </a>
++
++          {/* Expand in Lightbox Button */}
++          {!isLightbox && (
++            <button
++              ref={triggerRef}
++              type="button"
++              className="media-btn media-btn--icon"
++              aria-label="Expand in lightbox"
++              onClick={() => {
++                setIsLightboxOpen(true);
++              }}
++              data-testid={`${testId}-expand`}
++            >
++              ⤢
++            </button>
++          )}
++        </div>
++      )}
+ 
+       {/* Screen Reader Announcement for Copy */}
+       <span className="sr-only" aria-live="polite">
+@@ -411,7 +511,7 @@ export function MediaViewport({
+       </span>
+ 
+       {/* Lightbox Dialog Portal */}
+-      {!isLightbox && (
++      {!isLightbox && !hasError && (
+         <MediaLightbox
+           isOpen={isLightboxOpen}
+           onClose={() => {
+diff --git a/kanban/web/src/features/board/__tests__/BoardCardQuickMove.test.tsx b/kanban/web/src/features/board/__tests__/BoardCardQuickMove.test.tsx
+index 392d69f3..0f7c0fd4 100644
+--- a/kanban/web/src/features/board/__tests__/BoardCardQuickMove.test.tsx
++++ b/kanban/web/src/features/board/__tests__/BoardCardQuickMove.test.tsx
+@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+ import { beforeEach, describe, expect, it, vi } from 'vitest';
+ import { BoardCard } from '../BoardCard.tsx';
+ import { BoardView } from '../BoardView.tsx';
++import { TouchReorderPopover } from '../../views/TouchReorderPopover.tsx';
+ import * as boardApi from '../boardApi.ts';
+ import type { BoardIssue, BoardWorkflowState } from '../boardApi.ts';
+ 
+@@ -419,6 +420,76 @@ describe('BoardCardQuickMove (KAN-384)', () => {
+       expect(cssContent).toMatch(
+         /@media\s*\(\s*hover:\s*hover\s*\)\s*and\s*\(\s*pointer:\s*fine\s*\)\s*\{[\s\S]*?\.board-card-touch-action-btn\s*\{[\s\S]*?display:\s*none;?/,
+       );
++      expect(cssContent).toContain('overflow: hidden');
++      expect(cssContent).toContain('var(--bg-surface-raised');
++      expect(cssContent).toContain('@media (max-width: 768px), (pointer: coarse)');
++      expect(cssContent).toContain('width: 44px');
++      expect(cssContent).toContain('height: 44px');
++    });
++
++    it('KAN-583: base.css defines canonical .visually-hidden, .sr-only and board.css aligns 44x44px coarse-pointer touch buttons', () => {
++      const baseCssPath = resolve(__dirname, '../../../styles/base.css');
++      const baseCss = readFileSync(baseCssPath, 'utf-8');
++      expect(baseCss).toMatch(/\.visually-hidden,\s*\.sr-only\s*\{/);
++      expect(baseCss).toContain('clip-path: inset(50%)');
++      expect(baseCss).toContain('overflow: hidden');
++
++      const boardCssPath = resolve(__dirname, '../board.css');
++      const boardCss = readFileSync(boardCssPath, 'utf-8');
++      expect(boardCss).toMatch(/\.board-card-touch-action-btn\s*\{[^}]*background:\s*var\(--bg-surface-raised/);
++      expect(boardCss).toMatch(/\.board-card-touch-action-btn\s*\{[^}]*border:\s*1px solid var\(--border-subtle/);
++      expect(boardCss).toMatch(/\.board-card-touch-action-btn\s*\{[^}]*overflow:\s*hidden/);
++      expect(boardCss).toContain('@media (max-width: 768px), (pointer: coarse)');
++    });
++
++    it('KAN-583: portals TouchReorderPopover to document.body and covers currentStateId sync, sticky mode, and Escape', () => {
++      const onClose = vi.fn();
++      const onReorderSticky = vi.fn();
++      const { container, rerender } = render(
++        <div className="board-card">
++          <TouchReorderPopover
++            isOpen={true}
++            itemKey="STK-1"
++            currentStateId="st-todo"
++            states={mockStates}
++            kind="sticky"
++            onClose={onClose}
++            onReorderSticky={onReorderSticky}
++          />
++        </div>,
++      );
++
++      // Must portal outside .board-card onto document.body so 3D card transform never clips position:fixed
++      expect(container.querySelector('.touch-reorder-overlay')).toBeNull();
++      expect(document.body.querySelector('.touch-reorder-overlay')).not.toBeNull();
++
++      // Update currentStateId prop and verify sticky rank + apply + Escape
++      rerender(
++        <div className="board-card">
++          <TouchReorderPopover
++            isOpen={true}
++            itemKey="STK-1"
++            currentStateId={undefined}
++            states={[]}
++            kind="sticky"
++            onClose={onClose}
++            onReorderSticky={onReorderSticky}
++          />
++        </div>,
++      );
++      fireEvent.click(screen.getByTestId('touch-rank-top'));
++      expect(onReorderSticky).toHaveBeenCalledWith('top');
++      fireEvent.click(screen.getByTestId('touch-reorder-apply-btn'));
++      expect(onClose).toHaveBeenCalled();
++
++      fireEvent.keyDown(window, { key: 'Enter' });
++      fireEvent.keyDown(window, { key: 'Escape' });
++      expect(onClose).toHaveBeenCalledTimes(2);
++
++      rerender(
++        <TouchReorderPopover isOpen={false} itemKey="STK-1" onClose={onClose} />,
++      );
++      expect(document.body.querySelector('.touch-reorder-overlay')).toBeNull();
+     });
+   });
+ });
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index 69a77fd1..d21154e1 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -525,6 +525,35 @@
+   flex-shrink: 0;
+ }
+ 
++.board-card-touch-action-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  flex-shrink: 0;
++  width: 36px;
++  height: 36px;
++  min-width: 36px;
++  min-height: 36px;
++  box-sizing: border-box;
++  overflow: hidden;
++  border-radius: var(--radius-sm, 4px);
++  border: 1px solid var(--border-subtle, #334155);
++  background: var(--bg-surface-raised, #1e293b);
++  color: var(--fg-secondary);
++  cursor: pointer;
++  padding: 0;
++  font-size: 1rem;
++  line-height: 1;
++  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
++}
++
++.board-card-touch-action-btn:hover,
++.board-card-touch-action-btn:focus-visible {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++  border-color: var(--border-strong);
++}
++
+ /* Hide redundant touch quick-move button on fine-pointer desktop viewports (KAN-384) */
+ @media (hover: hover) and (pointer: fine) {
+   .board-card-touch-action-btn {
+@@ -532,7 +561,15 @@
+   }
+ }
+ 
+-@media (max-width: 768px) {
++@media (max-width: 768px), (pointer: coarse), (any-pointer: coarse) {
++  .board-card-touch-action-btn {
++    display: inline-flex;
++    width: 44px;
++    height: 44px;
++    min-width: 44px;
++    min-height: 44px;
++  }
++
+   .board-card-state-btn {
+     min-height: 44px;
+     height: 44px;
+diff --git a/kanban/web/src/features/views/TouchReorderPopover.tsx b/kanban/web/src/features/views/TouchReorderPopover.tsx
+index e5d74290..7eb5ee9f 100644
+--- a/kanban/web/src/features/views/TouchReorderPopover.tsx
++++ b/kanban/web/src/features/views/TouchReorderPopover.tsx
+@@ -1,4 +1,5 @@
+ import React, { useEffect, useState, type JSX } from 'react';
++import { createPortal } from 'react-dom';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -107,10 +108,13 @@ export function TouchReorderPopover({
+     onClose();
+   };
+ 
+-  return (
++  const overlayContent = (
+     <div
+       className="touch-reorder-overlay"
+       data-testid="touch-reorder-overlay"
++      onClick={(e) => {
++        e.stopPropagation();
++      }}
+     >
+       <div
+         className="touch-reorder-backdrop"
+@@ -222,4 +226,6 @@ export function TouchReorderPopover({
+       </div>
+     </div>
+   );
++
++  return createPortal(overlayContent, document.body);
+ }
+diff --git a/kanban/web/src/features/views/boardView.css b/kanban/web/src/features/views/boardView.css
+index 34d6b5cb..9e04f416 100644
+--- a/kanban/web/src/features/views/boardView.css
++++ b/kanban/web/src/features/views/boardView.css
+@@ -17,40 +17,45 @@
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+-  width: 28px;
+-  height: 28px;
+-  min-width: 28px;
+-  min-height: 28px;
++  flex-shrink: 0;
++  width: 36px;
++  height: 36px;
++  min-width: 36px;
++  min-height: 36px;
++  box-sizing: border-box;
++  overflow: hidden;
+   border-radius: var(--radius-sm, 4px);
+   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.1));
+-  background: var(--bg-surface, #ffffff);
++  background: var(--bg-surface-raised, rgba(0, 0, 0, 0.05));
+   color: var(--fg-secondary, #64748b);
+   cursor: pointer;
+   padding: 0;
+   font-size: 1rem;
+   line-height: 1;
+-  transition: background-color 120ms ease, color 120ms ease;
++  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+ }
+ 
+ .board-card-touch-action-btn:hover,
+ .board-card-touch-action-btn:focus-visible {
+-  background: var(--bg-surface-raised, rgba(0, 0, 0, 0.05));
++  background: var(--bg-hover, rgba(0, 0, 0, 0.08));
+   color: var(--fg-primary, #0f172a);
++  border-color: var(--border-strong);
+ }
+ 
+-@media (max-width: 768px) {
++/* Hide redundant touch quick-move button on fine-pointer desktop viewports (KAN-384) */
++@media (hover: hover) and (pointer: fine) {
+   .board-card-touch-action-btn {
+-    width: 36px;
+-    height: 36px;
+-    min-width: 36px;
+-    min-height: 36px;
++    display: none;
+   }
+ }
+ 
+-/* Hide redundant touch quick-move button on fine-pointer desktop viewports (KAN-384) */
+-@media (hover: hover) and (pointer: fine) {
++@media (max-width: 768px), (pointer: coarse), (any-pointer: coarse) {
+   .board-card-touch-action-btn {
+-    display: none;
++    display: inline-flex;
++    width: 44px;
++    height: 44px;
++    min-width: 44px;
++    min-height: 44px;
+   }
+ }
+ 
+diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
+index 984cd31d..30539f6f 100644
+--- a/kanban/web/src/styles/base.css
++++ b/kanban/web/src/styles/base.css
+@@ -89,3 +89,17 @@ h3 {
+   margin: 0 0 var(--space-3);
+   font-weight: 600;
+ }
++
++.visually-hidden,
++.sr-only {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  clip-path: inset(50%);
++  white-space: nowrap;
++  border: 0;
++}

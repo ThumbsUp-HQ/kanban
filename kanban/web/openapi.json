@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2469",
-    "x-build-commit": "cb3123276a6d",
-    "x-openapi-bundle-hash": "66fe3c69609936e6fc0d9d0a060fbe1cd45614b74a33b900cdedf1916c303b85"
+    "version": "0.2.2473",
+    "x-build-commit": "af443a16745b",
+    "x-openapi-bundle-hash": "cb843ed95ac5c6656675d85f050ab8d89e8ca97fd64764fab2c866f7c4d004bf"
   },
   "paths": {
     "/api/v1/healthz": {
@@ -40,7 +40,7 @@
           "media-proxy"
         ],
         "summary": "Cookieless SSRF-defended external media proxy",
-        "description": "Retrieve external Markdown image over DNS-pinned cookieless socket.\n\nRequires authenticated principal and enforces MEDIA_PROXY_PRINCIPAL rate limits.\nValidates HMAC signature and expiration before URL parsing or DNS lookup.",
+        "description": "Retrieve external Markdown image over DNS-pinned cookieless socket.\n\nPermits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer\nprincipal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers\nwithout valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.",
         "operationId": "get_media_proxy_api_v1_media_proxy_get",
         "parameters": [
           {
@@ -57,13 +57,20 @@
           {
             "name": "sig",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "description": "HMAC-SHA256 signature for media URL",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional HMAC-SHA256 signature for media URL",
               "title": "Sig"
             },
-            "description": "HMAC-SHA256 signature for media URL"
+            "description": "Optional HMAC-SHA256 signature for media URL"
           },
           {
             "name": "exp",
@@ -78,10 +85,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Expiration timestamp (UNIX epoch seconds)",
+              "description": "Optional expiration timestamp (UNIX epoch seconds)",
               "title": "Exp"
             },
-            "description": "Expiration timestamp (UNIX epoch seconds)"
+            "description": "Optional expiration timestamp (UNIX epoch seconds)"
           }
         ],
         "responses": {

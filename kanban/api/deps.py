@@ -151,6 +151,53 @@ async def get_principal(request: Request) -> PrincipalContext:
     return principal
 
 
+async def get_optional_principal(request: Request) -> PrincipalContext | None:
+    """Resolve optional authenticated principal context without failing on unauthenticated callers.
+
+    Caches resolution on request.state so rate-limit key functions and route handlers share a
+    single lookup. Sessions with mfa_pending=True are treated as unauthenticated for protected
+    routes (recording mfa_pending_principal on request.state).
+    """
+    if getattr(request.state, "optional_principal_resolved", False):
+        cached: PrincipalContext | None = getattr(request.state, "caller_principal", None)
+        return cached
+
+    resolver: PrincipalResolver = getattr(
+        request.app.state, "principal_resolver", DenyAllResolver()
+    )
+    principal = await resolver.resolve(request)
+    request.state.optional_principal_resolved = True
+
+    if principal is None:
+        request.state.caller_principal = None
+        return None
+
+    bind_request_log_user(
+        request,
+        format_log_actor(
+            principal.principal_id,
+            agent_principal_id=principal.agent_principal_id,
+            mfa_pending=principal.mfa_pending,
+        ),
+    )
+
+    allow_mfa = getattr(request.state, "allow_mfa_pending", False)
+    endpoint = request.scope.get("endpoint")
+    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
+        allow_mfa = True
+
+    if principal.mfa_pending and not allow_mfa:
+        request.state.mfa_pending_principal = True
+        request.state.caller_principal = None
+        return None
+
+    if principal.credential_boundary is not None:
+        principal.credential_boundary.validate_request(request, principal.workspace_id)
+
+    request.state.caller_principal = principal
+    return principal
+
+
 async def get_rls_session(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],

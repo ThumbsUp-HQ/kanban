@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     standalone_cleartext_hosts: Annotated[frozenset[str], NoDecode] = frozenset(
         {"localhost", "127.0.0.1", "[::1]"}
     )
+    media_proxy_allowed_hosts: Annotated[frozenset[str], NoDecode] = Field(
+        default=frozenset(),
+        validation_alias=AliasChoices(
+            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS",
+            "KB_MEDIA_PROXY_ALLOWED_HOSTS",
+            "media_proxy_allowed_hosts",
+        ),
+    )
     hsts_max_age: int = 63072000
     public_base_url: str = Field(
         default="https://kanban.example",
@@ -173,6 +181,34 @@ class Settings(BaseSettings):
             entries = {str(s).strip().lower() for s in v if str(s).strip()}
             return frozenset(defaults | entries)
         return frozenset(defaults)
+
+    @field_validator("media_proxy_allowed_hosts", mode="before")
+    @classmethod
+    def _parse_media_proxy_allowed_hosts(cls, v: object) -> frozenset[str]:
+        raw_items: list[str] = []
+        if isinstance(v, str):
+            raw = v.strip()
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                    raw_items = [str(s) for s in parsed]
+                except ValueError:
+                    raw_items = raw.replace(",", " ").split()
+            elif raw:
+                raw_items = raw.replace(",", " ").split()
+        elif isinstance(v, (set, frozenset, list, tuple)):
+            raw_items = [str(s) for s in v]
+
+        cleaned: set[str] = set()
+        for item in raw_items:
+            host = item.strip().lower().rstrip(".")
+            if (
+                host
+                and all(ch.isalnum() or ch in ".-" for ch in host)
+                and not all(part.isdigit() for part in host.split("."))
+            ):
+                cleaned.add(host)
+        return frozenset(cleaned)
 
     @model_validator(mode="after")
     def _validate_public_base_url(self) -> Self:

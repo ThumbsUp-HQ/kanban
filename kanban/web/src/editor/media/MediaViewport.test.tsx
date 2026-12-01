@@ -5,7 +5,11 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MediaViewport } from './MediaViewport';
+import {
+  MediaViewport,
+  deriveSafeMediaFilename,
+  unwrapMediaProxyTarget,
+} from './MediaViewport';
 
 describe('MediaViewport & Lightbox Components', () => {
   const SAMPLE_BLOB = 'blob:http://localhost:3000/sample-diagram-uuid';
@@ -535,7 +539,137 @@ describe('MediaViewport & Lightbox Components', () => {
 
     const fallback = screen.getByTestId('test-err-error');
     expect(fallback.textContent).toContain('Unable to render media preview');
+    expect(screen.queryByTestId('test-err-controls')).toBeNull();
     const dlLink = screen.getByTestId('test-err-error-download');
     expect(dlLink.getAttribute('href')).toBe('/api/v1/attachments/broken_svg?download=1');
+    expect(dlLink.getAttribute('download')).toBe('diagram.svg');
+  });
+
+  it('KAN-583: unwraps /api/v1/media-proxy?u=... filenames and falls back to media.svg only when appropriate', () => {
+    const rawExternal =
+      'https://git.adamoutler.com/ThumbsUp-HQ/kanban/raw/branch/main/docs/meatloaf-rookie-card.jpg';
+    const proxied = `/api/v1/media-proxy?u=${encodeURIComponent(rawExternal)}`;
+
+    expect(unwrapMediaProxyTarget(proxied)).toBe(rawExternal);
+    expect(unwrapMediaProxyTarget('/api/v1/media-proxy?u=http%3A%2F%2Finternal.lan%2Fa.png')).toBe(
+      'http://internal.lan/a.png',
+    );
+    expect(unwrapMediaProxyTarget('/api/v1/media-proxy?u=javascript:alert(1)')).toBe(
+      '/api/v1/media-proxy?u=javascript:alert(1)',
+    );
+    expect(unwrapMediaProxyTarget('/api/v1/media-proxy?sig=only')).toBe(
+      '/api/v1/media-proxy?sig=only',
+    );
+    expect(unwrapMediaProxyTarget('http://[::1]:bad_port/api/v1/media-proxy?u=x')).toBe(
+      'http://[::1]:bad_port/api/v1/media-proxy?u=x',
+    );
+
+    expect(deriveSafeMediaFilename(proxied)).toBe('meatloaf-rookie-card.jpg');
+    expect(deriveSafeMediaFilename('https://cdn.example.com/my%20photo.png')).toBe('my_photo.png');
+    expect(deriveSafeMediaFilename('https://cdn.example.com/bad%ZZname.webp')).toBe(
+      'bad_ZZname.webp',
+    );
+    expect(deriveSafeMediaFilename(proxied, 'custom-card.jpg')).toBe('custom-card.jpg');
+    expect(deriveSafeMediaFilename(proxied, '...')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('blob:http://localhost/uuid')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('data:image/png;base64,AAAA')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('<svg viewBox="0 0 1 1"></svg>')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('<?xml version="1.0"?><svg/>')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('attachment://att_1234')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('https://cdn.example.com/')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('https://cdn.example.com/extensionless-id')).toBe('media.svg');
+    expect(deriveSafeMediaFilename('http://[::1]:bad_port/file.png')).toBe('media.svg');
+  });
+
+  it('KAN-583: hides controls & lightbox on external error, links to originalUrl with _blank, and guards pointer/wheel', () => {
+    const externalUrl =
+      'https://git.adamoutler.com/ThumbsUp-HQ/kanban/raw/branch/main/docs/meatloaf-rookie-card.jpg';
+    const preProxied = `/api/v1/media-proxy?u=${encodeURIComponent(externalUrl)}`;
+
+    const { rerender } = render(
+      <MediaViewport
+        src={preProxied}
+        alt="Meatloaf Rookie Card"
+        testId="test-kan583"
+      />,
+    );
+
+    // Before error: download button has meatloaf-rookie-card.jpg, and clicking interactive button inside canvas is guarded
+    const dlBefore = screen.getByTestId('test-kan583-download');
+    expect(dlBefore.getAttribute('download')).toBe('meatloaf-rookie-card.jpg');
+
+    const canvas = screen.getByTestId('test-kan583-canvas');
+    const setCaptureSpy = vi.fn();
+    (canvas as unknown as { setPointerCapture: unknown }).setPointerCapture = setCaptureSpy;
+
+    // Trigger image error
+    fireEvent.error(screen.getByTestId('test-kan583-img'));
+
+    // Controls and lightbox must be completely unmounted
+    expect(screen.queryByTestId('test-kan583-controls')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: /media lightbox/i })).toBeNull();
+
+    // Error fallback links directly to unwrapped originalUrl in a new tab
+    const errLink = screen.getByTestId('test-kan583-error-download');
+    expect(errLink.getAttribute('href')).toBe(externalUrl);
+    expect(errLink.getAttribute('target')).toBe('_blank');
+    expect(errLink.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(errLink.getAttribute('download')).toBeNull();
+    expect(errLink.textContent).toBe('Open meatloaf-rookie-card.jpg');
+
+    // Pointer and wheel events inside error state must NOT capture pointer or open lightbox
+    fireEvent.pointerDown(errLink, { button: 0, clientX: 10, clientY: 10, pointerId: 7 });
+    fireEvent.pointerUp(errLink, { pointerId: 7 });
+    fireEvent.wheel(errLink, { ctrlKey: true, deltaY: -100 });
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 10, clientY: 10, pointerId: 8 });
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -100 });
+    expect(setCaptureSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: /media lightbox/i })).toBeNull();
+
+    // Rerendering with a fresh valid src resets error state and restores controls
+    rerender(
+      <MediaViewport
+        src="https://cdn.example.com/recovered.png"
+        alt=""
+        testId="test-kan583"
+      />,
+    );
+    expect(screen.getByTestId('test-kan583-controls')).toBeDefined();
+    expect(screen.getByTestId('test-kan583-download').getAttribute('download')).toBe(
+      'recovered.png',
+    );
+
+    // Also verify pointer/wheel guard on interactive child element when not in error state
+    const dummyBtn = document.createElement('button');
+    canvas.appendChild(dummyBtn);
+    fireEvent.pointerDown(dummyBtn, { button: 0, clientX: 5, clientY: 5, pointerId: 9 });
+    fireEvent.wheel(dummyBtn, { ctrlKey: true, deltaY: -100 });
+    expect(setCaptureSpy).not.toHaveBeenCalled();
+    canvas.removeChild(dummyBtn);
+
+    // Cover blobUrl prop without src, empty props, query-bearing attachment URL, and http:// external fallback
+    rerender(<MediaViewport blobUrl={SAMPLE_BLOB} testId="test-kan583" />);
+    expect(screen.getByTestId('test-kan583-img').getAttribute('src')).toBe(SAMPLE_BLOB);
+
+    rerender(
+      <MediaViewport
+        src="attachment://att_q"
+        resolveAttachmentUrl={(id) => `/api/v1/attachments/${id}?sig=1`}
+        testId="test-kan583"
+      />,
+    );
+    expect(screen.getByTestId('test-kan583-download').getAttribute('href')).toBe(
+      '/api/v1/attachments/q?sig=1&download=1',
+    );
+
+    rerender(<MediaViewport src="http://internal.lan/chart.png" testId="test-kan583" />);
+    fireEvent.error(screen.getByTestId('test-kan583-img'));
+    expect(screen.getByTestId('test-kan583-error-download').getAttribute('href')).toBe(
+      'http://internal.lan/chart.png',
+    );
+
+    rerender(<MediaViewport testId="test-kan583" />);
+    expect(screen.getByTestId('test-kan583-download').getAttribute('download')).toBe('media.svg');
   });
 });

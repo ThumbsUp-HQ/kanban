@@ -1,0 +1,123 @@
+{
+  "ticket": "KAN-583",
+  "route": "GET /api/v1/media-proxy",
+  "split_horizon_allowed_host": "media.192.168.1.133.nip.io",
+  "wire_samples": {
+    "200_authenticated_unsigned_with_301_redirect": {
+      "status_code": 200,
+      "content_type": "image/jpeg",
+      "content_length": 40233,
+      "content_security_policy": "default-src 'none'; sandbox",
+      "x_content_type_options": "nosniff"
+    },
+    "401_unauthenticated_unsigned": {
+      "status_code": 401,
+      "body": {
+        "type": "urn:kanban:problem:AUTHENTICATION_REQUIRED",
+        "title": "Authentication Required",
+        "status": 401,
+        "code": "AUTHENTICATION_REQUIRED",
+        "request_id": "f48890e625df4262a4a62d99c47997d8",
+        "doc_href": "/docs/multi-card-authentication-studio",
+        "help_summary": "Your session is missing or expired. Sign in again to continue."
+      }
+    },
+    "403_unauthenticated_invalid_signature": {
+      "status_code": 403,
+      "body": {
+        "type": "urn:kanban:problem:INVALID_SIGNATURE",
+        "title": "Invalid Signature",
+        "status": 403,
+        "code": "INVALID_SIGNATURE",
+        "detail": "Missing, expired, or invalid HMAC signature for media proxy URL",
+        "request_id": "a611fbdae9e74ddc9d827370ab183267",
+        "doc_href": "/docs/admin-diagnostics-and-link-inspector-studio",
+        "help_summary": "Review the error details and open the platform documentation for troubleshooting steps."
+      }
+    },
+    "200_unauthenticated_valid_hmac_signature": {
+      "status_code": 200,
+      "content_type": "image/jpeg",
+      "content_length": 40233
+    }
+  },
+  "browser_telemetry": {
+    "page_errors_count": 0,
+    "csp_violations_count": 0,
+    "unexpected_console_errors_count": 0,
+    "unexpected_http_errors_count": 0,
+    "unexpected_422_count": 0,
+    "assertions": {
+      "desktop_external_media_light": {
+        "imgSrc": "/api/v1/media-proxy?u=https%3A%2F%2Fmedia.192.168.1.133.nip.io%3A37099%2FAI%2Fthumbs-up-kanban%2Fraw%2Fbranch%2Fmain%2Fdocs%2Fmeatloaf-rookie-card.jpg",
+        "naturalWidth": 640,
+        "naturalHeight": 420,
+        "downloadAttr": "meatloaf-rookie-card.jpg",
+        "controlsWidth": 262,
+        "controlsHeight": 38,
+        "maxButtonRowTopDiffPx": 2,
+        "singleRowToolbar": true
+      },
+      "desktop_external_media_dark": {
+        "imgSrc": "/api/v1/media-proxy?u=https%3A%2F%2Fmedia.192.168.1.133.nip.io%3A37099%2FAI%2Fthumbs-up-kanban%2Fraw%2Fbranch%2Fmain%2Fdocs%2Fmeatloaf-rookie-card.jpg",
+        "naturalWidth": 640,
+        "naturalHeight": 420,
+        "downloadAttr": "meatloaf-rookie-card.jpg",
+        "controlsWidth": 262,
+        "controlsHeight": 38,
+        "maxButtonRowTopDiffPx": 2,
+        "singleRowToolbar": true
+      },
+      "desktop_error_fallback": {
+        "controlsPresent": false,
+        "lightboxPresent": false,
+        "linkHref": "https://media.192.168.1.133.nip.io:37099/ThumbsUp-HQ/kanban/raw/branch/main/docs/unavailable-card.jpg",
+        "linkTarget": "_blank",
+        "linkRel": "noopener noreferrer",
+        "linkText": "Open unavailable-card.jpg",
+        "popupOpenedCleanly": true,
+        "postClickLightboxCount": 0
+      },
+      "mobile_error_fallback": {
+        "controlsPresent": false,
+        "errorText": "Unable to render media preview (Broken External Artwork).",
+        "linkText": "Open unavailable-card.jpg"
+      },
+      "mobile_touch_card_light": {
+        "touchBtnWidth": 44,
+        "touchBtnHeight": 44,
+        "stateBtnHeight": 44,
+        "srSpanWidth": 1,
+        "srSpanHeight": 1,
+        "ariaLabel": "Quick move KAN-1",
+        "overflow": "hidden"
+      },
+      "mobile_touch_card_dark": {
+        "touchBtnWidth": 44,
+        "touchBtnHeight": 44,
+        "stateBtnHeight": 44,
+        "srSpanWidth": 1,
+        "srSpanHeight": 1,
+        "ariaLabel": "Quick move KAN-1",
+        "overflow": "hidden"
+      },
+      "tablet_touch_card_light": {
+        "touchBtnWidth": 44,
+        "touchBtnHeight": 44,
+        "stateBtnHeight": 44
+      },
+      "tablet_touch_card_dark": {
+        "touchBtnWidth": 44,
+        "touchBtnHeight": 44,
+        "stateBtnHeight": 44
+      },
+      "tablet_touch_popover_open": true,
+      "tablet_touch_popover_rect": {
+        "x": 296,
+        "y": 178,
+        "width": 431,
+        "height": 444
+      }
+    }
+  }
+}

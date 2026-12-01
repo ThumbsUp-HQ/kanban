@@ -17,40 +17,45 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  overflow: hidden;
   border-radius: var(--radius-sm, 4px);
   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.1));
-  background: var(--bg-surface, #ffffff);
+  background: var(--bg-surface-raised, rgba(0, 0, 0, 0.05));
   color: var(--fg-secondary, #64748b);
   cursor: pointer;
   padding: 0;
   font-size: 1rem;
   line-height: 1;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
 .board-card-touch-action-btn:hover,
 .board-card-touch-action-btn:focus-visible {
-  background: var(--bg-surface-raised, rgba(0, 0, 0, 0.05));
+  background: var(--bg-hover, rgba(0, 0, 0, 0.08));
   color: var(--fg-primary, #0f172a);
-}
-
-@media (max-width: 768px) {
-  .board-card-touch-action-btn {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
-  }
+  border-color: var(--border-strong);
 }
 
 /* Hide redundant touch quick-move button on fine-pointer desktop viewports (KAN-384) */
 @media (hover: hover) and (pointer: fine) {
   .board-card-touch-action-btn {
     display: none;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse), (any-pointer: coarse) {
+  .board-card-touch-action-btn {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
