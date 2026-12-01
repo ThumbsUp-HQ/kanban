@@ -34,7 +34,7 @@ BEGIN
         RETURN QUERY
         SELECT w.id, w.name, w.slug, 'SERVER_ADMIN'::TEXT, w.icon_type, w.icon_emoji, w.icon_sha256
         FROM workspaces w
-        ORDER BY w.created_at ASC;
+        ORDER BY w.name ASC, w.slug ASC, w.id ASC;
         RETURN;
     END IF;
 
