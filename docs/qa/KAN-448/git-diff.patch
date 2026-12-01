@@ -1,0 +1,250 @@
+# Roll-Up Git Diff Summary - KAN-448
+# Baseline HEAD: 2fa33fa3
+
+
+## KAN-449 - 3735ec28 Merge KAN-449: add FieldHelpHint and wiki links across AuthCardEditorDrawer and AiProviderEditorDrawer
+3735ec28a9f77be4c5043c43818df1a96d394852 Merge KAN-449: add FieldHelpHint and wiki links across AuthCardEditorDrawer and AiProviderEditorDrawer
+
+ docs/qa/KAN-449/build-check.txt                    |   21 +
+ docs/qa/KAN-449/git-diff.patch                     | 2130 ++++++++++++++++++++
+ docs/qa/KAN-449/reality-checker-report.md          |   36 +
+ .../screenshots/ai-drawer-desktop-light.png        |  Bin 0 -> 162778 bytes
+ .../screenshots/ai-drawer-mobile-390x844.png       |  Bin 0 -> 57288 bytes
+ .../KAN-449/screenshots/desktop-dark-1440x900.png  |  Bin 0 -> 165405 bytes
+ .../KAN-449/screenshots/desktop-light-1440x900.png |  Bin 0 -> 164009 bytes
+ .../screenshots/ldap-desktop-light-1440x900.png    |  Bin 0 -> 65842 bytes
+ docs/qa/KAN-449/screenshots/mobile-390x844.png     |  Bin 0 -> 49851 bytes
+ .../qa/KAN-449/screenshots/mobile-dark-390x844.png |  Bin 0 -> 51191 bytes
+ .../screenshots/popover-open-dark-1440x900.png     |  Bin 0 -> 166006 bytes
+ .../screenshots/popover-open-light-1440x900.png    |  Bin 0 -> 166522 bytes
+ .../screenshots/popover-open-mobile-390x844.png    |  Bin 0 -> 47671 bytes
+ docs/qa/KAN-449/screenshots/tablet-768x1024.png    |  Bin 0 -> 81402 bytes
+ .../KAN-449/screenshots/tablet-dark-768x1024.png   |  Bin 0 -> 82118 bytes
+ docs/qa/KAN-449/ui-specialist-review.md            |   11 +
+ docs/qa/KAN-449/unit-test-results.txt              |   72 +
+ kanban/web/src/components/help/FieldHelpHint.css   |    7 +-
+ kanban/web/src/components/help/FieldHelpHint.tsx   |    2 +
+ .../features/admin-ai/AiProviderEditorDrawer.tsx   |   77 +-
+ .../__tests__/AiProviderEditorDrawer.test.tsx      |  153 +-
+ kanban/web/src/features/admin-ai/aiStudio.css      |   18 +
+ .../admin-auth/AuthCardEditorDrawer.test.tsx       |  527 +++--
+ .../features/admin-auth/AuthCardEditorDrawer.tsx   |  312 ++-
+ kanban/web/src/features/admin-auth/adminAuth.css   |   30 +-
+ 25 files changed, 3157 insertions(+), 239 deletions(-)
+
+
+
+## KAN-450 - 867ffaa9 Merge KAN-450: add StudioDocLink to AuthCardEditorDrawer header
+867ffaa9cf38adac0625f9066067f9b3842478ad Merge KAN-450: add StudioDocLink to AuthCardEditorDrawer header
+
+ docs/qa/KAN-450/build-check.txt                    |  32 ++++
+ docs/qa/KAN-450/git-diff.patch                     | 191 +++++++++++++++++++++
+ docs/qa/KAN-450/reality-checker-report.md          |  23 +++
+ .../KAN-450/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 135838 bytes
+ .../KAN-450/screenshots/desktop-light-1440x900.png | Bin 0 -> 134984 bytes
+ docs/qa/KAN-450/screenshots/mobile-390x844.png     | Bin 0 -> 47693 bytes
+ .../qa/KAN-450/screenshots/mobile-dark-390x844.png | Bin 0 -> 48997 bytes
+ docs/qa/KAN-450/screenshots/tablet-768x1024.png    | Bin 0 -> 93330 bytes
+ .../KAN-450/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 94374 bytes
+ docs/qa/KAN-450/ui-specialist-review.md            |  24 +++
+ docs/qa/KAN-450/unit-test-results.txt              |  15 ++
+ .../admin-auth/AuthCardEditorDrawer.test.tsx       | 108 +++++++++++-
+ .../features/admin-auth/AuthCardEditorDrawer.tsx   |  24 ++-
+ kanban/web/src/features/admin-auth/adminAuth.css   |   9 +
+ 14 files changed, 417 insertions(+), 9 deletions(-)
+
+
+
+## KAN-451 - 7c1c07e1 Merge KAN-451: standardize drawer footer action button order and cadence
+7c1c07e1073edc4205b226e44ac7bbacf42398c0 Merge KAN-451: standardize drawer footer action button order and cadence
+
+ docs/qa/KAN-451/build-check.txt                    |   46 +
+ docs/qa/KAN-451/changed-files-manifest.txt         |   31 +
+ docs/qa/KAN-451/git-diff.patch                     | 1379 ++++++++++++++++++++
+ docs/qa/KAN-451/reality-checker-report.md          |   30 +
+ .../agent-definition-desktop-dark-1440x900.png     |  Bin 0 -> 50291 bytes
+ .../agent-definition-desktop-light-1440x900.png    |  Bin 0 -> 51290 bytes
+ .../agent-definition-mobile-dark-390x844.png       |  Bin 0 -> 43324 bytes
+ .../agent-definition-mobile-light-390x844.png      |  Bin 0 -> 43769 bytes
+ .../agent-definition-tablet-dark-768x1024.png      |  Bin 0 -> 47794 bytes
+ .../agent-definition-tablet-light-768x1024.png     |  Bin 0 -> 48650 bytes
+ .../ai-provider-desktop-dark-1440x900.png          |  Bin 0 -> 67921 bytes
+ .../ai-provider-desktop-light-1440x900.png         |  Bin 0 -> 68226 bytes
+ .../ai-provider-mobile-dark-390x844.png            |  Bin 0 -> 48527 bytes
+ .../ai-provider-mobile-light-390x844.png           |  Bin 0 -> 49059 bytes
+ .../ai-provider-tablet-dark-768x1024.png           |  Bin 0 -> 76086 bytes
+ .../ai-provider-tablet-light-768x1024.png          |  Bin 0 -> 76141 bytes
+ .../auth-card-desktop-dark-1440x900.png            |  Bin 0 -> 84017 bytes
+ .../auth-card-desktop-light-1440x900.png           |  Bin 0 -> 82748 bytes
+ .../screenshots/auth-card-mobile-dark-390x844.png  |  Bin 0 -> 44974 bytes
+ .../screenshots/auth-card-mobile-light-390x844.png |  Bin 0 -> 43955 bytes
+ .../screenshots/auth-card-tablet-dark-768x1024.png |  Bin 0 -> 80008 bytes
+ .../auth-card-tablet-light-768x1024.png            |  Bin 0 -> 78729 bytes
+ docs/qa/KAN-451/ui-specialist-review.md            |   16 +
+ docs/qa/KAN-451/unit-test-results.txt              |  575 ++++++++
+ .../admin-agents/AgentDefinitionEditorDrawer.tsx   |   76 +-
+ .../__tests__/AgentDefinitionEditorDrawer.test.tsx |  378 +++++-
+ .../web/src/features/admin-agents/agentStudio.css  |   73 ++
+ .../features/admin-ai/AiProviderEditorDrawer.tsx   |  158 ++-
+ .../__tests__/AiProviderEditorDrawer.test.tsx      |   67 +
+ kanban/web/src/features/admin-ai/aiStudio.css      |   69 +-
+ .../admin-auth/AuthCardEditorDrawer.test.tsx       |   62 +
+ .../features/admin-auth/AuthCardEditorDrawer.tsx   |   54 +-
+ kanban/web/src/features/admin-auth/adminAuth.css   |   34 +-
+ 33 files changed, 2909 insertions(+), 139 deletions(-)
+
+
+
+## KAN-452 - 5b3bd13e Merge KAN-452: surface HTTP Base URL defaults across AI provider kinds
+5b3bd13ec22a3ba7948d9a0bd5bf7a030d8dd189 Merge KAN-452: surface HTTP Base URL defaults across AI provider kinds
+
+ docs/qa/KAN-452/build-check.txt                    |  29 ++++
+ docs/qa/KAN-452/git-diff.patch                     | 193 +++++++++++++++++++++
+ docs/qa/KAN-452/reality-checker-report.md          |  43 +++++
+ .../KAN-452/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 137832 bytes
+ .../KAN-452/screenshots/desktop-light-1440x900.png | Bin 0 -> 134391 bytes
+ docs/qa/KAN-452/screenshots/mobile-390x844.png     | Bin 0 -> 53672 bytes
+ .../qa/KAN-452/screenshots/mobile-dark-390x844.png | Bin 0 -> 54031 bytes
+ docs/qa/KAN-452/screenshots/tablet-768x1024.png    | Bin 0 -> 87363 bytes
+ .../KAN-452/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 88437 bytes
+ docs/qa/KAN-452/ui-specialist-review.md            |  37 ++++
+ docs/qa/KAN-452/unit-test-results.txt              |  16 ++
+ .../features/admin-ai/AiProviderEditorDrawer.tsx   |  27 ++-
+ .../__tests__/AiProviderEditorDrawer.test.tsx      | 131 +++++++++++++-
+ 13 files changed, 473 insertions(+), 3 deletions(-)
+
+
+
+## KAN-453 - 8cd430c2 Merge KAN-453: add FieldHelpHint, explicit defaults, and 1-col mobile grid in AgentDefinitionEditorDrawer
+8cd430c20c8bcf357e127cca74505ac3ecb1d7e7 Merge KAN-453: add FieldHelpHint, explicit defaults, and 1-col mobile grid in AgentDefinitionEditorDrawer
+
+ docs/qa/KAN-453/build-check.txt                    |  30 +++
+ docs/qa/KAN-453/git-diff.patch                     | 225 +++++++++++++++++++++
+ docs/qa/KAN-453/reality-checker-report.md          |  23 +++
+ .../KAN-453/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 116345 bytes
+ .../KAN-453/screenshots/desktop-light-1440x900.png | Bin 0 -> 115081 bytes
+ .../desktop-slug-help-dark-1440x900.png            | Bin 0 -> 128510 bytes
+ .../desktop-slug-help-light-1440x900.png           | Bin 0 -> 127538 bytes
+ .../desktop-tools-help-dark-1440x900.png           | Bin 0 -> 140772 bytes
+ .../desktop-tools-help-light-1440x900.png          | Bin 0 -> 139954 bytes
+ docs/qa/KAN-453/screenshots/mobile-390x844.png     | Bin 0 -> 49644 bytes
+ .../qa/KAN-453/screenshots/mobile-dark-390x844.png | Bin 0 -> 50189 bytes
+ .../screenshots/mobile-dark-slug-help-390x844.png  | Bin 0 -> 49388 bytes
+ .../screenshots/mobile-dark-tools-help-390x844.png | Bin 0 -> 52432 bytes
+ .../screenshots/mobile-slug-help-390x844.png       | Bin 0 -> 49664 bytes
+ .../screenshots/mobile-tools-help-390x844.png      | Bin 0 -> 51695 bytes
+ docs/qa/KAN-453/screenshots/tablet-768x1024.png    | Bin 0 -> 77258 bytes
+ .../KAN-453/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 77957 bytes
+ .../tablet-tools-help-dark-768x1024.png            | Bin 0 -> 100389 bytes
+ .../tablet-tools-help-light-768x1024.png           | Bin 0 -> 99886 bytes
+ docs/qa/KAN-453/ui-specialist-review.md            |  19 ++
+ docs/qa/KAN-453/unit-test-results.txt              |  67 ++++++
+ .../admin-agents/AgentDefinitionEditorDrawer.tsx   |  37 +++-
+ .../__tests__/AgentDefinitionEditorDrawer.test.tsx | 138 +++++++++++++
+ .../web/src/features/admin-agents/agentStudio.css  |   7 +
+ 24 files changed, 544 insertions(+), 2 deletions(-)
+
+
+
+## KAN-454 - c155efcd Merge fix/KAN-454-runner-studio-hints-contrast into main
+c155efcd4409c72073b50c38c81f710f2f15f560 Merge fix/KAN-454-runner-studio-hints-contrast into main
+
+ docs/qa/KAN-454/build-check.txt                    |  23 ++
+ docs/qa/KAN-454/git-diff.patch                     | 309 +++++++++++++++++++++
+ docs/qa/KAN-454/reality-checker-report.md          |  42 +++
+ .../KAN-454/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 133622 bytes
+ .../KAN-454/screenshots/desktop-light-1440x900.png | Bin 0 -> 132252 bytes
+ docs/qa/KAN-454/screenshots/mobile-390x844.png     | Bin 0 -> 47034 bytes
+ docs/qa/KAN-454/screenshots/tablet-768x1024.png    | Bin 0 -> 94358 bytes
+ docs/qa/KAN-454/ui-specialist-review.md            |  44 +++
+ docs/qa/KAN-454/unit-test-results.txt              |  15 +
+ .../features/admin-runners/RunnerStudioPage.tsx    |  53 ++--
+ .../__tests__/RunnerStudioPage.test.tsx            |  81 ++++++
+ .../src/features/admin-runners/runnerStudio.css    |  71 ++++-
+ 12 files changed, 607 insertions(+), 31 deletions(-)
+
+
+
+## KAN-455 - 116f18d8 Merge KAN-455: add FieldHelpHint and sane defaults in SetupClaimPage
+116f18d8f5d8d009a7d8946a8306ee7f43d0734e Merge KAN-455: add FieldHelpHint and sane defaults in SetupClaimPage
+
+ docs/qa/KAN-455/build-check.txt                    |  34 ++
+ docs/qa/KAN-455/git-diff.patch                     | 397 +++++++++++++++++++++
+ docs/qa/KAN-455/reality-checker-report.md          |  28 ++
+ .../KAN-455/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 58687 bytes
+ .../KAN-455/screenshots/desktop-light-1440x900.png | Bin 0 -> 58228 bytes
+ docs/qa/KAN-455/screenshots/mobile-390x844.png     | Bin 0 -> 46912 bytes
+ .../qa/KAN-455/screenshots/mobile-dark-390x844.png | Bin 0 -> 48161 bytes
+ docs/qa/KAN-455/screenshots/tablet-768x1024.png    | Bin 0 -> 62403 bytes
+ .../KAN-455/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 62248 bytes
+ docs/qa/KAN-455/ui-specialist-review.md            |  27 ++
+ docs/qa/KAN-455/unit-test-results.txt              |  60 ++++
+ .../web/src/features/auth/SetupClaimPage.test.tsx  | 165 ++++++++-
+ kanban/web/src/features/auth/SetupClaimPage.tsx    |  28 +-
+ kanban/web/src/features/auth/auth.css              |  10 +-
+ 14 files changed, 722 insertions(+), 27 deletions(-)
+
+
+
+## KAN-456 - 4d27c614 Merge KAN-456: add RFC 8628 DeviceActivatePage StudioDocLink and wiki Table 7 specs
+4d27c614f440796a3aa2dad7901fde4f67ce736e Merge KAN-456: add RFC 8628 DeviceActivatePage StudioDocLink and wiki Table 7 specs
+
+ docs/qa/KAN-456/build-check.txt                    |  30 +++
+ docs/qa/KAN-456/git-diff.patch                     | 231 +++++++++++++++++++++
+ docs/qa/KAN-456/reality-checker-report.md          |  23 ++
+ .../KAN-456/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 33308 bytes
+ .../KAN-456/screenshots/desktop-light-1440x900.png | Bin 0 -> 33614 bytes
+ docs/qa/KAN-456/screenshots/mobile-390x844.png     | Bin 0 -> 27471 bytes
+ .../qa/KAN-456/screenshots/mobile-dark-390x844.png | Bin 0 -> 27317 bytes
+ docs/qa/KAN-456/screenshots/tablet-768x1024.png    | Bin 0 -> 31577 bytes
+ .../KAN-456/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 31180 bytes
+ docs/qa/KAN-456/ui-specialist-review.md            |  24 +++
+ docs/qa/KAN-456/unit-test-results.txt              |  20 ++
+ .../web/src/features/docs-center/wikiManifest.ts   |   2 +-
+ .../web/src/features/oauth/DeviceActivatePage.css  |  24 ++-
+ .../web/src/features/oauth/DeviceActivatePage.tsx  |  11 +-
+ .../oauth/__tests__/DeviceActivatePage.test.tsx    | 121 +++++++++++
+ 15 files changed, 482 insertions(+), 4 deletions(-)
+
+
+
+## KAN-457 - 481cb13d Merge KAN-457: add StudioDocLink and mobile pinned footer to AiBudgetModal
+481cb13d5fbb37d2494a6e6b57ffcbcb72d5597e Merge KAN-457: add StudioDocLink and mobile pinned footer to AiBudgetModal
+
+ docs/qa/KAN-457/build-check.txt                    |  41 +
+ docs/qa/KAN-457/git-diff.patch                     | 996 +++++++++++++++++++++
+ docs/qa/KAN-457/reality-checker-report.md          |  34 +
+ .../KAN-457/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 117692 bytes
+ .../KAN-457/screenshots/desktop-light-1440x900.png | Bin 0 -> 115705 bytes
+ .../screenshots/interaction-doc-link-after.png     | Bin 0 -> 201165 bytes
+ docs/qa/KAN-457/screenshots/mobile-390x844.png     | Bin 0 -> 42790 bytes
+ .../qa/KAN-457/screenshots/mobile-dark-390x844.png | Bin 0 -> 42808 bytes
+ docs/qa/KAN-457/screenshots/tablet-768x1024.png    | Bin 0 -> 81227 bytes
+ .../KAN-457/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 81450 bytes
+ docs/qa/KAN-457/ui-specialist-review.md            |  42 +
+ docs/qa/KAN-457/unit-test-results.txt              |  24 +
+ kanban/web/src/features/admin-ai/AiBudgetModal.tsx | 458 +++++-----
+ .../admin-ai/__tests__/AiBudgetModal.test.tsx      | 368 ++++++++
+ kanban/web/src/features/admin-ai/aiStudio.css      |  76 +-
+ 15 files changed, 1816 insertions(+), 223 deletions(-)
+
+
+
+## KAN-458 - 8a207ec0 Merge KAN-458: surface default lifetime and scopes in MintEnrollmentTokenModal
+8a207ec0821759ef08f36141ca905109700b135e Merge KAN-458: surface default lifetime and scopes in MintEnrollmentTokenModal
+
+ docs/qa/KAN-458/build-check.txt                    |  29 +++
+ docs/qa/KAN-458/git-diff.patch                     | 199 +++++++++++++++++++++
+ docs/qa/KAN-458/reality-checker-report.md          |  33 ++++
+ .../KAN-458/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 169731 bytes
+ .../KAN-458/screenshots/desktop-light-1440x900.png | Bin 0 -> 169392 bytes
+ docs/qa/KAN-458/screenshots/mobile-390x844.png     | Bin 0 -> 56899 bytes
+ .../qa/KAN-458/screenshots/mobile-dark-390x844.png | Bin 0 -> 56995 bytes
+ docs/qa/KAN-458/screenshots/tablet-768x1024.png    | Bin 0 -> 117881 bytes
+ .../KAN-458/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 117659 bytes
+ docs/qa/KAN-458/ui-specialist-review.md            |  53 ++++++
+ docs/qa/KAN-458/unit-test-results.txt              |  16 ++
+ .../admin-runners/MintEnrollmentTokenModal.tsx     |  11 +-
+ .../__tests__/MintEnrollmentTokenModal.test.tsx    | 162 +++++++++++++++++
+ 13 files changed, 499 insertions(+), 4 deletions(-)
+

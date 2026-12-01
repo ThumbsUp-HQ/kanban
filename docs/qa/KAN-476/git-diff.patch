@@ -1,0 +1,519 @@
+# Roll-Up Git Diff Summary - KAN-476
+# Baseline HEAD: 2fa33fa3
+
+
+## KAN-477 - 622b05fb Merge branch 'KAN-477-478' into main - IssueNavigatorBar help and default polish
+622b05fb0686376020b35d987d28eb9329aa412d Merge branch 'KAN-477-478' into main - IssueNavigatorBar help and default polish
+
+ docs/qa/KAN-477/build-check.txt                    |  60 ++++
+ docs/qa/KAN-477/git-diff.patch                     | 318 +++++++++++++++++++++
+ docs/qa/KAN-477/reality-checker-report.md          |  62 ++++
+ .../KAN-477/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 102488 bytes
+ .../KAN-477/screenshots/desktop-light-1440x900.png | Bin 0 -> 101130 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 227378 bytes
+ docs/qa/KAN-477/screenshots/mobile-390x844.png     | Bin 0 -> 45909 bytes
+ .../qa/KAN-477/screenshots/mobile-dark-390x844.png | Bin 0 -> 47058 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 111709 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 111032 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 52858 bytes
+ docs/qa/KAN-477/screenshots/tablet-768x1024.png    | Bin 0 -> 62695 bytes
+ .../KAN-477/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 64002 bytes
+ docs/qa/KAN-477/ui-specialist-review.md            |  69 +++++
+ docs/qa/KAN-477/unit-test-results.txt              |  14 +
+ docs/qa/KAN-478/build-check.txt                    |  59 ++++
+ docs/qa/KAN-478/git-diff.patch                     | 255 +++++++++++++++++
+ docs/qa/KAN-478/reality-checker-report.md          |  72 +++++
+ .../KAN-478/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 100703 bytes
+ .../KAN-478/screenshots/desktop-light-1440x900.png | Bin 0 -> 99691 bytes
+ docs/qa/KAN-478/screenshots/mobile-390x844.png     | Bin 0 -> 53795 bytes
+ .../qa/KAN-478/screenshots/mobile-dark-390x844.png | Bin 0 -> 54784 bytes
+ docs/qa/KAN-478/screenshots/tablet-768x1024.png    | Bin 0 -> 65459 bytes
+ .../KAN-478/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 66090 bytes
+ docs/qa/KAN-478/ui-specialist-review.md            |  51 ++++
+ docs/qa/KAN-478/unit-test-results.txt              |  24 ++
+ .../web/src/features/views/IssueNavigatorBar.css   |  36 ++-
+ .../src/features/views/IssueNavigatorBar.test.tsx  | 187 +++++++++++-
+ .../web/src/features/views/IssueNavigatorBar.tsx   |  89 +++---
+ .../src/features/views/StateFilterPopover.test.tsx |  80 ++++++
+ .../web/src/features/views/StateFilterPopover.tsx  |   2 +-
+ 31 files changed, 1334 insertions(+), 44 deletions(-)
+
+
+
+## KAN-478 - b7810677 docs(qa): [KAN-477] [KAN-478] add clean-room ui-specialist-review and reality-checker-report
+b78106776d10b07e70f027fa4723e51798a0db22 docs(qa): [KAN-477] [KAN-478] add clean-room ui-specialist-review and reality-checker-report
+
+ docs/qa/KAN-477/reality-checker-report.md | 62 ++++++++++++++++++++++++++
+ docs/qa/KAN-477/ui-specialist-review.md   | 69 +++++++++++++++++++++++++++++
+ docs/qa/KAN-478/reality-checker-report.md | 72 +++++++++++++++++++++++++++++++
+ docs/qa/KAN-478/ui-specialist-review.md   | 51 ++++++++++++++++++++++
+ 4 files changed, 254 insertions(+)
+
+
+
+## KAN-479 - d9a18e34 Merge KAN-479: add FieldHelpHint on Group and Sub-group axes in FilterDisplayBar
+d9a18e3434f3e593edfaafc9bc3d47ce2df57cd6 Merge KAN-479: add FieldHelpHint on Group and Sub-group axes in FilterDisplayBar
+
+ docs/qa/KAN-479/build-check.txt                    |  29 ++
+ docs/qa/KAN-479/git-diff.patch                     | 473 +++++++++++++++++++++
+ docs/qa/KAN-479/reality-checker-report.md          |  63 +++
+ .../KAN-479/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 149180 bytes
+ .../KAN-479/screenshots/desktop-light-1440x900.png | Bin 0 -> 148217 bytes
+ docs/qa/KAN-479/screenshots/mobile-390x844.png     | Bin 0 -> 51787 bytes
+ .../qa/KAN-479/screenshots/mobile-dark-390x844.png | Bin 0 -> 52593 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 177567 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 176972 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 61514 bytes
+ docs/qa/KAN-479/screenshots/tablet-768x1024.png    | Bin 0 -> 97188 bytes
+ .../KAN-479/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 99878 bytes
+ docs/qa/KAN-479/ui-specialist-review.md            |  67 +++
+ docs/qa/KAN-479/unit-test-results.txt              | 134 ++++++
+ .../src/features/views/FilterDisplayBar.test.tsx   | 352 +++++++++++++++
+ kanban/web/src/features/views/FilterDisplayBar.tsx |  49 ++-
+ kanban/web/src/features/views/filterBulk.css       |  10 +-
+ 17 files changed, 1170 insertions(+), 7 deletions(-)
+
+
+
+## KAN-480 - 46e55232 Merge branch 'KAN-480-481' into main - QuickCreateIssueModal help and default polish
+46e5523237843afc5e339af70e2a22cb534af1ad Merge branch 'KAN-480-481' into main - QuickCreateIssueModal help and default polish
+
+ docs/qa/KAN-480/build-check.txt                    |  24 +
+ docs/qa/KAN-480/git-diff.patch                     | 526 +++++++++++++++++++++
+ docs/qa/KAN-480/reality-checker-report.md          |  73 +++
+ .../KAN-480/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 141850 bytes
+ .../KAN-480/screenshots/desktop-light-1440x900.png | Bin 0 -> 140020 bytes
+ .../KAN-480/screenshots/doc-link-escape-after.png  | Bin 0 -> 191593 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 237735 bytes
+ docs/qa/KAN-480/screenshots/mobile-390x844.png     | Bin 0 -> 52348 bytes
+ .../qa/KAN-480/screenshots/mobile-dark-390x844.png | Bin 0 -> 52341 bytes
+ docs/qa/KAN-480/screenshots/tablet-768x1024.png    | Bin 0 -> 86838 bytes
+ .../KAN-480/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 86718 bytes
+ docs/qa/KAN-480/ui-specialist-review.md            |  62 +++
+ docs/qa/KAN-480/unit-test-results.txt              | 383 +++++++++++++++
+ docs/qa/KAN-481/build-check.txt                    |  24 +
+ docs/qa/KAN-481/git-diff.patch                     | 289 +++++++++++
+ docs/qa/KAN-481/reality-checker-report.md          |  77 +++
+ .../KAN-481/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 195615 bytes
+ .../KAN-481/screenshots/desktop-light-1440x900.png | Bin 0 -> 193429 bytes
+ docs/qa/KAN-481/screenshots/mobile-390x844.png     | Bin 0 -> 52340 bytes
+ .../qa/KAN-481/screenshots/mobile-dark-390x844.png | Bin 0 -> 52341 bytes
+ docs/qa/KAN-481/screenshots/tablet-768x1024.png    | Bin 0 -> 108950 bytes
+ .../KAN-481/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 108886 bytes
+ docs/qa/KAN-481/ui-specialist-review.md            |  65 +++
+ docs/qa/KAN-481/unit-test-results.txt              | 383 +++++++++++++++
+ kanban/web/src/features/board/boardApi.ts          |   1 +
+ .../features/views/QuickCreateIssueModal.test.tsx  | 481 ++++++++++++++++++-
+ .../src/features/views/QuickCreateIssueModal.tsx   |  63 ++-
+ kanban/web/src/features/views/filterBulk.css       |  52 ++
+ kanban/web/src/features/views/viewRegistry.tsx     |  11 +-
+ kanban/web/src/features/views/viewsApi.ts          |   1 +
+ 30 files changed, 2498 insertions(+), 17 deletions(-)
+
+
+
+## KAN-481 - 8b22736f docs(qa): [KAN-480] [KAN-481] add clean-room ui-specialist-review and reality-checker-report
+8b22736fd39a317229d385efdc6864d1c8f2a0a3 docs(qa): [KAN-480] [KAN-481] add clean-room ui-specialist-review and reality-checker-report
+
+ docs/qa/KAN-480/reality-checker-report.md | 73 +++++++++++++++++++++++++++++
+ docs/qa/KAN-480/ui-specialist-review.md   | 62 +++++++++++++++++++++++++
+ docs/qa/KAN-481/reality-checker-report.md | 77 +++++++++++++++++++++++++++++++
+ docs/qa/KAN-481/ui-specialist-review.md   | 65 ++++++++++++++++++++++++++
+ 4 files changed, 277 insertions(+)
+
+
+
+## KAN-482 - d3c6e519 Merge branch 'KAN-482' into main - SaveViewModal help/doc polish
+d3c6e5195100935c35cf9d1f37f74455953f9057 Merge branch 'KAN-482' into main - SaveViewModal help/doc polish
+
+ docs/qa/KAN-482/build-check.txt                    |  25 +
+ docs/qa/KAN-482/git-diff.patch                     | 547 +++++++++++++++++++++
+ docs/qa/KAN-482/reality-checker-report.md          |  60 +++
+ .../KAN-482/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 143077 bytes
+ .../KAN-482/screenshots/desktop-light-1440x900.png | Bin 0 -> 137376 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 230718 bytes
+ docs/qa/KAN-482/screenshots/mobile-390x844.png     | Bin 0 -> 50529 bytes
+ .../qa/KAN-482/screenshots/mobile-dark-390x844.png | Bin 0 -> 51952 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 159314 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 153681 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 56218 bytes
+ docs/qa/KAN-482/screenshots/tablet-768x1024.png    | Bin 0 -> 82851 bytes
+ .../KAN-482/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 85813 bytes
+ docs/qa/KAN-482/ui-specialist-review.md            |  63 +++
+ docs/qa/KAN-482/unit-test-results.txt              |  37 ++
+ kanban/web/src/features/views/SaveViewModal.css    |  84 +++-
+ .../web/src/features/views/SaveViewModal.test.tsx  | 271 ++++++++++
+ kanban/web/src/features/views/SaveViewModal.tsx    |  82 ++-
+ 18 files changed, 1147 insertions(+), 22 deletions(-)
+
+
+
+## KAN-483 - 5c5ff9a4 Merge branch 'KAN-483-484' into main - CSV import/export help and default polish
+5c5ff9a4767f8eb89cde49682e539266d03a03c9 Merge branch 'KAN-483-484' into main - CSV import/export help and default polish
+
+ docs/qa/KAN-483/build-check.txt                    |  29 +++
+ docs/qa/KAN-483/git-diff.patch                     | 282 +++++++++++++++++++++
+ docs/qa/KAN-483/reality-checker-report.md          |  63 +++++
+ .../KAN-483/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 179199 bytes
+ .../KAN-483/screenshots/desktop-light-1440x900.png | Bin 0 -> 173592 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 271345 bytes
+ docs/qa/KAN-483/screenshots/mobile-390x844.png     | Bin 0 -> 57896 bytes
+ .../qa/KAN-483/screenshots/mobile-dark-390x844.png | Bin 0 -> 58740 bytes
+ docs/qa/KAN-483/screenshots/tablet-768x1024.png    | Bin 0 -> 101651 bytes
+ .../KAN-483/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 102681 bytes
+ docs/qa/KAN-483/ui-specialist-review.md            |  72 ++++++
+ docs/qa/KAN-483/unit-test-results.txt              |  24 ++
+ docs/qa/KAN-484/build-check.txt                    |  29 +++
+ docs/qa/KAN-484/git-diff.patch                     | 120 +++++++++
+ docs/qa/KAN-484/reality-checker-report.md          |  64 +++++
+ .../KAN-484/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 180653 bytes
+ .../KAN-484/screenshots/desktop-light-1440x900.png | Bin 0 -> 174611 bytes
+ docs/qa/KAN-484/screenshots/mobile-390x844.png     | Bin 0 -> 58648 bytes
+ .../qa/KAN-484/screenshots/mobile-dark-390x844.png | Bin 0 -> 59570 bytes
+ docs/qa/KAN-484/screenshots/tablet-768x1024.png    | Bin 0 -> 101410 bytes
+ .../KAN-484/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 103101 bytes
+ docs/qa/KAN-484/ui-specialist-review.md            |  52 ++++
+ docs/qa/KAN-484/unit-test-results.txt              |  24 ++
+ .../src/features/views/CsvImportExportModal.css    |  61 ++++-
+ .../src/features/views/CsvImportExportModal.tsx    |  71 ++++--
+ .../views/__tests__/CsvImportExportModal.test.tsx  | 135 ++++++++++
+ 26 files changed, 1009 insertions(+), 17 deletions(-)
+
+
+
+## KAN-484 - bcdcfb22 docs(qa): [KAN-483] [KAN-484] add clean-room ui-specialist-review and reality-checker-report
+bcdcfb22cf9fe22123b0f3c0ba87cc57bc367ca4 docs(qa): [KAN-483] [KAN-484] add clean-room ui-specialist-review and reality-checker-report
+
+ docs/qa/KAN-483/reality-checker-report.md | 63 +++++++++++++++++++++++++++
+ docs/qa/KAN-483/ui-specialist-review.md   | 72 +++++++++++++++++++++++++++++++
+ docs/qa/KAN-484/reality-checker-report.md | 64 +++++++++++++++++++++++++++
+ docs/qa/KAN-484/ui-specialist-review.md   | 52 ++++++++++++++++++++++
+ 4 files changed, 251 insertions(+)
+
+
+
+## KAN-485 - 2cb43a3b Merge branch 'KAN-485' into main - ColumnConfigurator help/doc polish
+2cb43a3b8df1cc26e8ba42afba6d89ca8da695db Merge branch 'KAN-485' into main - ColumnConfigurator help/doc polish
+
+ docs/qa/KAN-485/build-check.txt                    |  24 +
+ docs/qa/KAN-485/git-diff.patch                     | 649 +++++++++++++++++++++
+ docs/qa/KAN-485/reality-checker-report.md          |  50 ++
+ .../KAN-485/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 105680 bytes
+ .../KAN-485/screenshots/desktop-light-1440x900.png | Bin 0 -> 105216 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 188275 bytes
+ docs/qa/KAN-485/screenshots/mobile-390x844.png     | Bin 0 -> 34209 bytes
+ .../qa/KAN-485/screenshots/mobile-dark-390x844.png | Bin 0 -> 34166 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 117536 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 117415 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 43063 bytes
+ docs/qa/KAN-485/screenshots/tablet-768x1024.png    | Bin 0 -> 65698 bytes
+ .../KAN-485/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 65781 bytes
+ docs/qa/KAN-485/ui-specialist-review.md            |  54 ++
+ docs/qa/KAN-485/unit-test-results.txt              |  38 ++
+ .../src/features/table/ColumnConfigurator.test.tsx | 356 ++++++++++-
+ .../web/src/features/table/ColumnConfigurator.tsx  |  55 +-
+ kanban/web/src/features/views/listTable.css        | 111 +++-
+ 18 files changed, 1328 insertions(+), 9 deletions(-)
+
+
+
+## KAN-486 - 602bf741 Merge branch 'KAN-486' into main - AccessInspectorPopover help/doc polish
+602bf741c2d8a8aec951755bb978de6b377959f3 Merge branch 'KAN-486' into main - AccessInspectorPopover help/doc polish
+
+ docs/qa/KAN-486/build-check.txt                    |  24 +
+ docs/qa/KAN-486/git-diff.patch                     | 505 +++++++++++++++++++++
+ docs/qa/KAN-486/reality-checker-report.md          |  55 +++
+ .../KAN-486/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 179687 bytes
+ .../KAN-486/screenshots/desktop-light-1440x900.png | Bin 0 -> 179440 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 171699 bytes
+ docs/qa/KAN-486/screenshots/mobile-390x844.png     | Bin 0 -> 73739 bytes
+ .../qa/KAN-486/screenshots/mobile-dark-390x844.png | Bin 0 -> 74490 bytes
+ docs/qa/KAN-486/screenshots/tablet-768x1024.png    | Bin 0 -> 118293 bytes
+ .../KAN-486/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 119009 bytes
+ docs/qa/KAN-486/ui-specialist-review.md            |  66 +++
+ docs/qa/KAN-486/unit-test-results.txt              |  57 +++
+ .../src/features/access/AccessInspectorPopover.css |  18 +
+ .../access/AccessInspectorPopover.test.tsx         | 222 ++++++++-
+ .../src/features/access/AccessInspectorPopover.tsx |  23 +-
+ .../web/src/features/drawer/useFocusTrap.test.ts   | 109 +++++
+ kanban/web/src/features/drawer/useFocusTrap.ts     |  11 +-
+ 17 files changed, 1081 insertions(+), 9 deletions(-)
+
+
+diff --cc kanban/web/src/features/access/AccessInspectorPopover.css
+index a6ae43c3,6011f3c7..c22f20ab
+--- a/kanban/web/src/features/access/AccessInspectorPopover.css
++++ b/kanban/web/src/features/access/AccessInspectorPopover.css
+@@@ -42,26 -42,25 +42,42 @@@
+      transform: none !important;
+    }
+  
++   .access-inspector__header {
++     padding: 12px 16px;
++     gap: 8px;
++     flex-wrap: wrap;
++   }
++ 
++   .access-inspector__header-actions {
++     gap: 8px;
++     flex-wrap: wrap;
++   }
++ 
++   .access-inspector__header-actions .access-inspector__close-btn {
++     min-width: var(--tap-min, 44px);
++     min-height: var(--tap-min, 44px);
++   }
++ 
+ -  .access-inspector__header-actions .access-inspector__btn {
+ +  .access-inspector__btn {
+      min-height: var(--tap-min, 44px);
+    }
+ +
+ +  .access-inspector__kill-switch-btn {
+ +    min-height: var(--tap-min, 44px);
+ +    display: inline-flex;
+ +    align-items: center;
+ +  }
+ +
+ +  .access-inspector__kill-switch-confirm {
+ +    flex-direction: column;
+ +    align-items: stretch;
+ +    gap: var(--space-2, 8px);
+ +  }
+ +
+ +  .access-inspector__kill-switch-actions {
+ +    width: 100%;
+ +    justify-content: flex-end;
+ +  }
+  }
+  
+  .access-inspector__header {
+
+
+## KAN-487 - 2b545aee Merge branch 'KAN-487' into main - ManageAccessModal help/doc polish (90/90 complete)
+2b545aee2b50222f5320164961e45d80d852a5f8 Merge branch 'KAN-487' into main - ManageAccessModal help/doc polish (90/90 complete)
+
+ docs/qa/KAN-487/build-check.txt                    |  20 +
+ docs/qa/KAN-487/git-diff.patch                     | 585 +++++++++++++++++++++
+ docs/qa/KAN-487/reality-checker-report.md          |  59 +++
+ .../KAN-487/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 112040 bytes
+ .../KAN-487/screenshots/desktop-light-1440x900.png | Bin 0 -> 117617 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 208117 bytes
+ docs/qa/KAN-487/screenshots/mobile-390x844.png     | Bin 0 -> 51031 bytes
+ .../qa/KAN-487/screenshots/mobile-dark-390x844.png | Bin 0 -> 52068 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 131202 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 133532 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 46452 bytes
+ docs/qa/KAN-487/screenshots/tablet-768x1024.png    | Bin 0 -> 89864 bytes
+ .../KAN-487/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 88923 bytes
+ docs/qa/KAN-487/ui-specialist-review.md            |  53 ++
+ docs/qa/KAN-487/unit-test-results.txt              |  20 +
+ kanban/web/src/dev/DrawerStory.tsx                 |  21 +-
+ .../web/src/features/access/ManageAccessModal.css  |  88 +++-
+ .../src/features/access/ManageAccessModal.test.tsx | 197 +++++++
+ .../web/src/features/access/ManageAccessModal.tsx  |  88 +++-
+ 19 files changed, 1095 insertions(+), 36 deletions(-)
+
+
+
+## KAN-488 - 4c49e1a6 Merge branch 'KAN-488' into main - AgentKillSwitchControl help/doc polish
+4c49e1a6a6d3d575b7ecef0bd6f3804b63c859ee Merge branch 'KAN-488' into main - AgentKillSwitchControl help/doc polish
+
+ docs/qa/KAN-488/build-check.txt                    |  45 +++
+ docs/qa/KAN-488/git-diff.patch                     | 328 +++++++++++++++++++++
+ docs/qa/KAN-488/reality-checker-report.md          |  51 ++++
+ .../KAN-488/screenshots/confirm-dark-1440x900.png  | Bin 0 -> 122844 bytes
+ .../KAN-488/screenshots/confirm-light-1440x900.png | Bin 0 -> 123376 bytes
+ .../KAN-488/screenshots/confirm-mobile-390x844.png | Bin 0 -> 61766 bytes
+ .../KAN-488/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 121000 bytes
+ .../KAN-488/screenshots/desktop-light-1440x900.png | Bin 0 -> 121469 bytes
+ docs/qa/KAN-488/screenshots/mobile-390x844.png     | Bin 0 -> 62833 bytes
+ .../qa/KAN-488/screenshots/mobile-dark-390x844.png | Bin 0 -> 63744 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 137124 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 137687 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 57680 bytes
+ docs/qa/KAN-488/screenshots/tablet-768x1024.png    | Bin 0 -> 92377 bytes
+ .../KAN-488/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 91709 bytes
+ docs/qa/KAN-488/ui-specialist-review.md            |  83 ++++++
+ docs/qa/KAN-488/unit-test-results.txt              |  19 ++
+ .../src/features/access/AccessInspectorPopover.css |  48 ++-
+ .../access/AgentKillSwitchControl.test.tsx         | 116 +++++++-
+ .../src/features/access/AgentKillSwitchControl.tsx |  47 ++-
+ 20 files changed, 716 insertions(+), 21 deletions(-)
+
+
+
+## KAN-489 - 7c2d38f7 Merge branch 'KAN-489' into main - IssueHeader help/doc polish
+7c2d38f7a2cbc0a0dfe6c25508be9bae8f09189e Merge branch 'KAN-489' into main - IssueHeader help/doc polish
+
+ docs/qa/KAN-489/build-check.txt                    |  35 +++
+ docs/qa/KAN-489/git-diff.patch                     | 319 +++++++++++++++++++++
+ docs/qa/KAN-489/reality-checker-report.md          |  65 +++++
+ .../KAN-489/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 144478 bytes
+ .../KAN-489/screenshots/desktop-light-1440x900.png | Bin 0 -> 143945 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 228964 bytes
+ docs/qa/KAN-489/screenshots/mobile-390x844.png     | Bin 0 -> 52164 bytes
+ .../qa/KAN-489/screenshots/mobile-dark-390x844.png | Bin 0 -> 53646 bytes
+ docs/qa/KAN-489/screenshots/tablet-768x1024.png    | Bin 0 -> 85245 bytes
+ .../KAN-489/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 86069 bytes
+ docs/qa/KAN-489/ui-specialist-review.md            |  71 +++++
+ docs/qa/KAN-489/unit-test-results.txt              |  19 ++
+ kanban/web/src/features/drawer/IssueHeader.css     |  24 +-
+ .../web/src/features/drawer/IssueHeader.test.tsx   | 237 +++++++++++++++
+ kanban/web/src/features/drawer/IssueHeader.tsx     |   6 +
+ 15 files changed, 769 insertions(+), 7 deletions(-)
+
+
+
+## KAN-490 - 96f0d83d Merge branch 'KAN-490' into main - MakeCopyDialog help and default polish
+96f0d83db66e2eb33de0348c3b7c7c3bdb2d7607 Merge branch 'KAN-490' into main - MakeCopyDialog help and default polish
+
+ docs/qa/KAN-490/build-check.txt                    |  37 +++
+ docs/qa/KAN-490/git-diff.patch                     | 292 +++++++++++++++++++++
+ docs/qa/KAN-490/reality-checker-report.md          |  71 +++++
+ .../KAN-490/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 173508 bytes
+ .../KAN-490/screenshots/desktop-light-1440x900.png | Bin 0 -> 166202 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 250873 bytes
+ docs/qa/KAN-490/screenshots/mobile-390x844.png     | Bin 0 -> 53580 bytes
+ .../qa/KAN-490/screenshots/mobile-dark-390x844.png | Bin 0 -> 54371 bytes
+ docs/qa/KAN-490/screenshots/tablet-768x1024.png    | Bin 0 -> 102315 bytes
+ .../KAN-490/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 104093 bytes
+ docs/qa/KAN-490/ui-specialist-review.md            |  69 +++++
+ docs/qa/KAN-490/unit-test-results.txt              |  19 ++
+ .../drawer-actions/MakeCopyDialog.test.tsx         | 108 ++++++++
+ .../src/features/drawer-actions/MakeCopyDialog.tsx |  50 +++-
+ .../src/features/drawer-actions/drawerActions.css  |  35 ++-
+ 15 files changed, 668 insertions(+), 13 deletions(-)
+
+
+diff --cc kanban/web/src/features/drawer-actions/drawerActions.css
+index 4d6180cc,400ca718..813267fe
+--- a/kanban/web/src/features/drawer-actions/drawerActions.css
++++ b/kanban/web/src/features/drawer-actions/drawerActions.css
+@@@ -591,15 -592,15 +620,19 @@@
+      padding: 24px;
+    }
+  
+ -  .make-copy-dialog .modal-close-btn {
+ -    min-height: 44px;
+ +  .modal-close-btn {
+      min-width: 44px;
+ +    min-height: 44px;
+ +    display: inline-flex;
+ +    align-items: center;
+ +    justify-content: center;
+ +    padding: 0;
+    }
+  
++   .make-copy-dialog .mute-checkbox-label {
++     min-height: 44px;
++   }
++ 
+    .btn-secondary,
+    .btn-primary,
+    .btn-danger {
+
+
+## KAN-491 - 6781a8c7 Merge branch 'KAN-491' into main - DeleteBlastRadiusModal help/doc polish
+6781a8c75b0988626203936ac769f3083591674d Merge branch 'KAN-491' into main - DeleteBlastRadiusModal help/doc polish
+
+ docs/qa/KAN-491/build-check.txt                    |  47 ++++
+ docs/qa/KAN-491/git-diff.patch                     | 302 +++++++++++++++++++++
+ docs/qa/KAN-491/reality-checker-report.md          |  64 +++++
+ .../KAN-491/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 112130 bytes
+ .../KAN-491/screenshots/desktop-light-1440x900.png | Bin 0 -> 112477 bytes
+ docs/qa/KAN-491/screenshots/mobile-390x844.png     | Bin 0 -> 54627 bytes
+ .../qa/KAN-491/screenshots/mobile-dark-390x844.png | Bin 0 -> 51967 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 129103 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 128649 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 62568 bytes
+ docs/qa/KAN-491/screenshots/tablet-768x1024.png    | Bin 0 -> 75493 bytes
+ .../KAN-491/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 71637 bytes
+ docs/qa/KAN-491/ui-specialist-review.md            |  74 +++++
+ docs/qa/KAN-491/unit-test-results.txt              |  28 ++
+ .../drawer-actions/DeleteBlastRadiusModal.test.tsx | 176 +++++++++++-
+ .../drawer-actions/DeleteBlastRadiusModal.tsx      |  19 +-
+ .../src/features/drawer-actions/drawerActions.css  |  27 +-
+ 17 files changed, 729 insertions(+), 8 deletions(-)
+
+
+
+## KAN-492 - f3e703c9 Merge branch 'KAN-492' into main - LinkGraphAction help/doc polish
+f3e703c91023c5601a075b6f99c9595de1598f82 Merge branch 'KAN-492' into main - LinkGraphAction help/doc polish
+
+ docs/qa/KAN-492/build-check.txt                    |  33 ++
+ docs/qa/KAN-492/git-diff.patch                     | 391 +++++++++++++++++++++
+ docs/qa/KAN-492/reality-checker-report.md          |  63 ++++
+ .../KAN-492/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 86919 bytes
+ .../KAN-492/screenshots/desktop-light-1440x900.png | Bin 0 -> 87945 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 172231 bytes
+ docs/qa/KAN-492/screenshots/mobile-390x844.png     | Bin 0 -> 33967 bytes
+ .../qa/KAN-492/screenshots/mobile-dark-390x844.png | Bin 0 -> 32196 bytes
+ docs/qa/KAN-492/screenshots/tablet-768x1024.png    | Bin 0 -> 68503 bytes
+ .../KAN-492/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 67214 bytes
+ docs/qa/KAN-492/ui-specialist-review.md            |  59 ++++
+ docs/qa/KAN-492/unit-test-results.txt              |  19 +
+ kanban/web/src/dev/DrawerActionsStory.css          |  13 +-
+ .../drawer-actions/LinkGraphAction.test.tsx        | 220 +++++++++++-
+ .../features/drawer-actions/LinkGraphAction.tsx    |  24 ++
+ .../src/features/drawer-actions/drawerActions.css  |  34 +-
+ 16 files changed, 851 insertions(+), 5 deletions(-)
+
+
+
+## KAN-493 - 87beb1cd Merge branch 'KAN-493' into main - ActivitySection help/doc polish
+87beb1cd4266bb1fa885d5197b465e85e983d9b2 Merge branch 'KAN-493' into main - ActivitySection help/doc polish
+
+ docs/qa/KAN-493/build-check.txt                    |  29 ++
+ docs/qa/KAN-493/git-diff.patch                     | 328 +++++++++++++++++++++
+ docs/qa/KAN-493/reality-checker-report.md          |  51 ++++
+ .../KAN-493/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 157386 bytes
+ .../KAN-493/screenshots/desktop-light-1440x900.png | Bin 0 -> 155364 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 260717 bytes
+ docs/qa/KAN-493/screenshots/mobile-390x844.png     | Bin 0 -> 43220 bytes
+ .../qa/KAN-493/screenshots/mobile-dark-390x844.png | Bin 0 -> 44351 bytes
+ docs/qa/KAN-493/screenshots/tablet-768x1024.png    | Bin 0 -> 86258 bytes
+ .../KAN-493/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 87911 bytes
+ docs/qa/KAN-493/ui-specialist-review.md            |  80 +++++
+ docs/qa/KAN-493/unit-test-results.txt              |  19 ++
+ .../src/features/activity/ActivitySection.test.tsx | 238 ++++++++++++++-
+ .../web/src/features/activity/ActivitySection.tsx  |  14 +-
+ kanban/web/src/features/activity/activity.css      |  19 ++
+ 15 files changed, 774 insertions(+), 4 deletions(-)
+
+
+
+## KAN-494 - 0919b4d0 Merge KAN-494: document saved views and CSV/ZIP export, register anchor aliases, and sync wiki manifest
+0919b4d0f8e05e82dac663102c36ddc7b942e132 Merge KAN-494: document saved views and CSV/ZIP export, register anchor aliases, and sync wiki manifest
+
+ docs/qa/KAN-494/build-check.txt                    |  33 ++++
+ docs/qa/KAN-494/git-diff.patch                     | 196 +++++++++++++++++++++
+ docs/qa/KAN-494/reality-checker-report.md          |  83 +++++++++
+ .../csv-zip-export-desktop-1440x900-dark.png       | Bin 0 -> 142973 bytes
+ .../csv-zip-export-desktop-1440x900-light.png      | Bin 0 -> 140125 bytes
+ .../csv-zip-export-mobile-390x844-dark.png         | Bin 0 -> 67503 bytes
+ .../csv-zip-export-mobile-390x844-light.png        | Bin 0 -> 66118 bytes
+ .../csv-zip-export-tablet-768x1024-dark.png        | Bin 0 -> 144363 bytes
+ .../csv-zip-export-tablet-768x1024-light.png       | Bin 0 -> 139828 bytes
+ .../KAN-494/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 101714 bytes
+ .../KAN-494/screenshots/desktop-light-1440x900.png | Bin 0 -> 98990 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 114291 bytes
+ docs/qa/KAN-494/screenshots/mobile-390x844.png     | Bin 0 -> 67625 bytes
+ .../qa/KAN-494/screenshots/mobile-dark-390x844.png | Bin 0 -> 67599 bytes
+ .../saved-views-desktop-1440x900-dark.png          | Bin 0 -> 101714 bytes
+ .../saved-views-desktop-1440x900-light.png         | Bin 0 -> 98990 bytes
+ .../saved-views-mobile-390x844-dark.png            | Bin 0 -> 67599 bytes
+ .../saved-views-mobile-390x844-light.png           | Bin 0 -> 67625 bytes
+ .../saved-views-tablet-768x1024-dark.png           | Bin 0 -> 109883 bytes
+ .../saved-views-tablet-768x1024-light.png          | Bin 0 -> 106192 bytes
+ docs/qa/KAN-494/screenshots/tablet-768x1024.png    | Bin 0 -> 106192 bytes
+ .../KAN-494/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 109883 bytes
+ docs/qa/KAN-494/ui-specialist-review.md            |  69 ++++++++
+ docs/qa/KAN-494/unit-test-results.txt              |  30 ++++
+ docs/qa/KAN-494/wiki-git-diff.patch                |  35 ++++
+ .../docs-center/__tests__/DocsCenter.test.tsx      |  88 +++++++++
+ kanban/web/src/features/docs-center/docsService.ts |   9 +
+ .../web/src/features/docs-center/wikiManifest.ts   |  14 +-
+ scripts/check_docs_taxonomy.py                     |  22 +++
+ 29 files changed, 577 insertions(+), 2 deletions(-)
+

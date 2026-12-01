@@ -1,0 +1,591 @@
+# Roll-Up Git Diff Summary - KAN-495
+# Baseline HEAD: 2fa33fa3
+
+
+## KAN-496 - 941e006d Merge KAN-496: add StudioDocLink to PersonalSettingsPage header
+941e006df888d4fd2aa512fce4b60ea5ac9a7c20 Merge KAN-496: add StudioDocLink to PersonalSettingsPage header
+
+ docs/qa/KAN-496/build-check.txt                    |  31 ++++
+ docs/qa/KAN-496/git-diff.patch                     | 200 +++++++++++++++++++++
+ docs/qa/KAN-496/reality-checker-report.md          |  26 +++
+ .../KAN-496/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 95057 bytes
+ .../KAN-496/screenshots/desktop-light-1440x900.png | Bin 0 -> 93669 bytes
+ docs/qa/KAN-496/screenshots/mobile-390x844.png     | Bin 0 -> 52027 bytes
+ .../qa/KAN-496/screenshots/mobile-dark-390x844.png | Bin 0 -> 54252 bytes
+ docs/qa/KAN-496/screenshots/tablet-768x1024.png    | Bin 0 -> 75327 bytes
+ .../KAN-496/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 76728 bytes
+ docs/qa/KAN-496/ui-specialist-review.md            |  11 ++
+ docs/qa/KAN-496/unit-test-results.txt              |  33 ++++
+ .../src/features/settings/PersonalSettingsPage.css |  10 ++
+ .../src/features/settings/PersonalSettingsPage.tsx |  20 ++-
+ .../__tests__/PersonalSettingsPage.test.tsx        | 111 +++++++++++-
+ 14 files changed, 437 insertions(+), 5 deletions(-)
+
+
+
+## KAN-497 - d075f001 Merge KAN-497: add FieldHelpHint to Display Name in PersonalSettingsPage
+d075f001e90c19badc3615d8eebc45de34726c1e Merge KAN-497: add FieldHelpHint to Display Name in PersonalSettingsPage
+
+ docs/qa/KAN-497/build-check.txt                    |  38 ++++
+ docs/qa/KAN-497/git-diff.patch                     | 201 +++++++++++++++++++++
+ docs/qa/KAN-497/reality-checker-report.md          |  48 +++++
+ .../KAN-497/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 91202 bytes
+ .../KAN-497/screenshots/desktop-light-1440x900.png | Bin 0 -> 89919 bytes
+ docs/qa/KAN-497/screenshots/mobile-390x844.png     | Bin 0 -> 49977 bytes
+ .../qa/KAN-497/screenshots/mobile-dark-390x844.png | Bin 0 -> 50681 bytes
+ docs/qa/KAN-497/screenshots/popover-open-light.png | Bin 0 -> 101971 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 51973 bytes
+ docs/qa/KAN-497/screenshots/tablet-768x1024.png    | Bin 0 -> 72674 bytes
+ .../KAN-497/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 74048 bytes
+ docs/qa/KAN-497/ui-specialist-review.md            |  27 +++
+ docs/qa/KAN-497/unit-test-results.txt              |  49 +++++
+ .../src/features/settings/PersonalSettingsPage.css |  22 +++
+ .../src/features/settings/PersonalSettingsPage.tsx |   6 +
+ .../__tests__/PersonalSettingsPage.test.tsx        | 128 ++++++++++++-
+ 16 files changed, 518 insertions(+), 1 deletion(-)
+
+
+
+## KAN-498 - 2f77d5f9 Merge KAN-498: add FieldHelpHint and wiki links to PasskeyEnrollModal
+2f77d5f90ec3f430f898d8e9387a02a203cba9ed Merge KAN-498: add FieldHelpHint and wiki links to PasskeyEnrollModal
+
+ docs/qa/KAN-498/build-check.txt                    |  30 ++
+ docs/qa/KAN-498/git-diff.patch                     | 449 +++++++++++++++++++++
+ docs/qa/KAN-498/reality-checker-report.md          |  36 ++
+ .../KAN-498/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 98019 bytes
+ .../KAN-498/screenshots/desktop-light-1440x900.png | Bin 0 -> 99210 bytes
+ docs/qa/KAN-498/screenshots/mobile-390x844.png     | Bin 0 -> 51164 bytes
+ .../qa/KAN-498/screenshots/mobile-dark-390x844.png | Bin 0 -> 50627 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 126741 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 98629 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 45581 bytes
+ docs/qa/KAN-498/screenshots/tablet-768x1024.png    | Bin 0 -> 77715 bytes
+ .../KAN-498/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 77147 bytes
+ docs/qa/KAN-498/ui-specialist-review.md            |  17 +
+ docs/qa/KAN-498/unit-test-results.txt              |  20 +
+ .../src/features/settings/PasskeyEnrollModal.css   |  67 ++-
+ .../src/features/settings/PasskeyEnrollModal.tsx   |  56 ++-
+ .../settings/__tests__/PasskeyEnrollModal.test.tsx | 203 +++++++++-
+ 17 files changed, 867 insertions(+), 11 deletions(-)
+
+
+
+## KAN-499 - c4611204 Merge KAN-499: wire StudioDocLink in avatar crop and lightbox modals and sync wiki
+c4611204d648609b1cf7b9d2ee8bf8e5db48e943 Merge KAN-499: wire StudioDocLink in avatar crop and lightbox modals and sync wiki
+
+ docs/qa/KAN-499/build-check.txt                    |  32 ++
+ docs/qa/KAN-499/git-diff.patch                     | 601 +++++++++++++++++++++
+ docs/qa/KAN-499/reality-checker-report.md          |  50 ++
+ .../KAN-499/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 36046 bytes
+ .../KAN-499/screenshots/desktop-light-1440x900.png | Bin 0 -> 37446 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 159796 bytes
+ docs/qa/KAN-499/screenshots/mobile-390x844.png     | Bin 0 -> 31898 bytes
+ .../qa/KAN-499/screenshots/mobile-dark-390x844.png | Bin 0 -> 30594 bytes
+ docs/qa/KAN-499/screenshots/tablet-768x1024.png    | Bin 0 -> 35411 bytes
+ .../KAN-499/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 34096 bytes
+ docs/qa/KAN-499/ui-specialist-review.md            |  31 ++
+ docs/qa/KAN-499/unit-test-results.txt              |  37 ++
+ docs/qa/KAN-499/wiki-git-diff.patch                |  21 +
+ .../docs-center/__tests__/DocsCenter.test.tsx      |   6 +
+ kanban/web/src/features/docs-center/docsService.ts |   5 +
+ .../web/src/features/docs-center/wikiManifest.ts   |   7 +-
+ .../web/src/features/settings/AvatarCropModal.tsx  |  27 +-
+ .../src/features/settings/AvatarLightboxModal.tsx  |  27 +-
+ .../src/features/settings/PersonalSettingsPage.css |  61 ++-
+ .../settings/__tests__/AvatarCropModal.test.tsx    |  82 +++
+ .../__tests__/AvatarLightboxModal.test.tsx         |  88 +++
+ scripts/check_docs_taxonomy.py                     |   6 +
+ 22 files changed, 1055 insertions(+), 26 deletions(-)
+
+
+diff --cc kanban/web/src/features/docs-center/docsService.ts
+index 9ec043b8,f3f66d24..e072b1d6
+--- a/kanban/web/src/features/docs-center/docsService.ts
++++ b/kanban/web/src/features/docs-center/docsService.ts
+@@@ -42,8 -42,11 +42,13 @@@ const SECTION_ANCHOR_ALIASES: Readonly<
+    passkeys: 'webauthn-passkeys-and-totp-enrollment',
+    'envelope-encryption-master-kek': 'envelope-encryption',
+    'restore-procedure': 'runbook-2-restoring-from-an-encrypted-backup-archive',
+ +  'dry-run-simulation': 'the-non-persistent-dry-run-drawer',
+ +  'state-deletion': 'state-deletion-and-dependency-remapping',
++   avatars: 'user-avatars-profile-media',
++   'user-avatars': 'user-avatars-profile-media',
++   'profile-media': 'user-avatars-profile-media',
++   'avatar-crop': 'user-avatars-profile-media',
++   'avatar-lightbox': 'user-avatars-profile-media',
+  };
+  
+  export function resolveSectionElement(root: ParentNode, rawAnchor: string): Element | null {
+
+
+## KAN-500 - e734e841 Merge KAN-500: replace static Workspace Slug hint with FieldHelpHint in CreateWorkspaceModal
+e734e84144efcb24fa6bf53a6389eecf021832ab Merge KAN-500: replace static Workspace Slug hint with FieldHelpHint in CreateWorkspaceModal
+
+ docs/qa/KAN-500/build-check.txt                    |  42 ++
+ docs/qa/KAN-500/git-diff.patch                     | 588 +++++++++++++++++++++
+ docs/qa/KAN-500/reality-checker-report.md          |  39 ++
+ .../KAN-500/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 88503 bytes
+ .../KAN-500/screenshots/desktop-light-1440x900.png | Bin 0 -> 90546 bytes
+ docs/qa/KAN-500/screenshots/mobile-390x844.png     | Bin 0 -> 45677 bytes
+ .../qa/KAN-500/screenshots/mobile-dark-390x844.png | Bin 0 -> 44250 bytes
+ docs/qa/KAN-500/screenshots/popover-open-light.png | Bin 0 -> 101100 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 50517 bytes
+ docs/qa/KAN-500/screenshots/tablet-768x1024.png    | Bin 0 -> 69747 bytes
+ .../KAN-500/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 67549 bytes
+ docs/qa/KAN-500/ui-specialist-review.md            |  23 +
+ docs/qa/KAN-500/unit-test-results.txt              |  24 +
+ .../features/workspaces/CreateWorkspaceModal.css   | 122 ++++-
+ .../workspaces/CreateWorkspaceModal.test.tsx       | 266 +++++++++-
+ .../features/workspaces/CreateWorkspaceModal.tsx   |  22 +-
+ 16 files changed, 1093 insertions(+), 33 deletions(-)
+
+
+
+## KAN-501 - d581abc3 Merge KAN-501: add StudioDocLink and tier FieldHelpHint to RbacPolicyBuilder
+d581abc3b44f3bf1395a1136e6ec4de489b5e512 Merge KAN-501: add StudioDocLink and tier FieldHelpHint to RbacPolicyBuilder
+
+ docs/qa/KAN-501/build-check.txt                    |  39 ++
+ docs/qa/KAN-501/git-diff.patch                     | 627 +++++++++++++++++++++
+ docs/qa/KAN-501/reality-checker-report.md          |  43 ++
+ .../KAN-501/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 125336 bytes
+ .../KAN-501/screenshots/desktop-light-1440x900.png | Bin 0 -> 126628 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 225380 bytes
+ docs/qa/KAN-501/screenshots/mobile-390x844.png     | Bin 0 -> 60419 bytes
+ .../qa/KAN-501/screenshots/mobile-dark-390x844.png | Bin 0 -> 60740 bytes
+ docs/qa/KAN-501/screenshots/popover-open-light.png | Bin 0 -> 169040 bytes
+ docs/qa/KAN-501/screenshots/tablet-768x1024.png    | Bin 0 -> 96435 bytes
+ .../KAN-501/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 96649 bytes
+ docs/qa/KAN-501/ui-specialist-review.md            |  24 +
+ docs/qa/KAN-501/unit-test-results.txt              |  27 +
+ kanban/web/src/features/rbac/RbacPolicyBuilder.css | 202 ++++++-
+ kanban/web/src/features/rbac/RbacPolicyBuilder.tsx | 149 +++--
+ .../rbac/__tests__/RbacPolicyBuilder.test.tsx      | 211 ++++++-
+ 16 files changed, 1266 insertions(+), 56 deletions(-)
+
+
+
+## KAN-502 - 50602217 Merge KAN-502: add default role indicator and FieldHelpHint to RoleLabelPicker
+50602217f528e8e2b6597d48924158ab2296f747 Merge KAN-502: add default role indicator and FieldHelpHint to RoleLabelPicker
+
+ docs/qa/KAN-502/build-check.txt                    |  36 +
+ docs/qa/KAN-502/git-diff.patch                     | 766 +++++++++++++++++++++
+ docs/qa/KAN-502/reality-checker-report.md          |  44 ++
+ .../KAN-502/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 75360 bytes
+ .../KAN-502/screenshots/desktop-light-1440x900.png | Bin 0 -> 75888 bytes
+ docs/qa/KAN-502/screenshots/mobile-390x844.png     | Bin 0 -> 43118 bytes
+ .../qa/KAN-502/screenshots/mobile-dark-390x844.png | Bin 0 -> 43610 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 103557 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 103728 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 45166 bytes
+ docs/qa/KAN-502/screenshots/tablet-768x1024.png    | Bin 0 -> 66141 bytes
+ .../KAN-502/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 67622 bytes
+ docs/qa/KAN-502/ui-specialist-review.md            |  18 +
+ docs/qa/KAN-502/unit-test-results.txt              |  21 +
+ kanban/web/src/components/help/FieldHelpHint.tsx   |   1 +
+ kanban/web/src/features/rbac/RoleLabelPicker.css   | 162 +++++
+ kanban/web/src/features/rbac/RoleLabelPicker.tsx   | 192 ++++--
+ .../rbac/__tests__/RoleLabelPicker.test.tsx        | 197 +++++-
+ .../features/settings/WorkspaceSettingsPage.css    |  16 +
+ 19 files changed, 1384 insertions(+), 69 deletions(-)
+
+
+
+## KAN-503 - 02583cc7 Merge KAN-503: replace static Project Key hint with FieldHelpHint in CreateProjectModal
+02583cc7789ae8dc9b97e406bf7491fd6b83e64e Merge KAN-503: replace static Project Key hint with FieldHelpHint in CreateProjectModal
+
+ docs/qa/KAN-503/build-check.txt                    |  30 ++
+ docs/qa/KAN-503/git-diff.patch                     | 463 +++++++++++++++++++++
+ docs/qa/KAN-503/reality-checker-report.md          |  44 ++
+ .../KAN-503/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 83637 bytes
+ .../KAN-503/screenshots/desktop-light-1440x900.png | Bin 0 -> 85026 bytes
+ docs/qa/KAN-503/screenshots/mobile-390x844.png     | Bin 0 -> 37757 bytes
+ .../qa/KAN-503/screenshots/mobile-dark-390x844.png | Bin 0 -> 37714 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 90526 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 92068 bytes
+ docs/qa/KAN-503/screenshots/popover-open-light.png | Bin 0 -> 92068 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 38804 bytes
+ .../popover-open-mobile-dark-390x844.png           | Bin 0 -> 38435 bytes
+ docs/qa/KAN-503/screenshots/tablet-768x1024.png    | Bin 0 -> 54261 bytes
+ .../KAN-503/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 53640 bytes
+ docs/qa/KAN-503/ui-specialist-review.md            |  14 +
+ docs/qa/KAN-503/unit-test-results.txt              |  32 ++
+ .../web/src/app/browserQaCoverageBooster.test.tsx  |   2 +-
+ .../src/features/projects/CreateProjectModal.css   | 122 +++++-
+ .../features/projects/CreateProjectModal.test.tsx  | 123 +++++-
+ .../src/features/projects/CreateProjectModal.tsx   |  34 +-
+ 20 files changed, 830 insertions(+), 34 deletions(-)
+
+
+
+## KAN-504 - cbdf6d1d Merge KAN-504: unhide advanced WIP limits with FieldHelpHint in ProjectSettingsPage
+cbdf6d1d67694141cc076c0c31934a453a6d0412 Merge KAN-504: unhide advanced WIP limits with FieldHelpHint in ProjectSettingsPage
+
+ docs/qa/KAN-504/build-check.txt                    |  44 ++
+ docs/qa/KAN-504/git-diff.patch                     | 728 +++++++++++++++++++++
+ docs/qa/KAN-504/reality-checker-report.md          |  48 ++
+ .../KAN-504/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 117177 bytes
+ .../KAN-504/screenshots/desktop-light-1440x900.png | Bin 0 -> 116543 bytes
+ docs/qa/KAN-504/screenshots/mobile-390x844.png     | Bin 0 -> 47813 bytes
+ .../qa/KAN-504/screenshots/mobile-dark-390x844.png | Bin 0 -> 48887 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 129541 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 129080 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 49199 bytes
+ .../popover-open-mobile-dark-390x844.png           | Bin 0 -> 49994 bytes
+ .../popover-open-mobile-light-390x844.png          | Bin 0 -> 49199 bytes
+ docs/qa/KAN-504/screenshots/tablet-768x1024.png    | Bin 0 -> 85621 bytes
+ .../KAN-504/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 86394 bytes
+ docs/qa/KAN-504/ui-specialist-review.md            |  23 +
+ docs/qa/KAN-504/unit-test-results.txt              |  45 ++
+ .../docs-center/__tests__/DocsCenter.test.tsx      |   1 +
+ kanban/web/src/features/docs-center/docsService.ts |   1 +
+ .../src/features/settings/ProjectSettingsPage.css  |  81 +++
+ .../src/features/settings/ProjectSettingsPage.tsx  | 230 ++++---
+ .../__tests__/ProjectSettingsPage.test.tsx         | 224 +++++++
+ scripts/check_docs_taxonomy.py                     |   1 +
+ 22 files changed, 1336 insertions(+), 90 deletions(-)
+
+
+diff --cc kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index d554232c,e1968348..d0a3d264
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@@ -1920,12 -1920,7 +1920,13 @@@ Content paragraph with <a id="p-anchor"
+          // UX Simplification Studio & Security Section Anchor Aliases
+          '/docs/studio-configuration-reference#workspaces',
+          '/docs/studio-configuration-reference#projects',
+ +        '/docs/studio-configuration-reference#user-avatars-profile-media',
+ +        '/docs/studio-configuration-reference#avatars',
+ +        '/docs/studio-configuration-reference#user-avatars',
+ +        '/docs/studio-configuration-reference#profile-media',
+ +        '/docs/studio-configuration-reference#avatar-crop',
+ +        '/docs/studio-configuration-reference#avatar-lightbox',
++         '/docs/studio-configuration-reference#workflow-states',
+          '/docs/multi-card-authentication-studio#passkeys',
+          '/docs/multi-card-authentication-studio#envelope-encryption-master-kek',
+          '/docs/production-promotion-and-backup-runbook#restore-procedure',
+
+
+## KAN-505 - 97e25d8c Merge fix/KAN-505-color-preset-picker-help into main
+97e25d8c2850aea111f8d67b2f84b43f757e961c Merge fix/KAN-505-color-preset-picker-help into main
+
+ docs/qa/KAN-505/build-check.txt                    |  30 ++
+ docs/qa/KAN-505/git-diff.patch                     | 333 +++++++++++++++++++++
+ docs/qa/KAN-505/reality-checker-report.md          |  59 ++++
+ .../KAN-505/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 147387 bytes
+ .../KAN-505/screenshots/desktop-light-1440x900.png | Bin 0 -> 146952 bytes
+ docs/qa/KAN-505/screenshots/mobile-390x844.png     | Bin 0 -> 50514 bytes
+ .../qa/KAN-505/screenshots/mobile-dark-390x844.png | Bin 0 -> 51686 bytes
+ docs/qa/KAN-505/screenshots/tablet-768x1024.png    | Bin 0 -> 86056 bytes
+ .../KAN-505/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 86828 bytes
+ docs/qa/KAN-505/ui-specialist-review.md            |  43 +++
+ docs/qa/KAN-505/unit-test-results.txt              |  13 +
+ .../src/features/settings/ColorPresetPicker.css    |  24 +-
+ .../src/features/settings/ColorPresetPicker.tsx    |  44 ++-
+ .../settings/__tests__/ColorPresetPicker.test.tsx  | 123 +++++++-
+ 14 files changed, 662 insertions(+), 7 deletions(-)
+
+
+
+## KAN-506 - 188b36a4 Merge KAN-506: add StudioDocLink to DeleteAuditModal and state-deletion wiki guide
+188b36a42f8956598b6072cb7e7da19ceb474f98 Merge KAN-506: add StudioDocLink to DeleteAuditModal and state-deletion wiki guide
+
+ docs/qa/KAN-506/build-check.txt                    |  43 ++
+ docs/qa/KAN-506/git-diff.patch                     | 540 +++++++++++++++++++++
+ docs/qa/KAN-506/reality-checker-report.md          |  55 +++
+ .../KAN-506/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 154109 bytes
+ .../KAN-506/screenshots/desktop-light-1440x900.png | Bin 0 -> 148917 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 258916 bytes
+ docs/qa/KAN-506/screenshots/mobile-390x844.png     | Bin 0 -> 33840 bytes
+ .../qa/KAN-506/screenshots/mobile-dark-390x844.png | Bin 0 -> 33727 bytes
+ docs/qa/KAN-506/screenshots/tablet-768x1024.png    | Bin 0 -> 82198 bytes
+ .../KAN-506/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 85280 bytes
+ docs/qa/KAN-506/ui-specialist-review.md            |  41 ++
+ docs/qa/KAN-506/unit-test-results.txt              |  35 ++
+ docs/qa/KAN-506/wiki-git-diff.patch                |  42 ++
+ kanban/web/src/features/docs-center/HelpDrawer.tsx |  80 ++-
+ .../docs-center/__tests__/DocsCenter.test.tsx      |  21 +
+ kanban/web/src/features/docs-center/docsService.ts |   1 +
+ .../web/src/features/docs-center/wikiManifest.ts   |  46 +-
+ .../web/src/features/settings/DeleteAuditModal.css |  46 ++
+ .../web/src/features/settings/DeleteAuditModal.tsx |  28 +-
+ .../settings/__tests__/DeleteAuditModal.test.tsx   | 158 +++++-
+ scripts/check_docs_taxonomy.py                     |   6 +
+ 21 files changed, 1115 insertions(+), 27 deletions(-)
+
+
+diff --cc kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index 7cc91d09,4ffa63dc..8a044942
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@@ -1923,7 -1923,7 +1923,8 @@@ Content paragraph with <a id="p-anchor"
+          '/docs/multi-card-authentication-studio#passkeys',
+          '/docs/multi-card-authentication-studio#envelope-encryption-master-kek',
+          '/docs/production-promotion-and-backup-runbook#restore-procedure',
+ +        '/docs/scripted-workflows-and-transition-helpers#dry-run-simulation',
++         '/docs/universal-object-graph-and-link-auditor#state-deletion',
+        ];
+  
+        for (const href of slice5DocHrefs) {
+diff --cc kanban/web/src/features/docs-center/docsService.ts
+index ea4e747a,6e75db61..9ec043b8
+--- a/kanban/web/src/features/docs-center/docsService.ts
++++ b/kanban/web/src/features/docs-center/docsService.ts
+@@@ -42,7 -42,7 +42,8 @@@ const SECTION_ANCHOR_ALIASES: Readonly<
+    passkeys: 'webauthn-passkeys-and-totp-enrollment',
+    'envelope-encryption-master-kek': 'envelope-encryption',
+    'restore-procedure': 'runbook-2-restoring-from-an-encrypted-backup-archive',
+ +  'dry-run-simulation': 'the-non-persistent-dry-run-drawer',
++   'state-deletion': 'state-deletion-and-dependency-remapping',
+  };
+  
+  export function resolveSectionElement(root: ParentNode, rawAnchor: string): Element | null {
+
+
+## KAN-507 - ea04eb7a Merge KAN-507: add FieldHelpHint on advanced format inputs in CustomFieldDefinitionEditor
+ea04eb7a025a4e6d6c9ac45ab75389b414b07ade Merge KAN-507: add FieldHelpHint on advanced format inputs in CustomFieldDefinitionEditor
+
+ docs/qa/KAN-507/build-check.txt                    |  37 ++
+ docs/qa/KAN-507/git-diff.patch                     | 536 +++++++++++++++++++++
+ docs/qa/KAN-507/reality-checker-report.md          |  50 ++
+ .../KAN-507/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 111691 bytes
+ .../KAN-507/screenshots/desktop-light-1440x900.png | Bin 0 -> 110572 bytes
+ docs/qa/KAN-507/screenshots/mobile-390x844.png     | Bin 0 -> 42264 bytes
+ .../qa/KAN-507/screenshots/mobile-dark-390x844.png | Bin 0 -> 42925 bytes
+ .../KAN-507/screenshots/mobile-light-390x844.png   | Bin 0 -> 42264 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 117977 bytes
+ docs/qa/KAN-507/screenshots/popover-open-light.png | Bin 0 -> 117977 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 44089 bytes
+ docs/qa/KAN-507/screenshots/tablet-768x1024.png    | Bin 0 -> 70906 bytes
+ .../KAN-507/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 71914 bytes
+ .../KAN-507/screenshots/tablet-light-768x1024.png  | Bin 0 -> 70906 bytes
+ docs/qa/KAN-507/ui-specialist-review.md            |  41 ++
+ docs/qa/KAN-507/unit-test-results.txt              |  12 +
+ .../custom-fields/CustomFieldDefinitionEditor.tsx  | 219 +++++++--
+ .../__tests__/CustomFieldDefinitionEditor.test.tsx |  81 ++++
+ .../src/features/custom-fields/custom-fields.css   |  14 +
+ 19 files changed, 943 insertions(+), 47 deletions(-)
+
+
+
+## KAN-508 - 57fd3a45 Merge KAN-508: add StudioDocLink to EscalationApprovalPanel and update wiki docs
+57fd3a45a48cdb526d29fa5771ce92b77dd9dcf6 Merge KAN-508: add StudioDocLink to EscalationApprovalPanel and update wiki docs
+
+ docs/qa/KAN-508/build-check.txt                    |  45 ++
+ docs/qa/KAN-508/git-diff.patch                     | 844 +++++++++++++++++++++
+ docs/qa/KAN-508/reality-checker-report.md          |  30 +
+ .../KAN-508/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 137723 bytes
+ .../KAN-508/screenshots/desktop-light-1440x900.png | Bin 0 -> 136264 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 230726 bytes
+ docs/qa/KAN-508/screenshots/mobile-390x844.png     | Bin 0 -> 62048 bytes
+ .../qa/KAN-508/screenshots/mobile-dark-390x844.png | Bin 0 -> 63547 bytes
+ docs/qa/KAN-508/screenshots/tablet-768x1024.png    | Bin 0 -> 99546 bytes
+ .../KAN-508/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 101034 bytes
+ docs/qa/KAN-508/ui-specialist-review.md            |  11 +
+ docs/qa/KAN-508/unit-test-results.txt              |  51 ++
+ docs/qa/KAN-508/wiki-git-diff.patch                |  67 ++
+ .../custom-fields/EscalationApprovalPanel.tsx      |  52 +-
+ .../__tests__/EscalationApprovalPanel.test.tsx     | 121 ++-
+ .../src/features/custom-fields/custom-fields.css   |  26 +
+ .../docs-center/__tests__/DocsCenter.test.tsx      |   1 +
+ kanban/web/src/features/docs-center/docsService.ts |   3 +
+ .../web/src/features/docs-center/wikiManifest.ts   |  22 +-
+ scripts/check_docs_taxonomy.py                     |   8 +
+ 20 files changed, 1258 insertions(+), 23 deletions(-)
+
+
+diff --cc kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index 42448618,2467ee57..e0df9fa8
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@@ -1958,8 -1923,7 +1958,9 @@@ Content paragraph with <a id="p-anchor"
+          '/docs/multi-card-authentication-studio#passkeys',
+          '/docs/multi-card-authentication-studio#envelope-encryption-master-kek',
+          '/docs/production-promotion-and-backup-runbook#restore-procedure',
+ +        '/docs/scripted-workflows-and-transition-helpers#dry-run-simulation',
+ +        '/docs/universal-object-graph-and-link-auditor#state-deletion',
++         '/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-and-sandbox-approvals',
+        ];
+  
+        for (const href of slice5DocHrefs) {
+diff --cc kanban/web/src/features/docs-center/docsService.ts
+index 00326adb,0366b0b9..35b35a15
+--- a/kanban/web/src/features/docs-center/docsService.ts
++++ b/kanban/web/src/features/docs-center/docsService.ts
+@@@ -43,13 -42,9 +43,16 @@@ const SECTION_ANCHOR_ALIASES: Readonly<
+    passkeys: 'webauthn-passkeys-and-totp-enrollment',
+    'envelope-encryption-master-kek': 'envelope-encryption',
+    'restore-procedure': 'runbook-2-restoring-from-an-encrypted-backup-archive',
+ +  'dry-run-simulation': 'the-non-persistent-dry-run-drawer',
+ +  'state-deletion': 'state-deletion-and-dependency-remapping',
+ +  avatars: 'user-avatars-profile-media',
+ +  'user-avatars': 'user-avatars-profile-media',
+ +  'profile-media': 'user-avatars-profile-media',
+ +  'avatar-crop': 'user-avatars-profile-media',
+ +  'avatar-lightbox': 'user-avatars-profile-media',
++   'admin-escalation-and-sandbox-approvals': 'admin-escalation-sandbox-approvals',
++   'escalation-approvals': 'admin-escalation-sandbox-approvals',
++   'admin-escalation': 'admin-escalation-sandbox-approvals',
+  };
+  
+  export function resolveSectionElement(root: ParentNode, rawAnchor: string): Element | null {
+diff --cc kanban/web/src/features/docs-center/wikiManifest.ts
+index 7f5fda60,6379de3b..b6dc040f
+--- a/kanban/web/src/features/docs-center/wikiManifest.ts
++++ b/kanban/web/src/features/docs-center/wikiManifest.ts
+@@@ -178,9 -178,29 +178,29 @@@ export const WIKI_CHAPTERS: WikiChapter
+          "id": "dual-control-principle",
+          "title": "Dual-Control Principle:",
+          "level": 3
++       },
++       {
++         "id": "admin-escalation-sandbox-approvals",
++         "title": "Admin Escalation & Sandbox Approvals",
++         "level": 2
++       },
++       {
++         "id": "the-approval-lifecycle",
++         "title": "The Approval Lifecycle",
++         "level": 3
++       },
++       {
++         "id": "cryptographic-signature-integrity-requirements",
++         "title": "Cryptographic Signature & Integrity Requirements",
++         "level": 3
++       },
++       {
++         "id": "tier-b-nsjail-network-and-filesystem-policies",
++         "title": "Tier B (nsjail) Network and Filesystem Policies",
++         "level": 3
+        }
+      ],
+-     "content": "# [Architectural] Admin Custom Scripted Fields and Sandboxed Execution\n\n## Overview\n\nModern software development requires dynamic metadata: calculated story points, security compliance flags, release readiness scores, and SLA countdowns. However, permitting custom scripts to run inside a project management system has historically introduced catastrophic security vulnerabilities, including server-side request forgery (SSRF), infinite loops, and arbitrary code execution.\n\n\ud83d\udc4dkanban resolves this through **Admin-Only Custom Scripted Fields** evaluated inside a hardened, multi-tier isolation sandbox with cryptographic privilege escalation controls.\n\n---\n\n## Admin-Only Definition Security Gate\n\nTo protect the platform from unauthorized logic injection:\n- **Admin-Only Gate:** Only verified Server Administrators or Project Administrators possessing Authenticator Assurance Level 2 (AAL2) credentials can create, modify, or delete custom field scripts.\n- **Route Protection:** All custom field endpoints under `/api/v1/projects/{project_id}/custom-fields` declare explicit dependencies on `require_admin_aal2`.\n- **Immutable Script Signatures:** When a script is saved, a SHA-256 cryptographic digest is generated and recorded. Any unauthorized database tampering immediately invalidates script execution.\n\n---\n\n## The Custom Fields Studio\n\nAdministrators manage custom fields through the visual studio at `/projects/KAN/settings/custom-fields`.\n\n![Custom Fields Studio and Escalation Banner](images/slice5-custom-fields-studio-desktop-1440x900-light.png)\n\n### Studio Capabilities\n- **Field Types:** String, Integer, Float, Boolean, Date, Multi-Select, and Dynamic Computed Script.\n- **Execution Engine Selection:** Choose between lightweight WebAssembly (Wasmtime) or isolated containerized scripts (nsjail).\n- **Execution Badging (\ud83e\uddea):** Computed fields render a subtle test tube (`\ud83e\uddea`) glyph on the ticket properties rail, showing real-time computation status and latency.\n- **Pre-Commit Test Execution:** Test custom script logic against sample payloads in real time before committing field definitions to the database.\n\n![Custom Fields Editor Tier A](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)\n\n---\n\n## Test-Execute Sandbox Modal\n\nBefore saving or deploying a custom scripted field to production tickets, administrators can validate script logic in an interactive test execution modal:\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Admin as Project Admin (AAL2)\n    participant Studio as Custom Fields Studio\n    participant Modal as Test-Execute Modal\n    participant Sandbox as Wasm / nsjail Sandbox\n\n    Admin->>Studio: Author script source (e.g. CVSS calculation)\n    Admin->>Studio: Click \"Test-Execute\"\n    Studio->>Modal: Open Test-Execute Modal with sample ticket JSON\n    Admin->>Modal: Click \"Run Test\"\n    Modal->>Sandbox: Execute script against sample properties\n    Sandbox-->>Modal: Return evaluated output, execution time (<2ms), stdout logs\n    Modal-->>Admin: Render live severity pill preview (e.g. \"8.8 High\")\n```\n\n![Custom Fields Pre-Commit Test Execution Modal](images/53-custom-fields-test-execute.png)\n\nThe Test-Execute modal displays execution duration, memory consumption, output formatting, and sandboxed stdout logs. This guarantees that syntax errors, infinite loops, or unexpected outputs are caught before fields impact active workflows.\n\n---\n\n## Multi-Tier Execution Sandbox Architecture\n\nWhen a work item is created or updated, active custom field scripts are executed within an isolated multi-tier sandbox:\n\n```mermaid\nflowchart TD\n    Update[\"Work Item Updated: State / Properties Changed\"] --> Dispatcher[\"Sandbox Dispatcher (kanban/sandbox/)\"]\n    \n    Dispatcher -->|Lightweight Math / String Formats| TierA[\"Tier A: Wasmtime Engine - In-process WebAssembly - Sub-millisecond execution (<1ms) - Zero OS syscall capability - Memory capped at 16 MB\"]\n    Dispatcher -->|Complex Logic / Scripts| TierB[\"Tier B: nsjail Container Jail - Linux namespaces (CLONE_NEWNET) - Read-only root filesystem - CPU timeout: 5 sec, Memory: 512 MB\"]\n    \n    TierA --> Verify[\"Verify Computed Value vs Pydantic Schema\"]\n    TierB --> Verify\n    Verify --> Store[\"Recorded in work item properties JSONB\"]\n```\n\n![Custom Fields on Ticket Properties Rail](images/36-rail-custom-fields.png)\n\n### Tier A: WebAssembly Runtime (Wasmtime)\n- Runs compiled WebAssembly modules in-process.\n- Provides sub-millisecond execution times.\n- Zero capability to open sockets, access the filesystem, or spawn processes.\n- Memory allocation strictly capped at 16 MB with instruction count fuel limits.\n\n### Tier B: Hardened Container Jail (nsjail)\n- Utilizes Linux kernel namespaces (`CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWNS`).\n- Root filesystem mounted strictly read-only.\n- Network access completely disabled (`CLONE_NEWNET`).\n- Hard resource limits enforced via cgroups (512 MB RAM, 5-second wall clock timeout).\n\n---\n\n## Ephemeral Scoped Tokens and Tiered Privilege Escalation\n\nCustom scripts often need to query project metadata (such as counting open bugs or reading cycle end dates). To prevent privilege leakage:\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Script as Custom Scripted Field\n    participant Gate as Authorization Gate\n    participant Admin as Server/Workspace Admin (AAL2)\n    participant TokenService as Ephemeral Token Minter\n\n    Note over Script,TokenService: Default Execution: Project Scoped\n    Script->>Gate: Execute with default Project-scoped ephemeral token\n    \n    Note over Script,TokenService: Escalation Request: Workspace or Server\n    Script->>Gate: Request Escalated Scope (WORKSPACE or SERVER)\n    Gate->>Admin: Display Unmissable Blast Radius Warning Banner\n    Admin->>Gate: Cryptographic Signature with AAL2 Confirmation\n    Gate->>TokenService: Mint Time-Limited Ephemeral Escalated Token\n    TokenService-->>Script: Deliver Ephemeral Token for Execution\n```\n\n1. **Ephemeral Project Tokens:** By default, every script executes using an ephemeral API token scoped strictly to the current **Project**. It cannot read data from other projects or workspace settings.\n2. **Cryptographic Privilege Escalation:** If a script requires broader access (such as reading data across the entire **Workspace** or querying **Server** configuration), the script must request an escalated token scope. The UI displays an unmissable administrative warning banner detailing the blast radius, and the escalation must be signed with cryptographic approval by an administrator possessing authority over that target tier. Scripts can never escalate to Server Admin privileges without explicit multi-factor confirmation.\n\n![Custom Fields Dual Control Escalation Studio](images/slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png)\n![Custom Fields Dual Control Escalation Flow](images/52-custom-fields-dual-control.png)\n\n### Dual-Control Principle:\nTo satisfy enterprise SOC 2 and ISO 27001 separation of duties, escalating a custom scripted field to workspace-wide or server-wide scope requires dual-control authorization:\n- A project administrator can author and propose the escalation.\n- A distinct, independent administrator holding target tier authority must review the blast radius warning banner and supply fresh Authenticator Assurance Level 2 (AAL2) credentials to activate the escalated token scope.\n- All escalation grants are logged with SHA-256 cryptographic digests in the immutable audit ledger.\n"
+ -    "content": "# [Architectural] Admin Custom Scripted Fields and Sandboxed Execution\n\n## Overview\n\nModern software development requires dynamic metadata: calculated story points, security compliance flags, release readiness scores, and SLA countdowns. However, permitting custom scripts to run inside a project management system has historically introduced catastrophic security vulnerabilities, including server-side request forgery (SSRF), infinite loops, and arbitrary code execution.\n\n👍kanban resolves this through **Admin-Only Custom Scripted Fields** evaluated inside a hardened, multi-tier isolation sandbox with cryptographic privilege escalation controls.\n\n---\n\n## Admin-Only Definition Security Gate\n\nTo protect the platform from unauthorized logic injection:\n- **Admin-Only Gate:** Only verified Server Administrators or Project Administrators possessing Authenticator Assurance Level 2 (AAL2) credentials can create, modify, or delete custom field scripts.\n- **Route Protection:** All custom field endpoints under `/api/v1/projects/{project_id}/custom-fields` declare explicit dependencies on `require_admin_aal2`.\n- **Immutable Script Signatures:** When a script is saved, a SHA-256 cryptographic digest is generated and recorded. Any unauthorized database tampering immediately invalidates script execution.\n\n---\n\n## The Custom Fields Studio\n\nAdministrators manage custom fields through the visual studio at `/projects/KAN/settings/custom-fields`.\n\n![Custom Fields Studio and Escalation Banner](images/slice5-custom-fields-studio-desktop-1440x900-light.png)\n\n### Studio Capabilities\n- **Field Types:** String, Integer, Float, Boolean, Date, Multi-Select, and Dynamic Computed Script.\n- **Execution Engine Selection:** Choose between lightweight WebAssembly (Wasmtime) or isolated containerized scripts (nsjail).\n- **Execution Badging (🧪):** Computed fields render a subtle test tube (`🧪`) glyph on the ticket properties rail, showing real-time computation status and latency.\n- **Pre-Commit Test Execution:** Test custom script logic against sample payloads in real time before committing field definitions to the database.\n\n![Custom Fields Editor Tier A](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)\n\n---\n\n## Test-Execute Sandbox Modal\n\nBefore saving or deploying a custom scripted field to production tickets, administrators can validate script logic in an interactive test execution modal:\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Admin as Project Admin (AAL2)\n    participant Studio as Custom Fields Studio\n    participant Modal as Test-Execute Modal\n    participant Sandbox as Wasm / nsjail Sandbox\n\n    Admin->>Studio: Author script source (e.g. CVSS calculation)\n    Admin->>Studio: Click \"Test-Execute\"\n    Studio->>Modal: Open Test-Execute Modal with sample ticket JSON\n    Admin->>Modal: Click \"Run Test\"\n    Modal->>Sandbox: Execute script against sample properties\n    Sandbox-->>Modal: Return evaluated output, execution time (<2ms), stdout logs\n    Modal-->>Admin: Render live severity pill preview (e.g. \"8.8 High\")\n```\n\n![Custom Fields Pre-Commit Test Execution Modal](images/53-custom-fields-test-execute.png)\n\nThe Test-Execute modal displays execution duration, memory consumption, output formatting, and sandboxed stdout logs. This guarantees that syntax errors, infinite loops, or unexpected outputs are caught before fields impact active workflows.\n\n---\n\n## Multi-Tier Execution Sandbox Architecture\n\nWhen a work item is created or updated, active custom field scripts are executed within an isolated multi-tier sandbox:\n\n```mermaid\nflowchart TD\n    Update[\"Work Item Updated: State / Properties Changed\"] --> Dispatcher[\"Sandbox Dispatcher (kanban/sandbox/)\"]\n    \n    Dispatcher -->|Lightweight Math / String Formats| TierA[\"Tier A: Wasmtime Engine - In-process WebAssembly - Sub-millisecond execution (<1ms) - Zero OS syscall capability - Memory capped at 16 MB\"]\n    Dispatcher -->|Complex Logic / Scripts| TierB[\"Tier B: nsjail Container Jail - Linux namespaces (CLONE_NEWNET) - Read-only root filesystem - CPU timeout: 5 sec, Memory: 512 MB\"]\n    \n    TierA --> Verify[\"Verify Computed Value vs Pydantic Schema\"]\n    TierB --> Verify\n    Verify --> Store[\"Recorded in work item properties JSONB\"]\n```\n\n![Custom Fields on Ticket Properties Rail](images/36-rail-custom-fields.png)\n\n### Tier A: WebAssembly Runtime (Wasmtime)\n- Runs compiled WebAssembly modules in-process.\n- Provides sub-millisecond execution times.\n- Zero capability to open sockets, access the filesystem, or spawn processes.\n- Memory allocation strictly capped at 16 MB with instruction count fuel limits.\n\n### Tier B: Hardened Container Jail (nsjail)\n- Utilizes Linux kernel namespaces (`CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWNS`).\n- Root filesystem mounted strictly read-only.\n- Network access completely disabled (`CLONE_NEWNET`).\n- Hard resource limits enforced via cgroups (512 MB RAM, 5-second wall clock timeout).\n\n---\n\n## Ephemeral Scoped Tokens and Tiered Privilege Escalation\n\nCustom scripts often need to query project metadata (such as counting open bugs or reading cycle end dates). To prevent privilege leakage:\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Script as Custom Scripted Field\n    participant Gate as Authorization Gate\n    participant Admin as Server/Workspace Admin (AAL2)\n    participant TokenService as Ephemeral Token Minter\n\n    Note over Script,TokenService: Default Execution: Project Scoped\n    Script->>Gate: Execute with default Project-scoped ephemeral token\n    \n    Note over Script,TokenService: Escalation Request: Workspace or Server\n    Script->>Gate: Request Escalated Scope (WORKSPACE or SERVER)\n    Gate->>Admin: Display Unmissable Blast Radius Warning Banner\n    Admin->>Gate: Cryptographic Signature with AAL2 Confirmation\n    Gate->>TokenService: Mint Time-Limited Ephemeral Escalated Token\n    TokenService-->>Script: Deliver Ephemeral Token for Execution\n```\n\n1. **Ephemeral Project Tokens:** By default, every script executes using an ephemeral API token scoped strictly to the current **Project**. It cannot read data from other projects or workspace settings.\n2. **Cryptographic Privilege Escalation:** If a script requires broader access (such as reading data across the entire **Workspace** or querying **Server** configuration), the script must request an escalated token scope. The UI displays an unmissable administrative warning banner detailing the blast radius, and the escalation must be signed with cryptographic approval by an administrator possessing authority over that target tier. Scripts can never escalate to Server Admin privileges without explicit multi-factor confirmation.\n\n![Custom Fields Dual Control Escalation Studio](images/slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png)\n![Custom Fields Dual Control Escalation Flow](images/52-custom-fields-dual-control.png)\n\n### Dual-Control Principle:\nTo satisfy enterprise SOC 2 and ISO 27001 separation of duties, escalating a custom scripted field to workspace-wide or server-wide scope requires dual-control authorization:\n- A project administrator can author and propose the escalation.\n- A distinct, independent administrator holding target tier authority must review the blast radius warning banner and supply fresh Authenticator Assurance Level 2 (AAL2) credentials to activate the escalated token scope.\n- All escalation grants are logged with SHA-256 cryptographic digests in the immutable audit ledger.\n\n---\n\n## Admin Escalation & Sandbox Approvals\n\nSecurity governance mandates that custom scripted fields run in the most restrictive sandbox possible. However, certain enterprise integrations and calculated fields require elevated capabilities, such as Tier B (`nsjail`) containerized execution needing outbound network egress or local filesystem access, or scripts querying data across workspace and server boundaries.\n\nThese operations cannot execute under default project permissions and must pass through the **Admin Escalation & Security Approvals** lifecycle managed by `EscalationApprovalPanel`.\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Dev as Project Developer / Admin\n    participant Panel as EscalationApprovalPanel (UI)\n    participant API as Custom Fields API (/api/v1)\n    participant Approver as Distinct Tier Approver (AAL2)\n    participant Sandbox as Tier B Sandbox (nsjail)\n\n    Dev->>Panel: Define Tier B script needing egress / filesystem access\n    Dev->>Panel: Submit Escalation Request with justification\n    Panel->>API: POST /approvals (records manifest SHA-256, status: PENDING)\n    Note over Panel,Approver: Dual-Control & Scope Matrix Evaluation\n    Approver->>Panel: Inspect blast radius, manifest digest & justification\n    Approver->>Panel: Verify Authenticator Assurance Level 2 (AAL2) step-up\n    Approver->>API: POST /approvals/:id/approve (signs SHA-256 digest)\n    API-->>Sandbox: Authorize time-bounded execution token with nsjail flags\n    Note over Panel,Sandbox: Script tampering auto-revokes approval immediately\n```\n\n### The Approval Lifecycle\n\nEvery privilege escalation follows a deterministic state machine:\n\n1. **`Default` (No Approval Needed):** Standard Tier A (Wasmtime) fields running with default Project scope and Invoking User credentials run without administrative escalation.\n2. **`Pending Approval`:** When elevated scope (`WORKSPACE`, `SERVER`) or elevated credentials (`PROJECT_ADMIN_SP`, `SERVER_ADMIN_SP`) are requested, the field transitions to `PENDING`. Execution is blocked until an authorized administrator reviews the request.\n3. **`Pending Second Approver`:** High-impact configurations (such as Server-wide scope or Server Admin service-principals) enforce multi-party authorization. The request requires approval from a second distinct administrator before activation.\n4. **`Approved`:** Once an administrator holding the required authority tier verifies their AAL2 credentials, signs the manifest SHA-256 hash, and acknowledges any elevated service-principal warnings, the field is activated.\n5. **`Revoked`:** If any administrator or developer alters the script source code, configuration schema, or target scope, the manifest SHA-256 digest no longer matches. The system immediately auto-revokes approval, reverting status to `REVOKED` and halting execution until re-approved.\n\n### Cryptographic Signature & Integrity Requirements\n\nTo prevent privilege escalation via database manipulation or unauthorized script mutation:\n\n- **Manifest SHA-256 Binding:** Every approval request is cryptographically bound to the SHA-256 digest of the script source and field definition (`manifest_sha256`). Approval applies strictly to that exact binary hash.\n- **AAL2 Re-Authentication:** Approvers cannot rely on existing session cookies alone. Approving an escalation triggers an interactive WebSudo AAL2 challenge requiring WebAuthn/Passkey or TOTP re-authentication.\n- **Anti-Tamper Auto-Revocation:** At runtime, the sandbox dispatcher re-computes the script SHA-256 hash before container invocation. If a discrepancy is detected between the database record and the approved signature, execution aborts with a `MANIFEST_MISMATCH` alert.\n- **Audit Ledger Logging:** All approval requests, reviews, approvals, and auto-revocations are recorded in the immutable audit ledger with administrator identity, timestamp, IP address, and SHA-256 digest.\n\n### Tier B (`nsjail`) Network and Filesystem Policies\n\nTier B scripts run in hardened Linux namespaces (`CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWNS`). When an escalation is approved:\n\n| Sandbox Capability | Default Execution | Approved Escalated Execution |\n| :--- | :--- | :--- |\n| **Network Egress** | Disabled (`CLONE_NEWNET`) | Explicit allowlisted egress proxies with mTLS authentication |\n| **Filesystem Access** | Read-only root mount | Isolated ephemeral scratch mount (`/tmp`) cryptographically shredded on completion |\n| **Credential Mode** | Invoking user token | Project Admin Service Principal or Server Admin Service Principal (Dual-Control) |\n| **Target Scope** | Project-only metadata | Workspace or Server metadata with rate-limiting and audit tracking |\n\n"
+++    "content": "# [Architectural] Admin Custom Scripted Fields and Sandboxed Execution\n\n## Overview\n\nModern software development requires dynamic metadata: calculated story points, security compliance flags, release readiness scores, and SLA countdowns. However, permitting custom scripts to run inside a project management system has historically introduced catastrophic security vulnerabilities, including server-side request forgery (SSRF), infinite loops, and arbitrary code execution.\n\n\ud83d\udc4dkanban resolves this through **Admin-Only Custom Scripted Fields** evaluated inside a hardened, multi-tier isolation sandbox with cryptographic privilege escalation controls.\n\n---\n\n## Admin-Only Definition Security Gate\n\nTo protect the platform from unauthorized logic injection:\n- **Admin-Only Gate:** Only verified Server Administrators or Project Administrators possessing Authenticator Assurance Level 2 (AAL2) credentials can create, modify, or delete custom field scripts.\n- **Route Protection:** All custom field endpoints under `/api/v1/projects/{project_id}/custom-fields` declare explicit dependencies on `require_admin_aal2`.\n- **Immutable Script Signatures:** When a script is saved, a SHA-256 cryptographic digest is generated and recorded. Any unauthorized database tampering immediately invalidates script execution.\n\n---\n\n## The Custom Fields Studio\n\nAdministrators manage custom fields through the visual studio at `/projects/KAN/settings/custom-fields`.\n\n![Custom Fields Studio and Escalation Banner](images/slice5-custom-fields-studio-desktop-1440x900-light.png)\n\n### Studio Capabilities\n- **Field Types:** String, Integer, Float, Boolean, Date, Multi-Select, and Dynamic Computed Script.\n- **Execution Engine Selection:** Choose between lightweight WebAssembly (Wasmtime) or isolated containerized scripts (nsjail).\n- **Execution Badging (\ud83e\uddea):** Computed fields render a subtle test tube (`\ud83e\uddea`) glyph on the ticket properties rail, showing real-time computation status and latency.\n- **Pre-Commit Test Execution:** Test custom script logic against sample payloads in real time before committing field definitions to the database.\n\n![Custom Fields Editor Tier A](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)\n\n---\n\n## Test-Execute Sandbox Modal\n\nBefore saving or deploying a custom scripted field to production tickets, administrators can validate script logic in an interactive test execution modal:\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Admin as Project Admin (AAL2)\n    participant Studio as Custom Fields Studio\n    participant Modal as Test-Execute Modal\n    participant Sandbox as Wasm / nsjail Sandbox\n\n    Admin->>Studio: Author script source (e.g. CVSS calculation)\n    Admin->>Studio: Click \"Test-Execute\"\n    Studio->>Modal: Open Test-Execute Modal with sample ticket JSON\n    Admin->>Modal: Click \"Run Test\"\n    Modal->>Sandbox: Execute script against sample properties\n    Sandbox-->>Modal: Return evaluated output, execution time (<2ms), stdout logs\n    Modal-->>Admin: Render live severity pill preview (e.g. \"8.8 High\")\n```\n\n![Custom Fields Pre-Commit Test Execution Modal](images/53-custom-fields-test-execute.png)\n\nThe Test-Execute modal displays execution duration, memory consumption, output formatting, and sandboxed stdout logs. This guarantees that syntax errors, infinite loops, or unexpected outputs are caught before fields impact active workflows.\n\n---\n\n## Multi-Tier Execution Sandbox Architecture\n\nWhen a work item is created or updated, active custom field scripts are executed within an isolated multi-tier sandbox:\n\n```mermaid\nflowchart TD\n    Update[\"Work Item Updated: State / Properties Changed\"] --> Dispatcher[\"Sandbox Dispatcher (kanban/sandbox/)\"]\n    \n    Dispatcher -->|Lightweight Math / String Formats| TierA[\"Tier A: Wasmtime Engine - In-process WebAssembly - Sub-millisecond execution (<1ms) - Zero OS syscall capability - Memory capped at 16 MB\"]\n    Dispatcher -->|Complex Logic / Scripts| TierB[\"Tier B: nsjail Container Jail - Linux namespaces (CLONE_NEWNET) - Read-only root filesystem - CPU timeout: 5 sec, Memory: 512 MB\"]\n    \n    TierA --> Verify[\"Verify Computed Value vs Pydantic Schema\"]\n    TierB --> Verify\n    Verify --> Store[\"Recorded in work item properties JSONB\"]\n```\n\n![Custom Fields on Ticket Properties Rail](images/36-rail-custom-fields.png)\n\n### Tier A: WebAssembly Runtime (Wasmtime)\n- Runs compiled WebAssembly modules in-process.\n- Provides sub-millisecond execution times.\n- Zero capability to open sockets, access the filesystem, or spawn processes.\n- Memory allocation strictly capped at 16 MB with instruction count fuel limits.\n\n### Tier B: Hardened Container Jail (nsjail)\n- Utilizes Linux kernel namespaces (`CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWNS`).\n- Root filesystem mounted strictly read-only.\n- Network access completely disabled (`CLONE_NEWNET`).\n- Hard resource limits enforced via cgroups (512 MB RAM, 5-second wall clock timeout).\n\n---\n\n## Ephemeral Scoped Tokens and Tiered Privilege Escalation\n\nCustom scripts often need to query project metadata (such as counting open bugs or reading cycle end dates). To prevent privilege leakage:\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Script as Custom Scripted Field\n    participant Gate as Authorization Gate\n    participant Admin as Server/Workspace Admin (AAL2)\n    participant TokenService as Ephemeral Token Minter\n\n    Note over Script,TokenService: Default Execution: Project Scoped\n    Script->>Gate: Execute with default Project-scoped ephemeral token\n    \n    Note over Script,TokenService: Escalation Request: Workspace or Server\n    Script->>Gate: Request Escalated Scope (WORKSPACE or SERVER)\n    Gate->>Admin: Display Unmissable Blast Radius Warning Banner\n    Admin->>Gate: Cryptographic Signature with AAL2 Confirmation\n    Gate->>TokenService: Mint Time-Limited Ephemeral Escalated Token\n    TokenService-->>Script: Deliver Ephemeral Token for Execution\n```\n\n1. **Ephemeral Project Tokens:** By default, every script executes using an ephemeral API token scoped strictly to the current **Project**. It cannot read data from other projects or workspace settings.\n2. **Cryptographic Privilege Escalation:** If a script requires broader access (such as reading data across the entire **Workspace** or querying **Server** configuration), the script must request an escalated token scope. The UI displays an unmissable administrative warning banner detailing the blast radius, and the escalation must be signed with cryptographic approval by an administrator possessing authority over that target tier. Scripts can never escalate to Server Admin privileges without explicit multi-factor confirmation.\n\n![Custom Fields Dual Control Escalation Studio](images/slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png)\n![Custom Fields Dual Control Escalation Flow](images/52-custom-fields-dual-control.png)\n\n### Dual-Control Principle:\nTo satisfy enterprise SOC 2 and ISO 27001 separation of duties, escalating a custom scripted field to workspace-wide or server-wide scope requires dual-control authorization:\n- A project administrator can author and propose the escalation.\n- A distinct, independent administrator holding target tier authority must review the blast radius warning banner and supply fresh Authenticator Assurance Level 2 (AAL2) credentials to activate the escalated token scope.\n- All escalation grants are logged with SHA-256 cryptographic digests in the immutable audit ledger.\n\n---\n\n## Admin Escalation & Sandbox Approvals\n\nSecurity governance mandates that custom scripted fields run in the most restrictive sandbox possible. However, certain enterprise integrations and calculated fields require elevated capabilities, such as Tier B (`nsjail`) containerized execution needing outbound network egress or local filesystem access, or scripts querying data across workspace and server boundaries.\n\nThese operations cannot execute under default project permissions and must pass through the **Admin Escalation & Security Approvals** lifecycle managed by `EscalationApprovalPanel`.\n\n```mermaid\nsequenceDiagram\n    autonumber\n    actor Dev as Project Developer / Admin\n    participant Panel as EscalationApprovalPanel (UI)\n    participant API as Custom Fields API (/api/v1)\n    participant Approver as Distinct Tier Approver (AAL2)\n    participant Sandbox as Tier B Sandbox (nsjail)\n\n    Dev->>Panel: Define Tier B script needing egress / filesystem access\n    Dev->>Panel: Submit Escalation Request with justification\n    Panel->>API: POST /approvals (records manifest SHA-256, status: PENDING)\n    Note over Panel,Approver: Dual-Control & Scope Matrix Evaluation\n    Approver->>Panel: Inspect blast radius, manifest digest & justification\n    Approver->>Panel: Verify Authenticator Assurance Level 2 (AAL2) step-up\n    Approver->>API: POST /approvals/:id/approve (signs SHA-256 digest)\n    API-->>Sandbox: Authorize time-bounded execution token with nsjail flags\n    Note over Panel,Sandbox: Script tampering auto-revokes approval immediately\n```\n\n### The Approval Lifecycle\n\nEvery privilege escalation follows a deterministic state machine:\n\n1. **`Default` (No Approval Needed):** Standard Tier A (Wasmtime) fields running with default Project scope and Invoking User credentials run without administrative escalation.\n2. **`Pending Approval`:** When elevated scope (`WORKSPACE`, `SERVER`) or elevated credentials (`PROJECT_ADMIN_SP`, `SERVER_ADMIN_SP`) are requested, the field transitions to `PENDING`. Execution is blocked until an authorized administrator reviews the request.\n3. **`Pending Second Approver`:** High-impact configurations (such as Server-wide scope or Server Admin service-principals) enforce multi-party authorization. The request requires approval from a second distinct administrator before activation.\n4. **`Approved`:** Once an administrator holding the required authority tier verifies their AAL2 credentials, signs the manifest SHA-256 hash, and acknowledges any elevated service-principal warnings, the field is activated.\n5. **`Revoked`:** If any administrator or developer alters the script source code, configuration schema, or target scope, the manifest SHA-256 digest no longer matches. The system immediately auto-revokes approval, reverting status to `REVOKED` and halting execution until re-approved.\n\n### Cryptographic Signature & Integrity Requirements\n\nTo prevent privilege escalation via database manipulation or unauthorized script mutation:\n\n- **Manifest SHA-256 Binding:** Every approval request is cryptographically bound to the SHA-256 digest of the script source and field definition (`manifest_sha256`). Approval applies strictly to that exact binary hash.\n- **AAL2 Re-Authentication:** Approvers cannot rely on existing session cookies alone. Approving an escalation triggers an interactive WebSudo AAL2 challenge requiring WebAuthn/Passkey or TOTP re-authentication.\n- **Anti-Tamper Auto-Revocation:** At runtime, the sandbox dispatcher re-computes the script SHA-256 hash before container invocation. If a discrepancy is detected between the database record and the approved signature, execution aborts with a `MANIFEST_MISMATCH` alert.\n- **Audit Ledger Logging:** All approval requests, reviews, approvals, and auto-revocations are recorded in the immutable audit ledger with administrator identity, timestamp, IP address, and SHA-256 digest.\n\n### Tier B (`nsjail`) Network and Filesystem Policies\n\nTier B scripts run in hardened Linux namespaces (`CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWNS`). When an escalation is approved:\n\n| Sandbox Capability | Default Execution | Approved Escalated Execution |\n| :--- | :--- | :--- |\n| **Network Egress** | Disabled (`CLONE_NEWNET`) | Explicit allowlisted egress proxies with mTLS authentication |\n| **Filesystem Access** | Read-only root mount | Isolated ephemeral scratch mount (`/tmp`) cryptographically shredded on completion |\n| **Credential Mode** | Invoking user token | Project Admin Service Principal or Server Admin Service Principal (Dual-Control) |\n| **Target Scope** | Project-only metadata | Workspace or Server metadata with rate-limiting and audit tracking |\n\n"
+    },
+    {
+      "slug": "admin-diagnostics-and-link-inspector-studio",
+
+
+## KAN-509 - 395b375a Merge KAN-509: add FieldHelpHint on From/To State and Hook Name in AttachHookDialog
+395b375a3bc16b4c931e6128252433425969f167 Merge KAN-509: add FieldHelpHint on From/To State and Hook Name in AttachHookDialog
+
+ docs/qa/KAN-509/build-check.txt                    |  45 +++
+ docs/qa/KAN-509/git-diff.patch                     | 437 +++++++++++++++++++++
+ docs/qa/KAN-509/reality-checker-report.md          |  59 +++
+ .../KAN-509/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 129923 bytes
+ .../KAN-509/screenshots/desktop-light-1440x900.png | Bin 0 -> 131101 bytes
+ docs/qa/KAN-509/screenshots/mobile-390x844.png     | Bin 0 -> 48938 bytes
+ .../qa/KAN-509/screenshots/mobile-dark-390x844.png | Bin 0 -> 49271 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 138912 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 142096 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 49183 bytes
+ .../popover-open-mobile-dark-390x844.png           | Bin 0 -> 49440 bytes
+ docs/qa/KAN-509/screenshots/tablet-768x1024.png    | Bin 0 -> 89799 bytes
+ .../KAN-509/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 89043 bytes
+ docs/qa/KAN-509/ui-specialist-review.md            |  64 +++
+ docs/qa/KAN-509/unit-test-results.txt              |  26 ++
+ .../src/features/workflows/AttachHookDialog.css    |  48 ++-
+ .../src/features/workflows/AttachHookDialog.tsx    |  70 ++--
+ .../workflows/__tests__/AttachHookDialog.test.tsx  | 141 ++++++-
+ 18 files changed, 852 insertions(+), 38 deletions(-)
+
+
+
+## KAN-510 - 7b3b7409 Merge KAN-510: add FieldHelpHint and wiki deep-link in DryRunDrawer
+7b3b740914f2b2770c18c099058e7e740e2c8f6e Merge KAN-510: add FieldHelpHint and wiki deep-link in DryRunDrawer
+
+ docs/qa/KAN-510/build-check.txt                    |  52 +++
+ docs/qa/KAN-510/git-diff.patch                     | 379 +++++++++++++++++++++
+ docs/qa/KAN-510/reality-checker-report.md          |  61 ++++
+ .../KAN-510/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 119433 bytes
+ .../KAN-510/screenshots/desktop-light-1440x900.png | Bin 0 -> 119257 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 258376 bytes
+ docs/qa/KAN-510/screenshots/mobile-390x844.png     | Bin 0 -> 21466 bytes
+ .../qa/KAN-510/screenshots/mobile-dark-390x844.png | Bin 0 -> 21870 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 134115 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 134295 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 30817 bytes
+ .../popover-open-mobile-dark-390x844.png           | Bin 0 -> 30948 bytes
+ docs/qa/KAN-510/screenshots/tablet-768x1024.png    | Bin 0 -> 26346 bytes
+ .../KAN-510/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 26383 bytes
+ docs/qa/KAN-510/ui-specialist-review.md            |  67 ++++
+ docs/qa/KAN-510/unit-test-results.txt              |  22 ++
+ .../docs-center/__tests__/DocsCenter.test.tsx      |   1 +
+ kanban/web/src/features/docs-center/docsService.ts |   1 +
+ kanban/web/src/features/workflows/DryRunDrawer.tsx |  40 ++-
+ .../workflows/__tests__/DryRunDrawer.test.tsx      | 185 +++++++++-
+ kanban/web/src/features/workflows/workflows.css    |  30 ++
+ scripts/check_docs_taxonomy.py                     |   6 +
+ 22 files changed, 828 insertions(+), 16 deletions(-)
+
+
+
+## KAN-511 - 9bda0a3d Merge KAN-511: add FieldHelpHint on Default Branch and Access Mode in GitRepoBindingsSection
+9bda0a3df1c26f2e3f7a18953b153fb80d9497a2 Merge KAN-511: add FieldHelpHint on Default Branch and Access Mode in GitRepoBindingsSection
+
+ docs/qa/KAN-511/build-check.txt                    |  20 +++
+ docs/qa/KAN-511/git-diff.patch                     | 198 +++++++++++++++++++++
+ docs/qa/KAN-511/reality-checker-report.md          |  29 +++
+ .../KAN-511/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 154863 bytes
+ .../KAN-511/screenshots/desktop-light-1440x900.png | Bin 0 -> 157182 bytes
+ docs/qa/KAN-511/screenshots/mobile-390x844.png     | Bin 0 -> 54262 bytes
+ .../qa/KAN-511/screenshots/mobile-dark-390x844.png | Bin 0 -> 52939 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 168848 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 164776 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 51060 bytes
+ docs/qa/KAN-511/screenshots/tablet-768x1024.png    | Bin 0 -> 99990 bytes
+ .../KAN-511/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 98833 bytes
+ docs/qa/KAN-511/ui-specialist-review.md            |  14 ++
+ docs/qa/KAN-511/unit-test-results.txt              |  20 +++
+ .../features/workflows/GitRepoBindingsSection.tsx  |  46 ++++-
+ .../__tests__/GitRepoBindingsSection.test.tsx      |  62 ++++++-
+ kanban/web/src/features/workflows/workflows.css    |  17 ++
+ 17 files changed, 396 insertions(+), 10 deletions(-)
+
+
+
+## KAN-512 - aae0f594 Merge KAN-512: add StudioDocLink to About page header
+aae0f59469d81f06c91e5e501038294c26fff041 Merge KAN-512: add StudioDocLink to About page header
+
+ docs/qa/KAN-512/build-check.txt                    |  45 +++
+ docs/qa/KAN-512/git-diff.patch                     | 347 +++++++++++++++++++++
+ docs/qa/KAN-512/reality-checker-report.md          |  51 +++
+ .../KAN-512/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 141953 bytes
+ .../KAN-512/screenshots/desktop-light-1440x900.png | Bin 0 -> 140001 bytes
+ .../screenshots/doc-link-interaction-after.png     | Bin 0 -> 251741 bytes
+ docs/qa/KAN-512/screenshots/mobile-390x844.png     | Bin 0 -> 48782 bytes
+ .../qa/KAN-512/screenshots/mobile-dark-390x844.png | Bin 0 -> 49340 bytes
+ docs/qa/KAN-512/screenshots/tablet-768x1024.png    | Bin 0 -> 94178 bytes
+ .../KAN-512/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 94714 bytes
+ docs/qa/KAN-512/ui-specialist-review.md            |  31 ++
+ docs/qa/KAN-512/unit-test-results.txt              |  22 ++
+ kanban/web/src/features/about/AboutPage.css        |  47 ++-
+ kanban/web/src/features/about/AboutPage.tsx        |  10 +-
+ .../features/about/__tests__/AboutPage.test.tsx    | 185 ++++++++++-
+ 15 files changed, 731 insertions(+), 7 deletions(-)
+
+
+
+## KAN-513 - a43b78f7 Merge KAN-513: add FieldHelpHint to SBOM dependency search input in AboutPage
+a43b78f72b0351f8b01fb85938592c8f5ff632a2 Merge KAN-513: add FieldHelpHint to SBOM dependency search input in AboutPage
+
+ docs/qa/KAN-513/build-check.txt                    |  33 +++
+ docs/qa/KAN-513/git-diff.patch                     | 243 +++++++++++++++++++++
+ docs/qa/KAN-513/reality-checker-report.md          |  28 +++
+ .../KAN-513/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 96699 bytes
+ .../KAN-513/screenshots/desktop-light-1440x900.png | Bin 0 -> 96146 bytes
+ docs/qa/KAN-513/screenshots/mobile-390x844.png     | Bin 0 -> 36506 bytes
+ .../qa/KAN-513/screenshots/mobile-dark-390x844.png | Bin 0 -> 37721 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 105308 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 105547 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 38005 bytes
+ .../popover-open-mobile-dark-390x844.png           | Bin 0 -> 38177 bytes
+ docs/qa/KAN-513/screenshots/tablet-768x1024.png    | Bin 0 -> 74140 bytes
+ .../KAN-513/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 74067 bytes
+ docs/qa/KAN-513/ui-specialist-review.md            |  10 +
+ docs/qa/KAN-513/unit-test-results.txt              |  22 ++
+ kanban/web/src/features/about/AboutPage.css        |  49 ++++-
+ kanban/web/src/features/about/AboutPage.tsx        |  14 ++
+ .../features/about/__tests__/AboutPage.test.tsx    | 122 +++++++++++
+ 18 files changed, 520 insertions(+), 1 deletion(-)
+

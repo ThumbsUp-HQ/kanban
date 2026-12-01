@@ -1,0 +1,28 @@
+# Unit Test Results Roll-Up - KAN-448
+# Live HEAD (2fa33fa3) Token & CSS Audit Verification:
+# Command: npx --prefix kanban/web vitest run kanban/web/src/styles/tokens.test.ts kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-epics-2ae8ccdc
+
+ ✓ kanban/web/src/styles/tokens.test.ts (4 tests) 11ms
+ ✓ kanban/web/src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 19ms
+
+ Test Files  2 passed (2)
+      Tests  11 passed (11)
+   Start at  20:27:07
+   Duration  281ms (transform 40%, tests 26%, import 25%, worker 9%)
+
+VITEST_EXIT=0
+
+# Child Ticket Test Summary:
+- KAN-449: QA=READY | Test Files  2 passed (2) | Tests  126 passed (126)
+- KAN-450: QA=READY | Test Files  1 passed (1) | Tests  62 passed (62)
+- KAN-451: QA=READY | Test Files  4 passed (4) | Tests  162 passed (162)
+- KAN-452: QA=READY | Test Files  2 passed (2) | Tests  104 passed (104)
+- KAN-453: QA=READY | Test Files  2 passed (2) | Tests  54 passed (54)
+- KAN-454: QA=READY | Test Files  1 passed (1) | Tests  25 passed (25)
+- KAN-455: QA=READY | Test Files  1 passed (1) | Tests  24 passed (24)
+- KAN-456: QA=READY | Test Files  1 passed (1) | Tests  19 passed (19)
+- KAN-457: QA=READY | Test Files  1 passed (1) | Tests  17 passed (17)
+- KAN-458: QA=READY | Test Files  2 passed (2) | Tests  31 passed (31)

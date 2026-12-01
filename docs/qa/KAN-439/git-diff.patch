@@ -1,0 +1,175 @@
+# Roll-Up Git Diff Summary - KAN-439
+# Baseline HEAD: 2fa33fa3
+
+
+## KAN-440 - 5dbbed5f Merge fix/KAN-440-validate-agent-btn-tokens into main
+5dbbed5f7d01530cf22406f8f6f35beda2f84ca6 Merge fix/KAN-440-validate-agent-btn-tokens into main
+
+ docs/qa/KAN-440/build-check.txt                    |  28 +++
+ docs/qa/KAN-440/git-diff.patch                     | 201 +++++++++++++++++++++
+ docs/qa/KAN-440/reality-checker-report.md          |  65 +++++++
+ .../KAN-440/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 98851 bytes
+ .../KAN-440/screenshots/desktop-light-1440x900.png | Bin 0 -> 97979 bytes
+ docs/qa/KAN-440/screenshots/mobile-390x844.png     | Bin 0 -> 53745 bytes
+ docs/qa/KAN-440/screenshots/tablet-768x1024.png    | Bin 0 -> 80467 bytes
+ docs/qa/KAN-440/ui-specialist-review.md            |  37 ++++
+ docs/qa/KAN-440/unit-test-results.txt              |  17 ++
+ .../src/features/admin-agents/AgentStudioPage.tsx  |   3 +-
+ .../__tests__/AgentStudioPage.test.tsx             |  85 +++++++++
+ .../web/src/features/admin-agents/agentStudio.css  |  19 ++
+ kanban/web/src/styles/theme.css                    |  16 +-
+ 13 files changed, 461 insertions(+), 10 deletions(-)
+
+
+
+## KAN-441 - 3656908b Merge fix/KAN-441-studio-doc-link-tokens into main
+3656908b9b2aa16d03a596b4bc2c87f0162821da Merge fix/KAN-441-studio-doc-link-tokens into main
+
+ docs/qa/KAN-441/build-check.txt                    |  27 +++
+ docs/qa/KAN-441/git-diff.patch                     | 192 +++++++++++++++++++++
+ docs/qa/KAN-441/reality-checker-report.md          |  55 ++++++
+ .../KAN-441/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 87043 bytes
+ .../KAN-441/screenshots/desktop-light-1440x900.png | Bin 0 -> 86141 bytes
+ docs/qa/KAN-441/screenshots/mobile-390x844.png     | Bin 0 -> 54072 bytes
+ docs/qa/KAN-441/screenshots/tablet-768x1024.png    | Bin 0 -> 65382 bytes
+ docs/qa/KAN-441/ui-specialist-review.md            |  72 ++++++++
+ docs/qa/KAN-441/unit-test-results.txt              |  10 ++
+ .../web/src/components/help/FieldHelpHint.test.tsx | 120 +++++++++++++
+ kanban/web/src/components/help/StudioDocLink.css   |  35 +---
+ 11 files changed, 483 insertions(+), 28 deletions(-)
+
+
+
+## KAN-442 - f89f0bf7 Merge fix/KAN-442-ai-studio-css-tokens into main
+f89f0bf7231cbfeb757cb982c8fcfe08877498ae Merge fix/KAN-442-ai-studio-css-tokens into main
+
+ docs/qa/KAN-442/build-check.txt                    |   27 +
+ docs/qa/KAN-442/git-diff.patch                     | 1255 ++++++++++++++++++++
+ docs/qa/KAN-442/reality-checker-report.md          |   50 +
+ .../KAN-442/screenshots/desktop-dark-1440x900.png  |  Bin 0 -> 119548 bytes
+ .../KAN-442/screenshots/desktop-light-1440x900.png |  Bin 0 -> 117773 bytes
+ docs/qa/KAN-442/screenshots/mobile-390x844.png     |  Bin 0 -> 56967 bytes
+ docs/qa/KAN-442/screenshots/tablet-768x1024.png    |  Bin 0 -> 89903 bytes
+ docs/qa/KAN-442/ui-specialist-review.md            |   41 +
+ docs/qa/KAN-442/unit-test-results.txt              |   11 +
+ .../admin-ai/__tests__/AiStudioPage.test.tsx       |  121 ++
+ kanban/web/src/features/admin-ai/aiStudio.css      |  681 +++--------
+ 11 files changed, 1661 insertions(+), 525 deletions(-)
+
+
+
+## KAN-443 - 6911e356 Merge fix/KAN-443-docs-conflict-bar-tokens into main
+6911e356d525fa88692e663682eb5d89afe1eaf7 Merge fix/KAN-443-docs-conflict-bar-tokens into main
+
+ docs/qa/KAN-443/build-check.txt                    |  19 +
+ docs/qa/KAN-443/git-diff.patch                     | 398 +++++++++++++++++++++
+ docs/qa/KAN-443/reality-checker-report.md          |  56 +++
+ .../KAN-443/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 97024 bytes
+ .../KAN-443/screenshots/desktop-light-1440x900.png | Bin 0 -> 97115 bytes
+ docs/qa/KAN-443/screenshots/mobile-390x844.png     | Bin 0 -> 29687 bytes
+ docs/qa/KAN-443/screenshots/tablet-768x1024.png    | Bin 0 -> 48838 bytes
+ docs/qa/KAN-443/ui-specialist-review.md            |  62 ++++
+ docs/qa/KAN-443/unit-test-results.txt              |  10 +
+ kanban/web/src/features/docs/DocsWorkspaceView.css |  33 +-
+ .../docs/__tests__/DocsWorkspaceView.test.tsx      | 333 +++++++++++++++++
+ 11 files changed, 899 insertions(+), 12 deletions(-)
+
+
+
+## KAN-444 - 1faa6b7d Merge fix/KAN-444-media-viewport-tokens into main
+1faa6b7dadb721b92d90483b8b43b6677ff35101 Merge fix/KAN-444-media-viewport-tokens into main
+
+ docs/qa/KAN-444/build-check.txt                    |  24 ++
+ docs/qa/KAN-444/git-diff.patch                     | 339 +++++++++++++++++++++
+ docs/qa/KAN-444/reality-checker-report.md          |  83 +++++
+ .../KAN-444/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 156431 bytes
+ .../KAN-444/screenshots/desktop-light-1440x900.png | Bin 0 -> 155652 bytes
+ docs/qa/KAN-444/screenshots/mobile-390x844.png     | Bin 0 -> 59207 bytes
+ docs/qa/KAN-444/screenshots/tablet-768x1024.png    | Bin 0 -> 93708 bytes
+ docs/qa/KAN-444/ui-specialist-review.md            |  70 +++++
+ docs/qa/KAN-444/unit-test-results.txt              | 108 +++++++
+ .../src/editor/__tests__/MarkdownEditor.test.tsx   | 182 +++++++++++
+ kanban/web/src/editor/media/MediaViewport.css      |  51 ++--
+ 11 files changed, 835 insertions(+), 22 deletions(-)
+
+
+
+## KAN-445 - 747ffead Merge fix/KAN-445-advanced-section-tokens into main
+747ffead8873fb001a4b28ee3c4002cfe30e3671 Merge fix/KAN-445-advanced-section-tokens into main
+
+ docs/qa/KAN-445/build-check.txt                    |  27 ++
+ docs/qa/KAN-445/git-diff.patch                     | 290 +++++++++++++++++++++
+ docs/qa/KAN-445/reality-checker-report.md          |  43 +++
+ .../screenshots/collapsed-dark-1440x900.png        | Bin 0 -> 135665 bytes
+ .../screenshots/collapsed-light-1440x900.png       | Bin 0 -> 132692 bytes
+ .../KAN-445/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 132782 bytes
+ .../KAN-445/screenshots/desktop-light-1440x900.png | Bin 0 -> 128414 bytes
+ docs/qa/KAN-445/screenshots/mobile-390x844.png     | Bin 0 -> 43477 bytes
+ .../qa/KAN-445/screenshots/mobile-dark-390x844.png | Bin 0 -> 44923 bytes
+ docs/qa/KAN-445/screenshots/tablet-768x1024.png    | Bin 0 -> 74991 bytes
+ .../KAN-445/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 77633 bytes
+ docs/qa/KAN-445/ui-specialist-review.md            |  49 ++++
+ docs/qa/KAN-445/unit-test-results.txt              |  13 +
+ .../components/__tests__/AdvancedSection.test.tsx  | 140 ++++++++++
+ kanban/web/src/ui/AdvancedSection.css              |  65 ++---
+ 15 files changed, 584 insertions(+), 43 deletions(-)
+
+
+
+## KAN-446 - 5284493e Merge KAN-446: standardize StudioDocLink placement across admin and settings studios
+5284493e5f9b6594c31d8f3300f5b88231e6d549 Merge KAN-446: standardize StudioDocLink placement across admin and settings studios
+
+ docs/qa/KAN-446/build-check.txt                    |  26 +
+ docs/qa/KAN-446/git-diff.patch                     | 761 +++++++++++++++++++++
+ docs/qa/KAN-446/reality-checker-report.md          |  47 ++
+ .../compose-export-desktop-dark-1440x900.png       | Bin 0 -> 116255 bytes
+ .../compose-export-desktop-light-1440x900.png      | Bin 0 -> 116443 bytes
+ .../screenshots/compose-export-mobile-390x844.png  | Bin 0 -> 63361 bytes
+ .../compose-export-mobile-dark-390x844.png         | Bin 0 -> 64899 bytes
+ .../screenshots/compose-export-tablet-768x1024.png | Bin 0 -> 77965 bytes
+ .../compose-export-tablet-dark-768x1024.png        | Bin 0 -> 79161 bytes
+ .../KAN-446/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 107727 bytes
+ .../KAN-446/screenshots/desktop-light-1440x900.png | Bin 0 -> 106802 bytes
+ docs/qa/KAN-446/screenshots/mobile-390x844.png     | Bin 0 -> 54405 bytes
+ .../qa/KAN-446/screenshots/mobile-dark-390x844.png | Bin 0 -> 55130 bytes
+ docs/qa/KAN-446/screenshots/tablet-768x1024.png    | Bin 0 -> 85893 bytes
+ .../KAN-446/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 86735 bytes
+ .../workspace-settings-desktop-dark-1440x900.png   | Bin 0 -> 112338 bytes
+ .../workspace-settings-desktop-light-1440x900.png  | Bin 0 -> 111344 bytes
+ .../workspace-settings-mobile-390x844.png          | Bin 0 -> 62431 bytes
+ .../workspace-settings-mobile-dark-390x844.png     | Bin 0 -> 63610 bytes
+ .../workspace-settings-tablet-768x1024.png         | Bin 0 -> 87416 bytes
+ .../workspace-settings-tablet-dark-768x1024.png    | Bin 0 -> 88383 bytes
+ docs/qa/KAN-446/ui-specialist-review.md            |  28 +
+ docs/qa/KAN-446/unit-test-results.txt              |  74 ++
+ kanban/web/src/components/help/StudioDocLink.css   |   8 +
+ .../features/admin-auth/AuthStudioPage.test.tsx    | 153 ++++-
+ .../web/src/features/admin-auth/AuthStudioPage.tsx |  52 +-
+ kanban/web/src/features/admin-auth/adminAuth.css   |  23 +
+ .../features/settings/WorkspaceSettingsPage.css    |  33 +
+ .../features/settings/WorkspaceSettingsPage.tsx    |  12 +-
+ .../__tests__/WorkspaceSettingsPage.test.tsx       |  81 ++-
+ .../src/features/standalone/ComposeExportTab.tsx   |  22 +-
+ .../features/standalone/StandaloneStatusPanel.css  |  66 ++
+ .../__tests__/StandaloneStatusPanel.test.tsx       | 124 +++-
+ 33 files changed, 1467 insertions(+), 43 deletions(-)
+
+
+
+## KAN-447 - e0e2c2a9 Merge KAN-447: standardize AiBudgetModal footer Cancel button cadence
+e0e2c2a9c84abfac3120a460337d935f78e53f14 Merge KAN-447: standardize AiBudgetModal footer Cancel button cadence
+
+ docs/qa/KAN-447/build-check.txt                    |  30 ++
+ docs/qa/KAN-447/git-diff.patch                     | 375 +++++++++++++++++++++
+ docs/qa/KAN-447/reality-checker-report.md          |  78 +++++
+ .../KAN-447/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 136043 bytes
+ .../KAN-447/screenshots/desktop-light-1440x900.png | Bin 0 -> 132630 bytes
+ docs/qa/KAN-447/screenshots/mobile-390x844.png     | Bin 0 -> 44108 bytes
+ .../qa/KAN-447/screenshots/mobile-dark-390x844.png | Bin 0 -> 44234 bytes
+ docs/qa/KAN-447/screenshots/tablet-768x1024.png    | Bin 0 -> 79278 bytes
+ .../KAN-447/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 78999 bytes
+ docs/qa/KAN-447/unit-test-results.txt              |  13 +
+ kanban/web/src/features/admin-ai/AiBudgetModal.tsx |  15 +-
+ .../admin-ai/__tests__/AiBudgetModal.test.tsx      | 336 ++++++++++++++++++
+ 12 files changed, 846 insertions(+), 1 deletion(-)
+

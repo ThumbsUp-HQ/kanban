@@ -1,0 +1,38 @@
+# Unit Test Results Roll-Up - KAN-514
+# Live HEAD (2fa33fa3) Token & CSS Audit Verification:
+# Command: npx --prefix kanban/web vitest run kanban/web/src/styles/tokens.test.ts kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/9e0717fe-81d4-4260-b1a8-c35c5f951afb/swarm-b-epics-2ae8ccdc
+
+ ✓ kanban/web/src/styles/tokens.test.ts (4 tests) 11ms
+ ✓ kanban/web/src/styles/__tests__/cssTokensAudit.test.ts (7 tests) 19ms
+
+ Test Files  2 passed (2)
+      Tests  11 passed (11)
+   Start at  20:27:07
+   Duration  281ms (transform 40%, tests 26%, import 25%, worker 9%)
+
+VITEST_EXIT=0
+
+# Child Ticket Test Summary:
+- KAN-515: QA=READY | Test Files  1 passed (1) | Tests  27 passed (27)
+- KAN-516: QA=READY | Test Files  1 passed (1) | Tests  29 passed (29)
+- KAN-517: QA=READY | Test Files  1 passed (1) | Tests  53 passed (53)
+- KAN-518: QA=READY | Test Files  1 passed (1) | Tests  21 passed (21)
+- KAN-519: QA=READY | Test Files  1 passed (1) | Tests  26 passed (26)
+- KAN-520: QA=READY | Test Files  1 passed (1) | Tests  21 passed (21)
+- KAN-521: QA=READY | Test Files  2 passed (2) | Tests  79 passed (79)
+- KAN-522: QA=READY | Test Files  1 passed (1) | Tests  40 passed (40)
+- KAN-523: QA=READY | Test Files  1 passed (1) | Tests  34 passed (34)
+- KAN-524: QA=READY | Test Files  1 passed (1) | Tests  20 passed (20)
+- KAN-525: QA=READY | Test Files  1 passed (1) | Tests  15 passed (15)
+- KAN-526: QA=READY | Test Files  1 passed (1) | Tests  24 passed (24)
+- KAN-527: QA=READY | Test Files  1 passed (1) | Tests  19 passed (19)
+- KAN-528: QA=READY | Test Files  1 passed (1) | Tests  22 passed (22)
+- KAN-529: QA=READY | Test Files  1 passed (1) | Tests  17 passed (17)
+- KAN-530: QA=READY | Test Files  2 passed (2) | Tests  75 passed (75)
+- KAN-531: QA=READY | Test Files  1 passed (1) | Tests  46 passed (46)
+- KAN-532: QA=READY | Test Files  5 passed (5) | Tests  151 passed (151)
+- KAN-533: QA=READY | Test Files  2 passed (2) | Tests  63 passed (63)
+- KAN-534: QA=READY | (see child log)

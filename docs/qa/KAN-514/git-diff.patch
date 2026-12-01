@@ -1,0 +1,530 @@
+# Roll-Up Git Diff Summary - KAN-514
+# Baseline HEAD: 2fa33fa3
+
+
+## KAN-515 - 937e0836 Merge KAN-515: add StudioDocLink and inline FieldHelpHint in WorkloadFederationSection
+937e08365a49d52fbff1ceab78fc30f407969555 Merge KAN-515: add StudioDocLink and inline FieldHelpHint in WorkloadFederationSection
+
+ docs/qa/KAN-515/build-check.txt                    |  30 ++++
+ docs/qa/KAN-515/git-diff.patch                     | 191 +++++++++++++++++++++
+ docs/qa/KAN-515/reality-checker-report.md          |  23 +++
+ .../KAN-515/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 101605 bytes
+ .../KAN-515/screenshots/desktop-light-1440x900.png | Bin 0 -> 101206 bytes
+ docs/qa/KAN-515/screenshots/mobile-390x844.png     | Bin 0 -> 44544 bytes
+ .../qa/KAN-515/screenshots/mobile-dark-390x844.png | Bin 0 -> 46264 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 115645 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 115635 bytes
+ docs/qa/KAN-515/screenshots/tablet-768x1024.png    | Bin 0 -> 77048 bytes
+ .../KAN-515/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 77388 bytes
+ docs/qa/KAN-515/ui-specialist-review.md            |  17 ++
+ docs/qa/KAN-515/unit-test-results.txt              |  25 +++
+ .../web/src/features/settings/McpAccessStudio.css  |  19 +-
+ .../web/src/features/settings/McpUnifiedStudio.tsx |  30 +++-
+ .../settings/__tests__/McpUnifiedStudio.test.tsx   |  75 +++++++-
+ 16 files changed, 400 insertions(+), 10 deletions(-)
+
+
+
+## KAN-516 - d1963d71 Merge KAN-516: add FieldHelpHint and RFC 8693 defaults to McpUnifiedStudio
+d1963d718bf25fd7675146f7b2fac505156733c0 Merge KAN-516: add FieldHelpHint and RFC 8693 defaults to McpUnifiedStudio
+
+ docs/qa/KAN-516/build-check.txt                    |  32 ++
+ docs/qa/KAN-516/git-diff.patch                     | 395 +++++++++++++++++++++
+ docs/qa/KAN-516/reality-checker-report.md          |  41 +++
+ .../KAN-516/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 136081 bytes
+ .../KAN-516/screenshots/desktop-light-1440x900.png | Bin 0 -> 129740 bytes
+ docs/qa/KAN-516/screenshots/mobile-390x844.png     | Bin 0 -> 51059 bytes
+ .../qa/KAN-516/screenshots/mobile-dark-390x844.png | Bin 0 -> 51122 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 149213 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 143193 bytes
+ docs/qa/KAN-516/screenshots/popover-open-light.png | Bin 0 -> 143193 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 48903 bytes
+ docs/qa/KAN-516/screenshots/tablet-768x1024.png    | Bin 0 -> 85416 bytes
+ .../KAN-516/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 86070 bytes
+ docs/qa/KAN-516/ui-specialist-review.md            |  22 ++
+ docs/qa/KAN-516/unit-test-results.txt              |  29 ++
+ .../web/src/features/settings/McpAccessStudio.css  |  64 ++++
+ .../web/src/features/settings/McpUnifiedStudio.tsx |  62 +++-
+ .../settings/__tests__/McpUnifiedStudio.test.tsx   | 160 +++++++++
+ 18 files changed, 794 insertions(+), 11 deletions(-)
+
+
+
+## KAN-517 - e701cb67 Merge fix/KAN-517-mcp-cta-contrast into main
+e701cb67c7609a893668688d38376ee2e81811bd Merge fix/KAN-517-mcp-cta-contrast into main
+
+ docs/qa/KAN-517/build-check.txt                    |  27 +++
+ docs/qa/KAN-517/git-diff.patch                     | 200 +++++++++++++++++++++
+ docs/qa/KAN-517/reality-checker-report.md          |  42 +++++
+ .../KAN-517/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 146337 bytes
+ .../KAN-517/screenshots/desktop-light-1440x900.png | Bin 0 -> 145717 bytes
+ docs/qa/KAN-517/screenshots/mobile-390x844.png     | Bin 0 -> 59803 bytes
+ docs/qa/KAN-517/screenshots/tablet-768x1024.png    | Bin 0 -> 110657 bytes
+ docs/qa/KAN-517/ui-specialist-review.md            |  34 ++++
+ docs/qa/KAN-517/unit-test-results.txt              |  12 ++
+ .../web/src/features/settings/McpAccessStudio.css  |  29 +--
+ .../settings/__tests__/McpAccessStudio.test.tsx    | 117 ++++++++++++
+ 11 files changed, 448 insertions(+), 13 deletions(-)
+
+
+
+## KAN-518 - 95b42871 Merge KAN-518: add FieldHelpHint and StudioDocLink in ConnectOAuthAppModal
+95b42871a1f0d6c9d0dfcc405eb1bee1cefce7b8 Merge KAN-518: add FieldHelpHint and StudioDocLink in ConnectOAuthAppModal
+
+ docs/qa/KAN-518/build-check.txt                    |  30 ++
+ docs/qa/KAN-518/git-diff.patch                     | 313 +++++++++++++++++++++
+ .../KAN-518/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 163102 bytes
+ .../KAN-518/screenshots/desktop-light-1440x900.png | Bin 0 -> 159431 bytes
+ docs/qa/KAN-518/screenshots/mobile-390x844.png     | Bin 0 -> 71325 bytes
+ .../qa/KAN-518/screenshots/mobile-dark-390x844.png | Bin 0 -> 72670 bytes
+ docs/qa/KAN-518/screenshots/tablet-768x1024.png    | Bin 0 -> 119896 bytes
+ .../KAN-518/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 118335 bytes
+ docs/qa/KAN-518/unit-test-results.txt              |  33 +++
+ .../src/features/settings/ConnectOAuthAppModal.css |  13 +
+ .../src/features/settings/ConnectOAuthAppModal.tsx |  51 +++-
+ .../__tests__/ConnectOAuthAppModal.test.tsx        | 190 +++++++++++++
+ 12 files changed, 621 insertions(+), 9 deletions(-)
+
+
+
+## KAN-519 - 1fe19da4 Merge KAN-519: clarify default scope option with FieldHelpHint in ConnectOAuthAppModal
+1fe19da4cbabb5f27aa9bad048c76292755d2469 Merge KAN-519: clarify default scope option with FieldHelpHint in ConnectOAuthAppModal
+
+ docs/qa/KAN-519/build-check.txt                    |  30 ++
+ docs/qa/KAN-519/git-diff.patch                     | 429 +++++++++++++++++++++
+ docs/qa/KAN-519/reality-checker-report.md          |  49 +++
+ .../KAN-519/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 173420 bytes
+ .../KAN-519/screenshots/desktop-light-1440x900.png | Bin 0 -> 170604 bytes
+ docs/qa/KAN-519/screenshots/mobile-390x844.png     | Bin 0 -> 72925 bytes
+ .../qa/KAN-519/screenshots/mobile-dark-390x844.png | Bin 0 -> 73406 bytes
+ docs/qa/KAN-519/screenshots/popover-open-light.png | Bin 0 -> 191268 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 60876 bytes
+ docs/qa/KAN-519/screenshots/tablet-768x1024.png    | Bin 0 -> 112461 bytes
+ .../KAN-519/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 111696 bytes
+ docs/qa/KAN-519/ui-specialist-review.md            |  18 +
+ docs/qa/KAN-519/unit-test-results.txt              |  20 +
+ .../src/features/settings/ConnectOAuthAppModal.css |  85 +++-
+ .../src/features/settings/ConnectOAuthAppModal.tsx |  24 +-
+ .../__tests__/ConnectOAuthAppModal.test.tsx        | 192 +++++++++
+ 16 files changed, 827 insertions(+), 20 deletions(-)
+
+
+
+## KAN-520 - 46f3f112 Merge KAN-520: add StudioDocLink to AgentOnboardingPromptCard header
+46f3f1121d1ceec525aee8452528e90c8af4be43 Merge KAN-520: add StudioDocLink to AgentOnboardingPromptCard header
+
+ docs/qa/KAN-520/build-check.txt                    |  30 +++
+ docs/qa/KAN-520/git-diff.patch                     | 215 +++++++++++++++++++++
+ docs/qa/KAN-520/reality-checker-report.md          |  26 +++
+ .../KAN-520/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 131692 bytes
+ .../KAN-520/screenshots/desktop-light-1440x900.png | Bin 0 -> 130140 bytes
+ docs/qa/KAN-520/screenshots/mobile-390x844.png     | Bin 0 -> 55419 bytes
+ .../qa/KAN-520/screenshots/mobile-dark-390x844.png | Bin 0 -> 56361 bytes
+ docs/qa/KAN-520/screenshots/tablet-768x1024.png    | Bin 0 -> 109858 bytes
+ .../KAN-520/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 111428 bytes
+ docs/qa/KAN-520/ui-specialist-review.md            |  11 ++
+ docs/qa/KAN-520/unit-test-results.txt              |  19 ++
+ .../settings/AgentOnboardingPromptCard.css         |  38 ++++
+ .../settings/AgentOnboardingPromptCard.tsx         |  24 ++-
+ .../__tests__/AgentOnboardingPromptCard.test.tsx   | 105 ++++++++++
+ 14 files changed, 461 insertions(+), 7 deletions(-)
+
+
+
+## KAN-521 - 00d607c6 Merge fix/KAN-521-agent-onboarding-btn-contrast into main
+00d607c658962c6d763f9ba1397f0ce67f5a6a61 Merge fix/KAN-521-agent-onboarding-btn-contrast into main
+
+ docs/qa/KAN-521/build-check.txt                    |  23 ++
+ docs/qa/KAN-521/git-diff.patch                     | 312 +++++++++++++++++++++
+ docs/qa/KAN-521/reality-checker-report.md          |  49 ++++
+ .../KAN-521/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 128696 bytes
+ .../KAN-521/screenshots/desktop-light-1440x900.png | Bin 0 -> 127309 bytes
+ .../mcp-access-desktop-dark-1440x900.png           | Bin 0 -> 124057 bytes
+ .../mcp-access-desktop-light-1440x900.png          | Bin 0 -> 122755 bytes
+ .../screenshots/mcp-access-mobile-390x844.png      | Bin 0 -> 62535 bytes
+ .../screenshots/mcp-access-mobile-dark-390x844.png | Bin 0 -> 65946 bytes
+ .../screenshots/mcp-access-tablet-768x1024.png     | Bin 0 -> 103874 bytes
+ .../mcp-access-tablet-dark-768x1024.png            | Bin 0 -> 105048 bytes
+ docs/qa/KAN-521/screenshots/mobile-390x844.png     | Bin 0 -> 51891 bytes
+ .../qa/KAN-521/screenshots/mobile-dark-390x844.png | Bin 0 -> 52968 bytes
+ docs/qa/KAN-521/screenshots/tablet-768x1024.png    | Bin 0 -> 108927 bytes
+ .../KAN-521/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 110274 bytes
+ docs/qa/KAN-521/ui-specialist-review.md            |  40 +++
+ docs/qa/KAN-521/unit-test-results.txt              |  13 +
+ .../settings/AgentOnboardingPromptCard.css         |  43 ++-
+ .../web/src/features/settings/McpAccessStudio.css  |  27 +-
+ .../__tests__/AgentOnboardingPromptCard.test.tsx   |  81 ++++++
+ .../settings/__tests__/McpAccessStudio.test.tsx    |  91 ++++++
+ 21 files changed, 669 insertions(+), 10 deletions(-)
+
+
+
+## KAN-522 - 4de43a07 Merge KAN-522: add FieldHelpHint and explicit defaults to OAuthClientGovernanceStudio form
+4de43a07b45ef50d6013aad912595c19bd312567 Merge KAN-522: add FieldHelpHint and explicit defaults to OAuthClientGovernanceStudio form
+
+ docs/qa/KAN-522/build-check.txt                    |  27 ++
+ docs/qa/KAN-522/git-diff.patch                     | 506 +++++++++++++++++++++
+ docs/qa/KAN-522/reality-checker-report.md          |  23 +
+ .../KAN-522/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 129329 bytes
+ .../KAN-522/screenshots/desktop-light-1440x900.png | Bin 0 -> 129433 bytes
+ docs/qa/KAN-522/screenshots/mobile-390x844.png     | Bin 0 -> 50123 bytes
+ .../qa/KAN-522/screenshots/mobile-dark-390x844.png | Bin 0 -> 50527 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 161028 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 150268 bytes
+ docs/qa/KAN-522/screenshots/tablet-768x1024.png    | Bin 0 -> 75268 bytes
+ .../KAN-522/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 75821 bytes
+ docs/qa/KAN-522/ui-specialist-review.md            |  11 +
+ docs/qa/KAN-522/unit-test-results.txt              |  25 +
+ .../features/oauth/OAuthClientGovernanceStudio.css |  59 ++-
+ .../features/oauth/OAuthClientGovernanceStudio.tsx |  78 +++-
+ .../__tests__/OAuthClientGovernanceStudio.test.tsx | 292 ++++++++++++
+ 16 files changed, 1012 insertions(+), 9 deletions(-)
+
+
+
+## KAN-523 - 7ce2db93 Merge fix/KAN-523-oauth-purge-btn-contrast into main
+7ce2db93694483b9055175871b1dd12cb6d6494c Merge fix/KAN-523-oauth-purge-btn-contrast into main
+
+ docs/qa/KAN-523/build-check.txt                    |  30 +++
+ docs/qa/KAN-523/git-diff.patch                     | 228 +++++++++++++++++++++
+ docs/qa/KAN-523/reality-checker-report.md          |  41 ++++
+ .../KAN-523/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 145347 bytes
+ .../KAN-523/screenshots/desktop-light-1440x900.png | Bin 0 -> 144606 bytes
+ docs/qa/KAN-523/screenshots/mobile-390x844.png     | Bin 0 -> 49149 bytes
+ .../qa/KAN-523/screenshots/mobile-dark-390x844.png | Bin 0 -> 50095 bytes
+ docs/qa/KAN-523/screenshots/tablet-768x1024.png    | Bin 0 -> 87827 bytes
+ .../KAN-523/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 88715 bytes
+ docs/qa/KAN-523/ui-specialist-review.md            |  33 +++
+ docs/qa/KAN-523/unit-test-results.txt              |  15 ++
+ .../features/oauth/OAuthClientGovernanceStudio.css |  46 +++--
+ .../__tests__/OAuthClientGovernanceStudio.test.tsx | 112 ++++++++++
+ 13 files changed, 485 insertions(+), 20 deletions(-)
+
+
+
+## KAN-524 - 07b14800 Merge KAN-524: add FieldHelpHint thresholds and dark active-tab contrast to AdminDiagnosticsStudio
+07b148001a2e9075f88fff029d331bd44f03a8fa Merge KAN-524: add FieldHelpHint thresholds and dark active-tab contrast to AdminDiagnosticsStudio
+
+ docs/qa/KAN-524/build-check.txt                    |  42 +++
+ docs/qa/KAN-524/git-diff.patch                     | 357 +++++++++++++++++++++
+ docs/qa/KAN-524/reality-checker-report.md          |  33 ++
+ .../KAN-524/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 136454 bytes
+ .../KAN-524/screenshots/desktop-light-1440x900.png | Bin 0 -> 135485 bytes
+ docs/qa/KAN-524/screenshots/mobile-390x844.png     | Bin 0 -> 45921 bytes
+ .../qa/KAN-524/screenshots/mobile-dark-390x844.png | Bin 0 -> 47186 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 163927 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 163231 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 50803 bytes
+ .../popover-open-mobile-dark-390x844.png           | Bin 0 -> 51990 bytes
+ docs/qa/KAN-524/screenshots/tablet-768x1024.png    | Bin 0 -> 107707 bytes
+ .../KAN-524/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 108643 bytes
+ docs/qa/KAN-524/ui-specialist-review.md            |  39 +++
+ docs/qa/KAN-524/unit-test-results.txt              |  23 ++
+ .../src/features/admin/AdminDiagnosticsStudio.css  |  18 ++
+ .../features/admin/AdminDiagnosticsStudio.test.tsx | 239 +++++++++++++-
+ .../src/features/admin/AdminDiagnosticsStudio.tsx  |  33 +-
+ 18 files changed, 782 insertions(+), 2 deletions(-)
+
+
+
+## KAN-525 - 852af24d Merge KAN-525: fix dark-mode active subnav tab and sudo pill contrast
+852af24d00c3ecf9de12f567baa60a0a7542f523 Merge KAN-525: fix dark-mode active subnav tab and sudo pill contrast
+
+ docs/qa/KAN-525/build-check.txt                    |  38 ++
+ docs/qa/KAN-525/git-diff.patch                     | 616 +++++++++++++++++++++
+ docs/qa/KAN-525/reality-checker-report.md          |  24 +
+ .../KAN-525/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 134873 bytes
+ .../KAN-525/screenshots/desktop-light-1440x900.png | Bin 0 -> 134651 bytes
+ docs/qa/KAN-525/screenshots/mobile-390x844.png     | Bin 0 -> 58056 bytes
+ .../qa/KAN-525/screenshots/mobile-dark-390x844.png | Bin 0 -> 58728 bytes
+ .../screenshots/sudo-locked-dark-1440x900.png      | Bin 0 -> 189630 bytes
+ .../screenshots/sudo-locked-light-1440x900.png     | Bin 0 -> 185645 bytes
+ docs/qa/KAN-525/screenshots/tablet-768x1024.png    | Bin 0 -> 108414 bytes
+ .../KAN-525/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 108675 bytes
+ docs/qa/KAN-525/ui-specialist-review.md            |  25 +
+ docs/qa/KAN-525/unit-test-results.txt              |  19 +
+ .../web/src/features/admin/AdminStudioSubnav.css   |  27 +-
+ .../src/features/admin/AdminStudioSubnav.test.tsx  | 540 ++++++++++++++++++
+ 15 files changed, 1277 insertions(+), 12 deletions(-)
+
+
+
+## KAN-526 - bcf63f91 Merge KAN-526: add FieldHelpHint to LinkAuditorStudio Integrity Metrics
+bcf63f911dfd2202c2523a0c791b0920a8146cf8 Merge KAN-526: add FieldHelpHint to LinkAuditorStudio Integrity Metrics
+
+ docs/qa/KAN-526/build-check.txt                    |  30 ++
+ docs/qa/KAN-526/git-diff.patch                     | 434 +++++++++++++++++++++
+ docs/qa/KAN-526/reality-checker-report.md          |  54 +++
+ .../KAN-526/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 127131 bytes
+ .../KAN-526/screenshots/desktop-light-1440x900.png | Bin 0 -> 125336 bytes
+ docs/qa/KAN-526/screenshots/mobile-390x844.png     | Bin 0 -> 48772 bytes
+ .../qa/KAN-526/screenshots/mobile-dark-390x844.png | Bin 0 -> 51939 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 153827 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 153141 bytes
+ docs/qa/KAN-526/screenshots/tablet-768x1024.png    | Bin 0 -> 81560 bytes
+ .../KAN-526/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 83636 bytes
+ docs/qa/KAN-526/ui-specialist-review.md            |  48 +++
+ docs/qa/KAN-526/unit-test-results.txt              |  22 ++
+ kanban/web/src/components/help/FieldHelpHint.css   |   2 +
+ .../web/src/features/admin/LinkAuditorStudio.css   |  27 +-
+ .../src/features/admin/LinkAuditorStudio.test.tsx  | 251 +++++++++++-
+ .../web/src/features/admin/LinkAuditorStudio.tsx   |  94 +++--
+ 17 files changed, 932 insertions(+), 30 deletions(-)
+
+
+
+## KAN-527 - 44f4cbe7 Merge KAN-527: high-contrast semantic badge tokens and system-dark parity in LinkAuditorStudio
+44f4cbe70d04f9760b4d6efd3dcba1ba38943a3d Merge KAN-527: high-contrast semantic badge tokens and system-dark parity in LinkAuditorStudio
+
+ docs/qa/KAN-527/build-check.txt                    |  33 ++
+ docs/qa/KAN-527/git-diff.patch                     | 435 +++++++++++++++++++++
+ docs/qa/KAN-527/reality-checker-report.md          |  25 ++
+ .../KAN-527/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 165322 bytes
+ .../KAN-527/screenshots/desktop-light-1440x900.png | Bin 0 -> 163615 bytes
+ docs/qa/KAN-527/screenshots/mobile-390x844.png     | Bin 0 -> 55558 bytes
+ .../qa/KAN-527/screenshots/mobile-dark-390x844.png | Bin 0 -> 56211 bytes
+ docs/qa/KAN-527/screenshots/tablet-768x1024.png    | Bin 0 -> 98722 bytes
+ .../KAN-527/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 101178 bytes
+ docs/qa/KAN-527/ui-specialist-review.md            |  21 +
+ docs/qa/KAN-527/unit-test-results.txt              |  23 ++
+ .../web/src/features/admin/LinkAuditorStudio.css   | 104 +++--
+ .../src/features/admin/LinkAuditorStudio.test.tsx  | 192 +++++++++
+ 13 files changed, 790 insertions(+), 43 deletions(-)
+
+
+
+## KAN-528 - 0c2d40dd Merge KAN-528: add FieldHelpHint and explicit defaults to PlaneImportStudio
+0c2d40dde67781426ca994ba010430c706c486ab Merge KAN-528: add FieldHelpHint and explicit defaults to PlaneImportStudio
+
+ docs/qa/KAN-528/build-check.txt                    |  30 +
+ docs/qa/KAN-528/git-diff.patch                     | 623 +++++++++++++++++++++
+ docs/qa/KAN-528/reality-checker-report.md          |  58 ++
+ .../KAN-528/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 131538 bytes
+ .../KAN-528/screenshots/desktop-light-1440x900.png | Bin 0 -> 130672 bytes
+ docs/qa/KAN-528/screenshots/mobile-390x844.png     | Bin 0 -> 69224 bytes
+ .../qa/KAN-528/screenshots/mobile-dark-390x844.png | Bin 0 -> 70866 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 155231 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 154771 bytes
+ docs/qa/KAN-528/screenshots/tablet-768x1024.png    | Bin 0 -> 105097 bytes
+ .../KAN-528/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 106432 bytes
+ docs/qa/KAN-528/ui-specialist-review.md            |  35 ++
+ docs/qa/KAN-528/unit-test-results.txt              |  21 +
+ .../features/admin-imports/PlaneImportStudio.css   | 131 +++++
+ .../features/admin-imports/PlaneImportStudio.tsx   | 172 +++---
+ .../__tests__/PlaneImportStudio.test.tsx           | 169 +++++-
+ 16 files changed, 1147 insertions(+), 92 deletions(-)
+
+
+
+## KAN-529 - 4c33c7ac Merge KAN-529: high-contrast semantic tokens and ARIA on PlaneImportStudio tabs
+4c33c7ac3bc70d520084f7a43f7033f4a23c3575 Merge KAN-529: high-contrast semantic tokens and ARIA on PlaneImportStudio tabs
+
+ docs/qa/KAN-529/build-check.txt                    |  30 ++
+ docs/qa/KAN-529/git-diff.patch                     | 567 +++++++++++++++++++++
+ docs/qa/KAN-529/reality-checker-report.md          |  35 ++
+ .../KAN-529/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 100168 bytes
+ .../KAN-529/screenshots/desktop-light-1440x900.png | Bin 0 -> 98318 bytes
+ docs/qa/KAN-529/screenshots/mobile-390x844.png     | Bin 0 -> 43834 bytes
+ .../qa/KAN-529/screenshots/mobile-dark-390x844.png | Bin 0 -> 45185 bytes
+ docs/qa/KAN-529/screenshots/tablet-768x1024.png    | Bin 0 -> 83607 bytes
+ .../KAN-529/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 85125 bytes
+ docs/qa/KAN-529/ui-specialist-review.md            |  56 ++
+ docs/qa/KAN-529/unit-test-results.txt              |  21 +
+ .../features/admin-imports/PlaneImportStudio.css   | 119 +++--
+ .../features/admin-imports/PlaneImportStudio.tsx   |  10 +-
+ .../__tests__/PlaneImportStudio.test.tsx           | 174 +++++++
+ 14 files changed, 957 insertions(+), 55 deletions(-)
+
+
+
+## KAN-530 - 7743218f Merge KAN-530: add FieldHelpHint, Escape isolation, and link contrast in StandaloneStatusPanel
+7743218f5c5dbc204e14a1aa239b713883e1a91a Merge KAN-530: add FieldHelpHint, Escape isolation, and link contrast in StandaloneStatusPanel
+
+ docs/qa/KAN-530/build-check.txt                    |  27 ++
+ docs/qa/KAN-530/git-diff.patch                     | 495 +++++++++++++++++++++
+ docs/qa/KAN-530/reality-checker-report.md          |  23 +
+ .../KAN-530/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 149235 bytes
+ .../KAN-530/screenshots/desktop-light-1440x900.png | Bin 0 -> 148390 bytes
+ docs/qa/KAN-530/screenshots/mobile-390x844.png     | Bin 0 -> 49355 bytes
+ .../qa/KAN-530/screenshots/mobile-dark-390x844.png | Bin 0 -> 47910 bytes
+ docs/qa/KAN-530/screenshots/tablet-768x1024.png    | Bin 0 -> 97014 bytes
+ .../KAN-530/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 98178 bytes
+ docs/qa/KAN-530/ui-specialist-review.md            |  21 +
+ docs/qa/KAN-530/unit-test-results.txt              |  37 ++
+ kanban/web/src/components/help/FieldHelpHint.css   |   2 +-
+ kanban/web/src/components/help/FieldHelpHint.tsx   |   2 +
+ .../features/standalone/StandaloneStatusPanel.css  |  10 +-
+ .../features/standalone/StandaloneStatusPanel.tsx  |  25 ++
+ .../__tests__/StandaloneStatusPanel.test.tsx       | 283 +++++++++++-
+ 16 files changed, 907 insertions(+), 18 deletions(-)
+
+
+
+## KAN-531 - 71f23511 Merge KAN-531: add pre-restore safety snapshot FieldHelpHint to StandaloneStatusPanel
+71f23511f69dbf91e615716090065675cbb9fa81 Merge KAN-531: add pre-restore safety snapshot FieldHelpHint to StandaloneStatusPanel
+
+ docs/qa/KAN-531/build-check.txt                    |  27 ++
+ docs/qa/KAN-531/git-diff.patch                     | 343 +++++++++++++++++++++
+ docs/qa/KAN-531/reality-checker-report.md          |  43 +++
+ .../KAN-531/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 126787 bytes
+ .../KAN-531/screenshots/desktop-light-1440x900.png | Bin 0 -> 126952 bytes
+ docs/qa/KAN-531/screenshots/mobile-390x844.png     | Bin 0 -> 52660 bytes
+ .../qa/KAN-531/screenshots/mobile-dark-390x844.png | Bin 0 -> 53019 bytes
+ docs/qa/KAN-531/screenshots/popover-open-light.png | Bin 0 -> 146884 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 48428 bytes
+ docs/qa/KAN-531/screenshots/tablet-768x1024.png    | Bin 0 -> 82973 bytes
+ .../KAN-531/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 83293 bytes
+ docs/qa/KAN-531/ui-specialist-review.md            |  23 ++
+ docs/qa/KAN-531/unit-test-results.txt              |  40 +++
+ .../features/standalone/StandaloneStatusPanel.css  |  25 ++
+ .../features/standalone/StandaloneStatusPanel.tsx  |  18 +-
+ .../__tests__/StandaloneStatusPanel.test.tsx       | 271 ++++++++++++++++
+ 16 files changed, 787 insertions(+), 3 deletions(-)
+
+
+diff --cc kanban/web/src/features/standalone/StandaloneStatusPanel.css
+index cab4ad61,f5d1a9d8..58230ed9
+--- a/kanban/web/src/features/standalone/StandaloneStatusPanel.css
++++ b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
+@@@ -726,20 -676,29 +726,45 @@@
+      min-height: var(--tap-min, 44px);
+      min-width: var(--tap-min, 44px);
+    }
+ +
+ +  .standalone-panel__btn-group {
+ +    flex-wrap: wrap;
+ +    gap: var(--space-2, 8px);
+ +  }
+ +
+ +  .standalone-panel__tab-header {
+ +    flex-direction: column;
+ +    align-items: stretch;
+ +    gap: var(--space-3, 12px);
+ +  }
+ +
+ +  .standalone-panel__tab-header-actions {
+ +    width: 100%;
+ +    justify-content: flex-start;
+ +  }
+  }
++ 
++ /* Pre-Restore Safety Snapshot Confirmation Label (KAN-531) */
++ .standalone-restore-confirm-label {
++   display: inline-flex;
++   align-items: center;
++   flex-wrap: wrap;
++   gap: 6px;
++   max-width: 100%;
++   color: var(--danger-fg, #881337);
++ }
++ 
++ .standalone-restore-confirm-label .field-help-hint {
++   margin-left: 0;
++ }
++ 
++ [data-theme="dark"] .standalone-restore-confirm-label {
++   color: var(--danger-fg, #fecdd3);
++ }
++ 
++ @media (prefers-color-scheme: dark) {
++   :root:not([data-theme='light']) .standalone-restore-confirm-label {
++     color: var(--danger-fg, #fecdd3);
++   }
++ }
++ 
+
+
+## KAN-532 - e3a73a26 Merge KAN-532: standardize action button cadence across admin studio headers
+e3a73a266a45a72f2b4c7f427f81fe0e5d6692dd Merge KAN-532: standardize action button cadence across admin studio headers
+
+ docs/qa/KAN-532/build-check.txt                    |   23 +
+ docs/qa/KAN-532/git-diff.patch                     | 1087 ++++++++++++++++++++
+ docs/qa/KAN-532/reality-checker-report.md          |   49 +
+ .../admin-diagnostics-desktop-dark-1440x900.png    |  Bin 0 -> 144970 bytes
+ .../admin-diagnostics-desktop-light-1440x900.png   |  Bin 0 -> 144430 bytes
+ .../admin-diagnostics-mobile-dark-390x844.png      |  Bin 0 -> 58791 bytes
+ .../admin-diagnostics-mobile-light-390x844.png     |  Bin 0 -> 58143 bytes
+ .../admin-diagnostics-tablet-dark-768x1024.png     |  Bin 0 -> 110749 bytes
+ .../admin-diagnostics-tablet-light-768x1024.png    |  Bin 0 -> 109908 bytes
+ .../link-auditor-desktop-dark-1440x900.png         |  Bin 0 -> 150905 bytes
+ .../link-auditor-desktop-light-1440x900.png        |  Bin 0 -> 150180 bytes
+ .../link-auditor-mobile-dark-390x844.png           |  Bin 0 -> 53376 bytes
+ .../link-auditor-mobile-light-390x844.png          |  Bin 0 -> 51657 bytes
+ .../link-auditor-tablet-dark-768x1024.png          |  Bin 0 -> 102643 bytes
+ .../link-auditor-tablet-light-768x1024.png         |  Bin 0 -> 101036 bytes
+ .../mcp-access-desktop-dark-1440x900.png           |  Bin 0 -> 146581 bytes
+ .../mcp-access-desktop-light-1440x900.png          |  Bin 0 -> 145392 bytes
+ .../screenshots/mcp-access-mobile-dark-390x844.png |  Bin 0 -> 59337 bytes
+ .../mcp-access-mobile-light-390x844.png            |  Bin 0 -> 58916 bytes
+ .../mcp-access-tablet-dark-768x1024.png            |  Bin 0 -> 114321 bytes
+ .../mcp-access-tablet-light-768x1024.png           |  Bin 0 -> 113157 bytes
+ ...uth-client-governance-desktop-dark-1440x900.png |  Bin 0 -> 136359 bytes
+ ...th-client-governance-desktop-light-1440x900.png |  Bin 0 -> 135344 bytes
+ ...oauth-client-governance-mobile-dark-390x844.png |  Bin 0 -> 55317 bytes
+ ...auth-client-governance-mobile-light-390x844.png |  Bin 0 -> 54529 bytes
+ ...auth-client-governance-tablet-dark-768x1024.png |  Bin 0 -> 77603 bytes
+ ...uth-client-governance-tablet-light-768x1024.png |  Bin 0 -> 76578 bytes
+ docs/qa/KAN-532/ui-specialist-review.md            |   19 +
+ docs/qa/KAN-532/unit-test-results.txt              |   40 +
+ .../src/features/admin/AdminDiagnosticsStudio.css  |   56 +
+ .../features/admin/AdminDiagnosticsStudio.test.tsx |   28 +
+ .../src/features/admin/AdminDiagnosticsStudio.tsx  |   28 +-
+ .../web/src/features/admin/LinkAuditorStudio.css   |   31 +-
+ .../src/features/admin/LinkAuditorStudio.test.tsx  |   30 +
+ .../web/src/features/admin/LinkAuditorStudio.tsx   |   10 +-
+ .../features/oauth/OAuthClientGovernanceStudio.css |  140 ++-
+ .../features/oauth/OAuthClientGovernanceStudio.tsx |   66 +-
+ .../__tests__/OAuthClientGovernanceStudio.test.tsx |   19 +
+ .../web/src/features/settings/McpAccessStudio.css  |   85 +-
+ .../web/src/features/settings/McpAccessStudio.tsx  |   48 +-
+ .../settings/__tests__/McpAccessStudio.test.tsx    |   19 +
+ 41 files changed, 1651 insertions(+), 127 deletions(-)
+
+
+
+## KAN-533 - c0a6ee0f Merge KAN-533: add 5-network architecture FieldHelpHint to ComposeExportTab
+c0a6ee0f8ea7100f8c09ef205ec387980f680185 Merge KAN-533: add 5-network architecture FieldHelpHint to ComposeExportTab
+
+ docs/qa/KAN-533/build-check.txt                    |  27 ++
+ docs/qa/KAN-533/git-diff.patch                     | 330 +++++++++++++++++++++
+ docs/qa/KAN-533/reality-checker-report.md          |  61 ++++
+ .../KAN-533/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 141452 bytes
+ .../KAN-533/screenshots/desktop-light-1440x900.png | Bin 0 -> 141611 bytes
+ docs/qa/KAN-533/screenshots/mobile-390x844.png     | Bin 0 -> 65585 bytes
+ .../qa/KAN-533/screenshots/mobile-dark-390x844.png | Bin 0 -> 66573 bytes
+ .../screenshots/popover-open-dark-1440x900.png     | Bin 0 -> 175894 bytes
+ .../screenshots/popover-open-light-1440x900.png    | Bin 0 -> 176678 bytes
+ docs/qa/KAN-533/screenshots/popover-open-light.png | Bin 0 -> 176678 bytes
+ .../screenshots/popover-open-mobile-390x844.png    | Bin 0 -> 77366 bytes
+ docs/qa/KAN-533/screenshots/tablet-768x1024.png    | Bin 0 -> 102392 bytes
+ .../KAN-533/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 103626 bytes
+ docs/qa/KAN-533/ui-specialist-review.md            |  30 ++
+ docs/qa/KAN-533/unit-test-results.txt              |  42 +++
+ .../src/features/standalone/ComposeExportTab.tsx   |  45 ++-
+ .../features/standalone/StandaloneStatusPanel.css  |  14 +
+ .../standalone/__tests__/ComposeExportTab.test.tsx |  26 ++
+ .../__tests__/StandaloneStatusPanel.test.tsx       | 188 ++++++++++++
+ 19 files changed, 756 insertions(+), 7 deletions(-)
+
+
+
+## KAN-534 - cfd7f9f0 Merge KAN-534: add Workload Identity Federation settings reference to wiki and Docs Center
+cfd7f9f0730d7f26b32fa958e37c687a6b537095 Merge KAN-534: add Workload Identity Federation settings reference to wiki and Docs Center
+
+ docs/qa/KAN-534/build-check.txt                    |  33 +++++
+ docs/qa/KAN-534/git-diff.patch                     | 114 +++++++++++++++++
+ docs/qa/KAN-534/reality-checker-report.md          |  42 +++++++
+ .../KAN-534/screenshots/desktop-dark-1440x900.png  | Bin 0 -> 120682 bytes
+ .../KAN-534/screenshots/desktop-light-1440x900.png | Bin 0 -> 117932 bytes
+ docs/qa/KAN-534/screenshots/mobile-390x844.png     | Bin 0 -> 54408 bytes
+ .../qa/KAN-534/screenshots/mobile-dark-390x844.png | Bin 0 -> 57687 bytes
+ docs/qa/KAN-534/screenshots/tablet-768x1024.png    | Bin 0 -> 111814 bytes
+ .../KAN-534/screenshots/tablet-dark-768x1024.png   | Bin 0 -> 116034 bytes
+ docs/qa/KAN-534/ui-specialist-review.md            |  16 +++
+ docs/qa/KAN-534/unit-test-results.txt              |  60 +++++++++
+ docs/qa/KAN-534/wiki-git-diff.patch                | 135 +++++++++++++++++++++
+ .../src/features/docs-center/DocMarkdownViewer.css |  12 ++
+ .../web/src/features/docs-center/wikiManifest.ts   |   9 +-
+ scripts/check_docs_taxonomy.py                     |  21 ++++
+ 15 files changed, 438 insertions(+), 4 deletions(-)
+
