@@ -1,5 +1,10 @@
 """Universal Object Graph SQLAlchemy 2.0 ORM models for kanban-database."""
 
+from database.models.achievements import (
+    AchievementDefinition,
+    UserAchievement,
+    UserMetricCounter,
+)
 from database.models.activity import ActivityChainHead, ActivityRecord
 from database.models.activity_key import ActivityRecordKey
 from database.models.agent_definition import AgentDefinition
@@ -120,6 +125,7 @@ from database.models.workspace_settings import WorkspaceSettings
 __all__ = [
     "AIProviderConfig",
     "AITokenLedger",
+    "AchievementDefinition",
     "ActivityChainHead",
     "ActivityRecord",
     "ActivityRecordKey",
@@ -201,7 +207,9 @@ __all__ = [
     "Sticky",
     "TotpFactor",
     "User",
+    "UserAchievement",
     "UserIdentity",
+    "UserMetricCounter",
     "UserPreference",
     "UserSession",
     "View",

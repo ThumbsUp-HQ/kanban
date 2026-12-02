@@ -122,6 +122,8 @@ class SessionCookieResolver:
             aal2_expires_at=aal2_expires_at,
             principal_type="USER",
             is_mcp_credential=False,
+            token_kind="session",  # noqa: S106
+            owner_kind="user",
         )
         request.state.principal = ctx
         bind_request_log_user(
@@ -207,6 +209,9 @@ class SessionCookieResolver:
             principal_type=principal_type,
             is_mcp_credential=True,
             credential_boundary=boundary,
+            credential_id=intro.key_id,
+            token_kind=intro.token_kind,
+            owner_kind=intro.owner_kind or owner_kind,
         )
         request.state.principal = ctx
         bind_request_log_user(

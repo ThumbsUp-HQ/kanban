@@ -19,6 +19,7 @@ from database.models.issues import CommentReaction, Issue, IssueComment
 from database.models.principals import EffectiveResourceAccess, Principal
 from database.models.projects import Project
 from database.models.spine import ObjectRecord
+from kanban.achievements.evaluator import record_reaction_metric
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.comments import (
     AuthorSummary,
@@ -780,8 +781,17 @@ async def add_reaction(
         )
         .on_conflict_do_nothing(index_elements=["comment_id", "principal_id", "emoji"])
     )
-    await session.execute(stmt)
+    ins_res = await session.execute(stmt)
     await session.flush()
+
+    if getattr(ins_res, "rowcount", 0):
+        await record_reaction_metric(
+            session,
+            caller=caller,
+            issue_id=issue.id,
+            comment_id=comment.id,
+            emoji=normalized_emoji,
+        )
 
     # Query total count for this emoji
     count_stmt = (

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models.repo_binding import ProjectRepoBinding
 from database.models.workspace_settings import WorkspaceSettings
+from kanban.achievements.evaluator import record_repo_binding_metric
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
@@ -311,6 +312,12 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
             logger.warning("Initial mirror clone failed: %s", exc)
 
         await session.flush()
+        await record_repo_binding_metric(
+            session,
+            caller=caller,
+            project_id=proj.id,
+            binding_id=binding.id,
+        )
         response.headers["Location"] = f"/api/v1/projects/{project}/repo-bindings/{binding.id}"
 
         return RepoBindingResponse(

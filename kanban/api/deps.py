@@ -48,6 +48,24 @@ class PrincipalContext:
     principal_type: str | None = None
     is_mcp_credential: bool = False
     credential_boundary: CredentialBoundary | None = None
+    credential_id: uuid.UUID | None = None
+    token_kind: str | None = None
+    owner_kind: str | None = None
+
+    @property
+    def actor_channel(self) -> Literal["human", "agent_delegated"]:
+        """Resolve attribution channel ('human' vs 'agent_delegated') for metric tracking."""
+        if self.agent_principal_id is not None:
+            return "agent_delegated"
+        if self.owner_kind == "personal_user" or self.token_kind == "oauth":  # noqa: S105
+            return "agent_delegated"
+        if (
+            self.is_mcp_credential
+            and self.owner_kind != "service_bot"
+            and self.token_kind != "workload"  # noqa: S105
+        ):
+            return "agent_delegated"
+        return "human"
 
     def __post_init__(self) -> None:
         """Enforce AAL level bounds."""
@@ -267,7 +285,13 @@ async def get_rls_session(
     )
 
     async with session_factory.session(rls_ctx) as session:
-        yield session
+        session.info["principal_context"] = principal
+        session.info["actor_channel"] = principal.actor_channel
+        try:
+            yield session
+        finally:
+            session.info.pop("principal_context", None)
+            session.info.pop("actor_channel", None)
 
 
 def get_settings(request: Request) -> Settings:
