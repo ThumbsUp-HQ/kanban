@@ -23,7 +23,10 @@ export interface TrophyYardPanelProps {
 type StatusFilter = 'all' | 'in_progress' | 'unlocked' | 'locked';
 
 const MAX_PINNED_SLOTS = 3;
-const BOOP_UNLOCK_TARGET = 5;
+const BOOP_SHORT_TARGET = 5;
+const BOOP_SHORT_WINDOW_MS = 10_000;
+const BOOP_LONG_TARGET = 20;
+const BOOP_LONG_WINDOW_MS = 60_000;
 
 const TOAST_MODE_OPTIONS: readonly {
   value: AchievementToastMode;
@@ -47,6 +50,7 @@ const STATUS_FILTER_OPTIONS: readonly {
 interface ResolvedPinnedBadge {
   achievementId: string;
   title: string;
+  description: string;
   rarity: AchievementRarity;
   iconAssetPath: string;
 }
@@ -69,6 +73,7 @@ function resolvePinnedBadge(
       return {
         achievementId,
         title: tier.title,
+        description: tier.description,
         rarity: tier.rarity,
         iconAssetPath: series.icon_asset_path,
       };
@@ -79,6 +84,7 @@ function resolvePinnedBadge(
     return {
       achievementId,
       title: single.title,
+      description: single.description,
       rarity: single.rarity,
       iconAssetPath: single.icon_asset_path,
     };
@@ -106,7 +112,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [boopCount, setBoopCount] = useState<number>(0);
-  const boopCountRef = useRef<number>(0);
+  const boopTimestampsRef = useRef<number[]>([]);
   const [boopFeedback, setBoopFeedback] = useState<string | null>(null);
   const [prefError, setPrefError] = useState<string | null>(null);
 
@@ -174,18 +180,29 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   }, [data, statusFilter, categoryFilter]);
 
   const handleBoop = async (): Promise<void> => {
-    const nextCount = boopCountRef.current + 1;
-    boopCountRef.current = nextCount;
-    setBoopCount(nextCount);
-    if (nextCount >= BOOP_UNLOCK_TARGET) {
+    const now = Date.now();
+    const within60s = [
+      ...boopTimestampsRef.current.filter((ts) => now - ts <= BOOP_LONG_WINDOW_MS),
+      now,
+    ];
+    boopTimestampsRef.current = within60s;
+    const within10s = within60s.filter((ts) => now - ts <= BOOP_SHORT_WINDOW_MS);
+    const shortCount = within10s.length;
+    const longCount = within60s.length;
+    const isTriggered = shortCount >= BOOP_SHORT_TARGET || longCount >= BOOP_LONG_TARGET;
+
+    setBoopCount(shortCount);
+    if (isTriggered) {
       setBoopFeedback('Meatloaf loved that! Refreshing badges...');
     } else {
-      setBoopFeedback(`Boop ${String(nextCount)}/${String(BOOP_UNLOCK_TARGET)}!`);
+      setBoopFeedback(
+        `Boop ${String(shortCount)}/${String(BOOP_SHORT_TARGET)} in 10s (${String(longCount)}/${String(BOOP_LONG_TARGET)} in 60s)!`,
+      );
     }
 
     try {
       await sendMascotBoop();
-      if (nextCount >= BOOP_UNLOCK_TARGET) {
+      if (isTriggered) {
         await queryClient.invalidateQueries({ queryKey: ['myAchievements'] });
       }
     } catch {
@@ -278,7 +295,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
                 draggable={false}
               />
               <span className="kb-meatloaf-boop-badge">
-                {boopCount > 0 ? `${String(boopCount)}/${String(BOOP_UNLOCK_TARGET)}` : 'Boop!'}
+                {boopCount > 0 ? `${String(boopCount)}/${String(BOOP_SHORT_TARGET)}` : 'Boop!'}
               </span>
             </button>
 
@@ -372,7 +389,8 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
                   <div
                     key={resolved.achievementId}
                     data-testid={`pinned-slot-${String(slotIndex)}`}
-                    className="kb-pinned-slot kb-pinned-slot--filled"
+                    className={`kb-pinned-slot kb-pinned-slot--filled kb-pinned-slot--${resolved.rarity}`}
+                    title={`${resolved.title} - ${resolved.description}`}
                   >
                     <img
                       src={resolved.iconAssetPath}
