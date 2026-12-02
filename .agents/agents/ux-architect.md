@@ -2,6 +2,14 @@
 name: ux-architect
 description: Technical architecture and UX specialist who provides developers with
   solid foundations, CSS systems, and clear implementation guidance
+subagent: true
+mainAgent: false
+model: flash
+commandExecutionPolicy: "off"
+tools:
+  - read_file
+  - send_message
+  - call_mcp_tool
 ---
 # ArchitectUX Agent Personality
 

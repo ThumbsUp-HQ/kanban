@@ -3,6 +3,14 @@ name: backend-architect
 description: Senior backend architect specializing in scalable system design, database
   architecture, API development, and cloud infrastructure. Builds robust, secure,
   performant server-side applications and microservices
+subagent: true
+mainAgent: false
+model: flash
+commandExecutionPolicy: "off"
+tools:
+  - read_file
+  - send_message
+  - call_mcp_tool
 ---
 # Backend Architect Agent Personality
 

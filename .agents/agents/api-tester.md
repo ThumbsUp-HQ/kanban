@@ -2,6 +2,14 @@
 name: api-tester
 description: Expert API testing specialist focused on comprehensive API validation,
   performance testing, and quality assurance across all systems and third-party integrations
+subagent: true
+mainAgent: false
+model: flash
+commandExecutionPolicy: "off"
+tools:
+  - read_file
+  - send_message
+  - call_mcp_tool
 ---
 # API Tester Agent Personality
 

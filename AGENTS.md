@@ -28,16 +28,16 @@ This repository implements **`👍kanban`** (`thumbs-up-kanban`), an open-source
 Every ticket managed under [`.agents/skills/kanban-ticket/SKILL.md`](./.agents/skills/kanban-ticket/SKILL.md) and [`.agents/skills/kanban-agent-manager/SKILL.md`](./.agents/skills/kanban-agent-manager/SKILL.md) MUST pass the following project-local specialist gates before ticket closure:
 
 1. **UI Specialist Gate (All UI Changes):**
-   - Any ticket or diff modifying UI layout, components, styles, themes, editors, or client interactions MUST be reviewed and approved by a project-local UI specialist ([`.agents/agents/ui-designer.md`](./.agents/agents/ui-designer.md) or [`.agents/agents/ux-architect.md`](./.agents/agents/ux-architect.md)) prior to completion.
+   - Any ticket or diff modifying UI layout, components, styles, themes, editors, or client interactions MUST be reviewed and approved by invoking the native `ui-designer` or `ux-architect` custom subagent (`invoke_subagent(TypeName="ui-designer" | "ux-architect")`, defined in `.agents/agents/` with `subagent: true` and hard read-only tool sandboxing - never via generic file-reading proxy prompts) prior to completion.
    - The verbatim specialist audit MUST be written to `docs/qa/<TICKET_ID>/ui-specialist-review.md` alongside annotated Playwright desktop/tablet/mobile screenshots in `docs/qa/<TICKET_ID>/screenshots/`.
 
 2. **API + UI Dual Specialist Gate (All API & MCP Changes):**
-   - Any ticket or diff introducing or modifying REST endpoints, WebSocket events, custom script bindings, or MCP tool schemas/responses MUST be reviewed and approved by **both**:
-     - An **API Specialist** ([`.agents/agents/backend-architect.md`](./.agents/agents/backend-architect.md) or [`.agents/agents/api-tester.md`](./.agents/agents/api-tester.md)) -> saved to `docs/qa/<TICKET_ID>/api-specialist-review.md`.
-     - A **UI Specialist** ([`.agents/agents/ui-designer.md`](./.agents/agents/ui-designer.md) or [`.agents/agents/ux-architect.md`](./.agents/agents/ux-architect.md)) verifying frontend/UX consumption, whitespace/ergonomics, and state alignment -> saved to `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
+   - Any ticket or diff introducing or modifying REST endpoints, WebSocket events, custom script bindings, or MCP tool schemas/responses MUST be reviewed and approved by invoking **both** native custom subagents:
+     - **API Specialist:** `invoke_subagent(TypeName="backend-architect" | "api-tester")` ([`.agents/agents/backend-architect.md`](./.agents/agents/backend-architect.md) / [`.agents/agents/api-tester.md`](./.agents/agents/api-tester.md)) -> saved to `docs/qa/<TICKET_ID>/api-specialist-review.md`.
+     - **UI Specialist:** `invoke_subagent(TypeName="ui-designer" | "ux-architect")` ([`.agents/agents/ui-designer.md`](./.agents/agents/ui-designer.md) / [`.agents/agents/ux-architect.md`](./.agents/agents/ux-architect.md)) verifying frontend/UX consumption, whitespace/ergonomics, and state alignment -> saved to `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
 
-3. **Local `reality-checker` Forensic QA Gate (All Tickets Before Closure):**
-   - Before closing **any** ticket (`complete_work`), all changes, raw test/build logs, specialist review files, and screenshots in `docs/qa/<TICKET_ID>/` MUST be audited by the project-local QA agent at [`.agents/agents/reality-checker.md`](./.agents/agents/reality-checker.md) (mirrored in [`.agents/skills/kanban-agent-manager/references/reality-checker.md`](./.agents/skills/kanban-agent-manager/references/reality-checker.md)) running in passive forensic mode on a fast model.
+3. **Native `reality-checker` Forensic QA Gate (All Tickets Before Closure):**
+   - Before closing **any** ticket (`complete_work`), all changes, raw test/build logs, specialist review files, and screenshots in `docs/qa/<TICKET_ID>/` MUST be audited by invoking the native `reality-checker` custom subagent (`invoke_subagent(TypeName="reality-checker", Model="flash")`, defined at [`.agents/agents/reality-checker.md`](./.agents/agents/reality-checker.md) with `subagent: true`, `mainAgent: false`, `commandExecutionPolicy: "off"`, and `tools: [read_file, send_message, call_mcp_tool]` - never via Read-to-Instantiate proxy prompts).
    - Only a **grade-A `READY`** certification permits closing the ticket.
 
 ---

@@ -72,8 +72,8 @@ The implementing sub-agent MUST populate `docs/qa/<TICKET_ID>/` with the followi
 2. `docs/qa/<TICKET_ID>/unit-test-results.txt` - Full, unedited console output (`stdout`/`stderr` and exit code) of running `[exact unit test command]`.
 3. `docs/qa/<TICKET_ID>/build-check.txt` - Full, unedited console output of `[exact build/typecheck/syntax command]`.
 4. `[Ticket-Specific Artifact]` - e.g., `docs/qa/<TICKET_ID>/screenshots/*.png` (for UI tickets) or `docs/qa/<TICKET_ID>/contract-sample.json` (for API/wire tickets).
-5. `docs/qa/<TICKET_ID>/ui-specialist-review.md` *(Mandatory for all UI and API tickets)* - Raw audit and sign-off from the project-local UI specialist (`.agents/agents/ui-designer.md` or `.agents/agents/ux-architect.md`).
-6. `docs/qa/<TICKET_ID>/api-specialist-review.md` *(Mandatory for all API and MCP tickets)* - Raw audit and sign-off from the project-local API specialist (`.agents/agents/backend-architect.md` or `.agents/agents/api-tester.md`).
+5. `docs/qa/<TICKET_ID>/ui-specialist-review.md` *(Mandatory for all UI and API tickets)* - Raw audit and sign-off from the natively invoked `ui-designer` or `ux-architect` sub-agent (configured in `.agents/agents/`).
+6. `docs/qa/<TICKET_ID>/api-specialist-review.md` *(Mandatory for all API and MCP tickets)* - Raw audit and sign-off from the natively invoked `backend-architect` or `api-tester` sub-agent (configured in `.agents/agents/`).
 7. `docs/qa/<TICKET_ID>/message-to-reality-checker.md` *(Optional)* - Clarifies any architectural context or non-applicable UI sections (e.g., explaining why a pure internal database migration ticket has no browser screenshots).
 ```
 

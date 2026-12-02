@@ -25,7 +25,7 @@ All tickets managed under this workflow should conform to the companion [`kanban
 3. **Reuse Persistent Sub-Agents & Swarm Workers for Context Caching**:
    - Maintain long-lived references (`conversationId`s via `send_message`, or warm `waiting` swarm roster members such as `reality-checker`, `arch-reviewer`, `ui-specialist`, `sec-eng`, and `qa-eng` via board `@mentions`) across tickets instead of spawning fresh disposable sub-agents for every task.
    - Reusing an existing agent conversation keeps system prompts, persona files, and codebase reads in the **cached-token tier (~1/100th input token cost)**, and `waiting` swarm workers consume zero tokens while asleep. Only `kill` temporary implementation builders after their wave is merged and certified.
-   - In Antigravity, when custom agent markdown files in `.agents/agents/*.md` declare CLI-only tool names in frontmatter, invoke sub-agents with `TypeName: "self"` (inheriting valid harness tools) and instruct them to read `.agents/agents/<specialist>.md` for their persona and rubric.
+   - **Instantiate Custom Sub-Agents Natively (Never "Read-to-Instantiate" Proxy Injection):** Never spawn a generic `TypeName: "self"` sub-agent and tell it `"First, read .agents/agents/<role>.md and roleplay..."` paired with soft `"DO NOT run shell commands"` prompt disclaimers. Always invoke registered custom sub-agents **natively by `TypeName`** (`TypeName: "reality-checker"`, `"ui-designer"`, `"ux-architect"`, `"backend-architect"`, `"api-tester"`, `"security-engineer"`) so their Markdown persona loads into the **System Prompt on boot** (zero Turn-1 file-read latency) and their YAML frontmatter (`subagent: true`, `mainAgent: false`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message, call_mcp_tool]`) enforces a **hard read-only sandbox at the harness API boundary**. If a required specialist is not yet registered on disk, define it first via `define_subagent(..., EnableWriteTools=False)` (or add `.agents/agents/<name>.md` with valid Antigravity tool names) and then invoke it natively by `TypeName`.
 4. **Assign Tickets to Implementation Sub-Agents**:
    - Move the target ticket to `In Progress` via `begin_work` (or `transition_ticket`).
    - Delegate implementation to a dedicated sub-agent or swarm worker (on a fast/medium model) with the verbatim ticket text and forensic proof requirements.
@@ -34,9 +34,9 @@ All tickets managed under this workflow should conform to the companion [`kanban
 6. **Never Allow Premature Ticket Closure (Strict Open-Ticket Invariant)**:
    - When an implementing sub-agent claims a ticket is done - or **even if the sub-agent closes the ticket itself** - you **MUST keep the ticket open** (immediately reopen/transition it back to `In Progress` via `transition_ticket` if a sub-agent closed it).
    - A ticket may **ONLY** be transitioned to `Done` (`complete_work`) after required domain specialists (`ui-specialist-review.md`, `api-specialist-review.md`) and the `reality-checker` sub-agent certify it as **grade-A `READY`**.
-7. **Run the `reality-checker` QA Gate on a Fast Model**:
-   - Invoke or message the dedicated, read-only `reality-checker` sub-agent using a **fast, lightweight model** (e.g., Gemini Flash, Claude Haiku, or GPT-4o-mini / Codex fast tier) and the **full, unedited personality file** bundled at [`references/reality-checker.md`](./references/reality-checker.md).
-   - Provide **full forensic proofs, never summaries**. `reality-checker` is a pure quality assurance auditor and **must NOT run tests manually, execute shell commands to check results, or visit websites**.
+7. **Run the `reality-checker` QA Gate Natively on a Fast Model**:
+   - Invoke or message the dedicated, read-only `reality-checker` custom sub-agent **natively by agent name** (`invoke_subagent(TypeName="reality-checker", Model="flash")` in Antigravity, `reality-checker` sub-agent on `haiku` in Claude Code, or a read-only fast worker seeded from [`references/reality-checker.md`](./references/reality-checker.md) in harnesses without custom agent registries).
+   - Provide **full forensic proofs, never summaries**, and **do not instruct a natively instantiated `reality-checker` to `read_file` its own `.md` definition**: its passive forensic System Prompt and hard read-only tool sandbox (`commandExecutionPolicy: "off"`, `tools: [read_file, send_message, call_mcp_tool]`) are already mounted on boot.
 8. **Route `reality-checker` Verdicts**:
    - **`FAILED` or `NEEDS WORK` (`NEEDS_WORK`)**: Keep the ticket open (`In Progress`), post the verdict to the ticket, and send the full `reality-checker` critique back to the implementing sub-agent to fix the defects and regenerate the proof bundle.
    - **Grade-A `READY`**: Record the full `reality-checker` certification report in the ticket comments and complete the transition to `Done` (`complete_work`).
@@ -60,9 +60,9 @@ Adapt sub-agent delegation to the active harness's native primitives while prese
 
 | Action | Gemini CLI / Antigravity | Claude Code | OpenAI Codex / ChatGPT |
 | :--- | :--- | :--- | :--- |
-| **Consult Specialists Before Planning/Coding** | `invoke_subagent` (`TypeName: "self"`, `Model: "flash"`, reads `.agents/agents/<role>.md`) or reuse `conversationId` via `send_message` | Parallel `Task` calls (`model: "haiku"` or `"sonnet"`) with `.agents/agents/<role>.md` | Parallel specialist workers on fast model tier |
+| **Consult Specialists Before Planning/Coding** | Native `invoke_subagent` (`TypeName: "backend-architect" \| "ux-architect" \| "ui-designer" \| "api-tester" \| "security-engineer"`, `Model: "flash"`) or reuse `conversationId` via `send_message` (never `TypeName: "self"` proxy-reading `.md`) | Parallel `Task` calls targeting native `.claude/agents/<role>.md` sub-agents (`model: "haiku"` or `"sonnet"`) | Parallel specialist workers on fast model tier |
 | **Spawn Implementation Sub-Agent** | `invoke_subagent` (`TypeName: "self"`, `Model: "flash"`) or `swarm` `add` (`model: "gemini-3.8-flash-high"` / `"gemini-3.8-flash-medium"`, `workspace: "share"`) | `Task` tool (`model: "sonnet"` or `"haiku"`, edit/bash access) | Spawn worker/sub-agent task on fast/medium model with workspace write permissions |
-| **Spawn / Reuse Read-Only `reality-checker`** | `invoke_subagent` (`TypeName: "reality-checker"`, `Model: "flash"`) or reuse warm `reality-checker` via `send_message` / `@reality-checker` | `Task` tool (`model: "haiku"`, read-only instructions from `./references/reality-checker.md`) | Reuse or spawn read-only review sub-agent on fast model tier with `./references/reality-checker.md` |
+| **Spawn / Reuse Read-Only `reality-checker`** | Native `invoke_subagent` (`TypeName: "reality-checker"`, `Model: "flash"`, hard-sandboxed via frontmatter `tools:` + `commandExecutionPolicy: "off"`) or reuse via `send_message` | Native `reality-checker` sub-agent (`model: "haiku"`, `.claude/agents/reality-checker.md`) | Read-only review sub-agent on fast model tier seeded with `./references/reality-checker.md` |
 | **Black-Box Browser QA** | `invoke_subagent` or `swarm` `add` pinned to `gemini-4-argon-low` / `flash` with user-level test plan only (use `ServerName: "chrome-devtools"` with hyphen for Chrome DevTools MCP tools) | `Task` tool (`model: "haiku"`) with browser MCP and user-level test plan | Fast/low-reasoning worker with browser harness and user-level test plan |
 | **Return QA Critique for Fixes** | `send_message` to the original sub-agent's `conversationId` or `@mention` on swarm board | Resume sub-agent or dispatch targeted remediation `Task` with `docs/qa/<TICKET_ID>/` context | Message existing worker or dispatch remediation task against the same workspace |
 
@@ -194,31 +194,21 @@ flowchart TD
 When the implementing sub-agent reports completion:
 1. Call `read_ticket` to check the ticket's current state on the board.
 2. If the sub-agent called `complete_work` or transitioned the ticket to `Done`/`Completed`, **immediately reopen it** by calling `transition_ticket` with `state_name="In Progress"` and a comment noting that the ticket awaits specialist and `reality-checker` verification.
-3. **Enforce Mandatory Project Specialist Reviews BEFORE `reality-checker`:**
-   - **UI Changes:** Invoke the local UI specialist ([`../../agents/ui-designer.md`](../../agents/ui-designer.md) or [`../../agents/ux-architect.md`](../../agents/ux-architect.md)) to review the UI diff and screenshots. If issues are found, return them to the implementing sub-agent; once approved, save the verbatim review to `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
-   - **API / MCP Changes:** Invoke **both** the local API specialist ([`../../agents/backend-architect.md`](../../agents/backend-architect.md) or [`../../agents/api-tester.md`](../../agents/api-tester.md)) **and** the local UI specialist ([`../../agents/ui-designer.md`](../../agents/ui-designer.md) or [`../../agents/ux-architect.md`](../../agents/ux-architect.md)). Remediate any cited findings and save verbatim approvals to `docs/qa/<TICKET_ID>/api-specialist-review.md` and `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
+3. **Enforce Mandatory Project Specialist Reviews BEFORE `reality-checker` (Native Sub-Agent Invocation):**
+   - **UI Changes:** Invoke the `ui-designer` or `ux-architect` custom sub-agent **natively by `TypeName`** (`invoke_subagent(TypeName="ui-designer", Model="flash")` or `TypeName="ux-architect"`, defined in `../../agents/` - never via `TypeName="self"` proxy file-reading) to review the UI diff and screenshots. If issues are found, return them to the implementing sub-agent; once approved, save the verbatim review to `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
+   - **API / MCP Changes:** Invoke **both** the `backend-architect` (or `api-tester`) custom sub-agent **and** the `ui-designer` (or `ux-architect`) custom sub-agent **natively by `TypeName`**. Remediate any cited findings and save verbatim approvals to `docs/qa/<TICKET_ID>/api-specialist-review.md` and `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
 4. Verify that `docs/qa/<TICKET_ID>/` contains all raw proof files (not summaries), including required specialist reviews.
 
-### Step 3: Invoke Local `reality-checker` on a Fast Model
+### Step 3: Invoke Native `reality-checker` Sub-Agent on a Fast Model
 
-1. Read the full text of the project-local QA agent at [`../../agents/reality-checker.md`](../../agents/reality-checker.md) (also mirrored at [`references/reality-checker.md`](./references/reality-checker.md)).
-2. Configure or launch the read-only `reality-checker` sub-agent on a fast model (`flash` / `haiku` / fast tier) with a system prompt consisting of the **entire, verbatim contents** of [`references/reality-checker.md`](./references/reality-checker.md), followed by this mandatory operational boundary:
-   ```markdown
-   ## MANDATORY FORENSIC AUDIT MODE (AGENT MANAGER OVERRIDE)
-   - You are operating as a pure forensic Quality Assurance auditor.
-   - DO NOT run tests manually, DO NOT execute verification commands on the host, and DO NOT visit live websites.
-   - Instead, audit the verbatim Kanban ticket specification against:
-     1. The raw test execution logs and build outputs provided to you.
-     2. The forensic proof resource folder (`docs/qa/<TICKET_ID>/`) by reading the diffs, source code, test logs, and screenshots directly from disk.
-     3. The implementing sub-agent's "Message to Reality-Checker" (if provided), which clarifies any rhetorical phrasing vs. literal reality.
-   - Do NOT audit or fail a ticket over global unit test coverage percentages (95% coverage is handled by CI and a separate post-completion sub-agent). Verify that the feature unit tests required by the ticket exist and passed in the raw test output.
-   - Issue a grade (`A`, `B+`, `B`, `C+`, etc.) and a final Production Readiness status: `FAILED`, `NEEDS WORK`, or `READY`. Only issue grade-A `READY` when the forensic proof indisputably satisfies every scoped requirement in the ticket.
-   ```
-3. Provide `reality-checker` with:
-   - The **verbatim Kanban ticket text** (title, description, Definition of Done, Verification Proof).
-   - The **full raw test results** (or exact paths in `docs/qa/<TICKET_ID>/`).
-   - The **path and manifest of `docs/qa/<TICKET_ID>/`** so `reality-checker` can read every proof file and image.
-   - The implementing sub-agent's **Message to Reality-Checker**.
+1. **Native Instantiation (Antigravity & Claude Code):** Invoke the registered `reality-checker` custom sub-agent directly by name (`invoke_subagent(TypeName="reality-checker", Model="flash")`).
+   - Do **NOT** read `../../agents/reality-checker.md` into the parent context, do **NOT** instruct the sub-agent to `read_file` its own `.md` file on Turn 1, and do **NOT** rely on prompt-level `"DO NOT run shell commands"` band-aids: `.agents/agents/reality-checker.md` boots directly as the child's **System Prompt** with a hard harness sandbox (`subagent: true`, `mainAgent: false`, `model: flash`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message, call_mcp_tool]`) that strips shell, write, and browser tools at the API boundary.
+   - *(Fallback for Harnesses Without Custom Subagent Registries, e.g., Codex):* Spawn a read-only fast-model review worker seeded with [`references/reality-checker.md`](./references/reality-checker.md).
+2. Pass `reality-checker` **only** the task-specific audit payload in `Prompt`:
+   - The **verbatim Kanban ticket text** (or ticket identifier if `kanban` MCP `read_ticket` is mounted, plus any comment requirement deltas).
+   - The **exact path and manifest of `docs/qa/<TICKET_ID>/`** (`git-diff.patch`, `changed-files-manifest.txt`, `unit-test-results.txt`, `build-check.txt` / `build-or-typecheck.txt`, `api-specialist-review.md`, `ui-specialist-review.md`, and `screenshots/*.png`) so `reality-checker` reads every proof artifact, source file, and screenshot directly from disk.
+   - The implementing sub-agent's **Message to Reality-Checker** (`docs/qa/<TICKET_ID>/message-to-reality-checker.md`, if present).
+   - Reminder note on scope: feature unit tests and touched-file `>=95%` coverage in `unit-test-results.txt` are verified per ticket, while repo-wide global coverage gates are enforced by CI.
 
 ### Step 4: Act on the `reality-checker` Verdict
 

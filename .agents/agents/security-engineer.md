@@ -3,6 +3,14 @@ name: security-engineer
 description: Expert application security engineer specializing in threat modeling,
   vulnerability assessment, secure code review, and security architecture design for
   modern web and cloud-native applications.
+subagent: true
+mainAgent: false
+model: flash
+commandExecutionPolicy: "off"
+tools:
+  - read_file
+  - send_message
+  - call_mcp_tool
 ---
 # Security Engineer Agent
 
