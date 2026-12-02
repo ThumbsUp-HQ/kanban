@@ -151,6 +151,7 @@ class _SeriesSpec:
     actor_channel: ActorChannel
     description_template: str
     tiers: tuple[tuple[str, str, int], ...]
+    tier1_description: str | None = None
 
 
 def _build_series(spec: _SeriesSpec) -> tuple[AchievementSeed, ...]:
@@ -163,13 +164,18 @@ def _build_series(spec: _SeriesSpec) -> tuple[AchievementSeed, ...]:
     for idx, (slug, title, threshold) in enumerate(spec.tiers):
         tier_num = idx + 1
         rarity = _TIER_RARITIES[idx]
+        description = (
+            spec.tier1_description
+            if tier_num == 1 and spec.tier1_description is not None
+            else spec.description_template.format(threshold=threshold)
+        )
         records.append(
             AchievementSeed(
                 slug=slug,
                 series_slug=spec.series_slug,
                 tier=tier_num,
                 title=title,
-                description=spec.description_template.format(threshold=threshold),
+                description=description,
                 category=spec.category,
                 rarity=rarity,
                 icon_asset_path=spec.icon_asset_path,
@@ -201,6 +207,7 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         description_template=(
             "Read {threshold} issues, docs, or wiki chapters to the end with visible dwell."
         ),
+        tier1_description="Read 1 issue, doc, or wiki chapter to the end with visible dwell.",
         tiers=(
             ("sniff_test", "Sniff Test", 1),
             ("ears_perk_up", "Ears Perk Up", 50),
@@ -216,6 +223,7 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         metric_key="view.full_read.comment_thread",
         actor_channel="human",
         description_template="Read {threshold} messages and long comment threads in entirety.",
+        tier1_description="Read 1 message or long comment thread in entirety.",
         tiers=(
             ("good_listener", "Good Listener", 1),
             ("every_bark_heard", "Every Bark Heard", 50),
@@ -233,6 +241,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         description_template=(
             "Complete {threshold} substantive Issue, Comment, Doc, Page, or Sticky edits "
             "(120s coalesce)."
+        ),
+        tier1_description=(
+            "Complete 1 substantive Issue, Comment, Doc, Page, or Sticky edit (120s coalesce)."
         ),
         tiers=(
             ("nudge_with_the_nose", "Nudge with the Nose", 1),
@@ -252,6 +263,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Author {threshold} human-created Issues, Comments, Docs, Stickies, Cycles, "
             "Modules, or Views."
         ),
+        tier1_description=(
+            "Author 1 human-created Issue, Comment, Doc, Sticky, Cycle, Module, or View."
+        ),
         tiers=(
             ("first_dig_in_the_yard", "First Dig in the Yard", 1),
             ("busy_puppy", "Busy Puppy", 25),
@@ -269,6 +283,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         description_template=(
             "Have delegated agents create {threshold} items under your personal_user MCP key "
             "or OAuth token."
+        ),
+        tier1_description=(
+            "Have a delegated agent create 1 item under your personal_user MCP key or OAuth token."
         ),
         tiers=(
             ("first_fetch_command", "First Fetch Command", 1),
@@ -288,6 +305,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Execute {threshold} delegated agent workflow transitions, closures, and "
             "forensic QA comments."
         ),
+        tier1_description=(
+            "Execute 1 delegated agent workflow transition, closure, or forensic QA comment."
+        ),
         tiers=(
             ("good_boy_dispatch", "Good Boy Dispatch", 1),
             ("automated_patrol", "Automated Patrol", 25),
@@ -306,6 +326,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Trigger {threshold} sync Wasm hooks, custom field scripts, CI/SLSA gates, or "
             "async agent gates."
         ),
+        tier1_description=(
+            "Trigger 1 sync Wasm hook, custom field script, CI/SLSA gate, or async agent gate."
+        ),
         tiers=(
             ("onto_the_agility_mat", "Onto the Agility Mat", 1),
             ("through_the_tunnel", "Through the Tunnel", 10),
@@ -323,6 +346,7 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         description_template=(
             "Accept {threshold} Sparkle inline completions or Sticky-to-Doc promotions."
         ),
+        tier1_description="Accept 1 Sparkle inline completion or Sticky-to-Doc promotion.",
         tiers=(
             ("caught_the_treat", "Caught the Treat", 1),
             ("mind_reader_pup", "Mind Reader Pup", 25),
@@ -338,6 +362,7 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         metric_key="transition.issue.completed",
         actor_channel="all",
         description_template="Ship {threshold} unique issues to Done (WORK_COMPLETED).",
+        tier1_description="Ship 1 unique issue to Done (WORK_COMPLETED).",
         tiers=(
             ("first_bone_buried", "First Bone Buried", 1),
             ("steady_fetcher", "Steady Fetcher", 25),
@@ -373,6 +398,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         description_template=(
             "Create {threshold} typed Universal Object Graph links or SCM PR/commit/branch links."
         ),
+        tier1_description=(
+            "Create 1 typed Universal Object Graph link or SCM PR/commit/branch link."
+        ),
         tiers=(
             ("leash_clipped", "Leash Clipped", 1),
             ("trail_tracker", "Trail Tracker", 25),
@@ -389,6 +417,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         actor_channel="all",
         description_template=(
             "Record {threshold} emoji reactions, @mention acknowledgments, or explicit ACL shares."
+        ),
+        tier1_description=(
+            "Record 1 emoji reaction, @mention acknowledgment, or explicit ACL share."
         ),
         tiers=(
             ("tail_wag", "Tail Wag", 1),

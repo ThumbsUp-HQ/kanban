@@ -93,6 +93,25 @@
   gap: 2px;
 }
 
+.kb-achievement-toast__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-achievement-toast__counter {
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: var(--bg-secondary, #f1f3f5);
+  color: var(--fg-primary, #111827);
+  white-space: nowrap;
+}
+
 .kb-achievement-toast__eyebrow {
   font-size: 0.6875rem;
   font-weight: 700;

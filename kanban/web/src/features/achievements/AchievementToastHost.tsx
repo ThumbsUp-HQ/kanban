@@ -27,6 +27,7 @@ import {
   type AchievementRarity,
   type AchievementUnlockedPayload,
 } from './telemetryTypes';
+import { incrementSilentUnread } from './silentUnreadStore';
 import './AchievementToastHost.css';
 
 export const TOAST_AUTO_DISMISS_MS = 5500;
@@ -155,6 +156,7 @@ function AchievementToastHostInner({
       }
 
       if (payload.silent) {
+        incrementSilentUnread();
         return;
       }
 
@@ -268,11 +270,21 @@ function AchievementToastHostInner({
             height={44}
           />
           <span className="kb-achievement-toast__body">
-            <span
-              className="kb-achievement-toast__eyebrow"
-              data-testid="achievement-toast-eyebrow"
-            >
-              {eyebrowText}
+            <span className="kb-achievement-toast__meta">
+              <span
+                className="kb-achievement-toast__eyebrow"
+                data-testid="achievement-toast-eyebrow"
+              >
+                {eyebrowText}
+              </span>
+              {!isCoalesced && (
+                <span
+                  className="kb-achievement-toast__counter"
+                  data-testid="achievement-toast-counter"
+                >
+                  {`${primaryItem.metric_value.toLocaleString()} / ${primaryItem.threshold_value.toLocaleString()}`}
+                </span>
+              )}
             </span>
             <span
               className="kb-achievement-toast__title"

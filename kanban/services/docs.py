@@ -30,7 +30,7 @@ from kanban.api.v1.schemas.docs import (
     PageUpdate,
     PageVersionResponse,
 )
-from kanban.content.normalize import normalize_to_markdown
+from kanban.content.normalize import is_hostile_paste, normalize_inspect
 from kanban.security.access_manifest import build_access_manifest
 from kanban.security.permissions import (
     Capability,
@@ -91,9 +91,10 @@ def _clean_title(title: str) -> str:
     return stripped
 
 
-def _clean_body(body: str) -> str:
-    """Normalize markdown and enforce maximum body length."""
-    normalized = normalize_to_markdown(body)
+def _clean_body_inspect(body: str) -> tuple[str, bool]:
+    """Normalize markdown, enforce maximum body length, and detect hostile paste."""
+    report = normalize_inspect(body)
+    normalized = report.output_markdown
     encoded = normalized.encode("utf-8")
     if len(encoded) > _MAX_BODY_BYTES:
         raise ProblemException(
@@ -102,6 +103,12 @@ def _clean_body(body: str) -> str:
             title="Body Too Large",
             detail=f"body_markdown must not exceed {_MAX_BODY_BYTES} bytes",
         )
+    return normalized, is_hostile_paste(body, report)
+
+
+def _clean_body(body: str) -> str:
+    """Normalize markdown and enforce maximum body length."""
+    normalized, _ = _clean_body_inspect(body)
     return normalized
 
 
@@ -611,7 +618,7 @@ async def create_doc(
     """Create a new top-level documentation entity."""
     clean_title = _clean_title(body.title)
     clean_title = enforce_secret_push_protection(clean_title, field="title") or ""
-    clean_body = _clean_body(body.body_markdown)
+    clean_body, hostile_doc = _clean_body_inspect(body.body_markdown)
     clean_body = enforce_secret_push_protection(clean_body, field="body_markdown") or ""
 
     if body.project_id is not None:
@@ -660,7 +667,7 @@ async def create_doc(
             object_id=doc.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.DOC_CREATED,
-            payload={},
+            payload={"hostile_paste_blocked": True} if hostile_doc else {},
         )
 
     etag = _format_etag(doc.body_sha256)
@@ -795,9 +802,10 @@ async def update_doc(
 
     old_sha = doc_row.body_sha256.hex() if doc_row.body_sha256 else ""
 
+    hostile_doc_edit = False
     if body.body_markdown is not None:
         _verify_if_match(if_match, doc_row.body_sha256)
-        cleaned_body = _clean_body(body.body_markdown)
+        cleaned_body, hostile_doc_edit = _clean_body_inspect(body.body_markdown)
         doc_row.body_markdown = (
             enforce_secret_push_protection(cleaned_body, field="body_markdown") or ""
         )
@@ -815,17 +823,20 @@ async def update_doc(
     await session.refresh(doc_row)
 
     new_sha = doc_row.body_sha256.hex() if doc_row.body_sha256 else ""
+    doc_payload: dict[str, Any] = {
+        "old_sha256": old_sha,
+        "new_sha256": new_sha,
+        "version_seq": doc_row.version_seq,
+    }
+    if hostile_doc_edit:
+        doc_payload["hostile_paste_blocked"] = True
     await record_activity(
         session,
         workspace_id=caller.workspace_id,
         object_id=doc_row.id,
         actor_principal_id=caller.principal_id,
         event_type=ActivityEventType.DOC_UPDATED,
-        payload={
-            "old_sha256": old_sha,
-            "new_sha256": new_sha,
-            "version_seq": doc_row.version_seq,
-        },
+        payload=doc_payload,
     )
 
     return await get_doc(session, caller, str(doc_id))
@@ -1154,7 +1165,7 @@ async def create_page(
 
     clean_title = _clean_title(body.title)
     clean_title = enforce_secret_push_protection(clean_title, field="title") or ""
-    clean_body = _clean_body(body.body_markdown)
+    clean_body, hostile_doc = _clean_body_inspect(body.body_markdown)
     clean_body = enforce_secret_push_protection(clean_body, field="body_markdown") or ""
 
     # Determine doc canonical key prefix
@@ -1230,7 +1241,7 @@ async def create_page(
             object_id=page.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.PAGE_CREATED,
-            payload={},
+            payload={"hostile_paste_blocked": True} if hostile_doc else {},
         )
 
     return await get_page(session, caller, str(page.id))
@@ -1381,9 +1392,10 @@ async def update_page(
 
     old_sha = page_row.body_sha256.hex() if page_row.body_sha256 else ""
 
+    hostile_page_edit = False
     if body.body_markdown is not None:
         _verify_if_match(if_match, page_row.body_sha256)
-        cleaned_body = _clean_body(body.body_markdown)
+        cleaned_body, hostile_page_edit = _clean_body_inspect(body.body_markdown)
         page_row.body_markdown = (
             enforce_secret_push_protection(cleaned_body, field="body_markdown") or ""
         )
@@ -1401,17 +1413,20 @@ async def update_page(
     await session.refresh(page_row)
 
     new_sha = page_row.body_sha256.hex() if page_row.body_sha256 else ""
+    page_payload: dict[str, Any] = {
+        "old_sha256": old_sha,
+        "new_sha256": new_sha,
+        "version_seq": page_row.version_seq,
+    }
+    if hostile_page_edit:
+        page_payload["hostile_paste_blocked"] = True
     await record_activity(
         session,
         workspace_id=caller.workspace_id,
         object_id=page_row.id,
         actor_principal_id=caller.principal_id,
         event_type=ActivityEventType.PAGE_UPDATED,
-        payload={
-            "old_sha256": old_sha,
-            "new_sha256": new_sha,
-            "version_seq": page_row.version_seq,
-        },
+        payload=page_payload,
     )
 
     return await get_page(session, caller, str(page_id))

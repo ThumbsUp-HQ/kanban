@@ -7,6 +7,10 @@ import { Topbar, resolveDisplayHandle } from './Topbar';
 import { getModKeyLabel } from './shortcuts';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import { ShellPanelsProvider } from './shellPanels';
+import {
+  clearSilentUnread,
+  incrementSilentUnread,
+} from '../features/achievements/silentUnreadStore';
 
 describe('Topbar', () => {
   let queryClient: QueryClient;
@@ -1160,6 +1164,37 @@ describe('Topbar', () => {
         expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
         unmount();
       }
+    });
+
+    it('shows silent achievement unread dot on avatar and personal settings menu item', () => {
+      clearSilentUnread();
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                <Topbar user={{ display_name: 'Meatloaf Fan' }} />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.queryByTestId('topbar-trophy-silent-dot')).toBeNull();
+
+      act(() => {
+        incrementSilentUnread();
+      });
+      expect(screen.getByTestId('topbar-trophy-silent-dot')).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('topbar-avatar-button'));
+      expect(screen.getByTestId('topbar-settings-silent-dot')).toBeDefined();
+
+      act(() => {
+        clearSilentUnread();
+      });
+      expect(screen.queryByTestId('topbar-trophy-silent-dot')).toBeNull();
+      expect(screen.queryByTestId('topbar-settings-silent-dot')).toBeNull();
     });
   });
 });

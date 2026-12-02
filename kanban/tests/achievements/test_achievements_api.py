@@ -42,6 +42,7 @@ from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, genera
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
+    from pathlib import Path
 
     import httpx
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -808,6 +809,128 @@ async def test_preferences_toast_mode_and_pinned_validation(
     assert clear_res.status_code == 200
     assert clear_res.json()["pinned_achievement_ids"] == []
     assert clear_res.json()["achievement_toast_mode"] == "rare_plus"
+
+
+@pytest.mark.asyncio
+async def test_preferences_focus_mute_toggle(
+    ach_env: dict[str, Any],
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Validate focus_mute_minutes persists future mute timestamp and 0 clears it."""
+    api_env: ApiEnv = ach_env["api_env"]
+    user = await make_user("focus_mute_user")
+    client = as_principal(user)
+    session_id = uuid.uuid4()
+    if api_env.resolver.principal is not None:
+        api_env.resolver.principal = type(api_env.resolver.principal)(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("user",),
+            aal_level=1,
+            session_id=session_id,
+        )
+    csrf_tok = generate_csrf_token(session_id, b"\x00" * 32)
+    client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
+    headers = {CSRF_HEADER_NAME: csrf_tok}
+
+    mute_res = await client.patch(
+        "/api/v1/users/me/preferences",
+        json={"focus_mute_minutes": 60},
+        headers=headers,
+    )
+    assert mute_res.status_code == 200
+    assert mute_res.json()["focus_mute_until"] is not None
+
+    ach_muted_res = await client.get("/api/v1/users/me/achievements")
+    assert ach_muted_res.status_code == 200
+    assert ach_muted_res.json()["summary"]["focus_mute_until"] is not None
+
+    unmute_res = await client.patch(
+        "/api/v1/users/me/preferences",
+        json={"focus_mute_minutes": 0},
+        headers=headers,
+    )
+    assert unmute_res.status_code == 200
+    assert unmute_res.json()["focus_mute_until"] is None
+
+
+@pytest.mark.asyncio
+async def test_profile_and_avatar_endpoints_unlock_rookie_on_the_couch(
+    ach_env: dict[str, Any],
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify PATCH /auth/me + PUT /auth/me/avatar unlock onboarding.profile_complete end-to-end."""
+    import io  # noqa: PLC0415
+
+    from PIL import Image  # noqa: PLC0415
+
+    from kanban.attachments.storage import LocalFilesystemBlobStore  # noqa: PLC0415
+
+    api_env: ApiEnv = ach_env["api_env"]
+    await api_env.seed.execute(
+        text(
+            "UPDATE public.achievement_definitions "
+            "SET metric_key = 'onboarding.profile_complete' "
+            "WHERE slug = 'rookie-on-the-couch'"
+        )
+    )
+    await api_env.seed.commit()
+    asgi_app = getattr(api_env.client._transport, "app", None)  # noqa: SLF001
+    if asgi_app is not None:
+        asgi_app.state.attachment_blob_store = LocalFilesystemBlobStore(tmp_path)
+    monkeypatch.setenv("KB_DATA_DIR", str(tmp_path))
+
+    user = await make_user("rookie_http_user")
+    client = as_principal(user)
+    session_id = uuid.uuid4()
+    if api_env.resolver.principal is not None:
+        api_env.resolver.principal = type(api_env.resolver.principal)(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("user",),
+            aal_level=1,
+            session_id=session_id,
+        )
+    csrf_tok = generate_csrf_token(session_id, b"\x00" * 32)
+    client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
+    headers = {CSRF_HEADER_NAME: csrf_tok}
+
+    # Step 1: PATCH profile display_name + timezone (no avatar yet -> still locked)
+    patch_res = await client.patch(
+        "/api/v1/auth/me",
+        json={"display_name": "Rookie Tester", "timezone": "America/New_York"},
+        headers=headers,
+    )
+    assert patch_res.status_code == 200
+
+    mid_ach = await client.get("/api/v1/users/me/achievements")
+    assert mid_ach.status_code == 200
+    rookie_mid = next(
+        m for m in mid_ach.json()["single_milestones"] if m["slug"] == "rookie-on-the-couch"
+    )
+    assert rookie_mid["unlocked"] is False
+
+    # Step 2: PUT valid PNG avatar -> unlocks rookie-on-the-couch automatically!
+    buf = io.BytesIO()
+    with Image.new("RGB", (64, 64), color=(18, 92, 168)) as img:
+        img.save(buf, format="PNG")
+    put_res = await client.put(
+        "/api/v1/auth/me/avatar",
+        content=buf.getvalue(),
+        headers={**headers, "Content-Type": "image/png", "X-Filename": "rookie.png"},
+    )
+    assert put_res.status_code == 200
+
+    final_ach = await client.get("/api/v1/users/me/achievements")
+    assert final_ach.status_code == 200
+    rookie_final = next(
+        m for m in final_ach.json()["single_milestones"] if m["slug"] == "rookie-on-the-couch"
+    )
+    assert rookie_final["unlocked"] is True
 
 
 async def test_achievements_helper_edge_cases() -> None:

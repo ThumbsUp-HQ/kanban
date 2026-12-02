@@ -26,6 +26,7 @@ import type { EntityIconType } from '../components/entity/EntityAvatar';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
 import { getModKeyLabel } from './shortcuts';
+import { useSilentAchievementUnreadCount } from '../features/achievements/silentUnreadStore';
 import './Topbar.css';
 
 export interface TopbarUser {
@@ -152,6 +153,7 @@ export function Topbar({
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const silentUnreadCount = useSilentAchievementUnreadCount();
   const isAvatarBroken = Boolean(user?.avatar_url && failedAvatarUrl === user.avatar_url);
   const avatarRef = useRef<HTMLDivElement>(null);
   const avatarButtonRef = useRef<HTMLButtonElement>(null);
@@ -433,6 +435,13 @@ export function Topbar({
               <span data-testid="topbar-avatar-initial">{userInitial}</span>
             )}
           </button>
+          {silentUnreadCount > 0 && (
+            <span
+              className="kb-avatar-silent-dot"
+              data-testid="topbar-trophy-silent-dot"
+              aria-label="New silent Meatloaf badges unlocked"
+            />
+          )}
 
           {avatarMenuOpen && (
             <div
@@ -524,6 +533,13 @@ export function Topbar({
                       👤
                     </span>
                     Personal Settings
+                    {silentUnreadCount > 0 && (
+                      <span
+                        className="kb-menu-silent-dot"
+                        data-testid="topbar-settings-silent-dot"
+                        aria-label="New silent Meatloaf badges unlocked"
+                      />
+                    )}
                   </span>
                 </Link>
 

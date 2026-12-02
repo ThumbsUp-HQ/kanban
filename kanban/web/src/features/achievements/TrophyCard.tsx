@@ -129,6 +129,9 @@ function SeriesTrophyCard({
       series.tiers.some((tier) => tier.slug === highlightedSlug));
 
   const targetThreshold = series.next_threshold ?? activeTier.threshold_value;
+  const nextLockedTier = series.tiers.find((tier) => !tier.unlocked) ?? null;
+  const remainingToNext =
+    series.next_threshold !== null ? Math.max(0, series.next_threshold - series.current_value) : 0;
   const pctRounded = Math.round(series.progress_pct);
   const previousEarnedTiers = series.tiers.filter(
     (t) => t.tier < activeTier.tier && t.unlocked,
@@ -232,7 +235,11 @@ function SeriesTrophyCard({
           <span>
             {series.current_value.toLocaleString()} / {targetThreshold.toLocaleString()}
           </span>
-          <span>{String(pctRounded)}%</span>
+          <span data-testid={`series-remaining-${series.series_slug}`}>
+            {nextLockedTier !== null && series.next_threshold !== null
+              ? `${remainingToNext.toLocaleString()} more (${String(pctRounded)}%)`
+              : `${String(pctRounded)}%`}
+          </span>
         </div>
         <progress
           className="kb-trophy-progress"

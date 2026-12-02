@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import * as achApi from '../achievementsApi';
@@ -12,6 +12,11 @@ import * as authApi from '../../auth/authApi';
 import * as clientModule from '../../../api/client';
 import { TrophyYardPanel } from '../TrophyYardPanel';
 import { PersonalSettingsPage } from '../../settings/PersonalSettingsPage';
+import {
+  clearSilentUnread,
+  getSilentUnreadSnapshot,
+  incrementSilentUnread,
+} from '../silentUnreadStore';
 
 vi.mock('../../settings/personalSettingsApi');
 vi.mock('../../auth/authApi');
@@ -491,6 +496,17 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       });
     });
 
+    // Remaining count displayed on series card (next_threshold 100 - current_value 75 = 25 more)
+    expect(screen.getByTestId('series-remaining-sniff-test-reader').textContent).toBe(
+      '25 more (75%)',
+    );
+
+    // 1h Focus Mute button toggles focus_mute_minutes: 60
+    fireEvent.click(screen.getByTestId('focus-mute-btn'));
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledWith({ focus_mute_minutes: 60 });
+    });
+
     fireEvent.click(screen.getByTestId('pin-toggle-sniff-test-reader'));
     await waitFor(() => {
       expect(prefSpy).toHaveBeenCalledWith({
@@ -624,17 +640,56 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       'kb-trophy-card--highlighted',
     );
 
-    // Switch back to Profile & Security tab
+    // Switch back to Profile & Security tab, receive a silent badge dot, then return to clear it
     fireEvent.click(screen.getByTestId('tab-profile'));
     await waitFor(() => {
       expect(screen.getByTestId('display-name-input')).toBeDefined();
     });
     expect(screen.getByTestId('tab-profile').getAttribute('aria-selected')).toBe('true');
 
-    // Switch to Trophy Yard tab again
+    act(() => {
+      incrementSilentUnread();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-silent-dot')).toBeDefined();
+    });
+    expect(getSilentUnreadSnapshot()).toBe(1);
+
+    // Switch to Trophy Yard tab again -> clears silent unread badge dot
     fireEvent.click(screen.getByTestId('tab-achievements'));
     await waitFor(() => {
       expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
+      expect(screen.queryByTestId('trophy-silent-dot')).toBeNull();
+    });
+    expect(getSilentUnreadSnapshot()).toBe(0);
+    act(() => {
+      clearSilentUnread();
+    });
+  });
+
+  it('toggles 1h Focus Mute off when already muted', async () => {
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(
+      makeResponse({ focus_mute_until: futureIso }),
+    );
+    const prefSpy = vi
+      .spyOn(achApi, 'updateAchievementPreferences')
+      .mockResolvedValue({ focus_mute_until: null });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-mute-btn').textContent).toBe('Focus Muted (1h)');
+    });
+    expect(screen.getByTestId('focus-mute-btn').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('focus-mute-btn'));
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledWith({ focus_mute_minutes: 0 });
     });
   });
 

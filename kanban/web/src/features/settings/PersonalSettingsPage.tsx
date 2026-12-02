@@ -48,6 +48,10 @@ import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
 import { TrophyYardPanel } from '../achievements/TrophyYardPanel';
+import {
+  clearSilentUnread,
+  useSilentAchievementUnreadCount,
+} from '../achievements/silentUnreadStore';
 import './PersonalSettingsPage.css';
 
 // IANA Timezones list
@@ -101,6 +105,13 @@ export function PersonalSettingsPage(): JSX.Element {
   const activeTab: 'profile' | 'achievements' =
     searchParams.get('tab') === 'achievements' ? 'achievements' : 'profile';
   const highlightedSlug = location.hash.length > 1 ? location.hash.slice(1) : undefined;
+  const silentUnreadCount = useSilentAchievementUnreadCount();
+
+  useEffect(() => {
+    if (activeTab === 'achievements' && silentUnreadCount > 0) {
+      clearSilentUnread();
+    }
+  }, [activeTab, silentUnreadCount]);
 
   const handleTabChange = (nextTab: 'profile' | 'achievements'): void => {
     setSearchParams(
@@ -700,6 +711,13 @@ export function PersonalSettingsPage(): JSX.Element {
           }}
         >
           Trophy Yard
+          {silentUnreadCount > 0 && (
+            <span
+              className="kb-trophy-silent-dot"
+              data-testid="trophy-silent-dot"
+              aria-label="New silent Meatloaf badges unlocked"
+            />
+          )}
         </button>
       </nav>
 

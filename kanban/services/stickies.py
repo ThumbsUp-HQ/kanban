@@ -31,7 +31,7 @@ from kanban.api.v1.schemas.stickies import (
     StickyResponse,
     StickyUpdate,
 )
-from kanban.content.normalize import normalize_to_markdown
+from kanban.content.normalize import is_hostile_paste, normalize_inspect, normalize_to_markdown
 from kanban.security.access_manifest import build_access_manifest
 from kanban.security.permissions import (
     Capability,
@@ -78,9 +78,10 @@ _ATX_HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^ {0,3}#{1,6}\s+(.+)$")
 _MD_STRIP_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[>\s*\-+\d\.]+")
 
 
-def _clean_body(body: str) -> str:
-    """Normalize markdown and enforce maximum body length."""
-    normalized = normalize_to_markdown(body)
+def _clean_body_inspect(body: str) -> tuple[str, bool]:
+    """Normalize markdown, enforce maximum body length, and detect hostile paste."""
+    report = normalize_inspect(body)
+    normalized = report.output_markdown
     encoded = normalized.encode("utf-8")
     if len(encoded) > _MAX_BODY_BYTES:
         raise ProblemException(
@@ -89,6 +90,12 @@ def _clean_body(body: str) -> str:
             title="Sticky Too Large",
             detail=f"body_markdown must not exceed {_MAX_BODY_BYTES} bytes",
         )
+    return normalized, is_hostile_paste(body, report)
+
+
+def _clean_body(body: str) -> str:
+    """Normalize markdown and enforce maximum body length."""
+    normalized, _ = _clean_body_inspect(body)
     return normalized
 
 
@@ -325,7 +332,7 @@ async def create_sticky(
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.EDIT)
 
-    clean_body = _clean_body(body.body_markdown)
+    clean_body, hostile_sticky = _clean_body_inspect(body.body_markdown)
     clean_body = (
         enforce_secret_push_protection(
             clean_body, field="body_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
@@ -389,13 +396,16 @@ async def create_sticky(
         await session.flush()
         await session.refresh(sticky)
 
+        sticky_payload: dict[str, Any] = {"color_token": color_val}
+        if hostile_sticky:
+            sticky_payload["hostile_paste_blocked"] = True
         await record_activity(
             session,
             workspace_id=caller.workspace_id,
             object_id=sticky.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.STICKY_CREATED,
-            payload={"color_token": color_val},
+            payload=sticky_payload,
         )
 
     obj_rec = await session.get(ObjectRecord, sticky.id)
@@ -551,7 +561,7 @@ async def update_sticky(
                     detail="Cannot edit markdown body of a promoted sticky note",
                 )
             _verify_if_match(if_match, sticky.body_sha256)
-            clean_body = _clean_body(body.body_markdown)
+            clean_body, hostile_sticky_edit = _clean_body_inspect(body.body_markdown)
             clean_body = (
                 enforce_secret_push_protection(
                     clean_body, field="body_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
@@ -571,13 +581,18 @@ async def update_sticky(
             await session.flush()
             await session.refresh(sticky)
 
+            sticky_edit_payload: dict[str, Any] = {
+                "body_sha256": sticky.body_sha256.hex() if sticky.body_sha256 else "",
+            }
+            if hostile_sticky_edit:
+                sticky_edit_payload["hostile_paste_blocked"] = True
             await record_activity(
                 session,
                 workspace_id=caller.workspace_id,
                 object_id=sticky.id,
                 actor_principal_id=caller.principal_id,
                 event_type=ActivityEventType.STICKY_UPDATED,
-                payload={"body_sha256": sticky.body_sha256.hex() if sticky.body_sha256 else ""},
+                payload=sticky_edit_payload,
             )
 
         if "color_token" in fields_set and body.color_token is not None:

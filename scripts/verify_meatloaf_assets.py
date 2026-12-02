@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MAX_WEBP_BYTES: Final[int] = 122_880
+MIN_WEBP_DIMENSION: Final[int] = 512
 EXPECTED_ASSET_COUNT: Final[int] = 28
 _SLUG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_-]{1,64}$")
 _ASSET_PATH_PREFIX: Final[str] = "/assets/meatloaf/"
@@ -69,13 +70,6 @@ def _parse_vp8x(data: bytes) -> tuple[int, int]:
     width = int.from_bytes(data[24:27], "little") + 1
     height = int.from_bytes(data[27:30], "little") + 1
     return (width, height)
-
-
-_CHUNK_PARSERS: Final[dict[bytes, object]] = {
-    b"VP8 ": _parse_vp8,
-    b"VP8L": _parse_vp8l,
-    b"VP8X": _parse_vp8x,
-}
 
 
 def parse_webp_dimensions(data: bytes) -> tuple[int, int]:
@@ -220,6 +214,11 @@ def _validate_single_asset(
 
     if width != height:
         errors.append(f"WebP asset is not 1:1 square ({width}x{height}): {file_path.name}")
+    elif width < MIN_WEBP_DIMENSION:
+        errors.append(
+            f"WebP asset resolution below {MIN_WEBP_DIMENSION}px ({width}x{height}): "
+            f"{file_path.name}"
+        )
 
 
 def verify_catalog_and_assets(

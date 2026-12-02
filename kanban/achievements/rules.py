@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 EDIT_COALESCE_SECONDS: Final[int] = 120
+MIN_FULL_READ_DWELL_MS: Final[int] = 2000
 SPARKLE_NONCE_TTL_SECONDS: Final[int] = 300
 UNIQUE_DEDUP_TTL_SECONDS: Final[int] = 315_360_000  # 10 years
 SNAPBACK_TTL_SECONDS: Final[int] = 2_592_000  # 30 days
@@ -31,6 +32,91 @@ MASCOT_BOOP_SUSTAINED_WINDOW_SECONDS: Final[int] = 60
 _HTTP_URL_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>)\"']+", re.IGNORECASE)
 _NON_ALNUM_RE: Final[re.Pattern[str]] = re.compile(r"[^a-z0-9]")
 _FULL_CAPABILITY_MASK: Final[int] = 31
+
+VALID_WIKI_CHAPTER_SLUGS: Final[frozenset[str]] = frozenset(
+    {
+        "home",
+        "admin-custom-scripted-fields-and-sandbox",
+        "admin-diagnostics-and-link-inspector-studio",
+        "agent-lease-fencing-workpads-and-push-protection",
+        "architecture-delta-and-missing-features",
+        "blinking-cursor-sparkle-completion-engine",
+        "canonical-markdown-and-safe-media-pipeline",
+        "clean-db-testing-and-governance-gates",
+        "configuration-value-reference",
+        "custom-scripts-and-json-security-architecture",
+        "enterprise-whitespace-and-kanban-board",
+        "feature-comparison",
+        "guide-custom-fields",
+        "hierarchical-docs-and-stickies-with-smart-promotion",
+        "mcp-tools-reference",
+        "migration-and-cutover-runbook",
+        "multi-card-authentication-studio",
+        "multi-provider-ai-engine-and-runners",
+        "multi-source-migration-and-key-alias-redirects",
+        "production-promotion-and-backup-runbook",
+        "real-time-web-and-websocket-architecture",
+        "rest-api-architecture-and-openapi-guide",
+        "role-and-permission-matrix",
+        "scripted-workflows-and-transition-helpers",
+        "security-and-stride-threat-matrix",
+        "statistical-flow-telemetry-and-lean-analytics",
+        "studio-configuration-reference",
+        "system-topology-and-multi-container-architecture",
+        "three-surface-mcp-server-architecture",
+        "ticket-screen-and-work-item-features",
+        "universal-object-graph-and-link-auditor",
+        "user-tasks-and-qa-matrix",
+        "zero-trust-security-and-access-visibility",
+        "zero-trust-service-auth-and-workload-oidc",
+    }
+)
+
+VALID_SHORTCUT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "mod+k",
+        "cmd+k",
+        "ctrl+k",
+        "shift+w",
+        "shift+p",
+        "[",
+        "?",
+        "esc",
+        "escape",
+        "mod+shift+f",
+        "j",
+        "k",
+        "h",
+        "l",
+        "x",
+        "shift+x",
+        "c",
+        "/",
+        "mod+b",
+        "mod+i",
+        "mod+u",
+        "mod+e",
+        "mod+shift+x",
+        "mod+shift+7",
+        "mod+shift+8",
+        "mod+enter",
+        "shift+enter",
+        "ctrl+space",
+        "alt+right",
+        "ctrl+right",
+        "tab",
+    }
+)
+
+_BULK_IMPORT_EVENT_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        ActivityEventType.ISSUE_BULK_IMPORTED.value,
+        ActivityEventType.PLANE_IMPORT_COMPLETED.value,
+    }
+)
+_BULK_IMPORT_MARKER_VALUES: Final[frozenset[str]] = frozenset(
+    {"issue.bulk_import", "bulk_import", "csv_import", "plane_import"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,6 +414,17 @@ def is_dash_or_external_url(text_val: str | None) -> bool:
     return bool(_HTTP_URL_RE.search(text_val))
 
 
+def is_bulk_import_activity(event_type: str, payload: Mapping[str, Any]) -> bool:
+    """Return True if an activity originated from CSV or Plane bulk import."""
+    if event_type in _BULK_IMPORT_EVENT_TYPES:
+        return True
+    if payload.get("bulk_import") is True or payload.get("imported") is True:
+        return True
+    action = str(payload.get("action") or "").strip().lower()
+    source = str(payload.get("source") or "").strip().lower()
+    return action in _BULK_IMPORT_MARKER_VALUES or source in _BULK_IMPORT_MARKER_VALUES
+
+
 def evaluate_boop_sliding_window(
     timestamps: Sequence[datetime],
     now: datetime,
@@ -369,8 +466,9 @@ def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913
     """Derive deterministic metric signals from a single activity or ephemeral event."""
     tx_ref = str(activity_id) if activity_id is not None else None
     signals: list[MetricSignalSpec] = []
+    bulk_import = is_bulk_import_activity(event_type, payload)
 
-    if event_type in CREATE_EVENT_TYPES:
+    if event_type in CREATE_EVENT_TYPES and not bulk_import:
         create_key = (
             "agent.delegated.create"
             if actor_channel == "agent_delegated"
@@ -423,7 +521,7 @@ def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913
             )
         )
 
-    if event_type in BOARD_ACTION_EVENT_TYPES:
+    if event_type in BOARD_ACTION_EVENT_TYPES and not bulk_import:
         signals.append(
             MetricSignalSpec(
                 metric_key="onboarding.first_board_action",
@@ -615,6 +713,7 @@ def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913
 
     if (
         event_type == "HOSTILE_PASTE_BLOCKED"
+        or payload.get("hostile_paste_blocked") is True
         or (
             isinstance(payload.get("hidden_nodes_pruned"), int)
             and int(payload["hidden_nodes_pruned"]) > 0

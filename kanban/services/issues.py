@@ -64,6 +64,7 @@ from database.models import (
     WorkflowTransitionHook,
     Workspace,
 )
+from kanban.achievements.evaluator import record_hostile_paste_metric
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.assignees import (
     FREE_TEXT_HINT,
@@ -92,7 +93,12 @@ from kanban.api.v1.schemas.issues import (
     RestrictedParentSummary,
     StateSummary,
 )
-from kanban.content import ContentNormalizeError, normalize_plain_text, normalize_to_markdown
+from kanban.content import (
+    ContentNormalizeError,
+    is_hostile_paste,
+    normalize_inspect,
+    normalize_plain_text,
+)
 from kanban.custom_fields.values_service import IssueCustomFieldValueService
 from kanban.issues.serializers import (
     LatestGateVerdictSummary,
@@ -233,10 +239,11 @@ def _normalize_summary(raw: str) -> str:
     return cleaned
 
 
-def _normalize_description(raw: str) -> str:
-    """Normalize description to canonical Markdown and enforce 1 MiB byte cap."""
+def _normalize_description_inspect(raw: str) -> tuple[str, bool]:
+    """Normalize description to canonical Markdown and report whether hostile paste was stripped."""
     try:
-        normalized = normalize_to_markdown(raw)
+        report = normalize_inspect(raw)
+        normalized = report.output_markdown
     except ContentNormalizeError as exc:
         if exc.code == "CONTENT_TOO_LARGE":
             raise _problem(
@@ -248,6 +255,12 @@ def _normalize_description(raw: str) -> str:
 
     if len(normalized.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
         raise _problem(code="DESCRIPTION_TOO_LARGE", status=422, title="Description Too Large")
+    return normalized, is_hostile_paste(raw, report)
+
+
+def _normalize_description(raw: str) -> str:
+    """Normalize description to canonical Markdown and enforce 1 MiB byte cap."""
+    normalized, _ = _normalize_description_inspect(raw)
     return normalized
 
 
@@ -1763,7 +1776,7 @@ async def create_issue(
         )
         or ""
     )
-    description = _normalize_description(body.description_markdown)
+    description, hostile_desc = _normalize_description_inspect(body.description_markdown)
     description = (
         enforce_secret_push_protection(
             description, field="description_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
@@ -1909,7 +1922,11 @@ async def create_issue(
         object_id=issue_id,
         actor_principal_id=caller.principal_id,
         event_type=ActivityEventType.ISSUE_CREATED,
-        payload={"key": canonical_key, "copied_from": None},
+        payload={
+            "key": canonical_key,
+            "copied_from": None,
+            **({"hostile_paste_blocked": True} if hostile_desc else {}),
+        },
     )
 
     created_issue = await session.get(Issue, issue_id)
@@ -2069,9 +2086,12 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             field_changes.append(("summary", issue.summary, new_summary))
 
     desc_changed = False
+    hostile_desc_edit = False
     new_desc: str = ""
     if desc_in_patch:
-        new_desc = _normalize_description(body.description_markdown or "")
+        new_desc, hostile_desc_edit = _normalize_description_inspect(
+            body.description_markdown or ""
+        )
         new_desc = (
             enforce_secret_push_protection(
                 new_desc, field="description_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
@@ -2314,17 +2334,28 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     if desc_changed:
         old_h = old_desc_sha256_hex
         new_h = hashlib.sha256(new_desc.encode("utf-8")).hexdigest()
+        desc_payload: dict[str, Any] = {
+            "old_sha256": old_h,
+            "new_sha256": new_h,
+            "byte_length": len(new_desc.encode("utf-8")),
+        }
+        if hostile_desc_edit:
+            desc_payload["hostile_paste_blocked"] = True
         await record_activity(
             session,
             workspace_id=caller.workspace_id,
             object_id=issue_id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.ISSUE_DESCRIPTION_CHANGED,
-            payload={
-                "old_sha256": old_h,
-                "new_sha256": new_h,
-                "byte_length": len(new_desc.encode("utf-8")),
-            },
+            payload=desc_payload,
+        )
+    elif hostile_desc_edit:
+        await record_hostile_paste_metric(
+            session,
+            workspace_id=caller.workspace_id,
+            principal_id=caller.principal_id,
+            actor_channel=caller.actor_channel,
+            object_id=issue_id,
         )
 
     if labels_changed:

@@ -649,6 +649,26 @@ def normalize_inspect(
     )
 
 
+_HOSTILE_PASTE_RE = re.compile(
+    r"<\s*(?:script|iframe|object|embed|svg|math|base|form|meta|style)\b"
+    r"|\bon[a-z]+\s*="
+    r"|javascript\s*:"
+    r"|vbscript\s*:"
+    r"|data\s*:\s*text/html",
+    re.IGNORECASE,
+)
+
+
+def is_hostile_paste(raw: str, report: NormalizationReport) -> bool:
+    """Return True when sanitizer stripped hostile scripts, URIs, event attrs, or hidden DOM."""
+    if report.hidden_nodes_pruned > 0 or report.links_disarmed > 0:
+        return True
+    if not raw or report.output_markdown == raw:
+        return False
+    non_code = _extract_non_code_text(raw)
+    return bool(_HOSTILE_PASTE_RE.search(non_code))
+
+
 def normalize_to_markdown(
     raw: str,
     *,

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -15,9 +16,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import event, func, insert, select, text
 
 from database.models import (
+    ActivityRecord,
     Cycle,
     Issue,
     McpApiKey,
@@ -56,6 +58,7 @@ from kanban.achievements.schemas import (
 )
 from kanban.realtime.rls_filter import ACHIEVEMENT_NOTIFICATION_TOPIC
 from kanban.services.activity import (
+    EVENT_CATEGORY,
     ActivityEnvelope,
     ActivityEventType,
     EphemeralEnvelope,
@@ -68,6 +71,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from database.session import RLSSessionFactory
     from kanban.api.deps import PrincipalContext
 
 logger = logging.getLogger("kanban.achievements.evaluator")
@@ -144,19 +148,24 @@ async def consume_sparkle_nonce(
     return await consume_metric_nonce(session, key)
 
 
-async def _get_toast_mode(
+async def _get_notification_prefs(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     principal_id: uuid.UUID,
-) -> str:
-    stmt = select(UserPreference.achievement_toast_mode).where(
+) -> tuple[str, datetime | None]:
+    stmt = select(
+        UserPreference.achievement_toast_mode,
+        UserPreference.achievement_focus_mute_until,
+    ).where(
         UserPreference.principal_id == principal_id,
         UserPreference.workspace_id == workspace_id,
     )
-    mode = (await session.execute(stmt)).scalar_one_or_none()
-    if mode in ("all", "rare_plus", "silent"):
-        return mode
-    return "all"
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        return "all", None
+    raw_mode, raw_mute = row
+    mode = raw_mode if raw_mode in ("all", "rare_plus", "silent") else "all"
+    return mode, raw_mute
 
 
 async def _emit_unlock_notifications(
@@ -168,9 +177,13 @@ async def _emit_unlock_notifications(
     if not unlocked_items:
         return
 
-    toast_mode = await _get_toast_mode(session, workspace_id, principal_id)
+    now_utc = _now_utc()
+    toast_mode, focus_mute_until = await _get_notification_prefs(
+        session, workspace_id, principal_id
+    )
+    focus_mute_active = focus_mute_until is not None and _now_utc(focus_mute_until) > now_utc
     for item in unlocked_items:
-        silent = should_silence_toast(toast_mode, item.rarity)
+        silent = should_silence_toast(toast_mode, item.rarity) or focus_mute_active
         payload: dict[str, Any] = {
             "topic": ACHIEVEMENT_NOTIFICATION_TOPIC,
             "recipient_principal_id": str(principal_id),
@@ -763,6 +776,18 @@ async def handle_activity_event(
     tx_ref = str(activity_id) if activity_id is not None else None
 
     async with session.begin_nested():
+        if activity_id is not None:
+            eval_key = make_dedup_key("activity_eval", str(activity_id))
+            already_done = (
+                await session.execute(
+                    text("SELECT kb_infra.check_metric_dedup_present(:k)"),
+                    {"k": eval_key},
+                )
+            ).scalar_one()
+            if already_done:
+                return
+            await mint_metric_nonce(session, eval_key, ttl_seconds=UNIQUE_DEDUP_TTL_SECONDS)
+
         resolved = await _resolve_target_principal_and_channel(
             session,
             event_type=ev_type,
@@ -985,6 +1010,217 @@ async def record_mascot_boop(
         transaction_ref="telemetry:mascot_boop",
         metadata={"count_10s": count_10s, "count_60s": count_60s},
     )
+
+
+async def record_hostile_paste_metric(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+    actor_channel: ActorChannel = "human",
+    object_id: uuid.UUID | None = None,
+) -> list[UnlockedAchievement]:
+    """Emit security.hostile_paste_blocked when paste sanitizer strips a hostile payload."""
+    return await apply_metric_signal_and_notify(
+        session,
+        workspace_id=workspace_id,
+        principal_id=principal_id,
+        metric_key="security.hostile_paste_blocked",
+        actor_channel=actor_channel,
+        delta=1,
+        dedup_key=make_dedup_key("hostile_paste_blocked", str(workspace_id), str(principal_id)),
+        dedup_ttl_seconds=UNIQUE_DEDUP_TTL_SECONDS,
+        transaction_ref=f"hostile_paste:{object_id}" if object_id is not None else "hostile_paste",
+        metadata={"object_id": str(object_id)} if object_id is not None else {},
+    )
+
+
+class AchievementEvaluatorWorker:
+    """Durable background and after_commit achievement evaluator with watermark sweep.
+
+    Supports both:
+    1. Post-commit signal wakeup (``enqueue_after_commit``) via SQLAlchemy ``after_commit``
+       and ``after_rollback`` listeners so work only dispatches once transactions commit.
+    2. Durable ``activity_records`` catch-up sweep (``sweep_unprocessed_activities``) backed by
+       the PostgreSQL ``activity_eval`` dedup ledger so missed events survive restarts cleanly.
+    """
+
+    def __init__(self, *, poll_interval_seconds: float = 5.0) -> None:
+        """Initialize the evaluator worker queue and polling cadence."""
+        self._poll_interval_seconds = poll_interval_seconds
+        self._pending_targets: deque[tuple[uuid.UUID, uuid.UUID]] = deque()
+        self._pending_set: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        self._wakeup: asyncio.Event | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    def enqueue(self, workspace_id: uuid.UUID, principal_id: uuid.UUID) -> None:
+        """Schedule a non-blocking post-commit evaluation sweep for a workspace."""
+        target = (workspace_id, principal_id)
+        if target not in self._pending_set:
+            self._pending_set.add(target)
+            self._pending_targets.append(target)
+        if self._wakeup is not None:
+            self._wakeup.set()
+
+    def pending_count(self) -> int:
+        """Return number of queued workspace sweep targets waiting to drain."""
+        return len(self._pending_targets)
+
+    def clear_pending(self) -> None:
+        """Clear queued pending workspace sweep targets."""
+        self._pending_targets.clear()
+        self._pending_set.clear()
+
+    def enqueue_after_commit(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        principal_id: uuid.UUID,
+    ) -> None:
+        """Register post-commit wakeup on ``session``; discards target on rollback."""
+        sync_session = getattr(session, "sync_session", None)
+        if sync_session is None:
+            self.enqueue(workspace_id, principal_id)
+            return
+
+        staged: set[tuple[uuid.UUID, uuid.UUID]] = session.info.setdefault(
+            "_meatloaf_post_commit_targets", set()
+        )
+        staged.add((workspace_id, principal_id))
+        if session.info.get("_meatloaf_commit_hooks_installed"):
+            return
+        session.info["_meatloaf_commit_hooks_installed"] = True
+
+        worker = self
+
+        def _on_after_commit(sess: object) -> None:
+            targets = getattr(sess, "info", {}).pop("_meatloaf_post_commit_targets", set())
+            for ws_id, pid in targets:
+                worker.enqueue(ws_id, pid)
+
+        def _on_after_rollback(sess: object) -> None:
+            getattr(sess, "info", {}).pop("_meatloaf_post_commit_targets", None)
+
+        event.listen(sync_session, "after_commit", _on_after_commit)
+        event.listen(sync_session, "after_rollback", _on_after_rollback)
+
+    async def sweep_unprocessed_activities(
+        self,
+        session: AsyncSession,
+        *,
+        workspace_id: uuid.UUID,
+        limit: int = 100,
+    ) -> int:
+        """Evaluate any ``activity_records`` not yet recorded in ``activity_eval`` ledger."""
+        rows = (
+            await session.execute(
+                select(
+                    ActivityRecord.id,
+                    ActivityRecord.workspace_id,
+                    ActivityRecord.object_id,
+                    ActivityRecord.actor_id,
+                    ActivityRecord.event_type,
+                    ActivityRecord.payload,
+                )
+                .where(ActivityRecord.workspace_id == workspace_id)
+                .order_by(ActivityRecord.chain_seq.asc())
+                .limit(limit)
+            )
+        ).all()
+
+        processed = 0
+        for act_id, ws_id, obj_id, actor_id, ev_type_str, payload in rows:
+            eval_key = make_dedup_key("activity_eval", str(act_id))
+            already_done = (
+                await session.execute(
+                    text("SELECT kb_infra.check_metric_dedup_present(:k)"),
+                    {"k": eval_key},
+                )
+            ).scalar_one()
+            if already_done:
+                continue
+
+            try:
+                ev_enum = ActivityEventType(str(ev_type_str))
+            except ValueError:
+                await mint_metric_nonce(session, eval_key, ttl_seconds=UNIQUE_DEDUP_TTL_SECONDS)
+                continue
+
+            envelope = ActivityEnvelope(
+                activity_id=act_id,
+                workspace_id=ws_id,
+                object_id=obj_id,
+                actor_principal_id=actor_id,
+                event_type=ev_enum,
+                category=EVENT_CATEGORY[ev_enum],
+                payload=dict(payload) if isinstance(payload, dict) else {},
+            )
+            await handle_activity_event(session, envelope)
+            processed += 1
+
+        return processed
+
+    async def drain(
+        self,
+        session_factory: RLSSessionFactory,
+        *,
+        limit: int = 100,
+    ) -> int:
+        """Process all pending queued workspace targets immediately and return handled count."""
+        from database.session import RLSContext  # noqa: PLC0415
+
+        total = 0
+        while self._pending_targets:
+            target = self._pending_targets.popleft()
+            self._pending_set.discard(target)
+            ws_id, principal_id = target
+            rls_ctx = RLSContext(principal_id=principal_id, workspace_id=ws_id, aal_level=1)
+            async with session_factory.session(rls_ctx) as session:
+                total += await self.sweep_unprocessed_activities(
+                    session, workspace_id=ws_id, limit=limit
+                )
+        return total
+
+    def start(self, session_factory: RLSSessionFactory) -> asyncio.Task[None]:
+        """Start the background asyncio loop if not already running."""
+        if self._task is not None and not self._task.done():
+            return self._task
+        wakeup = asyncio.Event()
+        stop_event = asyncio.Event()
+        self._wakeup = wakeup
+        self._stop_event = stop_event
+        self._task = asyncio.create_task(self._run_loop(session_factory, wakeup, stop_event))
+        return self._task
+
+    async def stop(self) -> None:
+        """Stop the background asyncio loop gracefully."""
+        if self._stop_event is not None:
+            self._stop_event.set()
+        if self._wakeup is not None:
+            self._wakeup.set()
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+
+    async def _run_loop(
+        self,
+        session_factory: RLSSessionFactory,
+        wakeup: asyncio.Event,
+        stop_event: asyncio.Event,
+    ) -> None:
+        while not stop_event.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wakeup.wait(), timeout=self._poll_interval_seconds)
+            wakeup.clear()
+            if stop_event.is_set():
+                break
+            try:
+                await self.drain(session_factory)
+            except Exception:
+                logger.exception("AchievementEvaluatorWorker drain iteration failed")
 
 
 def register_achievement_listener() -> None:

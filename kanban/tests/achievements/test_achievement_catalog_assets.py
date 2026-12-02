@@ -259,6 +259,12 @@ def test_negative_missing_corrupt_oversize_and_non_square_assets(
     errors_nonsquare = verifier.verify_catalog_and_assets(public_dir=public_dir)
     assert any("not 1:1 square" in e for e in errors_nonsquare)
 
+    # 4b. Below 512px square WebP (256x256)
+    with Image.new("RGB", (256, 256), color=(20, 40, 60)) as small_sq:
+        small_sq.save(target, format="WEBP", quality=80)
+    errors_too_small = verifier.verify_catalog_and_assets(public_dir=public_dir)
+    assert any("resolution below 512px" in e for e in errors_too_small)
+
     # 5. Oversize WebP (> 122880 bytes)
     with Image.new("RGB", (512, 512), color=(20, 40, 60)) as sq:
         sq.save(target, format="WEBP", quality=80)
@@ -396,16 +402,7 @@ async def test_seed_from_url_and_startup_helpers(monkeypatch: pytest.MonkeyPatch
 
     await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=MagicMock()))  # noqa: SLF001
 
-    mock_conn = AsyncMock()
-    mock_count_res = MagicMock()
-    mock_count_res.scalar_one.return_value = 76
-    mock_conn.execute = AsyncMock(return_value=mock_count_res)
     mock_engine = MagicMock(spec=AsyncEngine)
-    mock_engine.connect.return_value.__aenter__ = AsyncMock(return_value=mock_conn)
-    mock_engine.connect.return_value.__aexit__ = AsyncMock(return_value=False)
-    await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=mock_engine))  # noqa: SLF001
-
-    mock_count_res.scalar_one.return_value = 0
     monkeypatch.setenv("KANBAN_MIGRATOR_DATABASE_URL", "postgresql+asyncpg://mig@h/d")
     migrator_seed = AsyncMock(return_value=76)
     with patch.object(app_mod, "seed_achievement_definitions_from_url", migrator_seed):

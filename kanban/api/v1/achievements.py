@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal, cast
 
 from fastapi import APIRouter, Depends
@@ -110,6 +110,7 @@ class AchievementsSummary(BaseModel):
     best_zero_defect_streak: int
     achievement_toast_mode: AchievementToastMode
     pinned_achievement_ids: list[str] = Field(default_factory=list)
+    focus_mute_until: str | None = None
 
 
 class UserAchievementsResponse(BaseModel):
@@ -388,7 +389,8 @@ async def get_my_achievements(
 
     pref_res = await session.execute(
         text(
-            "SELECT achievement_toast_mode, pinned_achievement_ids "
+            "SELECT achievement_toast_mode, pinned_achievement_ids, "
+            "       achievement_focus_mute_until "
             "FROM public.user_preferences "
             "WHERE workspace_id = :ws_id AND principal_id = :p_id"
         ),
@@ -401,6 +403,14 @@ async def get_my_achievements(
     pinned_ids: list[str] = (
         _parse_pinned_ids(pref_row.get("pinned_achievement_ids")) if pref_row else []
     )
+    raw_mute = pref_row.get("achievement_focus_mute_until") if pref_row else None
+    focus_mute_until: str | None = None
+    if isinstance(raw_mute, datetime):
+        mute_utc = (
+            raw_mute.replace(tzinfo=UTC) if raw_mute.tzinfo is None else raw_mute.astimezone(UTC)
+        )
+        if mute_utc > datetime.now(UTC):
+            focus_mute_until = _format_timestamp(mute_utc)
 
     total_unlocked = 0
     treat_score = 0
@@ -443,6 +453,7 @@ async def get_my_achievements(
             best_zero_defect_streak=best_streak,
             achievement_toast_mode=toast_mode,
             pinned_achievement_ids=pinned_ids,
+            focus_mute_until=focus_mute_until,
         ),
         series_progress=series_progress,
         single_milestones=single_milestones,

@@ -68,10 +68,20 @@
 
 .kb-trainer-identity {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 20px;
   min-width: 0;
   flex: 1 1 280px;
+}
+
+.kb-trophy-silent-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: #f59e0b;
+  box-shadow: 0 0 0 2px var(--bg-surface, #ffffff);
 }
 
 .kb-meatloaf-boop-btn {

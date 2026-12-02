@@ -56,6 +56,7 @@ export interface AchievementsSummary {
   best_zero_defect_streak: number;
   achievement_toast_mode: AchievementToastMode;
   pinned_achievement_ids: string[];
+  focus_mute_until?: string | null;
 }
 
 export interface UserAchievementsResponse {
@@ -67,6 +68,7 @@ export interface UserAchievementsResponse {
 export interface AchievementPreferencesPatch {
   achievement_toast_mode?: AchievementToastMode;
   pinned_achievement_ids?: string[];
+  focus_mute_minutes?: number;
 }
 
 export async function fetchMyAchievements(): Promise<UserAchievementsResponse> {

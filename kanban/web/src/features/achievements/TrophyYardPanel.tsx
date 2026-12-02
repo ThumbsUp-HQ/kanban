@@ -115,6 +115,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   const boopTimestampsRef = useRef<number[]>([]);
   const [boopFeedback, setBoopFeedback] = useState<string | null>(null);
   const [prefError, setPrefError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const {
     data,
@@ -148,6 +149,23 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [highlightedSlug, data]);
+
+  const focusMuteUntilMs = data?.summary.focus_mute_until
+    ? new Date(data.summary.focus_mute_until).getTime()
+    : 0;
+
+  useEffect(() => {
+    if (focusMuteUntilMs <= 0) {
+      return;
+    }
+    const remainingMs = Math.max(0, focusMuteUntilMs - Date.now());
+    const timer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, remainingMs + 100);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [focusMuteUntilMs]);
 
   const categories = useMemo(() => {
     if (!data) return [];
@@ -203,7 +221,8 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
     try {
       await sendMascotBoop();
       if (isTriggered) {
-        await queryClient.invalidateQueries({ queryKey: ['myAchievements'] });
+        await queryClient.refetchQueries({ queryKey: ['myAchievements'] });
+        setBoopFeedback('Meatloaf loved that! Check your badges below.');
       }
     } catch {
       // Telemetry failures never interrupt UI interaction
@@ -251,6 +270,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   }
 
   const { summary } = data;
+  const isFocusMuted = focusMuteUntilMs > nowMs;
   const maxPinsReached = summary.pinned_achievement_ids.length >= MAX_PINNED_SLOTS;
   const slots = [0, 1, 2] as const;
 
@@ -361,6 +381,18 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
                   </button>
                 );
               })}
+              <button
+                type="button"
+                data-testid="focus-mute-btn"
+                aria-pressed={isFocusMuted}
+                disabled={prefsMutation.isPending}
+                className={`kb-toast-mode-btn ${isFocusMuted ? 'kb-toast-mode-btn--active' : ''}`}
+                onClick={() => {
+                  prefsMutation.mutate({ focus_mute_minutes: isFocusMuted ? 0 : 60 });
+                }}
+              >
+                {isFocusMuted ? 'Focus Muted (1h)' : '1h Focus Mute'}
+              </button>
             </div>
           </div>
 
@@ -411,7 +443,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
                         handleTogglePin(resolved.achievementId, summary.pinned_achievement_ids);
                       }}
                     >
-                      x
+                      {'\u00d7'}
                     </button>
                   </div>
                 );

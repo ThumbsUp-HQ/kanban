@@ -44,6 +44,16 @@ async def _verify_app_role_boundaries(
                 admin_id,
                 def_id,
             )
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await app_conn.execute(
+                "UPDATE public.user_metric_counters SET value = 999 WHERE principal_id = $1",
+                admin_id,
+            )
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await app_conn.execute(
+                "DELETE FROM public.user_achievements WHERE principal_id = $1",
+                admin_id,
+            )
 
         unlocked_1 = await app_conn.fetch(
             "SELECT * FROM kb_infra.apply_metric_signal("
@@ -63,6 +73,66 @@ async def _verify_app_role_boundaries(
             admin_id,
         )
         assert unlocked_2 == []
+
+        # Mixed-channel streak reset resets BOTH human and agent_delegated counters
+        await app_conn.fetch(
+            "SELECT * FROM kb_infra.apply_metric_signal("
+            "$1, $2, 'quality.zero_defect_streak', 'human', "
+            "1, 'increment', NULL, 0, 'st-1', '{}'::jsonb)",
+            ws_id,
+            admin_id,
+        )
+        await app_conn.fetch(
+            "SELECT * FROM kb_infra.apply_metric_signal("
+            "$1, $2, 'quality.zero_defect_streak', 'agent_delegated', "
+            "1, 'increment', NULL, 0, 'st-2', '{}'::jsonb)",
+            ws_id,
+            admin_id,
+        )
+        await app_conn.fetch(
+            "SELECT * FROM kb_infra.apply_metric_signal("
+            "$1, $2, 'quality.zero_defect_streak', 'human', "
+            "0, 'reset', NULL, 0, 'st-3', '{}'::jsonb)",
+            ws_id,
+            admin_id,
+        )
+        streak_rows = await app_conn.fetch(
+            "SELECT actor_channel, current_streak, best_streak "
+            "FROM public.user_metric_counters "
+            "WHERE principal_id = $1 AND metric_key = 'quality.zero_defect_streak' "
+            "ORDER BY actor_channel",
+            admin_id,
+        )
+        actual_streaks = [
+            (r["actor_channel"], r["current_streak"], r["best_streak"]) for r in streak_rows
+        ]
+        assert actual_streaks == [
+            ("agent_delegated", 0, 1),
+            ("human", 0, 1),
+        ]
+
+        # Cross-principal FORCE RLS isolation on user_metric_counters and user_achievements
+        other_principal = uuid.uuid4()
+        await app_conn.execute(
+            "SELECT set_config('app.principal_id', $1, false)",
+            str(other_principal),
+        )
+        assert (
+            await app_conn.fetch(
+                "SELECT id FROM public.user_metric_counters WHERE workspace_id = $1", ws_id
+            )
+            == []
+        )
+        assert (
+            await app_conn.fetch(
+                "SELECT id FROM public.user_achievements WHERE workspace_id = $1", ws_id
+            )
+            == []
+        )
+        await app_conn.execute(
+            "SELECT set_config('app.principal_id', $1, false)",
+            str(admin_id),
+        )
 
         nonce_key = hashlib.sha256(b"sparkle-nonce-1").digest()
         assert await app_conn.fetchval("SELECT kb_infra.mint_metric_nonce($1, 300)", nonce_key)
@@ -101,10 +171,14 @@ async def test_p6_32_meatloaf_achievements_migration_lifecycle() -> None:
             "SELECT column_name FROM information_schema.columns "
             "WHERE table_schema = 'public' "
             "  AND table_name = 'user_preferences' "
-            "  AND column_name IN ('achievement_toast_mode', 'pinned_achievement_ids') "
+            "  AND column_name IN ("
+            "      'achievement_focus_mute_until', 'achievement_toast_mode', "
+            "      'pinned_achievement_ids'"
+            "  ) "
             "ORDER BY column_name"
         )
         assert [r["column_name"] for r in pref_cols] == [
+            "achievement_focus_mute_until",
             "achievement_toast_mode",
             "pinned_achievement_ids",
         ]

@@ -18,6 +18,11 @@ import {
   type AchievementRarity,
   type AchievementUnlockedPayload,
 } from '../telemetryTypes';
+import {
+  clearSilentUnread,
+  getSilentUnreadSnapshot,
+  incrementSilentUnread,
+} from '../silentUnreadStore';
 
 function LocationTracker(): React.JSX.Element {
   const loc = useLocation();
@@ -56,6 +61,7 @@ describe('AchievementToastHost and telemetryTypes', () => {
   let realtimeClient: RealtimeClient;
 
   beforeEach(() => {
+    clearSilentUnread();
     vi.useFakeTimers();
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -142,6 +148,8 @@ describe('AchievementToastHost and telemetryTypes', () => {
         rarity: 'gold',
         title: 'Context Hound',
         slug: 'context-hound',
+        metric_value: 100,
+        threshold_value: 100,
       });
     });
 
@@ -149,6 +157,7 @@ describe('AchievementToastHost and telemetryTypes', () => {
     const card = screen.getByTestId('achievement-toast-card');
     expect(card.className).toContain('kb-achievement-toast--gold');
     expect(screen.getByTestId('achievement-toast-eyebrow').textContent).toBe('UNLOCKED - GOLD');
+    expect(screen.getByTestId('achievement-toast-counter').textContent).toBe('100 / 100');
     expect(screen.getByTestId('achievement-toast-title').textContent).toBe('Context Hound');
 
     const img = card.querySelector('img');
@@ -166,6 +175,14 @@ describe('AchievementToastHost and telemetryTypes', () => {
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['myAchievements'] });
     expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
+    expect(getSilentUnreadSnapshot()).toBe(1);
+    act(() => {
+      incrementSilentUnread(0);
+      expect(getSilentUnreadSnapshot()).toBe(1);
+      clearSilentUnread();
+      clearSilentUnread();
+    });
+    expect(getSilentUnreadSnapshot()).toBe(0);
   });
 
   it('sanitizes untrusted icon_asset_path values and supports all 5 rarity classes', () => {

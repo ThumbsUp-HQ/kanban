@@ -3,6 +3,7 @@
 """Event-driven Meatloaf metric counter engine and achievement evaluator (KAN-588)."""
 
 from kanban.achievements.evaluator import (
+    AchievementEvaluatorWorker,
     apply_metric_signal_and_notify,
     clear_achievement_listener,
     clear_boop_windows,
@@ -10,6 +11,7 @@ from kanban.achievements.evaluator import (
     evaluate_profile_completion,
     handle_activity_event,
     mint_sparkle_nonce,
+    record_hostile_paste_metric,
     record_mascot_boop,
     record_reaction_metric,
     record_repo_binding_metric,
@@ -53,6 +55,7 @@ __all__ = [
     "PROGRESSIVE_SERIES_METRICS",
     "SINGLE_MILESTONE_METRICS",
     "SPARKLE_NONCE_TTL_SECONDS",
+    "AchievementEvaluatorWorker",
     "ActorChannel",
     "MetricSignalSpec",
     "Rarity",
@@ -72,6 +75,7 @@ __all__ = [
     "handle_activity_event",
     "make_dedup_key",
     "mint_sparkle_nonce",
+    "record_hostile_paste_metric",
     "record_mascot_boop",
     "record_reaction_metric",
     "record_repo_binding_metric",

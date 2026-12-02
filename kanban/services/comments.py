@@ -31,7 +31,7 @@ from kanban.api.v1.schemas.comments import (
     ReactionResponse,
     ReactionSummary,
 )
-from kanban.content import ContentNormalizeError, normalize_to_markdown
+from kanban.content import ContentNormalizeError, is_hostile_paste, normalize_inspect
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
 from kanban.security.push_protection import PushProtectionMode, enforce_secret_push_protection
@@ -87,10 +87,11 @@ def _normalize_emoji(raw: str) -> str:
     return normalized
 
 
-def _normalize_comment_body(raw: str) -> str:
-    """Normalize body to canonical Markdown and enforce 1..262144 byte bounds."""
+def _normalize_comment_body_inspect(raw: str) -> tuple[str, bool]:
+    """Normalize body to canonical Markdown, enforce byte bounds, and flag hostile paste."""
     try:
-        normalized = normalize_to_markdown(raw)
+        report = normalize_inspect(raw)
+        normalized = report.output_markdown
     except ContentNormalizeError as exc:
         raise ProblemException(
             code="COMMENT_LENGTH" if exc.code == "CONTENT_TOO_LARGE" else "INVALID_CONTENT",
@@ -111,6 +112,12 @@ def _normalize_comment_body(raw: str) -> str:
             title="Comment Length",
             detail=err_detail,
         )
+    return normalized, is_hostile_paste(raw, report)
+
+
+def _normalize_comment_body(raw: str) -> str:
+    """Normalize body to canonical Markdown and enforce 1..262144 byte bounds."""
+    normalized, _ = _normalize_comment_body_inspect(raw)
     return normalized
 
 
@@ -296,7 +303,7 @@ async def create_comment(
                 detail="Parent comment must be a non-deleted top-level comment on the same issue.",
             )
 
-    normalized_body = _normalize_comment_body(body.body_markdown)
+    normalized_body, hostile_blocked = _normalize_comment_body_inspect(body.body_markdown)
     normalized_body = (
         enforce_secret_push_protection(
             normalized_body, field="body_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
@@ -345,6 +352,7 @@ async def create_comment(
             else None,
             "body_sha256": body_sha256_hex,
             "mentioned_principal_ids": [str(m.principal_id) for m in authorized_mentions],
+            **({"hostile_paste_blocked": True} if hostile_blocked else {}),
         },
     )
 
@@ -597,7 +605,7 @@ async def update_comment(
     if project is None:  # pragma: no cover
         not_found()
 
-    normalized_body = _normalize_comment_body(body.body_markdown)
+    normalized_body, hostile_blocked = _normalize_comment_body_inspect(body.body_markdown)
     normalized_body = (
         enforce_secret_push_protection(
             normalized_body, field="body_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
@@ -631,6 +639,7 @@ async def update_comment(
             "comment_id": str(comment.id),
             "old_sha256": old_sha256,
             "new_sha256": new_sha256,
+            **({"hostile_paste_blocked": True} if hostile_blocked else {}),
         },
     )
 

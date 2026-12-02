@@ -20,6 +20,7 @@ DROP FUNCTION IF EXISTS kb_infra.mint_metric_nonce(BYTEA, INTEGER);
 ALTER TABLE public.user_preferences
     DROP CONSTRAINT IF EXISTS user_preferences_achievement_toast_mode_check;
 ALTER TABLE public.user_preferences
+    DROP COLUMN IF EXISTS achievement_focus_mute_until,
     DROP COLUMN IF EXISTS pinned_achievement_ids,
     DROP COLUMN IF EXISTS achievement_toast_mode;
 

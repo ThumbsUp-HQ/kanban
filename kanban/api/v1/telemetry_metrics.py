@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from typing import Annotated, Final, Literal
 
@@ -18,7 +17,13 @@ from kanban.achievements.evaluator import (
     consume_sparkle_nonce,
     record_mascot_boop,
 )
-from kanban.achievements.rules import UNIQUE_DEDUP_TTL_SECONDS, make_dedup_key
+from kanban.achievements.rules import (
+    MIN_FULL_READ_DWELL_MS,
+    UNIQUE_DEDUP_TTL_SECONDS,
+    VALID_SHORTCUT_KEYS,
+    VALID_WIKI_CHAPTER_SLUGS,
+    make_dedup_key,
+)
 from kanban.achievements.schemas import (
     TelemetryBatchRequest,
     TelemetryBatchResponse,
@@ -39,8 +44,6 @@ TELEMETRY_METRICS_RATE_LIMIT: Final[RateLimitPolicy] = RateLimitPolicy(
     window_seconds=60,
     fail_mode="open",
 )
-
-_WIKI_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 
 type _EventOutcome = tuple[Literal["accepted", "deduped", "rejected"], int]
 
@@ -78,7 +81,7 @@ async def _authorize_full_read_target(
 
     parsed_uuid = _parse_uuid(raw_id)
     if event.object_kind == "wiki" and parsed_uuid is None:
-        return bool(_WIKI_SLUG_RE.match(raw_id))
+        return raw_id in VALID_WIKI_CHAPTER_SLUGS
     if parsed_uuid is None:
         return False
 
@@ -108,7 +111,9 @@ async def _process_full_read(
     event: TelemetryEventPayload,
 ) -> _EventOutcome:
     if (
-        not await _authorize_full_read_target(session, caller, event)
+        event.dwell_ms is None
+        or event.dwell_ms < MIN_FULL_READ_DWELL_MS
+        or not await _authorize_full_read_target(session, caller, event)
         or event.object_id is None
         or event.object_kind is None
     ):
@@ -177,8 +182,8 @@ async def _process_shortcut_used(
     caller: PrincipalContext,
     event: TelemetryEventPayload,
 ) -> _EventOutcome:
-    shortcut = (event.shortcut_key or "").strip()
-    if not shortcut:
+    shortcut = (event.shortcut_key or "").strip().lower()
+    if not shortcut or shortcut not in VALID_SHORTCUT_KEYS:
         return "rejected", 0
 
     dedup_key = make_dedup_key(

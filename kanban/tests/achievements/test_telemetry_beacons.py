@@ -20,6 +20,7 @@ from kanban.achievements.evaluator import (
     mint_sparkle_nonce,
     register_achievement_listener,
 )
+from kanban.achievements.rules import VALID_SHORTCUT_KEYS
 from kanban.api.deps import PrincipalContext
 from kanban.security.ratelimit.base import RateLimitDecision
 from kanban.security.ratelimit.pg import PgRateLimiter
@@ -44,6 +45,7 @@ async def _seed_telemetry_defs(session: AsyncSession) -> None:
         ("dark-mode", "ux.dark_theme_enabled", 1, "human", False),
         ("boop-5", "secret.mascot_boop_5", 5, "human", True),
         ("collab-1", "collab.touch.any", 1, "all", False),
+        ("paste-foiled", "security.hostile_paste_blocked", 1, "human", True),
     ]
     for slug, mkey, thresh, ch, secret in defs:
         session.add(
@@ -176,8 +178,9 @@ async def test_full_read_capability_view_and_revision_dedup(
                 {
                     "event_kind": "full_read",
                     "object_kind": "wiki",
-                    "object_id": "kan-534-workload-identity",
+                    "object_id": "zero-trust-service-auth-and-workload-oidc",
                     "content_revision": "w-1",
+                    "dwell_ms": 2500,
                 },
             ]
         },
@@ -194,18 +197,21 @@ async def test_full_read_capability_view_and_revision_dedup(
                     "object_kind": "issue",
                     "object_id": issue_id,
                     "content_revision": "rev-1",
+                    "dwell_ms": 3000,
                 },
                 {
                     "event_kind": "full_read",
                     "object_kind": "comment",
                     "object_id": comment_id,
                     "content_revision": "c-1",
+                    "dwell_ms": 2500,
                 },
                 {
                     "event_kind": "full_read",
                     "object_kind": "wiki",
-                    "object_id": "kan-534-workload-identity",
+                    "object_id": "zero-trust-service-auth-and-workload-oidc",
                     "content_revision": "w-1",
+                    "dwell_ms": 2500,
                 },
             ]
         },
@@ -223,6 +229,7 @@ async def test_full_read_capability_view_and_revision_dedup(
                     "object_kind": "issue",
                     "object_id": issue_id,
                     "content_revision": "rev-2",
+                    "dwell_ms": 2200,
                 }
             ]
         },
@@ -230,23 +237,49 @@ async def test_full_read_capability_view_and_revision_dedup(
     assert r3.status_code == 202
     assert r3.json()["accepted"] == 1
 
-    # Invalid object IDs rejected cleanly
+    # Invalid object IDs, fake wiki slugs, short/missing dwell, and fake shortcuts rejected cleanly
     r_bad = await api_env.client.post(
         "/api/v1/telemetry/metrics",
         json={
             "events": [
-                {"event_kind": "full_read", "object_kind": "issue", "object_id": "not-uuid"},
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": "not-uuid",
+                    "dwell_ms": 2500,
+                },
                 {
                     "event_kind": "full_read",
                     "object_kind": "comment",
                     "object_id": str(uuid.uuid4()),
+                    "dwell_ms": 2500,
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "wiki",
+                    "object_id": "fake-slug-999",
+                    "dwell_ms": 2500,
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": issue_id,
+                    "content_revision": "short-dwell",
+                    "dwell_ms": 500,
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": issue_id,
+                    "content_revision": "missing-dwell",
                 },
                 {"event_kind": "shortcut_used", "shortcut_key": "   "},
+                {"event_kind": "shortcut_used", "shortcut_key": "fake-shortcut-999"},
             ]
         },
     )
     assert r_bad.status_code == 202
-    assert r_bad.json()["rejected"] == 3
+    assert r_bad.json()["rejected"] == 7
 
     as_principal(bob)
     r_bob = await api_env.client.post(
@@ -258,12 +291,14 @@ async def test_full_read_capability_view_and_revision_dedup(
                     "object_kind": "issue",
                     "object_id": issue_id,
                     "content_revision": "rev-1",
+                    "dwell_ms": 3000,
                 },
                 {
                     "event_kind": "full_read",
                     "object_kind": "comment",
                     "object_id": comment_id,
                     "content_revision": "c-1",
+                    "dwell_ms": 2500,
                 },
             ]
         },
@@ -328,15 +363,21 @@ async def test_sparkle_nonce_single_use_shortcuts_theme_boop_and_hooks(
     assert res_theme.status_code == 202
     assert res_theme.json() == {"accepted": 1, "deduped": 1, "rejected": 0, "unlocked_count": 1}
 
-    batch1 = [{"event_kind": "shortcut_used", "shortcut_key": f"key-{i}"} for i in range(20)]
+    batch1 = [
+        {"event_kind": "shortcut_used", "shortcut_key": sc}
+        for sc in sorted(VALID_SHORTCUT_KEYS)[:20]
+    ]
     r_sc1 = await api_env.client.post("/api/v1/telemetry/metrics", json={"events": batch1})
     assert r_sc1.status_code == 202
     assert r_sc1.json() == {"accepted": 20, "deduped": 0, "rejected": 0, "unlocked_count": 0}
 
     batch2 = [
-        {"event_kind": "shortcut_used", "shortcut_key": "key-0"},
-        {"event_kind": "shortcut_used", "shortcut_key": "key-1"},
-        *[{"event_kind": "shortcut_used", "shortcut_key": f"key-{i}"} for i in range(20, 25)],
+        {"event_kind": "shortcut_used", "shortcut_key": min(VALID_SHORTCUT_KEYS).upper()},
+        {"event_kind": "shortcut_used", "shortcut_key": sorted(VALID_SHORTCUT_KEYS)[1]},
+        *[
+            {"event_kind": "shortcut_used", "shortcut_key": sc}
+            for sc in sorted(VALID_SHORTCUT_KEYS)[20:25]
+        ],
     ]
     r_sc2 = await api_env.client.post("/api/v1/telemetry/metrics", json={"events": batch2})
     assert r_sc2.status_code == 202
@@ -468,3 +509,58 @@ async def test_mascot_boop_endpoint_windowed_positive_and_negative(
         .all()
     )
     assert "boop-5" in eve_slugs
+
+
+@pytest.mark.asyncio
+async def test_hostile_paste_http_endpoints_unlock_paste_jack_foiled(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., AsyncClient],
+) -> None:
+    """Verify hostile HTML/script paste through HTTP issue/comment/doc/sticky unlocks Paste-Jack."""
+    clear_achievement_listener()
+    register_achievement_listener()
+    await _seed_telemetry_defs(api_env.seed)
+
+    alice = await make_user("paste_alice", workspace_role="WORKSPACE_ADMIN")
+    await make_project("PST", created_by=alice, roles={alice: "PROJECT_ADMIN"})
+    as_principal(alice)
+
+    hostile = '<p>Safe <script>alert(1)</script><a href="javascript:evil()">link</a></p>'
+    issue_res = await api_env.client.post(
+        "/api/v1/projects/PST/issues",
+        json={"summary": "Hostile Paste Issue", "description_markdown": hostile},
+    )
+    assert issue_res.status_code == 201
+    issue_id = issue_res.json()["id"]
+
+    # Comment, doc, and sticky endpoints also sanitize and pass hostile_paste_blocked safely
+    c_res = await api_env.client.post(
+        f"/api/v1/issues/{issue_id}/comments",
+        json={"body_markdown": hostile},
+    )
+    assert c_res.status_code == 201
+    d_res = await api_env.client.post(
+        "/api/v1/docs",
+        json={"title": "Hostile Doc", "body_markdown": hostile},
+    )
+    assert d_res.status_code == 201
+    s_res = await api_env.client.post(
+        "/api/v1/projects/PST/stickies",
+        json={"body_markdown": hostile, "color_token": "amber"},
+    )
+    assert s_res.status_code == 201
+
+    unlocked = set(
+        (
+            await api_env.seed.execute(
+                select(AchievementDefinition.slug)
+                .join(UserAchievement, UserAchievement.achievement_id == AchievementDefinition.id)
+                .where(UserAchievement.principal_id == alice.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert "paste-foiled" in unlocked

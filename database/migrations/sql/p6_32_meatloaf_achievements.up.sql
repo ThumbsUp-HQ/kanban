@@ -140,10 +140,11 @@ CREATE POLICY metric_dedup_ledger_kb_infra_all ON kb_infra.metric_dedup_ledger
     USING (true)
     WITH CHECK (true);
 
--- 5. Extend user_preferences for KAN-590 toast mode and pinned trophy showcase
+-- 5. Extend user_preferences for KAN-590 toast mode, focus mute, and pinned trophy showcase
 ALTER TABLE public.user_preferences
     ADD COLUMN IF NOT EXISTS achievement_toast_mode TEXT NOT NULL DEFAULT 'all',
-    ADD COLUMN IF NOT EXISTS pinned_achievement_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
+    ADD COLUMN IF NOT EXISTS pinned_achievement_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS achievement_focus_mute_until TIMESTAMPTZ;
 
 DO $$
 BEGIN
@@ -336,6 +337,15 @@ BEGIN
 
     -- Mutate counter / streak row
     IF p_streak_mode = 'reset' THEN
+        -- Reset active streak across both human and agent_delegated rows for this metric
+        UPDATE public.user_metric_counters
+        SET current_streak = 0,
+            last_event_at = clock_timestamp(),
+            updated_at = clock_timestamp()
+        WHERE workspace_id = p_workspace_id
+          AND principal_id = p_principal_id
+          AND metric_key = p_metric_key;
+
         INSERT INTO public.user_metric_counters (
             workspace_id,
             principal_id,
@@ -358,10 +368,7 @@ BEGIN
             clock_timestamp(),
             clock_timestamp()
         )
-        ON CONFLICT (workspace_id, principal_id, metric_key, actor_channel) DO UPDATE
-        SET current_streak = 0,
-            last_event_at = clock_timestamp(),
-            updated_at = clock_timestamp();
+        ON CONFLICT (workspace_id, principal_id, metric_key, actor_channel) DO NOTHING;
         RETURN;
     ELSIF p_streak_mode = 'increment' THEN
         INSERT INTO public.user_metric_counters (

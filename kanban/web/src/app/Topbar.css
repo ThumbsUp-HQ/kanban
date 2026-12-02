@@ -180,6 +180,27 @@
   position: relative;
 }
 
+.kb-avatar-silent-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background-color: #f59e0b;
+  border: 2px solid var(--bg-surface);
+  pointer-events: none;
+}
+
+.kb-menu-silent-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background-color: #f59e0b;
+}
+
 .kb-avatar-button {
   width: 32px;
   height: 32px;

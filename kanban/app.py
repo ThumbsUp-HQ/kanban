@@ -28,11 +28,11 @@ from starlette.responses import HTMLResponse, RedirectResponse
 from database.outbox.broker import build_realtime_broker
 from database.outbox.relay import OutboxRelay
 from database.seeds.achievement_catalog import (
-    ACHIEVEMENT_CATALOG,
     seed_achievement_definitions,
     seed_achievement_definitions_from_url,
 )
 from database.session import RLSSessionFactory
+from kanban.achievements.evaluator import AchievementEvaluatorWorker
 from kanban.api.deps import DenyAllResolver
 from kanban.api.internal.mcp_ephemeral import router as mcp_ephemeral_router
 from kanban.api.internal.mcp_introspect import router as mcp_introspect_router
@@ -281,16 +281,9 @@ def _start_outbox_relay(
 
 
 async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
-    """Idempotently ensure the 76 Meatloaf achievement definitions exist in PostgreSQL."""
+    """Idempotently upsert all 76 Meatloaf achievement definitions in PostgreSQL."""
     engine = getattr(session_target, "_engine", None)
     if not isinstance(engine, AsyncEngine):
-        return
-
-    async with engine.connect() as conn:
-        count_res = await conn.execute(text("SELECT COUNT(*) FROM public.achievement_definitions"))
-        existing_count = int(count_res.scalar_one() or 0)
-
-    if existing_count >= len(ACHIEVEMENT_CATALOG):
         return
 
     migrator_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
@@ -383,10 +376,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app, should_run=should_run, session_target=session_target
     )
     relay_task, relay_stop_event = _start_outbox_relay(app, session_target)
+    evaluator_worker = AchievementEvaluatorWorker()
+    app.state.achievement_evaluator_worker = evaluator_worker
+    if should_run and session_target is not None:
+        evaluator_worker.start(session_target)
 
     try:
         yield
     finally:
+        await evaluator_worker.stop()
         await _stop_background_task(gate_runner_task, gate_runner_stop_event)
         await _stop_background_task(relay_task, relay_stop_event)
         if should_run and session_target is not None:

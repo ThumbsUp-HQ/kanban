@@ -28,13 +28,15 @@ from database.models import (
 )
 from database.models.base import LinkKind, ObjectKind
 from database.outbox.broker import OutboxEnvelope
-from database.session import RLSContext
+from database.session import RLSContext, RLSSessionFactory
 from kanban.achievements.evaluator import (
+    AchievementEvaluatorWorker,
     apply_metric_signal_and_notify,
     clear_achievement_listener,
     clear_boop_windows,
     evaluate_profile_completion,
     handle_activity_event,
+    record_hostile_paste_metric,
     record_mascot_boop,
     record_reaction_metric,
     record_repo_binding_metric,
@@ -47,12 +49,14 @@ from kanban.achievements.rules import (
     SINGLE_MILESTONE_METRICS,
     derive_simple_signals_for_activity,
     evaluate_boop_sliding_window,
+    is_bulk_import_activity,
     is_crazy_ideas_state,
     is_dash_or_external_url,
     make_dedup_key,
     should_silence_toast,
 )
 from kanban.api.deps import PrincipalContext
+from kanban.content.normalize import is_hostile_paste, normalize_inspect
 from kanban.realtime.rls_filter import (
     ACHIEVEMENT_NOTIFICATION_TOPIC,
     authorize_event_recipients,
@@ -1556,3 +1560,302 @@ async def test_mascot_boop_sliding_window_rules(db_session: AsyncSession) -> Non
     )
     assert [u.slug for u in sustained_unlock] == ["boop-5"]
     assert sustained_unlock[0].metric_value == 5
+
+
+@pytest.mark.asyncio
+async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+    db_session: AsyncSession,
+) -> None:
+    """Verify bulk-import exclusion, hostile paste detection, focus mute, and streak reset."""
+    ws = await create_workspace(db_session, name="RemediationRulesWS")
+    user = await create_user(db_session, ws, handle="@remuser", display_name="Remediation User")
+    bot = await create_agent(db_session, ws, display_name="Remediation Bot")
+    proj = await create_project(db_session, ws, identifier="REM", name="Remediation")
+    backlog_st = (
+        await db_session.execute(
+            text(
+                "SELECT id FROM workflow_states "
+                "WHERE project_id = :p AND state_group = 'backlog' LIMIT 1"
+            ),
+            {"p": proj},
+        )
+    ).scalar_one()
+    issue_id = await _seed_issue(db_session, ws, proj, backlog_st, user, title="Clean Target")
+
+    for slug, mkey, thr, ch, rarity in (
+        ("builder-1", "create.object.human", 1, "human", "common"),
+        ("thrill-1", "onboarding.first_board_action", 1, "human", "common"),
+        ("paste-foiled", "security.hostile_paste_blocked", 1, "human", "gold"),
+        ("streak-3", "quality.zero_defect_streak", 3, "all", "silver"),
+    ):
+        await _seed_definition(
+            db_session,
+            slug=slug,
+            metric_key=mkey,
+            threshold_value=thr,
+            actor_channel=ch,
+            rarity=rarity,
+        )
+
+    # 1. Bulk import does NOT increment create.object.human or onboarding.first_board_action
+    assert is_bulk_import_activity(ActivityEventType.ISSUE_BULK_IMPORTED.value, {}) is True
+    assert (
+        is_bulk_import_activity(ActivityEventType.ISSUE_CREATED.value, {"bulk_import": True})
+        is True
+    )
+    assert (
+        is_bulk_import_activity(
+            ActivityEventType.ISSUE_CREATED.value, {"action": "issue.bulk_import"}
+        )
+        is True
+    )
+    assert (
+        derive_simple_signals_for_activity(
+            ActivityEventType.ISSUE_CREATED.value,
+            workspace_id=ws,
+            principal_id=user,
+            actor_channel="human",
+            object_id=issue_id,
+            activity_id=uuid.uuid4(),
+            payload={"bulk_import": True},
+        )
+        == []
+    )
+    await handle_activity_event(
+        db_session,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws,
+            object_id=proj,
+            actor_principal_id=user,
+            event_type=ActivityEventType.ISSUE_BULK_IMPORTED,
+            category=ActivityCategory.SYSTEM,
+            payload={"action": "issue.bulk_import", "to_create": 50},
+        ),
+    )
+    bulk_cnt = (
+        await db_session.execute(
+            select(UserMetricCounter.value).where(
+                UserMetricCounter.principal_id == user,
+                UserMetricCounter.metric_key == "create.object.human",
+            )
+        )
+    ).scalar_one_or_none()
+    assert bulk_cnt is None
+
+    # 2. Hostile paste detection ignores safe fenced code blocks and detects stripped HTML/JS
+    safe_md = "Example:\n```html\n<script>alert(1)</script>\n```\n"
+    safe_rep = normalize_inspect(safe_md)
+    assert is_hostile_paste(safe_md, safe_rep) is False
+
+    hostile_raw = '<p>Hello <script>alert("xss")</script><a href="javascript:evil()">click</a></p>'
+    hostile_rep = normalize_inspect(hostile_raw)
+    assert is_hostile_paste(hostile_raw, hostile_rep) is True
+
+    # Focus mute suppresses notification toast even when toast_mode == 'all'
+    db_session.add(
+        UserPreference(
+            principal_id=user,
+            workspace_id=ws,
+            timezone="UTC",
+            achievement_toast_mode="all",
+            achievement_focus_mute_until=datetime.now(UTC) + timedelta(hours=1),
+            pinned_achievement_ids=[],
+        )
+    )
+    await db_session.flush()
+
+    paste_unlocks = await record_hostile_paste_metric(
+        db_session,
+        workspace_id=ws,
+        principal_id=user,
+        actor_channel="human",
+        object_id=issue_id,
+    )
+    assert [u.slug for u in paste_unlocks] == ["paste-foiled"]
+    paste_outbox = (
+        (
+            await db_session.execute(
+                select(OutboxEvent.payload).where(
+                    OutboxEvent.workspace_id == ws,
+                    OutboxEvent.topic == ACHIEVEMENT_NOTIFICATION_TOPIC,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert any(p.get("slug") == "paste-foiled" and p.get("silent") is True for p in paste_outbox)
+
+    # 3. Mixed-channel zero-defect streak reset resets BOTH human and agent_delegated rows
+    await handle_activity_event(
+        db_session,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws,
+            object_id=issue_id,
+            actor_principal_id=user,
+            event_type=ActivityEventType.GATE_APPROVED,
+            category=ActivityCategory.AGENT_GATE,
+            payload={},
+        ),
+    )
+    db_session.info["actor_channel"] = "agent_delegated"
+    try:
+        await handle_activity_event(
+            db_session,
+            ActivityEnvelope(
+                activity_id=uuid.uuid4(),
+                workspace_id=ws,
+                object_id=issue_id,
+                actor_principal_id=user,
+                event_type=ActivityEventType.GATE_APPROVED,
+                category=ActivityCategory.AGENT_GATE,
+                payload={"agent_principal_id": str(bot)},
+            ),
+        )
+    finally:
+        db_session.info.pop("actor_channel", None)
+    await handle_activity_event(
+        db_session,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws,
+            object_id=issue_id,
+            actor_principal_id=user,
+            event_type=ActivityEventType.GATE_REJECTED,
+            category=ActivityCategory.AGENT_GATE,
+            payload={},
+        ),
+    )
+    streak_rows = (
+        await db_session.execute(
+            select(UserMetricCounter.actor_channel, UserMetricCounter.current_streak).where(
+                UserMetricCounter.principal_id == user,
+                UserMetricCounter.metric_key == "quality.zero_defect_streak",
+            )
+        )
+    ).all()
+    assert {(str(ch), int(st)) for ch, st in streak_rows} == {
+        ("human", 0),
+        ("agent_delegated", 0),
+    }
+
+
+@pytest.mark.asyncio
+async def test_evaluator_worker_sweep_and_after_commit_dispatch(
+    db_session: AsyncSession,
+    pg_worker_db: object,
+) -> None:
+    """Verify AchievementEvaluatorWorker sweep_unprocessed_activities & after_commit queueing."""
+    from sqlalchemy.ext.asyncio import AsyncEngine  # noqa: PLC0415
+
+    assert isinstance(pg_worker_db, AsyncEngine)
+    clear_activity_listeners()
+    clear_achievement_listener()
+
+    ws = await create_workspace(db_session, name="WorkerSweepWS")
+    user = await create_user(db_session, ws, handle="@workeruser", display_name="Worker User")
+    proj = await create_project(db_session, ws, identifier="WRK", name="Worker Project")
+    backlog_st = (
+        await db_session.execute(
+            text(
+                "SELECT id FROM workflow_states "
+                "WHERE project_id = :p AND state_group = 'backlog' LIMIT 1"
+            ),
+            {"p": proj},
+        )
+    ).scalar_one()
+    await _seed_definition(
+        db_session,
+        slug="worker-builder",
+        metric_key="create.object.human",
+        threshold_value=1,
+        actor_channel="human",
+    )
+    issue_id = await _seed_issue(db_session, ws, proj, backlog_st, user, title="Queued Item")
+
+    # Record activity while synchronous listener is detached (simulates missed/deferred restart)
+    act_id = await record_activity(
+        db_session,
+        workspace_id=ws,
+        object_id=issue_id,
+        actor_principal_id=user,
+        event_type=ActivityEventType.ISSUE_CREATED,
+        payload={"key": "WRK-1"},
+    )
+    await db_session.flush()
+
+    worker = AchievementEvaluatorWorker(poll_interval_seconds=0.05)
+    processed_first = await worker.sweep_unprocessed_activities(db_session, workspace_id=ws)
+    assert processed_first == 1
+    # Second sweep and direct replay of same activity_id are idempotent via activity_eval ledger
+    assert await worker.sweep_unprocessed_activities(db_session, workspace_id=ws) == 0
+    await handle_activity_event(
+        db_session,
+        ActivityEnvelope(
+            activity_id=act_id,
+            workspace_id=ws,
+            object_id=issue_id,
+            actor_principal_id=user,
+            event_type=ActivityEventType.ISSUE_CREATED,
+            category=ActivityCategory.HISTORY,
+            payload={"key": "WRK-1"},
+        ),
+    )
+
+    unlocked = (
+        (
+            await db_session.execute(
+                select(AchievementDefinition.slug)
+                .join(UserAchievement, UserAchievement.achievement_id == AchievementDefinition.id)
+                .where(UserAchievement.principal_id == user)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert unlocked == ["worker-builder"]
+
+    # Non-SQLAlchemy mock session falls back to direct enqueue; duplicate hooks are idempotent
+    mock_no_sync = type("MockSess", (), {"sync_session": None})()
+    worker.enqueue_after_commit(mock_no_sync, ws, user)
+    assert worker.pending_count() == 1
+    worker.clear_pending()
+
+    # Double enqueue_after_commit on db_session installs hooks once; rollback discards
+    worker.enqueue_after_commit(db_session, ws, user)
+    worker.enqueue_after_commit(db_session, ws, user)
+    await db_session.rollback()
+    assert worker.pending_count() == 0
+
+    # Real commit fires after_commit hook and wakes running loop cleanly
+    import asyncio  # noqa: PLC0415
+
+    factory = RLSSessionFactory(pg_worker_db)
+    t1 = worker.start(factory)
+    assert worker.start(factory) is t1
+    async with factory.session(RLSContext(principal_id=user, workspace_id=ws, aal_level=1)) as s:
+        worker.enqueue_after_commit(s, ws, user)
+        worker.enqueue_after_commit(s, ws, user)
+    for _ in range(40):
+        if worker.pending_count() == 0:
+            break
+        await asyncio.sleep(0.02)
+    await worker.stop()
+    assert worker.pending_count() == 0
+
+    # Exception in _run_loop drain is caught and logged cleanly
+    class _BrokenFactory:
+        def session(self, _ctx: object) -> object:
+            msg = "boom"
+            raise RuntimeError(msg)
+
+    worker2 = AchievementEvaluatorWorker(poll_interval_seconds=0.02)
+    worker2.enqueue(ws, user)
+    worker2.start(_BrokenFactory())  # type: ignore[arg-type]
+    for _ in range(40):
+        if worker2.pending_count() == 0:
+            break
+        await asyncio.sleep(0.02)
+    await worker2.stop()

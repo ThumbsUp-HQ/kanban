@@ -23,6 +23,7 @@ from starlette.requests import Request  # noqa: TC002  # Required at runtime by 
 from starlette.responses import JSONResponse
 
 from database.session import RLSContext
+from kanban.achievements.evaluator import evaluate_profile_completion
 from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException
 from kanban.attachments.raster import sanitize_and_reencode_avatar
@@ -40,6 +41,10 @@ from kanban.services.activity import ActivityEventType, record_activity
 from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from sqlalchemy.engine import RowMapping
+
     from database.session import RLSSessionFactory
 
 logger = logging.getLogger(__name__)
@@ -445,6 +450,16 @@ async def update_profile(
                 "tz": cleaned_tz,
             },
         )
+        try:
+            async with session.begin_nested():
+                await evaluate_profile_completion(
+                    session,
+                    workspace_id=principal.workspace_id,
+                    principal_id=principal.principal_id,
+                    actor_channel=principal.actor_channel,
+                )
+        except SQLAlchemyError:
+            logger.debug("Skipping profile completion evaluation", exc_info=True)
 
     return await build_me_response(request, principal)
 
@@ -599,6 +614,16 @@ async def _process_and_store_avatar(
                 "sha": raw_sha,
             },
         )
+        try:
+            async with session.begin_nested():
+                await evaluate_profile_completion(
+                    session,
+                    workspace_id=principal.workspace_id,
+                    principal_id=principal.principal_id,
+                    actor_channel=principal.actor_channel,
+                )
+        except SQLAlchemyError:
+            logger.debug("Skipping profile completion evaluation", exc_info=True)
 
     return await build_me_response(request, principal)
 
@@ -1020,6 +1045,23 @@ def _validate_pinned_achievement_uuids(raw_ids: list[str]) -> list[uuid.UUID]:
     return parsed_uuids
 
 
+def _parse_focus_mute_until(raw: object, *, now_utc: datetime | None = None) -> datetime | None:
+    """Normalize stored achievement_focus_mute_until; drop already-expired mutes."""
+    if not isinstance(raw, datetime):
+        return None
+    dt = raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw.astimezone(UTC)
+    ref = now_utc or datetime.now(UTC)
+    if dt <= ref:
+        return None
+    return dt
+
+
+def _format_focus_mute_until(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 class UserPreferencesResponse(BaseModel):
     """Response containing user preferences."""
 
@@ -1030,6 +1072,7 @@ class UserPreferencesResponse(BaseModel):
     agent_onboarding_prefs: AgentOnboardingPrefs
     achievement_toast_mode: AchievementToastMode = "all"
     pinned_achievement_ids: list[str] = Field(default_factory=list)
+    focus_mute_until: str | None = None
 
 
 class UpdateUserPreferencesRequest(BaseModel):
@@ -1045,6 +1088,7 @@ class UpdateUserPreferencesRequest(BaseModel):
     custom_notes: str | None = None
     achievement_toast_mode: AchievementToastMode | None = None
     pinned_achievement_ids: list[str] | None = None
+    focus_mute_minutes: int | None = Field(default=None, ge=0, le=1440)
 
 
 @router.get(
@@ -1065,6 +1109,7 @@ async def get_user_preferences(
     prefs_dict: dict[str, Any] = {}
     toast_mode: AchievementToastMode = "all"
     pinned_ids: list[str] = []
+    focus_mute_dt: datetime | None = None
 
     if session_factory is not None:
         rls_ctx = RLSContext(
@@ -1089,19 +1134,17 @@ async def get_user_preferences(
                 async with session.begin_nested():
                     ach_res = await session.execute(
                         text(
-                            "SELECT achievement_toast_mode, pinned_achievement_ids "
+                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
+                            "       achievement_focus_mute_until "
                             "FROM public.user_preferences "
                             "WHERE principal_id = :p_id AND workspace_id = :ws_id"
                         ),
                         {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
                     )
                     ach_row = ach_res.mappings().first()
-                    if ach_row:
-                        toast_mode = _normalize_toast_mode(ach_row.get("achievement_toast_mode"))
-                        pinned_ids = _parse_stored_pinned_ids(ach_row.get("pinned_achievement_ids"))
+                    toast_mode, pinned_ids, focus_mute_dt = _parse_achievement_pref_row(ach_row)
             except SQLAlchemyError:
-                toast_mode = "all"
-                pinned_ids = []
+                toast_mode, pinned_ids, focus_mute_dt = ("all", [], None)
 
     active_prefs = AgentOnboardingPrefs(**prefs_dict) if prefs_dict else AgentOnboardingPrefs()
     return UserPreferencesResponse(
@@ -1110,6 +1153,7 @@ async def get_user_preferences(
         agent_onboarding_prefs=active_prefs,
         achievement_toast_mode=toast_mode,
         pinned_achievement_ids=pinned_ids,
+        focus_mute_until=_format_focus_mute_until(focus_mute_dt),
     )
 
 
@@ -1166,6 +1210,29 @@ def _merge_agent_onboarding_prefs(
     )
 
 
+def _parse_achievement_pref_row(
+    ach_row: RowMapping | Mapping[str, object] | None,
+) -> tuple[AchievementToastMode, list[str], datetime | None]:
+    if not ach_row:
+        return "all", [], None
+    return (
+        _normalize_toast_mode(ach_row.get("achievement_toast_mode")),
+        _parse_stored_pinned_ids(ach_row.get("pinned_achievement_ids")),
+        _parse_focus_mute_until(ach_row.get("achievement_focus_mute_until")),
+    )
+
+
+def _resolve_focus_mute_until(
+    focus_mute_minutes: int | None,
+    current_mute: datetime | None,
+) -> datetime | None:
+    if focus_mute_minutes is None:
+        return current_mute
+    if focus_mute_minutes == 0:
+        return None
+    return datetime.now(UTC) + timedelta(minutes=focus_mute_minutes)
+
+
 @router.patch(
     "/users/me/preferences",
     response_model=UserPreferencesResponse,
@@ -1197,6 +1264,7 @@ async def update_user_preferences(  # noqa: C901
     current_prefs_dict: dict[str, Any] = {}
     current_toast_mode: AchievementToastMode = "all"
     current_pinned_ids: list[str] = []
+    current_focus_mute_dt: datetime | None = None
 
     if session_factory is not None:
         rls_ctx = RLSContext(
@@ -1221,23 +1289,19 @@ async def update_user_preferences(  # noqa: C901
                 async with session.begin_nested():
                     ach_res = await session.execute(
                         text(
-                            "SELECT achievement_toast_mode, pinned_achievement_ids "
+                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
+                            "       achievement_focus_mute_until "
                             "FROM public.user_preferences "
                             "WHERE principal_id = :p_id AND workspace_id = :ws_id"
                         ),
                         {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
                     )
                     ach_row = ach_res.mappings().first()
-                    if ach_row:
-                        current_toast_mode = _normalize_toast_mode(
-                            ach_row.get("achievement_toast_mode")
-                        )
-                        current_pinned_ids = _parse_stored_pinned_ids(
-                            ach_row.get("pinned_achievement_ids")
-                        )
+                    current_toast_mode, current_pinned_ids, current_focus_mute_dt = (
+                        _parse_achievement_pref_row(ach_row)
+                    )
             except SQLAlchemyError:
-                current_toast_mode = "all"
-                current_pinned_ids = []
+                current_toast_mode, current_pinned_ids, current_focus_mute_dt = ("all", [], None)
 
             if requested_pinned_uuids:
                 owned_res = await session.execute(
@@ -1278,6 +1342,9 @@ async def update_user_preferences(  # noqa: C901
         if requested_pinned_uuids is not None
         else current_pinned_ids
     )
+    updated_focus_mute_dt = _resolve_focus_mute_until(
+        body.focus_mute_minutes, current_focus_mute_dt
+    )
 
     if session_factory is not None:
         rls_ctx = RLSContext(
@@ -1304,7 +1371,9 @@ async def update_user_preferences(  # noqa: C901
                 },
             )
             has_achievement_patch = (
-                body.achievement_toast_mode is not None or body.pinned_achievement_ids is not None
+                body.achievement_toast_mode is not None
+                or body.pinned_achievement_ids is not None
+                or body.focus_mute_minutes is not None
             )
             try:
                 async with session.begin_nested():
@@ -1313,6 +1382,7 @@ async def update_user_preferences(  # noqa: C901
                             "UPDATE public.user_preferences "
                             "SET achievement_toast_mode = :toast_mode, "
                             "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
+                            "    achievement_focus_mute_until = :focus_mute_until, "
                             "    updated_at = clock_timestamp() "
                             "WHERE principal_id = :p_id AND workspace_id = :ws_id"
                         ),
@@ -1321,6 +1391,7 @@ async def update_user_preferences(  # noqa: C901
                             "ws_id": principal.workspace_id,
                             "toast_mode": updated_toast_mode,
                             "pinned_json": json.dumps(updated_pinned_ids),
+                            "focus_mute_until": updated_focus_mute_dt,
                         },
                     )
             except SQLAlchemyError:
@@ -1333,4 +1404,5 @@ async def update_user_preferences(  # noqa: C901
         agent_onboarding_prefs=updated_prefs,
         achievement_toast_mode=updated_toast_mode,
         pinned_achievement_ids=updated_pinned_ids,
+        focus_mute_until=_format_focus_mute_until(updated_focus_mute_dt),
     )
