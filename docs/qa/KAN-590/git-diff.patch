@@ -1,0 +1,5388 @@
+diff --git a/database/migrations/sql/p6_32_meatloaf_achievements.down.sql b/database/migrations/sql/p6_32_meatloaf_achievements.down.sql
+new file mode 100644
+index 00000000..2970e778
+--- /dev/null
++++ b/database/migrations/sql/p6_32_meatloaf_achievements.down.sql
+@@ -0,0 +1,40 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++REVOKE EXECUTE ON FUNCTION kb_infra.apply_metric_signal(
++    UUID, UUID, TEXT, TEXT, BIGINT, TEXT, BYTEA, INTEGER, TEXT, JSONB
++) FROM kanban_app;
++DROP FUNCTION IF EXISTS kb_infra.apply_metric_signal(
++    UUID, UUID, TEXT, TEXT, BIGINT, TEXT, BYTEA, INTEGER, TEXT, JSONB
++);
++
++REVOKE EXECUTE ON FUNCTION kb_infra.check_metric_dedup_present(BYTEA) FROM kanban_app;
++DROP FUNCTION IF EXISTS kb_infra.check_metric_dedup_present(BYTEA);
++
++REVOKE EXECUTE ON FUNCTION kb_infra.consume_metric_nonce(BYTEA) FROM kanban_app;
++DROP FUNCTION IF EXISTS kb_infra.consume_metric_nonce(BYTEA);
++
++REVOKE EXECUTE ON FUNCTION kb_infra.mint_metric_nonce(BYTEA, INTEGER) FROM kanban_app;
++DROP FUNCTION IF EXISTS kb_infra.mint_metric_nonce(BYTEA, INTEGER);
++
++ALTER TABLE public.user_preferences
++    DROP CONSTRAINT IF EXISTS user_preferences_achievement_toast_mode_check;
++ALTER TABLE public.user_preferences
++    DROP COLUMN IF EXISTS achievement_focus_mute_until,
++    DROP COLUMN IF EXISTS pinned_achievement_ids,
++    DROP COLUMN IF EXISTS achievement_toast_mode;
++
++DROP POLICY IF EXISTS metric_dedup_ledger_kb_infra_all ON kb_infra.metric_dedup_ledger;
++DROP TABLE IF EXISTS kb_infra.metric_dedup_ledger CASCADE;
++
++DROP POLICY IF EXISTS user_achievements_select_rls ON public.user_achievements;
++DROP POLICY IF EXISTS user_achievements_kb_infra_all ON public.user_achievements;
++DROP TABLE IF EXISTS public.user_achievements CASCADE;
++
++DROP POLICY IF EXISTS user_metric_counters_select_rls ON public.user_metric_counters;
++DROP POLICY IF EXISTS user_metric_counters_kb_infra_all ON public.user_metric_counters;
++DROP TABLE IF EXISTS public.user_metric_counters CASCADE;
++
++DROP POLICY IF EXISTS achievement_definitions_select_rls ON public.achievement_definitions;
++DROP POLICY IF EXISTS achievement_definitions_migrator_all ON public.achievement_definitions;
++DROP TABLE IF EXISTS public.achievement_definitions CASCADE;
+diff --git a/database/migrations/sql/p6_32_meatloaf_achievements.up.sql b/database/migrations/sql/p6_32_meatloaf_achievements.up.sql
+new file mode 100644
+index 00000000..30384181
+--- /dev/null
++++ b/database/migrations/sql/p6_32_meatloaf_achievements.up.sql
+@@ -0,0 +1,548 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Meatloaf Achievement definitions, per-principal metric counters, user unlocks,
++-- dedup ledger, user_preferences fields, and SECURITY DEFINER counter RPCs (KAN-588).
++
++-- 1. Global achievement catalog table
++CREATE TABLE IF NOT EXISTS public.achievement_definitions (
++    id UUID PRIMARY KEY DEFAULT uuidv7(),
++    slug TEXT NOT NULL UNIQUE,
++    series_slug TEXT,
++    tier SMALLINT CHECK (tier IS NULL OR tier >= 1),
++    title TEXT NOT NULL,
++    description TEXT NOT NULL DEFAULT '',
++    category TEXT NOT NULL,
++    rarity TEXT NOT NULL CHECK (rarity IN ('common', 'silver', 'gold', 'epic', 'legendary')),
++    icon_asset_path TEXT NOT NULL,
++    metric_key TEXT NOT NULL,
++    actor_channel TEXT NOT NULL DEFAULT 'all'
++        CHECK (actor_channel IN ('human', 'agent_delegated', 'all')),
++    threshold_value BIGINT NOT NULL CHECK (threshold_value >= 1),
++    is_secret BOOLEAN NOT NULL DEFAULT false,
++    criteria_rule JSONB NOT NULL DEFAULT '{}'::jsonb,
++    is_active BOOLEAN NOT NULL DEFAULT true,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++    UNIQUE (series_slug, tier)
++);
++
++CREATE INDEX IF NOT EXISTS idx_achievement_definitions_metric_active
++    ON public.achievement_definitions (metric_key, is_active);
++
++ALTER TABLE public.achievement_definitions OWNER TO kanban_migrator;
++REVOKE ALL ON TABLE public.achievement_definitions FROM PUBLIC, kanban_app, app_rls_reader;
++GRANT SELECT ON TABLE public.achievement_definitions TO kanban_app, app_rls_reader, kb_infra_owner;
++
++ALTER TABLE public.achievement_definitions ENABLE ROW LEVEL SECURITY;
++ALTER TABLE public.achievement_definitions FORCE ROW LEVEL SECURITY;
++
++CREATE POLICY achievement_definitions_migrator_all ON public.achievement_definitions
++    FOR ALL TO kanban_migrator
++    USING (true)
++    WITH CHECK (true);
++
++CREATE POLICY achievement_definitions_select_rls ON public.achievement_definitions
++    FOR SELECT TO kanban_app, app_rls_reader, kb_infra_owner
++    USING (true);
++
++-- 2. Tenant-scoped and principal-scoped metric counter table (read-only to kanban_app)
++CREATE TABLE IF NOT EXISTS public.user_metric_counters (
++    id UUID PRIMARY KEY DEFAULT uuidv7(),
++    workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
++    principal_id UUID NOT NULL REFERENCES public.principals(id) ON DELETE CASCADE,
++    metric_key TEXT NOT NULL,
++    actor_channel TEXT NOT NULL CHECK (actor_channel IN ('human', 'agent_delegated')),
++    value BIGINT NOT NULL DEFAULT 0 CHECK (value >= 0),
++    current_streak BIGINT NOT NULL DEFAULT 0 CHECK (current_streak >= 0),
++    best_streak BIGINT NOT NULL DEFAULT 0 CHECK (best_streak >= 0),
++    last_event_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++    UNIQUE (workspace_id, principal_id, metric_key, actor_channel)
++);
++
++CREATE INDEX IF NOT EXISTS idx_user_metric_counters_lookup
++    ON public.user_metric_counters (workspace_id, principal_id, metric_key);
++
++ALTER TABLE public.user_metric_counters OWNER TO kb_infra_owner;
++REVOKE ALL ON TABLE public.user_metric_counters FROM PUBLIC, kanban_app, app_rls_reader;
++GRANT ALL ON TABLE public.user_metric_counters TO kb_infra_owner;
++GRANT SELECT ON TABLE public.user_metric_counters TO kanban_app, app_rls_reader;
++
++ALTER TABLE public.user_metric_counters ENABLE ROW LEVEL SECURITY;
++ALTER TABLE public.user_metric_counters FORCE ROW LEVEL SECURITY;
++
++CREATE POLICY user_metric_counters_kb_infra_all ON public.user_metric_counters
++    FOR ALL TO kb_infra_owner
++    USING (true)
++    WITH CHECK (true);
++
++CREATE POLICY user_metric_counters_select_rls ON public.user_metric_counters
++    FOR SELECT TO kanban_app, app_rls_reader
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND principal_id = app_current_principal_id()
++    );
++
++-- 3. Unlocked user achievements ledger (read-only to kanban_app)
++CREATE TABLE IF NOT EXISTS public.user_achievements (
++    id UUID PRIMARY KEY DEFAULT uuidv7(),
++    workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
++    principal_id UUID NOT NULL REFERENCES public.principals(id) ON DELETE CASCADE,
++    achievement_id UUID NOT NULL REFERENCES public.achievement_definitions(id) ON DELETE CASCADE,
++    unlocked_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++    trigger_channel TEXT NOT NULL DEFAULT 'human'
++        CHECK (trigger_channel IN ('human', 'agent_delegated')),
++    transaction_ref TEXT,
++    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
++    UNIQUE (workspace_id, principal_id, achievement_id)
++);
++
++CREATE INDEX IF NOT EXISTS idx_user_achievements_ws_principal
++    ON public.user_achievements (workspace_id, principal_id, unlocked_at DESC);
++
++ALTER TABLE public.user_achievements OWNER TO kb_infra_owner;
++REVOKE ALL ON TABLE public.user_achievements FROM PUBLIC, kanban_app, app_rls_reader;
++GRANT ALL ON TABLE public.user_achievements TO kb_infra_owner;
++GRANT SELECT ON TABLE public.user_achievements TO kanban_app, app_rls_reader;
++
++ALTER TABLE public.user_achievements ENABLE ROW LEVEL SECURITY;
++ALTER TABLE public.user_achievements FORCE ROW LEVEL SECURITY;
++
++CREATE POLICY user_achievements_kb_infra_all ON public.user_achievements
++    FOR ALL TO kb_infra_owner
++    USING (true)
++    WITH CHECK (true);
++
++CREATE POLICY user_achievements_select_rls ON public.user_achievements
++    FOR SELECT TO kanban_app, app_rls_reader
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND principal_id = app_current_principal_id()
++    );
++
++-- 4. Isolated metric deduplication & single-use nonce ledger in kb_infra
++CREATE TABLE IF NOT EXISTS kb_infra.metric_dedup_ledger (
++    dedup_key BYTEA PRIMARY KEY CHECK (octet_length(dedup_key) = 32),
++    expires_at TIMESTAMPTZ NOT NULL
++);
++
++CREATE INDEX IF NOT EXISTS idx_metric_dedup_ledger_expires
++    ON kb_infra.metric_dedup_ledger (expires_at);
++
++ALTER TABLE kb_infra.metric_dedup_ledger OWNER TO kb_infra_owner;
++REVOKE ALL ON TABLE kb_infra.metric_dedup_ledger FROM PUBLIC, kanban_app, app_rls_reader;
++GRANT ALL ON TABLE kb_infra.metric_dedup_ledger TO kb_infra_owner;
++
++ALTER TABLE kb_infra.metric_dedup_ledger ENABLE ROW LEVEL SECURITY;
++ALTER TABLE kb_infra.metric_dedup_ledger FORCE ROW LEVEL SECURITY;
++
++CREATE POLICY metric_dedup_ledger_kb_infra_all ON kb_infra.metric_dedup_ledger
++    FOR ALL TO kb_infra_owner
++    USING (true)
++    WITH CHECK (true);
++
++-- 5. Extend user_preferences for KAN-590 toast mode, focus mute, and pinned trophy showcase
++ALTER TABLE public.user_preferences
++    ADD COLUMN IF NOT EXISTS achievement_toast_mode TEXT NOT NULL DEFAULT 'all',
++    ADD COLUMN IF NOT EXISTS pinned_achievement_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
++    ADD COLUMN IF NOT EXISTS achievement_focus_mute_until TIMESTAMPTZ;
++
++DO $$
++BEGIN
++    IF NOT EXISTS (
++        SELECT 1
++        FROM pg_constraint
++        WHERE conname = 'user_preferences_achievement_toast_mode_check'
++    ) THEN
++        ALTER TABLE public.user_preferences
++            ADD CONSTRAINT user_preferences_achievement_toast_mode_check
++            CHECK (achievement_toast_mode IN ('all', 'rare_plus', 'silent'));
++    END IF;
++END $$;
++
++-- 6. SECURITY DEFINER nonce and dedup helpers in kb_infra
++CREATE OR REPLACE FUNCTION kb_infra.mint_metric_nonce(
++    p_dedup_key BYTEA,
++    p_ttl_seconds INTEGER DEFAULT 300
++)
++RETURNS BOOLEAN
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    IF p_dedup_key IS NULL OR octet_length(p_dedup_key) <> 32 THEN
++        RAISE EXCEPTION 'p_dedup_key must be 32 bytes' USING ERRCODE = '22023';
++    END IF;
++    IF p_ttl_seconds IS NULL OR p_ttl_seconds < 1 THEN
++        RAISE EXCEPTION 'p_ttl_seconds must be >= 1' USING ERRCODE = '22023';
++    END IF;
++
++    DELETE FROM kb_infra.metric_dedup_ledger
++    WHERE ctid IN (
++        SELECT ctid FROM kb_infra.metric_dedup_ledger
++        WHERE expires_at <= clock_timestamp()
++        LIMIT 200
++    );
++
++    INSERT INTO kb_infra.metric_dedup_ledger (dedup_key, expires_at)
++    VALUES (p_dedup_key, clock_timestamp() + make_interval(secs => p_ttl_seconds))
++    ON CONFLICT (dedup_key) DO UPDATE
++    SET expires_at = EXCLUDED.expires_at;
++
++    RETURN TRUE;
++END;
++$$;
++
++ALTER FUNCTION kb_infra.mint_metric_nonce(BYTEA, INTEGER) OWNER TO kb_infra_owner;
++REVOKE ALL ON FUNCTION kb_infra.mint_metric_nonce(BYTEA, INTEGER) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_infra.mint_metric_nonce(BYTEA, INTEGER) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION kb_infra.consume_metric_nonce(
++    p_dedup_key BYTEA
++)
++RETURNS BOOLEAN
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++#variable_conflict use_column
++DECLARE
++    v_deleted BYTEA;
++BEGIN
++    IF p_dedup_key IS NULL OR octet_length(p_dedup_key) <> 32 THEN
++        RAISE EXCEPTION 'p_dedup_key must be 32 bytes' USING ERRCODE = '22023';
++    END IF;
++
++    DELETE FROM kb_infra.metric_dedup_ledger
++    WHERE dedup_key = p_dedup_key
++      AND expires_at > clock_timestamp()
++    RETURNING dedup_key INTO v_deleted;
++
++    RETURN v_deleted IS NOT NULL;
++END;
++$$;
++
++ALTER FUNCTION kb_infra.consume_metric_nonce(BYTEA) OWNER TO kb_infra_owner;
++REVOKE ALL ON FUNCTION kb_infra.consume_metric_nonce(BYTEA) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_infra.consume_metric_nonce(BYTEA) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION kb_infra.check_metric_dedup_present(
++    p_dedup_key BYTEA
++)
++RETURNS BOOLEAN
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    IF p_dedup_key IS NULL OR octet_length(p_dedup_key) <> 32 THEN
++        RAISE EXCEPTION 'p_dedup_key must be 32 bytes' USING ERRCODE = '22023';
++    END IF;
++
++    RETURN EXISTS (
++        SELECT 1
++        FROM kb_infra.metric_dedup_ledger
++        WHERE dedup_key = p_dedup_key
++          AND expires_at > clock_timestamp()
++    );
++END;
++$$;
++
++ALTER FUNCTION kb_infra.check_metric_dedup_present(BYTEA) OWNER TO kb_infra_owner;
++REVOKE ALL ON FUNCTION kb_infra.check_metric_dedup_present(BYTEA) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_infra.check_metric_dedup_present(BYTEA) TO kanban_app;
++
++-- 7. SECURITY DEFINER atomic metric counter & achievement unlock engine
++CREATE OR REPLACE FUNCTION kb_infra.apply_metric_signal(
++    p_workspace_id UUID,
++    p_principal_id UUID,
++    p_metric_key TEXT,
++    p_actor_channel TEXT DEFAULT 'human',
++    p_delta BIGINT DEFAULT 1,
++    p_streak_mode TEXT DEFAULT 'none',
++    p_dedup_key BYTEA DEFAULT NULL,
++    p_dedup_ttl_seconds INTEGER DEFAULT 0,
++    p_transaction_ref TEXT DEFAULT NULL,
++    p_metadata JSONB DEFAULT '{}'::jsonb
++)
++RETURNS TABLE(
++    achievement_id UUID,
++    slug TEXT,
++    series_slug TEXT,
++    tier SMALLINT,
++    title TEXT,
++    description TEXT,
++    category TEXT,
++    rarity TEXT,
++    icon_asset_path TEXT,
++    metric_key TEXT,
++    metric_value BIGINT,
++    threshold_value BIGINT,
++    unlocked_at TIMESTAMPTZ,
++    trigger_channel TEXT
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++#variable_conflict use_column
++DECLARE
++    v_claimed_key BYTEA;
++    v_channel_val BIGINT := 0;
++    v_all_val BIGINT := 0;
++BEGIN
++    IF p_workspace_id IS NULL
++       OR p_principal_id IS NULL
++       OR p_metric_key IS NULL
++       OR btrim(p_metric_key) = '' THEN
++        RAISE EXCEPTION 'INVALID_METRIC_ARGUMENT' USING ERRCODE = '22023';
++    END IF;
++
++    IF p_actor_channel NOT IN ('human', 'agent_delegated') THEN
++        RAISE EXCEPTION 'INVALID_ACTOR_CHANNEL' USING ERRCODE = '22023';
++    END IF;
++
++    IF p_delta IS NULL OR p_delta < 0 THEN
++        RAISE EXCEPTION 'NEGATIVE_DELTA' USING ERRCODE = '22023';
++    END IF;
++
++    IF p_streak_mode NOT IN ('none', 'increment', 'reset') THEN
++        RAISE EXCEPTION 'INVALID_STREAK_MODE' USING ERRCODE = '22023';
++    END IF;
++
++    -- Optional deduplication / time-window coalescing
++    IF p_dedup_key IS NOT NULL AND COALESCE(p_dedup_ttl_seconds, 0) > 0 THEN
++        IF octet_length(p_dedup_key) <> 32 THEN
++            RAISE EXCEPTION 'p_dedup_key must be 32 bytes' USING ERRCODE = '22023';
++        END IF;
++
++        DELETE FROM kb_infra.metric_dedup_ledger
++        WHERE ctid IN (
++            SELECT ctid FROM kb_infra.metric_dedup_ledger
++            WHERE expires_at <= clock_timestamp()
++            LIMIT 200
++        );
++
++        INSERT INTO kb_infra.metric_dedup_ledger (dedup_key, expires_at)
++        VALUES (p_dedup_key, clock_timestamp() + make_interval(secs => p_dedup_ttl_seconds))
++        ON CONFLICT (dedup_key) DO UPDATE
++        SET expires_at = EXCLUDED.expires_at
++        WHERE kb_infra.metric_dedup_ledger.expires_at <= clock_timestamp()
++        RETURNING kb_infra.metric_dedup_ledger.dedup_key INTO v_claimed_key;
++
++        IF v_claimed_key IS NULL THEN
++            RETURN;
++        END IF;
++    END IF;
++
++    -- Mutate counter / streak row
++    IF p_streak_mode = 'reset' THEN
++        -- Reset active streak across both human and agent_delegated rows for this metric
++        UPDATE public.user_metric_counters
++        SET current_streak = 0,
++            last_event_at = clock_timestamp(),
++            updated_at = clock_timestamp()
++        WHERE workspace_id = p_workspace_id
++          AND principal_id = p_principal_id
++          AND metric_key = p_metric_key;
++
++        INSERT INTO public.user_metric_counters (
++            workspace_id,
++            principal_id,
++            metric_key,
++            actor_channel,
++            value,
++            current_streak,
++            best_streak,
++            last_event_at,
++            updated_at
++        )
++        VALUES (
++            p_workspace_id,
++            p_principal_id,
++            p_metric_key,
++            p_actor_channel,
++            0,
++            0,
++            0,
++            clock_timestamp(),
++            clock_timestamp()
++        )
++        ON CONFLICT (workspace_id, principal_id, metric_key, actor_channel) DO NOTHING;
++        RETURN;
++    ELSIF p_streak_mode = 'increment' THEN
++        INSERT INTO public.user_metric_counters (
++            workspace_id,
++            principal_id,
++            metric_key,
++            actor_channel,
++            value,
++            current_streak,
++            best_streak,
++            last_event_at,
++            updated_at
++        )
++        VALUES (
++            p_workspace_id,
++            p_principal_id,
++            p_metric_key,
++            p_actor_channel,
++            p_delta,
++            p_delta,
++            p_delta,
++            clock_timestamp(),
++            clock_timestamp()
++        )
++        ON CONFLICT (workspace_id, principal_id, metric_key, actor_channel) DO UPDATE
++        SET value = public.user_metric_counters.value + p_delta,
++            current_streak = public.user_metric_counters.current_streak + p_delta,
++            best_streak = GREATEST(
++                public.user_metric_counters.best_streak,
++                public.user_metric_counters.current_streak + p_delta
++            ),
++            last_event_at = clock_timestamp(),
++            updated_at = clock_timestamp();
++    ELSE
++        INSERT INTO public.user_metric_counters (
++            workspace_id,
++            principal_id,
++            metric_key,
++            actor_channel,
++            value,
++            current_streak,
++            best_streak,
++            last_event_at,
++            updated_at
++        )
++        VALUES (
++            p_workspace_id,
++            p_principal_id,
++            p_metric_key,
++            p_actor_channel,
++            p_delta,
++            0,
++            0,
++            clock_timestamp(),
++            clock_timestamp()
++        )
++        ON CONFLICT (workspace_id, principal_id, metric_key, actor_channel) DO UPDATE
++        SET value = public.user_metric_counters.value + p_delta,
++            last_event_at = clock_timestamp(),
++            updated_at = clock_timestamp();
++    END IF;
++
++    -- Read back channel-specific and combined values for threshold evaluation
++    SELECT
++        COALESCE(
++            CASE
++                WHEN p_streak_mode = 'increment' THEN umc.best_streak
++                ELSE umc.value
++            END,
++            0
++        )::BIGINT
++    INTO v_channel_val
++    FROM public.user_metric_counters umc
++    WHERE umc.workspace_id = p_workspace_id
++      AND umc.principal_id = p_principal_id
++      AND umc.metric_key = p_metric_key
++      AND umc.actor_channel = p_actor_channel;
++
++    SELECT
++        COALESCE(
++            CASE
++                WHEN p_streak_mode = 'increment' THEN MAX(umc.best_streak)
++                ELSE SUM(umc.value)
++            END,
++            0
++        )::BIGINT
++    INTO v_all_val
++    FROM public.user_metric_counters umc
++    WHERE umc.workspace_id = p_workspace_id
++      AND umc.principal_id = p_principal_id
++      AND umc.metric_key = p_metric_key;
++
++    -- Unlock newly satisfied active achievement definitions atomically
++    RETURN QUERY
++    WITH eligible AS (
++        SELECT
++            ad.id AS def_id,
++            ad.slug AS def_slug,
++            ad.series_slug AS def_series_slug,
++            ad.tier AS def_tier,
++            ad.title AS def_title,
++            ad.description AS def_description,
++            ad.category AS def_category,
++            ad.rarity AS def_rarity,
++            ad.icon_asset_path AS def_icon_asset_path,
++            ad.metric_key AS def_metric_key,
++            CASE
++                WHEN ad.actor_channel = 'all' THEN v_all_val
++                ELSE v_channel_val
++            END AS eval_value,
++            ad.threshold_value AS def_threshold_value
++        FROM public.achievement_definitions ad
++        WHERE ad.is_active = TRUE
++          AND ad.metric_key = p_metric_key
++          AND (ad.actor_channel = 'all' OR ad.actor_channel = p_actor_channel)
++          AND (
++              CASE
++                  WHEN ad.actor_channel = 'all' THEN v_all_val
++                  ELSE v_channel_val
++              END
++          ) >= ad.threshold_value
++    ),
++    inserted AS (
++        INSERT INTO public.user_achievements (
++            workspace_id,
++            principal_id,
++            achievement_id,
++            unlocked_at,
++            trigger_channel,
++            transaction_ref,
++            metadata
++        )
++        SELECT
++            p_workspace_id,
++            p_principal_id,
++            e.def_id,
++            clock_timestamp(),
++            p_actor_channel,
++            p_transaction_ref,
++            COALESCE(p_metadata, '{}'::jsonb)
++        FROM eligible e
++        ON CONFLICT (workspace_id, principal_id, achievement_id) DO NOTHING
++        RETURNING
++            public.user_achievements.achievement_id AS ins_achievement_id,
++            public.user_achievements.unlocked_at AS ins_unlocked_at,
++            public.user_achievements.trigger_channel AS ins_trigger_channel
++    )
++    SELECT
++        e.def_id,
++        e.def_slug,
++        e.def_series_slug,
++        e.def_tier,
++        e.def_title,
++        e.def_description,
++        e.def_category,
++        e.def_rarity,
++        e.def_icon_asset_path,
++        e.def_metric_key,
++        e.eval_value,
++        e.def_threshold_value,
++        i.ins_unlocked_at,
++        i.ins_trigger_channel
++    FROM inserted i
++    JOIN eligible e ON e.def_id = i.ins_achievement_id
++    ORDER BY e.def_threshold_value ASC, e.def_slug ASC;
++END;
++$$;
++
++ALTER FUNCTION kb_infra.apply_metric_signal(
++    UUID, UUID, TEXT, TEXT, BIGINT, TEXT, BYTEA, INTEGER, TEXT, JSONB
++) OWNER TO kb_infra_owner;
++REVOKE ALL ON FUNCTION kb_infra.apply_metric_signal(
++    UUID, UUID, TEXT, TEXT, BIGINT, TEXT, BYTEA, INTEGER, TEXT, JSONB
++) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_infra.apply_metric_signal(
++    UUID, UUID, TEXT, TEXT, BIGINT, TEXT, BYTEA, INTEGER, TEXT, JSONB
++) TO kanban_app;
+diff --git a/database/models/principals.py b/database/models/principals.py
+index b8075b62..28a1228a 100644
+--- a/database/models/principals.py
++++ b/database/models/principals.py
+@@ -240,6 +240,15 @@ class UserPreference(Base):
+     agent_onboarding_prefs_json: Mapped[dict[str, Any]] = mapped_column(
+         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+     )
++    achievement_toast_mode: Mapped[str] = mapped_column(
++        String, nullable=False, default="all", server_default=text("'all'")
++    )
++    pinned_achievement_ids: Mapped[list[str]] = mapped_column(
++        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
++    )
++    achievement_focus_mute_until: Mapped[datetime | None] = mapped_column(
++        DateTime(timezone=True), nullable=True
++    )
+     updated_at: Mapped[datetime] = mapped_column(
+         DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+     )
+diff --git a/kanban/api/v1/achievements.py b/kanban/api/v1/achievements.py
+new file mode 100644
+index 00000000..15f164d2
+--- /dev/null
++++ b/kanban/api/v1/achievements.py
+@@ -0,0 +1,460 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""User achievements & Trophy Yard read API (KAN-590)."""
++
++from __future__ import annotations
++
++import json
++import uuid
++from collections import defaultdict
++from datetime import UTC, datetime
++from typing import Annotated, Any, Final, Literal, cast
++
++from fastapi import APIRouter, Depends
++from pydantic import BaseModel, ConfigDict, Field
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
++
++from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
++
++router = APIRouter(tags=["achievements"])
++
++AchievementRarity = Literal["common", "silver", "gold", "epic", "legendary"]
++AchievementToastMode = Literal["all", "rare_plus", "silent"]
++SeriesActorChannel = Literal["human", "agent_delegated", "all"]
++
++MAX_PINNED_ACHIEVEMENTS: Final[int] = 3
++
++_VALID_RARITIES: Final[frozenset[str]] = frozenset(
++    {"common", "silver", "gold", "epic", "legendary"}
++)
++_VALID_TOAST_MODES: Final[frozenset[str]] = frozenset({"all", "rare_plus", "silent"})
++_VALID_ACTOR_CHANNELS: Final[frozenset[str]] = frozenset({"human", "agent_delegated", "all"})
++
++RARITY_TREAT_POINTS: Final[dict[str, int]] = {
++    "common": 10,
++    "silver": 25,
++    "gold": 50,
++    "epic": 100,
++    "legendary": 250,
++}
++
++MASKED_MYSTERY_TITLE: Final[str] = "???"
++MASKED_MYSTERY_DESCRIPTION: Final[str] = (
++    "Secret Meatloaf Milestone - keep exploring Kanban to unlock!"
++)
++
++
++class AchievementTierProgress(BaseModel):
++    """Single tier entry inside a progressive 5-tier Meatloaf series."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    achievement_id: str
++    slug: str
++    tier: int
++    title: str
++    description: str
++    rarity: AchievementRarity
++    threshold_value: int
++    unlocked: bool
++    unlocked_at: str | None = None
++
++
++class SeriesProgressItem(BaseModel):
++    """Progressive 5-tier achievement series with live metric counter progress."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    series_slug: str
++    metric_key: str
++    actor_channel: SeriesActorChannel
++    category: str
++    icon_asset_path: str
++    current_value: int
++    current_streak: int
++    best_streak: int
++    highest_unlocked_tier: int
++    next_threshold: int | None = None
++    progress_pct: float
++    tiers: list[AchievementTierProgress]
++
++
++class SingleMilestoneItem(BaseModel):
++    """Single-shot or secret Meatloaf milestone card."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    achievement_id: str
++    slug: str
++    title: str
++    description: str
++    category: str
++    rarity: AchievementRarity
++    icon_asset_path: str
++    is_secret: bool
++    unlocked: bool
++    unlocked_at: str | None = None
++
++
++class AchievementsSummary(BaseModel):
++    """Aggregate Trophy Yard statistics and user celebration preferences."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    total_unlocked: int
++    total_available: int
++    treat_score: int
++    human_actions_total: int
++    agent_delegated_total: int
++    best_zero_defect_streak: int
++    achievement_toast_mode: AchievementToastMode
++    pinned_achievement_ids: list[str] = Field(default_factory=list)
++    focus_mute_until: str | None = None
++
++
++class UserAchievementsResponse(BaseModel):
++    """Canonical Trophy Yard payload returned by GET /api/v1/users/me/achievements."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    summary: AchievementsSummary
++    series_progress: list[SeriesProgressItem]
++    single_milestones: list[SingleMilestoneItem]
++
++
++def _normalize_rarity(raw: object) -> AchievementRarity:
++    val = str(raw).lower() if raw is not None else "common"
++    if val in _VALID_RARITIES:
++        return cast("AchievementRarity", val)
++    return "common"
++
++
++def _normalize_actor_channel(raw: object) -> SeriesActorChannel:
++    val = str(raw).lower() if raw is not None else "all"
++    if val in _VALID_ACTOR_CHANNELS:
++        return cast("SeriesActorChannel", val)
++    return "all"
++
++
++def _normalize_toast_mode(raw: object) -> AchievementToastMode:
++    val = str(raw).lower() if raw is not None else "all"
++    if val in _VALID_TOAST_MODES:
++        return cast("AchievementToastMode", val)
++    return "all"
++
++
++def _format_timestamp(raw: object) -> str | None:
++    if raw is None:
++        return None
++    if isinstance(raw, datetime):
++        return raw.isoformat()
++    return str(raw)
++
++
++def _parse_pinned_ids(raw: object) -> list[str]:
++    items: list[object]
++    if isinstance(raw, list):
++        items = raw
++    elif isinstance(raw, str):
++        try:
++            decoded = json.loads(raw)
++        except json.JSONDecodeError:
++            return []
++        if not isinstance(decoded, list):
++            return []
++        items = decoded
++    else:
++        return []
++
++    out: list[str] = []
++    for item in items:
++        try:
++            parsed = uuid.UUID(str(item))
++        except ValueError:
++            continue
++        out.append(str(parsed))
++        if len(out) >= MAX_PINNED_ACHIEVEMENTS:
++            break
++    return out
++
++
++def _is_series_group(rows: list[dict[str, Any]]) -> bool:
++    """Distinguish progressive multi-tier series from single-shot/secret cards."""
++    first = rows[0]
++    series_slug = first.get("series_slug")
++    if not series_slug:
++        return False
++    if len(rows) > 1:
++        return True
++    slug = str(first.get("slug", ""))
++    tier = first.get("tier")
++    criteria = first.get("criteria_rule")
++    if isinstance(criteria, dict) and criteria.get("is_series") is True:
++        return True
++    return str(series_slug) != slug or (tier is not None and int(tier) > 1)
++
++
++def _compute_series_counter(
++    metric_key: str,
++    actor_channel: SeriesActorChannel,
++    counter_map: dict[tuple[str, str], tuple[int, int, int]],
++) -> tuple[int, int, int]:
++    """Resolve (current_value, current_streak, best_streak) for a progressive series."""
++    if actor_channel in ("human", "agent_delegated"):
++        raw_val, cur_streak, best_streak = counter_map.get((metric_key, actor_channel), (0, 0, 0))
++    else:
++        h_val, h_cur, h_best = counter_map.get((metric_key, "human"), (0, 0, 0))
++        a_val, a_cur, a_best = counter_map.get((metric_key, "agent_delegated"), (0, 0, 0))
++        raw_val = h_val + a_val
++        cur_streak = max(h_cur, a_cur)
++        best_streak = max(h_best, a_best)
++
++    current_value = (
++        max(raw_val, best_streak) if metric_key == "quality.zero_defect_streak" else raw_val
++    )
++    return current_value, cur_streak, best_streak
++
++
++def _build_series_item(
++    series_slug: str,
++    group_rows: list[dict[str, Any]],
++    counter_map: dict[tuple[str, str], tuple[int, int, int]],
++    unlocked_map: dict[str, str | None],
++) -> SeriesProgressItem:
++    """Construct a SeriesProgressItem from grouped definition rows and counters."""
++    sorted_rows = sorted(group_rows, key=lambda item: int(item.get("tier") or 0))
++    lead = sorted_rows[0]
++    metric_key = str(lead.get("metric_key") or "")
++    actor_channel = _normalize_actor_channel(lead.get("actor_channel"))
++    category = str(lead.get("category") or "milestone")
++    icon_asset_path = str(lead.get("icon_asset_path") or "")
++
++    current_value, current_streak, best_streak = _compute_series_counter(
++        metric_key, actor_channel, counter_map
++    )
++
++    tiers: list[AchievementTierProgress] = []
++    highest_unlocked_tier = 0
++    next_threshold: int | None = None
++
++    for tier_row in sorted_rows:
++        tier_id = str(tier_row["id"])
++        tier_num = int(tier_row.get("tier") or 1)
++        threshold_val = int(tier_row.get("threshold_value") or 0)
++        is_unlocked = tier_id in unlocked_map
++        if is_unlocked:
++            highest_unlocked_tier = max(highest_unlocked_tier, tier_num)
++        elif next_threshold is None:
++            next_threshold = threshold_val
++
++        tiers.append(
++            AchievementTierProgress(
++                achievement_id=tier_id,
++                slug=str(tier_row["slug"]),
++                tier=tier_num,
++                title=str(tier_row["title"]),
++                description=str(tier_row["description"]),
++                rarity=_normalize_rarity(tier_row.get("rarity")),
++                threshold_value=threshold_val,
++                unlocked=is_unlocked,
++                unlocked_at=unlocked_map.get(tier_id),
++            )
++        )
++
++    if next_threshold is None:
++        progress_pct = 100.0
++    elif next_threshold > 0:
++        progress_pct = round(min(100.0, max(0.0, (current_value / next_threshold) * 100.0)), 1)
++    else:
++        progress_pct = 100.0 if highest_unlocked_tier > 0 else 0.0
++
++    return SeriesProgressItem(
++        series_slug=series_slug,
++        metric_key=metric_key,
++        actor_channel=actor_channel,
++        category=category,
++        icon_asset_path=icon_asset_path,
++        current_value=current_value,
++        current_streak=current_streak,
++        best_streak=best_streak,
++        highest_unlocked_tier=highest_unlocked_tier,
++        next_threshold=next_threshold,
++        progress_pct=progress_pct,
++        tiers=tiers,
++    )
++
++
++def _build_single_milestone(
++    row: dict[str, Any],
++    unlocked_map: dict[str, str | None],
++) -> SingleMilestoneItem:
++    """Construct a SingleMilestoneItem, masking secret metadata while locked."""
++    ach_id = str(row["id"])
++    is_secret = bool(row.get("is_secret", False))
++    is_unlocked = ach_id in unlocked_map
++    masked = is_secret and not is_unlocked
++    return SingleMilestoneItem(
++        achievement_id=ach_id,
++        slug=str(row["slug"]),
++        title=MASKED_MYSTERY_TITLE if masked else str(row["title"]),
++        description=MASKED_MYSTERY_DESCRIPTION if masked else str(row["description"]),
++        category=str(row.get("category") or "milestone"),
++        rarity=_normalize_rarity(row.get("rarity")),
++        icon_asset_path=str(row.get("icon_asset_path") or ""),
++        is_secret=is_secret,
++        unlocked=is_unlocked,
++        unlocked_at=unlocked_map.get(ach_id),
++    )
++
++
++async def _load_counter_stats(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    principal_id: uuid.UUID,
++) -> tuple[dict[tuple[str, str], tuple[int, int, int]], int, int, int]:
++    """Load per-metric counters and aggregate human, agent, and streak totals."""
++    counters_res = await session.execute(
++        text(
++            "SELECT metric_key, actor_channel, value, current_streak, best_streak "
++            "FROM public.user_metric_counters "
++            "WHERE workspace_id = :ws_id AND principal_id = :p_id"
++        ),
++        {"ws_id": workspace_id, "p_id": principal_id},
++    )
++    counter_map: dict[tuple[str, str], tuple[int, int, int]] = {}
++    human_actions_total = 0
++    agent_delegated_total = 0
++    best_zero_defect_streak = 0
++
++    for row in counters_res.mappings().all():
++        m_key = str(row["metric_key"])
++        channel = str(row["actor_channel"])
++        val = int(row["value"] or 0)
++        cur_streak = int(row["current_streak"] or 0)
++        best_streak = int(row["best_streak"] or 0)
++        counter_map[(m_key, channel)] = (val, cur_streak, best_streak)
++        if channel == "human":
++            human_actions_total += val
++        elif channel == "agent_delegated":
++            agent_delegated_total += val
++        if m_key == "quality.zero_defect_streak":
++            best_zero_defect_streak = max(best_zero_defect_streak, best_streak)
++
++    return counter_map, human_actions_total, agent_delegated_total, best_zero_defect_streak
++
++
++@router.get(
++    "/users/me/achievements",
++    response_model=UserAchievementsResponse,
++    summary="Get Current User Trophy Yard & Achievement Progress",
++    description=(
++        "Retrieve full Meatloaf achievement progress across 12 progressive 5-tier series "
++        "and 16 single-shot or secret milestones under FORCE RLS."
++    ),
++)
++async def get_my_achievements(
++    principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession, Depends(get_rls_session)],
++) -> UserAchievementsResponse:
++    """Return Trophy Yard summary, progressive series progress, and single milestones."""
++    defs_res = await session.execute(
++        text(
++            "SELECT id, slug, series_slug, tier, title, description, category, rarity, "
++            "       icon_asset_path, metric_key, actor_channel, threshold_value, "
++            "       is_secret, criteria_rule "
++            "FROM public.achievement_definitions "
++            "WHERE is_active = TRUE "
++            "ORDER BY icon_asset_path ASC, COALESCE(tier, 0) ASC, slug ASC"
++        )
++    )
++    def_rows = [dict(row) for row in defs_res.mappings().all()]
++
++    unlocked_res = await session.execute(
++        text(
++            "SELECT achievement_id, unlocked_at "
++            "FROM public.user_achievements "
++            "WHERE workspace_id = :ws_id AND principal_id = :p_id"
++        ),
++        {"ws_id": principal.workspace_id, "p_id": principal.principal_id},
++    )
++    unlocked_map: dict[str, str | None] = {
++        str(row["achievement_id"]): _format_timestamp(row["unlocked_at"])
++        for row in unlocked_res.mappings().all()
++    }
++
++    counter_map, human_total, agent_total, best_streak = await _load_counter_stats(
++        session, principal.workspace_id, principal.principal_id
++    )
++
++    pref_res = await session.execute(
++        text(
++            "SELECT achievement_toast_mode, pinned_achievement_ids, "
++            "       achievement_focus_mute_until "
++            "FROM public.user_preferences "
++            "WHERE workspace_id = :ws_id AND principal_id = :p_id"
++        ),
++        {"ws_id": principal.workspace_id, "p_id": principal.principal_id},
++    )
++    pref_row = pref_res.mappings().first()
++    toast_mode: AchievementToastMode = (
++        _normalize_toast_mode(pref_row.get("achievement_toast_mode")) if pref_row else "all"
++    )
++    pinned_ids: list[str] = (
++        _parse_pinned_ids(pref_row.get("pinned_achievement_ids")) if pref_row else []
++    )
++    raw_mute = pref_row.get("achievement_focus_mute_until") if pref_row else None
++    focus_mute_until: str | None = None
++    if isinstance(raw_mute, datetime):
++        mute_utc = (
++            raw_mute.replace(tzinfo=UTC) if raw_mute.tzinfo is None else raw_mute.astimezone(UTC)
++        )
++        if mute_utc > datetime.now(UTC):
++            focus_mute_until = _format_timestamp(mute_utc)
++
++    total_unlocked = 0
++    treat_score = 0
++    series_buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
++    single_rows: list[dict[str, Any]] = []
++
++    for row in def_rows:
++        ach_id = str(row["id"])
++        rarity = _normalize_rarity(row.get("rarity"))
++        if ach_id in unlocked_map:
++            total_unlocked += 1
++            treat_score += RARITY_TREAT_POINTS.get(rarity, 10)
++
++        s_slug = row.get("series_slug")
++        if s_slug:
++            series_buckets[str(s_slug)].append(row)
++        else:
++            single_rows.append(row)
++
++    series_progress: list[SeriesProgressItem] = []
++    for s_slug, group_rows in series_buckets.items():
++        if _is_series_group(group_rows):
++            series_progress.append(
++                _build_series_item(s_slug, group_rows, counter_map, unlocked_map)
++            )
++        else:
++            single_rows.extend(group_rows)
++
++    series_progress.sort(key=lambda item: (item.icon_asset_path, item.series_slug))
++    single_rows.sort(key=lambda item: (str(item.get("icon_asset_path") or ""), str(item["slug"])))
++    single_milestones = [_build_single_milestone(row, unlocked_map) for row in single_rows]
++
++    return UserAchievementsResponse(
++        summary=AchievementsSummary(
++            total_unlocked=total_unlocked,
++            total_available=len(def_rows),
++            treat_score=treat_score,
++            human_actions_total=human_total,
++            agent_delegated_total=agent_total,
++            best_zero_defect_streak=best_streak,
++            achievement_toast_mode=toast_mode,
++            pinned_achievement_ids=pinned_ids,
++            focus_mute_until=focus_mute_until,
++        ),
++        series_progress=series_progress,
++        single_milestones=single_milestones,
++    )
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 3e9ee5e1..1fa6e1ad 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -18,10 +18,12 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
+ from fastapi import APIRouter, Depends, Response
+ from pydantic import BaseModel, ConfigDict, Field
+ from sqlalchemy import text
++from sqlalchemy.exc import SQLAlchemyError
+ from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.responses import JSONResponse
+ 
+ from database.session import RLSContext
++from kanban.achievements.evaluator import evaluate_profile_completion
+ from kanban.api.deps import PrincipalContext, get_principal
+ from kanban.api.problems import ProblemException
+ from kanban.attachments.raster import sanitize_and_reencode_avatar
+@@ -39,6 +41,10 @@ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.storage_contracts import resolve_attachments_dir
+ 
+ if TYPE_CHECKING:
++    from collections.abc import Mapping
++
++    from sqlalchemy.engine import RowMapping
++
+     from database.session import RLSSessionFactory
+ 
+ logger = logging.getLogger(__name__)
+@@ -444,6 +450,16 @@ async def update_profile(
+                 "tz": cleaned_tz,
+             },
+         )
++        try:
++            async with session.begin_nested():
++                await evaluate_profile_completion(
++                    session,
++                    workspace_id=principal.workspace_id,
++                    principal_id=principal.principal_id,
++                    actor_channel=principal.actor_channel,
++                )
++        except SQLAlchemyError:
++            logger.debug("Skipping profile completion evaluation", exc_info=True)
+ 
+     return await build_me_response(request, principal)
+ 
+@@ -598,6 +614,16 @@ async def _process_and_store_avatar(
+                 "sha": raw_sha,
+             },
+         )
++        try:
++            async with session.begin_nested():
++                await evaluate_profile_completion(
++                    session,
++                    workspace_id=principal.workspace_id,
++                    principal_id=principal.principal_id,
++                    actor_channel=principal.actor_channel,
++                )
++        except SQLAlchemyError:
++            logger.debug("Skipping profile completion evaluation", exc_info=True)
+ 
+     return await build_me_response(request, principal)
+ 
+@@ -946,6 +972,96 @@ class AgentOnboardingPrefsPatch(BaseModel):
+     )
+ 
+ 
++AchievementToastMode = Literal["all", "rare_plus", "silent"]
++MAX_PINNED_ACHIEVEMENTS: Final[int] = 3
++_VALID_TOAST_MODES: Final[frozenset[str]] = frozenset({"all", "rare_plus", "silent"})
++
++
++def _normalize_toast_mode(raw: object) -> AchievementToastMode:
++    val = str(raw).lower() if raw is not None else "all"
++    if val in _VALID_TOAST_MODES:
++        return cast("AchievementToastMode", val)
++    return "all"
++
++
++def _parse_stored_pinned_ids(raw: object) -> list[str]:
++    items: list[object]
++    if isinstance(raw, list):
++        items = raw
++    elif isinstance(raw, str):
++        try:
++            decoded = json.loads(raw)
++        except json.JSONDecodeError:
++            return []
++        if not isinstance(decoded, list):
++            return []
++        items = decoded
++    else:
++        return []
++
++    out: list[str] = []
++    for item in items:
++        try:
++            parsed = uuid.UUID(str(item))
++        except ValueError:
++            continue
++        out.append(str(parsed))
++        if len(out) >= MAX_PINNED_ACHIEVEMENTS:
++            break
++    return out
++
++
++def _validate_pinned_achievement_uuids(raw_ids: list[str]) -> list[uuid.UUID]:
++    """Validate max count (<=3), UUID syntax, and uniqueness of pinned achievement IDs."""
++    if len(raw_ids) > MAX_PINNED_ACHIEVEMENTS:
++        raise ProblemException(
++            code="PINNED_LIMIT_EXCEEDED",
++            status=422,
++            title="Pinned Achievement Limit Exceeded",
++            detail=f"At most {MAX_PINNED_ACHIEVEMENTS} achievements may be pinned.",
++        )
++
++    parsed_uuids: list[uuid.UUID] = []
++    seen: set[uuid.UUID] = set()
++    for raw_id in raw_ids:
++        try:
++            parsed = uuid.UUID(str(raw_id))
++        except ValueError as exc:
++            raise ProblemException(
++                code="INVALID_ACHIEVEMENT_ID",
++                status=422,
++                title="Invalid Achievement ID",
++                detail=f"Achievement ID '{raw_id}' is not a valid UUID.",
++            ) from exc
++        if parsed in seen:
++            raise ProblemException(
++                code="DUPLICATE_PINNED_ACHIEVEMENT",
++                status=422,
++                title="Duplicate Pinned Achievement",
++                detail="Pinned achievement IDs must be unique.",
++            )
++        seen.add(parsed)
++        parsed_uuids.append(parsed)
++    return parsed_uuids
++
++
++def _parse_focus_mute_until(raw: object, *, now_utc: datetime | None = None) -> datetime | None:
++    """Normalize stored achievement_focus_mute_until; drop already-expired mutes."""
++    if not isinstance(raw, datetime):
++        return None
++    dt = raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw.astimezone(UTC)
++    ref = now_utc or datetime.now(UTC)
++    if dt <= ref:
++        return None
++    return dt
++
++
++def _format_focus_mute_until(dt: datetime | None) -> str | None:
++    if dt is None:
++        return None
++    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
++
++
+ class UserPreferencesResponse(BaseModel):
+     """Response containing user preferences."""
+ 
+@@ -954,6 +1070,9 @@ class UserPreferencesResponse(BaseModel):
+     principal_id: str
+     workspace_id: str
+     agent_onboarding_prefs: AgentOnboardingPrefs
++    achievement_toast_mode: AchievementToastMode = "all"
++    pinned_achievement_ids: list[str] = Field(default_factory=list)
++    focus_mute_until: str | None = None
+ 
+ 
+ class UpdateUserPreferencesRequest(BaseModel):
+@@ -967,6 +1086,9 @@ class UpdateUserPreferencesRequest(BaseModel):
+     model_strategy: Literal["quota_sipping_flash", "hybrid", "unconstrained_max"] | None = None
+     qa_rigor: Literal["standard", "strict_forensic"] | None = None
+     custom_notes: str | None = None
++    achievement_toast_mode: AchievementToastMode | None = None
++    pinned_achievement_ids: list[str] | None = None
++    focus_mute_minutes: int | None = Field(default=None, ge=0, le=1440)
+ 
+ 
+ @router.get(
+@@ -974,7 +1096,8 @@ class UpdateUserPreferencesRequest(BaseModel):
+     response_model=UserPreferencesResponse,
+     summary="Get Current User Preferences",
+     description=(
+-        "Retrieve per-user preferences including agent onboarding configuration under FORCE RLS."
++        "Retrieve per-user preferences including agent onboarding and Meatloaf achievement "
++        "settings under FORCE RLS."
+     ),
+ )
+ async def get_user_preferences(
+@@ -984,6 +1107,9 @@ async def get_user_preferences(
+     """Retrieve personal preferences for the authenticated principal."""
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     prefs_dict: dict[str, Any] = {}
++    toast_mode: AchievementToastMode = "all"
++    pinned_ids: list[str] = []
++    focus_mute_dt: datetime | None = None
+ 
+     if session_factory is not None:
+         rls_ctx = RLSContext(
+@@ -1004,11 +1130,30 @@ async def get_user_preferences(
+             if isinstance(raw_prefs, dict):
+                 prefs_dict = raw_prefs
+ 
++            try:
++                async with session.begin_nested():
++                    ach_res = await session.execute(
++                        text(
++                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
++                            "       achievement_focus_mute_until "
++                            "FROM public.user_preferences "
++                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
++                        ),
++                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
++                    )
++                    ach_row = ach_res.mappings().first()
++                    toast_mode, pinned_ids, focus_mute_dt = _parse_achievement_pref_row(ach_row)
++            except SQLAlchemyError:
++                toast_mode, pinned_ids, focus_mute_dt = ("all", [], None)
++
+     active_prefs = AgentOnboardingPrefs(**prefs_dict) if prefs_dict else AgentOnboardingPrefs()
+     return UserPreferencesResponse(
+         principal_id=str(principal.principal_id),
+         workspace_id=str(principal.workspace_id),
+         agent_onboarding_prefs=active_prefs,
++        achievement_toast_mode=toast_mode,
++        pinned_achievement_ids=pinned_ids,
++        focus_mute_until=_format_focus_mute_until(focus_mute_dt),
+     )
+ 
+ 
+@@ -1065,22 +1210,61 @@ def _merge_agent_onboarding_prefs(
+     )
+ 
+ 
++def _parse_achievement_pref_row(
++    ach_row: RowMapping | Mapping[str, object] | None,
++) -> tuple[AchievementToastMode, list[str], datetime | None]:
++    if not ach_row:
++        return "all", [], None
++    return (
++        _normalize_toast_mode(ach_row.get("achievement_toast_mode")),
++        _parse_stored_pinned_ids(ach_row.get("pinned_achievement_ids")),
++        _parse_focus_mute_until(ach_row.get("achievement_focus_mute_until")),
++    )
++
++
++def _resolve_focus_mute_until(
++    focus_mute_minutes: int | None,
++    current_mute: datetime | None,
++) -> datetime | None:
++    if focus_mute_minutes is None:
++        return current_mute
++    if focus_mute_minutes == 0:
++        return None
++    return datetime.now(UTC) + timedelta(minutes=focus_mute_minutes)
++
++
+ @router.patch(
+     "/users/me/preferences",
+     response_model=UserPreferencesResponse,
+     summary="Update Current User Preferences",
+     description=(
+-        "Update per-user preferences including agent onboarding configuration under FORCE RLS."
++        "Update per-user preferences including agent onboarding and Meatloaf achievement "
++        "settings under FORCE RLS."
+     ),
+ )
+-async def update_user_preferences(
++async def update_user_preferences(  # noqa: C901
+     body: UpdateUserPreferencesRequest,
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> UserPreferencesResponse:
+     """Update personal preferences for the authenticated principal."""
++    requested_pinned_uuids: list[uuid.UUID] | None = None
++    if body.pinned_achievement_ids is not None:
++        requested_pinned_uuids = _validate_pinned_achievement_uuids(body.pinned_achievement_ids)
++
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
++    if requested_pinned_uuids and session_factory is None:
++        raise ProblemException(
++            code="ACHIEVEMENT_NOT_UNLOCKED",
++            status=422,
++            title="Achievement Not Unlocked",
++            detail="Only achievements you have unlocked may be pinned.",
++        )
++
+     current_prefs_dict: dict[str, Any] = {}
++    current_toast_mode: AchievementToastMode = "all"
++    current_pinned_ids: list[str] = []
++    current_focus_mute_dt: datetime | None = None
+ 
+     if session_factory is not None:
+         rls_ctx = RLSContext(
+@@ -1101,10 +1285,66 @@ async def update_user_preferences(
+             if isinstance(raw_prefs, dict):
+                 current_prefs_dict = raw_prefs
+ 
++            try:
++                async with session.begin_nested():
++                    ach_res = await session.execute(
++                        text(
++                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
++                            "       achievement_focus_mute_until "
++                            "FROM public.user_preferences "
++                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
++                        ),
++                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
++                    )
++                    ach_row = ach_res.mappings().first()
++                    current_toast_mode, current_pinned_ids, current_focus_mute_dt = (
++                        _parse_achievement_pref_row(ach_row)
++                    )
++            except SQLAlchemyError:
++                current_toast_mode, current_pinned_ids, current_focus_mute_dt = ("all", [], None)
++
++            if requested_pinned_uuids:
++                owned_res = await session.execute(
++                    text(
++                        "SELECT achievement_id "
++                        "FROM public.user_achievements "
++                        "WHERE principal_id = :p_id "
++                        "  AND workspace_id = :ws_id "
++                        "  AND achievement_id = ANY(CAST(:ach_ids AS uuid[]))"
++                    ),
++                    {
++                        "p_id": principal.principal_id,
++                        "ws_id": principal.workspace_id,
++                        "ach_ids": requested_pinned_uuids,
++                    },
++                )
++                owned_ids = {row[0] for row in owned_res.fetchall()}
++                missing = [str(uid) for uid in requested_pinned_uuids if uid not in owned_ids]
++                if missing:
++                    raise ProblemException(
++                        code="ACHIEVEMENT_NOT_UNLOCKED",
++                        status=422,
++                        title="Achievement Not Unlocked",
++                        detail="Only achievements you have unlocked may be pinned.",
++                    )
++
+     active_prefs = (
+         AgentOnboardingPrefs(**current_prefs_dict) if current_prefs_dict else AgentOnboardingPrefs()
+     )
+     updated_prefs = _merge_agent_onboarding_prefs(active_prefs, body)
++    updated_toast_mode = (
++        body.achievement_toast_mode
++        if body.achievement_toast_mode is not None
++        else current_toast_mode
++    )
++    updated_pinned_ids = (
++        [str(uid) for uid in requested_pinned_uuids]
++        if requested_pinned_uuids is not None
++        else current_pinned_ids
++    )
++    updated_focus_mute_dt = _resolve_focus_mute_until(
++        body.focus_mute_minutes, current_focus_mute_dt
++    )
+ 
+     if session_factory is not None:
+         rls_ctx = RLSContext(
+@@ -1130,9 +1370,39 @@ async def update_user_preferences(
+                     "prefs_json": json.dumps(updated_prefs.model_dump()),
+                 },
+             )
++            has_achievement_patch = (
++                body.achievement_toast_mode is not None
++                or body.pinned_achievement_ids is not None
++                or body.focus_mute_minutes is not None
++            )
++            try:
++                async with session.begin_nested():
++                    await session.execute(
++                        text(
++                            "UPDATE public.user_preferences "
++                            "SET achievement_toast_mode = :toast_mode, "
++                            "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
++                            "    achievement_focus_mute_until = :focus_mute_until, "
++                            "    updated_at = clock_timestamp() "
++                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
++                        ),
++                        {
++                            "p_id": principal.principal_id,
++                            "ws_id": principal.workspace_id,
++                            "toast_mode": updated_toast_mode,
++                            "pinned_json": json.dumps(updated_pinned_ids),
++                            "focus_mute_until": updated_focus_mute_dt,
++                        },
++                    )
++            except SQLAlchemyError:
++                if has_achievement_patch:
++                    raise
+ 
+     return UserPreferencesResponse(
+         principal_id=str(principal.principal_id),
+         workspace_id=str(principal.workspace_id),
+         agent_onboarding_prefs=updated_prefs,
++        achievement_toast_mode=updated_toast_mode,
++        pinned_achievement_ids=updated_pinned_ids,
++        focus_mute_until=_format_focus_mute_until(updated_focus_mute_dt),
+     )
+diff --git a/kanban/tests/achievements/test_achievements_api.py b/kanban/tests/achievements/test_achievements_api.py
+new file mode 100644
+index 00000000..d39fe000
+--- /dev/null
++++ b/kanban/tests/achievements/test_achievements_api.py
+@@ -0,0 +1,1060 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Tests for Meatloaf Trophy Yard API & User Preferences Extensions (KAN-590)."""
++
++from __future__ import annotations
++
++import json
++import uuid
++from datetime import UTC, datetime
++from typing import TYPE_CHECKING, Any, Self
++
++import pytest
++from fastapi import FastAPI
++from sqlalchemy import text
++from sqlalchemy.exc import SQLAlchemyError
++from starlette.requests import Request
++
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1 import achievements as ach_mod
++from kanban.api.v1 import user_settings as us_mod
++from kanban.api.v1.achievements import (
++    MASKED_MYSTERY_DESCRIPTION,
++    MASKED_MYSTERY_TITLE,
++    _compute_series_counter,
++    _format_timestamp,
++    _is_series_group,
++    _normalize_actor_channel,
++    _normalize_rarity,
++    _normalize_toast_mode,
++    _parse_pinned_ids,
++)
++from kanban.api.v1.achievements import (
++    router as achievements_router,
++)
++from kanban.api.v1.user_settings import (
++    UpdateUserPreferencesRequest,
++    _parse_stored_pinned_ids,
++    update_user_preferences,
++)
++from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Awaitable, Callable
++    from pathlib import Path
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++_SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
++    (
++        "sniff-test-reader",
++        "view.full_read.any",
++        "human",
++        "reading",
++        "/assets/meatloaf/02-sniff-test-reader.webp",
++        (1, 50, 100, 500, 1500),
++    ),
++    (
++        "every-bark-heard",
++        "view.full_read.comment_thread",
++        "human",
++        "reading",
++        "/assets/meatloaf/03-every-bark-heard.webp",
++        (1, 50, 100, 500, 1000),
++    ),
++    (
++        "tidy-paws-editor",
++        "edit.object.any",
++        "human",
++        "editing",
++        "/assets/meatloaf/04-tidy-paws-editor.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "pack-architect-builder",
++        "create.object.human",
++        "human",
++        "building",
++        "/assets/meatloaf/05-pack-architect-builder.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "puppy-wrangler-commander",
++        "agent.delegated.create",
++        "agent_delegated",
++        "agentic",
++        "/assets/meatloaf/06-puppy-wrangler-commander.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "superdog-gate-dispatch",
++        "agent.delegated.transition_and_audit",
++        "agent_delegated",
++        "agentic",
++        "/assets/meatloaf/07-superdog-gate-dispatch.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "agility-champion-flow",
++        "workflow.triggered.any",
++        "all",
++        "workflow",
++        "/assets/meatloaf/08-agility-champion-flow.webp",
++        (1, 10, 50, 250, 1000),
++    ),
++    (
++        "sparkle-magnet-assist",
++        "ai.assist.accepted",
++        "human",
++        "ai",
++        "/assets/meatloaf/09-sparkle-magnet-assist.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "century-club-closer",
++        "transition.issue.completed",
++        "all",
++        "delivery",
++        "/assets/meatloaf/10-century-club-closer.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "belly-up-bliss-streak",
++        "quality.zero_defect_streak",
++        "all",
++        "quality",
++        "/assets/meatloaf/11-belly-up-bliss-streak.webp",
++        (3, 10, 25, 50, 100),
++    ),
++    (
++        "graph-weaver-linker",
++        "graph.link.created",
++        "all",
++        "graph",
++        "/assets/meatloaf/12-graph-weaver-linker.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++    (
++        "morale-officer-vibes",
++        "collab.touch.any",
++        "human",
++        "collab",
++        "/assets/meatloaf/13-morale-officer-vibes.webp",
++        (1, 25, 100, 500, 1000),
++    ),
++)
++
++_SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
++    (
++        "first-kanban-thrill",
++        "First Kanban Thrill",
++        "First card drag or board action",
++        "onboarding",
++        "common",
++        "/assets/meatloaf/01-first-kanban-thrill.webp",
++        1,
++        False,
++    ),
++    (
++        "rookie-on-the-couch",
++        "Rookie on the Couch",
++        "Complete initial profile, avatar, and timezone setup",
++        "onboarding",
++        "common",
++        "/assets/meatloaf/14-rookie-on-the-couch.webp",
++        1,
++        False,
++    ),
++    (
++        "summa-cum-doggo",
++        "Summa Cum Doggo",
++        "Configure project workflow hooks and bind a Git repository",
++        "onboarding",
++        "silver",
++        "/assets/meatloaf/15-summa-cum-doggo.webp",
++        1,
++        False,
++    ),
++    (
++        "ironclad-vault-bone",
++        "Ironclad Bone",
++        "Register a hardware WebAuthn Passkey and elevate session to AAL2",
++        "security",
++        "epic",
++        "/assets/meatloaf/16-ironclad-vault-bone.webp",
++        1,
++        False,
++    ),
++    (
++        "keyring-guardian-collar",
++        "Keyring Guardian",
++        "Mint a least-privilege project/tool-scoped MCP key",
++        "security",
++        "silver",
++        "/assets/meatloaf/17-keyring-guardian-collar.webp",
++        1,
++        False,
++    ),
++    (
++        "paste-jack-foiled",
++        "Paste-Jack Foiled!",
++        "Server sanitizer strips a hostile script, URI, or hidden payload",
++        "security",
++        "gold",
++        "/assets/meatloaf/18-paste-jack-foiled.webp",
++        1,
++        True,
++    ),
++    (
++        "snap-back-survivor",
++        "Snap-Back Survivor",
++        "Recover from a GATE_REJECTED snap-back cleanly",
++        "quality",
++        "silver",
++        "/assets/meatloaf/19-snap-back-survivor.webp",
++        1,
++        False,
++    ),
++    (
++        "backlog-sweeper-clean",
++        "Backlog Sweeper",
++        "Triage or archive >= 10 stale Backlog items in one day",
++        "triage",
++        "silver",
++        "/assets/meatloaf/20-backlog-sweeper-clean.webp",
++        10,
++        False,
++    ),
++    (
++        "cycle-finisher-ribbon",
++        "Cycle Finisher",
++        "Complete a Cycle with 100% of scoped issues finished",
++        "delivery",
++        "epic",
++        "/assets/meatloaf/21-cycle-finisher-ribbon.webp",
++        100,
++        False,
++    ),
++    (
++        "crazy-idea-hatcher",
++        "Crazy Idea Hatcher",
++        "Safely park a brainstorm item inside Crazy_Ideas",
++        "workflow",
++        "common",
++        "/assets/meatloaf/22-crazy-idea-hatcher.webp",
++        1,
++        False,
++    ),
++    (
++        "dash-hound-dispatcher",
++        "Dash-Hound Dispatcher",
++        "Bind a Module to Dash CI/CD and external resource URLs",
++        "graph",
++        "silver",
++        "/assets/meatloaf/23-dash-hound-dispatcher.webp",
++        1,
++        False,
++    ),
++    (
++        "sticky-note-alchemist",
++        "Sticky Note Alchemist",
++        "First Project Sticky synthesized into a canonical Doc",
++        "knowledge",
++        "silver",
++        "/assets/meatloaf/24-sticky-note-alchemist.webp",
++        1,
++        False,
++    ),
++    (
++        "night-vision-bully",
++        "Night-Vision Bully",
++        "Switch workspace UI into Dark Mode",
++        "ux",
++        "common",
++        "/assets/meatloaf/25-night-vision-bully.webp",
++        1,
++        False,
++    ),
++    (
++        "speed-paw-shortcuts",
++        "Speed-Paw Shortcuts",
++        "Execute 25 distinct keyboard shortcut commands",
++        "ux",
++        "silver",
++        "/assets/meatloaf/26-speed-paw-shortcuts.webp",
++        25,
++        False,
++    ),
++    (
++        "midnight-zoomies-shipper",
++        "Midnight Zoomies",
++        "Ship a ticket to Done between 00:00 and 04:00 local time",
++        "secret",
++        "gold",
++        "/assets/meatloaf/27-midnight-zoomies-shipper.webp",
++        1,
++        True,
++    ),
++    (
++        "meatloaf-nose-boop",
++        "Meatloaf Boop!",
++        "Boop Meatloaf portrait 5 times in the Profile Trophy Yard",
++        "secret",
++        "common",
++        "/assets/meatloaf/28-meatloaf-nose-boop.webp",
++        5,
++        True,
++    ),
++)
++
++_TIER_RARITIES: tuple[str, ...] = ("common", "silver", "gold", "epic", "legendary")
++
++
++async def _ensure_achievements_schema(session: AsyncSession) -> bool:
++    """Create Meatloaf tables/columns temporarily if p6_32 migration is not yet merged."""
++    exists_res = await session.execute(
++        text("SELECT to_regclass('public.achievement_definitions') IS NOT NULL")
++    )
++    if bool(exists_res.scalar_one()):
++        return False
++
++    await session.execute(
++        text(
++            """
++            CREATE TABLE public.achievement_definitions (
++                id UUID PRIMARY KEY DEFAULT uuidv7(),
++                slug TEXT NOT NULL UNIQUE,
++                series_slug TEXT NULL,
++                tier SMALLINT NULL,
++                title TEXT NOT NULL,
++                description TEXT NOT NULL,
++                category TEXT NOT NULL,
++                rarity TEXT NOT NULL CHECK (
++                    rarity IN ('common', 'silver', 'gold', 'epic', 'legendary')
++                ),
++                icon_asset_path TEXT NOT NULL,
++                metric_key TEXT NOT NULL,
++                actor_channel TEXT NOT NULL DEFAULT 'all' CHECK (
++                    actor_channel IN ('human', 'agent_delegated', 'all')
++                ),
++                threshold_value BIGINT NOT NULL DEFAULT 1,
++                is_secret BOOLEAN NOT NULL DEFAULT false,
++                criteria_rule JSONB NOT NULL DEFAULT '{}'::jsonb,
++                is_active BOOLEAN NOT NULL DEFAULT true,
++                created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++                UNIQUE (series_slug, tier)
++            )
++            """
++        )
++    )
++    await session.execute(
++        text(
++            """
++            CREATE TABLE public.user_metric_counters (
++                id UUID PRIMARY KEY DEFAULT uuidv7(),
++                workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
++                principal_id UUID NOT NULL REFERENCES public.principals(id) ON DELETE CASCADE,
++                metric_key TEXT NOT NULL,
++                actor_channel TEXT NOT NULL CHECK (
++                    actor_channel IN ('human', 'agent_delegated')
++                ),
++                value BIGINT NOT NULL DEFAULT 0,
++                current_streak BIGINT NOT NULL DEFAULT 0,
++                best_streak BIGINT NOT NULL DEFAULT 0,
++                last_event_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++                updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++                UNIQUE (workspace_id, principal_id, metric_key, actor_channel)
++            )
++            """
++        )
++    )
++    await session.execute(
++        text(
++            """
++            CREATE TABLE public.user_achievements (
++                id UUID PRIMARY KEY DEFAULT uuidv7(),
++                workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
++                principal_id UUID NOT NULL REFERENCES public.principals(id) ON DELETE CASCADE,
++                achievement_id UUID NOT NULL REFERENCES public.achievement_definitions(id)
++                    ON DELETE CASCADE,
++                unlocked_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++                trigger_channel TEXT NOT NULL DEFAULT 'human',
++                transaction_ref TEXT NULL,
++                metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
++                UNIQUE (workspace_id, principal_id, achievement_id)
++            )
++            """
++        )
++    )
++    await session.execute(
++        text(
++            """
++            ALTER TABLE public.user_preferences
++                ADD COLUMN IF NOT EXISTS achievement_toast_mode TEXT NOT NULL DEFAULT 'all'
++                    CHECK (achievement_toast_mode IN ('all', 'rare_plus', 'silent')),
++                ADD COLUMN IF NOT EXISTS pinned_achievement_ids JSONB NOT NULL DEFAULT '[]'::jsonb
++            """
++        )
++    )
++    for stmt in (
++        "ALTER TABLE public.achievement_definitions ENABLE ROW LEVEL SECURITY",
++        "ALTER TABLE public.achievement_definitions FORCE ROW LEVEL SECURITY",
++        "ALTER TABLE public.user_metric_counters ENABLE ROW LEVEL SECURITY",
++        "ALTER TABLE public.user_metric_counters FORCE ROW LEVEL SECURITY",
++        "ALTER TABLE public.user_achievements ENABLE ROW LEVEL SECURITY",
++        "ALTER TABLE public.user_achievements FORCE ROW LEVEL SECURITY",
++        (
++            "CREATE POLICY achievement_definitions_read_all "
++            "ON public.achievement_definitions FOR SELECT USING (true)"
++        ),
++        (
++            "CREATE POLICY user_metric_counters_self_select "
++            "ON public.user_metric_counters FOR SELECT "
++            "USING (workspace_id = app_current_workspace_id() "
++            "AND principal_id = app_current_principal_id())"
++        ),
++        (
++            "CREATE POLICY user_achievements_self_select "
++            "ON public.user_achievements FOR SELECT "
++            "USING (workspace_id = app_current_workspace_id() "
++            "AND principal_id = app_current_principal_id())"
++        ),
++        "GRANT SELECT ON public.achievement_definitions TO kanban_app",
++        "GRANT SELECT ON public.user_metric_counters TO kanban_app",
++        "GRANT SELECT ON public.user_achievements TO kanban_app",
++    ):
++        await session.execute(text(stmt))
++    await session.commit()
++    return True
++
++
++async def _drop_temporary_achievements_schema(session: AsyncSession) -> None:
++    for stmt in (
++        "DROP TABLE IF EXISTS public.user_achievements CASCADE",
++        "DROP TABLE IF EXISTS public.user_metric_counters CASCADE",
++        "DROP TABLE IF EXISTS public.achievement_definitions CASCADE",
++        (
++            "ALTER TABLE public.user_preferences "
++            "DROP COLUMN IF EXISTS pinned_achievement_ids, "
++            "DROP COLUMN IF EXISTS achievement_toast_mode"
++        ),
++    ):
++        await session.execute(text(stmt))
++    await session.commit()
++
++
++def _mount_achievements_route_if_needed(client: httpx.AsyncClient) -> None:
++    """Mount achievements_router before catch-all routes if not yet registered in v1."""
++    transport = getattr(client, "_transport", None)
++    app = getattr(transport, "app", None)
++    if not isinstance(app, FastAPI):
++        return
++    route_paths = {getattr(route, "path", "") for route in app.routes}
++    if "/api/v1/users/me/achievements" not in route_paths:
++        before_len = len(app.router.routes)
++        app.include_router(achievements_router, prefix="/api/v1")
++        added = app.router.routes[before_len:]
++        del app.router.routes[before_len:]
++        app.router.routes[0:0] = added
++
++
++async def _seed_catalog(session: AsyncSession) -> dict[str, uuid.UUID]:
++    """Seed all 76 achievement definitions (12x5 series + 16 singles) and return slug->UUID."""
++    slug_to_id: dict[str, uuid.UUID] = {}
++
++    for s_slug, metric_key, channel, category, icon_path, thresholds in _SERIES_SPECS:
++        for idx, threshold in enumerate(thresholds, start=1):
++            ach_id = uuid.uuid4()
++            slug = f"{s_slug}-t{idx}"
++            rarity = _TIER_RARITIES[idx - 1]
++            await session.execute(
++                text(
++                    "INSERT INTO public.achievement_definitions ("
++                    "  id, slug, series_slug, tier, title, description, category, rarity, "
++                    "  icon_asset_path, metric_key, actor_channel, threshold_value, is_secret"
++                    ") VALUES ("
++                    "  :id, :slug, :series_slug, :tier, :title, :desc, :cat, :rarity, "
++                    "  :icon, :metric_key, :channel, :threshold, FALSE"
++                    ")"
++                ),
++                {
++                    "id": ach_id,
++                    "slug": slug,
++                    "series_slug": s_slug,
++                    "tier": idx,
++                    "title": f"{s_slug.replace('-', ' ').title()} T{idx}",
++                    "desc": f"Reach {threshold} on {metric_key}",
++                    "cat": category,
++                    "rarity": rarity,
++                    "icon": icon_path,
++                    "metric_key": metric_key,
++                    "channel": channel,
++                    "threshold": threshold,
++                },
++            )
++            slug_to_id[slug] = ach_id
++
++    for slug, title, desc, category, rarity, icon_path, threshold, is_secret in _SINGLE_SPECS:
++        ach_id = uuid.uuid4()
++        await session.execute(
++            text(
++                "INSERT INTO public.achievement_definitions ("
++                "  id, slug, series_slug, tier, title, description, category, rarity, "
++                "  icon_asset_path, metric_key, actor_channel, threshold_value, is_secret"
++                ") VALUES ("
++                "  :id, :slug, NULL, NULL, :title, :desc, :cat, :rarity, "
++                "  :icon, :metric_key, 'all', :threshold, :is_secret"
++                ")"
++            ),
++            {
++                "id": ach_id,
++                "slug": slug,
++                "title": title,
++                "desc": desc,
++                "cat": category,
++                "rarity": rarity,
++                "icon": icon_path,
++                "metric_key": f"single.{slug}",
++                "threshold": threshold,
++                "is_secret": is_secret,
++            },
++        )
++        slug_to_id[slug] = ach_id
++
++    await session.commit()
++    return slug_to_id
++
++
++@pytest.fixture
++async def ach_env(api_env: ApiEnv) -> AsyncIterator[dict[str, Any]]:
++    """Provision Meatloaf schema if needed, mount router, and clean up afterward."""
++    created_temp = await _ensure_achievements_schema(api_env.seed)
++    _mount_achievements_route_if_needed(api_env.client)
++    try:
++        slug_map = await _seed_catalog(api_env.seed)
++        yield {"api_env": api_env, "slug_map": slug_map}
++    finally:
++        if created_temp:
++            await _drop_temporary_achievements_schema(api_env.seed)
++
++
++async def _seed_alice_progress(
++    api_env: ApiEnv,
++    user_id: uuid.UUID,
++    slug_map: dict[str, uuid.UUID],
++) -> str:
++    """Seed counters, unlocked achievements, and preferences for Alice."""
++    seed = api_env.seed
++    await seed.execute(
++        text(
++            "INSERT INTO public.user_metric_counters "
++            "(workspace_id, principal_id, metric_key, actor_channel, "
++            " value, current_streak, best_streak) "
++            "VALUES "
++            "(:ws, :pa, 'view.full_read.any', 'human', 75, 0, 0), "
++            "(:ws, :pa, 'agent.delegated.create', 'agent_delegated', 30, 0, 0), "
++            "(:ws, :pa, 'quality.zero_defect_streak', 'human', 0, 4, 12), "
++            "(:ws, :pa, 'quality.zero_defect_streak', 'agent_delegated', 2, 2, 5), "
++            "(:ws, :pa, 'transition.issue.completed', 'human', 1000, 0, 0)"
++        ),
++        {"ws": api_env.workspace_id, "pa": user_id},
++    )
++
++    unlocked_slugs = [
++        "sniff-test-reader-t1",
++        "sniff-test-reader-t2",
++        "century-club-closer-t1",
++        "century-club-closer-t2",
++        "century-club-closer-t3",
++        "century-club-closer-t4",
++        "century-club-closer-t5",
++        "first-kanban-thrill",
++        "paste-jack-foiled",
++    ]
++    for u_slug in unlocked_slugs:
++        await seed.execute(
++            text(
++                "INSERT INTO public.user_achievements "
++                "(workspace_id, principal_id, achievement_id, trigger_channel) "
++                "VALUES (:ws, :pa, :aid, 'human')"
++            ),
++            {"ws": api_env.workspace_id, "pa": user_id, "aid": slug_map[u_slug]},
++        )
++
++    pinned_id = str(slug_map["first-kanban-thrill"])
++    await seed.execute(
++        text(
++            "INSERT INTO public.user_preferences "
++            "(principal_id, workspace_id, achievement_toast_mode, pinned_achievement_ids) "
++            "VALUES (:pa, :ws, 'rare_plus', CAST(:pinned AS jsonb))"
++        ),
++        {"pa": user_id, "ws": api_env.workspace_id, "pinned": json.dumps([pinned_id])},
++    )
++    await seed.commit()
++    return pinned_id
++
++
++async def test_get_my_achievements_full_payload(
++    ach_env: dict[str, Any],
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify GET /api/v1/users/me/achievements shape, counters, and secret masking."""
++    api_env: ApiEnv = ach_env["api_env"]
++    slug_map: dict[str, uuid.UUID] = ach_env["slug_map"]
++
++    user_a = await make_user("trophy_alice")
++    pinned_id = await _seed_alice_progress(api_env, user_a.id, slug_map)
++
++    client_a = as_principal(user_a)
++    res_a = await client_a.get("/api/v1/users/me/achievements")
++    assert res_a.status_code == 200
++    data_a = res_a.json()
++
++    summary = data_a["summary"]
++    assert summary["total_unlocked"] == 9
++    assert summary["total_available"] == 76
++    assert summary["treat_score"] == 530
++    assert summary["human_actions_total"] == 1075
++    assert summary["agent_delegated_total"] == 32
++    assert summary["best_zero_defect_streak"] == 12
++    assert summary["achievement_toast_mode"] == "rare_plus"
++    assert summary["pinned_achievement_ids"] == [pinned_id]
++
++    assert len(data_a["series_progress"]) == 12
++    by_series = {s["series_slug"]: s for s in data_a["series_progress"]}
++
++    sniff = by_series["sniff-test-reader"]
++    assert sniff["current_value"] == 75
++    assert sniff["highest_unlocked_tier"] == 2
++    assert sniff["next_threshold"] == 100
++    assert sniff["progress_pct"] == 75.0
++    assert len(sniff["tiers"]) == 5
++    assert sniff["tiers"][0]["unlocked"] is True
++    assert sniff["tiers"][1]["unlocked"] is True
++    assert sniff["tiers"][2]["unlocked"] is False
++
++    closer = by_series["century-club-closer"]
++    assert closer["highest_unlocked_tier"] == 5
++    assert closer["next_threshold"] is None
++    assert closer["progress_pct"] == 100.0
++
++    streak_series = by_series["belly-up-bliss-streak"]
++    assert streak_series["current_value"] == 12
++    assert streak_series["best_streak"] == 12
++
++    assert len(data_a["single_milestones"]) == 16
++    by_single = {m["slug"]: m for m in data_a["single_milestones"]}
++
++    paste_jack = by_single["paste-jack-foiled"]
++    assert paste_jack["is_secret"] is True
++    assert paste_jack["unlocked"] is True
++    assert paste_jack["title"] == "Paste-Jack Foiled!"
++
++    boop = by_single["meatloaf-nose-boop"]
++    assert boop["is_secret"] is True
++    assert boop["unlocked"] is False
++    assert boop["title"] == MASKED_MYSTERY_TITLE
++    assert boop["description"] == MASKED_MYSTERY_DESCRIPTION
++
++
++async def test_get_my_achievements_rls_isolation(
++    ach_env: dict[str, Any],
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify FORCE RLS prevents user_b from reading user_a achievements or counters."""
++    api_env: ApiEnv = ach_env["api_env"]
++    slug_map: dict[str, uuid.UUID] = ach_env["slug_map"]
++
++    user_a = await make_user("trophy_rls_alice")
++    user_b = await make_user("trophy_rls_bob")
++    await _seed_alice_progress(api_env, user_a.id, slug_map)
++
++    client_b = as_principal(user_b)
++    res_b = await client_b.get("/api/v1/users/me/achievements")
++    assert res_b.status_code == 200
++    data_b = res_b.json()
++    assert data_b["summary"]["total_unlocked"] == 0
++    assert data_b["summary"]["treat_score"] == 0
++    assert data_b["summary"]["human_actions_total"] == 0
++    assert data_b["summary"]["agent_delegated_total"] == 0
++    assert data_b["summary"]["achievement_toast_mode"] == "all"
++    assert data_b["summary"]["pinned_achievement_ids"] == []
++    by_single_b = {m["slug"]: m for m in data_b["single_milestones"]}
++    assert by_single_b["paste-jack-foiled"]["title"] == MASKED_MYSTERY_TITLE
++
++
++async def test_preferences_toast_mode_and_pinned_validation(
++    ach_env: dict[str, Any],
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Validate GET/PATCH /api/v1/users/me/preferences for toast mode and pinned showcase."""
++    api_env: ApiEnv = ach_env["api_env"]
++    slug_map: dict[str, uuid.UUID] = ach_env["slug_map"]
++    seed = api_env.seed
++
++    user = await make_user("pin_user")
++    unlocked_keys = [
++        "first-kanban-thrill",
++        "rookie-on-the-couch",
++        "night-vision-bully",
++        "crazy-idea-hatcher",
++    ]
++    for key in unlocked_keys:
++        await seed.execute(
++            text(
++                "INSERT INTO public.user_achievements "
++                "(workspace_id, principal_id, achievement_id, trigger_channel) "
++                "VALUES (:ws, :pa, :aid, 'human')"
++            ),
++            {"ws": api_env.workspace_id, "pa": user.id, "aid": slug_map[key]},
++        )
++    await seed.commit()
++
++    client = as_principal(user)
++    session_id = uuid.uuid4()
++    if api_env.resolver.principal is not None:
++        api_env.resolver.principal = type(api_env.resolver.principal)(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("user",),
++            aal_level=1,
++            session_id=session_id,
++        )
++    csrf_tok = generate_csrf_token(session_id, b"\x00" * 32)
++    client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
++    headers = {CSRF_HEADER_NAME: csrf_tok}
++
++    # 1. Valid PATCH: toast mode + 3 owned pinned achievements
++    three_owned = [str(slug_map[k]) for k in unlocked_keys[:3]]
++    ok_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={
++            "achievement_toast_mode": "silent",
++            "pinned_achievement_ids": three_owned,
++        },
++        headers=headers,
++    )
++    assert ok_res.status_code == 200
++    ok_data = ok_res.json()
++    assert ok_data["achievement_toast_mode"] == "silent"
++    assert ok_data["pinned_achievement_ids"] == three_owned
++
++    # GET verifies persistence
++    get_res = await client.get("/api/v1/users/me/preferences")
++    assert get_res.status_code == 200
++    assert get_res.json()["achievement_toast_mode"] == "silent"
++    assert get_res.json()["pinned_achievement_ids"] == three_owned
++
++    # 2. >3 pinned IDs -> 422
++    four_owned = [str(slug_map[k]) for k in unlocked_keys]
++    too_many_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"pinned_achievement_ids": four_owned},
++        headers=headers,
++    )
++    assert too_many_res.status_code == 422
++    assert too_many_res.json()["code"] == "PINNED_LIMIT_EXCEEDED"
++
++    # 3. Unowned achievement UUID -> 422
++    locked_id = str(slug_map["summa-cum-doggo"])
++    unowned_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"pinned_achievement_ids": [locked_id]},
++        headers=headers,
++    )
++    assert unowned_res.status_code == 422
++    assert unowned_res.json()["code"] == "ACHIEVEMENT_NOT_UNLOCKED"
++
++    # 4. Invalid UUID string -> 422
++    bad_uuid_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"pinned_achievement_ids": ["not-a-uuid"]},
++        headers=headers,
++    )
++    assert bad_uuid_res.status_code == 422
++    assert bad_uuid_res.json()["code"] == "INVALID_ACHIEVEMENT_ID"
++
++    # 5. Duplicate UUIDs -> 422
++    dup_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"pinned_achievement_ids": [three_owned[0], three_owned[0]]},
++        headers=headers,
++    )
++    assert dup_res.status_code == 422
++    assert dup_res.json()["code"] == "DUPLICATE_PINNED_ACHIEVEMENT"
++
++    # 6. Invalid toast mode -> 422
++    bad_mode_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"achievement_toast_mode": "loud_confetti"},
++        headers=headers,
++    )
++    assert bad_mode_res.status_code == 422
++
++    # 7. Unpin all -> 200
++    clear_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"pinned_achievement_ids": [], "achievement_toast_mode": "rare_plus"},
++        headers=headers,
++    )
++    assert clear_res.status_code == 200
++    assert clear_res.json()["pinned_achievement_ids"] == []
++    assert clear_res.json()["achievement_toast_mode"] == "rare_plus"
++
++
++@pytest.mark.asyncio
++async def test_preferences_focus_mute_toggle(
++    ach_env: dict[str, Any],
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Validate focus_mute_minutes persists future mute timestamp and 0 clears it."""
++    api_env: ApiEnv = ach_env["api_env"]
++    user = await make_user("focus_mute_user")
++    client = as_principal(user)
++    session_id = uuid.uuid4()
++    if api_env.resolver.principal is not None:
++        api_env.resolver.principal = type(api_env.resolver.principal)(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("user",),
++            aal_level=1,
++            session_id=session_id,
++        )
++    csrf_tok = generate_csrf_token(session_id, b"\x00" * 32)
++    client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
++    headers = {CSRF_HEADER_NAME: csrf_tok}
++
++    mute_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"focus_mute_minutes": 60},
++        headers=headers,
++    )
++    assert mute_res.status_code == 200
++    assert mute_res.json()["focus_mute_until"] is not None
++
++    ach_muted_res = await client.get("/api/v1/users/me/achievements")
++    assert ach_muted_res.status_code == 200
++    assert ach_muted_res.json()["summary"]["focus_mute_until"] is not None
++
++    unmute_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={"focus_mute_minutes": 0},
++        headers=headers,
++    )
++    assert unmute_res.status_code == 200
++    assert unmute_res.json()["focus_mute_until"] is None
++
++
++@pytest.mark.asyncio
++async def test_profile_and_avatar_endpoints_unlock_rookie_on_the_couch(
++    ach_env: dict[str, Any],
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify PATCH /auth/me + PUT /auth/me/avatar unlock onboarding.profile_complete end-to-end."""
++    import io  # noqa: PLC0415
++
++    from PIL import Image  # noqa: PLC0415
++
++    from kanban.attachments.storage import LocalFilesystemBlobStore  # noqa: PLC0415
++
++    api_env: ApiEnv = ach_env["api_env"]
++    await api_env.seed.execute(
++        text(
++            "UPDATE public.achievement_definitions "
++            "SET metric_key = 'onboarding.profile_complete' "
++            "WHERE slug = 'rookie-on-the-couch'"
++        )
++    )
++    await api_env.seed.commit()
++    asgi_app = getattr(api_env.client._transport, "app", None)  # noqa: SLF001
++    if asgi_app is not None:
++        asgi_app.state.attachment_blob_store = LocalFilesystemBlobStore(tmp_path)
++    monkeypatch.setenv("KB_DATA_DIR", str(tmp_path))
++
++    user = await make_user("rookie_http_user")
++    client = as_principal(user)
++    session_id = uuid.uuid4()
++    if api_env.resolver.principal is not None:
++        api_env.resolver.principal = type(api_env.resolver.principal)(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("user",),
++            aal_level=1,
++            session_id=session_id,
++        )
++    csrf_tok = generate_csrf_token(session_id, b"\x00" * 32)
++    client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
++    headers = {CSRF_HEADER_NAME: csrf_tok}
++
++    # Step 1: PATCH profile display_name + timezone (no avatar yet -> still locked)
++    patch_res = await client.patch(
++        "/api/v1/auth/me",
++        json={"display_name": "Rookie Tester", "timezone": "America/New_York"},
++        headers=headers,
++    )
++    assert patch_res.status_code == 200
++
++    mid_ach = await client.get("/api/v1/users/me/achievements")
++    assert mid_ach.status_code == 200
++    rookie_mid = next(
++        m for m in mid_ach.json()["single_milestones"] if m["slug"] == "rookie-on-the-couch"
++    )
++    assert rookie_mid["unlocked"] is False
++
++    # Step 2: PUT valid PNG avatar -> unlocks rookie-on-the-couch automatically!
++    buf = io.BytesIO()
++    with Image.new("RGB", (64, 64), color=(18, 92, 168)) as img:
++        img.save(buf, format="PNG")
++    put_res = await client.put(
++        "/api/v1/auth/me/avatar",
++        content=buf.getvalue(),
++        headers={**headers, "Content-Type": "image/png", "X-Filename": "rookie.png"},
++    )
++    assert put_res.status_code == 200
++
++    final_ach = await client.get("/api/v1/users/me/achievements")
++    assert final_ach.status_code == 200
++    rookie_final = next(
++        m for m in final_ach.json()["single_milestones"] if m["slug"] == "rookie-on-the-couch"
++    )
++    assert rookie_final["unlocked"] is True
++
++
++async def test_achievements_helper_edge_cases() -> None:
++    """Cover edge-case branches in achievements and user_settings helpers."""
++    assert _normalize_rarity("UNKNOWN") == "common"
++    assert _normalize_actor_channel("INVALID") == "all"
++    assert _normalize_toast_mode("INVALID") == "all"
++    assert _format_timestamp(None) is None
++    dt = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
++    assert _format_timestamp(dt) == dt.isoformat()
++    assert _format_timestamp("2026-12-01") == "2026-12-01"
++
++    u1 = str(uuid.uuid4())
++    u2 = str(uuid.uuid4())
++    u3 = str(uuid.uuid4())
++    u4 = str(uuid.uuid4())
++    assert _parse_pinned_ids(None) == []
++    assert _parse_pinned_ids("not-json") == []
++    assert _parse_pinned_ids('{"not": "list"}') == []
++    assert _parse_pinned_ids(json.dumps(["bad", u1, u2, u3, u4])) == [u1, u2, u3]
++    assert _parse_stored_pinned_ids(None) == []
++    assert _parse_stored_pinned_ids("not-json") == []
++    assert _parse_stored_pinned_ids('{"not": "list"}') == []
++    assert _parse_stored_pinned_ids(json.dumps(["bad", u1, u2, u3, u4])) == [u1, u2, u3]
++
++    # Series vs single detection edge cases
++    assert _is_series_group([{"series_slug": None, "slug": "x"}]) is False
++    assert (
++        _is_series_group(
++            [{"series_slug": "s1", "slug": "s1", "tier": 1, "criteria_rule": {"is_series": True}}]
++        )
++        is True
++    )
++    assert (
++        _is_series_group([{"series_slug": "s1", "slug": "s1", "tier": 1, "criteria_rule": {}}])
++        is False
++    )
++
++    # Zero-threshold series item branch
++    series_zero = ach_mod._build_series_item(  # noqa: SLF001
++        "zero-series",
++        [
++            {
++                "id": uuid.uuid4(),
++                "slug": "zero-t1",
++                "series_slug": "zero-series",
++                "tier": 1,
++                "title": "Zero",
++                "description": "Desc",
++                "rarity": "common",
++                "threshold_value": 0,
++                "metric_key": "m.zero",
++                "actor_channel": "human",
++                "category": "onboarding",
++                "icon_asset_path": "/assets/meatloaf/01-first-kanban-thrill.webp",
++            }
++        ],
++        {},
++        {},
++    )
++    assert series_zero.progress_pct == 0.0
++
++    # Series counter lookup for single channel
++    assert _compute_series_counter("m", "human", {("m", "human"): (9, 1, 2)}) == (9, 1, 2)
++
++    # update_user_preferences when session_factory is None rejects non-empty pins
++    mock_app = type("MockApp", (), {"state": type("MockState", (), {"session_factory": None})()})()
++    mock_req = Request({"type": "http", "app": mock_app, "headers": []})
++    p_ctx = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        token_scopes=("user",),
++        aal_level=1,
++    )
++    with pytest.raises(ProblemException) as exc_unowned:
++        await update_user_preferences(
++            UpdateUserPreferencesRequest(pinned_achievement_ids=[u1]),
++            mock_req,
++            p_ctx,
++        )
++    assert exc_unowned.value.code == "ACHIEVEMENT_NOT_UNLOCKED"
++
++    # Error propagation when has_achievement_patch=True and DB column missing
++    class _FakeSession:
++        def __init__(self) -> None:
++            self.calls = 0
++
++        async def __aenter__(self) -> Self:
++            return self
++
++        async def __aexit__(self, *_args: object) -> None:
++            return None
++
++        def begin_nested(self) -> Self:
++            return self
++
++        async def execute(self, *_args: object, **_kwargs: object) -> object:
++            self.calls += 1
++            if self.calls in (2, 5):
++                err_msg = "missing column"
++                raise SQLAlchemyError(err_msg)
++            mappings_obj = type("M", (), {"first": staticmethod(lambda: None)})
++            return type(
++                "FakeRes",
++                (),
++                {
++                    "scalar_one_or_none": staticmethod(lambda: None),
++                    "fetchall": staticmethod(lambda: [(uuid.UUID(u1),)]),
++                    "mappings": staticmethod(mappings_obj),
++                },
++            )()
++
++    class _FakeFactory:
++        def session(self, _ctx: object) -> _FakeSession:
++            return _FakeSession()
++
++    fake_app = type(
++        "MockApp", (), {"state": type("MockState", (), {"session_factory": _FakeFactory()})()}
++    )()
++    fake_req = Request({"type": "http", "app": fake_app, "headers": []})
++    with pytest.raises(SQLAlchemyError):
++        await update_user_preferences(
++            UpdateUserPreferencesRequest(achievement_toast_mode="silent"),
++            fake_req,
++            p_ctx,
++        )
++    assert us_mod._normalize_toast_mode("bad") == "all"  # noqa: SLF001
+diff --git a/kanban/web/src/features/achievements/TrophyCard.tsx b/kanban/web/src/features/achievements/TrophyCard.tsx
+new file mode 100644
+index 00000000..d1812e2f
+--- /dev/null
++++ b/kanban/web/src/features/achievements/TrophyCard.tsx
+@@ -0,0 +1,402 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React, { useState, type JSX } from 'react';
++import { MeatloafCardFrame } from './MeatloafCardFrame';
++import type {
++  AchievementRarity,
++  SeriesActorChannel,
++  SeriesProgressItem,
++  SingleMilestoneItem,
++} from './achievementsApi';
++
++interface CommonTrophyCardProps {
++  pinnedIds: string[];
++  maxPinsReached: boolean;
++  isPinUpdating: boolean;
++  onTogglePin: (achievementId: string) => void;
++  highlightedSlug?: string | undefined;
++}
++
++export type TrophyCardProps =
++  | (CommonTrophyCardProps & {
++      kind: 'series';
++      series: SeriesProgressItem;
++    })
++  | (CommonTrophyCardProps & {
++      kind: 'single';
++      milestone: SingleMilestoneItem;
++    });
++
++const RARITY_LABELS: Readonly<Record<AchievementRarity, string>> = {
++  common: 'Common',
++  silver: 'Silver',
++  gold: 'Gold',
++  epic: 'Epic',
++  legendary: 'Legendary',
++};
++
++const CHANNEL_LABELS: Readonly<Record<SeriesActorChannel, string>> = {
++  human: 'Human',
++  agent_delegated: 'Agent Token',
++  all: 'Human + Agent',
++};
++
++function formatUnlockDate(raw: string | null): string {
++  if (!raw) return 'Locked';
++  const parsed = new Date(raw);
++  if (Number.isNaN(parsed.getTime())) {
++    return `Unlocked ${raw}`;
++  }
++  return `Unlocked ${parsed.toLocaleDateString()}`;
++}
++
++interface CardArtworkProps {
++  src: string;
++  alt: string;
++  rarity: AchievementRarity;
++  caption: string;
++  locked: boolean;
++  secretLocked: boolean;
++}
++
++function CardArtwork({
++  src,
++  alt,
++  rarity,
++  caption,
++  locked,
++  secretLocked,
++}: CardArtworkProps): JSX.Element {
++  const frameClasses = [
++    'kb-trophy-meatloaf-frame',
++    locked && !secretLocked ? 'kb-trophy-meatloaf-frame--locked' : '',
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  return (
++    <MeatloafCardFrame
++      rarity={rarity}
++      caption={caption}
++      src={src}
++      alt={secretLocked ? 'Locked secret Meatloaf badge silhouette' : alt}
++      secretLocked={secretLocked}
++      size="sm"
++      className={frameClasses}
++    />
++  );
++}
++
++function SeriesTrophyCard({
++  series,
++  pinnedIds,
++  maxPinsReached,
++  isPinUpdating,
++  onTogglePin,
++  highlightedSlug,
++}: CommonTrophyCardProps & { series: SeriesProgressItem }): JSX.Element {
++  const defaultIndex = (() => {
++    if (highlightedSlug) {
++      const matchIdx = series.tiers.findIndex((t) => t.slug === highlightedSlug);
++      if (matchIdx >= 0) return matchIdx;
++    }
++    let lastUnlocked = -1;
++    series.tiers.forEach((t, idx) => {
++      if (t.unlocked) lastUnlocked = idx;
++    });
++    return lastUnlocked >= 0 ? lastUnlocked : 0;
++  })();
++
++  const [selectedIndex, setSelectedIndex] = useState<number>(defaultIndex);
++  const clampedIndex = Math.min(Math.max(selectedIndex, 0), Math.max(series.tiers.length - 1, 0));
++  const activeTier = series.tiers[clampedIndex] ?? series.tiers[0];
++
++  if (!activeTier) {
++    return <div className="kb-trophy-card" data-testid={`series-card-${series.series_slug}`} />;
++  }
++
++  const highestUnlockedTierObj = [...series.tiers].reverse().find((t) => t.unlocked) ?? null;
++  const pinnableId = activeTier.unlocked
++    ? activeTier.achievement_id
++    : (highestUnlockedTierObj?.achievement_id ?? null);
++  const isPinned = pinnableId !== null && pinnedIds.includes(pinnableId);
++  const hasAnyUnlock = series.highest_unlocked_tier > 0;
++
++  const isHighlighted =
++    highlightedSlug !== undefined &&
++    (highlightedSlug === series.series_slug ||
++      series.tiers.some((tier) => tier.slug === highlightedSlug));
++
++  const targetThreshold = series.next_threshold ?? activeTier.threshold_value;
++  const nextLockedTier = series.tiers.find((tier) => !tier.unlocked) ?? null;
++  const remainingToNext =
++    series.next_threshold !== null ? Math.max(0, series.next_threshold - series.current_value) : 0;
++  const pctRounded = Math.round(series.progress_pct);
++  const previousEarnedTiers = series.tiers.filter(
++    (t) => t.tier < activeTier.tier && t.unlocked,
++  );
++  const currentEarnedText = activeTier.unlocked
++    ? `Tier ${String(activeTier.tier)} (${activeTier.title}) earned: ${activeTier.description}`
++    : `Tier ${String(activeTier.tier)} (${activeTier.title}) goal: ${activeTier.description}`;
++  const previousEarnedText =
++    previousEarnedTiers.length > 0
++      ? `Previously earned: ${previousEarnedTiers
++          .map((t) => `T${String(t.tier)} ${t.title} (${t.description})`)
++          .join('; ')}`
++      : activeTier.tier > 1
++        ? 'Previously earned: Complete earlier tiers first'
++        : 'Previously earned: Starting tier';
++  const hoverTitle = `${currentEarnedText} | ${previousEarnedText}`;
++
++  return (
++    <article
++      id={series.series_slug}
++      data-testid={`series-card-${series.series_slug}`}
++      className={[
++        'kb-trophy-card',
++        `kb-trophy-card--rarity-${activeTier.rarity}`,
++        hasAnyUnlock ? 'kb-trophy-card--unlocked' : 'kb-trophy-card--locked',
++        isHighlighted ? 'kb-trophy-card--highlighted' : '',
++      ]
++        .filter(Boolean)
++        .join(' ')}
++    >
++      {series.tiers.map((tier) => (
++        <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
++      ))}
++
++      <div className="kb-trophy-hover-zone" tabIndex={0} title={hoverTitle}>
++        <div className="kb-trophy-card-top">
++          <CardArtwork
++            src={series.icon_asset_path}
++            alt={activeTier.title}
++            rarity={activeTier.rarity}
++            caption={`Tier ${String(activeTier.tier)}`}
++            locked={!activeTier.unlocked}
++            secretLocked={false}
++          />
++          <div className="kb-trophy-header-info">
++            <div className="kb-trophy-badges-row">
++              <span className={`kb-rarity-pill kb-rarity-pill--${activeTier.rarity}`}>
++                {RARITY_LABELS[activeTier.rarity]}
++              </span>
++              <span className="kb-channel-pill">{CHANNEL_LABELS[series.actor_channel]}</span>
++            </div>
++            <h3 className="kb-trophy-title">{activeTier.title}</h3>
++            <p className="kb-trophy-desc">{activeTier.description}</p>
++          </div>
++        </div>
++
++        <div
++          className="kb-trophy-hover-tooltip"
++          role="tooltip"
++          data-testid="trophy-hover-tooltip"
++        >
++          <span className="kb-trophy-tooltip-heading">{currentEarnedText}</span>
++          <span className="kb-trophy-tooltip-prev">{previousEarnedText}</span>
++        </div>
++      </div>
++
++      <div
++        className="kb-tier-pips"
++        role="group"
++        aria-label={`${series.series_slug} tiers`}
++        data-testid={`tier-pips-${series.series_slug}`}
++      >
++        {series.tiers.map((tier, idx) => {
++          const isSelected = idx === clampedIndex;
++          return (
++            <button
++              key={tier.achievement_id}
++              type="button"
++              data-testid={`tier-pip-${series.series_slug}-${String(tier.tier)}`}
++              aria-pressed={isSelected}
++              title={`Tier ${String(tier.tier)}: ${tier.title} (${tier.threshold_value.toLocaleString()})`}
++              className={[
++                'kb-tier-pip',
++                tier.unlocked ? 'kb-tier-pip--unlocked' : '',
++                isSelected ? 'kb-tier-pip--selected' : '',
++              ]
++                .filter(Boolean)
++                .join(' ')}
++              onClick={() => {
++                setSelectedIndex(idx);
++              }}
++            >
++              T{String(tier.tier)}
++            </button>
++          );
++        })}
++      </div>
++
++      <div className="kb-trophy-progress-wrap">
++        <div className="kb-trophy-progress-labels">
++          <span>
++            {series.current_value.toLocaleString()} / {targetThreshold.toLocaleString()}
++          </span>
++          <span data-testid={`series-remaining-${series.series_slug}`}>
++            {nextLockedTier !== null && series.next_threshold !== null
++              ? `${remainingToNext.toLocaleString()} more (${String(pctRounded)}%)`
++              : `${String(pctRounded)}%`}
++          </span>
++        </div>
++        <progress
++          className="kb-trophy-progress"
++          value={series.progress_pct}
++          max={100}
++          aria-label={`${activeTier.title} progress`}
++        />
++      </div>
++
++      <div className="kb-trophy-card-footer">
++        <span className="kb-trophy-unlock-meta">
++          {activeTier.unlocked
++            ? formatUnlockDate(activeTier.unlocked_at)
++            : `Target: ${activeTier.threshold_value.toLocaleString()}`}
++          {series.best_streak > 0 ? ` | Best streak: ${String(series.best_streak)}` : ''}
++        </span>
++        <button
++          type="button"
++          data-testid={`pin-toggle-${series.series_slug}`}
++          className={`kb-trophy-pin-btn ${isPinned ? 'kb-trophy-pin-btn--pinned' : ''}`}
++          aria-pressed={isPinned}
++          disabled={pinnableId === null || (!isPinned && maxPinsReached) || isPinUpdating}
++          title={
++            pinnableId === null
++              ? 'Unlock at least one tier to pin'
++              : !isPinned && maxPinsReached
++                ? 'Unpin a showcase badge first (max 3)'
++                : isPinned
++                  ? 'Remove from showcase'
++                  : 'Pin to showcase'
++          }
++          onClick={() => {
++            if (pinnableId !== null) {
++              onTogglePin(pinnableId);
++            }
++          }}
++        >
++          {isPinned ? 'Pinned' : 'Pin'}
++        </button>
++      </div>
++    </article>
++  );
++}
++
++function SingleMilestoneCard({
++  milestone,
++  pinnedIds,
++  maxPinsReached,
++  isPinUpdating,
++  onTogglePin,
++  highlightedSlug,
++}: CommonTrophyCardProps & { milestone: SingleMilestoneItem }): JSX.Element {
++  const isPinned = pinnedIds.includes(milestone.achievement_id);
++  const secretLocked = milestone.is_secret && !milestone.unlocked;
++  const isHighlighted = highlightedSlug !== undefined && highlightedSlug === milestone.slug;
++  const currentEarnedText = secretLocked
++    ? 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!'
++    : milestone.unlocked
++      ? `${milestone.title} earned: ${milestone.description}`
++      : `${milestone.title} goal: ${milestone.description}`;
++
++  return (
++    <article
++      id={milestone.slug}
++      data-testid={`milestone-card-${milestone.slug}`}
++      className={[
++        'kb-trophy-card',
++        `kb-trophy-card--rarity-${milestone.rarity}`,
++        milestone.unlocked ? 'kb-trophy-card--unlocked' : 'kb-trophy-card--locked',
++        isHighlighted ? 'kb-trophy-card--highlighted' : '',
++      ]
++        .filter(Boolean)
++        .join(' ')}
++    >
++      <div className="kb-trophy-hover-zone" tabIndex={0} title={currentEarnedText}>
++        <div className="kb-trophy-card-top">
++          <CardArtwork
++            src={milestone.icon_asset_path}
++            alt={milestone.title}
++            rarity={milestone.rarity}
++            caption={secretLocked ? 'Secret' : RARITY_LABELS[milestone.rarity]}
++            locked={!milestone.unlocked}
++            secretLocked={secretLocked}
++          />
++          <div className="kb-trophy-header-info">
++            <div className="kb-trophy-badges-row">
++              <span className={`kb-rarity-pill kb-rarity-pill--${milestone.rarity}`}>
++                {RARITY_LABELS[milestone.rarity]}
++              </span>
++              {milestone.is_secret && <span className="kb-channel-pill">Secret</span>}
++            </div>
++            <h3 className="kb-trophy-title">{milestone.title}</h3>
++            <p className="kb-trophy-desc">{milestone.description}</p>
++          </div>
++        </div>
++
++        <div
++          className="kb-trophy-hover-tooltip"
++          role="tooltip"
++          data-testid="trophy-hover-tooltip"
++        >
++          <span className="kb-trophy-tooltip-heading">{currentEarnedText}</span>
++        </div>
++      </div>
++
++      <div className="kb-trophy-card-footer">
++        <span className="kb-trophy-unlock-meta">
++          {milestone.unlocked ? formatUnlockDate(milestone.unlocked_at) : 'Locked'}
++        </span>
++        <button
++          type="button"
++          data-testid={`pin-toggle-${milestone.slug}`}
++          className={`kb-trophy-pin-btn ${isPinned ? 'kb-trophy-pin-btn--pinned' : ''}`}
++          aria-pressed={isPinned}
++          disabled={!milestone.unlocked || (!isPinned && maxPinsReached) || isPinUpdating}
++          title={
++            !milestone.unlocked
++              ? 'Unlock this milestone to pin it'
++              : !isPinned && maxPinsReached
++                ? 'Unpin a showcase badge first (max 3)'
++                : isPinned
++                  ? 'Remove from showcase'
++                  : 'Pin to showcase'
++          }
++          onClick={() => {
++            onTogglePin(milestone.achievement_id);
++          }}
++        >
++          {isPinned ? 'Pinned' : 'Pin'}
++        </button>
++      </div>
++    </article>
++  );
++}
++
++export function TrophyCard(props: TrophyCardProps): JSX.Element {
++  if (props.kind === 'series') {
++    return (
++      <SeriesTrophyCard
++        series={props.series}
++        pinnedIds={props.pinnedIds}
++        maxPinsReached={props.maxPinsReached}
++        isPinUpdating={props.isPinUpdating}
++        onTogglePin={props.onTogglePin}
++        highlightedSlug={props.highlightedSlug}
++      />
++    );
++  }
++
++  return (
++    <SingleMilestoneCard
++      milestone={props.milestone}
++      pinnedIds={props.pinnedIds}
++      maxPinsReached={props.maxPinsReached}
++      isPinUpdating={props.isPinUpdating}
++      onTogglePin={props.onTogglePin}
++      highlightedSlug={props.highlightedSlug}
++    />
++  );
++}
+diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
+new file mode 100644
+index 00000000..e9a21b62
+--- /dev/null
++++ b/kanban/web/src/features/achievements/TrophyYard.css
+@@ -0,0 +1,878 @@
++/* Copyright 2026 Kanban Platform Contributors */
++/* Apache-2.0 License. See LICENSE for details. */
++
++/* Personal Settings Top Tab Strip */
++.kb-personal-tabs {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.5rem;
++  border-bottom: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e5e7eb));
++  margin-bottom: var(--section-gap, 32px);
++}
++
++.kb-personal-tab {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  padding: 0.65rem 1.1rem;
++  background: transparent;
++  border: none;
++  border-bottom: 2px solid transparent;
++  cursor: pointer;
++  font-size: 0.95rem;
++  font-weight: 500;
++  color: var(--kb-color-text-secondary, var(--fg-secondary, #4b5563));
++  transition: color 0.15s ease, border-color 0.15s ease;
++}
++
++.kb-personal-tab:hover {
++  color: var(--kb-color-text-primary, var(--fg-primary, #111827));
++}
++
++.kb-personal-tab--active {
++  color: var(--accent-primary, #1d4ed8);
++  border-bottom-color: var(--accent-primary, #1d4ed8);
++  font-weight: 600;
++}
++
++[data-theme='dark'] .kb-personal-tab--active {
++  color: #60a5fa;
++  border-bottom-color: #60a5fa;
++}
++
++/* Trophy Yard Root Layout */
++.kb-trophy-yard {
++  display: flex;
++  flex-direction: column;
++  gap: var(--section-gap, 32px);
++}
++
++/* Meatloaf Trainer Card Hero */
++.kb-trainer-card {
++  background-color: var(--bg-surface);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-lg, 12px);
++  padding: 24px 28px;
++  display: flex;
++  flex-direction: column;
++  gap: 24px;
++}
++
++.kb-trainer-hero-top {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 24px;
++  align-items: center;
++  justify-content: space-between;
++}
++
++.kb-trainer-identity {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 20px;
++  min-width: 0;
++  flex: 1 1 280px;
++}
++
++.kb-trophy-silent-dot {
++  display: inline-block;
++  width: 8px;
++  height: 8px;
++  border-radius: 999px;
++  background-color: #f59e0b;
++  box-shadow: 0 0 0 2px var(--bg-surface, #ffffff);
++}
++
++.kb-meatloaf-boop-btn {
++  position: relative;
++  width: 96px;
++  height: 96px;
++  flex-shrink: 0;
++  padding: 4px;
++  border-radius: 18px;
++  border: 2px solid #e09f3e;
++  background: linear-gradient(145deg, rgba(224, 159, 62, 0.14), rgba(242, 183, 5, 0.08));
++  cursor: pointer;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  transition: transform 0.14s ease, box-shadow 0.14s ease;
++}
++
++.kb-meatloaf-boop-btn:hover {
++  transform: translateY(-2px) scale(1.03);
++  box-shadow: 0 8px 20px rgba(224, 159, 62, 0.22);
++}
++
++.kb-meatloaf-boop-btn:active {
++  transform: scale(0.95);
++}
++
++.kb-meatloaf-boop-img {
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  border-radius: 12px;
++  display: block;
++}
++
++.kb-meatloaf-boop-badge {
++  position: absolute;
++  bottom: -8px;
++  left: 50%;
++  transform: translateX(-50%);
++  padding: 2px 8px;
++  border-radius: 999px;
++  background-color: var(--fg-primary);
++  color: var(--bg-surface);
++  font-size: 0.7rem;
++  font-weight: 700;
++  white-space: nowrap;
++  letter-spacing: 0.02em;
++}
++
++.kb-trainer-meta {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  min-width: 0;
++}
++
++.kb-trainer-eyebrow {
++  font-size: 0.75rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  letter-spacing: 0.06em;
++  color: var(--fg-secondary);
++}
++
++.kb-trainer-heading {
++  margin: 0;
++  font-size: 1.35rem;
++  font-weight: 700;
++  color: var(--fg-primary);
++}
++
++.kb-trainer-subcopy {
++  margin: 0;
++  font-size: var(--text-sm, 0.875rem);
++  color: var(--fg-secondary);
++}
++
++.kb-trainer-stats-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.kb-trainer-stat-pill {
++  background-color: var(--bg-canvas);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 8px);
++  padding: 12px 14px;
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++}
++
++.kb-trainer-stat-value {
++  font-size: 1.25rem;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++  color: var(--fg-primary);
++}
++
++.kb-trainer-stat-label {
++  font-size: 0.75rem;
++  font-weight: 600;
++  text-transform: uppercase;
++  letter-spacing: 0.04em;
++  color: var(--fg-secondary);
++}
++
++/* Toast Mode & Pinned Showcase Row */
++.kb-trainer-controls-grid {
++  display: grid;
++  grid-template-columns: 1fr;
++  gap: 20px;
++  padding-top: 16px;
++  border-top: 1px solid var(--border-subtle);
++}
++
++.kb-toast-mode-block,
++.kb-pinned-showcase-block {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  min-width: 0;
++}
++
++.kb-block-label {
++  font-size: 0.78rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  letter-spacing: 0.05em;
++  color: var(--fg-secondary);
++}
++
++.kb-toast-mode-group {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.kb-toast-mode-btn {
++  padding: 8px 12px;
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--border-subtle);
++  background-color: var(--bg-canvas);
++  color: var(--fg-primary);
++  font-size: 0.85rem;
++  font-weight: 500;
++  cursor: pointer;
++  transition: border-color 0.15s ease, background-color 0.15s ease;
++}
++
++.kb-toast-mode-btn:hover:not(:disabled) {
++  background-color: var(--bg-hover);
++}
++
++.kb-toast-mode-btn--active {
++  border-color: var(--accent-primary);
++  background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.1));
++  color: var(--accent-primary);
++  font-weight: 600;
++}
++
++[data-theme='dark'] .kb-toast-mode-btn--active {
++  color: #93c5fd;
++  border-color: #60a5fa;
++}
++
++.kb-pinned-slots {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 10px;
++}
++
++@media (max-width: 840px) {
++  .kb-pinned-slots {
++    grid-template-columns: 1fr;
++  }
++}
++
++.kb-pinned-slot {
++  border-radius: var(--radius-md, 8px);
++  border: 1px dashed var(--border-strong);
++  background-color: var(--bg-canvas);
++  padding: 10px;
++  min-height: 76px;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  min-width: 0;
++}
++
++.kb-pinned-slot--filled {
++  border-style: solid;
++  border-width: 2px;
++  border-color: var(--border-subtle);
++  background-color: var(--bg-surface-raised, var(--bg-surface));
++}
++
++.kb-pinned-slot--common {
++  border-color: #e09f3e;
++}
++
++.kb-pinned-slot--silver {
++  border-color: #b8c4cc;
++}
++
++.kb-pinned-slot--gold {
++  border-color: #f2b705;
++}
++
++.kb-pinned-slot--epic {
++  border-color: #2eae6d;
++}
++
++.kb-pinned-slot--legendary {
++  border-color: #8a4fff;
++}
++
++.kb-pinned-slot-thumb {
++  width: 44px;
++  height: 44px;
++  border-radius: 8px;
++  object-fit: cover;
++  flex-shrink: 0;
++}
++
++.kb-pinned-slot-info {
++  flex: 1;
++  min-width: 0;
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++}
++
++.kb-pinned-slot-title {
++  font-size: 0.82rem;
++  font-weight: 600;
++  color: var(--fg-primary);
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.kb-pinned-slot-rarity {
++  font-size: 0.7rem;
++  text-transform: uppercase;
++  font-weight: 700;
++  letter-spacing: 0.04em;
++  color: var(--fg-secondary);
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.kb-pinned-slot-empty {
++  font-size: 0.78rem;
++  color: var(--fg-muted);
++  text-align: center;
++  width: 100%;
++}
++
++.kb-pinned-unpin-btn {
++  border: 1px solid var(--border-subtle);
++  background: transparent;
++  color: var(--fg-secondary);
++  border-radius: 6px;
++  width: 26px;
++  height: 26px;
++  cursor: pointer;
++  flex-shrink: 0;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  font-size: 0.85rem;
++}
++
++.kb-pinned-unpin-btn:hover:not(:disabled) {
++  background-color: var(--danger-bg);
++  color: var(--danger-fg);
++  border-color: var(--danger-fg);
++}
++
++/* Filter Toolbar */
++.kb-trophy-filters {
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++}
++
++.kb-filter-row {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  align-items: center;
++}
++
++.kb-filter-chip {
++  padding: 6px 12px;
++  border-radius: 999px;
++  border: 1px solid var(--border-subtle);
++  background-color: var(--bg-surface);
++  color: var(--fg-secondary);
++  font-size: 0.82rem;
++  font-weight: 500;
++  cursor: pointer;
++  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
++}
++
++.kb-filter-chip:hover {
++  background-color: var(--bg-hover);
++  color: var(--fg-primary);
++}
++
++.kb-filter-chip--active {
++  background-color: var(--accent-primary);
++  border-color: var(--accent-primary);
++  color: var(--accent-primary-fg);
++  font-weight: 600;
++}
++
++/* Sections & Grid */
++.kb-trophy-section {
++  display: flex;
++  flex-direction: column;
++  gap: 16px;
++}
++
++.kb-trophy-section-header {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++}
++
++.kb-trophy-section-title {
++  margin: 0;
++  font-size: 1.15rem;
++  font-weight: 700;
++  color: var(--fg-primary);
++}
++
++.kb-trophy-section-count {
++  font-size: 0.85rem;
++  color: var(--fg-secondary);
++}
++
++.kb-trophy-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
++  gap: 18px;
++}
++
++/* Trophy Card */
++.kb-trophy-card {
++  position: relative;
++  background-color: var(--bg-surface);
++  border: 2px solid var(--border-subtle);
++  border-radius: var(--radius-lg, 12px);
++  padding: 18px;
++  display: flex;
++  flex-direction: column;
++  gap: 14px;
++  transition: border-color 0.18s ease, box-shadow 0.18s ease;
++}
++
++.kb-trophy-card--rarity-common {
++  border-color: #e09f3e;
++}
++
++.kb-trophy-card--rarity-silver {
++  border-color: #b8c4cc;
++}
++
++.kb-trophy-card--rarity-gold {
++  border-color: #f2b705;
++}
++
++.kb-trophy-card--rarity-epic {
++  border-color: #2eae6d;
++}
++
++.kb-trophy-card--rarity-legendary {
++  border-color: #8a4fff;
++}
++
++.kb-trophy-card--unlocked {
++  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
++}
++
++.kb-trophy-card--locked {
++  opacity: 0.92;
++}
++
++.kb-trophy-card--highlighted {
++  box-shadow: 0 0 0 3px var(--focus-ring);
++}
++
++/* Hover & Focus-Within Cumulative Tier Tooltip */
++.kb-trophy-hover-zone {
++  position: relative;
++  outline: none;
++}
++
++.kb-trophy-hover-tooltip {
++  position: absolute;
++  left: 0;
++  right: 0;
++  top: calc(100% + 6px);
++  z-index: 30;
++  padding: 10px 12px;
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--border-strong);
++  background-color: var(--bg-surface-raised, var(--bg-surface));
++  color: var(--fg-primary);
++  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
++  font-size: 0.78rem;
++  line-height: 1.45;
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  opacity: 0;
++  visibility: hidden;
++  pointer-events: none;
++  transform: translateY(-4px);
++  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
++}
++
++.kb-trophy-card:hover .kb-trophy-hover-tooltip,
++.kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++  opacity: 1;
++  visibility: visible;
++  transform: translateY(0);
++}
++
++.kb-trophy-tooltip-heading {
++  font-weight: 700;
++  color: var(--fg-primary);
++}
++
++.kb-trophy-tooltip-prev {
++  color: var(--fg-secondary);
++  border-top: 1px solid var(--border-subtle);
++  padding-top: 6px;
++}
++
++.kb-trophy-card-top {
++  display: flex;
++  gap: 14px;
++  align-items: flex-start;
++}
++
++/* Chamfered Artwork Frame integration for TrophyCard */
++.kb-trophy-meatloaf-frame {
++  max-width: 108px;
++  flex-shrink: 0;
++}
++
++.kb-trophy-meatloaf-frame--locked .meatloaf-card__image {
++  filter: grayscale(0.75) opacity(0.68);
++}
++
++/* Chamfered Artwork Frame (CSP-safe pure CSS, aligned with MeatloafCardFrame) */
++.kb-trophy-frame {
++  position: relative;
++  width: 84px;
++  height: 84px;
++  flex-shrink: 0;
++  padding: 4px;
++  border-radius: 10px;
++  background-color: var(--bg-canvas);
++  border: 2px solid var(--border-subtle);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  overflow: hidden;
++}
++
++.kb-trophy-frame--common {
++  border-color: #e09f3e;
++}
++
++.kb-trophy-frame--silver {
++  border-color: #b8c4cc;
++}
++
++.kb-trophy-frame--gold {
++  border-color: #f2b705;
++}
++
++.kb-trophy-frame--epic {
++  border-color: #2eae6d;
++}
++
++.kb-trophy-frame--legendary {
++  border-color: #8a4fff;
++}
++
++.kb-trophy-frame-img {
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  border-radius: 6px;
++  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%, 0 10px);
++  display: block;
++}
++
++.kb-trophy-frame--locked .kb-trophy-frame-img {
++  filter: grayscale(0.75) opacity(0.65);
++}
++
++.kb-trophy-frame--secret-locked .kb-trophy-frame-img {
++  filter: brightness(0.12) contrast(1.2) blur(1px);
++}
++
++.kb-trophy-frame-nameplate {
++  position: absolute;
++  bottom: 3px;
++  left: 50%;
++  transform: translateX(-50%);
++  max-width: 90%;
++  padding: 1px 6px;
++  border-radius: 999px;
++  background-color: rgba(17, 24, 39, 0.88);
++  color: #f9fafb;
++  font-size: 0.56rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  letter-spacing: 0.05em;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.kb-trophy-header-info {
++  flex: 1;
++  min-width: 0;
++  display: flex;
++  flex-direction: column;
++  gap: 5px;
++}
++
++.kb-trophy-badges-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 6px;
++}
++
++.kb-rarity-pill {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 8px;
++  border-radius: 999px;
++  font-size: 0.7rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  letter-spacing: 0.04em;
++  border: 1px solid transparent;
++}
++
++.kb-rarity-pill--common {
++  background-color: rgba(224, 159, 62, 0.16);
++  color: #9a5b08;
++  border-color: rgba(224, 159, 62, 0.45);
++}
++
++.kb-rarity-pill--silver {
++  background-color: rgba(184, 196, 204, 0.22);
++  color: #334155;
++  border-color: rgba(148, 163, 184, 0.5);
++}
++
++.kb-rarity-pill--gold {
++  background-color: rgba(242, 183, 5, 0.18);
++  color: #854d0e;
++  border-color: rgba(242, 183, 5, 0.5);
++}
++
++.kb-rarity-pill--epic {
++  background-color: rgba(46, 174, 109, 0.16);
++  color: #065f46;
++  border-color: rgba(46, 174, 109, 0.45);
++}
++
++.kb-rarity-pill--legendary {
++  background-color: rgba(138, 79, 255, 0.16);
++  color: #5b21b6;
++  border-color: rgba(138, 79, 255, 0.45);
++}
++
++[data-theme='dark'] .kb-rarity-pill--common {
++  color: #fbbf24;
++}
++
++[data-theme='dark'] .kb-rarity-pill--silver {
++  color: #e2e8f0;
++}
++
++[data-theme='dark'] .kb-rarity-pill--gold {
++  color: #fde047;
++}
++
++[data-theme='dark'] .kb-rarity-pill--epic {
++  color: #6ee7b7;
++}
++
++[data-theme='dark'] .kb-rarity-pill--legendary {
++  color: #ddd6fe;
++}
++
++.kb-channel-pill {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 7px;
++  border-radius: 999px;
++  font-size: 0.7rem;
++  font-weight: 600;
++  background-color: var(--bg-canvas);
++  color: var(--fg-secondary);
++  border: 1px solid var(--border-subtle);
++}
++
++.kb-trophy-title {
++  margin: 0;
++  font-size: 1rem;
++  font-weight: 700;
++  color: var(--fg-primary);
++  line-height: 1.3;
++}
++
++.kb-trophy-desc {
++  margin: 0;
++  font-size: 0.84rem;
++  color: var(--fg-secondary);
++  line-height: 1.45;
++}
++
++/* 5-Pip Tier Switcher */
++.kb-tier-pips {
++  display: flex;
++  gap: 6px;
++  align-items: center;
++}
++
++.kb-tier-pip {
++  flex: 1;
++  height: 28px;
++  border-radius: 6px;
++  border: 1px solid var(--border-subtle);
++  background-color: var(--bg-canvas);
++  color: var(--fg-secondary);
++  font-size: 0.75rem;
++  font-weight: 700;
++  cursor: pointer;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  transition: border-color 0.15s ease, background-color 0.15s ease;
++}
++
++.kb-tier-pip--unlocked {
++  background-color: var(--bg-success-subtle, rgba(16, 185, 129, 0.14));
++  border-color: var(--ok-fg, #047857);
++  color: var(--ok-fg, #047857);
++}
++
++.kb-tier-pip--selected {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 1px;
++  color: var(--fg-primary);
++}
++
++/* Native Progress Bar (Zero inline styles) */
++.kb-trophy-progress-wrap {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++.kb-trophy-progress-labels {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  font-size: 0.78rem;
++  font-weight: 600;
++  font-variant-numeric: tabular-nums;
++  color: var(--fg-secondary);
++}
++
++.kb-trophy-progress {
++  width: 100%;
++  height: 8px;
++  border-radius: 999px;
++  overflow: hidden;
++  border: none;
++  appearance: none;
++  -webkit-appearance: none;
++  background-color: var(--bg-canvas);
++}
++
++.kb-trophy-progress::-webkit-progress-bar {
++  background-color: var(--bg-canvas);
++  border-radius: 999px;
++}
++
++.kb-trophy-progress::-webkit-progress-value {
++  background-color: var(--accent-primary);
++  border-radius: 999px;
++}
++
++.kb-trophy-progress::-moz-progress-bar {
++  background-color: var(--accent-primary);
++  border-radius: 999px;
++}
++
++/* Footer row on card */
++.kb-trophy-card-footer {
++  margin-top: auto;
++  padding-top: 10px;
++  border-top: 1px solid var(--border-subtle);
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++}
++
++.kb-trophy-unlock-meta {
++  font-size: 0.76rem;
++  color: var(--fg-secondary);
++}
++
++.kb-trophy-pin-btn {
++  padding: 5px 10px;
++  border-radius: 6px;
++  border: 1px solid var(--border-subtle);
++  background-color: var(--bg-canvas);
++  color: var(--fg-primary);
++  font-size: 0.78rem;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.kb-trophy-pin-btn:hover:not(:disabled) {
++  background-color: var(--bg-hover);
++}
++
++.kb-trophy-pin-btn--pinned {
++  background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.12));
++  border-color: var(--accent-primary);
++  color: var(--accent-primary);
++}
++
++[data-theme='dark'] .kb-trophy-pin-btn--pinned {
++  color: #93c5fd;
++  border-color: #60a5fa;
++}
++
++.kb-trophy-pin-btn:disabled {
++  opacity: 0.48;
++  cursor: not-allowed;
++}
++
++.kb-trophy-empty-state {
++  padding: 28px;
++  border: 1px dashed var(--border-strong);
++  border-radius: var(--radius-lg, 12px);
++  background-color: var(--bg-surface);
++  text-align: center;
++  color: var(--fg-secondary);
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: 12px;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .kb-meatloaf-boop-btn,
++  .kb-trophy-card,
++  .kb-trophy-hover-tooltip,
++  .kb-tier-pip,
++  .kb-filter-chip,
++  .kb-personal-tab {
++    transition: none;
++  }
++
++  .kb-meatloaf-boop-btn:hover,
++  .kb-meatloaf-boop-btn:active,
++  .kb-trophy-card:hover .kb-trophy-hover-tooltip,
++  .kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++    transform: none;
++  }
++}
+diff --git a/kanban/web/src/features/achievements/TrophyYardPanel.tsx b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+new file mode 100644
+index 00000000..daf7caa9
+--- /dev/null
++++ b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+@@ -0,0 +1,579 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React, { useEffect, useMemo, useRef, useState, type JSX } from 'react';
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++import {
++  fetchMyAchievements,
++  sendMascotBoop,
++  updateAchievementPreferences,
++  type AchievementRarity,
++  type AchievementToastMode,
++  type SeriesProgressItem,
++  type SingleMilestoneItem,
++  type UserAchievementsResponse,
++} from './achievementsApi';
++import { TrophyCard } from './TrophyCard';
++import './TrophyYard.css';
++
++export interface TrophyYardPanelProps {
++  highlightedSlug?: string | undefined;
++}
++
++type StatusFilter = 'all' | 'in_progress' | 'unlocked' | 'locked';
++
++const MAX_PINNED_SLOTS = 3;
++const BOOP_SHORT_TARGET = 5;
++const BOOP_SHORT_WINDOW_MS = 10_000;
++const BOOP_LONG_TARGET = 20;
++const BOOP_LONG_WINDOW_MS = 60_000;
++
++const TOAST_MODE_OPTIONS: readonly {
++  value: AchievementToastMode;
++  label: string;
++}[] = [
++  { value: 'all', label: 'All Celebrations' },
++  { value: 'rare_plus', label: 'Rare & Above' },
++  { value: 'silent', label: 'Silent' },
++];
++
++const STATUS_FILTER_OPTIONS: readonly {
++  value: StatusFilter;
++  label: string;
++}[] = [
++  { value: 'all', label: 'All' },
++  { value: 'in_progress', label: 'In Progress' },
++  { value: 'unlocked', label: 'Unlocked' },
++  { value: 'locked', label: 'Locked' },
++];
++
++interface ResolvedPinnedBadge {
++  achievementId: string;
++  title: string;
++  description: string;
++  rarity: AchievementRarity;
++  iconAssetPath: string;
++}
++
++function formatCategoryLabel(raw: string): string {
++  return raw
++    .split(/[_-]+/)
++    .filter(Boolean)
++    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
++    .join(' ');
++}
++
++function resolvePinnedBadge(
++  data: UserAchievementsResponse,
++  achievementId: string,
++): ResolvedPinnedBadge | null {
++  for (const series of data.series_progress) {
++    const tier = series.tiers.find((t) => t.achievement_id === achievementId);
++    if (tier) {
++      return {
++        achievementId,
++        title: tier.title,
++        description: tier.description,
++        rarity: tier.rarity,
++        iconAssetPath: series.icon_asset_path,
++      };
++    }
++  }
++  const single = data.single_milestones.find((m) => m.achievement_id === achievementId);
++  if (single) {
++    return {
++      achievementId,
++      title: single.title,
++      description: single.description,
++      rarity: single.rarity,
++      iconAssetPath: single.icon_asset_path,
++    };
++  }
++  return null;
++}
++
++function matchesSeriesStatus(series: SeriesProgressItem, status: StatusFilter): boolean {
++  if (status === 'all') return true;
++  if (status === 'unlocked') return series.highest_unlocked_tier > 0;
++  if (status === 'locked') return series.highest_unlocked_tier === 0 && series.current_value === 0;
++  // in_progress: has started or partially unlocked without completing all tiers
++  return series.next_threshold !== null && (series.current_value > 0 || series.highest_unlocked_tier > 0);
++}
++
++function matchesSingleStatus(milestone: SingleMilestoneItem, status: StatusFilter): boolean {
++  if (status === 'all') return true;
++  if (status === 'unlocked') return milestone.unlocked;
++  if (status === 'locked') return !milestone.unlocked;
++  return !milestone.unlocked;
++}
++
++export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.Element {
++  const queryClient = useQueryClient();
++  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
++  const [categoryFilter, setCategoryFilter] = useState<string>('all');
++  const [boopCount, setBoopCount] = useState<number>(0);
++  const boopTimestampsRef = useRef<number[]>([]);
++  const [boopFeedback, setBoopFeedback] = useState<string | null>(null);
++  const [prefError, setPrefError] = useState<string | null>(null);
++  const [nowMs, setNowMs] = useState<number>(() => Date.now());
++
++  const {
++    data,
++    isLoading,
++    isError,
++    error,
++    refetch,
++  } = useQuery<UserAchievementsResponse>({
++    queryKey: ['myAchievements'],
++    queryFn: fetchMyAchievements,
++  });
++
++  const prefsMutation = useMutation({
++    mutationFn: updateAchievementPreferences,
++    onSuccess: () => {
++      setPrefError(null);
++      void queryClient.invalidateQueries({ queryKey: ['myAchievements'] });
++      void queryClient.invalidateQueries({ queryKey: ['userPreferences'] });
++    },
++    onError: (err: unknown) => {
++      setPrefError(err instanceof Error ? err.message : 'Failed to update Trophy Yard preferences.');
++    },
++  });
++
++  useEffect(() => {
++    if (!highlightedSlug || !data || typeof document === 'undefined') {
++      return;
++    }
++    const target = document.getElementById(highlightedSlug);
++    if (target && typeof target.scrollIntoView === 'function') {
++      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
++    }
++  }, [highlightedSlug, data]);
++
++  const focusMuteUntilMs = data?.summary.focus_mute_until
++    ? new Date(data.summary.focus_mute_until).getTime()
++    : 0;
++
++  useEffect(() => {
++    if (focusMuteUntilMs <= 0) {
++      return;
++    }
++    const remainingMs = Math.max(0, focusMuteUntilMs - Date.now());
++    const timer = setTimeout(() => {
++      setNowMs(Date.now());
++    }, remainingMs + 100);
++    return () => {
++      clearTimeout(timer);
++    };
++  }, [focusMuteUntilMs]);
++
++  const categories = useMemo(() => {
++    if (!data) return [];
++    const seen = new Set<string>();
++    for (const series of data.series_progress) {
++      if (series.category) seen.add(series.category);
++    }
++    for (const milestone of data.single_milestones) {
++      if (milestone.category) seen.add(milestone.category);
++    }
++    return Array.from(seen).sort();
++  }, [data]);
++
++  const filteredSeries = useMemo(() => {
++    if (!data) return [];
++    return data.series_progress.filter((series) => {
++      if (!matchesSeriesStatus(series, statusFilter)) return false;
++      if (categoryFilter !== 'all' && series.category !== categoryFilter) return false;
++      return true;
++    });
++  }, [data, statusFilter, categoryFilter]);
++
++  const filteredMilestones = useMemo(() => {
++    if (!data) return [];
++    return data.single_milestones.filter((milestone) => {
++      if (!matchesSingleStatus(milestone, statusFilter)) return false;
++      if (categoryFilter !== 'all' && milestone.category !== categoryFilter) return false;
++      return true;
++    });
++  }, [data, statusFilter, categoryFilter]);
++
++  const handleBoop = async (): Promise<void> => {
++    const now = Date.now();
++    const within60s = [
++      ...boopTimestampsRef.current.filter((ts) => now - ts <= BOOP_LONG_WINDOW_MS),
++      now,
++    ];
++    boopTimestampsRef.current = within60s;
++    const within10s = within60s.filter((ts) => now - ts <= BOOP_SHORT_WINDOW_MS);
++    const shortCount = within10s.length;
++    const longCount = within60s.length;
++    const isTriggered = shortCount >= BOOP_SHORT_TARGET || longCount >= BOOP_LONG_TARGET;
++
++    setBoopCount(shortCount);
++    if (isTriggered) {
++      setBoopFeedback('Meatloaf loved that! Refreshing badges...');
++    } else {
++      setBoopFeedback(
++        `Boop ${String(shortCount)}/${String(BOOP_SHORT_TARGET)} in 10s (${String(longCount)}/${String(BOOP_LONG_TARGET)} in 60s)!`,
++      );
++    }
++
++    try {
++      await sendMascotBoop();
++      if (isTriggered) {
++        await queryClient.refetchQueries({ queryKey: ['myAchievements'] });
++        setBoopFeedback('Meatloaf loved that! Check your badges below.');
++      }
++    } catch {
++      // Telemetry failures never interrupt UI interaction
++    }
++  };
++
++  const handleToastModeChange = (mode: AchievementToastMode): void => {
++    prefsMutation.mutate({ achievement_toast_mode: mode });
++  };
++
++  const handleTogglePin = (achievementId: string, current: string[]): void => {
++    const nextPins = current.includes(achievementId)
++      ? current.filter((id) => id !== achievementId)
++      : [...current, achievementId].slice(0, MAX_PINNED_SLOTS);
++    prefsMutation.mutate({ pinned_achievement_ids: nextPins });
++  };
++
++  if (isLoading) {
++    return (
++      <section className="kb-trophy-yard" data-testid="trophy-yard-loading">
++        <p className="kb-personal-settings-empty">Loading Meatloaf Trophy Yard...</p>
++      </section>
++    );
++  }
++
++  if (isError || !data) {
++    return (
++      <section className="kb-trophy-yard" data-testid="trophy-yard-error">
++        <div className="kb-personal-settings-alert kb-personal-settings-alert-error" role="alert">
++          <span>
++            {error instanceof Error ? error.message : 'Unable to load Trophy Yard achievements.'}
++          </span>
++          <button
++            type="button"
++            className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
++            onClick={() => {
++              void refetch();
++            }}
++          >
++            Retry
++          </button>
++        </div>
++      </section>
++    );
++  }
++
++  const { summary } = data;
++  const isFocusMuted = focusMuteUntilMs > nowMs;
++  const maxPinsReached = summary.pinned_achievement_ids.length >= MAX_PINNED_SLOTS;
++  const slots = [0, 1, 2] as const;
++
++  return (
++    <section className="kb-trophy-yard" data-testid="trophy-yard-panel">
++      {prefError && (
++        <div
++          className="kb-personal-settings-alert kb-personal-settings-alert-error"
++          role="alert"
++          data-testid="trophy-yard-pref-error"
++        >
++          <span>{prefError}</span>
++          <button
++            type="button"
++            className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
++            onClick={() => {
++              setPrefError(null);
++            }}
++          >
++            Dismiss
++          </button>
++        </div>
++      )}
++
++      {/* Meatloaf Trainer Card Hero */}
++      <div className="kb-trainer-card" data-testid="meatloaf-trainer-card">
++        <div className="kb-trainer-hero-top">
++          <div className="kb-trainer-identity">
++            <button
++              type="button"
++              data-testid="meatloaf-boop-btn"
++              className="kb-meatloaf-boop-btn"
++              aria-label="Boop Meatloaf portrait"
++              onClick={() => {
++                void handleBoop();
++              }}
++            >
++              <img
++                src="/assets/meatloaf/28-meatloaf-nose-boop.webp"
++                alt="Meatloaf the American Bulldog"
++                className="kb-meatloaf-boop-img"
++                draggable={false}
++              />
++              <span className="kb-meatloaf-boop-badge">
++                {boopCount > 0 ? `${String(boopCount)}/${String(BOOP_SHORT_TARGET)}` : 'Boop!'}
++              </span>
++            </button>
++
++            <div className="kb-trainer-meta">
++              <span className="kb-trainer-eyebrow">Meatloaf Trainer Card</span>
++              <h2 className="kb-trainer-heading">
++                {String(summary.total_unlocked)} / {String(summary.total_available)} Badges Unlocked
++              </h2>
++              <p className="kb-trainer-subcopy">
++                {boopFeedback ??
++                  'Collect 5-tier Meatloaf progress cards and rare milestones across human and agent workflows.'}
++              </p>
++            </div>
++          </div>
++        </div>
++
++        <div className="kb-trainer-stats-grid">
++          <div className="kb-trainer-stat-pill">
++            <span className="kb-trainer-stat-value" data-testid="trainer-treat-score">
++              {summary.treat_score.toLocaleString()}
++            </span>
++            <span className="kb-trainer-stat-label">Treat Score</span>
++          </div>
++          <div className="kb-trainer-stat-pill">
++            <span className="kb-trainer-stat-value" data-testid="trainer-human-actions">
++              {summary.human_actions_total.toLocaleString()}
++            </span>
++            <span className="kb-trainer-stat-label">Human Actions</span>
++          </div>
++          <div className="kb-trainer-stat-pill">
++            <span className="kb-trainer-stat-value" data-testid="trainer-agent-actions">
++              {summary.agent_delegated_total.toLocaleString()}
++            </span>
++            <span className="kb-trainer-stat-label">Agent-Delegated</span>
++          </div>
++          <div className="kb-trainer-stat-pill">
++            <span className="kb-trainer-stat-value" data-testid="trainer-best-streak">
++              {summary.best_zero_defect_streak.toLocaleString()}
++            </span>
++            <span className="kb-trainer-stat-label">Zero-Defect Streak</span>
++          </div>
++        </div>
++
++        <div className="kb-trainer-controls-grid">
++          <div className="kb-toast-mode-block">
++            <span className="kb-block-label">Celebration Toast Mode</span>
++            <div className="kb-toast-mode-group" role="group" aria-label="Celebration Toast Mode">
++              {TOAST_MODE_OPTIONS.map((opt) => {
++                const isActive = summary.achievement_toast_mode === opt.value;
++                return (
++                  <button
++                    key={opt.value}
++                    type="button"
++                    data-testid={`toast-mode-${opt.value}`}
++                    aria-pressed={isActive}
++                    disabled={prefsMutation.isPending}
++                    className={`kb-toast-mode-btn ${isActive ? 'kb-toast-mode-btn--active' : ''}`}
++                    onClick={() => {
++                      handleToastModeChange(opt.value);
++                    }}
++                  >
++                    {opt.label}
++                  </button>
++                );
++              })}
++              <button
++                type="button"
++                data-testid="focus-mute-btn"
++                aria-pressed={isFocusMuted}
++                disabled={prefsMutation.isPending}
++                className={`kb-toast-mode-btn ${isFocusMuted ? 'kb-toast-mode-btn--active' : ''}`}
++                onClick={() => {
++                  prefsMutation.mutate({ focus_mute_minutes: isFocusMuted ? 0 : 60 });
++                }}
++              >
++                {isFocusMuted ? 'Focus Muted (1h)' : '1h Focus Mute'}
++              </button>
++            </div>
++          </div>
++
++          <div className="kb-pinned-showcase-block">
++            <span className="kb-block-label">
++              Pinned Showcase ({String(summary.pinned_achievement_ids.length)} /{' '}
++              {String(MAX_PINNED_SLOTS)})
++            </span>
++            <div className="kb-pinned-slots" data-testid="pinned-showcase">
++              {slots.map((slotIndex) => {
++                const pinnedId = summary.pinned_achievement_ids[slotIndex];
++                const resolved = pinnedId ? resolvePinnedBadge(data, pinnedId) : null;
++                if (!resolved) {
++                  return (
++                    <div
++                      key={slotIndex}
++                      data-testid={`pinned-slot-${String(slotIndex)}`}
++                      className="kb-pinned-slot"
++                    >
++                      <span className="kb-pinned-slot-empty">Empty Showcase Slot</span>
++                    </div>
++                  );
++                }
++
++                return (
++                  <div
++                    key={resolved.achievementId}
++                    data-testid={`pinned-slot-${String(slotIndex)}`}
++                    className={`kb-pinned-slot kb-pinned-slot--filled kb-pinned-slot--${resolved.rarity}`}
++                    title={`${resolved.title} - ${resolved.description}`}
++                  >
++                    <img
++                      src={resolved.iconAssetPath}
++                      alt={resolved.title}
++                      className="kb-pinned-slot-thumb"
++                    />
++                    <div className="kb-pinned-slot-info">
++                      <span className="kb-pinned-slot-title">{resolved.title}</span>
++                      <span className="kb-pinned-slot-rarity">{resolved.rarity}</span>
++                    </div>
++                    <button
++                      type="button"
++                      data-testid={`unpin-slot-${String(slotIndex)}`}
++                      className="kb-pinned-unpin-btn"
++                      aria-label={`Unpin ${resolved.title}`}
++                      disabled={prefsMutation.isPending}
++                      onClick={() => {
++                        handleTogglePin(resolved.achievementId, summary.pinned_achievement_ids);
++                      }}
++                    >
++                      {'\u00d7'}
++                    </button>
++                  </div>
++                );
++              })}
++            </div>
++          </div>
++        </div>
++      </div>
++
++      {/* Filter Chips */}
++      <div className="kb-trophy-filters" data-testid="trophy-filters">
++        <div className="kb-filter-row" role="group" aria-label="Status filters">
++          {STATUS_FILTER_OPTIONS.map((opt) => (
++            <button
++              key={opt.value}
++              type="button"
++              data-testid={`filter-status-${opt.value}`}
++              aria-pressed={statusFilter === opt.value}
++              className={`kb-filter-chip ${statusFilter === opt.value ? 'kb-filter-chip--active' : ''}`}
++              onClick={() => {
++                setStatusFilter(opt.value);
++              }}
++            >
++              {opt.label}
++            </button>
++          ))}
++        </div>
++
++        {categories.length > 0 && (
++          <div className="kb-filter-row" role="group" aria-label="Category filters">
++            <button
++              type="button"
++              data-testid="filter-category-all"
++              aria-pressed={categoryFilter === 'all'}
++              className={`kb-filter-chip ${categoryFilter === 'all' ? 'kb-filter-chip--active' : ''}`}
++              onClick={() => {
++                setCategoryFilter('all');
++              }}
++            >
++              All Categories
++            </button>
++            {categories.map((cat) => (
++              <button
++                key={cat}
++                type="button"
++                data-testid={`filter-category-${cat}`}
++                aria-pressed={categoryFilter === cat}
++                className={`kb-filter-chip ${categoryFilter === cat ? 'kb-filter-chip--active' : ''}`}
++                onClick={() => {
++                  setCategoryFilter(cat);
++                }}
++              >
++                {formatCategoryLabel(cat)}
++              </button>
++            ))}
++          </div>
++        )}
++      </div>
++
++      {filteredSeries.length === 0 && filteredMilestones.length === 0 ? (
++        <div className="kb-trophy-empty-state" data-testid="trophy-empty-filter">
++          <p>No Meatloaf badges match the selected filters.</p>
++          <button
++            type="button"
++            className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
++            onClick={() => {
++              setStatusFilter('all');
++              setCategoryFilter('all');
++            }}
++          >
++            Reset Filters
++          </button>
++        </div>
++      ) : (
++        <>
++          {filteredSeries.length > 0 && (
++            <div className="kb-trophy-section" data-testid="series-progress-section">
++              <div className="kb-trophy-section-header">
++                <h3 className="kb-trophy-section-title">Living 5-Tier Series</h3>
++                <span className="kb-trophy-section-count">
++                  {String(filteredSeries.length)} series
++                </span>
++              </div>
++              <div className="kb-trophy-grid">
++                {filteredSeries.map((series) => (
++                  <TrophyCard
++                    key={series.series_slug}
++                    kind="series"
++                    series={series}
++                    pinnedIds={summary.pinned_achievement_ids}
++                    maxPinsReached={maxPinsReached}
++                    isPinUpdating={prefsMutation.isPending}
++                    onTogglePin={(achievementId) => {
++                      handleTogglePin(achievementId, summary.pinned_achievement_ids);
++                    }}
++                    highlightedSlug={highlightedSlug}
++                  />
++                ))}
++              </div>
++            </div>
++          )}
++
++          {filteredMilestones.length > 0 && (
++            <div className="kb-trophy-section" data-testid="single-milestones-section">
++              <div className="kb-trophy-section-header">
++                <h3 className="kb-trophy-section-title">Single-Shot & Secret Milestones</h3>
++                <span className="kb-trophy-section-count">
++                  {String(filteredMilestones.length)} milestones
++                </span>
++              </div>
++              <div className="kb-trophy-grid">
++                {filteredMilestones.map((milestone) => (
++                  <TrophyCard
++                    key={milestone.achievement_id}
++                    kind="single"
++                    milestone={milestone}
++                    pinnedIds={summary.pinned_achievement_ids}
++                    maxPinsReached={maxPinsReached}
++                    isPinUpdating={prefsMutation.isPending}
++                    onTogglePin={(achievementId) => {
++                      handleTogglePin(achievementId, summary.pinned_achievement_ids);
++                    }}
++                    highlightedSlug={highlightedSlug}
++                  />
++                ))}
++              </div>
++            </div>
++          )}
++        </>
++      )}
++    </section>
++  );
++}
+diff --git a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+new file mode 100644
+index 00000000..419a62d9
+--- /dev/null
++++ b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+@@ -0,0 +1,722 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { MemoryRouter } from 'react-router';
++import * as achApi from '../achievementsApi';
++import * as personalApi from '../../settings/personalSettingsApi';
++import * as authApi from '../../auth/authApi';
++import * as clientModule from '../../../api/client';
++import { TrophyYardPanel } from '../TrophyYardPanel';
++import { PersonalSettingsPage } from '../../settings/PersonalSettingsPage';
++import {
++  clearSilentUnread,
++  getSilentUnreadSnapshot,
++  incrementSilentUnread,
++} from '../silentUnreadStore';
++
++vi.mock('../../settings/personalSettingsApi');
++vi.mock('../../auth/authApi');
++
++const SERIES_1: achApi.SeriesProgressItem = {
++  series_slug: 'sniff-test-reader',
++  metric_key: 'view.full_read.any',
++  actor_channel: 'human',
++  category: 'reading',
++  icon_asset_path: '/assets/meatloaf/02-sniff-test-reader.webp',
++  current_value: 75,
++  current_streak: 0,
++  best_streak: 0,
++  highest_unlocked_tier: 2,
++  next_threshold: 100,
++  progress_pct: 75.0,
++  tiers: [
++    {
++      achievement_id: 'tier-sniff-1',
++      slug: 'sniff-test-reader-t1',
++      tier: 1,
++      title: 'Sniff Test',
++      description: 'Read 1 item',
++      rarity: 'common',
++      threshold_value: 1,
++      unlocked: true,
++      unlocked_at: '2026-12-01T10:00:00Z',
++    },
++    {
++      achievement_id: 'tier-sniff-2',
++      slug: 'sniff-test-reader-t2',
++      tier: 2,
++      title: 'Ears Perk Up',
++      description: 'Read 50 items',
++      rarity: 'silver',
++      threshold_value: 50,
++      unlocked: true,
++      unlocked_at: '2026-12-01T11:00:00Z',
++    },
++    {
++      achievement_id: 'tier-sniff-3',
++      slug: 'sniff-test-reader-t3',
++      tier: 3,
++      title: 'Context Hound',
++      description: 'Read 100 items',
++      rarity: 'gold',
++      threshold_value: 100,
++      unlocked: false,
++      unlocked_at: null,
++    },
++    {
++      achievement_id: 'tier-sniff-4',
++      slug: 'sniff-test-reader-t4',
++      tier: 4,
++      title: 'Lore Master Retriever',
++      description: 'Read 500 items',
++      rarity: 'epic',
++      threshold_value: 500,
++      unlocked: false,
++      unlocked_at: null,
++    },
++    {
++      achievement_id: 'tier-sniff-5',
++      slug: 'sniff-test-reader-t5',
++      tier: 5,
++      title: 'All-Knowing Blue Eyes',
++      description: 'Read 1500 items',
++      rarity: 'legendary',
++      threshold_value: 1500,
++      unlocked: false,
++      unlocked_at: null,
++    },
++  ],
++};
++
++const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
++  series_slug: 'belly-up-bliss-streak',
++  metric_key: 'quality.zero_defect_streak',
++  actor_channel: 'all',
++  category: 'quality',
++  icon_asset_path: '/assets/meatloaf/11-belly-up-bliss-streak.webp',
++  current_value: 0,
++  current_streak: 0,
++  best_streak: 0,
++  highest_unlocked_tier: 0,
++  next_threshold: 3,
++  progress_pct: 0,
++  tiers: [
++    {
++      achievement_id: 'tier-streak-1',
++      slug: 'belly-up-bliss-streak-t1',
++      tier: 1,
++      title: 'Clean Paws',
++      description: '3 clean gates in a row',
++      rarity: 'common',
++      threshold_value: 3,
++      unlocked: false,
++      unlocked_at: null,
++    },
++    {
++      achievement_id: 'tier-streak-2',
++      slug: 'belly-up-bliss-streak-t2',
++      tier: 2,
++      title: 'Belly-Up Bliss',
++      description: '10 clean gates in a row',
++      rarity: 'silver',
++      threshold_value: 10,
++      unlocked: false,
++      unlocked_at: null,
++    },
++  ],
++};
++
++const SERIES_COMPLETED: achApi.SeriesProgressItem = {
++  series_slug: 'puppy-wrangler-commander',
++  metric_key: 'agent.delegated.create',
++  actor_channel: 'agent_delegated',
++  category: 'agentic',
++  icon_asset_path: '/assets/meatloaf/06-puppy-wrangler-commander.webp',
++  current_value: 1000,
++  current_streak: 5,
++  best_streak: 14,
++  highest_unlocked_tier: 5,
++  next_threshold: null,
++  progress_pct: 100,
++  tiers: [
++    {
++      achievement_id: 'tier-agent-5',
++      slug: 'puppy-wrangler-commander-t5',
++      tier: 5,
++      title: 'Autonomous Empire',
++      description: '1000 agent creations',
++      rarity: 'legendary',
++      threshold_value: 1000,
++      unlocked: true,
++      unlocked_at: '2026-12-01T12:00:00Z',
++    },
++  ],
++};
++
++const SINGLE_UNLOCKED: achApi.SingleMilestoneItem = {
++  achievement_id: 'single-first-thrill',
++  slug: 'first-kanban-thrill',
++  title: 'First Kanban Thrill',
++  description: 'First card drag or board action',
++  category: 'onboarding',
++  rarity: 'common',
++  icon_asset_path: '/assets/meatloaf/01-first-kanban-thrill.webp',
++  is_secret: false,
++  unlocked: true,
++  unlocked_at: '2026-12-01T09:00:00Z',
++};
++
++const SINGLE_SECRET_LOCKED: achApi.SingleMilestoneItem = {
++  achievement_id: 'single-boop-5',
++  slug: 'meatloaf-nose-boop',
++  title: '???',
++  description: 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++  category: 'secret',
++  rarity: 'common',
++  icon_asset_path: '/assets/meatloaf/28-meatloaf-nose-boop.webp',
++  is_secret: true,
++  unlocked: false,
++  unlocked_at: null,
++};
++
++const SINGLE_EPIC_UNLOCKED: achApi.SingleMilestoneItem = {
++  achievement_id: 'single-ironclad',
++  slug: 'ironclad-vault-bone',
++  title: 'Ironclad Bone',
++  description: 'Register a Passkey and elevate to AAL2',
++  category: 'security',
++  rarity: 'epic',
++  icon_asset_path: '/assets/meatloaf/16-ironclad-vault-bone.webp',
++  is_secret: false,
++  unlocked: true,
++  unlocked_at: '2026-12-01T08:00:00Z',
++};
++
++function makeResponse(
++  overrides?: Partial<achApi.AchievementsSummary>,
++): achApi.UserAchievementsResponse {
++  return {
++    summary: {
++      total_unlocked: 5,
++      total_available: 76,
++      treat_score: 395,
++      human_actions_total: 120,
++      agent_delegated_total: 42,
++      best_zero_defect_streak: 14,
++      achievement_toast_mode: 'all',
++      pinned_achievement_ids: ['tier-sniff-2', 'single-first-thrill'],
++      ...overrides,
++    },
++    series_progress: [SERIES_1, SERIES_STREAK_LOCKED, SERIES_COMPLETED],
++    single_milestones: [SINGLE_UNLOCKED, SINGLE_SECRET_LOCKED, SINGLE_EPIC_UNLOCKED],
++  };
++}
++
++describe('achievementsApi', () => {
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('calls fetchMyAchievements, updateAchievementPreferences, and sendMascotBoop via apiFetch', async () => {
++    const payload = makeResponse();
++    const spy = vi
++      .spyOn(clientModule, 'apiFetch')
++      .mockResolvedValueOnce(payload)
++      .mockResolvedValueOnce({ achievement_toast_mode: 'silent' })
++      .mockResolvedValueOnce(undefined);
++
++    const fetched = await achApi.fetchMyAchievements();
++    expect(fetched).toEqual(payload);
++    expect(spy).toHaveBeenNthCalledWith(1, 'GET', '/api/v1/users/me/achievements');
++
++    await achApi.updateAchievementPreferences({ achievement_toast_mode: 'silent' });
++    expect(spy).toHaveBeenNthCalledWith(2, 'PATCH', '/api/v1/users/me/preferences', {
++      body: JSON.stringify({ achievement_toast_mode: 'silent' }),
++      headers: { 'Content-Type': 'application/json' },
++    });
++
++    await achApi.sendMascotBoop();
++    expect(spy).toHaveBeenNthCalledWith(3, 'POST', '/api/v1/telemetry/metrics', {
++      body: JSON.stringify({ events: [{ event_kind: 'mascot_boop' }] }),
++      headers: { 'Content-Type': 'application/json' },
++    });
++  });
++});
++
++describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
++  let queryClient: QueryClient;
++
++  beforeEach(() => {
++    vi.restoreAllMocks();
++    queryClient = new QueryClient({
++      defaultOptions: {
++        queries: { retry: false },
++      },
++    });
++    vi.mocked(personalApi.fetchMyProfile).mockResolvedValue({
++      principal_id: 'u-1',
++      display_name: 'Alice',
++      username: 'alice',
++      email: 'alice@example.com',
++      timezone: 'UTC',
++      avatar_url: null,
++      is_server_admin: false,
++    });
++    vi.mocked(personalApi.fetchMfaStatus).mockResolvedValue({
++      totp_enabled: false,
++      passkeys_count: 0,
++      recovery_codes_remaining: 0,
++    });
++    vi.mocked(personalApi.fetchPasskeys).mockResolvedValue([]);
++    vi.mocked(personalApi.fetchExternalIdentities).mockResolvedValue([]);
++    vi.mocked(personalApi.fetchUserPreferences).mockResolvedValue({
++      principal_id: 'u-1',
++      workspace_id: 'ws-1',
++      agent_onboarding_prefs: {
++        scope: 'local_only',
++        execution_mode: 'swarm',
++        model_strategy: 'quota_sipping_flash',
++        qa_rigor: 'strict_forensic',
++        custom_notes: '',
++      },
++    });
++    vi.mocked(authApi.fetchAuthCards).mockResolvedValue({ cards: [] });
++  });
++
++  it('renders Trainer Card, 3-slot pinned showcase, 5-tier pip switching, secret masking, and zero inline styles', async () => {
++    const scrollIntoViewMock = vi.fn();
++    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
++      configurable: true,
++      value: scrollIntoViewMock,
++    });
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++
++    const { container } = render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel highlightedSlug="sniff-test-reader-t3" />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
++    });
++    expect(scrollIntoViewMock).toHaveBeenCalled();
++
++    // Trainer stats
++    expect(screen.getByTestId('trainer-treat-score').textContent).toBe('395');
++    expect(screen.getByTestId('trainer-human-actions').textContent).toBe('120');
++    expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
++    expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
++
++    // 3 pinned showcase slots: 2 filled (with colored rarity borders), 1 empty
++    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Ears Perk Up');
++    expect(screen.getByTestId('pinned-slot-0').className).toContain('kb-pinned-slot--silver');
++    expect(screen.getByTestId('pinned-slot-1').textContent).toContain('First Kanban Thrill');
++    expect(screen.getByTestId('pinned-slot-1').className).toContain('kb-pinned-slot--common');
++    expect(screen.getByTestId('pinned-slot-2').textContent).toContain('Empty Showcase Slot');
++
++    // Highlighted slug sniff-test-reader-t3 selects tier 3, colored gold border, and cumulative hover tooltip
++    const sniffCard = screen.getByTestId('series-card-sniff-test-reader');
++    expect(sniffCard.className).toContain('kb-trophy-card--highlighted');
++    expect(sniffCard.className).toContain('kb-trophy-card--rarity-gold');
++    expect(sniffCard.textContent).toContain('Context Hound');
++
++    const sniffTooltip = sniffCard.querySelector('[data-testid="trophy-hover-tooltip"]');
++    expect(sniffTooltip).not.toBeNull();
++    expect(sniffTooltip?.textContent).toContain('Tier 3 (Context Hound) goal: Read 100 items');
++    expect(sniffTooltip?.textContent).toContain(
++      'Previously earned: T1 Sniff Test (Read 1 item); T2 Ears Perk Up (Read 50 items)',
++    );
++
++    // Click tier pip 1 -> shows Sniff Test and common border
++    fireEvent.click(screen.getByTestId('tier-pip-sniff-test-reader-1'));
++    expect(sniffCard.textContent).toContain('Sniff Test');
++    expect(sniffCard.className).toContain('kb-trophy-card--rarity-common');
++
++    // Native <progress> element rendered without inline style attributes
++    const progressEl = sniffCard.querySelector('progress');
++    expect(progressEl).not.toBeNull();
++    expect(progressEl?.getAttribute('value')).toBe('75');
++    expect(container.querySelectorAll('[style]').length).toBe(0);
++
++    // Locked secret milestone displays masked title, description, and masked hover tooltip
++    const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
++    expect(secretCard.className).toContain('kb-trophy-card--rarity-common');
++    expect(secretCard.textContent).toContain('???');
++    expect(secretCard.textContent).toContain(
++      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++    );
++    const secretTooltip = secretCard.querySelector('[data-testid="trophy-hover-tooltip"]');
++    expect(secretTooltip?.textContent).toBe(
++      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++    );
++
++    // Epic and legendary colored card borders rendered on unlocked trophies
++    expect(screen.getByTestId('milestone-card-ironclad-vault-bone').className).toContain(
++      'kb-trophy-card--rarity-epic',
++    );
++    expect(screen.getByTestId('series-card-puppy-wrangler-commander').className).toContain(
++      'kb-trophy-card--rarity-legendary',
++    );
++  });
++
++  it('triggers 5-click Meatloaf boop within 10s and refreshes myAchievements', async () => {
++    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
++    let fakeNow = 1_000_000;
++    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
++    });
++
++    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
++    for (let i = 0; i < 5; i += 1) {
++      fakeNow += 1000;
++      fireEvent.click(boopBtn);
++    }
++
++    await waitFor(() => {
++      expect(boopSpy).toHaveBeenCalledTimes(5);
++      expect(fetchSpy).toHaveBeenCalledTimes(2);
++    });
++    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
++      'Meatloaf loved that!',
++    );
++  });
++
++  it('triggers Meatloaf boop when 20 clicks occur within 60s even if <= 4 per 10s window', async () => {
++    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
++    let fakeNow = 2_000_000;
++    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
++    });
++
++    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
++    // 19 clicks spaced 2.6s apart (49.4s total): max 4 clicks in any 10s window -> no unlock yet
++    for (let i = 0; i < 19; i += 1) {
++      fakeNow += 2600;
++      fireEvent.click(boopBtn);
++    }
++    expect(screen.getByTestId('meatloaf-trainer-card').textContent).not.toContain(
++      'Meatloaf loved that!',
++    );
++    expect(fetchSpy).toHaveBeenCalledTimes(1);
++
++    // 20th click at 52.0s (<= 60s window) -> unlocks!
++    fakeNow += 2600;
++    fireEvent.click(boopBtn);
++
++    await waitFor(() => {
++      expect(boopSpy).toHaveBeenCalledTimes(20);
++      expect(fetchSpy).toHaveBeenCalledTimes(2);
++    });
++    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
++      'Meatloaf loved that!',
++    );
++  });
++
++  it('does NOT unlock Meatloaf boop for 5 slow clicks spaced 3s apart (12s span)', async () => {
++    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
++    let fakeNow = 3_000_000;
++    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
++    });
++
++    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
++    for (let i = 0; i < 5; i += 1) {
++      fireEvent.click(boopBtn);
++      fakeNow += 3000;
++    }
++
++    await waitFor(() => {
++      expect(boopSpy).toHaveBeenCalledTimes(5);
++    });
++    expect(fetchSpy).toHaveBeenCalledTimes(1);
++    expect(screen.getByTestId('meatloaf-trainer-card').textContent).not.toContain(
++      'Meatloaf loved that!',
++    );
++    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain('4/5 in 10s');
++  });
++
++  it('updates toast mode and pins/unpins badges with 3-slot limit enforcement', async () => {
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++    const prefSpy = vi
++      .spyOn(achApi, 'updateAchievementPreferences')
++      .mockResolvedValue({ achievement_toast_mode: 'rare_plus' });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('toast-mode-rare_plus')).toBeDefined();
++    });
++
++    fireEvent.click(screen.getByTestId('toast-mode-rare_plus'));
++    await waitFor(() => {
++      expect(prefSpy).toHaveBeenCalledWith({ achievement_toast_mode: 'rare_plus' });
++    });
++
++    // Pin 3rd unlocked badge (ironclad-vault-bone) and toggle pin on series card
++    fireEvent.click(screen.getByTestId('pin-toggle-ironclad-vault-bone'));
++    await waitFor(() => {
++      expect(prefSpy).toHaveBeenCalledWith({
++        pinned_achievement_ids: ['tier-sniff-2', 'single-first-thrill', 'single-ironclad'],
++      });
++    });
++
++    // Remaining count displayed on series card (next_threshold 100 - current_value 75 = 25 more)
++    expect(screen.getByTestId('series-remaining-sniff-test-reader').textContent).toBe(
++      '25 more (75%)',
++    );
++
++    // 1h Focus Mute button toggles focus_mute_minutes: 60
++    fireEvent.click(screen.getByTestId('focus-mute-btn'));
++    await waitFor(() => {
++      expect(prefSpy).toHaveBeenCalledWith({ focus_mute_minutes: 60 });
++    });
++
++    fireEvent.click(screen.getByTestId('pin-toggle-sniff-test-reader'));
++    await waitFor(() => {
++      expect(prefSpy).toHaveBeenCalledWith({
++        pinned_achievement_ids: ['single-first-thrill'],
++      });
++    });
++
++    // Unpin from showcase slot 0
++    fireEvent.click(screen.getByTestId('unpin-slot-0'));
++    await waitFor(() => {
++      expect(prefSpy).toHaveBeenCalledWith({
++        pinned_achievement_ids: ['single-first-thrill'],
++      });
++    });
++  });
++
++  it('handles edge cases: invalid unlock dates, unknown pinned IDs, empty series tiers, and category All chip', async () => {
++    const edgeResp: achApi.UserAchievementsResponse = {
++      ...makeResponse({ pinned_achievement_ids: ['non-existent-id'] }),
++      series_progress: [
++        ...makeResponse().series_progress,
++        {
++          series_slug: 'empty-series',
++          metric_key: 'empty.metric',
++          actor_channel: 'all',
++          icon_asset_path: '/assets/meatloaf/02-sniff-test-reader.webp',
++          current_value: 0,
++          current_streak: 0,
++          best_streak: 0,
++          highest_unlocked_tier: 0,
++          next_threshold: 1,
++          progress_pct: 0,
++          tiers: [],
++        },
++      ],
++      single_milestones: [
++        {
++          ...SINGLE_UNLOCKED,
++          unlocked_at: 'custom-date-text',
++        },
++        SINGLE_SECRET_LOCKED,
++      ],
++    };
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(edgeResp);
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
++    });
++
++    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Empty Showcase Slot');
++    expect(screen.getByTestId('series-card-empty-series')).toBeDefined();
++    expect(screen.getByTestId('milestone-card-first-kanban-thrill').textContent).toContain(
++      'Unlocked custom-date-text',
++    );
++
++    fireEvent.click(screen.getByTestId('filter-category-reading'));
++    fireEvent.click(screen.getByTestId('filter-category-all'));
++    expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
++  });
++
++  it('filters by status and category chips and handles reset + error retry', async () => {
++    const fetchSpy = vi
++      .spyOn(achApi, 'fetchMyAchievements')
++      .mockRejectedValueOnce('raw non-error rejection')
++      .mockResolvedValue(makeResponse());
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-error')).toBeDefined();
++    });
++    expect(screen.getByTestId('trophy-yard-error').textContent).toContain(
++      'Unable to load Trophy Yard achievements.',
++    );
++
++    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
++    });
++    expect(fetchSpy).toHaveBeenCalledTimes(2);
++
++    // Filter status = unlocked -> hides locked series & secret locked card
++    fireEvent.click(screen.getByTestId('filter-status-unlocked'));
++    expect(screen.queryByTestId('series-card-belly-up-bliss-streak')).toBeNull();
++    expect(screen.queryByTestId('milestone-card-meatloaf-nose-boop')).toBeNull();
++    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
++
++    // Filter status = in_progress
++    fireEvent.click(screen.getByTestId('filter-status-in_progress'));
++    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
++    expect(screen.queryByTestId('series-card-puppy-wrangler-commander')).toBeNull();
++
++    // Filter status = locked + category = reading -> empty state + reset
++    fireEvent.click(screen.getByTestId('filter-status-locked'));
++    fireEvent.click(screen.getByTestId('filter-category-reading'));
++    expect(screen.getByTestId('trophy-empty-filter')).toBeDefined();
++
++    fireEvent.click(screen.getByRole('button', { name: 'Reset Filters' }));
++    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
++    expect(screen.getByTestId('milestone-card-meatloaf-nose-boop')).toBeDefined();
++  });
++
++  it('integrates Profile & Security and Trophy Yard tabs in PersonalSettingsPage via ?tab=achievements#slug', async () => {
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/settings/profile?tab=achievements#first-kanban-thrill']}>
++          <PersonalSettingsPage />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
++    });
++
++    expect(screen.getByTestId('tab-achievements').getAttribute('aria-selected')).toBe('true');
++    expect(screen.getByTestId('tab-profile').getAttribute('aria-selected')).toBe('false');
++    expect(screen.getByTestId('milestone-card-first-kanban-thrill').className).toContain(
++      'kb-trophy-card--highlighted',
++    );
++
++    // Switch back to Profile & Security tab, receive a silent badge dot, then return to clear it
++    fireEvent.click(screen.getByTestId('tab-profile'));
++    await waitFor(() => {
++      expect(screen.getByTestId('display-name-input')).toBeDefined();
++    });
++    expect(screen.getByTestId('tab-profile').getAttribute('aria-selected')).toBe('true');
++
++    act(() => {
++      incrementSilentUnread();
++    });
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-silent-dot')).toBeDefined();
++    });
++    expect(getSilentUnreadSnapshot()).toBe(1);
++
++    // Switch to Trophy Yard tab again -> clears silent unread badge dot
++    fireEvent.click(screen.getByTestId('tab-achievements'));
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
++      expect(screen.queryByTestId('trophy-silent-dot')).toBeNull();
++    });
++    expect(getSilentUnreadSnapshot()).toBe(0);
++    act(() => {
++      clearSilentUnread();
++    });
++  });
++
++  it('toggles 1h Focus Mute off when already muted', async () => {
++    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(
++      makeResponse({ focus_mute_until: futureIso }),
++    );
++    const prefSpy = vi
++      .spyOn(achApi, 'updateAchievementPreferences')
++      .mockResolvedValue({ focus_mute_until: null });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('focus-mute-btn').textContent).toBe('Focus Muted (1h)');
++    });
++    expect(screen.getByTestId('focus-mute-btn').getAttribute('aria-pressed')).toBe('true');
++
++    fireEvent.click(screen.getByTestId('focus-mute-btn'));
++    await waitFor(() => {
++      expect(prefSpy).toHaveBeenCalledWith({ focus_mute_minutes: 0 });
++    });
++  });
++
++  it('surfaces preference mutation errors cleanly on TrophyYardPanel', async () => {
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
++    vi.spyOn(achApi, 'updateAchievementPreferences').mockRejectedValue(
++      new Error('Cannot pin more than 3 badges'),
++    );
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('toast-mode-silent')).toBeDefined();
++    });
++
++    fireEvent.click(screen.getByTestId('toast-mode-silent'));
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-yard-pref-error').textContent).toContain(
++        'Cannot pin more than 3 badges',
++      );
++    });
++
++    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
++    expect(screen.queryByTestId('trophy-yard-pref-error')).toBeNull();
++  });
++});
+diff --git a/kanban/web/src/features/achievements/achievementsApi.ts b/kanban/web/src/features/achievements/achievementsApi.ts
+new file mode 100644
+index 00000000..6917ed31
+--- /dev/null
++++ b/kanban/web/src/features/achievements/achievementsApi.ts
+@@ -0,0 +1,94 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { apiFetch } from '../../api/client';
++
++export type AchievementRarity = 'common' | 'silver' | 'gold' | 'epic' | 'legendary';
++export type AchievementToastMode = 'all' | 'rare_plus' | 'silent';
++export type SeriesActorChannel = 'human' | 'agent_delegated' | 'all';
++
++export interface AchievementTierProgress {
++  achievement_id: string;
++  slug: string;
++  tier: number;
++  title: string;
++  description: string;
++  rarity: AchievementRarity;
++  threshold_value: number;
++  unlocked: boolean;
++  unlocked_at: string | null;
++}
++
++export interface SeriesProgressItem {
++  series_slug: string;
++  metric_key: string;
++  actor_channel: SeriesActorChannel;
++  category?: string;
++  icon_asset_path: string;
++  current_value: number;
++  current_streak: number;
++  best_streak: number;
++  highest_unlocked_tier: number;
++  next_threshold: number | null;
++  progress_pct: number;
++  tiers: AchievementTierProgress[];
++}
++
++export interface SingleMilestoneItem {
++  achievement_id: string;
++  slug: string;
++  title: string;
++  description: string;
++  category: string;
++  rarity: AchievementRarity;
++  icon_asset_path: string;
++  is_secret: boolean;
++  unlocked: boolean;
++  unlocked_at: string | null;
++}
++
++export interface AchievementsSummary {
++  total_unlocked: number;
++  total_available: number;
++  treat_score: number;
++  human_actions_total: number;
++  agent_delegated_total: number;
++  best_zero_defect_streak: number;
++  achievement_toast_mode: AchievementToastMode;
++  pinned_achievement_ids: string[];
++  focus_mute_until?: string | null;
++}
++
++export interface UserAchievementsResponse {
++  summary: AchievementsSummary;
++  series_progress: SeriesProgressItem[];
++  single_milestones: SingleMilestoneItem[];
++}
++
++export interface AchievementPreferencesPatch {
++  achievement_toast_mode?: AchievementToastMode;
++  pinned_achievement_ids?: string[];
++  focus_mute_minutes?: number;
++}
++
++export async function fetchMyAchievements(): Promise<UserAchievementsResponse> {
++  return (await apiFetch('GET', '/api/v1/users/me/achievements' as never)) as UserAchievementsResponse;
++}
++
++export async function updateAchievementPreferences(
++  payload: AchievementPreferencesPatch,
++): Promise<unknown> {
++  return await apiFetch('PATCH', '/api/v1/users/me/preferences' as never, {
++    body: JSON.stringify(payload),
++    headers: { 'Content-Type': 'application/json' },
++  });
++}
++
++export async function sendMascotBoop(): Promise<void> {
++  await apiFetch('POST', '/api/v1/telemetry/metrics' as never, {
++    body: JSON.stringify({
++      events: [{ event_kind: 'mascot_boop' }],
++    }),
++    headers: { 'Content-Type': 'application/json' },
++  });
++}
+diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.tsx b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
+index 14213722..19ff9e8a 100644
+--- a/kanban/web/src/features/settings/PersonalSettingsPage.tsx
++++ b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
+@@ -2,7 +2,7 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import React, { useState, useRef, useEffect, useCallback, useMemo, type JSX, type SyntheticEvent } from 'react';
+-import { Link } from 'react-router';
++import { Link, useLocation, useSearchParams } from 'react-router';
+ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+ import {
+   fetchMyProfile,
+@@ -46,6 +46,12 @@ import { AvatarCropModal } from './AvatarCropModal';
+ import { AvatarLightboxModal } from './AvatarLightboxModal';
+ import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
++import { TrophyYardPanel } from '../achievements/TrophyYardPanel';
++import {
++  clearSilentUnread,
++  useSilentAchievementUnreadCount,
++} from '../achievements/silentUnreadStore';
+ import './PersonalSettingsPage.css';
+ 
+ // IANA Timezones list
+@@ -94,6 +100,29 @@ const ALL_TIMEZONES: string[] = (() => {
+ 
+ export function PersonalSettingsPage(): JSX.Element {
+   const queryClient = useQueryClient();
++  const [searchParams, setSearchParams] = useSearchParams();
++  const location = useLocation();
++  const activeTab: 'profile' | 'achievements' =
++    searchParams.get('tab') === 'achievements' ? 'achievements' : 'profile';
++  const highlightedSlug = location.hash.length > 1 ? location.hash.slice(1) : undefined;
++  const silentUnreadCount = useSilentAchievementUnreadCount();
++
++  useEffect(() => {
++    if (activeTab === 'achievements' && silentUnreadCount > 0) {
++      clearSilentUnread();
++    }
++  }, [activeTab, silentUnreadCount]);
++
++  const handleTabChange = (nextTab: 'profile' | 'achievements'): void => {
++    setSearchParams(
++      (prev) => {
++        const next = new URLSearchParams(prev);
++        next.set('tab', nextTab);
++        return next;
++      },
++      { replace: true },
++    );
++  };
+ 
+   // Notification state
+   const [successMsg, setSuccessMsg] = useState<string | null>(() => {
+@@ -647,6 +676,51 @@ export function PersonalSettingsPage(): JSX.Element {
+         </div>
+       </header>
+ 
++      <nav
++        className="kb-personal-tabs"
++        role="tablist"
++        aria-label="Personal Settings Sections"
++        onKeyDown={handleRovingTablistKeyDown}
++      >
++        <button
++          type="button"
++          role="tab"
++          id="tab-profile"
++          aria-controls="panel-profile"
++          tabIndex={activeTab === 'profile' ? 0 : -1}
++          aria-selected={activeTab === 'profile'}
++          data-testid="tab-profile"
++          className={`kb-personal-tab ${activeTab === 'profile' ? 'kb-personal-tab--active' : ''}`}
++          onClick={() => {
++            handleTabChange('profile');
++          }}
++        >
++          Profile &amp; Security
++        </button>
++        <button
++          type="button"
++          role="tab"
++          id="tab-achievements"
++          aria-controls="panel-achievements"
++          tabIndex={activeTab === 'achievements' ? 0 : -1}
++          aria-selected={activeTab === 'achievements'}
++          data-testid="tab-achievements"
++          className={`kb-personal-tab ${activeTab === 'achievements' ? 'kb-personal-tab--active' : ''}`}
++          onClick={() => {
++            handleTabChange('achievements');
++          }}
++        >
++          Trophy Yard
++          {silentUnreadCount > 0 && (
++            <span
++              className="kb-trophy-silent-dot"
++              data-testid="trophy-silent-dot"
++              aria-label="New silent Meatloaf badges unlocked"
++            />
++          )}
++        </button>
++      </nav>
++
+       {successMsg && (
+         <div className="kb-personal-settings-alert kb-personal-settings-alert-success" role="alert" data-testid="alert-success">
+           <span>{successMsg}</span>
+@@ -673,6 +747,12 @@ export function PersonalSettingsPage(): JSX.Element {
+         </div>
+       )}
+ 
++      {activeTab === 'achievements' ? (
++        <div role="tabpanel" id="panel-achievements" aria-labelledby="tab-achievements">
++          <TrophyYardPanel highlightedSlug={highlightedSlug} />
++        </div>
++      ) : (
++        <div role="tabpanel" id="panel-profile" aria-labelledby="tab-profile">
+       {/* Section 1: Profile & Timezone */}
+       <section className="kb-personal-settings-section" aria-labelledby="section-profile-title">
+         <h2 id="section-profile-title" className="kb-personal-settings-section-title">
+@@ -1309,6 +1389,8 @@ export function PersonalSettingsPage(): JSX.Element {
+ 
+       {/* Section 5: Agent Onboarding Prompt Card */}
+       <AgentOnboardingPromptCard />
++        </div>
++      )}
+ 
+       <footer className="kb-personal-settings-footer">
+         <Link

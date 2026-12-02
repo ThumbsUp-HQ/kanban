@@ -1,0 +1,166 @@
+{
+  "commit_sha": "0b57575dee3901cecfb6f5e36be46767a78394e5",
+  "server_base": "http://127.0.0.1:18921",
+  "login_status": 200,
+  "achievements_endpoint": {
+    "status": 200,
+    "summary": {
+      "total_unlocked": 31,
+      "total_available": 76,
+      "treat_score": 1065,
+      "human_actions_total": 2908,
+      "agent_delegated_total": 61,
+      "best_zero_defect_streak": 8,
+      "achievement_toast_mode": "all",
+      "pinned_achievement_ids": [
+        "01a234c7-4495-7209-9189-bf5530776e36",
+        "01a234c7-4495-7bcb-899c-c8e0bd816885",
+        "01a234c7-4496-7ae5-8bbc-ca4d7ff7dd8e"
+      ],
+      "focus_mute_until": null
+    },
+    "series_count": 12,
+    "single_milestones_count": 16,
+    "sample_series": {
+      "series_slug": "sniff_test_reader",
+      "metric_key": "view.full_read.any",
+      "actor_channel": "human",
+      "category": "knowledge",
+      "icon_asset_path": "/assets/meatloaf/02-sniff-test-reader.webp",
+      "current_value": 150,
+      "current_streak": 0,
+      "best_streak": 0,
+      "highest_unlocked_tier": 3,
+      "next_threshold": 500,
+      "progress_pct": 30.0,
+      "tiers": [
+        {
+          "achievement_id": "01a234c7-4493-79c5-9424-d2bb5a29ab7d",
+          "slug": "sniff_test",
+          "tier": 1,
+          "title": "Sniff Test",
+          "description": "Read 1 issue, doc, or wiki chapter to the end with visible dwell.",
+          "rarity": "common",
+          "threshold_value": 1,
+          "unlocked": true,
+          "unlocked_at": "2026-12-02T03:24:06.870905+00:00"
+        },
+        {
+          "achievement_id": "01a234c7-4494-73e7-951f-5a5ab335abf4",
+          "slug": "ears_perk_up",
+          "tier": 2,
+          "title": "Ears Perk Up",
+          "description": "Read 50 issues, docs, or wiki chapters to the end with visible dwell.",
+          "rarity": "silver",
+          "threshold_value": 50,
+          "unlocked": true,
+          "unlocked_at": "2026-12-02T03:24:06.870996+00:00"
+        },
+        {
+          "achievement_id": "01a234c7-4494-7ce0-a045-39f874e8f49d",
+          "slug": "context_hound",
+          "tier": 3,
+          "title": "Context Hound",
+          "description": "Read 100 issues, docs, or wiki chapters to the end with visible dwell.",
+          "rarity": "gold",
+          "threshold_value": 100,
+          "unlocked": true,
+          "unlocked_at": "2026-12-02T03:24:32.706164+00:00"
+        },
+        {
+          "achievement_id": "01a234c7-4494-73f6-b892-6462e060eac7",
+          "slug": "lore_master_retriever",
+          "tier": 4,
+          "title": "Lore Master Retriever",
+          "description": "Read 500 issues, docs, or wiki chapters to the end with visible dwell.",
+          "rarity": "epic",
+          "threshold_value": 500,
+          "unlocked": false,
+          "unlocked_at": null
+        },
+        {
+          "achievement_id": "01a234c7-4494-7459-9a23-2cf3e1affd4f",
+          "slug": "all_knowing_blue_eyes",
+          "tier": 5,
+          "title": "All-Knowing Blue Eyes",
+          "description": "Read 1500 issues, docs, or wiki chapters to the end with visible dwell.",
+          "rarity": "legendary",
+          "threshold_value": 1500,
+          "unlocked": false,
+          "unlocked_at": null
+        }
+      ]
+    },
+    "sample_single_milestones": [
+      {
+        "achievement_id": "01a234c7-4497-7675-9d4b-8cb19891e429",
+        "slug": "first_kanban_thrill",
+        "title": "First Kanban Thrill",
+        "description": "First card drag or board action on 👍kanban.",
+        "category": "onboarding",
+        "rarity": "common",
+        "icon_asset_path": "/assets/meatloaf/01-first-kanban-thrill.webp",
+        "is_secret": false,
+        "unlocked": true,
+        "unlocked_at": "2026-12-02T03:24:06.681753+00:00"
+      },
+      {
+        "achievement_id": "01a234c7-4497-73f5-8c0f-f17a6be82dd6",
+        "slug": "rookie_on_the_couch",
+        "title": "Rookie on the Couch",
+        "description": "Complete initial profile, avatar, and timezone setup.",
+        "category": "onboarding",
+        "rarity": "common",
+        "icon_asset_path": "/assets/meatloaf/14-rookie-on-the-couch.webp",
+        "is_secret": false,
+        "unlocked": true,
+        "unlocked_at": "2026-12-02T03:30:47.559933+00:00"
+      },
+      {
+        "achievement_id": "01a234c7-4497-7874-b72c-3a3fd318d27c",
+        "slug": "summa_cum_doggo",
+        "title": "Summa Cum Doggo",
+        "description": "Configure project workflow hooks and bind a Git repository.",
+        "category": "onboarding",
+        "rarity": "silver",
+        "icon_asset_path": "/assets/meatloaf/15-summa-cum-doggo.webp",
+        "is_secret": false,
+        "unlocked": false,
+        "unlocked_at": null
+      },
+      {
+        "achievement_id": "01a234c7-4497-7f9b-8a84-f82f719efcf0",
+        "slug": "ironclad_bone",
+        "title": "Ironclad Bone",
+        "description": "Register a hardware WebAuthn Passkey and elevate session to AAL2.",
+        "category": "security",
+        "rarity": "epic",
+        "icon_asset_path": "/assets/meatloaf/16-ironclad-vault-bone.webp",
+        "is_secret": false,
+        "unlocked": false,
+        "unlocked_at": null
+      }
+    ]
+  },
+  "preferences_endpoint": {
+    "status": 200,
+    "body": {
+      "principal_id": "01a234c7-a05d-74bd-84a9-e2a237ac97a4",
+      "workspace_id": "01a234c7-a05b-7669-9183-9183b418471c",
+      "agent_onboarding_prefs": {
+        "scope": "local_only",
+        "execution_mode": "swarm",
+        "model_strategy": "quota_sipping_flash",
+        "qa_rigor": "strict_forensic",
+        "custom_notes": ""
+      },
+      "achievement_toast_mode": "all",
+      "pinned_achievement_ids": [
+        "01a234c7-4495-7209-9189-bf5530776e36",
+        "01a234c7-4495-7bcb-899c-c8e0bd816885",
+        "01a234c7-4496-7ae5-8bbc-ca4d7ff7dd8e"
+      ],
+      "focus_mute_until": null
+    }
+  }
+}

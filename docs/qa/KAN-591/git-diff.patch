@@ -1,0 +1,2862 @@
+diff --git a/database/seeds/__init__.py b/database/seeds/__init__.py
+new file mode 100644
+index 00000000..b59d4236
+--- /dev/null
++++ b/database/seeds/__init__.py
+@@ -0,0 +1,27 @@
++"""Authoritative database seed catalogs and idempotent upsert helpers."""
++
++from database.seeds.achievement_catalog import (
++    ACHIEVEMENT_CATALOG,
++    ALLOWED_ACTOR_CHANNELS,
++    ALLOWED_RARITIES,
++    PROGRESSIVE_SERIES_COUNT,
++    SINGLE_MILESTONE_COUNT,
++    TOTAL_ACHIEVEMENT_COUNT,
++    AchievementSeed,
++    ActorChannel,
++    Rarity,
++    seed_achievement_definitions,
++)
++
++__all__ = [
++    "ACHIEVEMENT_CATALOG",
++    "ALLOWED_ACTOR_CHANNELS",
++    "ALLOWED_RARITIES",
++    "PROGRESSIVE_SERIES_COUNT",
++    "SINGLE_MILESTONE_COUNT",
++    "TOTAL_ACHIEVEMENT_COUNT",
++    "AchievementSeed",
++    "ActorChannel",
++    "Rarity",
++    "seed_achievement_definitions",
++]
+diff --git a/database/seeds/achievement_catalog.py b/database/seeds/achievement_catalog.py
+new file mode 100644
+index 00000000..cc6dac18
+--- /dev/null
++++ b/database/seeds/achievement_catalog.py
+@@ -0,0 +1,756 @@
++"""Authoritative Meatloaf collectible achievement catalog and idempotent DB seeder.
++
++Defines all 76 unlockable Meatloaf achievement definitions mapped to the 28 curated
++1:1 WebP artwork assets under ``/assets/meatloaf/*.webp``:
++- 12 progressive 5-tier series (60 definitions across Common, Silver, Gold, Epic, Legendary)
++- 16 single-shot and secret milestone definitions
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import os
++import sys
++from dataclasses import dataclass, field
++from typing import Any, Final, Literal
++
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
++
++Rarity = Literal["common", "silver", "gold", "epic", "legendary"]
++ActorChannel = Literal["human", "agent_delegated", "all"]
++
++ALLOWED_RARITIES: Final[tuple[Rarity, ...]] = (
++    "common",
++    "silver",
++    "gold",
++    "epic",
++    "legendary",
++)
++ALLOWED_ACTOR_CHANNELS: Final[tuple[ActorChannel, ...]] = (
++    "human",
++    "agent_delegated",
++    "all",
++)
++
++PROGRESSIVE_SERIES_COUNT: Final[int] = 12
++TIERS_PER_SERIES: Final[int] = 5
++SINGLE_MILESTONE_COUNT: Final[int] = 16
++TOTAL_ACHIEVEMENT_COUNT: Final[int] = (
++    PROGRESSIVE_SERIES_COUNT * TIERS_PER_SERIES + SINGLE_MILESTONE_COUNT
++)
++
++_TIER_RARITIES: Final[tuple[Rarity, ...]] = (
++    "common",
++    "silver",
++    "gold",
++    "epic",
++    "legendary",
++)
++
++_UPSERT_ACHIEVEMENT_SQL = text(
++    """
++    INSERT INTO achievement_definitions (
++        slug,
++        series_slug,
++        tier,
++        title,
++        description,
++        category,
++        rarity,
++        icon_asset_path,
++        metric_key,
++        actor_channel,
++        threshold_value,
++        is_secret,
++        criteria_rule,
++        is_active
++    )
++    VALUES (
++        :slug,
++        :series_slug,
++        :tier,
++        :title,
++        :description,
++        :category,
++        :rarity,
++        :icon_asset_path,
++        :metric_key,
++        :actor_channel,
++        :threshold_value,
++        :is_secret,
++        CAST(:criteria_rule AS jsonb),
++        :is_active
++    )
++    ON CONFLICT (slug) DO UPDATE SET
++        series_slug = EXCLUDED.series_slug,
++        tier = EXCLUDED.tier,
++        title = EXCLUDED.title,
++        description = EXCLUDED.description,
++        category = EXCLUDED.category,
++        rarity = EXCLUDED.rarity,
++        icon_asset_path = EXCLUDED.icon_asset_path,
++        metric_key = EXCLUDED.metric_key,
++        actor_channel = EXCLUDED.actor_channel,
++        threshold_value = EXCLUDED.threshold_value,
++        is_secret = EXCLUDED.is_secret,
++        criteria_rule = EXCLUDED.criteria_rule,
++        is_active = EXCLUDED.is_active
++    """
++)
++
++
++@dataclass(frozen=True, slots=True)
++class AchievementSeed:
++    """Immutable definition record for a single Meatloaf achievement definition."""
++
++    slug: str
++    series_slug: str | None
++    tier: int | None
++    title: str
++    description: str
++    category: str
++    rarity: Rarity
++    icon_asset_path: str
++    metric_key: str
++    actor_channel: ActorChannel
++    threshold_value: int
++    is_secret: bool = False
++    criteria_rule: dict[str, Any] = field(default_factory=dict)
++    is_active: bool = True
++
++    def to_db_params(self) -> dict[str, Any]:
++        """Serialize this seed definition into SQL bind parameters."""
++        return {
++            "slug": self.slug,
++            "series_slug": self.series_slug,
++            "tier": self.tier,
++            "title": self.title,
++            "description": self.description,
++            "category": self.category,
++            "rarity": self.rarity,
++            "icon_asset_path": self.icon_asset_path,
++            "metric_key": self.metric_key,
++            "actor_channel": self.actor_channel,
++            "threshold_value": self.threshold_value,
++            "is_secret": self.is_secret,
++            "criteria_rule": json.dumps(self.criteria_rule, sort_keys=True),
++            "is_active": self.is_active,
++        }
++
++
++@dataclass(frozen=True, slots=True)
++class _SeriesSpec:
++    """Internal specification for expanding a 5-tier progressive achievement series."""
++
++    series_slug: str
++    category: str
++    icon_asset_path: str
++    metric_key: str
++    actor_channel: ActorChannel
++    description_template: str
++    tiers: tuple[tuple[str, str, int], ...]
++    tier1_description: str | None = None
++
++
++def _build_series(spec: _SeriesSpec) -> tuple[AchievementSeed, ...]:
++    """Expand a 5-tier progressive series into five AchievementSeed records."""
++    if len(spec.tiers) != TIERS_PER_SERIES:
++        msg = f"Series {spec.series_slug} must define exactly {TIERS_PER_SERIES} tiers"
++        raise ValueError(msg)
++
++    records: list[AchievementSeed] = []
++    for idx, (slug, title, threshold) in enumerate(spec.tiers):
++        tier_num = idx + 1
++        rarity = _TIER_RARITIES[idx]
++        description = (
++            spec.tier1_description
++            if tier_num == 1 and spec.tier1_description is not None
++            else spec.description_template.format(threshold=threshold)
++        )
++        records.append(
++            AchievementSeed(
++                slug=slug,
++                series_slug=spec.series_slug,
++                tier=tier_num,
++                title=title,
++                description=description,
++                category=spec.category,
++                rarity=rarity,
++                icon_asset_path=spec.icon_asset_path,
++                metric_key=spec.metric_key,
++                actor_channel=spec.actor_channel,
++                threshold_value=threshold,
++                is_secret=False,
++                criteria_rule={
++                    "kind": "progressive",
++                    "series_slug": spec.series_slug,
++                    "tier": tier_num,
++                    "metric_key": spec.metric_key,
++                    "actor_channel": spec.actor_channel,
++                    "threshold_value": threshold,
++                },
++                is_active=True,
++            )
++        )
++    return tuple(records)
++
++
++_PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
++    _SeriesSpec(
++        series_slug="sniff_test_reader",
++        category="knowledge",
++        icon_asset_path="/assets/meatloaf/02-sniff-test-reader.webp",
++        metric_key="view.full_read.any",
++        actor_channel="human",
++        description_template=(
++            "Read {threshold} issues, docs, or wiki chapters to the end with visible dwell."
++        ),
++        tier1_description="Read 1 issue, doc, or wiki chapter to the end with visible dwell.",
++        tiers=(
++            ("sniff_test", "Sniff Test", 1),
++            ("ears_perk_up", "Ears Perk Up", 50),
++            ("context_hound", "Context Hound", 100),
++            ("lore_master_retriever", "Lore Master Retriever", 500),
++            ("all_knowing_blue_eyes", "All-Knowing Blue Eyes", 1500),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="every_bark_heard",
++        category="knowledge",
++        icon_asset_path="/assets/meatloaf/03-every-bark-heard.webp",
++        metric_key="view.full_read.comment_thread",
++        actor_channel="human",
++        description_template="Read {threshold} messages and long comment threads in entirety.",
++        tier1_description="Read 1 message or long comment thread in entirety.",
++        tiers=(
++            ("good_listener", "Good Listener", 1),
++            ("every_bark_heard", "Every Bark Heard", 50),
++            ("thread_detective", "Thread Detective", 100),
++            ("pack_historian", "Pack Historian", 500),
++            ("master_of_the_feed", "Master of the Feed", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="tidy_paws_editor",
++        category="milestone",
++        icon_asset_path="/assets/meatloaf/04-tidy-paws-editor.webp",
++        metric_key="edit.object.any",
++        actor_channel="human",
++        description_template=(
++            "Complete {threshold} substantive Issue, Comment, Doc, Page, or Sticky edits "
++            "(120s coalesce)."
++        ),
++        tier1_description=(
++            "Complete 1 substantive Issue, Comment, Doc, Page, or Sticky edit (120s coalesce)."
++        ),
++        tiers=(
++            ("nudge_with_the_nose", "Nudge with the Nose", 1),
++            ("tidy_paws", "Tidy Paws", 25),
++            ("master_groomer", "Master Groomer", 100),
++            ("sculptor_of_specs", "Sculptor of Specs", 500),
++            ("eternal_refiner", "Eternal Refiner", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="pack_architect_builder",
++        category="milestone",
++        icon_asset_path="/assets/meatloaf/05-pack-architect-builder.webp",
++        metric_key="create.object.human",
++        actor_channel="human",
++        description_template=(
++            "Author {threshold} human-created Issues, Comments, Docs, Stickies, Cycles, "
++            "Modules, or Views."
++        ),
++        tier1_description=(
++            "Author 1 human-created Issue, Comment, Doc, Sticky, Cycle, Module, or View."
++        ),
++        tiers=(
++            ("first_dig_in_the_yard", "First Dig in the Yard", 1),
++            ("busy_puppy", "Busy Puppy", 25),
++            ("pack_architect", "Pack Architect", 100),
++            ("bone_yard_baron", "Bone Yard Baron", 500),
++            ("grand_builder", "Grand Builder", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="puppy_wrangler_commander",
++        category="agentic",
++        icon_asset_path="/assets/meatloaf/06-puppy-wrangler-commander.webp",
++        metric_key="agent.delegated.create",
++        actor_channel="agent_delegated",
++        description_template=(
++            "Have delegated agents create {threshold} items under your personal_user MCP key "
++            "or OAuth token."
++        ),
++        tier1_description=(
++            "Have a delegated agent create 1 item under your personal_user MCP key or OAuth token."
++        ),
++        tiers=(
++            ("first_fetch_command", "First Fetch Command", 1),
++            ("puppy_wrangler", "Puppy Wrangler", 25),
++            ("pack_alpha", "Pack Alpha", 100),
++            ("swarm_whisperer", "Swarm Whisperer", 500),
++            ("autonomous_empire", "Autonomous Empire", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="superdog_gate_dispatch",
++        category="agentic",
++        icon_asset_path="/assets/meatloaf/07-superdog-gate-dispatch.webp",
++        metric_key="agent.delegated.transition_and_audit",
++        actor_channel="agent_delegated",
++        description_template=(
++            "Execute {threshold} delegated agent workflow transitions, closures, and "
++            "forensic QA comments."
++        ),
++        tier1_description=(
++            "Execute 1 delegated agent workflow transition, closure, or forensic QA comment."
++        ),
++        tiers=(
++            ("good_boy_dispatch", "Good Boy Dispatch", 1),
++            ("automated_patrol", "Automated Patrol", 25),
++            ("superdog_dispatch", "Superdog Dispatch", 100),
++            ("forensic_bloodhound", "Forensic Bloodhound", 500),
++            ("zero_touch_overlord", "Zero-Touch Overlord", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="agility_champion_flow",
++        category="workflow",
++        icon_asset_path="/assets/meatloaf/08-agility-champion-flow.webp",
++        metric_key="workflow.triggered.any",
++        actor_channel="all",
++        description_template=(
++            "Trigger {threshold} sync Wasm hooks, custom field scripts, CI/SLSA gates, or "
++            "async agent gates."
++        ),
++        tier1_description=(
++            "Trigger 1 sync Wasm hook, custom field script, CI/SLSA gate, or async agent gate."
++        ),
++        tiers=(
++            ("onto_the_agility_mat", "Onto the Agility Mat", 1),
++            ("through_the_tunnel", "Through the Tunnel", 10),
++            ("weave_pole_pro", "Weave Pole Pro", 50),
++            ("agility_champion", "Agility Champion", 250),
++            ("akc_grand_master_flow", "AKC Grand Master Flow", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="sparkle_magnet_assist",
++        category="agentic",
++        icon_asset_path="/assets/meatloaf/09-sparkle-magnet-assist.webp",
++        metric_key="ai.assist.accepted",
++        actor_channel="human",
++        description_template=(
++            "Accept {threshold} Sparkle inline completions or Sticky-to-Doc promotions."
++        ),
++        tier1_description="Accept 1 Sparkle inline completion or Sticky-to-Doc promotion.",
++        tiers=(
++            ("caught_the_treat", "Caught the Treat", 1),
++            ("mind_reader_pup", "Mind Reader Pup", 25),
++            ("sparkle_magnet", "Sparkle Magnet", 100),
++            ("sticky_alchemist", "Sticky Alchemist", 500),
++            ("telepathic_bully", "Telepathic Bully", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="century_club_closer",
++        category="milestone",
++        icon_asset_path="/assets/meatloaf/10-century-club-closer.webp",
++        metric_key="transition.issue.completed",
++        actor_channel="all",
++        description_template="Ship {threshold} unique issues to Done (WORK_COMPLETED).",
++        tier1_description="Ship 1 unique issue to Done (WORK_COMPLETED).",
++        tiers=(
++            ("first_bone_buried", "First Bone Buried", 1),
++            ("steady_fetcher", "Steady Fetcher", 25),
++            ("the_century_club", "The Century Club", 100),
++            ("backlog_bulldozer", "Backlog Bulldozer", 500),
++            ("hall_of_fame_hound", "Hall of Fame Hound", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="belly_up_bliss_streak",
++        category="quality",
++        icon_asset_path="/assets/meatloaf/11-belly-up-bliss-streak.webp",
++        metric_key="quality.zero_defect_streak",
++        actor_channel="all",
++        description_template=(
++            "Achieve {threshold} consecutive GATE_APPROVED or Grade-A READY passes without "
++            "gate rejection."
++        ),
++        tiers=(
++            ("clean_paws", "Clean Paws", 3),
++            ("belly_up_bliss", "Belly-Up Bliss", 10),
++            ("teflon_coat", "Teflon Coat", 25),
++            ("untouchable_bully", "Untouchable Bully", 50),
++            ("the_mythic_hundred", "The Mythic Hundred", 100),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="graph_weaver_linker",
++        category="collaboration",
++        icon_asset_path="/assets/meatloaf/12-graph-weaver-linker.webp",
++        metric_key="graph.link.created",
++        actor_channel="all",
++        description_template=(
++            "Create {threshold} typed Universal Object Graph links or SCM PR/commit/branch links."
++        ),
++        tier1_description=(
++            "Create 1 typed Universal Object Graph link or SCM PR/commit/branch link."
++        ),
++        tiers=(
++            ("leash_clipped", "Leash Clipped", 1),
++            ("trail_tracker", "Trail Tracker", 25),
++            ("graph_weaver", "Graph Weaver", 100),
++            ("master_of_connections", "Master of Connections", 500),
++            ("cosmic_web_hound", "Cosmic Web Hound", 1000),
++        ),
++    ),
++    _SeriesSpec(
++        series_slug="morale_officer_vibes",
++        category="collaboration",
++        icon_asset_path="/assets/meatloaf/13-morale-officer-vibes.webp",
++        metric_key="collab.touch.any",
++        actor_channel="all",
++        description_template=(
++            "Record {threshold} emoji reactions, @mention acknowledgments, or explicit ACL shares."
++        ),
++        tier1_description=(
++            "Record 1 emoji reaction, @mention acknowledgment, or explicit ACL share."
++        ),
++        tiers=(
++            ("tail_wag", "Tail Wag", 1),
++            ("friendly_sniff", "Friendly Sniff", 25),
++            ("morale_officer", "Morale Officer", 100),
++            ("heart_of_the_pack", "Heart of the Pack", 500),
++            ("chief_good_vibes_bully", "Chief Good-Vibes Bully", 1000),
++        ),
++    ),
++)
++
++_PROGRESSIVE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = tuple(
++    item for spec in _PROGRESSIVE_SPECS for item in _build_series(spec)
++)
++
++_SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
++    AchievementSeed(
++        slug="first_kanban_thrill",
++        series_slug=None,
++        tier=None,
++        title="First Kanban Thrill",
++        description="First card drag or board action on 👍kanban.",
++        category="onboarding",
++        rarity="common",
++        icon_asset_path="/assets/meatloaf/01-first-kanban-thrill.webp",
++        metric_key="onboarding.first_board_action",
++        actor_channel="human",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "onboarding.first_board_action"},
++    ),
++    AchievementSeed(
++        slug="rookie_on_the_couch",
++        series_slug=None,
++        tier=None,
++        title="Rookie on the Couch",
++        description="Complete initial profile, avatar, and timezone setup.",
++        category="onboarding",
++        rarity="common",
++        icon_asset_path="/assets/meatloaf/14-rookie-on-the-couch.webp",
++        metric_key="onboarding.profile_complete",
++        actor_channel="human",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "onboarding.profile_complete"},
++    ),
++    AchievementSeed(
++        slug="summa_cum_doggo",
++        series_slug=None,
++        tier=None,
++        title="Summa Cum Doggo",
++        description="Configure project workflow hooks and bind a Git repository.",
++        category="onboarding",
++        rarity="silver",
++        icon_asset_path="/assets/meatloaf/15-summa-cum-doggo.webp",
++        metric_key="onboarding.workflow_and_repo_bound",
++        actor_channel="all",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={
++            "kind": "single_shot",
++            "metric_key": "onboarding.workflow_and_repo_bound",
++        },
++    ),
++    AchievementSeed(
++        slug="ironclad_bone",
++        series_slug=None,
++        tier=None,
++        title="Ironclad Bone",
++        description="Register a hardware WebAuthn Passkey and elevate session to AAL2.",
++        category="security",
++        rarity="epic",
++        icon_asset_path="/assets/meatloaf/16-ironclad-vault-bone.webp",
++        metric_key="security.webauthn_aal2",
++        actor_channel="human",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "security.webauthn_aal2"},
++    ),
++    AchievementSeed(
++        slug="keyring_guardian",
++        series_slug=None,
++        tier=None,
++        title="Keyring Guardian",
++        description="Mint a least-privilege project/tool-scoped MCP key.",
++        category="security",
++        rarity="silver",
++        icon_asset_path="/assets/meatloaf/17-keyring-guardian-collar.webp",
++        metric_key="security.scoped_mcp_key",
++        actor_channel="human",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "security.scoped_mcp_key"},
++    ),
++    AchievementSeed(
++        slug="paste_jack_foiled",
++        series_slug=None,
++        tier=None,
++        title="Paste-Jack Foiled!",
++        description=(
++            "Server sanitizer strips a hostile script, URI, or hidden prompt-injection DOM payload."
++        ),
++        category="security",
++        rarity="gold",
++        icon_asset_path="/assets/meatloaf/18-paste-jack-foiled.webp",
++        metric_key="security.hostile_paste_blocked",
++        actor_channel="all",
++        threshold_value=1,
++        is_secret=True,
++        criteria_rule={"kind": "secret", "metric_key": "security.hostile_paste_blocked"},
++    ),
++    AchievementSeed(
++        slug="snap_back_survivor",
++        series_slug=None,
++        tier=None,
++        title="Snap-Back Survivor",
++        description="Recover from a GATE_REJECTED snap-back, remediate defects, and pass cleanly.",
++        category="quality",
++        rarity="silver",
++        icon_asset_path="/assets/meatloaf/19-snap-back-survivor.webp",
++        metric_key="resilience.snapback_recovered",
++        actor_channel="all",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "resilience.snapback_recovered"},
++    ),
++    AchievementSeed(
++        slug="backlog_sweeper",
++        series_slug=None,
++        tier=None,
++        title="Backlog Sweeper",
++        description="Triage, close, or archive >= 10 stale (>30d) Backlog items in one day.",
++        category="milestone",
++        rarity="gold",
++        icon_asset_path="/assets/meatloaf/20-backlog-sweeper-clean.webp",
++        metric_key="triage.backlog_cleanup_10",
++        actor_channel="all",
++        threshold_value=10,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "triage.backlog_cleanup_10"},
++    ),
++    AchievementSeed(
++        slug="cycle_finisher",
++        series_slug=None,
++        tier=None,
++        title="Cycle Finisher",
++        description="Complete a Cycle with 100% of scoped issues finished on or before end_date.",
++        category="milestone",
++        rarity="epic",
++        icon_asset_path="/assets/meatloaf/21-cycle-finisher-ribbon.webp",
++        metric_key="delivery.cycle_100_pct",
++        actor_channel="all",
++        threshold_value=100,
++        is_secret=False,
++        criteria_rule={
++            "kind": "single_shot",
++            "metric_key": "delivery.cycle_100_pct",
++            "unit": "percent",
++        },
++    ),
++    AchievementSeed(
++        slug="crazy_idea_hatcher",
++        series_slug=None,
++        tier=None,
++        title="Crazy Idea Hatcher",
++        description="Safely park a brainstorm item inside the Crazy_Ideas state.",
++        category="workflow",
++        rarity="common",
++        icon_asset_path="/assets/meatloaf/22-crazy-idea-hatcher.webp",
++        metric_key="workflow.crazy_idea_parked",
++        actor_channel="all",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "workflow.crazy_idea_parked"},
++    ),
++    AchievementSeed(
++        slug="dash_hound_dispatcher",
++        series_slug=None,
++        tier=None,
++        title="Dash-Hound Dispatcher",
++        description="Bind a Module to Dash CI/CD and external resource URLs (KAN-47).",
++        category="quality",
++        rarity="silver",
++        icon_asset_path="/assets/meatloaf/23-dash-hound-dispatcher.webp",
++        metric_key="graph.module_dash_linked",
++        actor_channel="all",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "graph.module_dash_linked"},
++    ),
++    AchievementSeed(
++        slug="sticky_note_alchemist",
++        series_slug=None,
++        tier=None,
++        title="Sticky Note Alchemist",
++        description="First Project Sticky synthesized into a canonical Doc with inherited ACLs.",
++        category="knowledge",
++        rarity="silver",
++        icon_asset_path="/assets/meatloaf/24-sticky-note-alchemist.webp",
++        metric_key="knowledge.first_sticky_promoted",
++        actor_channel="human",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "knowledge.first_sticky_promoted"},
++    ),
++    AchievementSeed(
++        slug="night_vision_bully",
++        series_slug=None,
++        tier=None,
++        title="Night-Vision Bully",
++        description="Switch workspace UI into Dark Mode.",
++        category="ux",
++        rarity="common",
++        icon_asset_path="/assets/meatloaf/25-night-vision-bully.webp",
++        metric_key="ux.dark_theme_enabled",
++        actor_channel="human",
++        threshold_value=1,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "ux.dark_theme_enabled"},
++    ),
++    AchievementSeed(
++        slug="speed_paw_shortcuts",
++        series_slug=None,
++        tier=None,
++        title="Speed-Paw Shortcuts",
++        description="Execute 25 distinct keyboard shortcut commands.",
++        category="ux",
++        rarity="silver",
++        icon_asset_path="/assets/meatloaf/26-speed-paw-shortcuts.webp",
++        metric_key="ux.keyboard_shortcuts_25",
++        actor_channel="human",
++        threshold_value=25,
++        is_secret=False,
++        criteria_rule={"kind": "single_shot", "metric_key": "ux.keyboard_shortcuts_25"},
++    ),
++    AchievementSeed(
++        slug="midnight_zoomies",
++        series_slug=None,
++        tier=None,
++        title="Midnight Zoomies",
++        description="Ship a ticket to Done between 00:00 and 04:00 local time.",
++        category="milestone",
++        rarity="gold",
++        icon_asset_path="/assets/meatloaf/27-midnight-zoomies-shipper.webp",
++        metric_key="secret.midnight_shipper",
++        actor_channel="all",
++        threshold_value=1,
++        is_secret=True,
++        criteria_rule={
++            "kind": "secret",
++            "metric_key": "secret.midnight_shipper",
++            "local_hours": [0, 4],
++        },
++    ),
++    AchievementSeed(
++        slug="meatloaf_boop",
++        series_slug=None,
++        tier=None,
++        title="Meatloaf Boop!",
++        description=(
++            "Boop Meatloaf 5 times within 10 seconds or 20 times within 1 minute "
++            "in the Profile Trophy Yard"
++        ),
++        category="ux",
++        rarity="common",
++        icon_asset_path="/assets/meatloaf/28-meatloaf-nose-boop.webp",
++        metric_key="secret.mascot_boop_5",
++        actor_channel="human",
++        threshold_value=5,
++        is_secret=True,
++        criteria_rule={
++            "kind": "secret",
++            "metric_key": "secret.mascot_boop_5",
++            "windows": [
++                {"count": 5, "seconds": 10},
++                {"count": 20, "seconds": 60},
++            ],
++        },
++    ),
++)
++
++ACHIEVEMENT_CATALOG: Final[tuple[AchievementSeed, ...]] = (
++    *_PROGRESSIVE_ACHIEVEMENTS,
++    *_SINGLE_ACHIEVEMENTS,
++)
++
++
++async def seed_achievement_definitions(
++    session: AsyncSession,
++    *,
++    catalog: tuple[AchievementSeed, ...] = ACHIEVEMENT_CATALOG,
++) -> int:
++    """Idempotently upsert all achievement definitions via INSERT ... ON CONFLICT (slug) DO UPDATE.
++
++    Returns the number of catalog entries processed.
++    """
++    if not catalog:
++        return 0
++
++    rows = [entry.to_db_params() for entry in catalog]
++    await session.execute(_UPSERT_ACHIEVEMENT_SQL, rows)
++    return len(rows)
++
++
++async def seed_achievement_definitions_from_url(database_url: str) -> int:
++    """Connect to database_url and idempotently seed all 76 achievement definitions."""
++    engine = create_async_engine(database_url)
++    try:
++        session_maker = async_sessionmaker(engine, expire_on_commit=False)
++        async with session_maker() as session:
++            count = await seed_achievement_definitions(session)
++            await session.commit()
++            return count
++    finally:
++        await engine.dispose()
++
++
++def main() -> int:
++    """CLI entrypoint for seeding Meatloaf achievement definitions."""
++    db_url = (
++        os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
++        or os.environ.get("DATABASE_URL")
++        or os.environ.get("KB_DATABASE_URL")
++    )
++    if not db_url:
++        sys.stderr.write("Missing KANBAN_MIGRATOR_DATABASE_URL or DATABASE_URL\n")
++        return 1
++    seeded = asyncio.run(seed_achievement_definitions_from_url(db_url))
++    sys.stdout.write(f"Seeded {seeded} Meatloaf achievement definitions.\n")
++    return 0
++
++
++if __name__ == "__main__":  # pragma: no cover
++    raise SystemExit(main())
+diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
+index 15ab35f1..1b0c7ddb 100644
+--- a/deploy/standalone/entrypoint.py
++++ b/deploy/standalone/entrypoint.py
+@@ -327,6 +327,18 @@ def run_migrations(
+ 
+     log_phase("migrations", "schema migrations applied successfully")
+ 
++    seed_python = str(Path(BIN_ALEMBIC).with_name("python"))
++    seed_res = run_as_postgres(
++        [seed_python, "-m", "database.seeds.achievement_catalog"],
++        timeout=30.0,
++        check=False,
++        env=mig_env,
++    )
++    if seed_res.returncode == 0:
++        log_phase("migrations", "meatloaf achievement catalog seeded")
++    else:
++        log_phase("migrations", f"Warning: achievement seed returned {seed_res.returncode}")
++
+     # Ensure column-level SELECT (principal_id, username) + RLS policy for kanban_app,
+     # grant SELECT on alembic_version for pg_dump backups,
+     # then drop LOGIN privilege on kanban_migrator.
+diff --git a/kanban/app.py b/kanban/app.py
+index 819e1d6c..90959aea 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -10,6 +10,7 @@ import asyncio
+ import contextlib
+ import importlib
+ import logging
++import os
+ from contextlib import asynccontextmanager
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Final
+@@ -20,13 +21,18 @@ from fastapi import APIRouter, FastAPI, Request, Response, WebSocket
+ from fastapi.exceptions import RequestValidationError
+ from fastapi.responses import JSONResponse
+ from sqlalchemy import text
+-from sqlalchemy.ext.asyncio import create_async_engine
++from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.responses import HTMLResponse, RedirectResponse
+ 
+ from database.outbox.broker import build_realtime_broker
+ from database.outbox.relay import OutboxRelay
++from database.seeds.achievement_catalog import (
++    seed_achievement_definitions,
++    seed_achievement_definitions_from_url,
++)
+ from database.session import RLSSessionFactory
++from kanban.achievements.evaluator import AchievementEvaluatorWorker
+ from kanban.api.deps import DenyAllResolver
+ from kanban.api.internal.mcp_ephemeral import router as mcp_ephemeral_router
+ from kanban.api.internal.mcp_introspect import router as mcp_introspect_router
+@@ -77,7 +83,6 @@ logger = logging.getLogger(__name__)
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator
+ 
+-    from sqlalchemy.ext.asyncio import AsyncEngine
+     from starlette.types import ASGIApp, Receive, Scope, Send
+ 
+     from mcp.settings import McpSettings
+@@ -275,6 +280,24 @@ def _start_outbox_relay(
+         return task, relay_stop_event
+ 
+ 
++async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
++    """Idempotently upsert all 76 Meatloaf achievement definitions in PostgreSQL."""
++    engine = getattr(session_target, "_engine", None)
++    if not isinstance(engine, AsyncEngine):
++        return
++
++    migrator_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
++    if migrator_url:
++        seeded = await seed_achievement_definitions_from_url(migrator_url)
++        logger.info("Seeded %d Meatloaf achievement definitions via migrator URL", seeded)
++        return
++
++    async with AsyncSession(engine) as session:
++        seeded = await seed_achievement_definitions(session)
++        await session.commit()
++        logger.info("Seeded %d Meatloaf achievement definitions on startup", seeded)
++
++
+ async def _run_startup_checks(app: FastAPI, session_target: object | None) -> None:
+     if session_target is None:
+         return
+@@ -282,6 +305,10 @@ async def _run_startup_checks(app: FastAPI, session_target: object | None) -> No
+         await verify_schema_head(session_target)  # type: ignore[arg-type]
+     except Exception:
+         logger.debug("Startup schema-head check skipped or failed", exc_info=True)
++    try:
++        await _seed_achievement_catalog_on_startup(session_target)
++    except Exception:
++        logger.debug("Startup Meatloaf achievement catalog seed skipped or failed", exc_info=True)
+     try:
+         key_material = getattr(app.state, "key_material", None)
+         app_settings = getattr(app.state, "settings", None)
+@@ -349,10 +376,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+         app, should_run=should_run, session_target=session_target
+     )
+     relay_task, relay_stop_event = _start_outbox_relay(app, session_target)
++    evaluator_worker = AchievementEvaluatorWorker()
++    app.state.achievement_evaluator_worker = evaluator_worker
++    if should_run and session_target is not None:
++        evaluator_worker.start(session_target)
+ 
+     try:
+         yield
+     finally:
++        await evaluator_worker.stop()
+         await _stop_background_task(gate_runner_task, gate_runner_stop_event)
+         await _stop_background_task(relay_task, relay_stop_event)
+         if should_run and session_target is not None:
+diff --git a/kanban/cli/db.py b/kanban/cli/db.py
+index 3bad6a08..8e367e1f 100644
+--- a/kanban/cli/db.py
++++ b/kanban/cli/db.py
+@@ -7,14 +7,40 @@ Thin wrapper delegating to database.migrations.cli to preserve layering.
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import json
++import os
++import sys
+ from typing import TYPE_CHECKING
+ 
+ from database.migrations.cli import _cmd_check_migrations, _cmd_new_migration
++from database.seeds.achievement_catalog import seed_achievement_definitions_from_url
+ 
+ if TYPE_CHECKING:
+     import argparse
+ 
+ 
++def _cmd_seed_achievements(args: argparse.Namespace) -> int:
++    """Idempotently seed all 76 Meatloaf achievement definitions."""
++    db_url = (
++        getattr(args, "db_url", None)
++        or os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
++        or os.environ.get("DATABASE_URL")
++        or os.environ.get("KB_DATABASE_URL")
++    )
++    if not db_url:
++        sys.stderr.write(
++            "Missing --db-url, KANBAN_MIGRATOR_DATABASE_URL, DATABASE_URL, or KB_DATABASE_URL\n"
++        )
++        return 1
++    seeded = asyncio.run(seed_achievement_definitions_from_url(str(db_url)))
++    if getattr(args, "json_out", False):
++        sys.stdout.write(json.dumps({"seeded": seeded}) + "\n")
++    else:
++        sys.stdout.write(f"Seeded {seeded} Meatloaf achievement definitions.\n")
++    return 0
++
++
+ def register_db_subparsers(
+     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+ ) -> None:
+@@ -101,3 +127,20 @@ def register_db_subparsers(
+         help="Output validation report as JSON",
+     )
+     check_p.set_defaults(func=_cmd_check_migrations)
++
++    # kanban-ctl db seed-achievements
++    seed_p = db_subs.add_parser(
++        "seed-achievements",
++        help="Idempotently seed the 76 Meatloaf achievement definitions",
++    )
++    seed_p.add_argument(
++        "--db-url",
++        default=None,
++        help="PostgreSQL connection URL (defaults to KANBAN_MIGRATOR_DATABASE_URL / DATABASE_URL)",
++    )
++    seed_p.add_argument(
++        "--json-out",
++        action="store_true",
++        help="Output JSON summary",
++    )
++    seed_p.set_defaults(func=_cmd_seed_achievements)
+diff --git a/kanban/tests/achievements/test_achievement_catalog_assets.py b/kanban/tests/achievements/test_achievement_catalog_assets.py
+new file mode 100644
+index 00000000..f0ce3a8d
+--- /dev/null
++++ b/kanban/tests/achievements/test_achievement_catalog_assets.py
+@@ -0,0 +1,422 @@
++"""Tests for Meatloaf achievement catalog parity, DB seeding, and WebP asset validation."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import shutil
++import struct
++from pathlib import Path
++from typing import Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++from PIL import Image
++from sqlalchemy.ext.asyncio import AsyncEngine
++
++from database.seeds import achievement_catalog as cat_mod
++from database.seeds.achievement_catalog import (
++    ACHIEVEMENT_CATALOG,
++    ALLOWED_RARITIES,
++    PROGRESSIVE_SERIES_COUNT,
++    SINGLE_MILESTONE_COUNT,
++    TOTAL_ACHIEVEMENT_COUNT,
++    AchievementSeed,
++    _build_series,
++    _SeriesSpec,
++    seed_achievement_definitions,
++)
++from kanban import app as app_mod
++from kanban.cli import db as cli_db
++from scripts import verify_meatloaf_assets as verifier
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[3]
++
++
++def _copy_valid_public_dir(tmp_path: Path) -> Path:
++    src_assets = _repo_root() / "kanban" / "web" / "public" / "assets" / "meatloaf"
++    dst_assets = tmp_path / "assets" / "meatloaf"
++    shutil.copytree(src_assets, dst_assets)
++    return tmp_path
++
++
++def _make_vp8_webp(width: int, height: int) -> bytes:
++    """Build a minimal valid lossy VP8 WebP payload."""
++    vp8_payload = bytearray(10)
++    vp8_payload[3:6] = b"\x9d\x01\x2a"
++    struct.pack_into("<HH", vp8_payload, 6, width & 0x3FFF, height & 0x3FFF)
++    riff_size = 4 + 8 + len(vp8_payload)
++    return (
++        b"RIFF"
++        + struct.pack("<I", riff_size)
++        + b"WEBP"
++        + b"VP8 "
++        + struct.pack("<I", len(vp8_payload))
++        + bytes(vp8_payload)
++    )
++
++
++def _make_vp8l_webp(width: int, height: int) -> bytes:
++    """Build a minimal valid lossless VP8L WebP payload."""
++    packed = ((width - 1) & 0x3FFF) | (((height - 1) & 0x3FFF) << 14)
++    vp8l_payload = b"\x2f" + struct.pack("<I", packed) + b"\x00\x00\x00\x00"
++    riff_size = 4 + 8 + len(vp8l_payload)
++    return (
++        b"RIFF"
++        + struct.pack("<I", riff_size)
++        + b"WEBP"
++        + b"VP8L"
++        + struct.pack("<I", len(vp8l_payload))
++        + vp8l_payload
++    )
++
++
++def _make_vp8x_webp(width: int, height: int) -> bytes:
++    """Build a minimal valid extended VP8X WebP payload."""
++    w_bytes = (width - 1).to_bytes(3, "little")
++    h_bytes = (height - 1).to_bytes(3, "little")
++    vp8x_payload = b"\x00\x00\x00\x00" + w_bytes + h_bytes
++    riff_size = 4 + 8 + len(vp8x_payload)
++    return (
++        b"RIFF"
++        + struct.pack("<I", riff_size)
++        + b"WEBP"
++        + b"VP8X"
++        + struct.pack("<I", len(vp8x_payload))
++        + vp8x_payload
++    )
++
++
++def test_catalog_counts_and_uniqueness() -> None:
++    """Verify 76 total achievements: 12 progressive 5-tier series + 16 single-shot/secret."""
++    assert len(ACHIEVEMENT_CATALOG) == TOTAL_ACHIEVEMENT_COUNT == 76
++
++    slugs = [entry.slug for entry in ACHIEVEMENT_CATALOG]
++    assert len(set(slugs)) == 76
++
++    series_entries = [entry for entry in ACHIEVEMENT_CATALOG if entry.series_slug is not None]
++    single_entries = [entry for entry in ACHIEVEMENT_CATALOG if entry.series_slug is None]
++    assert len(series_entries) == PROGRESSIVE_SERIES_COUNT * 5 == 60
++    assert len(single_entries) == SINGLE_MILESTONE_COUNT == 16
++
++    for series_slug in {entry.series_slug for entry in series_entries}:
++        tiers = sorted(
++            (entry for entry in series_entries if entry.series_slug == series_slug),
++            key=lambda entry: entry.tier or 0,
++        )
++        assert [t.tier for t in tiers] == [1, 2, 3, 4, 5]
++        assert tuple(t.rarity for t in tiers) == ALLOWED_RARITIES
++        assert [t.threshold_value for t in tiers] == sorted(t.threshold_value for t in tiers)
++
++    boop = next(entry for entry in single_entries if entry.slug == "meatloaf_boop")
++    assert boop.description == (
++        "Boop Meatloaf 5 times within 10 seconds or 20 times within 1 minute "
++        "in the Profile Trophy Yard"
++    )
++    assert boop.criteria_rule["windows"] == [
++        {"count": 5, "seconds": 10},
++        {"count": 20, "seconds": 60},
++    ]
++
++
++def test_catalog_parity_with_external_manifest_when_available() -> None:
++    """Verify metric keys, card WebP filenames, and titles align with curated MANIFEST.json."""
++    manifest_path = Path("/home/adamoutler/meatloaf-kanban-achievements/MANIFEST.json")
++    if not manifest_path.is_file():
++        pytest.skip("External MANIFEST.json staging pack not mounted on this runner")
++
++    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++    assert manifest["total_cards"] == 28
++    assert manifest["total_unlockable_accomplishments"] == 76
++
++    catalog_by_metric: dict[str, list[AchievementSeed]] = {}
++    for entry in ACHIEVEMENT_CATALOG:
++        catalog_by_metric.setdefault(entry.metric_key, []).append(entry)
++
++    for card in manifest["cards"]:
++        metric_key = card["metric_or_rule_key"]
++        expected_asset = f"/assets/meatloaf/{Path(card['filename']).with_suffix('.webp').name}"
++        entries = catalog_by_metric.get(metric_key, [])
++        assert entries, f"Missing catalog entries for manifest metric {metric_key}"
++        assert all(e.icon_asset_path == expected_asset for e in entries)
++        expected_titles = [
++            part.strip() for part in card["achievement_titles"].split("->") if part.strip()
++        ]
++        assert [e.title for e in entries] == expected_titles
++
++
++def test_verify_meatloaf_assets_passes_on_repo_assets(
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Verify production catalog and 28 WebP assets pass all checks cleanly."""
++    errors = verifier.verify_catalog_and_assets()
++    assert errors == []
++    assert verifier.main([]) == 0
++    captured = capsys.readouterr()
++    assert "OK: verified 76 achievement definitions and 28 1:1 WebP assets" in captured.out
++
++
++def test_verify_cli_usage_and_custom_public_dir(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Verify CLI handles custom --public-dir and invalid arguments."""
++    public_dir = _copy_valid_public_dir(tmp_path)
++    assert verifier.main(["--public-dir", str(public_dir)]) == 0
++    assert verifier.main(["--bad-flag"]) == 2
++    captured = capsys.readouterr()
++    assert "Usage:" in captured.err
++
++
++async def test_seed_achievement_definitions_idempotent_upsert() -> None:
++    """Verify seed helper issues INSERT ... ON CONFLICT (slug) DO UPDATE for all 76 rows."""
++    fake_session = AsyncMock()
++    count = await seed_achievement_definitions(fake_session)
++    assert count == 76
++    fake_session.execute.assert_awaited_once()
++
++    call_args = fake_session.execute.await_args
++    assert call_args is not None
++    sql_stmt = str(call_args.args[0])
++    params_list: list[dict[str, Any]] = call_args.args[1]
++    assert "INSERT INTO achievement_definitions" in sql_stmt
++    assert "ON CONFLICT (slug) DO UPDATE" in sql_stmt
++    assert len(params_list) == 76
++    assert len({row["slug"] for row in params_list}) == 76
++    assert all(isinstance(row["criteria_rule"], str) for row in params_list)
++
++    empty_session = AsyncMock()
++    assert await seed_achievement_definitions(empty_session, catalog=()) == 0
++    empty_session.execute.assert_not_called()
++
++
++def test_parse_webp_dimensions_formats_and_errors() -> None:
++    """Verify VP8, VP8L, and VP8X parsing plus rejection of corrupt headers."""
++    assert verifier.parse_webp_dimensions(_make_vp8_webp(512, 512)) == (512, 512)
++    assert verifier.parse_webp_dimensions(_make_vp8l_webp(256, 256)) == (256, 256)
++    assert verifier.parse_webp_dimensions(_make_vp8x_webp(128, 128)) == (128, 128)
++
++    with pytest.raises(ValueError, match="too short"):
++        verifier.parse_webp_dimensions(b"RIFF")
++
++    with pytest.raises(ValueError, match="magic header"):
++        verifier.parse_webp_dimensions(b"NOT_A_WEBP_HEADER_00000000000000")
++
++    bad_riff = b"RIFF" + struct.pack("<I", 999999) + b"WEBP" + b"VP8 " + b"\x00" * 20
++    with pytest.raises(ValueError, match="Corrupt RIFF"):
++        verifier.parse_webp_dimensions(bad_riff)
++
++    bad_vp8 = b"RIFF" + struct.pack("<I", 20) + b"WEBP" + b"VP8 " + b"\x00" * 18
++    with pytest.raises(ValueError, match="VP8 keyframe"):
++        verifier.parse_webp_dimensions(bad_vp8)
++
++    bad_vp8l = b"RIFF" + struct.pack("<I", 20) + b"WEBP" + b"VP8L" + b"\x00" * 18
++    with pytest.raises(ValueError, match="VP8L"):
++        verifier.parse_webp_dimensions(bad_vp8l)
++
++    bad_vp8x = b"RIFF" + struct.pack("<I", 17) + b"WEBP" + b"VP8X" + b"\x00" * 9
++    with pytest.raises(ValueError, match="VP8X"):
++        verifier.parse_webp_dimensions(bad_vp8x)
++
++    bad_chunk = b"RIFF" + struct.pack("<I", 20) + b"WEBP" + b"ANIM" + b"\x00" * 18
++    with pytest.raises(ValueError, match="Unsupported WebP chunk"):
++        verifier.parse_webp_dimensions(bad_chunk)
++
++    zero_dim = _make_vp8_webp(0, 512)
++    with pytest.raises(ValueError, match="Invalid WebP dimensions"):
++        verifier.parse_webp_dimensions(zero_dim)
++
++
++def test_negative_missing_corrupt_oversize_and_non_square_assets(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Verify negative detection for missing, corrupt, oversize, and non-square assets."""
++    # 1. Missing assets directory
++    errors_missing_dir = verifier.verify_catalog_and_assets(public_dir=tmp_path)
++    assert any("assets directory missing" in e for e in errors_missing_dir)
++
++    # 2. Missing single file
++    public_dir = _copy_valid_public_dir(tmp_path)
++    target = public_dir / "assets" / "meatloaf" / "01-first-kanban-thrill.webp"
++    target.unlink()
++    errors_missing = verifier.verify_catalog_and_assets(public_dir=public_dir)
++    assert any("Expected 28 WebP files" in e for e in errors_missing)
++    assert any("Missing referenced WebP asset" in e for e in errors_missing)
++
++    # 3. Corrupt WebP payload
++    target.write_bytes(b"corrupt non-webp bytes" * 4)
++    errors_corrupt = verifier.verify_catalog_and_assets(public_dir=public_dir)
++    assert any("Corrupt WebP asset" in e for e in errors_corrupt)
++    assert verifier.main(["--public-dir", str(public_dir)]) == 1
++    assert "ERROR:" in capsys.readouterr().err
++
++    # 4. Non-square WebP (128x64)
++    with Image.new("RGB", (128, 64), color=(20, 40, 60)) as non_sq:
++        non_sq.save(target, format="WEBP", quality=80)
++    errors_nonsquare = verifier.verify_catalog_and_assets(public_dir=public_dir)
++    assert any("not 1:1 square" in e for e in errors_nonsquare)
++
++    # 4b. Below 512px square WebP (256x256)
++    with Image.new("RGB", (256, 256), color=(20, 40, 60)) as small_sq:
++        small_sq.save(target, format="WEBP", quality=80)
++    errors_too_small = verifier.verify_catalog_and_assets(public_dir=public_dir)
++    assert any("resolution below 512px" in e for e in errors_too_small)
++
++    # 5. Oversize WebP (> 122880 bytes)
++    with Image.new("RGB", (512, 512), color=(20, 40, 60)) as sq:
++        sq.save(target, format="WEBP", quality=80)
++    oversize_errors = verifier.verify_catalog_and_assets(public_dir=public_dir, max_bytes=100)
++    assert any("exceeds 100 byte cap" in e for e in oversize_errors)
++
++
++def test_negative_catalog_entry_validation(tmp_path: Path) -> None:
++    """Verify catalog validator catches duplicate slugs, bad rarities, and invalid tiers."""
++    public_dir = _copy_valid_public_dir(tmp_path)
++
++    with pytest.raises(ValueError, match="exactly 5 tiers"):
++        _build_series(
++            _SeriesSpec(
++                series_slug="bad_series",
++                category="milestone",
++                icon_asset_path="/assets/meatloaf/02-sniff-test-reader.webp",
++                metric_key="m",
++                actor_channel="human",
++                description_template="{threshold}",
++                tiers=(("only_one", "Only One", 1),),
++            )
++        )
++
++    bad_entry = AchievementSeed(
++        slug="BAD SLUG!",
++        series_slug="dup_series",
++        tier=9,
++        title="   ",
++        description="",
++        category="milestone",
++        rarity="mythic",  # type: ignore[arg-type]
++        icon_asset_path="/assets/meatloaf/../escape.webp",
++        metric_key="x",
++        actor_channel="bot",  # type: ignore[arg-type]
++        threshold_value=0,
++    )
++    dup_series = AchievementSeed(
++        slug="valid_slug",
++        series_slug="dup_series",
++        tier=1,
++        title="Valid",
++        description="Valid desc",
++        category="milestone",
++        rarity="common",
++        icon_asset_path="/assets/meatloaf/01-first-kanban-thrill.webp",
++        metric_key="x",
++        actor_channel="human",
++        threshold_value=1,
++    )
++    bad_single = AchievementSeed(
++        slug="valid_slug",
++        series_slug=None,
++        tier=2,
++        title="Valid 2",
++        description="Valid desc 2",
++        category="milestone",
++        rarity="common",
++        icon_asset_path="/wrong/path.png",
++        metric_key="x",
++        actor_channel="human",
++        threshold_value=1,
++    )
++
++    errors = verifier.verify_catalog_and_assets(
++        public_dir=public_dir,
++        catalog=[bad_entry, dup_series, dup_series, bad_single],
++    )
++    joined = "\n".join(errors)
++    assert "Expected 76 catalog entries" in joined
++    assert "Duplicate achievement slugs" in joined
++    assert "Invalid slug format" in joined
++    assert "Invalid rarity" in joined
++    assert "Invalid actor_channel" in joined
++    assert "Threshold must be > 0" in joined
++    assert "Blank title" in joined
++    assert "Blank description" in joined
++    assert "Unsafe asset path traversal" in joined
++    assert "Invalid tier for series" in joined
++    assert "Duplicate (series_slug, tier) pair" in joined
++    assert "Single-shot milestone" in joined
++    assert "Invalid icon_asset_path" in joined
++
++
++def test_seed_cli_entrypoints(
++    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """Verify CLI seed-achievements and catalog main() using real asyncio.run."""
++    parser = argparse.ArgumentParser()
++    sub = parser.add_subparsers(dest="cmd", required=True)
++    cli_db.register_db_subparsers(sub)
++
++    for var in ("KANBAN_MIGRATOR_DATABASE_URL", "DATABASE_URL", "KB_DATABASE_URL"):
++        monkeypatch.delenv(var, raising=False)
++    assert cat_mod.main() == 1
++    assert "Missing" in capsys.readouterr().err
++
++    parsed_missing = parser.parse_args(["db", "seed-achievements"])
++    assert parsed_missing.func(parsed_missing) == 1
++    assert "Missing" in capsys.readouterr().err
++
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u@h/d")
++    with patch.object(cat_mod, "seed_achievement_definitions_from_url", AsyncMock(return_value=76)):
++        assert cat_mod.main() == 0
++        assert "Seeded 76" in capsys.readouterr().out
++
++    with patch.object(cli_db, "seed_achievement_definitions_from_url", AsyncMock(return_value=76)):
++        parsed_json = parser.parse_args(
++            ["db", "seed-achievements", "--db-url", "pg://x", "--json-out"]
++        )
++        assert parsed_json.func(parsed_json) == 0
++        assert json.loads(capsys.readouterr().out) == {"seeded": 76}
++        parsed_text = parser.parse_args(["db", "seed-achievements", "--db-url", "pg://x"])
++        assert parsed_text.func(parsed_text) == 0
++        assert "Seeded 76" in capsys.readouterr().out
++
++
++async def test_seed_from_url_and_startup_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify seed_achievement_definitions_from_url and startup catalog seeder."""
++    fake_session = AsyncMock()
++    fake_session_ctx = MagicMock()
++    fake_session_ctx.__aenter__ = AsyncMock(return_value=fake_session)
++    fake_session_ctx.__aexit__ = AsyncMock(return_value=False)
++    fake_engine = MagicMock(spec=AsyncEngine)
++    fake_engine.dispose = AsyncMock()
++
++    with (
++        patch.object(cat_mod, "create_async_engine", return_value=fake_engine),
++        patch.object(cat_mod, "async_sessionmaker", return_value=lambda: fake_session_ctx),
++    ):
++        count = await cat_mod.seed_achievement_definitions_from_url("postgresql+asyncpg://u@h/d")
++        assert count == 76
++        fake_session.commit.assert_awaited_once()
++        fake_engine.dispose.assert_awaited_once()
++
++    await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=MagicMock()))  # noqa: SLF001
++
++    mock_engine = MagicMock(spec=AsyncEngine)
++    monkeypatch.setenv("KANBAN_MIGRATOR_DATABASE_URL", "postgresql+asyncpg://mig@h/d")
++    migrator_seed = AsyncMock(return_value=76)
++    with patch.object(app_mod, "seed_achievement_definitions_from_url", migrator_seed):
++        await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=mock_engine))  # noqa: SLF001
++        migrator_seed.assert_awaited_once_with("postgresql+asyncpg://mig@h/d")
++
++    monkeypatch.delenv("KANBAN_MIGRATOR_DATABASE_URL", raising=False)
++    fallback_session = AsyncMock()
++    fallback_ctx = MagicMock()
++    fallback_ctx.__aenter__ = AsyncMock(return_value=fallback_session)
++    fallback_ctx.__aexit__ = AsyncMock(return_value=False)
++    with (
++        patch.object(app_mod, "AsyncSession", return_value=fallback_ctx),
++        patch.object(app_mod, "seed_achievement_definitions", AsyncMock(return_value=76)),
++    ):
++        await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=mock_engine))  # noqa: SLF001
++        fallback_session.commit.assert_awaited_once()
+diff --git a/kanban/web/public/assets/meatloaf/01-first-kanban-thrill.webp b/kanban/web/public/assets/meatloaf/01-first-kanban-thrill.webp
+new file mode 100644
+index 00000000..237a6f74
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/01-first-kanban-thrill.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/02-sniff-test-reader.webp b/kanban/web/public/assets/meatloaf/02-sniff-test-reader.webp
+new file mode 100644
+index 00000000..66893565
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/02-sniff-test-reader.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/03-every-bark-heard.webp b/kanban/web/public/assets/meatloaf/03-every-bark-heard.webp
+new file mode 100644
+index 00000000..7bb07ff8
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/03-every-bark-heard.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/04-tidy-paws-editor.webp b/kanban/web/public/assets/meatloaf/04-tidy-paws-editor.webp
+new file mode 100644
+index 00000000..fc6f2e8d
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/04-tidy-paws-editor.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/05-pack-architect-builder.webp b/kanban/web/public/assets/meatloaf/05-pack-architect-builder.webp
+new file mode 100644
+index 00000000..e73ed4ec
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/05-pack-architect-builder.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/06-puppy-wrangler-commander.webp b/kanban/web/public/assets/meatloaf/06-puppy-wrangler-commander.webp
+new file mode 100644
+index 00000000..0b47e4c8
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/06-puppy-wrangler-commander.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/07-superdog-gate-dispatch.webp b/kanban/web/public/assets/meatloaf/07-superdog-gate-dispatch.webp
+new file mode 100644
+index 00000000..951f6527
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/07-superdog-gate-dispatch.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/08-agility-champion-flow.webp b/kanban/web/public/assets/meatloaf/08-agility-champion-flow.webp
+new file mode 100644
+index 00000000..1214c141
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/08-agility-champion-flow.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/09-sparkle-magnet-assist.webp b/kanban/web/public/assets/meatloaf/09-sparkle-magnet-assist.webp
+new file mode 100644
+index 00000000..988cf420
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/09-sparkle-magnet-assist.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/10-century-club-closer.webp b/kanban/web/public/assets/meatloaf/10-century-club-closer.webp
+new file mode 100644
+index 00000000..91a64e09
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/10-century-club-closer.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/11-belly-up-bliss-streak.webp b/kanban/web/public/assets/meatloaf/11-belly-up-bliss-streak.webp
+new file mode 100644
+index 00000000..691e35c6
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/11-belly-up-bliss-streak.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/12-graph-weaver-linker.webp b/kanban/web/public/assets/meatloaf/12-graph-weaver-linker.webp
+new file mode 100644
+index 00000000..97bbb575
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/12-graph-weaver-linker.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/13-morale-officer-vibes.webp b/kanban/web/public/assets/meatloaf/13-morale-officer-vibes.webp
+new file mode 100644
+index 00000000..f4a17408
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/13-morale-officer-vibes.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/14-rookie-on-the-couch.webp b/kanban/web/public/assets/meatloaf/14-rookie-on-the-couch.webp
+new file mode 100644
+index 00000000..24b3d3cd
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/14-rookie-on-the-couch.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/15-summa-cum-doggo.webp b/kanban/web/public/assets/meatloaf/15-summa-cum-doggo.webp
+new file mode 100644
+index 00000000..b36e3374
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/15-summa-cum-doggo.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/16-ironclad-vault-bone.webp b/kanban/web/public/assets/meatloaf/16-ironclad-vault-bone.webp
+new file mode 100644
+index 00000000..2ee509f9
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/16-ironclad-vault-bone.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/17-keyring-guardian-collar.webp b/kanban/web/public/assets/meatloaf/17-keyring-guardian-collar.webp
+new file mode 100644
+index 00000000..9a0b5437
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/17-keyring-guardian-collar.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/18-paste-jack-foiled.webp b/kanban/web/public/assets/meatloaf/18-paste-jack-foiled.webp
+new file mode 100644
+index 00000000..b1a6ed79
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/18-paste-jack-foiled.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/19-snap-back-survivor.webp b/kanban/web/public/assets/meatloaf/19-snap-back-survivor.webp
+new file mode 100644
+index 00000000..4ff60604
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/19-snap-back-survivor.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/20-backlog-sweeper-clean.webp b/kanban/web/public/assets/meatloaf/20-backlog-sweeper-clean.webp
+new file mode 100644
+index 00000000..f7817504
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/20-backlog-sweeper-clean.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/21-cycle-finisher-ribbon.webp b/kanban/web/public/assets/meatloaf/21-cycle-finisher-ribbon.webp
+new file mode 100644
+index 00000000..488477c8
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/21-cycle-finisher-ribbon.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/22-crazy-idea-hatcher.webp b/kanban/web/public/assets/meatloaf/22-crazy-idea-hatcher.webp
+new file mode 100644
+index 00000000..69fb8494
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/22-crazy-idea-hatcher.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/23-dash-hound-dispatcher.webp b/kanban/web/public/assets/meatloaf/23-dash-hound-dispatcher.webp
+new file mode 100644
+index 00000000..789c3eee
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/23-dash-hound-dispatcher.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/24-sticky-note-alchemist.webp b/kanban/web/public/assets/meatloaf/24-sticky-note-alchemist.webp
+new file mode 100644
+index 00000000..8c569673
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/24-sticky-note-alchemist.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/25-night-vision-bully.webp b/kanban/web/public/assets/meatloaf/25-night-vision-bully.webp
+new file mode 100644
+index 00000000..36299f79
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/25-night-vision-bully.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/26-speed-paw-shortcuts.webp b/kanban/web/public/assets/meatloaf/26-speed-paw-shortcuts.webp
+new file mode 100644
+index 00000000..bac7b4e0
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/26-speed-paw-shortcuts.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/27-midnight-zoomies-shipper.webp b/kanban/web/public/assets/meatloaf/27-midnight-zoomies-shipper.webp
+new file mode 100644
+index 00000000..b88e3890
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/27-midnight-zoomies-shipper.webp differ
+diff --git a/kanban/web/public/assets/meatloaf/28-meatloaf-nose-boop.webp b/kanban/web/public/assets/meatloaf/28-meatloaf-nose-boop.webp
+new file mode 100644
+index 00000000..bd16997a
+Binary files /dev/null and b/kanban/web/public/assets/meatloaf/28-meatloaf-nose-boop.webp differ
+diff --git a/kanban/web/src/features/achievements/MeatloafCardFrame.css b/kanban/web/src/features/achievements/MeatloafCardFrame.css
+new file mode 100644
+index 00000000..310a33d9
+--- /dev/null
++++ b/kanban/web/src/features/achievements/MeatloafCardFrame.css
+@@ -0,0 +1,595 @@
++/* Chamfered Tech-Bracket Frame for Meatloaf Achievement Cards (KAN-258 / KAN-591) */
++
++.meatloaf-card {
++  position: relative;
++  display: inline-flex;
++  flex-direction: column;
++  align-items: center;
++  width: 100%;
++  max-width: 240px;
++  margin: 0;
++  padding-bottom: 12px;
++  box-sizing: border-box;
++}
++
++.meatloaf-card--sm {
++  max-width: 148px;
++}
++
++.meatloaf-card--md {
++  max-width: 240px;
++}
++
++.meatloaf-card--lg {
++  max-width: 340px;
++}
++
++.meatloaf-card--has-tooltip:focus-visible {
++  outline: 2px solid #1d4ed8;
++  outline-offset: 4px;
++  border-radius: 12px;
++}
++
++/* Warm Matte Frame Enclosure */
++.meatloaf-card__frame {
++  position: relative;
++  width: 100%;
++  padding: 12px;
++  background: #f3ede0;
++  border: 2.5px solid #E09F3E;
++  border-radius: 10px;
++  box-shadow: 0 2px 10px rgba(17, 24, 39, 0.08);
++  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
++}
++
++.meatloaf-card--sm .meatloaf-card__frame {
++  padding: 8px;
++}
++
++.meatloaf-card--lg .meatloaf-card__frame {
++  padding: 16px;
++}
++
++[data-theme="dark"] .meatloaf-card__frame {
++  background: #1d1b18;
++  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .meatloaf-card__frame {
++    background: #1d1b18;
++    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
++  }
++}
++
++/* Four Symmetrical L-Shaped Corner Rail Brackets */
++.meatloaf-card__bracket {
++  position: absolute;
++  width: 14px;
++  height: 14px;
++  border-color: #E09F3E;
++  border-style: solid;
++  border-width: 0;
++  pointer-events: none;
++  z-index: 3;
++}
++
++.meatloaf-card--sm .meatloaf-card__bracket {
++  width: 10px;
++  height: 10px;
++}
++
++.meatloaf-card--lg .meatloaf-card__bracket {
++  width: 18px;
++  height: 18px;
++}
++
++.meatloaf-card__bracket--tl {
++  top: 4px;
++  left: 4px;
++  border-top-width: 2.5px;
++  border-left-width: 2.5px;
++}
++
++.meatloaf-card__bracket--tr {
++  top: 4px;
++  right: 4px;
++  border-top-width: 2.5px;
++  border-right-width: 2.5px;
++}
++
++.meatloaf-card__bracket--bl {
++  bottom: 4px;
++  left: 4px;
++  border-bottom-width: 2.5px;
++  border-left-width: 2.5px;
++}
++
++.meatloaf-card__bracket--br {
++  bottom: 4px;
++  right: 4px;
++  border-bottom-width: 2.5px;
++  border-right-width: 2.5px;
++}
++
++.meatloaf-card--sm .meatloaf-card__bracket--tl {
++  border-top-width: 2px;
++  border-left-width: 2px;
++}
++
++.meatloaf-card--sm .meatloaf-card__bracket--tr {
++  border-top-width: 2px;
++  border-right-width: 2px;
++}
++
++.meatloaf-card--sm .meatloaf-card__bracket--bl {
++  border-bottom-width: 2px;
++  border-left-width: 2px;
++}
++
++.meatloaf-card--sm .meatloaf-card__bracket--br {
++  border-bottom-width: 2px;
++  border-right-width: 2px;
++}
++
++.meatloaf-card--lg .meatloaf-card__bracket--tl {
++  border-top-width: 3px;
++  border-left-width: 3px;
++}
++
++.meatloaf-card--lg .meatloaf-card__bracket--tr {
++  border-top-width: 3px;
++  border-right-width: 3px;
++}
++
++.meatloaf-card--lg .meatloaf-card__bracket--bl {
++  border-bottom-width: 3px;
++  border-left-width: 3px;
++}
++
++.meatloaf-card--lg .meatloaf-card__bracket--br {
++  border-bottom-width: 3px;
++  border-right-width: 3px;
++}
++
++/* Outer Reticle Ticks */
++.meatloaf-card__reticle {
++  position: absolute;
++  background: #E09F3E;
++  opacity: 0.85;
++  pointer-events: none;
++  z-index: 3;
++}
++
++.meatloaf-card__reticle--top {
++  top: -5px;
++  left: 50%;
++  width: 12px;
++  height: 2px;
++  transform: translateX(-50%);
++}
++
++.meatloaf-card__reticle--bottom {
++  bottom: -5px;
++  left: 50%;
++  width: 12px;
++  height: 2px;
++  transform: translateX(-50%);
++}
++
++.meatloaf-card__reticle--left {
++  left: -5px;
++  top: 50%;
++  width: 2px;
++  height: 12px;
++  transform: translateY(-50%);
++}
++
++.meatloaf-card__reticle--right {
++  right: -5px;
++  top: 50%;
++  width: 2px;
++  height: 12px;
++  transform: translateY(-50%);
++}
++
++.meatloaf-card--sm .meatloaf-card__reticle--top,
++.meatloaf-card--sm .meatloaf-card__reticle--bottom {
++  width: 8px;
++}
++
++.meatloaf-card--sm .meatloaf-card__reticle--left,
++.meatloaf-card--sm .meatloaf-card__reticle--right {
++  height: 8px;
++}
++
++.meatloaf-card--lg .meatloaf-card__reticle--top,
++.meatloaf-card--lg .meatloaf-card__reticle--bottom {
++  width: 16px;
++}
++
++.meatloaf-card--lg .meatloaf-card__reticle--left,
++.meatloaf-card--lg .meatloaf-card__reticle--right {
++  height: 16px;
++}
++
++/* 1:1 Illustration Window with 45-Degree Chamfered Top Corners */
++.meatloaf-card__viewport-bezel {
++  position: relative;
++  width: 100%;
++  padding: 3px;
++  background: #E09F3E;
++  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%, 0 14px);
++}
++
++.meatloaf-card--sm .meatloaf-card__viewport-bezel {
++  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%, 0 10px);
++}
++
++.meatloaf-card--lg .meatloaf-card__viewport-bezel {
++  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%, 0 18px);
++}
++
++.meatloaf-card__viewport {
++  position: relative;
++  width: 100%;
++  aspect-ratio: 1 / 1;
++  overflow: hidden;
++  background: #e7dfd0;
++  clip-path: polygon(13px 0, calc(100% - 13px) 0, 100% 13px, 100% 100%, 0 100%, 0 13px);
++}
++
++.meatloaf-card--sm .meatloaf-card__viewport {
++  clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%, 0 9px);
++}
++
++.meatloaf-card--lg .meatloaf-card__viewport {
++  clip-path: polygon(17px 0, calc(100% - 17px) 0, 100% 17px, 100% 100%, 0 100%, 0 17px);
++}
++
++[data-theme="dark"] .meatloaf-card__viewport {
++  background: #12110f;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .meatloaf-card__viewport {
++    background: #12110f;
++  }
++}
++
++.meatloaf-card__image {
++  display: block;
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  user-select: none;
++}
++
++/* Secret Locked Silhouette State */
++.meatloaf-card--secret-locked .meatloaf-card__image {
++  filter: brightness(0) saturate(0) opacity(0.28);
++}
++
++.meatloaf-card__secret-overlay {
++  position: absolute;
++  inset: 0;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  background: radial-gradient(
++    circle at center,
++    rgba(17, 24, 39, 0.22) 0%,
++    rgba(17, 24, 39, 0.55) 100%
++  );
++  pointer-events: none;
++}
++
++.meatloaf-card__secret-glyph {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 44px;
++  height: 44px;
++  border-radius: 9999px;
++  border: 2px solid #E09F3E;
++  background: rgba(15, 17, 21, 0.85);
++  color: #f9fafb;
++  font-family: var(--font-sans);
++  font-size: 1.375rem;
++  font-weight: 800;
++}
++
++/* Legendary Foil Sheen (Hover Sweep) */
++@keyframes meatloaf-legendary-foil {
++  0% {
++    transform: translateX(-140%) rotate(22deg);
++    opacity: 0;
++  }
++  25% {
++    opacity: 0.42;
++  }
++  75% {
++    opacity: 0.35;
++  }
++  100% {
++    transform: translateX(160%) rotate(22deg);
++    opacity: 0;
++  }
++}
++
++.meatloaf-card__foil {
++  position: absolute;
++  inset: -40%;
++  background: linear-gradient(
++    115deg,
++    transparent 34%,
++    rgba(255, 255, 255, 0.48) 48%,
++    rgba(138, 79, 255, 0.38) 54%,
++    transparent 68%
++  );
++  opacity: 0;
++  pointer-events: none;
++  z-index: 2;
++}
++
++.meatloaf-card--legendary:hover .meatloaf-card__foil,
++.meatloaf-card--legendary:focus-within .meatloaf-card__foil {
++  animation: meatloaf-legendary-foil 1100ms ease-out forwards;
++}
++
++/* Bottom-Centered Stadium-Pill Uppercase Sans-Serif Nameplate */
++.meatloaf-card__nameplate {
++  position: relative;
++  z-index: 4;
++  margin: -14px auto 0;
++  max-width: calc(100% - 16px);
++  padding: 5px 14px;
++  border-radius: 9999px;
++  border: 2px solid #E09F3E;
++  background: #151821;
++  color: #f9fafb;
++  font-family: var(--font-sans);
++  font-size: 0.75rem;
++  font-weight: 700;
++  line-height: 1.25;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++  text-align: center;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
++}
++
++.meatloaf-card--sm .meatloaf-card__nameplate {
++  padding: 3px 10px;
++  font-size: 0.625rem;
++}
++
++.meatloaf-card--lg .meatloaf-card__nameplate {
++  padding: 6px 18px;
++  font-size: 0.8125rem;
++}
++
++[data-theme="dark"] .meatloaf-card__nameplate {
++  background: #0e1017;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .meatloaf-card__nameplate {
++    background: #0e1017;
++  }
++}
++
++/* Accessible Hover / Focus-Within Cumulative Tier Tooltip */
++.meatloaf-card__tooltip {
++  position: absolute;
++  left: 50%;
++  bottom: calc(100% + 10px);
++  transform: translate(-50%, 4px);
++  width: max-content;
++  max-width: 280px;
++  padding: 10px 12px;
++  border-radius: 8px;
++  border: 1.5px solid #E09F3E;
++  background: #151821;
++  color: #f9fafb;
++  font-family: var(--font-sans);
++  font-size: 0.75rem;
++  line-height: 1.45;
++  text-align: left;
++  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
++  opacity: 0;
++  visibility: hidden;
++  pointer-events: none;
++  z-index: 20;
++  transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
++}
++
++.meatloaf-card:hover .meatloaf-card__tooltip,
++.meatloaf-card:focus-within .meatloaf-card__tooltip {
++  opacity: 1;
++  visibility: visible;
++  transform: translate(-50%, 0);
++}
++
++.meatloaf-card__tooltip-row + .meatloaf-card__tooltip-row {
++  margin-top: 6px;
++  padding-top: 6px;
++  border-top: 1px solid rgba(255, 255, 255, 0.14);
++}
++
++.meatloaf-card__tooltip-label {
++  font-weight: 700;
++  color: #E09F3E;
++}
++
++.meatloaf-card__tooltip-row--previous .meatloaf-card__tooltip-text {
++  color: #cbd5e1;
++}
++
++/* 5 Rarity Tier Border & Accent Color Modifiers */
++
++/* Common: Warm Amber (#E09F3E) */
++.meatloaf-card--common .meatloaf-card__frame,
++.meatloaf-card--common .meatloaf-card__bracket,
++.meatloaf-card--common .meatloaf-card__secret-glyph,
++.meatloaf-card--common .meatloaf-card__nameplate,
++.meatloaf-card--common .meatloaf-card__tooltip {
++  border-color: #E09F3E;
++}
++
++.meatloaf-card--common .meatloaf-card__reticle,
++.meatloaf-card--common .meatloaf-card__viewport-bezel {
++  background: #E09F3E;
++}
++
++.meatloaf-card--common .meatloaf-card__tooltip-label {
++  color: #E09F3E;
++}
++
++.meatloaf-card--common.meatloaf-card--has-tooltip:focus-visible {
++  outline-color: #E09F3E;
++}
++
++.meatloaf-card--common:hover .meatloaf-card__frame,
++.meatloaf-card--common:focus-within .meatloaf-card__frame {
++  box-shadow: 0 6px 18px rgba(224, 159, 62, 0.34), 0 0 0 1.5px #E09F3E;
++}
++
++/* Silver: Brushed Steel (#B8C4CC) */
++.meatloaf-card--silver .meatloaf-card__frame,
++.meatloaf-card--silver .meatloaf-card__bracket,
++.meatloaf-card--silver .meatloaf-card__secret-glyph,
++.meatloaf-card--silver .meatloaf-card__nameplate,
++.meatloaf-card--silver .meatloaf-card__tooltip {
++  border-color: #B8C4CC;
++}
++
++.meatloaf-card--silver .meatloaf-card__reticle,
++.meatloaf-card--silver .meatloaf-card__viewport-bezel {
++  background: #B8C4CC;
++}
++
++.meatloaf-card--silver .meatloaf-card__tooltip-label {
++  color: #B8C4CC;
++}
++
++.meatloaf-card--silver.meatloaf-card--has-tooltip:focus-visible {
++  outline-color: #B8C4CC;
++}
++
++.meatloaf-card--silver:hover .meatloaf-card__frame,
++.meatloaf-card--silver:focus-within .meatloaf-card__frame {
++  box-shadow: 0 6px 18px rgba(184, 196, 204, 0.34), 0 0 0 1.5px #B8C4CC;
++}
++
++/* Gold: Burnished Gold (#F2B705) */
++.meatloaf-card--gold .meatloaf-card__frame,
++.meatloaf-card--gold .meatloaf-card__bracket,
++.meatloaf-card--gold .meatloaf-card__secret-glyph,
++.meatloaf-card--gold .meatloaf-card__nameplate,
++.meatloaf-card--gold .meatloaf-card__tooltip {
++  border-color: #F2B705;
++}
++
++.meatloaf-card--gold .meatloaf-card__reticle,
++.meatloaf-card--gold .meatloaf-card__viewport-bezel {
++  background: #F2B705;
++}
++
++.meatloaf-card--gold .meatloaf-card__tooltip-label {
++  color: #F2B705;
++}
++
++.meatloaf-card--gold.meatloaf-card--has-tooltip:focus-visible {
++  outline-color: #F2B705;
++}
++
++.meatloaf-card--gold:hover .meatloaf-card__frame,
++.meatloaf-card--gold:focus-within .meatloaf-card__frame {
++  box-shadow: 0 6px 18px rgba(242, 183, 5, 0.34), 0 0 0 1.5px #F2B705;
++}
++
++/* Epic: Circuit Emerald (#2EAE6D) */
++.meatloaf-card--epic .meatloaf-card__frame,
++.meatloaf-card--epic .meatloaf-card__bracket,
++.meatloaf-card--epic .meatloaf-card__secret-glyph,
++.meatloaf-card--epic .meatloaf-card__nameplate,
++.meatloaf-card--epic .meatloaf-card__tooltip {
++  border-color: #2EAE6D;
++}
++
++.meatloaf-card--epic .meatloaf-card__reticle,
++.meatloaf-card--epic .meatloaf-card__viewport-bezel {
++  background: #2EAE6D;
++}
++
++.meatloaf-card--epic .meatloaf-card__tooltip-label {
++  color: #2EAE6D;
++}
++
++.meatloaf-card--epic.meatloaf-card--has-tooltip:focus-visible {
++  outline-color: #2EAE6D;
++}
++
++.meatloaf-card--epic:hover .meatloaf-card__frame,
++.meatloaf-card--epic:focus-within .meatloaf-card__frame {
++  box-shadow: 0 6px 18px rgba(46, 174, 109, 0.34), 0 0 0 1.5px #2EAE6D;
++}
++
++/* Legendary: Royal Amethyst (#8A4FFF) */
++.meatloaf-card--legendary .meatloaf-card__frame,
++.meatloaf-card--legendary .meatloaf-card__bracket,
++.meatloaf-card--legendary .meatloaf-card__secret-glyph,
++.meatloaf-card--legendary .meatloaf-card__nameplate,
++.meatloaf-card--legendary .meatloaf-card__tooltip {
++  border-color: #8A4FFF;
++}
++
++.meatloaf-card--legendary .meatloaf-card__reticle,
++.meatloaf-card--legendary .meatloaf-card__viewport-bezel {
++  background: #8A4FFF;
++}
++
++.meatloaf-card--legendary .meatloaf-card__tooltip-label {
++  color: #8A4FFF;
++}
++
++.meatloaf-card--legendary.meatloaf-card--has-tooltip:focus-visible {
++  outline-color: #8A4FFF;
++}
++
++.meatloaf-card--legendary:hover .meatloaf-card__frame,
++.meatloaf-card--legendary:focus-within .meatloaf-card__frame {
++  box-shadow: 0 6px 20px rgba(138, 79, 255, 0.38), 0 0 0 1.5px #8A4FFF;
++}
++
++/* Reduced Motion Fallback: Static Border, Zero Animations */
++.meatloaf-card--reduced-motion .meatloaf-card__frame,
++.meatloaf-card--reduced-motion .meatloaf-card__foil,
++.meatloaf-card--reduced-motion .meatloaf-card__tooltip {
++  animation: none !important;
++  transition: none !important;
++}
++
++.meatloaf-card--reduced-motion .meatloaf-card__foil {
++  display: none;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .meatloaf-card__frame,
++  .meatloaf-card__foil,
++  .meatloaf-card__tooltip {
++    animation: none !important;
++    transition: none !important;
++  }
++
++  .meatloaf-card__foil {
++    display: none;
++  }
++
++  .meatloaf-card--legendary:hover .meatloaf-card__frame {
++    border-color: #8A4FFF;
++  }
++}
+diff --git a/kanban/web/src/features/achievements/MeatloafCardFrame.tsx b/kanban/web/src/features/achievements/MeatloafCardFrame.tsx
+new file mode 100644
+index 00000000..b72501a0
+--- /dev/null
++++ b/kanban/web/src/features/achievements/MeatloafCardFrame.tsx
+@@ -0,0 +1,187 @@
++import React, { useEffect, useId, useState, type JSX } from 'react';
++import './MeatloafCardFrame.css';
++
++export type MeatloafRarity = 'common' | 'silver' | 'gold' | 'epic' | 'legendary';
++export type MeatloafCardSize = 'sm' | 'md' | 'lg';
++
++export interface MeatloafHoverDetails {
++  currentEarnedText: string;
++  previousEarnedText?: string | null;
++}
++
++export interface MeatloafCardFrameProps {
++  rarity: MeatloafRarity;
++  caption: string;
++  src: string;
++  alt: string;
++  secretLocked?: boolean;
++  size?: MeatloafCardSize;
++  className?: string;
++  hoverDetails?: MeatloafHoverDetails;
++}
++
++const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
++
++function readReducedMotionPreference(): boolean {
++  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
++    return false;
++  }
++  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
++}
++
++function buildNativeTitle(hoverDetails?: MeatloafHoverDetails): string | undefined {
++  if (!hoverDetails) {
++    return undefined;
++  }
++  if (hoverDetails.previousEarnedText) {
++    return `Current Tier: ${hoverDetails.currentEarnedText} | Previous Tier: ${hoverDetails.previousEarnedText}`;
++  }
++  return `Current Tier: ${hoverDetails.currentEarnedText}`;
++}
++
++/**
++ * Chamfered Tech-Bracket collectible frame for Meatloaf achievement cards.
++ * Uses pure static CSS classes and CSS custom properties with zero inline styles.
++ */
++export function MeatloafCardFrame({
++  rarity,
++  caption,
++  src,
++  alt,
++  secretLocked = false,
++  size = 'md',
++  className,
++  hoverDetails,
++}: MeatloafCardFrameProps): JSX.Element {
++  const tooltipId = useId();
++  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
++    readReducedMotionPreference,
++  );
++
++  useEffect(() => {
++    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
++      return undefined;
++    }
++    const mediaQuery = window.matchMedia(REDUCED_MOTION_QUERY);
++
++    const handleChange = (event: MediaQueryListEvent): void => {
++      setPrefersReducedMotion(event.matches);
++    };
++
++    if (typeof mediaQuery.addEventListener === 'function') {
++      mediaQuery.addEventListener('change', handleChange);
++      return () => {
++        mediaQuery.removeEventListener('change', handleChange);
++      };
++    }
++    return undefined;
++  }, []);
++
++  const classes = [
++    'meatloaf-card',
++    `meatloaf-card--${rarity}`,
++    `meatloaf-card--${size}`,
++    secretLocked ? 'meatloaf-card--secret-locked' : '',
++    prefersReducedMotion ? 'meatloaf-card--reduced-motion' : '',
++    hoverDetails ? 'meatloaf-card--has-tooltip' : '',
++    className ?? '',
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  const nativeTitle = buildNativeTitle(hoverDetails);
++
++  return (
++    <figure
++      className={classes}
++      data-rarity={rarity}
++      data-size={size}
++      data-secret-locked={secretLocked ? 'true' : 'false'}
++      title={nativeTitle}
++      tabIndex={hoverDetails ? 0 : undefined}
++      aria-describedby={hoverDetails ? tooltipId : undefined}
++    >
++      <div className="meatloaf-card__frame">
++        <span
++          className="meatloaf-card__reticle meatloaf-card__reticle--top"
++          aria-hidden="true"
++        />
++        <span
++          className="meatloaf-card__reticle meatloaf-card__reticle--right"
++          aria-hidden="true"
++        />
++        <span
++          className="meatloaf-card__reticle meatloaf-card__reticle--bottom"
++          aria-hidden="true"
++        />
++        <span
++          className="meatloaf-card__reticle meatloaf-card__reticle--left"
++          aria-hidden="true"
++        />
++
++        <span
++          className="meatloaf-card__bracket meatloaf-card__bracket--tl"
++          aria-hidden="true"
++        />
++        <span
++          className="meatloaf-card__bracket meatloaf-card__bracket--tr"
++          aria-hidden="true"
++        />
++        <span
++          className="meatloaf-card__bracket meatloaf-card__bracket--bl"
++          aria-hidden="true"
++        />
++        <span
++          className="meatloaf-card__bracket meatloaf-card__bracket--br"
++          aria-hidden="true"
++        />
++
++        <div className="meatloaf-card__viewport-bezel">
++          <div className="meatloaf-card__viewport">
++            <img
++              className="meatloaf-card__image"
++              src={src}
++              alt={alt}
++              loading="lazy"
++              decoding="async"
++            />
++            {rarity === 'legendary' && !secretLocked && (
++              <span className="meatloaf-card__foil" aria-hidden="true" />
++            )}
++            {secretLocked && (
++              <span className="meatloaf-card__secret-overlay" aria-hidden="true">
++                <span className="meatloaf-card__secret-glyph">?</span>
++              </span>
++            )}
++          </div>
++        </div>
++      </div>
++
++      <figcaption className="meatloaf-card__nameplate">{caption}</figcaption>
++
++      {hoverDetails && (
++        <div
++          id={tooltipId}
++          role="tooltip"
++          className="meatloaf-card__tooltip"
++          data-testid="meatloaf-hover-tooltip"
++        >
++          <div className="meatloaf-card__tooltip-row">
++            <span className="meatloaf-card__tooltip-label">Current Tier:</span>{' '}
++            <span className="meatloaf-card__tooltip-text">
++              {hoverDetails.currentEarnedText}
++            </span>
++          </div>
++          {hoverDetails.previousEarnedText && (
++            <div className="meatloaf-card__tooltip-row meatloaf-card__tooltip-row--previous">
++              <span className="meatloaf-card__tooltip-label">Previous Tier:</span>{' '}
++              <span className="meatloaf-card__tooltip-text">
++                {hoverDetails.previousEarnedText}
++              </span>
++            </div>
++          )}
++        </div>
++      )}
++    </figure>
++  );
++}
+diff --git a/kanban/web/src/features/achievements/__tests__/MeatloafCardFrame.test.tsx b/kanban/web/src/features/achievements/__tests__/MeatloafCardFrame.test.tsx
+new file mode 100644
+index 00000000..8e495380
+--- /dev/null
++++ b/kanban/web/src/features/achievements/__tests__/MeatloafCardFrame.test.tsx
+@@ -0,0 +1,252 @@
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { act, render, screen } from '@testing-library/react';
++import React from 'react';
++import fs from 'node:fs';
++import path from 'node:path';
++import {
++  MeatloafCardFrame,
++  type MeatloafCardSize,
++  type MeatloafRarity,
++} from '../MeatloafCardFrame';
++
++const CSS_PATH = path.resolve(import.meta.dirname, '../MeatloafCardFrame.css');
++
++describe('MeatloafCardFrame (KAN-591)', () => {
++  let originalMatchMedia: ((query: string) => MediaQueryList) | undefined;
++
++  beforeEach(() => {
++    originalMatchMedia =
++      typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : undefined;
++  });
++
++  afterEach(() => {
++    if (originalMatchMedia) {
++      window.matchMedia = originalMatchMedia;
++    } else {
++      Reflect.deleteProperty(window, 'matchMedia');
++    }
++    vi.restoreAllMocks();
++  });
++
++  it('renders all 5 rarity variants with chamfered brackets, reticle ticks, and zero inline styles', () => {
++    const rarities: MeatloafRarity[] = ['common', 'silver', 'gold', 'epic', 'legendary'];
++
++    for (const rarity of rarities) {
++      const { container, unmount } = render(
++        <MeatloafCardFrame
++          rarity={rarity}
++          caption={`Meatloaf ${rarity}`}
++          src="/assets/meatloaf/01-first-kanban-thrill.webp"
++          alt={`Meatloaf ${rarity} card`}
++        />,
++      );
++
++      const figure = container.querySelector('figure');
++      expect(figure).not.toBeNull();
++      expect(figure?.classList.contains('meatloaf-card')).toBe(true);
++      expect(figure?.classList.contains(`meatloaf-card--${rarity}`)).toBe(true);
++      expect(figure?.classList.contains('meatloaf-card--md')).toBe(true);
++      expect(figure?.getAttribute('data-rarity')).toBe(rarity);
++      expect(figure?.getAttribute('data-secret-locked')).toBe('false');
++
++      // Four symmetrical L-shaped corner rail brackets and four outer reticle ticks
++      expect(container.querySelectorAll('.meatloaf-card__bracket')).toHaveLength(4);
++      expect(container.querySelectorAll('.meatloaf-card__reticle')).toHaveLength(4);
++
++      // Zero inline style attributes anywhere in the rendered subtree (style-src 'self' CSP)
++      expect(container.querySelectorAll('[style]')).toHaveLength(0);
++
++      // Legendary renders foil sheen overlay; non-legendary does not
++      const foil = container.querySelector('.meatloaf-card__foil');
++      if (rarity === 'legendary') {
++        expect(foil).not.toBeNull();
++      } else {
++        expect(foil).toBeNull();
++      }
++
++      // Uppercase stadium-pill nameplate
++      const nameplate = container.querySelector('figcaption.meatloaf-card__nameplate');
++      expect(nameplate?.textContent).toBe(`Meatloaf ${rarity}`);
++
++      const img = screen.getByRole('img', { name: `Meatloaf ${rarity} card` });
++      expect(img.getAttribute('src')).toBe('/assets/meatloaf/01-first-kanban-thrill.webp');
++
++      unmount();
++    }
++  });
++
++  it('renders all size variants and optional custom className with zero inline styles', () => {
++    const sizes: MeatloafCardSize[] = ['sm', 'md', 'lg'];
++    for (const size of sizes) {
++      const { container, unmount } = render(
++        <MeatloafCardFrame
++          rarity="gold"
++          size={size}
++          className="custom-trophy-slot"
++          caption="Century Club"
++          src="/assets/meatloaf/10-century-club-closer.webp"
++          alt="Century Club"
++        />,
++      );
++      const figure = container.querySelector('figure');
++      expect(figure?.classList.contains(`meatloaf-card--${size}`)).toBe(true);
++      expect(figure?.classList.contains('custom-trophy-slot')).toBe(true);
++      expect(figure?.getAttribute('data-size')).toBe(size);
++      expect(container.querySelectorAll('[style]')).toHaveLength(0);
++      unmount();
++    }
++  });
++
++  it('renders secretLocked silhouette state and suppresses legendary foil sheen', () => {
++    const { container } = render(
++      <MeatloafCardFrame
++        rarity="legendary"
++        caption="???"
++        src="/assets/meatloaf/27-midnight-zoomies-shipper.webp"
++        alt="Locked Secret Achievement"
++        secretLocked
++      />,
++    );
++
++    const figure = container.querySelector('figure');
++    expect(figure?.classList.contains('meatloaf-card--secret-locked')).toBe(true);
++    expect(figure?.getAttribute('data-secret-locked')).toBe('true');
++    expect(container.querySelector('.meatloaf-card__secret-overlay')).not.toBeNull();
++    expect(container.querySelector('.meatloaf-card__secret-glyph')?.textContent).toBe('?');
++    expect(container.querySelector('.meatloaf-card__foil')).toBeNull();
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('adds meatloaf-card--reduced-motion class and responds to media query changes', () => {
++    let changeListener: ((event: MediaQueryListEvent) => void) | null = null;
++    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
++      matches: query.includes('prefers-reduced-motion: reduce'),
++      media: query,
++      onchange: null,
++      addListener: vi.fn(),
++      removeListener: vi.fn(),
++      addEventListener: (_event: string, listener: (e: MediaQueryListEvent) => void) => {
++        changeListener = listener;
++      },
++      removeEventListener: vi.fn(),
++      dispatchEvent: vi.fn(),
++    }));
++
++    const { container } = render(
++      <MeatloafCardFrame
++        rarity="legendary"
++        caption="Grand Master"
++        src="/assets/meatloaf/08-agility-champion-flow.webp"
++        alt="Grand Master"
++      />,
++    );
++
++    const figure = container.querySelector('figure');
++    expect(figure?.classList.contains('meatloaf-card--reduced-motion')).toBe(true);
++
++    act(() => {
++      changeListener?.({ matches: false } as MediaQueryListEvent);
++    });
++    expect(figure?.classList.contains('meatloaf-card--reduced-motion')).toBe(false);
++  });
++
++  it('handles missing window.matchMedia and legacy MediaQueryList without addEventListener', () => {
++    Reflect.deleteProperty(window, 'matchMedia');
++    const { container, unmount } = render(
++      <MeatloafCardFrame
++        rarity="common"
++        caption="Fallback"
++        src="/assets/meatloaf/01-first-kanban-thrill.webp"
++        alt="Fallback"
++      />,
++    );
++    expect(container.querySelector('figure')?.classList.contains('meatloaf-card--reduced-motion')).toBe(
++      false,
++    );
++    unmount();
++
++    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
++      matches: false,
++      media: query,
++      onchange: null,
++    }));
++    const { container: legacyContainer } = render(
++      <MeatloafCardFrame
++        rarity="epic"
++        caption="Legacy MQL"
++        src="/assets/meatloaf/16-ironclad-vault-bone.webp"
++        alt="Legacy MQL"
++      />,
++    );
++    expect(
++      legacyContainer.querySelector('figure')?.classList.contains('meatloaf-card--reduced-motion'),
++    ).toBe(false);
++  });
++
++  it('enforces chamfer clip-path, colored tier borders, uppercase nameplate, 5 rarity hex tokens, and reduced-motion CSS', () => {
++    const css = fs.readFileSync(CSS_PATH, 'utf8');
++    expect(css).toContain('clip-path: polygon(');
++    expect(css).toContain('text-transform: uppercase;');
++    expect(css).toContain('border-radius: 9999px;');
++    expect(css).toContain('border: 2.5px solid #E09F3E;');
++    expect(css).toContain('#E09F3E');
++    expect(css).toContain('#B8C4CC');
++    expect(css).toContain('#F2B705');
++    expect(css).toContain('#2EAE6D');
++    expect(css).toContain('#8A4FFF');
++    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
++    expect(css).toContain('.meatloaf-card--reduced-motion');
++    expect(css).toContain('.meatloaf-card:hover .meatloaf-card__tooltip');
++    expect(css).toContain('animation: none !important;');
++  });
++
++  it('renders accessible hover tooltip and title fallback with current and previous tier accomplishments', () => {
++    const { container, rerender } = render(
++      <MeatloafCardFrame
++        rarity="gold"
++        caption="Context Hound"
++        src="/assets/meatloaf/02-sniff-test-reader.webp"
++        alt="Context Hound"
++        hoverDetails={{
++          currentEarnedText: 'Read 100 docs or issues to the end',
++          previousEarnedText: 'Tier 1: Read 1 doc; Tier 2: Read 50 docs',
++        }}
++      />,
++    );
++
++    const figure = container.querySelector('figure');
++    expect(figure?.classList.contains('meatloaf-card--has-tooltip')).toBe(true);
++    expect(figure?.getAttribute('tabindex')).toBe('0');
++    expect(figure?.getAttribute('title')).toBe(
++      'Current Tier: Read 100 docs or issues to the end | Previous Tier: Tier 1: Read 1 doc; Tier 2: Read 50 docs',
++    );
++
++    const tooltip = screen.getByTestId('meatloaf-hover-tooltip');
++    expect(tooltip.getAttribute('role')).toBe('tooltip');
++    expect(figure?.getAttribute('aria-describedby')).toBe(tooltip.getAttribute('id'));
++    expect(tooltip.textContent).toContain('Current Tier:');
++    expect(tooltip.textContent).toContain('Read 100 docs or issues to the end');
++    expect(tooltip.textContent).toContain('Previous Tier:');
++    expect(tooltip.textContent).toContain('Tier 1: Read 1 doc; Tier 2: Read 50 docs');
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++
++    // Rerender without previousEarnedText
++    rerender(
++      <MeatloafCardFrame
++        rarity="common"
++        caption="Sniff Test"
++        src="/assets/meatloaf/02-sniff-test-reader.webp"
++        alt="Sniff Test"
++        hoverDetails={{
++          currentEarnedText: 'Read 1 doc or issue to the end',
++          previousEarnedText: null,
++        }}
++      />,
++    );
++
++    expect(figure?.getAttribute('title')).toBe('Current Tier: Read 1 doc or issue to the end');
++    const updatedTooltip = screen.getByTestId('meatloaf-hover-tooltip');
++    expect(updatedTooltip.textContent).toContain('Read 1 doc or issue to the end');
++    expect(updatedTooltip.textContent).not.toContain('Previous Tier:');
++  });
++});
+diff --git a/scripts/verify_meatloaf_assets.py b/scripts/verify_meatloaf_assets.py
+new file mode 100644
+index 00000000..e6dcea43
+--- /dev/null
++++ b/scripts/verify_meatloaf_assets.py
+@@ -0,0 +1,288 @@
++"""Deterministic validator for Meatloaf achievement catalog and 1:1 WebP artwork assets."""
++
++from __future__ import annotations
++
++import re
++import struct
++import sys
++from collections import Counter
++from pathlib import Path
++from typing import TYPE_CHECKING, Final
++
++from database.seeds.achievement_catalog import (
++    ACHIEVEMENT_CATALOG,
++    ALLOWED_ACTOR_CHANNELS,
++    ALLOWED_RARITIES,
++    PROGRESSIVE_SERIES_COUNT,
++    SINGLE_MILESTONE_COUNT,
++    TOTAL_ACHIEVEMENT_COUNT,
++    AchievementSeed,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++MAX_WEBP_BYTES: Final[int] = 122_880
++MIN_WEBP_DIMENSION: Final[int] = 512
++EXPECTED_ASSET_COUNT: Final[int] = 28
++_SLUG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_-]{1,64}$")
++_ASSET_PATH_PREFIX: Final[str] = "/assets/meatloaf/"
++_MIN_WEBP_CONTAINER_BYTES: Final[int] = 25
++_MIN_RIFF_PAYLOAD_BYTES: Final[int] = 12
++_MIN_VP8_BYTES: Final[int] = 30
++_MIN_VP8L_BYTES: Final[int] = 25
++_MIN_VP8X_BYTES: Final[int] = 30
++_VP8_KEYFRAME_SIGNATURE: Final[bytes] = b"\x9d\x01\x2a"
++_VP8L_SIGNATURE_BYTE: Final[int] = 0x2F
++_MAX_TIER: Final[int] = 5
++_CLI_PUBLIC_DIR_ARGC: Final[int] = 2
++
++
++def default_public_dir() -> Path:
++    """Return the default frontend public directory relative to repository root."""
++    repo_root = Path(__file__).resolve().parent.parent
++    return repo_root / "kanban" / "web" / "public"
++
++
++def _parse_vp8(data: bytes) -> tuple[int, int]:
++    """Parse lossy VP8 bitstream header dimensions."""
++    if len(data) < _MIN_VP8_BYTES or data[23:26] != _VP8_KEYFRAME_SIGNATURE:
++        msg = "Invalid VP8 keyframe start code"
++        raise ValueError(msg)
++    raw_w, raw_h = struct.unpack_from("<HH", data, 26)
++    return (raw_w & 0x3FFF, raw_h & 0x3FFF)
++
++
++def _parse_vp8l(data: bytes) -> tuple[int, int]:
++    """Parse lossless VP8L bitstream header dimensions."""
++    if len(data) < _MIN_VP8L_BYTES or data[20] != _VP8L_SIGNATURE_BYTE:
++        msg = "Invalid VP8L lossless WebP header"
++        raise ValueError(msg)
++    packed = struct.unpack_from("<I", data, 21)[0]
++    return ((packed & 0x3FFF) + 1, ((packed >> 14) & 0x3FFF) + 1)
++
++
++def _parse_vp8x(data: bytes) -> tuple[int, int]:
++    """Parse extended VP8X chunk canvas dimensions."""
++    if len(data) < _MIN_VP8X_BYTES:
++        msg = "Truncated VP8X extended WebP header"
++        raise ValueError(msg)
++    width = int.from_bytes(data[24:27], "little") + 1
++    height = int.from_bytes(data[27:30], "little") + 1
++    return (width, height)
++
++
++def parse_webp_dimensions(data: bytes) -> tuple[int, int]:
++    """Validate WebP RIFF magic header and extract (width, height) pixel dimensions."""
++    if len(data) < _MIN_WEBP_CONTAINER_BYTES:
++        msg = f"WebP payload too short ({len(data)} bytes)"
++        raise ValueError(msg)
++
++    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
++        msg = "Invalid WebP RIFF/WEBP magic header"
++        raise ValueError(msg)
++
++    riff_size = struct.unpack_from("<I", data, 4)[0]
++    if riff_size + 8 > len(data) or riff_size < _MIN_RIFF_PAYLOAD_BYTES:
++        msg = f"Corrupt RIFF chunk length ({riff_size} for {len(data)} file bytes)"
++        raise ValueError(msg)
++
++    chunk_fourcc = data[12:16]
++    if chunk_fourcc == b"VP8 ":
++        width, height = _parse_vp8(data)
++    elif chunk_fourcc == b"VP8L":
++        width, height = _parse_vp8l(data)
++    elif chunk_fourcc == b"VP8X":
++        width, height = _parse_vp8x(data)
++    else:
++        msg = f"Unsupported WebP chunk type: {chunk_fourcc!r}"
++        raise ValueError(msg)
++
++    if width <= 0 or height <= 0:
++        msg = f"Invalid WebP dimensions: {width}x{height}"
++        raise ValueError(msg)
++    return (width, height)
++
++
++def _validate_entry_fields(entry: AchievementSeed, errors: list[str]) -> str | None:
++    """Validate scalar fields of a single AchievementSeed and return valid asset path."""
++    if not _SLUG_PATTERN.match(entry.slug):
++        errors.append(f"Invalid slug format: {entry.slug!r}")
++    if entry.rarity not in ALLOWED_RARITIES:
++        errors.append(f"Invalid rarity for {entry.slug}: {entry.rarity!r}")
++    if entry.actor_channel not in ALLOWED_ACTOR_CHANNELS:
++        errors.append(f"Invalid actor_channel for {entry.slug}: {entry.actor_channel!r}")
++    if entry.threshold_value <= 0:
++        errors.append(f"Threshold must be > 0 for {entry.slug}: {entry.threshold_value}")
++    if not entry.title.strip():
++        errors.append(f"Blank title for {entry.slug}")
++    if not entry.description.strip():
++        errors.append(f"Blank description for {entry.slug}")
++    if not entry.icon_asset_path.startswith(_ASSET_PATH_PREFIX) or not (
++        entry.icon_asset_path.endswith(".webp")
++    ):
++        errors.append(f"Invalid icon_asset_path for {entry.slug}: {entry.icon_asset_path!r}")
++        return None
++    return entry.icon_asset_path
++
++
++def _validate_tier_membership(
++    entry: AchievementSeed,
++    seen_series_tiers: set[tuple[str, int]],
++    errors: list[str],
++) -> None:
++    """Validate series_slug and tier pairing constraints for one catalog entry."""
++    if entry.series_slug is None:
++        if entry.tier is not None:
++            errors.append(f"Single-shot milestone {entry.slug} must have tier=None")
++        return
++
++    if entry.tier is None or not (1 <= entry.tier <= _MAX_TIER):
++        errors.append(f"Invalid tier for series {entry.slug}: {entry.tier!r}")
++        return
++
++    pair = (entry.series_slug, entry.tier)
++    if pair in seen_series_tiers:
++        errors.append(f"Duplicate (series_slug, tier) pair: {pair}")
++    seen_series_tiers.add(pair)
++
++
++def _validate_catalog_entries(
++    catalog: Sequence[AchievementSeed],
++    errors: list[str],
++) -> set[str]:
++    """Validate all 76 catalog definitions and return referenced asset paths."""
++    if len(catalog) != TOTAL_ACHIEVEMENT_COUNT:
++        errors.append(f"Expected {TOTAL_ACHIEVEMENT_COUNT} catalog entries, found {len(catalog)}")
++
++    slug_counts = Counter(entry.slug for entry in catalog)
++    duplicate_slugs = sorted(slug for slug, count in slug_counts.items() if count > 1)
++    if duplicate_slugs:
++        errors.append(f"Duplicate achievement slugs: {', '.join(duplicate_slugs)}")
++
++    series_keys = {entry.series_slug for entry in catalog if entry.series_slug is not None}
++    single_count = sum(1 for entry in catalog if entry.series_slug is None)
++    if len(series_keys) != PROGRESSIVE_SERIES_COUNT:
++        errors.append(
++            f"Expected {PROGRESSIVE_SERIES_COUNT} progressive series, found {len(series_keys)}"
++        )
++    if single_count != SINGLE_MILESTONE_COUNT:
++        errors.append(
++            f"Expected {SINGLE_MILESTONE_COUNT} single-shot/secret entries, found {single_count}"
++        )
++
++    seen_series_tiers: set[tuple[str, int]] = set()
++    referenced_assets: set[str] = set()
++
++    for entry in catalog:
++        asset_path = _validate_entry_fields(entry, errors)
++        if asset_path is not None:
++            referenced_assets.add(asset_path)
++        _validate_tier_membership(entry, seen_series_tiers, errors)
++
++    return referenced_assets
++
++
++def _validate_single_asset(
++    asset_path: str,
++    assets_dir: Path,
++    max_bytes: int,
++    errors: list[str],
++) -> None:
++    """Validate existence, byte cap, WebP header, and 1:1 square aspect ratio for one asset."""
++    rel_name = asset_path.removeprefix(_ASSET_PATH_PREFIX)
++    if "/" in rel_name or "\\" in rel_name or ".." in rel_name:
++        errors.append(f"Unsafe asset path traversal detected: {asset_path}")
++        return
++
++    file_path = assets_dir / rel_name
++    if not file_path.is_file():
++        errors.append(f"Missing referenced WebP asset: {file_path}")
++        return
++
++    file_size = file_path.stat().st_size
++    if file_size > max_bytes:
++        errors.append(
++            f"WebP asset exceeds {max_bytes} byte cap: {file_path.name} ({file_size} bytes)"
++        )
++
++    try:
++        width, height = parse_webp_dimensions(file_path.read_bytes())
++    except ValueError as exc:
++        errors.append(f"Corrupt WebP asset {file_path.name}: {exc}")
++        return
++
++    if width != height:
++        errors.append(f"WebP asset is not 1:1 square ({width}x{height}): {file_path.name}")
++    elif width < MIN_WEBP_DIMENSION:
++        errors.append(
++            f"WebP asset resolution below {MIN_WEBP_DIMENSION}px ({width}x{height}): "
++            f"{file_path.name}"
++        )
++
++
++def verify_catalog_and_assets(
++    *,
++    public_dir: Path | None = None,
++    catalog: Sequence[AchievementSeed] | None = None,
++    max_bytes: int = MAX_WEBP_BYTES,
++) -> list[str]:
++    """Validate achievement catalog parity and WebP artwork integrity.
++
++    Returns a list of error strings; an empty list indicates full pass.
++    """
++    resolved_public_dir = default_public_dir() if public_dir is None else public_dir
++    resolved_catalog = ACHIEVEMENT_CATALOG if catalog is None else catalog
++    errors: list[str] = []
++
++    referenced_assets = _validate_catalog_entries(resolved_catalog, errors)
++
++    assets_dir = resolved_public_dir / "assets" / "meatloaf"
++    if not assets_dir.is_dir():
++        errors.append(f"Meatloaf assets directory missing: {assets_dir}")
++        return errors
++
++    webp_files = sorted(assets_dir.glob("*.webp"))
++    if len(webp_files) != EXPECTED_ASSET_COUNT:
++        errors.append(
++            f"Expected {EXPECTED_ASSET_COUNT} WebP files in {assets_dir}, found {len(webp_files)}"
++        )
++
++    asset_paths_to_check = set(referenced_assets)
++    for webp_file in webp_files:
++        asset_paths_to_check.add(f"{_ASSET_PATH_PREFIX}{webp_file.name}")
++
++    for asset_path in sorted(asset_paths_to_check):
++        _validate_single_asset(asset_path, assets_dir, max_bytes, errors)
++
++    return errors
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    """CLI entry point for verifying Meatloaf catalog and WebP assets."""
++    args = list(sys.argv[1:] if argv is None else argv)
++    public_dir: Path | None = None
++    if args:
++        if len(args) == _CLI_PUBLIC_DIR_ARGC and args[0] == "--public-dir":
++            public_dir = Path(args[1])
++        else:
++            sys.stderr.write(
++                "Usage: python -m scripts.verify_meatloaf_assets [--public-dir PATH]\n"
++            )
++            return 2
++
++    errors = verify_catalog_and_assets(public_dir=public_dir)
++    if errors:
++        for err in errors:
++            sys.stderr.write(f"ERROR: {err}\n")
++        return 1
++
++    sys.stdout.write(
++        f"OK: verified {TOTAL_ACHIEVEMENT_COUNT} achievement definitions and "
++        f"{EXPECTED_ASSET_COUNT} 1:1 WebP assets (<= {MAX_WEBP_BYTES} bytes).\n"
++    )
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())

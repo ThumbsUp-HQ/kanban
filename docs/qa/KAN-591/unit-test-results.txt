@@ -1,0 +1,175 @@
+=== Pytest & Database Schema/RLS Gate (main @ 0b57575d) ===
+........................................................................ [ 23%]
+........................................................................ [ 46%]
+........................................................................ [ 69%]
+........................................................................ [ 92%]
+.........................                                                [100%]
+313 passed in 130.01s (0:02:10)
+--- Python Targeted Coverage Report ---
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+database/models/achievements.py            51      0      0      0   100%
+database/models/principals.py             124      0      0      0   100%
+database/seeds/achievement_catalog.py      85      0      8      0   100%
+kanban/achievements/__init__.py             4      0      0      0   100%
+kanban/achievements/evaluator.py          424     10    170     19    95%   104, 178, 327->330, 368->387, 378->387, 384->387, 481, 485, 652->673, 659->673, 768, 780->792, 982, 1061->1064, 1147-1149, 1199->1201, 1201->1203, 1203->exit, 1215->exit, 1220
+kanban/achievements/rules.py              127      0     50      0   100%
+kanban/achievements/schemas.py             57      0      0      0   100%
+kanban/api/v1/achievements.py             234      1     60      3    99%   339->341, 412->415, 440
+kanban/api/v1/telemetry_metrics.py        104      1     36      2    98%   80, 101->104
+kanban/api/v1/user_settings.py            569     24    160     13    95%   179-180, 233-234, 237-238, 257-258, 278-279, 292->294, 311-314, 357->381, 360->381, 377->381, 434-435, 461-462, 477->487, 478->487, 480, 482->478, 625-626, 693->696, 1055, 1146-1147, 1398->1401
+kanban/content/normalize.py               376      9    146     17    95%   153->exit, 154->153, 180, 183->exit, 236->238, 264->268, 329-330, 384, 387, 417->419, 442, 468, 499, 523, 539->541, 563->565
+kanban/realtime/rls_filter.py              67      1     28      2    97%   146->149, 162
+scripts/verify_meatloaf_assets.py         174      1     82      1    99%   288
+-----------------------------------------------------------------------------------
+TOTAL                                    2396     47    740     57    97%
+--- Migration Lifecycle, Static Consistency & Catalog RLS Gate ---
+.......                                                                  [100%]
+7 passed in 1.23s
+=== Targeted Frontend Coverage (Meatloaf, Topbar, Sparkle, Realtime, PersonalSettings) ===
+
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/editor/sparkle/__tests__/sparkleMachine.test.ts (32 tests) 19ms
+ ✓ src/editor/sparkle/__tests__/contextMenuMatrix.test.ts (25 tests) 58ms
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 31ms
+ ✓ src/editor/sparkle/__tests__/sparkleClient.test.ts (15 tests) 124ms
+ ✓ src/editor/sparkle/__tests__/SparkleCompletionPlugin.test.ts (8 tests) 172ms
+ ✓ src/features/achievements/__tests__/useReadCompletionObserver.test.tsx (8 tests) 169ms
+ ✓ src/editor/sparkle/__tests__/contextMenuPlugin.test.ts (9 tests) 324ms
+ ✓ src/api/realtime.test.ts (48 tests) 156ms
+ ✓ src/editor/sparkle/__tests__/sparkleCoverage.test.tsx (13 tests) 260ms
+ ✓ src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx (4 tests) 205ms
+ ✓ src/features/achievements/__tests__/AchievementToastHost.test.tsx (7 tests) 256ms
+ ✓ src/features/achievements/__tests__/MeatloafCardFrame.test.tsx (7 tests) 419ms
+   ✓ MeatloafCardFrame (KAN-591) (7)
+     ✓ renders all 5 rarity variants with chamfered brackets, reticle ticks, and zero inline styles 364ms
+ ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (11 tests) 2019ms
+   ✓ TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590) (10)
+     ✓ filters by status and category chips and handles reset + error retry 329ms
+ ✓ src/app/Topbar.test.tsx (28 tests) 2880ms
+   ✓ Topbar (28)
+     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 346ms
+     ✓ navigates via avatar menu admin links and closes menu on click 1015ms
+ ✓ src/features/settings/__tests__/PersonalSettingsPage.test.tsx (79 tests) 17018ms
+   ✓ PersonalSettingsPage (79)
+     ✓ renders personal settings sections with loaded profile data 408ms
+     ✓ validates password length and matching confirmation 311ms
+     ✓ regenerates recovery codes and displays modal 2360ms
+     ✓ toggles password visibility and handles successful password update 501ms
+     ✓ cancels passkey rename modal when clicking cancel 752ms
+     ✓ handles mutation errors for profile update, avatar deletion, and password visibility toggles 480ms
+     ✓ covers show/hide password toggle and TOTP setup modal cancel 694ms
+     ✓ covers TOTP enroll/confirm/delete errors, passkey rename/delete errors, and avatar upload error 401ms
+     ✓ handles Test Key cancellation and error conditions 474ms
+     ✓ External Identity Linking (KAN-27) (16)
+       ✓ cancels LDAP linking modal via Close button, Cancel button, and Escape key with focus restore 528ms
+       ✓ displays inline role="alert" ldap-modal-error on failed LDAP link and prevents backdrop error bleed 319ms
+
+ Test Files  15 passed (15)
+      Tests  302 passed (302)
+   Start at  22:38:20
+   Duration  19.70s (tests 47%, environment 42%, import 7%, worker 3%, transform 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.28 |    95.79 |   98.95 |   99.73 |                   
+ api               |   99.41 |    96.61 |     100 |   99.41 |                   
+  realtime.ts      |   99.41 |    96.61 |     100 |   99.41 | 318-319           
+ app               |   97.87 |    94.77 |   97.14 |   99.25 |                   
+  Topbar.tsx       |   97.87 |    94.77 |   97.14 |   99.25 | 431               
+ editor/sparkle    |   99.28 |    94.97 |     100 |   99.81 |                   
+  ...tionPlugin.ts |   99.28 |    93.78 |     100 |     100 | ...91,527-543,626 
+  ...layPortal.tsx |   98.33 |    91.66 |     100 |     100 | 54,69,117,132     
+  ...MenuMatrix.ts |     100 |    96.77 |     100 |     100 | 145               
+  index.ts         |     100 |      100 |     100 |     100 |                   
+  sparkleClient.ts |   99.12 |    94.04 |     100 |   99.08 | 145               
+  ...kleMachine.ts |     100 |      100 |     100 |     100 |                   
+ ...s/achievements |   99.42 |    95.73 |   98.41 |   99.79 |                   
+  ...ToastHost.tsx |     100 |    96.22 |     100 |     100 | 171,198           
+  ...CardFrame.tsx |     100 |      100 |     100 |     100 |                   
+  TrophyCard.tsx   |   98.33 |    95.72 |     100 |     100 | ...68,275,300,361 
+  ...YardPanel.tsx |   99.33 |    96.29 |   97.72 |   99.23 | 163               
+  ...vementsApi.ts |     100 |      100 |     100 |     100 |                   
+  ...nreadStore.ts |   96.42 |    85.71 |   88.88 |     100 | 18-32             
+  ...etryClient.ts |     100 |       94 |     100 |     100 | 61,70,95          
+  ...metryTypes.ts |     100 |      100 |     100 |     100 |                   
+  ...onObserver.ts |     100 |    94.28 |     100 |     100 | 97-111            
+ features/settings |    99.5 |    96.79 |   99.09 |     100 |                   
+  ...tingsPage.tsx |    99.5 |    96.79 |   99.09 |     100 | ...99,421,514,610 
+-------------------|---------|----------|---------|---------|-------------------
+=== Full 313-file Vitest Suite (main @ 0b57575d) ===
+
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+
+·································Not implemented: navigation to another Document
+····Not implemented: navigation to another Document
+·············································Not implemented: navigation to another Document
+················································································································································································································Not implemented: navigation to another Document
+·········Not implemented: navigation to another Document
+···Not implemented: navigation to another Document
+········Not implemented: navigation to another Document
+·Not implemented: navigation to another Document
+··········Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+·········Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+··················Not implemented: navigation to another Document
+···························································································································Not implemented: navigation to another Document
+·····················································································································································································································································································································································································Not implemented: navigation to another Document
+··························································································································································Not implemented: navigation to another Document
+·································································································································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+··························································································································Not implemented: navigation to another Document
+·······Not implemented: navigation to another Document
+·····················································Not implemented: navigation to another Document
+·········Not implemented: navigation to another Document
+··································································Not implemented: navigation to another Document
+········Not implemented: navigation to another Document
+·········································································································································································································································································································Not implemented: navigation to another Document
+······································································Not implemented: navigation to another Document
+················································································································································································································································································································································································································································Not implemented: Window's scrollTo() method
+···Not implemented: navigation to another Document
+······················Not implemented: navigation to another Document
+··············································································································Not implemented: Window's scrollTo() method
+····················Not implemented: Window's scrollTo() method
+··················Not implemented: Window's scrollTo() method
+············································································································································································································································Not implemented: navigation to another Document
+··········································································································································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+································································································································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+··································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+················Not implemented: navigation to another Document
+···Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+··············································Not implemented: navigation to another Document
+·····················Not implemented: navigation to another Document
+··················································································································································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+······················································································································································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+··············································Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+··············································································································································································································································································································································································································································································································Not implemented: navigation to another Document
+··················Not implemented: navigation to another Document
+················································································································································································································································································································································································································································································································································································································································································································································································································································································································································································································································································································
+
+ Test Files  313 passed (313)
+      Tests  4912 passed (4912)
+   Start at  22:41:41
+   Duration  79.30s (tests 47%, environment 38%, import 12%, transform 1%, worker 1%)
+
+Environment  jsdom was created 313 times · 507.85s total, 38% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

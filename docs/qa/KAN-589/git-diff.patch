@@ -1,0 +1,2734 @@
+diff --git a/kanban/web/src/api/realtime.ts b/kanban/web/src/api/realtime.ts
+index 5095a632..bcc0d8f9 100644
+--- a/kanban/web/src/api/realtime.ts
++++ b/kanban/web/src/api/realtime.ts
+@@ -64,6 +64,7 @@ export const SSE_EVENT_NAMES: readonly string[] = [
+   'notification.created',
+   'notification.read',
+   'notification.read_all',
++  'notification.achievement_unlocked',
+ ];
+ 
+ function wsUrl(customPath = '/ws'): string {
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 5346fa87..298be190 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -24,6 +24,7 @@ import { CommandPalette, type CachedIssue } from './CommandPalette';
+ import { ShortcutsCheatSheetModal } from './ShortcutsCheatSheetModal';
+ import { GlobalErrorAlertEnhancer } from '../components/help/ErrorHelpHint';
+ import { WebSudoModalHost } from '../components/help/WebSudoModalHost';
++import { AchievementToastHost } from '../features/achievements/AchievementToastHost';
+ import { registerShellPanel, ShellPanelsProvider } from './shellPanels';
+ import { registerShortcut } from './shortcuts';
+ import { RealtimeStatus } from '../api/RealtimeStatus';
+@@ -604,6 +605,9 @@ export function AppShell({
+ 
+         {/* Global WebSudo Modal Host & Request Replay Coordinator (KAN-404) */}
+         <WebSudoModalHost />
++
++        {/* Non-intrusive Meatloaf Achievement Micro-Toast Host (KAN-589) */}
++        <AchievementToastHost />
+       </div>
+     </ShellPanelsProvider>
+   );
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 9b7723fb..29bf18c4 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -180,6 +180,27 @@
+   position: relative;
+ }
+ 
++.kb-avatar-silent-dot {
++  position: absolute;
++  top: -1px;
++  right: -1px;
++  width: 9px;
++  height: 9px;
++  border-radius: 999px;
++  background-color: #f59e0b;
++  border: 2px solid var(--bg-surface);
++  pointer-events: none;
++}
++
++.kb-menu-silent-dot {
++  display: inline-block;
++  width: 8px;
++  height: 8px;
++  margin-left: 6px;
++  border-radius: 999px;
++  background-color: #f59e0b;
++}
++
+ .kb-avatar-button {
+   width: 32px;
+   height: 32px;
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index de74f3df..8104a74a 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -7,6 +7,10 @@ import { Topbar, resolveDisplayHandle } from './Topbar';
+ import { getModKeyLabel } from './shortcuts';
+ import { ThemeProvider } from '../theme/ThemeProvider';
+ import { ShellPanelsProvider } from './shellPanels';
++import {
++  clearSilentUnread,
++  incrementSilentUnread,
++} from '../features/achievements/silentUnreadStore';
+ 
+ describe('Topbar', () => {
+   let queryClient: QueryClient;
+@@ -1161,5 +1165,36 @@ describe('Topbar', () => {
+         unmount();
+       }
+     });
++
++    it('shows silent achievement unread dot on avatar and personal settings menu item', () => {
++      clearSilentUnread();
++      render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++                <Topbar user={{ display_name: 'Meatloaf Fan' }} />
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      expect(screen.queryByTestId('topbar-trophy-silent-dot')).toBeNull();
++
++      act(() => {
++        incrementSilentUnread();
++      });
++      expect(screen.getByTestId('topbar-trophy-silent-dot')).toBeDefined();
++
++      fireEvent.click(screen.getByTestId('topbar-avatar-button'));
++      expect(screen.getByTestId('topbar-settings-silent-dot')).toBeDefined();
++
++      act(() => {
++        clearSilentUnread();
++      });
++      expect(screen.queryByTestId('topbar-trophy-silent-dot')).toBeNull();
++      expect(screen.queryByTestId('topbar-settings-silent-dot')).toBeNull();
++    });
+   });
+ });
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index a5118a85..0cf23b9d 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -26,6 +26,7 @@ import type { EntityIconType } from '../components/entity/EntityAvatar';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+ import { getModKeyLabel } from './shortcuts';
++import { useSilentAchievementUnreadCount } from '../features/achievements/silentUnreadStore';
+ import './Topbar.css';
+ 
+ export interface TopbarUser {
+@@ -152,6 +153,7 @@ export function Topbar({
+ 
+   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
++  const silentUnreadCount = useSilentAchievementUnreadCount();
+   const isAvatarBroken = Boolean(user?.avatar_url && failedAvatarUrl === user.avatar_url);
+   const avatarRef = useRef<HTMLDivElement>(null);
+   const avatarButtonRef = useRef<HTMLButtonElement>(null);
+@@ -433,6 +435,13 @@ export function Topbar({
+               <span data-testid="topbar-avatar-initial">{userInitial}</span>
+             )}
+           </button>
++          {silentUnreadCount > 0 && (
++            <span
++              className="kb-avatar-silent-dot"
++              data-testid="topbar-trophy-silent-dot"
++              aria-label="New silent Meatloaf badges unlocked"
++            />
++          )}
+ 
+           {avatarMenuOpen && (
+             <div
+@@ -524,6 +533,13 @@ export function Topbar({
+                       👤
+                     </span>
+                     Personal Settings
++                    {silentUnreadCount > 0 && (
++                      <span
++                        className="kb-menu-silent-dot"
++                        data-testid="topbar-settings-silent-dot"
++                        aria-label="New silent Meatloaf badges unlocked"
++                      />
++                    )}
+                   </span>
+                 </Link>
+ 
+diff --git a/kanban/web/src/app/shortcuts.ts b/kanban/web/src/app/shortcuts.ts
+index 94aa6b8b..fda82df4 100644
+--- a/kanban/web/src/app/shortcuts.ts
++++ b/kanban/web/src/app/shortcuts.ts
+@@ -3,6 +3,8 @@
+  * Single global listener with composing and input boundary guards.
+  */
+ 
++import { enqueueTelemetryEvent } from '../features/achievements/telemetryClient';
++
+ export interface ShortcutOptions {
+   readonly allowInInputs?: boolean;
+ }
+@@ -164,6 +166,10 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
+     }
+     if (matchesCombo(event, item.combo)) {
+       item.handler(event);
++      enqueueTelemetryEvent({
++        event_kind: 'shortcut_used',
++        shortcut_key: item.combo,
++      });
+       break;
+     }
+   }
+diff --git a/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts b/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts
+index 61d681a9..7c49ced7 100644
+--- a/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts
++++ b/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts
+@@ -32,6 +32,7 @@ import {
+   setBadgeContextMenuSuppression,
+   consumeBadgeContextMenuSuppression,
+ } from './contextMenuMatrix';
++import { enqueueTelemetryEvent } from '../../features/achievements/telemetryClient';
+ import './sparkle.css';
+ 
+ export interface SparklePluginState {
+@@ -40,6 +41,7 @@ export interface SparklePluginState {
+   activeSuggestion: string;
+   activePos: number | null;
+   coords: { top: number; left: number } | null;
++  completionId?: string | null | undefined;
+ }
+ 
+ export interface CreateSparklePluginOptions {
+@@ -64,6 +66,7 @@ export type SparklePluginMeta =
+       activeSuggestion?: string;
+       activePos?: number | null;
+       coords?: { top: number; left: number } | null;
++      completionId?: string | null;
+     }
+   | { type: 'ACCEPT_SUGGESTION' }
+   | { type: 'DISMISS_SUGGESTION'; reason?: string };
+@@ -79,12 +82,20 @@ export function acceptSparkleSuggestion(view: EditorView): boolean {
+   const suggestion = pluginState.activeSuggestion;
+   const pos = pluginState.activePos;
+   if (!suggestion || pos === null) return false;
++  const completionId = pluginState.completionId;
+ 
+   const tr = view.state.tr;
+   closeHistory(tr);
+   tr.insertText(suggestion, pos);
+   tr.setMeta(sparklePluginKey, { type: 'ACCEPT_SUGGESTION' });
+   view.dispatch(tr);
++
++  enqueueTelemetryEvent({
++    event_kind: 'sparkle_accepted',
++    ...(typeof completionId === 'string' && completionId.length > 0
++      ? { completion_id: completionId }
++      : {}),
++  });
+   return true;
+ }
+ 
+@@ -152,6 +163,7 @@ export function createSparkleCompletionPlugin(
+           activeSuggestion: '',
+           activePos: null,
+           coords: null,
++          completionId: null,
+         };
+       },
+ 
+@@ -167,6 +179,10 @@ export function createSparkleCompletionPlugin(
+               meta.activeSuggestion ?? prevState.activeSuggestion;
+             const nextPos = meta.activePos ?? prevState.activePos;
+             const nextCoords = meta.coords ?? prevState.coords;
++            const nextCompletionId =
++              meta.completionId !== undefined
++                ? meta.completionId
++                : prevState.completionId;
+ 
+             let nextDecos = DecorationSet.empty;
+             if (
+@@ -187,6 +203,7 @@ export function createSparkleCompletionPlugin(
+               activeSuggestion: nextSuggestion,
+               activePos: nextPos,
+               coords: nextCoords,
++              completionId: nextCompletionId,
+             };
+           }
+ 
+@@ -201,6 +218,7 @@ export function createSparkleCompletionPlugin(
+               activeSuggestion: '',
+               activePos: null,
+               coords: null,
++              completionId: null,
+             };
+           }
+ 
+@@ -215,6 +233,7 @@ export function createSparkleCompletionPlugin(
+               activeSuggestion: '',
+               activePos: null,
+               coords: null,
++              completionId: null,
+             };
+           }
+         }
+@@ -503,6 +522,12 @@ export function createSparkleCompletionPlugin(
+               );
+               localMachine = readyMachine;
+ 
++              const rawCompletionId = (response as { completion_id?: unknown }).completion_id;
++              const completionId =
++                typeof rawCompletionId === 'string' && rawCompletionId.length > 0
++                  ? rawCompletionId
++                  : null;
++
+               const updateTr = editorView.state.tr;
+               updateTr.setMeta(sparklePluginKey, {
+                 type: 'SET_MACHINE_STATE',
+@@ -510,6 +535,7 @@ export function createSparkleCompletionPlugin(
+                 activeSuggestion: response.text,
+                 activePos: pos,
+                 coords: { top: coords.top, left: coords.left },
++                completionId,
+               });
+               editorView.dispatch(updateTr);
+ 
+diff --git a/kanban/web/src/editor/sparkle/sparkleClient.ts b/kanban/web/src/editor/sparkle/sparkleClient.ts
+index 6e01e944..b8713d27 100644
+--- a/kanban/web/src/editor/sparkle/sparkleClient.ts
++++ b/kanban/web/src/editor/sparkle/sparkleClient.ts
+@@ -42,6 +42,7 @@ export interface SparkleResponse {
+   status: SparkleDoneStatus;
+   text: string;
+   tokens?: number | undefined;
++  completion_id?: string | undefined;
+   ttft_ms?: number | undefined;
+   total_ms?: number | undefined;
+ }
+@@ -116,6 +117,7 @@ export function generateClientRequestId(): string {
+ interface MutableStreamResult {
+   completionText: string;
+   completionTokens: number | undefined;
++  completionId: string | undefined;
+   doneStatus: SparkleDoneStatus | null;
+   ttftMs: number | undefined;
+   totalMs: number | undefined;
+@@ -131,6 +133,7 @@ function processSseBlock(block: string, res: MutableStreamResult): void {
+       const parsed = JSON.parse(ev.data) as {
+         text?: string;
+         tokens?: number;
++        completion_id?: string;
+       };
+       if (typeof parsed.text === 'string') {
+         res.completionText = parsed.text;
+@@ -138,6 +141,9 @@ function processSseBlock(block: string, res: MutableStreamResult): void {
+       if (typeof parsed.tokens === 'number') {
+         res.completionTokens = parsed.tokens;
+       }
++      if (typeof parsed.completion_id === 'string' && parsed.completion_id.length > 0) {
++        res.completionId = parsed.completion_id;
++      }
+     } else {
+       const parsed = JSON.parse(ev.data) as {
+         status?: SparkleDoneStatus;
+@@ -223,6 +229,7 @@ export async function fetchSparkle(
+     const streamResult: MutableStreamResult = {
+       completionText: '',
+       completionTokens: undefined,
++      completionId: undefined,
+       doneStatus: null,
+       ttftMs: undefined,
+       totalMs: undefined,
+@@ -281,6 +288,7 @@ export async function fetchSparkle(
+         status: 'ok',
+         text: streamResult.completionText,
+         tokens: streamResult.completionTokens,
++        ...(streamResult.completionId ? { completion_id: streamResult.completionId } : {}),
+         ttft_ms: streamResult.ttftMs,
+         total_ms: streamResult.totalMs,
+       };
+diff --git a/kanban/web/src/features/achievements/AchievementToastHost.css b/kanban/web/src/features/achievements/AchievementToastHost.css
+new file mode 100644
+index 00000000..6a7f2704
+--- /dev/null
++++ b/kanban/web/src/features/achievements/AchievementToastHost.css
+@@ -0,0 +1,231 @@
++/* Copyright 2026 Kanban Platform Contributors */
++/* Apache-2.0 License. See LICENSE for details. */
++
++.kb-achievement-toast-host {
++  position: fixed;
++  right: 20px;
++  bottom: calc(20px + var(--safe-area-bottom, 0px));
++  z-index: 1050;
++  pointer-events: none;
++  display: flex;
++  flex-direction: column;
++  align-items: flex-end;
++}
++
++.kb-achievement-toast {
++  pointer-events: auto;
++  width: 340px;
++  max-width: calc(100vw - 24px);
++  height: 68px;
++  box-sizing: border-box;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  padding: 8px 10px;
++  border-radius: 12px;
++  background-color: var(--bg-surface-raised, #ffffff);
++  color: var(--fg-primary, #111827);
++  border: 2px solid var(--border-strong, #d1d5db);
++  box-shadow:
++    0 10px 24px -6px rgba(15, 23, 42, 0.24),
++    0 4px 10px -4px rgba(15, 23, 42, 0.14);
++  animation: kb-achievement-toast-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
++}
++
++.kb-achievement-toast--common {
++  border-color: #e09f3e;
++}
++
++.kb-achievement-toast--silver {
++  border-color: #b8c4cc;
++}
++
++.kb-achievement-toast--gold {
++  border-color: #f2b705;
++}
++
++.kb-achievement-toast--epic {
++  border-color: #2eae6d;
++}
++
++.kb-achievement-toast--legendary {
++  border-color: #8a4fff;
++}
++
++.kb-achievement-toast__action {
++  flex: 1 1 auto;
++  min-width: 0;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  padding: 0;
++  margin: 0;
++  border: none;
++  background: transparent;
++  color: inherit;
++  text-align: left;
++  cursor: pointer;
++  font-family: inherit;
++}
++
++.kb-achievement-toast__action:focus-visible {
++  outline: 2px solid var(--focus-ring, #2563eb);
++  outline-offset: 2px;
++  border-radius: 6px;
++}
++
++.kb-achievement-toast__thumb {
++  flex: 0 0 44px;
++  width: 44px;
++  height: 44px;
++  border-radius: 8px;
++  object-fit: cover;
++  display: block;
++  background-color: var(--bg-secondary, #f1f3f5);
++}
++
++.kb-achievement-toast__body {
++  flex: 1 1 auto;
++  min-width: 0;
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  gap: 2px;
++}
++
++.kb-achievement-toast__meta {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  min-width: 0;
++}
++
++.kb-achievement-toast__counter {
++  flex: 0 0 auto;
++  font-size: 0.6875rem;
++  font-weight: 700;
++  padding: 1px 6px;
++  border-radius: 999px;
++  background-color: var(--bg-secondary, #f1f3f5);
++  color: var(--fg-primary, #111827);
++  white-space: nowrap;
++}
++
++.kb-achievement-toast__eyebrow {
++  font-size: 0.6875rem;
++  font-weight: 700;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++  color: var(--fg-secondary, #4b5563);
++  line-height: 1.2;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.kb-achievement-toast--common .kb-achievement-toast__eyebrow {
++  color: #b46d12;
++}
++
++.kb-achievement-toast--gold .kb-achievement-toast__eyebrow {
++  color: #9e7400;
++}
++
++.kb-achievement-toast--epic .kb-achievement-toast__eyebrow {
++  color: #158049;
++}
++
++.kb-achievement-toast--legendary .kb-achievement-toast__eyebrow {
++  color: #6d28d9;
++}
++
++[data-theme='dark'] .kb-achievement-toast--common .kb-achievement-toast__eyebrow {
++  color: #f3b85d;
++}
++
++[data-theme='dark'] .kb-achievement-toast--silver .kb-achievement-toast__eyebrow {
++  color: #d0dae0;
++}
++
++[data-theme='dark'] .kb-achievement-toast--gold .kb-achievement-toast__eyebrow {
++  color: #ffd046;
++}
++
++[data-theme='dark'] .kb-achievement-toast--epic .kb-achievement-toast__eyebrow {
++  color: #4ade80;
++}
++
++[data-theme='dark'] .kb-achievement-toast--legendary .kb-achievement-toast__eyebrow {
++  color: #b794ff;
++}
++
++.kb-achievement-toast__title {
++  font-size: 0.875rem;
++  font-weight: 600;
++  color: var(--fg-primary, #111827);
++  line-height: 1.25;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.kb-achievement-toast__close {
++  flex: 0 0 auto;
++  width: 24px;
++  height: 24px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 0;
++  border: none;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--fg-secondary, #4b5563);
++  font-size: 1rem;
++  line-height: 1;
++  cursor: pointer;
++}
++
++.kb-achievement-toast__close:hover {
++  background-color: var(--bg-hover, #f1f3f5);
++  color: var(--fg-primary, #111827);
++}
++
++.kb-achievement-toast__close:focus-visible {
++  outline: 2px solid var(--focus-ring, #2563eb);
++  outline-offset: 1px;
++}
++
++@keyframes kb-achievement-toast-enter {
++  from {
++    opacity: 0;
++    transform: translateY(10px);
++  }
++  to {
++    opacity: 1;
++    transform: translateY(0);
++  }
++}
++
++@keyframes kb-achievement-toast-fade {
++  from {
++    opacity: 0;
++  }
++  to {
++    opacity: 1;
++  }
++}
++
++@media (max-width: 480px) {
++  .kb-achievement-toast-host {
++    right: 12px;
++    bottom: calc(12px + var(--safe-area-bottom, 0px));
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .kb-achievement-toast {
++    animation: kb-achievement-toast-fade 10ms linear both;
++  }
++}
+diff --git a/kanban/web/src/features/achievements/AchievementToastHost.tsx b/kanban/web/src/features/achievements/AchievementToastHost.tsx
+new file mode 100644
+index 00000000..c7ae557a
+--- /dev/null
++++ b/kanban/web/src/features/achievements/AchievementToastHost.tsx
+@@ -0,0 +1,343 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Non-intrusive bottom-right Meatloaf achievement micro-toast host (KAN-589).
++ *
++ * Subscribes to `notifications:self` for `notification.achievement_unlocked`,
++ * invalidates `['myAchievements']`, suppresses popups when `silent === true`,
++ * coalesces >= 2 unlocks arriving within 2.5s, and auto-dismisses after 5.5s
++ * (pausing on hover/focus). Zero inline style attributes (CSP style-src 'self').
++ */
++
++import React, {
++  useCallback,
++  useContext,
++  useEffect,
++  useRef,
++  useState,
++  type JSX,
++} from 'react';
++import { QueryClientContext } from '@tanstack/react-query';
++import { useInRouterContext, useNavigate } from 'react-router';
++import { useRealtimeSubscription } from '../../realtime';
++import type { RealtimeEvent } from '../../api/realtime';
++import {
++  isAchievementUnlockedPayload,
++  type AchievementRarity,
++  type AchievementUnlockedPayload,
++} from './telemetryTypes';
++import { incrementSilentUnread } from './silentUnreadStore';
++import './AchievementToastHost.css';
++
++export const TOAST_AUTO_DISMISS_MS = 5500;
++export const TOAST_BURST_COALESCE_MS = 2500;
++const FALLBACK_ICON_PATH = '/assets/meatloaf/01-first-kanban-thrill.webp';
++
++const RARITY_RANK: Readonly<Record<AchievementRarity, number>> = {
++  common: 1,
++  silver: 2,
++  gold: 3,
++  epic: 4,
++  legendary: 5,
++};
++
++function sanitizeIconPath(rawPath: string): string {
++  const trimmed = rawPath.trim();
++  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('\\')) {
++    return trimmed;
++  }
++  return FALLBACK_ICON_PATH;
++}
++
++function pickHigherRarity(a: AchievementRarity, b: AchievementRarity): AchievementRarity {
++  return RARITY_RANK[b] > RARITY_RANK[a] ? b : a;
++}
++
++interface ToastState {
++  readonly items: readonly AchievementUnlockedPayload[];
++  readonly highestRarity: AchievementRarity;
++  readonly latestIconPath: string;
++}
++
++interface AchievementToastHostInnerProps {
++  readonly onNavigateTo: (targetPath: string) => void;
++}
++
++function AchievementToastHostInner({
++  onNavigateTo,
++}: AchievementToastHostInnerProps): JSX.Element | null {
++  const queryClient = useContext(QueryClientContext);
++  const [toast, setToast] = useState<ToastState | null>(null);
++
++  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const burstActiveRef = useRef<boolean>(false);
++  const remainingDismissMsRef = useRef<number>(TOAST_AUTO_DISMISS_MS);
++  const dismissStartedAtRef = useRef<number | null>(null);
++  const isPausedRef = useRef<boolean>(false);
++
++  const clearDismissTimer = useCallback((): void => {
++    if (dismissTimerRef.current !== null) {
++      clearTimeout(dismissTimerRef.current);
++      dismissTimerRef.current = null;
++    }
++    dismissStartedAtRef.current = null;
++  }, []);
++
++  const clearBurstTimer = useCallback((): void => {
++    if (burstTimerRef.current !== null) {
++      clearTimeout(burstTimerRef.current);
++      burstTimerRef.current = null;
++    }
++    burstActiveRef.current = false;
++  }, []);
++
++  const dismissToast = useCallback((): void => {
++    clearDismissTimer();
++    clearBurstTimer();
++    remainingDismissMsRef.current = TOAST_AUTO_DISMISS_MS;
++    isPausedRef.current = false;
++    setToast(null);
++  }, [clearBurstTimer, clearDismissTimer]);
++
++  const scheduleDismiss = useCallback(
++    (delayMs: number): void => {
++      clearDismissTimer();
++      const boundedDelay = Math.max(0, delayMs);
++      remainingDismissMsRef.current = boundedDelay;
++      if (isPausedRef.current) {
++        return;
++      }
++      dismissStartedAtRef.current = Date.now();
++      dismissTimerRef.current = setTimeout(() => {
++        dismissToast();
++      }, boundedDelay);
++    },
++    [clearDismissTimer, dismissToast],
++  );
++
++  const restartBurstWindow = useCallback((): void => {
++    clearBurstTimer();
++    burstActiveRef.current = true;
++    burstTimerRef.current = setTimeout(() => {
++      burstActiveRef.current = false;
++      burstTimerRef.current = null;
++    }, TOAST_BURST_COALESCE_MS);
++  }, [clearBurstTimer]);
++
++  useEffect(() => {
++    return () => {
++      clearDismissTimer();
++      clearBurstTimer();
++    };
++  }, [clearBurstTimer, clearDismissTimer]);
++
++  const handleRealtimeEvent = useCallback(
++    (event: RealtimeEvent): void => {
++      const rawTopic = (event as unknown as { topic?: unknown }).topic;
++      const eventTopic =
++        event.type.length > 0
++          ? event.type
++          : typeof rawTopic === 'string'
++            ? rawTopic
++            : '';
++      if (eventTopic !== 'notification.achievement_unlocked') {
++        return;
++      }
++      if (!isAchievementUnlockedPayload(event.payload)) {
++        return;
++      }
++
++      const payload = event.payload;
++
++      if (queryClient) {
++        void queryClient.invalidateQueries({ queryKey: ['myAchievements'] });
++      }
++
++      if (payload.silent) {
++        incrementSilentUnread();
++        return;
++      }
++
++      const safeIcon = sanitizeIconPath(payload.icon_asset_path);
++      const shouldCoalesce = burstActiveRef.current;
++
++      setToast((prev) => {
++        if (shouldCoalesce && prev !== null) {
++          const alreadyIncluded = prev.items.some(
++            (existing) => existing.achievement_id === payload.achievement_id,
++          );
++          const nextItems = alreadyIncluded ? prev.items : [...prev.items, payload];
++          return {
++            items: nextItems,
++            highestRarity: pickHigherRarity(prev.highestRarity, payload.rarity),
++            latestIconPath: safeIcon,
++          };
++        }
++        return {
++          items: [payload],
++          highestRarity: payload.rarity,
++          latestIconPath: safeIcon,
++        };
++      });
++
++      restartBurstWindow();
++      scheduleDismiss(TOAST_AUTO_DISMISS_MS);
++    },
++    [queryClient, restartBurstWindow, scheduleDismiss],
++  );
++
++  useRealtimeSubscription('notifications:self', handleRealtimeEvent);
++
++  const handlePause = useCallback((): void => {
++    if (isPausedRef.current) {
++      return;
++    }
++    isPausedRef.current = true;
++    if (dismissStartedAtRef.current !== null) {
++      const elapsed = Math.max(0, Date.now() - dismissStartedAtRef.current);
++      remainingDismissMsRef.current = Math.max(0, remainingDismissMsRef.current - elapsed);
++    }
++    clearDismissTimer();
++  }, [clearDismissTimer]);
++
++  const handleResume = useCallback((): void => {
++    if (!isPausedRef.current) {
++      return;
++    }
++    isPausedRef.current = false;
++    if (remainingDismissMsRef.current <= 0) {
++      dismissToast();
++      return;
++    }
++    scheduleDismiss(remainingDismissMsRef.current);
++  }, [dismissToast, scheduleDismiss]);
++
++  if (toast === null || toast.items.length === 0) {
++    return null;
++  }
++
++  const isCoalesced = toast.items.length >= 2;
++  const primaryItem = toast.items[0];
++  /* v8 ignore next 3 */
++  if (!primaryItem) {
++    return null;
++  }
++
++  const eyebrowText = `UNLOCKED - ${toast.highestRarity.toUpperCase()}`;
++  const titleText = isCoalesced
++    ? `${String(toast.items.length)} Meatloaf Badges Unlocked! View in Trophy Yard`
++    : primaryItem.title;
++  const targetUrl = isCoalesced
++    ? '/settings/profile?tab=achievements'
++    : `/settings/profile?tab=achievements#${encodeURIComponent(primaryItem.slug)}`;
++
++  const handleCardClick = (): void => {
++    dismissToast();
++    onNavigateTo(targetUrl);
++  };
++
++  return (
++    <div
++      className="kb-achievement-toast-host"
++      data-testid="achievement-toast-host"
++      aria-live="polite"
++      aria-atomic="true"
++    >
++      <div
++        className={`kb-achievement-toast kb-achievement-toast--${toast.highestRarity}`}
++        role="status"
++        data-testid="achievement-toast-card"
++        data-rarity={toast.highestRarity}
++        data-coalesced={isCoalesced ? 'true' : 'false'}
++        onMouseEnter={handlePause}
++        onMouseLeave={handleResume}
++        onFocus={handlePause}
++        onBlur={handleResume}
++      >
++        <button
++          type="button"
++          className="kb-achievement-toast__action"
++          data-testid="achievement-toast-nav"
++          onClick={handleCardClick}
++        >
++          <img
++            className="kb-achievement-toast__thumb"
++            src={toast.latestIconPath}
++            alt=""
++            width={44}
++            height={44}
++          />
++          <span className="kb-achievement-toast__body">
++            <span className="kb-achievement-toast__meta">
++              <span
++                className="kb-achievement-toast__eyebrow"
++                data-testid="achievement-toast-eyebrow"
++              >
++                {eyebrowText}
++              </span>
++              {!isCoalesced && (
++                <span
++                  className="kb-achievement-toast__counter"
++                  data-testid="achievement-toast-counter"
++                >
++                  {`${primaryItem.metric_value.toLocaleString()} / ${primaryItem.threshold_value.toLocaleString()}`}
++                </span>
++              )}
++            </span>
++            <span
++              className="kb-achievement-toast__title"
++              data-testid="achievement-toast-title"
++            >
++              {titleText}
++            </span>
++          </span>
++        </button>
++
++        <button
++          type="button"
++          className="kb-achievement-toast__close"
++          data-testid="achievement-toast-dismiss"
++          aria-label="Dismiss achievement notification"
++          onClick={dismissToast}
++        >
++          ×
++        </button>
++      </div>
++    </div>
++  );
++}
++
++function AchievementToastHostWithRouter(): JSX.Element {
++  const navigate = useNavigate();
++  const handleNavigate = useCallback(
++    (targetPath: string): void => {
++      void navigate(targetPath);
++    },
++    [navigate],
++  );
++  return <AchievementToastHostInner onNavigateTo={handleNavigate} />;
++}
++
++/* v8 ignore start */
++function AchievementToastHostWithoutRouter(): JSX.Element {
++  const handleNavigate = useCallback((targetPath: string): void => {
++    if (typeof window !== 'undefined') {
++      window.location.assign(targetPath);
++    }
++  }, []);
++  return <AchievementToastHostInner onNavigateTo={handleNavigate} />;
++}
++/* v8 ignore stop */
++
++/**
++ * Global achievement toast host mounted in AppShell.
++ */
++export function AchievementToastHost(): JSX.Element {
++  const inRouter = useInRouterContext();
++  if (inRouter) {
++    return <AchievementToastHostWithRouter />;
++  }
++  return <AchievementToastHostWithoutRouter />;
++}
+diff --git a/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx b/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx
+new file mode 100644
+index 00000000..1c424b83
+--- /dev/null
++++ b/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx
+@@ -0,0 +1,383 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
++import React from 'react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { MemoryRouter, useLocation } from 'react-router';
++import { RealtimeClient, setRealtimeClient } from '../../../api/realtime';
++import { RealtimeProvider } from '../../../realtime';
++import {
++  AchievementToastHost,
++  TOAST_AUTO_DISMISS_MS,
++  TOAST_BURST_COALESCE_MS,
++} from '../AchievementToastHost';
++import {
++  isAchievementUnlockedPayload,
++  type AchievementRarity,
++  type AchievementUnlockedPayload,
++} from '../telemetryTypes';
++import {
++  clearSilentUnread,
++  getSilentUnreadSnapshot,
++  incrementSilentUnread,
++} from '../silentUnreadStore';
++
++function LocationTracker(): React.JSX.Element {
++  const loc = useLocation();
++  return (
++    <div data-testid="location-tracker">
++      {`${loc.pathname}${loc.search}${loc.hash}`}
++    </div>
++  );
++}
++
++function makePayload(
++  overrides: Partial<AchievementUnlockedPayload> = {},
++): AchievementUnlockedPayload {
++  return {
++    event: 'ACHIEVEMENT_UNLOCKED',
++    achievement_id: 'ach-1',
++    slug: 'sniff-test-tier-1',
++    series_slug: 'sniff-test',
++    tier: 1,
++    title: 'Sniff Test',
++    description: 'Read your first work item end to end.',
++    rarity: 'gold',
++    category: 'reading',
++    icon_asset_path: '/assets/meatloaf/02-sniff-test-reader.webp',
++    metric_key: 'view.full_read.any',
++    metric_value: 1,
++    threshold_value: 1,
++    unlocked_at: '2026-12-01T20:00:00Z',
++    silent: false,
++    ...overrides,
++  };
++}
++
++describe('AchievementToastHost and telemetryTypes', () => {
++  let queryClient: QueryClient;
++  let realtimeClient: RealtimeClient;
++
++  beforeEach(() => {
++    clearSilentUnread();
++    vi.useFakeTimers();
++    queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    realtimeClient = new RealtimeClient({
++      session: { authenticated: true, mfa_pending: false, principal_id: 'usr-1' },
++    });
++    setRealtimeClient(realtimeClient);
++  });
++
++  afterEach(() => {
++    cleanup();
++    realtimeClient.resetForTesting();
++    setRealtimeClient(null);
++    vi.useRealTimers();
++    vi.restoreAllMocks();
++  });
++
++  function renderHost(initialPath = '/projects/KAN/issues'): ReturnType<typeof render> {
++    return render(
++      <QueryClientProvider client={queryClient}>
++        <RealtimeProvider
++          client={realtimeClient}
++          autoConnect={false}
++          session={{ authenticated: true, mfa_pending: false, principal_id: 'usr-1' }}
++        >
++          <MemoryRouter initialEntries={[initialPath]}>
++            <AchievementToastHost />
++            <LocationTracker />
++          </MemoryRouter>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++  }
++
++  function emitUnlock(
++    id: string,
++    payloadOverrides: Partial<AchievementUnlockedPayload> = {},
++  ): void {
++    realtimeClient.simulateEvent({
++      id,
++      channel: 'notifications:self',
++      type: 'notification.achievement_unlocked',
++      payload: makePayload(payloadOverrides) as unknown as Record<string, unknown>,
++    });
++  }
++
++  it('validates AchievementUnlockedPayload via isAchievementUnlockedPayload guard', () => {
++    expect(isAchievementUnlockedPayload(null)).toBe(false);
++    expect(isAchievementUnlockedPayload([])).toBe(false);
++    expect(isAchievementUnlockedPayload({ event: 'OTHER' })).toBe(false);
++    expect(isAchievementUnlockedPayload(makePayload({ rarity: 'mythic' as AchievementRarity }))).toBe(false);
++    expect(isAchievementUnlockedPayload(makePayload())).toBe(true);
++  });
++
++  it('renders single unlock toast, invalidates myAchievements, and has zero inline styles', () => {
++    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
++    const { container } = renderHost();
++
++    // Unrelated event topic is ignored
++    act(() => {
++      realtimeClient.simulateEvent({
++        id: 'evt-other',
++        channel: 'notifications:self',
++        type: 'notification.created',
++        payload: { id: 'n1' },
++      });
++    });
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++
++    // Invalid payload is ignored
++    act(() => {
++      realtimeClient.simulateEvent({
++        id: 'evt-bad',
++        channel: 'notifications:self',
++        type: 'notification.achievement_unlocked',
++        payload: { event: 'WRONG' },
++      });
++    });
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++
++    act(() => {
++      emitUnlock('evt-1', {
++        rarity: 'gold',
++        title: 'Context Hound',
++        slug: 'context-hound',
++        metric_value: 100,
++        threshold_value: 100,
++      });
++    });
++
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['myAchievements'] });
++    const card = screen.getByTestId('achievement-toast-card');
++    expect(card.className).toContain('kb-achievement-toast--gold');
++    expect(screen.getByTestId('achievement-toast-eyebrow').textContent).toBe('UNLOCKED - GOLD');
++    expect(screen.getByTestId('achievement-toast-counter').textContent).toBe('100 / 100');
++    expect(screen.getByTestId('achievement-toast-title').textContent).toBe('Context Hound');
++
++    const img = card.querySelector('img');
++    expect(img?.getAttribute('src')).toBe('/assets/meatloaf/02-sniff-test-reader.webp');
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('suppresses popup when silent=true while still invalidating myAchievements', () => {
++    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
++    renderHost();
++
++    act(() => {
++      emitUnlock('evt-silent', { silent: true, title: 'Silent Badge' });
++    });
++
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['myAchievements'] });
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++    expect(getSilentUnreadSnapshot()).toBe(1);
++    act(() => {
++      incrementSilentUnread(0);
++      expect(getSilentUnreadSnapshot()).toBe(1);
++      clearSilentUnread();
++      clearSilentUnread();
++    });
++    expect(getSilentUnreadSnapshot()).toBe(0);
++  });
++
++  it('sanitizes untrusted icon_asset_path values and supports all 5 rarity classes', () => {
++    renderHost();
++    const rarities: AchievementRarity[] = ['common', 'silver', 'gold', 'epic', 'legendary'];
++
++    for (const [idx, rarity] of rarities.entries()) {
++      act(() => {
++        emitUnlock(`evt-rarity-${String(idx)}`, {
++          achievement_id: `ach-r-${String(idx)}`,
++          rarity,
++          icon_asset_path: 'https://evil.example/payload.webp',
++        });
++      });
++
++      const card = screen.getByTestId('achievement-toast-card');
++      expect(card.className).toContain(`kb-achievement-toast--${rarity}`);
++      expect(card.querySelector('img')?.getAttribute('src')).toBe(
++        '/assets/meatloaf/01-first-kanban-thrill.webp',
++      );
++
++      // Advance past burst window so next rarity renders individually
++      act(() => {
++        vi.advanceTimersByTime(TOAST_BURST_COALESCE_MS + 100);
++      });
++    }
++  });
++
++  it('pauses 5.5s auto-dismiss on hover/focus and resumes for remaining duration', () => {
++    renderHost();
++
++    act(() => {
++      emitUnlock('evt-hover');
++    });
++    expect(screen.getByTestId('achievement-toast-card')).toBeDefined();
++
++    // Hover at 3000ms (2500ms remaining)
++    act(() => {
++      vi.advanceTimersByTime(3000);
++    });
++    fireEvent.mouseEnter(screen.getByTestId('achievement-toast-card'));
++
++    // Advance 10s while hovered -> still visible
++    act(() => {
++      vi.advanceTimersByTime(10000);
++    });
++    expect(screen.getByTestId('achievement-toast-card')).toBeDefined();
++
++    // Leave hover -> dismisses after remaining 2500ms
++    fireEvent.mouseLeave(screen.getByTestId('achievement-toast-card'));
++    act(() => {
++      vi.advanceTimersByTime(2499);
++    });
++    expect(screen.getByTestId('achievement-toast-card')).toBeDefined();
++
++    act(() => {
++      vi.advanceTimersByTime(1);
++    });
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++  });
++
++  it('coalesces >= 2 unlocks within 2.5s and navigates cleanly on click or dismisses on x', () => {
++    renderHost();
++
++    act(() => {
++      emitUnlock('evt-b1', {
++        achievement_id: 'ach-b1',
++        slug: 'first-thrill',
++        rarity: 'common',
++        title: 'First Kanban Thrill',
++      });
++    });
++
++    act(() => {
++      vi.advanceTimersByTime(1000);
++      emitUnlock('evt-b2', {
++        achievement_id: 'ach-b2',
++        slug: 'all-knowing-blue-eyes',
++        rarity: 'legendary',
++        title: 'All-Knowing Blue Eyes',
++      });
++    });
++
++    const card = screen.getByTestId('achievement-toast-card');
++    expect(card.getAttribute('data-coalesced')).toBe('true');
++    expect(card.className).toContain('kb-achievement-toast--legendary');
++    expect(screen.getByTestId('achievement-toast-title').textContent).toBe(
++      '2 Meatloaf Badges Unlocked! View in Trophy Yard',
++    );
++
++    // Click coalesced card -> navigates to Trophy Yard
++    fireEvent.click(screen.getByTestId('achievement-toast-nav'));
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++    expect(screen.getByTestId('location-tracker').textContent).toBe(
++      '/settings/profile?tab=achievements',
++    );
++
++    // Single unlock click -> navigates to /settings/profile?tab=achievements#<slug>
++    act(() => {
++      emitUnlock('evt-single-nav', {
++        achievement_id: 'ach-single',
++        slug: 'nose-boop',
++        rarity: 'epic',
++        title: 'Meatloaf Boop!',
++      });
++    });
++    fireEvent.click(screen.getByTestId('achievement-toast-nav'));
++    expect(screen.getByTestId('location-tracker').textContent).toBe(
++      '/settings/profile?tab=achievements#nose-boop',
++    );
++
++    // Dismiss button removes toast without changing route
++    act(() => {
++      emitUnlock('evt-dismiss', {
++        achievement_id: 'ach-dismiss',
++        slug: 'dismiss-me',
++      });
++    });
++    fireEvent.click(screen.getByTestId('achievement-toast-dismiss'));
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++    expect(screen.getByTestId('location-tracker').textContent).toBe(
++      '/settings/profile?tab=achievements#nose-boop',
++    );
++
++    // Auto-dismiss without hover after 5500ms
++    act(() => {
++      emitUnlock('evt-auto', {
++        achievement_id: 'ach-auto',
++        slug: 'auto-dismiss',
++      });
++      vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS);
++    });
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++  });
++
++  it('handles topic fallback, duplicate burst ids, idempotent pause/resume, and routerless rendering', () => {
++    renderHost();
++
++    // Event with empty type and topic field fallback + duplicate burst achievement_id
++    act(() => {
++      realtimeClient.simulateEvent({
++        id: 'evt-topic-1',
++        channel: 'notifications:self',
++        type: '',
++        payload: makePayload({
++          achievement_id: 'ach-dup',
++          title: 'First Title',
++        }) as unknown as Record<string, unknown>,
++      });
++      // Simulate raw topic property on event object
++      realtimeClient.simulateEvent({
++        id: 'evt-topic-2',
++        channel: 'notifications:self',
++        type: '',
++        topic: 'notification.achievement_unlocked',
++        payload: makePayload({
++          achievement_id: 'ach-dup',
++          title: 'Duplicate ID Title',
++        }) as unknown as Record<string, unknown>,
++      } as unknown as Parameters<typeof realtimeClient.simulateEvent>[0]);
++    });
++
++    const card = screen.getByTestId('achievement-toast-card');
++    expect(card.getAttribute('data-coalesced')).toBe('false');
++
++    // Duplicate pause (mouseEnter then focus) and resume (mouseLeave then blur)
++    fireEvent.mouseEnter(card);
++    fireEvent.focus(card);
++    // Emit another unlock while hovered (exercises isPausedRef check inside scheduleDismiss)
++    act(() => {
++      emitUnlock('evt-while-hovered', {
++        achievement_id: 'ach-while-hovered',
++        title: 'While Hovered',
++      });
++    });
++    fireEvent.mouseLeave(card);
++    fireEvent.blur(card);
++
++    // Pause after wall clock exceeded remainingMs, then resume -> dismisses immediately
++    act(() => {
++      vi.setSystemTime(Date.now() + 6000);
++    });
++    fireEvent.mouseEnter(card);
++    fireEvent.mouseLeave(card);
++    expect(screen.queryByTestId('achievement-toast-card')).toBeNull();
++
++    // Render without Router or QueryClientProvider (uses fallback getRealtimeClient)
++    cleanup();
++    render(<AchievementToastHost />);
++    act(() => {
++      emitUnlock('evt-no-router', {
++        achievement_id: 'ach-no-router',
++        title: 'Routerless Toast',
++      });
++    });
++    expect(screen.getByTestId('achievement-toast-title').textContent).toBe('Routerless Toast');
++  });
++});
+diff --git a/kanban/web/src/features/achievements/__tests__/useReadCompletionObserver.test.tsx b/kanban/web/src/features/achievements/__tests__/useReadCompletionObserver.test.tsx
+new file mode 100644
+index 00000000..fb90ec2e
+--- /dev/null
++++ b/kanban/web/src/features/achievements/__tests__/useReadCompletionObserver.test.tsx
+@@ -0,0 +1,559 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, act, cleanup } from '@testing-library/react';
++import React from 'react';
++import { EditorState } from 'prosemirror-state';
++import { EditorView } from 'prosemirror-view';
++import { editorSchema } from '../../../editor/schema';
++import {
++  createSparkleCompletionPlugin,
++  sparklePluginKey,
++  acceptSparkleSuggestion,
++} from '../../../editor/sparkle/SparkleCompletionPlugin';
++import { INITIAL_SPARKLE_STATE } from '../../../editor/sparkle/sparkleMachine';
++import { registerShortcut } from '../../../app/shortcuts';
++import { ThemeProvider, useTheme } from '../../../theme/ThemeProvider';
++import { setCsrfToken } from '../../../api/client';
++import * as apiClient from '../../../api/client';
++import {
++  enqueueTelemetryEvent,
++  flushTelemetryQueue,
++  getTelemetryQueueLengthForTesting,
++  resetTelemetryClientForTesting,
++  TELEMETRY_ENDPOINT,
++  TELEMETRY_FLUSH_INTERVAL_MS,
++  TELEMETRY_MAX_BATCH_SIZE,
++} from '../telemetryClient';
++import {
++  computeReadDwellMs,
++  countWords,
++  useReadCompletionObserver,
++} from '../useReadCompletionObserver';
++import type { TelemetryObjectKind } from '../telemetryTypes';
++
++interface ObserverTestHarnessProps {
++  objectId: string | null | undefined;
++  objectKind: TelemetryObjectKind;
++  contentRevision?: string | null | undefined;
++  wordCount: number;
++  enabled?: boolean | undefined;
++  mountSentinel?: boolean | undefined;
++}
++
++function ObserverTestHarness({
++  objectId,
++  objectKind,
++  contentRevision,
++  wordCount,
++  enabled = true,
++  mountSentinel = true,
++}: ObserverTestHarnessProps): React.JSX.Element {
++  const sentinelRef = useReadCompletionObserver({
++    objectId,
++    objectKind,
++    contentRevision,
++    wordCount,
++    enabled,
++  });
++
++  return (
++    <div>
++      {mountSentinel && <div ref={sentinelRef} data-testid="read-sentinel" />}
++    </div>
++  );
++}
++
++describe('useReadCompletionObserver and telemetryClient', () => {
++  const originalIntersectionObserver = globalThis.IntersectionObserver;
++  const originalFetch = globalThis.fetch;
++  let observerCallbacks: ((entries: IntersectionObserverEntry[]) => void)[] = [];
++  let disconnectSpy: ReturnType<typeof vi.fn>;
++  let observeSpy: ReturnType<typeof vi.fn>;
++  let visibilityStateValue: DocumentVisibilityState = 'visible';
++
++  beforeEach(() => {
++    vi.useFakeTimers();
++    resetTelemetryClientForTesting();
++    setCsrfToken(null);
++    observerCallbacks = [];
++    disconnectSpy = vi.fn();
++    observeSpy = vi.fn();
++    visibilityStateValue = 'visible';
++
++    Object.defineProperty(document, 'visibilityState', {
++      configurable: true,
++      get: () => visibilityStateValue,
++    });
++
++    class MockIntersectionObserver {
++      constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
++        observerCallbacks.push(cb);
++      }
++      observe = observeSpy;
++      disconnect = disconnectSpy;
++      unobserve = vi.fn();
++      takeRecords = () => [];
++      root = null;
++      rootMargin = '';
++      thresholds = [];
++    }
++
++    globalThis.IntersectionObserver =
++      MockIntersectionObserver as unknown as typeof IntersectionObserver;
++  });
++
++  afterEach(() => {
++    cleanup();
++    resetTelemetryClientForTesting();
++    setCsrfToken(null);
++    globalThis.IntersectionObserver = originalIntersectionObserver;
++    globalThis.fetch = originalFetch;
++    vi.useRealTimers();
++    vi.restoreAllMocks();
++  });
++
++  function triggerIntersection(isIntersecting: boolean, index = observerCallbacks.length - 1): void {
++    const cb = observerCallbacks[index];
++    if (!cb) {
++      throw new Error('IntersectionObserver callback not registered');
++    }
++    cb([{ isIntersecting } as IntersectionObserverEntry]);
++  }
++
++  function setVisibility(nextState: DocumentVisibilityState): void {
++    visibilityStateValue = nextState;
++    document.dispatchEvent(new Event('visibilitychange'));
++  }
++
++  it('computes dwell bounds and word counts accurately', () => {
++    expect(computeReadDwellMs(0)).toBe(2000);
++    expect(computeReadDwellMs(-10)).toBe(2000);
++    expect(computeReadDwellMs(Number.NaN)).toBe(2000);
++    expect(computeReadDwellMs(10)).toBe(2000);
++    expect(computeReadDwellMs(50)).toBe(6000);
++    expect(computeReadDwellMs(500)).toBe(15000);
++
++    expect(countWords(null)).toBe(0);
++    expect(countWords(undefined)).toBe(0);
++    expect(countWords('   \n\t  ')).toBe(0);
++    expect(countWords('one two   three\nfour')).toBe(4);
++  });
++
++  it('safely no-ops when IntersectionObserver is unavailable or disabled', () => {
++    const mockIO = globalThis.IntersectionObserver;
++    // @ts-expect-error simulating missing IntersectionObserver in jsdom
++    globalThis.IntersectionObserver = undefined;
++
++    render(
++      <ObserverTestHarness
++        objectId="obj-no-io"
++        objectKind="issue"
++        wordCount={10}
++      />,
++    );
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    globalThis.IntersectionObserver = mockIO;
++
++    render(
++      <ObserverTestHarness
++        objectId="obj-disabled"
++        objectKind="doc"
++        wordCount={10}
++        enabled={false}
++      />,
++    );
++    expect(observeSpy).not.toHaveBeenCalled();
++
++    render(
++      <ObserverTestHarness
++        objectId={null}
++        objectKind="doc"
++        wordCount={10}
++      />,
++    );
++    expect(observeSpy).not.toHaveBeenCalled();
++  });
++
++  it('requires intersection and full visible dwell before queueing full_read', async () => {
++    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
++    globalThis.fetch = fetchMock;
++    setCsrfToken('csrf-abc');
++
++    render(
++      <ObserverTestHarness
++        objectId="issue-uuid-1"
++        objectKind="issue"
++        contentRevision="rev-1"
++        wordCount={30}
++      />,
++    );
++
++    expect(observeSpy).toHaveBeenCalledTimes(1);
++
++    // 30 * 120 = 3600ms dwell
++    act(() => {
++      triggerIntersection(true);
++    });
++    act(() => {
++      vi.advanceTimersByTime(3599);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    act(() => {
++      vi.advanceTimersByTime(1);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(1);
++    expect(disconnectSpy).toHaveBeenCalledTimes(1);
++
++    // Flush after 3000ms batch timer
++    await act(async () => {
++      vi.advanceTimersByTime(TELEMETRY_FLUSH_INTERVAL_MS);
++      await Promise.resolve();
++    });
++
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
++    expect(url).toBe(TELEMETRY_ENDPOINT);
++    expect(init.method).toBe('POST');
++    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-abc');
++    const parsed = JSON.parse(init.body as string) as {
++      events: {
++        event_kind: string;
++        object_id: string;
++        object_kind: string;
++        content_revision: string;
++        dwell_ms: number;
++      }[];
++    };
++    expect(parsed.events).toHaveLength(1);
++    expect(parsed.events[0]).toEqual({
++      event_kind: 'full_read',
++      object_id: 'issue-uuid-1',
++      object_kind: 'issue',
++      content_revision: 'rev-1',
++      dwell_ms: 3600,
++    });
++  });
++
++  it('pauses dwell on hidden tab and viewport exit, resuming for remaining time', () => {
++    render(
++      <ObserverTestHarness
++        objectId="doc-uuid-2"
++        objectKind="doc"
++        wordCount={40}
++      />,
++    );
++    // 40 * 120 = 4800ms
++    act(() => {
++      triggerIntersection(true);
++      vi.advanceTimersByTime(2000);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    // Tab becomes hidden for 10s
++    act(() => {
++      setVisibility('hidden');
++      vi.advanceTimersByTime(10000);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    // Tab becomes visible again; 2800ms remaining -> leave viewport after 1000ms
++    act(() => {
++      setVisibility('visible');
++      vi.advanceTimersByTime(1000);
++      triggerIntersection(false);
++      vi.advanceTimersByTime(5000);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    // Re-enter viewport; 1800ms remaining
++    act(() => {
++      triggerIntersection(true);
++      vi.advanceTimersByTime(1799);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    act(() => {
++      vi.advanceTimersByTime(1);
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(1);
++  });
++
++  it('deduplicates full_read beacons per object_id + content_revision in session', async () => {
++    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
++    globalThis.fetch = fetchMock;
++
++    enqueueTelemetryEvent({
++      event_kind: 'full_read',
++      object_id: 'wiki-home',
++      object_kind: 'wiki',
++      content_revision: 'r1',
++      dwell_ms: 2000,
++    });
++    enqueueTelemetryEvent({
++      event_kind: 'full_read',
++      object_id: 'wiki-home',
++      object_kind: 'wiki',
++      content_revision: 'r1',
++      dwell_ms: 2500,
++    });
++    enqueueTelemetryEvent({
++      event_kind: 'full_read',
++      object_id: 'wiki-home',
++      object_kind: 'wiki',
++      content_revision: 'r2',
++      dwell_ms: 2200,
++    });
++
++    expect(getTelemetryQueueLengthForTesting()).toBe(2);
++
++    await act(async () => {
++      await flushTelemetryQueue();
++    });
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++    const body = JSON.parse(
++      (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string,
++    ) as { events: unknown[] };
++    expect(body.events).toHaveLength(2);
++  });
++
++  it('flushes immediately at 20 events, on visibilitychange hidden, and silently catches network failures', async () => {
++    const fetchMock = vi.fn().mockRejectedValue(new Error('Network down'));
++    globalThis.fetch = fetchMock;
++
++    for (let i = 0; i < TELEMETRY_MAX_BATCH_SIZE; i += 1) {
++      enqueueTelemetryEvent({
++        event_kind: 'shortcut_used',
++        shortcut_key: `key-${String(i)}`,
++      });
++    }
++
++    await act(async () => {
++      await Promise.resolve();
++    });
++
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    // Enqueue 1 more and flush via visibilitychange -> hidden
++    fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
++    enqueueTelemetryEvent({ event_kind: 'theme_dark' });
++    expect(getTelemetryQueueLengthForTesting()).toBe(1);
++
++    await act(async () => {
++      setVisibility('hidden');
++      await Promise.resolve();
++    });
++
++    expect(fetchMock).toHaveBeenCalledTimes(2);
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++
++    // Calling flush when empty is a no-op, and visibilitychange while visible or empty does not flush
++    setVisibility('visible');
++    setVisibility('hidden');
++    await act(async () => {
++      await flushTelemetryQueue();
++    });
++    expect(fetchMock).toHaveBeenCalledTimes(2);
++  });
++
++  it('wires UX hooks in SparkleCompletionPlugin, shortcuts, and ThemeProvider', () => {
++    // 1. shortcuts
++    const shortcutHandler = vi.fn();
++    const unregister = registerShortcut('Mod+K', shortcutHandler);
++    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
++    window.dispatchEvent(
++      new KeyboardEvent('keydown', {
++        key: 'k',
++        metaKey: isMac,
++        ctrlKey: !isMac,
++      }),
++    );
++    expect(shortcutHandler).toHaveBeenCalledTimes(1);
++    expect(getTelemetryQueueLengthForTesting()).toBe(1);
++    unregister();
++
++    // 2. ThemeProvider
++    function ThemeTrigger(): React.JSX.Element {
++      const { setTheme } = useTheme();
++      return (
++        <button
++          type="button"
++          data-testid="dark-btn"
++          onClick={() => {
++            setTheme('dark');
++          }}
++        >
++          Dark
++        </button>
++      );
++    }
++    localStorage.clear();
++    render(
++      <ThemeProvider>
++        <ThemeTrigger />
++      </ThemeProvider>,
++    );
++    act(() => {
++      screen.getByTestId('dark-btn').click();
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(2);
++
++    // 3. SparkleCompletionPlugin
++    const container = document.createElement('div');
++    document.body.appendChild(container);
++    const doc = editorSchema.nodes.doc.create(null, [
++      editorSchema.nodes.paragraph.create(null, [editorSchema.text('Hello')]),
++    ]);
++    const plugin = createSparkleCompletionPlugin({ renderOverlay: false });
++    const state = EditorState.create({ doc, schema: editorSchema, plugins: [plugin] });
++    const view = new EditorView(container, { state });
++    const tr = view.state.tr.setMeta(sparklePluginKey, {
++      type: 'SET_MACHINE_STATE',
++      machine: {
++        ...INITIAL_SPARKLE_STATE,
++        name: 'READY_BLINKING',
++        context: {
++          ...INITIAL_SPARKLE_STATE.context,
++          suggestion: ' world',
++        },
++      },
++      activeSuggestion: ' world',
++      activePos: view.state.selection.from,
++      completionId: 'comp-uuid-123',
++    });
++    view.dispatch(tr);
++    expect(acceptSparkleSuggestion(view)).toBe(true);
++    expect(getTelemetryQueueLengthForTesting()).toBe(3);
++
++    // Also verify acceptSparkleSuggestion without completionId
++    const tr2 = view.state.tr.setMeta(sparklePluginKey, {
++      type: 'SET_MACHINE_STATE',
++      machine: {
++        ...INITIAL_SPARKLE_STATE,
++        name: 'READY_BLINKING',
++        context: {
++          ...INITIAL_SPARKLE_STATE.context,
++          suggestion: '!',
++        },
++      },
++      activeSuggestion: '!',
++      activePos: view.state.selection.from,
++      completionId: null,
++    });
++    view.dispatch(tr2);
++    expect(acceptSparkleSuggestion(view)).toBe(true);
++    expect(getTelemetryQueueLengthForTesting()).toBe(4);
++
++    view.destroy();
++    container.remove();
++  });
++
++  it('covers observer unmount/completed guards, cookie CSRF fallback, concurrent flush, and missing fetch', async () => {
++    // 1. Trigger observer callback after unmount and system-time immediate completion
++    const { unmount } = render(
++      <ObserverTestHarness
++        objectId="issue-edge-1"
++        objectKind="issue"
++        wordCount={10}
++      />,
++    );
++    act(() => {
++      triggerIntersection(true);
++      vi.advanceTimersByTime(1000);
++      triggerIntersection(false);
++      // Jump wall clock past remainingMs, then re-enter -> remainingMs === 0 immediate completeRead
++      vi.setSystemTime(Date.now() + 5000);
++    });
++    // Actually accumulated was 1000ms; simulate partial dwell with Date.now jump while active:
++    unmount();
++    // Callback invoked after unmount is safely ignored
++    act(() => {
++      triggerIntersection(true, observerCallbacks.length - 1);
++    });
++
++    // Immediate remainingMs === 0 when accumulated >= requiredDwellMs, plus redundant visible event
++    render(
++      <ObserverTestHarness
++        objectId="issue-edge-2"
++        objectKind="issue"
++        wordCount={10}
++      />,
++    );
++    act(() => {
++      triggerIntersection(true);
++      // Redundant visibilitychange while already visible & intersecting
++      document.dispatchEvent(new Event('visibilitychange'));
++      vi.setSystemTime(Date.now() + 2500);
++      setVisibility('hidden');
++      setVisibility('visible');
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(1);
++
++    // 2. Cookie CSRF fallback + concurrent flushTelemetryQueue + missing fetch
++    document.cookie = 'kb_csrf=cookie-fallback-token; Path=/';
++    let resolveDeferred!: (res: Response) => void;
++    const deferredFetch = vi
++      .fn()
++      .mockImplementationOnce(
++        () =>
++          new Promise<Response>((resolve) => {
++            resolveDeferred = resolve;
++          }),
++      )
++      .mockResolvedValue(new Response(null, { status: 202 }));
++    globalThis.fetch = deferredFetch;
++
++    const p1 = flushTelemetryQueue();
++    // Enqueue another event while p1 is in-flight, then trigger concurrent flush
++    enqueueTelemetryEvent({ event_kind: 'theme_dark' });
++    const p2 = flushTelemetryQueue();
++
++    resolveDeferred(new Response(null, { status: 202 }));
++    await act(async () => {
++      await Promise.all([p1, p2]);
++    });
++    expect(deferredFetch).toHaveBeenCalledTimes(2);
++    const firstHeaders = (deferredFetch.mock.calls[0] as [string, RequestInit])[1]
++      .headers as Record<string, string>;
++    expect(firstHeaders['X-CSRF-Token']).toBe('cookie-fallback-token');
++
++    // Cookie CSRF fallback when getCsrfToken throws + malformed cookie decode fallback
++    vi.spyOn(apiClient, 'getCsrfToken').mockImplementation(() => {
++      throw new Error('partial mock');
++    });
++    document.cookie = 'kb_csrf=%E0%A4%A; Path=/';
++    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
++    enqueueTelemetryEvent({ event_kind: 'theme_dark' });
++    await act(async () => {
++      await flushTelemetryQueue();
++    });
++    expect(
++      ((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit])[1]
++        .headers as Record<string, string>,
++    ).toHaveProperty('X-CSRF-Token', '%E0%A4%A');
++
++    document.cookie = 'kb_csrf=valid-cookie-2; Path=/';
++    enqueueTelemetryEvent({ event_kind: 'theme_dark' });
++    await act(async () => {
++      await flushTelemetryQueue();
++    });
++    expect(
++      ((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[1] as [string, RequestInit])[1]
++        .headers as Record<string, string>,
++    ).toHaveProperty('X-CSRF-Token', 'valid-cookie-2');
++
++    // Missing fetch guard
++    // @ts-expect-error testing missing fetch
++    globalThis.fetch = undefined;
++    enqueueTelemetryEvent({ event_kind: 'shortcut_used', shortcut_key: 'C' });
++    await act(async () => {
++      await flushTelemetryQueue();
++    });
++    expect(getTelemetryQueueLengthForTesting()).toBe(0);
++    document.cookie = 'kb_csrf=; Path=/; Max-Age=0';
++  });
++});
+diff --git a/kanban/web/src/features/achievements/silentUnreadStore.ts b/kanban/web/src/features/achievements/silentUnreadStore.ts
+new file mode 100644
+index 00000000..63674d39
+--- /dev/null
++++ b/kanban/web/src/features/achievements/silentUnreadStore.ts
+@@ -0,0 +1,75 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { useSyncExternalStore } from 'react';
++
++const STORAGE_KEY = 'kb.meatloaf.silentUnreadCount';
++
++const listeners = new Set<() => void>();
++
++function readCountFromStorage(): number {
++  try {
++    /* v8 ignore start */
++    if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') {
++      return 0;
++    }
++    /* v8 ignore stop */
++    const raw = window.sessionStorage.getItem(STORAGE_KEY);
++    const parsed = raw !== null ? Number.parseInt(raw, 10) : 0;
++    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
++    /* v8 ignore start */
++  } catch {
++    return 0;
++  }
++  /* v8 ignore stop */
++}
++
++let cachedCount = readCountFromStorage();
++
++function persistCount(nextCount: number): void {
++  cachedCount = Math.max(0, Math.floor(nextCount));
++  try {
++    if (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined') {
++      if (cachedCount === 0) {
++        window.sessionStorage.removeItem(STORAGE_KEY);
++      } else {
++        window.sessionStorage.setItem(STORAGE_KEY, String(cachedCount));
++      }
++    }
++  } catch {
++    // Ignore sessionStorage restrictions in private browsing or test sandboxes
++  }
++  for (const listener of listeners) {
++    listener();
++  }
++}
++
++export function incrementSilentUnread(delta = 1): void {
++  const safeDelta = Number.isFinite(delta) && delta > 0 ? Math.floor(delta) : 0;
++  if (safeDelta === 0) {
++    return;
++  }
++  persistCount(cachedCount + safeDelta);
++}
++
++export function clearSilentUnread(): void {
++  if (cachedCount === 0) {
++    return;
++  }
++  persistCount(0);
++}
++
++export function getSilentUnreadSnapshot(): number {
++  return cachedCount;
++}
++
++function subscribe(listener: () => void): () => void {
++  listeners.add(listener);
++  return () => {
++    listeners.delete(listener);
++  };
++}
++
++export function useSilentAchievementUnreadCount(): number {
++  return useSyncExternalStore(subscribe, getSilentUnreadSnapshot, () => 0);
++}
+diff --git a/kanban/web/src/features/achievements/telemetryClient.ts b/kanban/web/src/features/achievements/telemetryClient.ts
+new file mode 100644
+index 00000000..b88e8399
+--- /dev/null
++++ b/kanban/web/src/features/achievements/telemetryClient.ts
+@@ -0,0 +1,180 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Batched achievement telemetry client (KAN-589).
++ *
++ * Contract:
++ * - Queues up to 20 events per batch and flushes every 3000ms or on `visibilitychange` (hidden).
++ * - Posts `{ events }` to `POST /api/v1/telemetry/metrics` with same-origin credentials and CSRF header.
++ * - Silently catches network/HTTP failures so telemetry never surfaces UI errors.
++ * - Deduplicates `full_read` events per session by `object_id + content_revision`.
++ */
++
++import { getCsrfToken } from '../../api/client';
++import type { TelemetryEventPayload } from './telemetryTypes';
++
++export const TELEMETRY_ENDPOINT = '/api/v1/telemetry/metrics';
++export const TELEMETRY_MAX_BATCH_SIZE = 20;
++export const TELEMETRY_FLUSH_INTERVAL_MS = 3000;
++
++let eventQueue: TelemetryEventPayload[] = [];
++const readDedupSet = new Set<string>();
++let flushTimer: ReturnType<typeof setTimeout> | null = null;
++let visibilityListenerAttached = false;
++let activeFlushPromise: Promise<void> | null = null;
++
++function buildReadDedupKey(event: TelemetryEventPayload): string | null {
++  if (
++    event.event_kind !== 'full_read' ||
++    typeof event.object_id !== 'string' ||
++    event.object_id.length === 0
++  ) {
++    return null;
++  }
++  return `${event.object_id}::${event.content_revision ?? ''}`;
++}
++
++function clearFlushTimer(): void {
++  if (flushTimer !== null) {
++    clearTimeout(flushTimer);
++    flushTimer = null;
++  }
++}
++
++function handleVisibilityChange(): void {
++  if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && eventQueue.length > 0) {
++    void flushTelemetryQueue();
++  }
++}
++
++function ensureVisibilityListener(): void {
++  if (visibilityListenerAttached || typeof document === 'undefined') {
++    return;
++  }
++  document.addEventListener('visibilitychange', handleVisibilityChange);
++  visibilityListenerAttached = true;
++}
++
++function readSafeCsrfToken(): string | null {
++  try {
++    if (typeof getCsrfToken === 'function') {
++      const token = getCsrfToken();
++      if (token !== null && token.length > 0) {
++        return token;
++      }
++    }
++  } catch {
++    // Partial vi.mock('../api/client') in test suites may omit getCsrfToken
++  }
++  if (typeof document !== 'undefined') {
++    const match = /(?:^|;\s*)(?:__Host-kb_csrf|kb_csrf)=([^;]+)/.exec(document.cookie);
++    if (match?.[1]) {
++      try {
++        return decodeURIComponent(match[1]);
++      } catch {
++        return match[1];
++      }
++    }
++  }
++  return null;
++}
++
++/**
++ * Flushes all currently queued telemetry events in chunks of at most 20.
++ * Never throws; network and response failures are silently absorbed.
++ */
++export async function flushTelemetryQueue(): Promise<void> {
++  clearFlushTimer();
++  if (eventQueue.length === 0) {
++    return;
++  }
++
++  if (activeFlushPromise !== null) {
++    await activeFlushPromise;
++    if (eventQueue.length === 0) {
++      return;
++    }
++  }
++
++  const runFlush = async (): Promise<void> => {
++    while (eventQueue.length > 0) {
++      const batch = eventQueue.splice(0, TELEMETRY_MAX_BATCH_SIZE);
++      if (typeof fetch !== 'function') {
++        continue;
++      }
++      try {
++        const headers: Record<string, string> = {
++          'Content-Type': 'application/json',
++          Accept: 'application/json',
++        };
++        const csrf = readSafeCsrfToken();
++        if (csrf !== null && csrf.length > 0) {
++          headers['X-CSRF-Token'] = csrf;
++        }
++        await fetch(TELEMETRY_ENDPOINT, {
++          method: 'POST',
++          headers,
++          credentials: 'same-origin',
++          body: JSON.stringify({ events: batch }),
++          keepalive: true,
++        });
++      } catch {
++        // Silent catch so telemetry beacons never disturb user workflows
++      }
++    }
++  };
++
++  activeFlushPromise = runFlush().finally(() => {
++    activeFlushPromise = null;
++  });
++  await activeFlushPromise;
++}
++
++/**
++ * Enqueues a telemetry event into the batched client queue.
++ */
++export function enqueueTelemetryEvent(event: TelemetryEventPayload): void {
++  const dedupKey = buildReadDedupKey(event);
++  if (dedupKey !== null) {
++    if (readDedupSet.has(dedupKey)) {
++      return;
++    }
++    readDedupSet.add(dedupKey);
++  }
++
++  ensureVisibilityListener();
++  eventQueue.push(event);
++
++  if (eventQueue.length >= TELEMETRY_MAX_BATCH_SIZE) {
++    clearFlushTimer();
++    void flushTelemetryQueue();
++    return;
++  }
++
++  flushTimer ??= setTimeout(() => {
++    flushTimer = null;
++    void flushTelemetryQueue();
++  }, TELEMETRY_FLUSH_INTERVAL_MS);
++}
++
++/**
++ * Testability helper: resets queue, session dedup set, timers, and listeners.
++ */
++export function resetTelemetryClientForTesting(): void {
++  clearFlushTimer();
++  eventQueue = [];
++  readDedupSet.clear();
++  activeFlushPromise = null;
++  if (visibilityListenerAttached && typeof document !== 'undefined') {
++    document.removeEventListener('visibilitychange', handleVisibilityChange);
++    visibilityListenerAttached = false;
++  }
++}
++
++/**
++ * Testability helper: returns the number of pending events in the queue.
++ */
++export function getTelemetryQueueLengthForTesting(): number {
++  return eventQueue.length;
++}
+diff --git a/kanban/web/src/features/achievements/telemetryTypes.ts b/kanban/web/src/features/achievements/telemetryTypes.ts
+new file mode 100644
+index 00000000..1af55cfc
+--- /dev/null
++++ b/kanban/web/src/features/achievements/telemetryTypes.ts
+@@ -0,0 +1,95 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Shared TypeScript contracts for Meatloaf achievement telemetry beacons
++ * and realtime unlock notifications (KAN-589).
++ */
++
++export type TelemetryEventKind =
++  | 'full_read'
++  | 'sparkle_accepted'
++  | 'shortcut_used'
++  | 'theme_dark'
++  | 'mascot_boop';
++
++export type TelemetryObjectKind = 'issue' | 'comment' | 'doc' | 'wiki';
++
++export interface TelemetryEventPayload {
++  readonly event_kind: TelemetryEventKind;
++  readonly object_id?: string | undefined;
++  readonly object_kind?: TelemetryObjectKind | undefined;
++  readonly content_revision?: string | undefined;
++  readonly dwell_ms?: number | undefined;
++  readonly completion_id?: string | undefined;
++  readonly shortcut_key?: string | undefined;
++}
++
++export type AchievementRarity =
++  | 'common'
++  | 'silver'
++  | 'gold'
++  | 'epic'
++  | 'legendary';
++
++export interface AchievementUnlockedPayload {
++  readonly event: 'ACHIEVEMENT_UNLOCKED';
++  readonly achievement_id: string;
++  readonly slug: string;
++  readonly series_slug?: string | null | undefined;
++  readonly tier?: number | null | undefined;
++  readonly title: string;
++  readonly description: string;
++  readonly rarity: AchievementRarity;
++  readonly category: string;
++  readonly icon_asset_path: string;
++  readonly metric_key: string;
++  readonly metric_value: number;
++  readonly threshold_value: number;
++  readonly unlocked_at: string;
++  readonly silent: boolean;
++}
++
++export interface AchievementUnlockedEvent {
++  readonly topic: 'notification.achievement_unlocked';
++  readonly payload: AchievementUnlockedPayload;
++}
++
++const VALID_RARITIES: ReadonlySet<string> = new Set<AchievementRarity>([
++  'common',
++  'silver',
++  'gold',
++  'epic',
++  'legendary',
++]);
++
++/**
++ * Runtime type guard verifying incoming realtime achievement unlock payloads.
++ */
++export function isAchievementUnlockedPayload(
++  value: unknown,
++): value is AchievementUnlockedPayload {
++  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
++    return false;
++  }
++  const rec = value as Record<string, unknown>;
++  return (
++    rec.event === 'ACHIEVEMENT_UNLOCKED' &&
++    typeof rec.achievement_id === 'string' &&
++    rec.achievement_id.length > 0 &&
++    typeof rec.slug === 'string' &&
++    rec.slug.length > 0 &&
++    typeof rec.title === 'string' &&
++    rec.title.length > 0 &&
++    typeof rec.description === 'string' &&
++    typeof rec.rarity === 'string' &&
++    VALID_RARITIES.has(rec.rarity) &&
++    typeof rec.category === 'string' &&
++    typeof rec.icon_asset_path === 'string' &&
++    typeof rec.metric_key === 'string' &&
++    typeof rec.metric_value === 'number' &&
++    typeof rec.threshold_value === 'number' &&
++    typeof rec.unlocked_at === 'string' &&
++    typeof rec.silent === 'boolean'
++  );
++}
+diff --git a/kanban/web/src/features/achievements/useReadCompletionObserver.ts b/kanban/web/src/features/achievements/useReadCompletionObserver.ts
+new file mode 100644
+index 00000000..ed621ddd
+--- /dev/null
++++ b/kanban/web/src/features/achievements/useReadCompletionObserver.ts
+@@ -0,0 +1,171 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Scroll-to-end read completion observer hook (KAN-589).
++ *
++ * Attaches an `IntersectionObserver` to a bottom sentinel element and requires
++ * active-tab (`document.visibilityState === 'visible'`) dwell time of
++ * `Math.min(15000, Math.max(2000, wordCount * 120))` ms before queueing a
++ * `full_read` telemetry event. Safely no-ops when `IntersectionObserver` is
++ * unavailable (e.g. stripped jsdom/SSR).
++ */
++
++import { useEffect, useState } from 'react';
++import { enqueueTelemetryEvent } from './telemetryClient';
++import type { TelemetryObjectKind } from './telemetryTypes';
++
++export const MIN_READ_DWELL_MS = 2000;
++export const MAX_READ_DWELL_MS = 15000;
++export const MS_PER_WORD = 120;
++
++export interface UseReadCompletionObserverOptions {
++  readonly objectId: string | null | undefined;
++  readonly objectKind: TelemetryObjectKind;
++  readonly contentRevision?: string | null | undefined;
++  readonly wordCount: number;
++  readonly enabled?: boolean | undefined;
++}
++
++/**
++ * Computes required visible dwell time in milliseconds:
++ * `Math.min(15000, Math.max(2000, wordCount * 120))`.
++ */
++export function computeReadDwellMs(wordCount: number): number {
++  const safeWords = Number.isFinite(wordCount) && wordCount > 0 ? wordCount : 0;
++  return Math.min(MAX_READ_DWELL_MS, Math.max(MIN_READ_DWELL_MS, Math.round(safeWords * MS_PER_WORD)));
++}
++
++/**
++ * Counts whitespace-delimited words in markdown or plain text.
++ */
++export function countWords(text: string | null | undefined): number {
++  if (!text) {
++    return 0;
++  }
++  const trimmed = text.trim();
++  if (trimmed.length === 0) {
++    return 0;
++  }
++  return trimmed.split(/\s+/).length;
++}
++
++/**
++ * Returns a callback ref to attach to a bottom sentinel element inside scrollable content.
++ */
++export function useReadCompletionObserver({
++  objectId,
++  objectKind,
++  contentRevision,
++  wordCount,
++  enabled = true,
++}: UseReadCompletionObserverOptions): (node: HTMLElement | null) => void {
++  const [sentinelEl, setSentinelEl] = useState<HTMLElement | null>(null);
++  const requiredDwellMs = computeReadDwellMs(wordCount);
++
++  useEffect(() => {
++    if (
++      !enabled ||
++      !objectId ||
++      sentinelEl === null ||
++      typeof IntersectionObserver !== 'function'
++    ) {
++      return undefined;
++    }
++
++    let disposed = false;
++    let hasCompleted = false;
++    let isIntersecting = false;
++    let accumulatedDwellMs = 0;
++    let activeSegmentStartedAt: number | null = null;
++    let dwellTimer: ReturnType<typeof setTimeout> | null = null;
++
++    /* v8 ignore start */
++    const isTabVisible = (): boolean =>
++      typeof document === 'undefined' || document.visibilityState === 'visible';
++    /* v8 ignore stop */
++
++    const clearDwellTimer = (): void => {
++      if (dwellTimer !== null) {
++        clearTimeout(dwellTimer);
++        dwellTimer = null;
++      }
++    };
++
++    const pauseDwell = (): void => {
++      clearDwellTimer();
++      if (activeSegmentStartedAt !== null) {
++        accumulatedDwellMs += Math.max(0, Date.now() - activeSegmentStartedAt);
++        activeSegmentStartedAt = null;
++      }
++    };
++
++    const completeRead = (): void => {
++      /* v8 ignore next 3 */
++      if (disposed || hasCompleted) {
++        return;
++      }
++      hasCompleted = true;
++      clearDwellTimer();
++      const totalDwell =
++        activeSegmentStartedAt !== null
++          ? accumulatedDwellMs + Math.max(0, Date.now() - activeSegmentStartedAt)
++          : accumulatedDwellMs;
++      activeSegmentStartedAt = null;
++
++      enqueueTelemetryEvent({
++        event_kind: 'full_read',
++        object_id: objectId,
++        object_kind: objectKind,
++        ...(contentRevision ? { content_revision: contentRevision } : {}),
++        dwell_ms: Math.max(requiredDwellMs, Math.round(totalDwell)),
++      });
++
++      observer.disconnect();
++      document.removeEventListener('visibilitychange', syncDwellState);
++    };
++
++    const syncDwellState = (): void => {
++      /* v8 ignore next 3 */
++      if (disposed || hasCompleted) {
++        return;
++      }
++      if (isIntersecting && isTabVisible()) {
++        if (activeSegmentStartedAt === null) {
++          activeSegmentStartedAt = Date.now();
++          const remainingMs = Math.max(0, requiredDwellMs - accumulatedDwellMs);
++          if (remainingMs === 0) {
++            completeRead();
++            return;
++          }
++          clearDwellTimer();
++          dwellTimer = setTimeout(() => {
++            completeRead();
++          }, remainingMs);
++        }
++      } else {
++        pauseDwell();
++      }
++    };
++
++    const observer = new IntersectionObserver((entries) => {
++      if (disposed || hasCompleted) {
++        return;
++      }
++      isIntersecting = entries.some((entry) => entry.isIntersecting);
++      syncDwellState();
++    });
++
++    observer.observe(sentinelEl);
++    document.addEventListener('visibilitychange', syncDwellState);
++
++    return () => {
++      disposed = true;
++      clearDwellTimer();
++      observer.disconnect();
++      document.removeEventListener('visibilitychange', syncDwellState);
++    };
++  }, [sentinelEl, objectId, objectKind, contentRevision, requiredDwellMs, enabled]);
++
++  return setSentinelEl;
++}
+diff --git a/kanban/web/src/features/activity/ActivitySection.tsx b/kanban/web/src/features/activity/ActivitySection.tsx
+index 8c6e9ecb..6ab32c38 100644
+--- a/kanban/web/src/features/activity/ActivitySection.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.tsx
+@@ -29,6 +29,7 @@ import type { GateActivityItem } from '../gates/types';
+ import { CommentCard } from './CommentCard';
+ import { CommentComposer } from './CommentComposer';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+ import './activity.css';
+ 
+ export interface ActivitySectionProps {
+@@ -206,6 +207,26 @@ export function ActivitySection({
+   // Build rendered items based on active tab
+   const activityItems = activityData?.items ?? [];
+   const comments = commentsData?.items ?? [];
++  const threadWordCount = comments.reduce(
++    (sum, c) =>
++      sum +
++      countWords(c.body_markdown) +
++      (c.replies?.reduce((rSum, r) => rSum + countWords(r.body_markdown), 0) ?? 0),
++    0,
++  );
++  const latestComment = comments[comments.length - 1];
++  const threadReadSentinelRef = useReadCompletionObserver({
++    objectId: issue.id ?? issue.object_id,
++    objectKind: 'comment',
++    contentRevision: latestComment
++      ? `${String(comments.length)}:${latestComment.id}:${latestComment.edited_at ?? latestComment.created_at}`
++      : undefined,
++    wordCount: threadWordCount,
++    enabled:
++      shouldFetchComments &&
++      comments.length > 0 &&
++      Boolean(issue.id ?? issue.object_id),
++  });
+ 
+   return (
+     <section
+@@ -392,6 +413,14 @@ export function ActivitySection({
+             Load older activity
+           </button>
+         )}
++        {shouldFetchComments && comments.length > 0 && (
++          <div
++            ref={threadReadSentinelRef}
++            className="kb-read-sentinel"
++            aria-hidden="true"
++            data-testid="activity-thread-read-sentinel"
++          />
++        )}
+       </div>
+ 
+       {/* Comment Composer or Read-Only Banner */}
+diff --git a/kanban/web/src/features/activity/CommentCard.tsx b/kanban/web/src/features/activity/CommentCard.tsx
+index b0804cb0..60428de7 100644
+--- a/kanban/web/src/features/activity/CommentCard.tsx
++++ b/kanban/web/src/features/activity/CommentCard.tsx
+@@ -14,6 +14,7 @@ import {
+ } from './activityApi';
+ import { SafeMarkdownPreview } from './SafeMarkdownPreview';
+ import { CommentComposer } from './CommentComposer';
++import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+ 
+ export interface CommentCardProps {
+   readonly comment: CommentResponse;
+@@ -50,6 +51,18 @@ export function CommentCard({
+     currentUserId &&
+     (comment.author_id === currentUserId || comment.author.id === currentUserId)
+   );
++  const commentWordCount = countWords(comment.body_markdown);
++  const commentReadSentinelRef = useReadCompletionObserver({
++    objectId: comment.id,
++    objectKind: 'comment',
++    contentRevision:
++      comment.etag ?? comment.body_sha256 ?? comment.edited_at ?? comment.created_at,
++    wordCount: commentWordCount,
++    enabled:
++      !comment.deleted &&
++      depth === 0 &&
++      (commentWordCount >= 25 || (comment.replies?.length ?? 0) > 0),
++  });
+ 
+   const handleCopyPermalink = (): void => {
+     const fullUrl = `${window.location.origin}${location.pathname}${location.search}#comment-${comment.id}`;
+@@ -312,6 +325,14 @@ export function CommentCard({
+           ))}
+         </div>
+       )}
++      {!comment.deleted && depth === 0 && (
++        <div
++          ref={commentReadSentinelRef}
++          className="kb-read-sentinel"
++          aria-hidden="true"
++          data-testid={`comment-read-sentinel-${comment.id}`}
++        />
++      )}
+     </article>
+   );
+ }
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+index ddad5747..797abf54 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+@@ -31,6 +31,7 @@ import {
+   useBackdropDismiss,
+ } from '../../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
++import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+ import './DocsCenterPage.css';
+ 
+ export type CategoryFilter = 'all' | WikiChapterCategory;
+@@ -60,6 +61,14 @@ export function DocsCenterPage(): JSX.Element {
+     formatDocumentTitle(['Docs', chapter.title !== 'Documentation' ? chapter.title : null]),
+   );
+ 
++  const wikiReadSentinelRef = useReadCompletionObserver({
++    objectId: chapter.slug,
++    objectKind: 'wiki',
++    contentRevision: `order-${String(chapter.order)}-len-${String(chapter.content.length)}`,
++    wordCount: countWords(chapter.content),
++    enabled: Boolean(chapter.slug),
++  });
++
+   const [searchQuery, setSearchQuery] = useState('');
+   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+   const [isSearchOpen, setIsSearchOpen] = useState(false);
+@@ -576,6 +585,12 @@ export function DocsCenterPage(): JSX.Element {
+                 <div />
+               )}
+             </nav>
++            <div
++              ref={wikiReadSentinelRef}
++              className="kb-read-sentinel"
++              aria-hidden="true"
++              data-testid="wiki-read-sentinel"
++            />
+           </div>
+         </main>
+ 
+diff --git a/kanban/web/src/features/docs/PageEditorPane.tsx b/kanban/web/src/features/docs/PageEditorPane.tsx
+index 12450db0..3ee69ae8 100644
+--- a/kanban/web/src/features/docs/PageEditorPane.tsx
++++ b/kanban/web/src/features/docs/PageEditorPane.tsx
+@@ -17,6 +17,7 @@ import { fetchPage, updatePage, type PageResponse } from './docsApi';
+ import { ApiProblem } from '../../api/problem';
+ import { MarkdownEditor } from '../../editor/MarkdownEditor';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+ import './DocsWorkspaceView.css';
+ 
+ export interface PageEditorPaneProps {
+@@ -72,6 +73,13 @@ function InnerEditorForm({
+   const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
+   const editorContainerRef = useRef<HTMLDivElement | null>(null);
+   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
++  const docReadSentinelRef = useReadCompletionObserver({
++    objectId: page.id,
++    objectKind: 'doc',
++    contentRevision: `${String(page.version_seq)}:${page.body_sha256}`,
++    wordCount: countWords(title) + countWords(markdown),
++    enabled: Boolean(page.id),
++  });
+ 
+   // Save mutation
+   const saveMutation = useMutation({
+@@ -419,6 +427,12 @@ function InnerEditorForm({
+             Saving...
+           </div>
+         )}
++        <div
++          ref={docReadSentinelRef}
++          className="kb-read-sentinel"
++          aria-hidden="true"
++          data-testid="doc-read-sentinel"
++        />
+       </div>
+     </Container>
+   );
+diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
+index 8ac1ebe1..166a844e 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.tsx
+@@ -58,6 +58,7 @@ import { fetchComments, type CommentResponse, type CommentList } from '../activi
+ import { copyToClipboard } from '../../utils/clipboard';
+ import { CsvImportExportModal } from '../views/CsvImportExportModal';
+ import { ReportExportModal } from '../reports/ReportExportModal';
++import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+ import './IssueSurface.css';
+ 
+ let moduleMountCounter = 0;
+@@ -457,6 +458,21 @@ function IssueSurfaceContent({
+   const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
+ 
+   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
++  const readObjectId = issueObjectId ?? (typeof issue?.id === 'string' ? issue.id : undefined);
++  const readRevision =
++    issue?.etag ??
++    (typeof issue?.description_sha256 === 'string' ? issue.description_sha256 : undefined);
++  const readWordCount = countWords(issue?.summary) + countWords(issue?.description_markdown);
++  const issueReadSentinelRef = useReadCompletionObserver({
++    objectId: readObjectId,
++    objectKind: 'issue',
++    contentRevision: readRevision,
++    wordCount: readWordCount,
++    enabled:
++      Boolean(readObjectId) &&
++      !isPlaceholderData &&
++      issue?.description_markdown !== undefined,
++  });
+ 
+   useRealtimeSubscription([
+     issueKey ? `issue:${issueKey}` : null,
+@@ -1519,6 +1535,12 @@ function IssueSurfaceContent({
+             )}
+           </div>
+         </details>
++        <div
++          ref={issueReadSentinelRef}
++          className="kb-read-sentinel"
++          aria-hidden="true"
++          data-testid="issue-read-sentinel"
++        />
+       </>
+     );
+ 
+@@ -2199,6 +2221,12 @@ function IssueSurfaceContent({
+                       )}
+                     </div>
+                   </details>
++                  <div
++                    ref={issueReadSentinelRef}
++                    className="kb-read-sentinel"
++                    aria-hidden="true"
++                    data-testid="issue-read-sentinel"
++                  />
+                 </div>
+ 
+                 {/* Right Column */}
+diff --git a/kanban/web/src/theme/ThemeProvider.tsx b/kanban/web/src/theme/ThemeProvider.tsx
+index d810718d..8a9e04ae 100644
+--- a/kanban/web/src/theme/ThemeProvider.tsx
++++ b/kanban/web/src/theme/ThemeProvider.tsx
+@@ -1,4 +1,5 @@
+-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
++import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
++import { enqueueTelemetryEvent } from '../features/achievements/telemetryClient';
+ 
+ export type Theme = 'light' | 'dark' | 'system';
+ export type ResolvedTheme = 'light' | 'dark';
+@@ -80,7 +81,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
+     return theme;
+   }, [theme, systemDark]);
+ 
++  const themeRef = useRef<Theme>(theme);
++
+   useEffect(() => {
++    themeRef.current = theme;
+     if (theme === 'system') {
+       delete document.documentElement.dataset.theme;
+     } else {
+@@ -88,15 +92,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
+     }
+   }, [theme]);
+ 
+-  const setTheme = (newTheme: Theme): void => {
++  const setTheme = useCallback((newTheme: Theme): void => {
+     const sanitized = sanitizeTheme(newTheme);
++    if (sanitized === 'dark' && themeRef.current !== 'dark') {
++      enqueueTelemetryEvent({ event_kind: 'theme_dark' });
++    }
++    themeRef.current = sanitized;
+     setThemeState(sanitized);
+     try {
+       localStorage.setItem(THEME_STORAGE_KEY, sanitized);
+     } catch {
+       // Ignore storage errors in restricted contexts
+     }
+-  };
++  }, []);
+ 
+   const contextValue = useMemo<ThemeContextValue>(
+     () => ({
+@@ -104,7 +112,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
+       resolvedTheme,
+       setTheme,
+     }),
+-    [theme, resolvedTheme],
++    [theme, resolvedTheme, setTheme],
+   );
+ 
+   return <ThemeContext.Provider value={contextValue}>{children}</ThemeContext.Provider>;
