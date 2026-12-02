@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.responses import JSONResponse
 
@@ -946,6 +947,79 @@ class AgentOnboardingPrefsPatch(BaseModel):
     )
 
 
+AchievementToastMode = Literal["all", "rare_plus", "silent"]
+MAX_PINNED_ACHIEVEMENTS: Final[int] = 3
+_VALID_TOAST_MODES: Final[frozenset[str]] = frozenset({"all", "rare_plus", "silent"})
+
+
+def _normalize_toast_mode(raw: object) -> AchievementToastMode:
+    val = str(raw).lower() if raw is not None else "all"
+    if val in _VALID_TOAST_MODES:
+        return cast("AchievementToastMode", val)
+    return "all"
+
+
+def _parse_stored_pinned_ids(raw: object) -> list[str]:
+    items: list[object]
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, str):
+        try:
+            decoded = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+        if not isinstance(decoded, list):
+            return []
+        items = decoded
+    else:
+        return []
+
+    out: list[str] = []
+    for item in items:
+        try:
+            parsed = uuid.UUID(str(item))
+        except ValueError:
+            continue
+        out.append(str(parsed))
+        if len(out) >= MAX_PINNED_ACHIEVEMENTS:
+            break
+    return out
+
+
+def _validate_pinned_achievement_uuids(raw_ids: list[str]) -> list[uuid.UUID]:
+    """Validate max count (<=3), UUID syntax, and uniqueness of pinned achievement IDs."""
+    if len(raw_ids) > MAX_PINNED_ACHIEVEMENTS:
+        raise ProblemException(
+            code="PINNED_LIMIT_EXCEEDED",
+            status=422,
+            title="Pinned Achievement Limit Exceeded",
+            detail=f"At most {MAX_PINNED_ACHIEVEMENTS} achievements may be pinned.",
+        )
+
+    parsed_uuids: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for raw_id in raw_ids:
+        try:
+            parsed = uuid.UUID(str(raw_id))
+        except ValueError as exc:
+            raise ProblemException(
+                code="INVALID_ACHIEVEMENT_ID",
+                status=422,
+                title="Invalid Achievement ID",
+                detail=f"Achievement ID '{raw_id}' is not a valid UUID.",
+            ) from exc
+        if parsed in seen:
+            raise ProblemException(
+                code="DUPLICATE_PINNED_ACHIEVEMENT",
+                status=422,
+                title="Duplicate Pinned Achievement",
+                detail="Pinned achievement IDs must be unique.",
+            )
+        seen.add(parsed)
+        parsed_uuids.append(parsed)
+    return parsed_uuids
+
+
 class UserPreferencesResponse(BaseModel):
     """Response containing user preferences."""
 
@@ -954,6 +1028,8 @@ class UserPreferencesResponse(BaseModel):
     principal_id: str
     workspace_id: str
     agent_onboarding_prefs: AgentOnboardingPrefs
+    achievement_toast_mode: AchievementToastMode = "all"
+    pinned_achievement_ids: list[str] = Field(default_factory=list)
 
 
 class UpdateUserPreferencesRequest(BaseModel):
@@ -967,6 +1043,8 @@ class UpdateUserPreferencesRequest(BaseModel):
     model_strategy: Literal["quota_sipping_flash", "hybrid", "unconstrained_max"] | None = None
     qa_rigor: Literal["standard", "strict_forensic"] | None = None
     custom_notes: str | None = None
+    achievement_toast_mode: AchievementToastMode | None = None
+    pinned_achievement_ids: list[str] | None = None
 
 
 @router.get(
@@ -974,7 +1052,8 @@ class UpdateUserPreferencesRequest(BaseModel):
     response_model=UserPreferencesResponse,
     summary="Get Current User Preferences",
     description=(
-        "Retrieve per-user preferences including agent onboarding configuration under FORCE RLS."
+        "Retrieve per-user preferences including agent onboarding and Meatloaf achievement "
+        "settings under FORCE RLS."
     ),
 )
 async def get_user_preferences(
@@ -984,6 +1063,8 @@ async def get_user_preferences(
     """Retrieve personal preferences for the authenticated principal."""
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     prefs_dict: dict[str, Any] = {}
+    toast_mode: AchievementToastMode = "all"
+    pinned_ids: list[str] = []
 
     if session_factory is not None:
         rls_ctx = RLSContext(
@@ -1004,11 +1085,31 @@ async def get_user_preferences(
             if isinstance(raw_prefs, dict):
                 prefs_dict = raw_prefs
 
+            try:
+                async with session.begin_nested():
+                    ach_res = await session.execute(
+                        text(
+                            "SELECT achievement_toast_mode, pinned_achievement_ids "
+                            "FROM public.user_preferences "
+                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+                        ),
+                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+                    )
+                    ach_row = ach_res.mappings().first()
+                    if ach_row:
+                        toast_mode = _normalize_toast_mode(ach_row.get("achievement_toast_mode"))
+                        pinned_ids = _parse_stored_pinned_ids(ach_row.get("pinned_achievement_ids"))
+            except SQLAlchemyError:
+                toast_mode = "all"
+                pinned_ids = []
+
     active_prefs = AgentOnboardingPrefs(**prefs_dict) if prefs_dict else AgentOnboardingPrefs()
     return UserPreferencesResponse(
         principal_id=str(principal.principal_id),
         workspace_id=str(principal.workspace_id),
         agent_onboarding_prefs=active_prefs,
+        achievement_toast_mode=toast_mode,
+        pinned_achievement_ids=pinned_ids,
     )
 
 
@@ -1070,17 +1171,32 @@ def _merge_agent_onboarding_prefs(
     response_model=UserPreferencesResponse,
     summary="Update Current User Preferences",
     description=(
-        "Update per-user preferences including agent onboarding configuration under FORCE RLS."
+        "Update per-user preferences including agent onboarding and Meatloaf achievement "
+        "settings under FORCE RLS."
     ),
 )
-async def update_user_preferences(
+async def update_user_preferences(  # noqa: C901
     body: UpdateUserPreferencesRequest,
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> UserPreferencesResponse:
     """Update personal preferences for the authenticated principal."""
+    requested_pinned_uuids: list[uuid.UUID] | None = None
+    if body.pinned_achievement_ids is not None:
+        requested_pinned_uuids = _validate_pinned_achievement_uuids(body.pinned_achievement_ids)
+
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+    if requested_pinned_uuids and session_factory is None:
+        raise ProblemException(
+            code="ACHIEVEMENT_NOT_UNLOCKED",
+            status=422,
+            title="Achievement Not Unlocked",
+            detail="Only achievements you have unlocked may be pinned.",
+        )
+
     current_prefs_dict: dict[str, Any] = {}
+    current_toast_mode: AchievementToastMode = "all"
+    current_pinned_ids: list[str] = []
 
     if session_factory is not None:
         rls_ctx = RLSContext(
@@ -1101,10 +1217,67 @@ async def update_user_preferences(
             if isinstance(raw_prefs, dict):
                 current_prefs_dict = raw_prefs
 
+            try:
+                async with session.begin_nested():
+                    ach_res = await session.execute(
+                        text(
+                            "SELECT achievement_toast_mode, pinned_achievement_ids "
+                            "FROM public.user_preferences "
+                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+                        ),
+                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+                    )
+                    ach_row = ach_res.mappings().first()
+                    if ach_row:
+                        current_toast_mode = _normalize_toast_mode(
+                            ach_row.get("achievement_toast_mode")
+                        )
+                        current_pinned_ids = _parse_stored_pinned_ids(
+                            ach_row.get("pinned_achievement_ids")
+                        )
+            except SQLAlchemyError:
+                current_toast_mode = "all"
+                current_pinned_ids = []
+
+            if requested_pinned_uuids:
+                owned_res = await session.execute(
+                    text(
+                        "SELECT achievement_id "
+                        "FROM public.user_achievements "
+                        "WHERE principal_id = :p_id "
+                        "  AND workspace_id = :ws_id "
+                        "  AND achievement_id = ANY(CAST(:ach_ids AS uuid[]))"
+                    ),
+                    {
+                        "p_id": principal.principal_id,
+                        "ws_id": principal.workspace_id,
+                        "ach_ids": requested_pinned_uuids,
+                    },
+                )
+                owned_ids = {row[0] for row in owned_res.fetchall()}
+                missing = [str(uid) for uid in requested_pinned_uuids if uid not in owned_ids]
+                if missing:
+                    raise ProblemException(
+                        code="ACHIEVEMENT_NOT_UNLOCKED",
+                        status=422,
+                        title="Achievement Not Unlocked",
+                        detail="Only achievements you have unlocked may be pinned.",
+                    )
+
     active_prefs = (
         AgentOnboardingPrefs(**current_prefs_dict) if current_prefs_dict else AgentOnboardingPrefs()
     )
     updated_prefs = _merge_agent_onboarding_prefs(active_prefs, body)
+    updated_toast_mode = (
+        body.achievement_toast_mode
+        if body.achievement_toast_mode is not None
+        else current_toast_mode
+    )
+    updated_pinned_ids = (
+        [str(uid) for uid in requested_pinned_uuids]
+        if requested_pinned_uuids is not None
+        else current_pinned_ids
+    )
 
     if session_factory is not None:
         rls_ctx = RLSContext(
@@ -1130,9 +1303,34 @@ async def update_user_preferences(
                     "prefs_json": json.dumps(updated_prefs.model_dump()),
                 },
             )
+            has_achievement_patch = (
+                body.achievement_toast_mode is not None or body.pinned_achievement_ids is not None
+            )
+            try:
+                async with session.begin_nested():
+                    await session.execute(
+                        text(
+                            "UPDATE public.user_preferences "
+                            "SET achievement_toast_mode = :toast_mode, "
+                            "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
+                            "    updated_at = clock_timestamp() "
+                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+                        ),
+                        {
+                            "p_id": principal.principal_id,
+                            "ws_id": principal.workspace_id,
+                            "toast_mode": updated_toast_mode,
+                            "pinned_json": json.dumps(updated_pinned_ids),
+                        },
+                    )
+            except SQLAlchemyError:
+                if has_achievement_patch:
+                    raise
 
     return UserPreferencesResponse(
         principal_id=str(principal.principal_id),
         workspace_id=str(principal.workspace_id),
         agent_onboarding_prefs=updated_prefs,
+        achievement_toast_mode=updated_toast_mode,
+        pinned_achievement_ids=updated_pinned_ids,
     )

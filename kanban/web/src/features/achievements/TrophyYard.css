@@ -1,0 +1,769 @@
+/* Copyright 2026 Kanban Platform Contributors */
+/* Apache-2.0 License. See LICENSE for details. */
+
+/* Personal Settings Top Tab Strip */
+.kb-personal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e5e7eb));
+  margin-bottom: var(--section-gap, 32px);
+}
+
+.kb-personal-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0.65rem 1.1rem;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--kb-color-text-secondary, var(--fg-secondary, #4b5563));
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.kb-personal-tab:hover {
+  color: var(--kb-color-text-primary, var(--fg-primary, #111827));
+}
+
+.kb-personal-tab--active {
+  color: var(--accent-primary, #1d4ed8);
+  border-bottom-color: var(--accent-primary, #1d4ed8);
+  font-weight: 600;
+}
+
+[data-theme='dark'] .kb-personal-tab--active {
+  color: #60a5fa;
+  border-bottom-color: #60a5fa;
+}
+
+/* Trophy Yard Root Layout */
+.kb-trophy-yard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap, 32px);
+}
+
+/* Meatloaf Trainer Card Hero */
+.kb-trainer-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 12px);
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.kb-trainer-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kb-trainer-identity {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.kb-meatloaf-boop-btn {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  padding: 4px;
+  border-radius: 18px;
+  border: 2px solid #e09f3e;
+  background: linear-gradient(145deg, rgba(224, 159, 62, 0.14), rgba(242, 183, 5, 0.08));
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.kb-meatloaf-boop-btn:hover {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 8px 20px rgba(224, 159, 62, 0.22);
+}
+
+.kb-meatloaf-boop-btn:active {
+  transform: scale(0.95);
+}
+
+.kb-meatloaf-boop-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+  display: block;
+}
+
+.kb-meatloaf-boop-badge {
+  position: absolute;
+  bottom: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--fg-primary);
+  color: var(--bg-surface);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
+.kb-trainer-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-trainer-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-secondary);
+}
+
+.kb-trainer-heading {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.kb-trainer-subcopy {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--fg-secondary);
+}
+
+.kb-trainer-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.kb-trainer-stat-pill {
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 8px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kb-trainer-stat-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+}
+
+.kb-trainer-stat-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-secondary);
+}
+
+/* Toast Mode & Pinned Showcase Row */
+.kb-trainer-controls-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 780px) {
+  .kb-trainer-controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kb-toast-mode-block,
+.kb-pinned-showcase-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-block-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-secondary);
+}
+
+.kb-toast-mode-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-toast-mode-btn {
+  padding: 8px 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.kb-toast-mode-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.kb-toast-mode-btn--active {
+  border-color: var(--accent-primary);
+  background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.1));
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+[data-theme='dark'] .kb-toast-mode-btn--active {
+  color: #93c5fd;
+  border-color: #60a5fa;
+}
+
+.kb-pinned-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .kb-pinned-slots {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kb-pinned-slot {
+  border-radius: var(--radius-md, 8px);
+  border: 1px dashed var(--border-strong);
+  background-color: var(--bg-canvas);
+  padding: 10px;
+  min-height: 76px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-pinned-slot--filled {
+  border-style: solid;
+  border-color: var(--border-subtle);
+  background-color: var(--bg-surface-raised, var(--bg-surface));
+}
+
+.kb-pinned-slot-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.kb-pinned-slot-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kb-pinned-slot-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fg-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kb-pinned-slot-rarity {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--fg-secondary);
+}
+
+.kb-pinned-slot-empty {
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+  text-align: center;
+  width: 100%;
+}
+
+.kb-pinned-unpin-btn {
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--fg-secondary);
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+}
+
+.kb-pinned-unpin-btn:hover:not(:disabled) {
+  background-color: var(--danger-bg);
+  color: var(--danger-fg);
+  border-color: var(--danger-fg);
+}
+
+/* Filter Toolbar */
+.kb-trophy-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kb-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.kb-filter-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.kb-filter-chip:hover {
+  background-color: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.kb-filter-chip--active {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-weight: 600;
+}
+
+/* Sections & Grid */
+.kb-trophy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kb-trophy-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.kb-trophy-section-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.kb-trophy-section-count {
+  font-size: 0.85rem;
+  color: var(--fg-secondary);
+}
+
+.kb-trophy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 18px;
+}
+
+/* Trophy Card */
+.kb-trophy-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 12px);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.kb-trophy-card--unlocked {
+  border-color: var(--border-strong);
+}
+
+.kb-trophy-card--locked {
+  opacity: 0.92;
+}
+
+.kb-trophy-card--highlighted {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.kb-trophy-card-top {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+/* Chamfered Artwork Frame (CSP-safe pure CSS, aligned with MeatloafCardFrame) */
+.kb-trophy-frame {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+  padding: 4px;
+  border-radius: 10px;
+  background-color: var(--bg-canvas);
+  border: 2px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.kb-trophy-frame--common {
+  border-color: #e09f3e;
+}
+
+.kb-trophy-frame--silver {
+  border-color: #b8c4cc;
+}
+
+.kb-trophy-frame--gold {
+  border-color: #f2b705;
+}
+
+.kb-trophy-frame--epic {
+  border-color: #2eae6d;
+}
+
+.kb-trophy-frame--legendary {
+  border-color: #8a4fff;
+}
+
+.kb-trophy-frame-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%, 0 10px);
+  display: block;
+}
+
+.kb-trophy-frame--locked .kb-trophy-frame-img {
+  filter: grayscale(0.75) opacity(0.65);
+}
+
+.kb-trophy-frame--secret-locked .kb-trophy-frame-img {
+  filter: brightness(0.12) contrast(1.2) blur(1px);
+}
+
+.kb-trophy-frame-nameplate {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: rgba(17, 24, 39, 0.88);
+  color: #f9fafb;
+  font-size: 0.56rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kb-trophy-header-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kb-trophy-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kb-rarity-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid transparent;
+}
+
+.kb-rarity-pill--common {
+  background-color: rgba(224, 159, 62, 0.16);
+  color: #9a5b08;
+  border-color: rgba(224, 159, 62, 0.45);
+}
+
+.kb-rarity-pill--silver {
+  background-color: rgba(184, 196, 204, 0.22);
+  color: #334155;
+  border-color: rgba(148, 163, 184, 0.5);
+}
+
+.kb-rarity-pill--gold {
+  background-color: rgba(242, 183, 5, 0.18);
+  color: #854d0e;
+  border-color: rgba(242, 183, 5, 0.5);
+}
+
+.kb-rarity-pill--epic {
+  background-color: rgba(46, 174, 109, 0.16);
+  color: #065f46;
+  border-color: rgba(46, 174, 109, 0.45);
+}
+
+.kb-rarity-pill--legendary {
+  background-color: rgba(138, 79, 255, 0.16);
+  color: #5b21b6;
+  border-color: rgba(138, 79, 255, 0.45);
+}
+
+[data-theme='dark'] .kb-rarity-pill--common {
+  color: #fbbf24;
+}
+
+[data-theme='dark'] .kb-rarity-pill--silver {
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .kb-rarity-pill--gold {
+  color: #fde047;
+}
+
+[data-theme='dark'] .kb-rarity-pill--epic {
+  color: #6ee7b7;
+}
+
+[data-theme='dark'] .kb-rarity-pill--legendary {
+  color: #ddd6fe;
+}
+
+.kb-channel-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background-color: var(--bg-canvas);
+  color: var(--fg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.kb-trophy-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fg-primary);
+  line-height: 1.3;
+}
+
+.kb-trophy-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--fg-secondary);
+  line-height: 1.45;
+}
+
+/* 5-Pip Tier Switcher */
+.kb-tier-pips {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.kb-tier-pip {
+  flex: 1;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-canvas);
+  color: var(--fg-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.kb-tier-pip--unlocked {
+  background-color: var(--bg-success-subtle, rgba(16, 185, 129, 0.14));
+  border-color: var(--ok-fg, #047857);
+  color: var(--ok-fg, #047857);
+}
+
+.kb-tier-pip--selected {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  color: var(--fg-primary);
+}
+
+/* Native Progress Bar (Zero inline styles) */
+.kb-trophy-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-trophy-progress-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-secondary);
+}
+
+.kb-trophy-progress {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-canvas);
+}
+
+.kb-trophy-progress::-webkit-progress-bar {
+  background-color: var(--bg-canvas);
+  border-radius: 999px;
+}
+
+.kb-trophy-progress::-webkit-progress-value {
+  background-color: var(--accent-primary);
+  border-radius: 999px;
+}
+
+.kb-trophy-progress::-moz-progress-bar {
+  background-color: var(--accent-primary);
+  border-radius: 999px;
+}
+
+/* Footer row on card */
+.kb-trophy-card-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kb-trophy-unlock-meta {
+  font-size: 0.76rem;
+  color: var(--fg-secondary);
+}
+
+.kb-trophy-pin-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-trophy-pin-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.kb-trophy-pin-btn--pinned {
+  background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.12));
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+[data-theme='dark'] .kb-trophy-pin-btn--pinned {
+  color: #93c5fd;
+  border-color: #60a5fa;
+}
+
+.kb-trophy-pin-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.kb-trophy-empty-state {
+  padding: 28px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg, 12px);
+  background-color: var(--bg-surface);
+  text-align: center;
+  color: var(--fg-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-meatloaf-boop-btn,
+  .kb-trophy-card,
+  .kb-tier-pip,
+  .kb-filter-chip,
+  .kb-personal-tab {
+    transition: none;
+  }
+
+  .kb-meatloaf-boop-btn:hover,
+  .kb-meatloaf-boop-btn:active {
+    transform: none;
+  }
+}

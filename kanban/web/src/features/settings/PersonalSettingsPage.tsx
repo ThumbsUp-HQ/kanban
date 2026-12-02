@@ -2,7 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, useRef, useEffect, useCallback, useMemo, type JSX, type SyntheticEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchMyProfile,
@@ -46,6 +46,8 @@ import { AvatarCropModal } from './AvatarCropModal';
 import { AvatarLightboxModal } from './AvatarLightboxModal';
 import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
+import { TrophyYardPanel } from '../achievements/TrophyYardPanel';
 import './PersonalSettingsPage.css';
 
 // IANA Timezones list
@@ -94,6 +96,22 @@ const ALL_TIMEZONES: string[] = (() => {
 
 export function PersonalSettingsPage(): JSX.Element {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const activeTab: 'profile' | 'achievements' =
+    searchParams.get('tab') === 'achievements' ? 'achievements' : 'profile';
+  const highlightedSlug = location.hash.length > 1 ? location.hash.slice(1) : undefined;
+
+  const handleTabChange = (nextTab: 'profile' | 'achievements'): void => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', nextTab);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   // Notification state
   const [successMsg, setSuccessMsg] = useState<string | null>(() => {
@@ -647,6 +665,44 @@ export function PersonalSettingsPage(): JSX.Element {
         </div>
       </header>
 
+      <nav
+        className="kb-personal-tabs"
+        role="tablist"
+        aria-label="Personal Settings Sections"
+        onKeyDown={handleRovingTablistKeyDown}
+      >
+        <button
+          type="button"
+          role="tab"
+          id="tab-profile"
+          aria-controls="panel-profile"
+          tabIndex={activeTab === 'profile' ? 0 : -1}
+          aria-selected={activeTab === 'profile'}
+          data-testid="tab-profile"
+          className={`kb-personal-tab ${activeTab === 'profile' ? 'kb-personal-tab--active' : ''}`}
+          onClick={() => {
+            handleTabChange('profile');
+          }}
+        >
+          Profile &amp; Security
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-achievements"
+          aria-controls="panel-achievements"
+          tabIndex={activeTab === 'achievements' ? 0 : -1}
+          aria-selected={activeTab === 'achievements'}
+          data-testid="tab-achievements"
+          className={`kb-personal-tab ${activeTab === 'achievements' ? 'kb-personal-tab--active' : ''}`}
+          onClick={() => {
+            handleTabChange('achievements');
+          }}
+        >
+          Trophy Yard
+        </button>
+      </nav>
+
       {successMsg && (
         <div className="kb-personal-settings-alert kb-personal-settings-alert-success" role="alert" data-testid="alert-success">
           <span>{successMsg}</span>
@@ -673,6 +729,12 @@ export function PersonalSettingsPage(): JSX.Element {
         </div>
       )}
 
+      {activeTab === 'achievements' ? (
+        <div role="tabpanel" id="panel-achievements" aria-labelledby="tab-achievements">
+          <TrophyYardPanel highlightedSlug={highlightedSlug} />
+        </div>
+      ) : (
+        <div role="tabpanel" id="panel-profile" aria-labelledby="tab-profile">
       {/* Section 1: Profile & Timezone */}
       <section className="kb-personal-settings-section" aria-labelledby="section-profile-title">
         <h2 id="section-profile-title" className="kb-personal-settings-section-title">
@@ -1309,6 +1371,8 @@ export function PersonalSettingsPage(): JSX.Element {
 
       {/* Section 5: Agent Onboarding Prompt Card */}
       <AgentOnboardingPromptCard />
+        </div>
+      )}
 
       <footer className="kb-personal-settings-footer">
         <Link

@@ -1,0 +1,568 @@
+// Copyright 2026 Kanban Platform Contributors
+// Apache-2.0 License. See LICENSE for details.
+
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
+import * as achApi from '../achievementsApi';
+import * as personalApi from '../../settings/personalSettingsApi';
+import * as authApi from '../../auth/authApi';
+import * as clientModule from '../../../api/client';
+import { TrophyYardPanel } from '../TrophyYardPanel';
+import { PersonalSettingsPage } from '../../settings/PersonalSettingsPage';
+
+vi.mock('../../settings/personalSettingsApi');
+vi.mock('../../auth/authApi');
+
+const SERIES_1: achApi.SeriesProgressItem = {
+  series_slug: 'sniff-test-reader',
+  metric_key: 'view.full_read.any',
+  actor_channel: 'human',
+  category: 'reading',
+  icon_asset_path: '/assets/meatloaf/02-sniff-test-reader.webp',
+  current_value: 75,
+  current_streak: 0,
+  best_streak: 0,
+  highest_unlocked_tier: 2,
+  next_threshold: 100,
+  progress_pct: 75.0,
+  tiers: [
+    {
+      achievement_id: 'tier-sniff-1',
+      slug: 'sniff-test-reader-t1',
+      tier: 1,
+      title: 'Sniff Test',
+      description: 'Read 1 item',
+      rarity: 'common',
+      threshold_value: 1,
+      unlocked: true,
+      unlocked_at: '2026-12-01T10:00:00Z',
+    },
+    {
+      achievement_id: 'tier-sniff-2',
+      slug: 'sniff-test-reader-t2',
+      tier: 2,
+      title: 'Ears Perk Up',
+      description: 'Read 50 items',
+      rarity: 'silver',
+      threshold_value: 50,
+      unlocked: true,
+      unlocked_at: '2026-12-01T11:00:00Z',
+    },
+    {
+      achievement_id: 'tier-sniff-3',
+      slug: 'sniff-test-reader-t3',
+      tier: 3,
+      title: 'Context Hound',
+      description: 'Read 100 items',
+      rarity: 'gold',
+      threshold_value: 100,
+      unlocked: false,
+      unlocked_at: null,
+    },
+    {
+      achievement_id: 'tier-sniff-4',
+      slug: 'sniff-test-reader-t4',
+      tier: 4,
+      title: 'Lore Master Retriever',
+      description: 'Read 500 items',
+      rarity: 'epic',
+      threshold_value: 500,
+      unlocked: false,
+      unlocked_at: null,
+    },
+    {
+      achievement_id: 'tier-sniff-5',
+      slug: 'sniff-test-reader-t5',
+      tier: 5,
+      title: 'All-Knowing Blue Eyes',
+      description: 'Read 1500 items',
+      rarity: 'legendary',
+      threshold_value: 1500,
+      unlocked: false,
+      unlocked_at: null,
+    },
+  ],
+};
+
+const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
+  series_slug: 'belly-up-bliss-streak',
+  metric_key: 'quality.zero_defect_streak',
+  actor_channel: 'all',
+  category: 'quality',
+  icon_asset_path: '/assets/meatloaf/11-belly-up-bliss-streak.webp',
+  current_value: 0,
+  current_streak: 0,
+  best_streak: 0,
+  highest_unlocked_tier: 0,
+  next_threshold: 3,
+  progress_pct: 0,
+  tiers: [
+    {
+      achievement_id: 'tier-streak-1',
+      slug: 'belly-up-bliss-streak-t1',
+      tier: 1,
+      title: 'Clean Paws',
+      description: '3 clean gates in a row',
+      rarity: 'common',
+      threshold_value: 3,
+      unlocked: false,
+      unlocked_at: null,
+    },
+    {
+      achievement_id: 'tier-streak-2',
+      slug: 'belly-up-bliss-streak-t2',
+      tier: 2,
+      title: 'Belly-Up Bliss',
+      description: '10 clean gates in a row',
+      rarity: 'silver',
+      threshold_value: 10,
+      unlocked: false,
+      unlocked_at: null,
+    },
+  ],
+};
+
+const SERIES_COMPLETED: achApi.SeriesProgressItem = {
+  series_slug: 'puppy-wrangler-commander',
+  metric_key: 'agent.delegated.create',
+  actor_channel: 'agent_delegated',
+  category: 'agentic',
+  icon_asset_path: '/assets/meatloaf/06-puppy-wrangler-commander.webp',
+  current_value: 1000,
+  current_streak: 5,
+  best_streak: 14,
+  highest_unlocked_tier: 5,
+  next_threshold: null,
+  progress_pct: 100,
+  tiers: [
+    {
+      achievement_id: 'tier-agent-5',
+      slug: 'puppy-wrangler-commander-t5',
+      tier: 5,
+      title: 'Autonomous Empire',
+      description: '1000 agent creations',
+      rarity: 'legendary',
+      threshold_value: 1000,
+      unlocked: true,
+      unlocked_at: '2026-12-01T12:00:00Z',
+    },
+  ],
+};
+
+const SINGLE_UNLOCKED: achApi.SingleMilestoneItem = {
+  achievement_id: 'single-first-thrill',
+  slug: 'first-kanban-thrill',
+  title: 'First Kanban Thrill',
+  description: 'First card drag or board action',
+  category: 'onboarding',
+  rarity: 'common',
+  icon_asset_path: '/assets/meatloaf/01-first-kanban-thrill.webp',
+  is_secret: false,
+  unlocked: true,
+  unlocked_at: '2026-12-01T09:00:00Z',
+};
+
+const SINGLE_SECRET_LOCKED: achApi.SingleMilestoneItem = {
+  achievement_id: 'single-boop-5',
+  slug: 'meatloaf-nose-boop',
+  title: '???',
+  description: 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
+  category: 'secret',
+  rarity: 'common',
+  icon_asset_path: '/assets/meatloaf/28-meatloaf-nose-boop.webp',
+  is_secret: true,
+  unlocked: false,
+  unlocked_at: null,
+};
+
+const SINGLE_EPIC_UNLOCKED: achApi.SingleMilestoneItem = {
+  achievement_id: 'single-ironclad',
+  slug: 'ironclad-vault-bone',
+  title: 'Ironclad Bone',
+  description: 'Register a Passkey and elevate to AAL2',
+  category: 'security',
+  rarity: 'epic',
+  icon_asset_path: '/assets/meatloaf/16-ironclad-vault-bone.webp',
+  is_secret: false,
+  unlocked: true,
+  unlocked_at: '2026-12-01T08:00:00Z',
+};
+
+function makeResponse(
+  overrides?: Partial<achApi.AchievementsSummary>,
+): achApi.UserAchievementsResponse {
+  return {
+    summary: {
+      total_unlocked: 5,
+      total_available: 76,
+      treat_score: 395,
+      human_actions_total: 120,
+      agent_delegated_total: 42,
+      best_zero_defect_streak: 14,
+      achievement_toast_mode: 'all',
+      pinned_achievement_ids: ['tier-sniff-2', 'single-first-thrill'],
+      ...overrides,
+    },
+    series_progress: [SERIES_1, SERIES_STREAK_LOCKED, SERIES_COMPLETED],
+    single_milestones: [SINGLE_UNLOCKED, SINGLE_SECRET_LOCKED, SINGLE_EPIC_UNLOCKED],
+  };
+}
+
+describe('achievementsApi', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('calls fetchMyAchievements, updateAchievementPreferences, and sendMascotBoop via apiFetch', async () => {
+    const payload = makeResponse();
+    const spy = vi
+      .spyOn(clientModule, 'apiFetch')
+      .mockResolvedValueOnce(payload)
+      .mockResolvedValueOnce({ achievement_toast_mode: 'silent' })
+      .mockResolvedValueOnce(undefined);
+
+    const fetched = await achApi.fetchMyAchievements();
+    expect(fetched).toEqual(payload);
+    expect(spy).toHaveBeenNthCalledWith(1, 'GET', '/api/v1/users/me/achievements');
+
+    await achApi.updateAchievementPreferences({ achievement_toast_mode: 'silent' });
+    expect(spy).toHaveBeenNthCalledWith(2, 'PATCH', '/api/v1/users/me/preferences', {
+      body: JSON.stringify({ achievement_toast_mode: 'silent' }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    await achApi.sendMascotBoop();
+    expect(spy).toHaveBeenNthCalledWith(3, 'POST', '/api/v1/telemetry/metrics', {
+      body: JSON.stringify({ events: [{ event_kind: 'mascot_boop' }] }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+});
+
+describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
+    vi.mocked(personalApi.fetchMyProfile).mockResolvedValue({
+      principal_id: 'u-1',
+      display_name: 'Alice',
+      username: 'alice',
+      email: 'alice@example.com',
+      timezone: 'UTC',
+      avatar_url: null,
+      is_server_admin: false,
+    });
+    vi.mocked(personalApi.fetchMfaStatus).mockResolvedValue({
+      totp_enabled: false,
+      passkeys_count: 0,
+      recovery_codes_remaining: 0,
+    });
+    vi.mocked(personalApi.fetchPasskeys).mockResolvedValue([]);
+    vi.mocked(personalApi.fetchExternalIdentities).mockResolvedValue([]);
+    vi.mocked(personalApi.fetchUserPreferences).mockResolvedValue({
+      principal_id: 'u-1',
+      workspace_id: 'ws-1',
+      agent_onboarding_prefs: {
+        scope: 'local_only',
+        execution_mode: 'swarm',
+        model_strategy: 'quota_sipping_flash',
+        qa_rigor: 'strict_forensic',
+        custom_notes: '',
+      },
+    });
+    vi.mocked(authApi.fetchAuthCards).mockResolvedValue({ cards: [] });
+  });
+
+  it('renders Trainer Card, 3-slot pinned showcase, 5-tier pip switching, secret masking, and zero inline styles', async () => {
+    const scrollIntoViewMock = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoViewMock,
+    });
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel highlightedSlug="sniff-test-reader-t3" />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
+    });
+    expect(scrollIntoViewMock).toHaveBeenCalled();
+
+    // Trainer stats
+    expect(screen.getByTestId('trainer-treat-score').textContent).toBe('395');
+    expect(screen.getByTestId('trainer-human-actions').textContent).toBe('120');
+    expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
+    expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
+
+    // 3 pinned showcase slots: 2 filled, 1 empty
+    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Ears Perk Up');
+    expect(screen.getByTestId('pinned-slot-1').textContent).toContain('First Kanban Thrill');
+    expect(screen.getByTestId('pinned-slot-2').textContent).toContain('Empty Showcase Slot');
+
+    // Highlighted slug sniff-test-reader-t3 selects tier 3 and highlights card
+    const sniffCard = screen.getByTestId('series-card-sniff-test-reader');
+    expect(sniffCard.className).toContain('kb-trophy-card--highlighted');
+    expect(sniffCard.textContent).toContain('Context Hound');
+
+    // Click tier pip 1 -> shows Sniff Test
+    fireEvent.click(screen.getByTestId('tier-pip-sniff-test-reader-1'));
+    expect(sniffCard.textContent).toContain('Sniff Test');
+
+    // Native <progress> element rendered without inline style attributes
+    const progressEl = sniffCard.querySelector('progress');
+    expect(progressEl).not.toBeNull();
+    expect(progressEl?.getAttribute('value')).toBe('75');
+    expect(container.querySelectorAll('[style]').length).toBe(0);
+
+    // Locked secret milestone displays masked title and description
+    const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
+    expect(secretCard.textContent).toContain('???');
+    expect(secretCard.textContent).toContain(
+      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
+    );
+  });
+
+  it('triggers 5-click Meatloaf boop telemetry and refreshes myAchievements', async () => {
+    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
+    });
+
+    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
+    for (let i = 0; i < 5; i += 1) {
+      fireEvent.click(boopBtn);
+    }
+
+    await waitFor(() => {
+      expect(boopSpy).toHaveBeenCalledTimes(5);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
+      'Meatloaf loved that!',
+    );
+  });
+
+  it('updates toast mode and pins/unpins badges with 3-slot limit enforcement', async () => {
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+    const prefSpy = vi
+      .spyOn(achApi, 'updateAchievementPreferences')
+      .mockResolvedValue({ achievement_toast_mode: 'rare_plus' });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('toast-mode-rare_plus')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId('toast-mode-rare_plus'));
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledWith({ achievement_toast_mode: 'rare_plus' });
+    });
+
+    // Pin 3rd unlocked badge (ironclad-vault-bone) and toggle pin on series card
+    fireEvent.click(screen.getByTestId('pin-toggle-ironclad-vault-bone'));
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledWith({
+        pinned_achievement_ids: ['tier-sniff-2', 'single-first-thrill', 'single-ironclad'],
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('pin-toggle-sniff-test-reader'));
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledWith({
+        pinned_achievement_ids: ['single-first-thrill'],
+      });
+    });
+
+    // Unpin from showcase slot 0
+    fireEvent.click(screen.getByTestId('unpin-slot-0'));
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledWith({
+        pinned_achievement_ids: ['single-first-thrill'],
+      });
+    });
+  });
+
+  it('handles edge cases: invalid unlock dates, unknown pinned IDs, empty series tiers, and category All chip', async () => {
+    const edgeResp: achApi.UserAchievementsResponse = {
+      ...makeResponse({ pinned_achievement_ids: ['non-existent-id'] }),
+      series_progress: [
+        ...makeResponse().series_progress,
+        {
+          series_slug: 'empty-series',
+          metric_key: 'empty.metric',
+          actor_channel: 'all',
+          icon_asset_path: '/assets/meatloaf/02-sniff-test-reader.webp',
+          current_value: 0,
+          current_streak: 0,
+          best_streak: 0,
+          highest_unlocked_tier: 0,
+          next_threshold: 1,
+          progress_pct: 0,
+          tiers: [],
+        },
+      ],
+      single_milestones: [
+        {
+          ...SINGLE_UNLOCKED,
+          unlocked_at: 'custom-date-text',
+        },
+        SINGLE_SECRET_LOCKED,
+      ],
+    };
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(edgeResp);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
+    });
+
+    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Empty Showcase Slot');
+    expect(screen.getByTestId('series-card-empty-series')).toBeDefined();
+    expect(screen.getByTestId('milestone-card-first-kanban-thrill').textContent).toContain(
+      'Unlocked custom-date-text',
+    );
+
+    fireEvent.click(screen.getByTestId('filter-category-reading'));
+    fireEvent.click(screen.getByTestId('filter-category-all'));
+    expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
+  });
+
+  it('filters by status and category chips and handles reset + error retry', async () => {
+    const fetchSpy = vi
+      .spyOn(achApi, 'fetchMyAchievements')
+      .mockRejectedValueOnce('raw non-error rejection')
+      .mockResolvedValue(makeResponse());
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-error')).toBeDefined();
+    });
+    expect(screen.getByTestId('trophy-yard-error').textContent).toContain(
+      'Unable to load Trophy Yard achievements.',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Filter status = unlocked -> hides locked series & secret locked card
+    fireEvent.click(screen.getByTestId('filter-status-unlocked'));
+    expect(screen.queryByTestId('series-card-belly-up-bliss-streak')).toBeNull();
+    expect(screen.queryByTestId('milestone-card-meatloaf-nose-boop')).toBeNull();
+    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
+
+    // Filter status = in_progress
+    fireEvent.click(screen.getByTestId('filter-status-in_progress'));
+    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
+    expect(screen.queryByTestId('series-card-puppy-wrangler-commander')).toBeNull();
+
+    // Filter status = locked + category = reading -> empty state + reset
+    fireEvent.click(screen.getByTestId('filter-status-locked'));
+    fireEvent.click(screen.getByTestId('filter-category-reading'));
+    expect(screen.getByTestId('trophy-empty-filter')).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Filters' }));
+    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
+    expect(screen.getByTestId('milestone-card-meatloaf-nose-boop')).toBeDefined();
+  });
+
+  it('integrates Profile & Security and Trophy Yard tabs in PersonalSettingsPage via ?tab=achievements#slug', async () => {
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/settings/profile?tab=achievements#first-kanban-thrill']}>
+          <PersonalSettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
+    });
+
+    expect(screen.getByTestId('tab-achievements').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('tab-profile').getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByTestId('milestone-card-first-kanban-thrill').className).toContain(
+      'kb-trophy-card--highlighted',
+    );
+
+    // Switch back to Profile & Security tab
+    fireEvent.click(screen.getByTestId('tab-profile'));
+    await waitFor(() => {
+      expect(screen.getByTestId('display-name-input')).toBeDefined();
+    });
+    expect(screen.getByTestId('tab-profile').getAttribute('aria-selected')).toBe('true');
+
+    // Switch to Trophy Yard tab again
+    fireEvent.click(screen.getByTestId('tab-achievements'));
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-panel')).toBeDefined();
+    });
+  });
+
+  it('surfaces preference mutation errors cleanly on TrophyYardPanel', async () => {
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+    vi.spyOn(achApi, 'updateAchievementPreferences').mockRejectedValue(
+      new Error('Cannot pin more than 3 badges'),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('toast-mode-silent')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId('toast-mode-silent'));
+    await waitFor(() => {
+      expect(screen.getByTestId('trophy-yard-pref-error').textContent).toContain(
+        'Cannot pin more than 3 badges',
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('trophy-yard-pref-error')).toBeNull();
+  });
+});
