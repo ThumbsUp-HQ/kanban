@@ -111,11 +111,12 @@ async def _verify_admin_override_auth(
     caller: PrincipalContext,
     project_id: uuid.UUID,
 ) -> None:
-    """Verify PROJECT_ADMIN/SERVER_ADMIN and AAL2 requirements."""
+    """Verify PROJECT_ADMIN/WORKSPACE_ADMIN/SERVER_ADMIN and AAL2 requirements."""
     has_admin_role = (
         await session.execute(
             text(
-                "SELECT app_principal_has_role(:project_id, ARRAY['PROJECT_ADMIN','SERVER_ADMIN'])"
+                "SELECT app_principal_has_role(:project_id, "
+                "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
             ),
             {"project_id": project_id},
         )

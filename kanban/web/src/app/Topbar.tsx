@@ -263,7 +263,11 @@ export function Topbar({
   const activeTheme = themeContext.theme;
 
   const isServerAdmin = Boolean(user?.is_server_admin);
-  const isWorkspaceAdmin = Boolean(user?.is_workspace_admin ?? user?.is_server_admin);
+  const isWorkspaceAdmin = Boolean(
+    user?.is_workspace_admin === true ||
+      (user?.is_workspace_admin === undefined && user?.is_server_admin === true) ||
+      user?.workspace_capabilities?.includes('ADMIN'),
+  );
   const canCreateProject = Boolean(
     user?.is_workspace_admin === true ||
       user?.is_server_admin === true ||

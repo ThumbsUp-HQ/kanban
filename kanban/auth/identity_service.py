@@ -378,14 +378,14 @@ class DatabaseIdentityResolver:
             {"id": identity_row["id"]},
         )
 
-        # Check if principal holds SERVER_ADMIN or PROJECT_ADMIN
+        # Check if principal holds SERVER_ADMIN, WORKSPACE_ADMIN, or PROJECT_ADMIN
         admin_res = await db_session.execute(
             text(
                 "SELECT 1 FROM role_bindings "
-                "WHERE principal_id = :p_id AND role IN ('SERVER_ADMIN', 'PROJECT_ADMIN') "
+                "WHERE principal_id = ANY (app_effective_principal_set()) "
+                "  AND role::text IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
                 "LIMIT 1"
             ),
-            {"p_id": identity_row["principal_id"]},
         )
         is_admin = admin_res.scalar() is not None
 

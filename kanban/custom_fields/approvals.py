@@ -221,9 +221,10 @@ class CustomFieldApprovalService:
         if definition is None:
             not_found()
 
-        # Caller must hold PROJECT_ADMIN or SERVER_ADMIN on the field's project
+        # Caller must hold PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN on the field's project
         stmt_adm = text(
-            "SELECT app_principal_has_role(:proj_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])"
+            "SELECT app_principal_has_role(:proj_id, "
+            "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
         )
         is_admin = bool(
             (await session.execute(stmt_adm, {"proj_id": definition.project_id})).scalar_one()
@@ -548,7 +549,8 @@ class CustomFieldApprovalService:
         del caller
         if row.required_tier == "PROJECT_ADMIN":
             stmt = text(
-                "SELECT app_principal_has_role(:proj_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])"
+                "SELECT app_principal_has_role(:proj_id, "
+                "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
             )
             return bool((await session.execute(stmt, {"proj_id": row.project_id})).scalar_one())
         if row.required_tier == "WORKSPACE_ADMIN":

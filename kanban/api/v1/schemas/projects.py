@@ -247,6 +247,10 @@ class ProjectAutocompleteItem(BaseModel):
         default=None,
         description="Cache-busted icon endpoint URL when icon_type is 'image'",
     )
+    is_project_admin: bool = Field(
+        default=False,
+        description="Whether the caller holds ADMIN capability on this project",
+    )
 
 
 class ProjectAutocompleteResponse(BaseModel):

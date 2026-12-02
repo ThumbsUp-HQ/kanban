@@ -165,10 +165,11 @@ class CustomFieldDefinitionService:
         caller: PrincipalContext,
         project_id: uuid.UUID,
     ) -> bool:
-        """Return True if caller holds PROJECT_ADMIN on project or SERVER_ADMIN."""
+        """Return True if caller holds PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN."""
         del caller  # Session binds caller RLS/GUC context
         stmt = text(
-            "SELECT app_principal_has_role(:project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])"
+            "SELECT app_principal_has_role(:project_id, "
+            "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
         )
         return bool((await session.execute(stmt, {"project_id": project_id})).scalar_one())
 

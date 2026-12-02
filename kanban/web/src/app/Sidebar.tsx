@@ -92,6 +92,8 @@ export interface SidebarProps {
   projectIconUrl?: string | null | undefined;
   activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
   modulesEnabled?: boolean | undefined;
+  projectIsAdmin?: boolean | undefined;
+  projectCapabilities?: readonly string[] | undefined;
   activePath?: string | undefined;
   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   user?: {
@@ -227,6 +229,8 @@ export function Sidebar({
   projectIconUrl,
   activeProjectWorkspace,
   modulesEnabled = true,
+  projectIsAdmin,
+  projectCapabilities,
   activePath: activePathProp,
   triggerButtonRef,
   user,
@@ -485,6 +489,13 @@ export function Sidebar({
                 icon_emoji: detail.icon_emoji,
                 icon_url: detail.icon_url,
                 modules_enabled: detail.modules_enabled ?? true,
+                is_project_admin:
+                  typeof detail.is_project_admin === 'boolean'
+                    ? detail.is_project_admin
+                    : undefined,
+                capabilities: Array.isArray(detail.capabilities)
+                  ? detail.capabilities
+                  : undefined,
               },
             ];
           });
@@ -520,6 +531,8 @@ export function Sidebar({
             icon_emoji: projectIconEmoji,
             icon_url: projectIconUrl,
             modules_enabled: modulesEnabled,
+            is_project_admin: projectIsAdmin,
+            capabilities: projectCapabilities ? [...projectCapabilities] : undefined,
           }
         : null;
 
@@ -540,6 +553,9 @@ export function Sidebar({
             icon_type: projectIconType ?? existing.icon_type,
             icon_emoji: projectIconEmoji !== undefined ? projectIconEmoji : existing.icon_emoji,
             icon_url: projectIconUrl !== undefined ? projectIconUrl : existing.icon_url,
+            is_project_admin: projectIsAdmin ?? existing.is_project_admin,
+            capabilities:
+              projectCapabilities !== undefined ? [...projectCapabilities] : existing.capabilities,
           };
           return copy;
         }
@@ -555,6 +571,8 @@ export function Sidebar({
     projectIconEmoji,
     projectIconUrl,
     modulesEnabled,
+    projectIsAdmin,
+    projectCapabilities,
   ]);
 
   const effectiveActiveProjectKey =
@@ -1523,12 +1541,16 @@ export function Sidebar({
                         <span>Analytics</span>
                       </NavLink>
                     </li>
-                    {(proj.is_project_admin ??
-                      proj.capabilities?.includes('ADMIN') ??
-                      proj.capabilities?.includes('PROJECT_ADMIN') ??
-                      user?.is_server_admin ??
-                      user?.is_workspace_admin ??
-                      (proj.capabilities ?? proj.is_project_admin) === undefined) && (
+                    {(proj.is_project_admin === true ||
+                      proj.capabilities?.includes('ADMIN') === true ||
+                      proj.capabilities?.includes('PROJECT_ADMIN') === true ||
+                      (proj.is_project_admin !== false &&
+                        (user?.is_server_admin === true ||
+                          user?.is_workspace_admin === true ||
+                          user?.workspace_capabilities?.includes('ADMIN') === true)) ||
+                      (!user &&
+                        proj.capabilities === undefined &&
+                        proj.is_project_admin === undefined)) && (
                       <>
                         <li>
                           <NavLink
