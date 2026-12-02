@@ -762,13 +762,14 @@ async def change_password(  # noqa: C901
 
         proj_admin_res = await session.execute(
             text(
-                "SELECT 1 FROM role_bindings "
-                "WHERE principal_id = :p_id "
-                "  AND role IN ('SERVER_ADMIN', 'PROJECT_ADMIN')"
-            ),
-            {"p_id": principal.principal_id},
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM role_bindings "
+                "  WHERE principal_id = ANY (app_effective_principal_set()) "
+                "    AND role::text IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN')"
+                ")"
+            )
         )
-        is_admin = is_server_admin or (proj_admin_res.scalar_one_or_none() is not None)
+        is_admin = is_server_admin or bool(proj_admin_res.scalar_one())
 
         min_len = ADMIN_MIN_PASSWORD_LENGTH if is_admin else USER_MIN_PASSWORD_LENGTH
         if len(body.new_password) < min_len:

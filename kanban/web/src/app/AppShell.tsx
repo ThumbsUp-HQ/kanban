@@ -523,6 +523,12 @@ export function AppShell({
           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
           activeProjectWorkspace={isInsideProject ? activeProjectWorkspace : undefined}
           modulesEnabled={modulesEnabled}
+          projectIsAdmin={
+            isInsideProject && projectRouteCtx.projectKey
+              ? projectRouteCtx.isProjectAdmin
+              : undefined
+          }
+          projectCapabilities={effectiveProjectCaps}
           triggerButtonRef={hamburgerButtonRef}
           user={currentUser}
         />

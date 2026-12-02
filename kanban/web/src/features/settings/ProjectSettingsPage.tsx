@@ -689,7 +689,9 @@ export function ProjectSettingsPage(): JSX.Element {
   };
 
   const canMutateProject = (): boolean =>
-    project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
+    project?.is_project_admin === true ||
+    project?.capabilities?.includes('ADMIN') === true ||
+    project?.capabilities?.includes('PROJECT_ADMIN') === true;
 
   const handleProjectIconChange = async (next: EntityIconPickerValue): Promise<void> => {
     if (!canMutateProject()) return;
@@ -1594,7 +1596,9 @@ export function ProjectSettingsPage(): JSX.Element {
   }
 
   const isProjectAdmin =
-    project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
+    (project?.is_project_admin ?? false) ||
+    (project?.capabilities?.includes('ADMIN') ?? false) ||
+    (project?.capabilities?.includes('PROJECT_ADMIN') ?? false);
 
   const backToBoardHref = `/projects/${encodeURIComponent(projectKey)}/issues`;
   const boardDisplayKey =

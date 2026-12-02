@@ -213,7 +213,7 @@ async def _enforce_wip_limits(
             await session.execute(
                 text(
                     "SELECT app_principal_has_role(:project_id, "
-                    "ARRAY['PROJECT_ADMIN','SERVER_ADMIN'])"
+                    "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
                 ),
                 {"project_id": moved_issue.project_id},
             )

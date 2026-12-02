@@ -170,25 +170,31 @@ async def serialize_project(
     cap_names = capabilities_to_names(caps)
     is_project_admin = "ADMIN" in cap_names
 
-    rb_res = await session.execute(
-        text(
-            "SELECT role::text FROM role_bindings "
-            "WHERE principal_id = :p_id AND project_id = :proj_id "
-            "LIMIT 1"
-        ),
-        {"p_id": caller.principal_id, "proj_id": project.id},
-    )
-    explicit_role = rb_res.scalar_one_or_none()
-    if explicit_role:
-        project_role = explicit_role
-    elif is_project_admin:
+    if is_project_admin:
         project_role = "PROJECT_ADMIN"
-    elif "EDIT" in cap_names:
-        project_role = "MEMBER"
-    elif "VIEW" in cap_names:
-        project_role = "VIEWER"
     else:
-        project_role = None
+        rb_res = await session.execute(
+            text(
+                "SELECT role::text FROM role_bindings "
+                "WHERE principal_id = :p_id AND project_id = :proj_id "
+                "  AND role::text <> 'PROJECT_ADMIN' "
+                "ORDER BY CASE role::text "
+                "  WHEN 'MEMBER' THEN 1 "
+                "  WHEN 'VIEWER' THEN 2 "
+                "  ELSE 3 END "
+                "LIMIT 1"
+            ),
+            {"p_id": caller.principal_id, "proj_id": project.id},
+        )
+        explicit_role = rb_res.scalar_one_or_none()
+        if explicit_role:
+            project_role = explicit_role
+        elif "EDIT" in cap_names:
+            project_role = "MEMBER"
+        elif "VIEW" in cap_names:
+            project_role = "VIEWER"
+        else:
+            project_role = None
 
     ws_id = workspace.id if workspace is not None else project.workspace_id
     ws_slug = workspace.slug if workspace is not None else ""
@@ -368,7 +374,17 @@ async def autocomplete_projects(
     if boundary is not None and not boundary.project_allowlist and boundary.scope_tier == "project":
         return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
 
+    token_allows_admin = Capability.ADMIN in parse_token_scope_mask(caller.token_scopes)
+    boundary_allows_admin = boundary is None or Capability.ADMIN in Capability(
+        boundary.capability_mask
+    )
+    can_admin_scope = token_allows_admin and boundary_allows_admin
+
     total_count_col = func.count().over().label("total_count")
+    is_project_admin_col = func.coalesce(
+        func.app_has_object_capability(Project.id, int(Capability.ADMIN)),
+        False,
+    ).label("is_project_admin")
     stmt = (
         select(
             Project.id,
@@ -378,6 +394,7 @@ async def autocomplete_projects(
             Project.icon_type,
             Project.icon_emoji,
             Project.icon_sha256,
+            is_project_admin_col,
             total_count_col,
         )
         .join(
@@ -430,6 +447,7 @@ async def autocomplete_projects(
                 coerce_icon_type(row.icon_type),
                 row.icon_sha256,
             ),
+            is_project_admin=bool(row.is_project_admin) and can_admin_scope,
         )
         for row in rows
     ]

@@ -488,13 +488,26 @@ function WorkspaceHomeInner({
                 >
                   Docs
                 </Link>
-                {(proj.is_project_admin ?? proj.capabilities?.includes('ADMIN')) && (
-                  <Link
-                    to={`/projects/${proj.identifier}/settings/custom-fields`}
-                    className="kb-project-card-secondary-link"
-                  >
-                    Custom Fields
-                  </Link>
+                {(proj.is_project_admin === true ||
+                  proj.capabilities?.includes('ADMIN') === true ||
+                  proj.capabilities?.includes('PROJECT_ADMIN') === true ||
+                  (proj.is_project_admin === undefined &&
+                    (currentUser?.is_workspace_admin === true ||
+                      currentUser?.is_server_admin === true))) && (
+                  <>
+                    <Link
+                      to={`/projects/${proj.identifier}/settings`}
+                      className="kb-project-card-secondary-link"
+                    >
+                      Settings
+                    </Link>
+                    <Link
+                      to={`/projects/${proj.identifier}/settings/custom-fields`}
+                      className="kb-project-card-secondary-link"
+                    >
+                      Custom Fields
+                    </Link>
+                  </>
                 )}
               </div>
             </article>
@@ -1986,7 +1999,10 @@ export function ProjectRouteContainer(): JSX.Element {
   const projectName = projectData?.name ?? 'kanban';
   const resolvedKey = projectData?.identifier ?? projectKey ?? '';
   const capabilities = projectData?.capabilities ?? (projectData === null || projectData === undefined ? ['EDIT', 'ADMIN'] : []);
-  const isProjectAdmin = projectData?.is_project_admin ?? capabilities.includes('ADMIN');
+  const isProjectAdmin =
+    projectData?.is_project_admin === true ||
+    capabilities.includes('ADMIN') ||
+    capabilities.includes('PROJECT_ADMIN');
 
   return (
     <ProjectRouteContext.Provider
