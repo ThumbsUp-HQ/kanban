@@ -695,7 +695,7 @@ async def test_comments_service_internal_branches(
 
     # 3. _normalize_comment_body exception mapping
     with patch(
-        "kanban.services.comments.normalize_to_markdown",
+        "kanban.services.comments.normalize_inspect",
         side_effect=ContentNormalizeError("CONTENT_TOO_LARGE", "Too large"),
     ):
         with pytest.raises(ProblemException) as exc2:
@@ -703,7 +703,7 @@ async def test_comments_service_internal_branches(
         assert exc2.value.code == "COMMENT_LENGTH"
 
     with patch(
-        "kanban.services.comments.normalize_to_markdown",
+        "kanban.services.comments.normalize_inspect",
         side_effect=ContentNormalizeError("OTHER_ERR", "Invalid"),
     ):
         with pytest.raises(ProblemException) as exc3:
@@ -711,7 +711,7 @@ async def test_comments_service_internal_branches(
         assert exc3.value.code == "INVALID_CONTENT"
 
     with patch(
-        "kanban.services.comments.normalize_to_markdown",
+        "kanban.services.comments.normalize_inspect",
         side_effect=UnicodeEncodeError("utf-8", "test", 0, 1, "reason"),
     ):
         with pytest.raises(ProblemException) as exc4:

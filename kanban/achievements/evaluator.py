@@ -361,6 +361,7 @@ async def _resolve_target_principal_and_channel(
     if event_type in (
         ActivityEventType.GATE_APPROVED.value,
         ActivityEventType.GATE_REJECTED.value,
+        ActivityEventType.GATE_ABORTED_STALE.value,
         ActivityEventType.GATE_TIMED_OUT.value,
     ):
         exec_id_raw = payload.get("execution_id")

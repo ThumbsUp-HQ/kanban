@@ -1069,7 +1069,7 @@ async def test_services_edge_cases_and_missing_branches(  # noqa: PLR0915
         assert exc.value.code == "INVALID_CONTENT"
 
     with patch(
-        "kanban.services.issues.normalize_to_markdown",
+        "kanban.services.issues.normalize_inspect",
         side_effect=ContentNormalizeError("CONTENT_TOO_LARGE", "err"),
     ):
         with pytest.raises(ProblemException) as exc:
@@ -1077,7 +1077,7 @@ async def test_services_edge_cases_and_missing_branches(  # noqa: PLR0915
         assert exc.value.code == "DESCRIPTION_TOO_LARGE"
 
     with patch(
-        "kanban.services.issues.normalize_to_markdown",
+        "kanban.services.issues.normalize_inspect",
         side_effect=ContentNormalizeError("OTHER_ERR", "err"),
     ):
         with pytest.raises(ProblemException) as exc:
@@ -1085,7 +1085,7 @@ async def test_services_edge_cases_and_missing_branches(  # noqa: PLR0915
         assert exc.value.code == "INVALID_CONTENT"
 
     with patch(
-        "kanban.services.issues.normalize_to_markdown",
+        "kanban.services.issues.normalize_inspect",
         side_effect=UnicodeEncodeError("utf-8", "test", 0, 1, "ouch"),
     ):
         with pytest.raises(ProblemException) as exc:

@@ -607,7 +607,10 @@ def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913
                 metadata={"event_type": event_type},
             )
         )
-    elif event_type == ActivityEventType.GATE_REJECTED.value:
+    elif event_type in (
+        ActivityEventType.GATE_REJECTED.value,
+        ActivityEventType.GATE_ABORTED_STALE.value,
+    ):
         signals.append(
             MetricSignalSpec(
                 metric_key="quality.zero_defect_streak",

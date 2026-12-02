@@ -1741,6 +1741,44 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
         ("agent_delegated", 0),
     }
 
+    # GATE_ABORTED_STALE also resets mixed-channel streak
+    await handle_activity_event(
+        db_session,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws,
+            object_id=issue_id,
+            actor_principal_id=user,
+            event_type=ActivityEventType.GATE_APPROVED,
+            category=ActivityCategory.AGENT_GATE,
+            payload={},
+        ),
+    )
+    await handle_activity_event(
+        db_session,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws,
+            object_id=issue_id,
+            actor_principal_id=user,
+            event_type=ActivityEventType.GATE_ABORTED_STALE,
+            category=ActivityCategory.AGENT_GATE,
+            payload={},
+        ),
+    )
+    stale_rows = (
+        await db_session.execute(
+            select(UserMetricCounter.actor_channel, UserMetricCounter.current_streak).where(
+                UserMetricCounter.principal_id == user,
+                UserMetricCounter.metric_key == "quality.zero_defect_streak",
+            )
+        )
+    ).all()
+    assert {(str(ch), int(st)) for ch, st in stale_rows} == {
+        ("human", 0),
+        ("agent_delegated", 0),
+    }
+
 
 @pytest.mark.asyncio
 async def test_evaluator_worker_sweep_and_after_commit_dispatch(
