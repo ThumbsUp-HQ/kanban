@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from database.models import AchievementDefinition, UserAchievement, UserMetricCo
 from database.session import RLSContext, RLSSessionFactory
 from kanban.achievements.evaluator import (
     clear_achievement_listener,
+    clear_boop_windows,
     mint_sparkle_nonce,
     register_achievement_listener,
 )
@@ -391,3 +393,78 @@ async def test_sparkle_nonce_single_use_shortcuts_theme_boop_and_hooks(
         .all()
     )
     assert {"sparkle-1", "dark-mode", "shortcuts-25", "boop-5", "collab-1"} <= unlocked
+
+
+@pytest.mark.asyncio
+async def test_mascot_boop_endpoint_windowed_positive_and_negative(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+) -> None:
+    """Verify telemetry endpoint enforces 5x/10s OR 20x/60s sliding window for mascot_boop."""
+    clear_boop_windows()
+    await _seed_telemetry_defs(api_env.seed)
+    slow_bob = await make_user("boop_slow_bob")
+    sustained_eve = await make_user("boop_eve")
+    t0 = datetime(2026, 12, 2, 15, 0, 0, tzinfo=UTC)
+
+    # Slow Bob sends 5 separate boops spaced 4s apart (16s total): MUST NOT unlock
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=slow_bob.id,
+        workspace_id=slow_bob.workspace_id,
+        token_scopes=("session",),
+    )
+    for idx in range(5):
+        with patch(
+            "kanban.achievements.evaluator._now_utc",
+            return_value=t0 + timedelta(seconds=idx * 4),
+        ):
+            resp = await api_env.client.post(
+                "/api/v1/telemetry/metrics",
+                json={"events": [{"event_kind": "mascot_boop"}]},
+            )
+            assert resp.status_code == 202
+            assert resp.json() == {"accepted": 1, "deduped": 0, "rejected": 0, "unlocked_count": 0}
+
+    bob_unlocked = (
+        await api_env.seed.execute(
+            select(UserAchievement).where(UserAchievement.principal_id == slow_bob.id)
+        )
+    ).scalar_one_or_none()
+    assert bob_unlocked is None
+
+    # Sustained Eve sends 20 boops spaced 2.8s apart (53.2s <= 60s, max 4 in 10s): unlocks on 20th
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=sustained_eve.id,
+        workspace_id=sustained_eve.workspace_id,
+        token_scopes=("session",),
+    )
+    for idx in range(20):
+        with patch(
+            "kanban.achievements.evaluator._now_utc",
+            return_value=t0 + timedelta(seconds=idx * 2.8),
+        ):
+            resp = await api_env.client.post(
+                "/api/v1/telemetry/metrics",
+                json={"events": [{"event_kind": "mascot_boop"}]},
+            )
+            assert resp.status_code == 202
+            expected_unlock = 1 if idx == 19 else 0
+            assert resp.json() == {
+                "accepted": 1,
+                "deduped": 0,
+                "rejected": 0,
+                "unlocked_count": expected_unlock,
+            }
+
+    eve_slugs = set(
+        (
+            await api_env.seed.execute(
+                select(AchievementDefinition.slug)
+                .join(UserAchievement, UserAchievement.achievement_id == AchievementDefinition.id)
+                .where(UserAchievement.principal_id == sustained_eve.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert "boop-5" in eve_slugs

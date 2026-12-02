@@ -16,6 +16,7 @@ from database.models import Issue, IssueComment
 from kanban.achievements.evaluator import (
     apply_metric_signal_and_notify,
     consume_sparkle_nonce,
+    record_mascot_boop,
 )
 from kanban.achievements.rules import UNIQUE_DEDUP_TTL_SECONDS, make_dedup_key
 from kanban.achievements.schemas import (
@@ -230,6 +231,18 @@ async def _process_theme_dark(
     return "accepted", len(unlocked)
 
 
+async def _process_mascot_boop(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> _EventOutcome:
+    unlocked = await record_mascot_boop(
+        session,
+        workspace_id=caller.workspace_id,
+        principal_id=caller.principal_id,
+    )
+    return "accepted", len(unlocked)
+
+
 async def _process_single_event(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -244,16 +257,7 @@ async def _process_single_event(
     if event.event_kind == "theme_dark":
         return await _process_theme_dark(session, caller)
 
-    unlocked = await apply_metric_signal_and_notify(
-        session,
-        workspace_id=caller.workspace_id,
-        principal_id=caller.principal_id,
-        metric_key="secret.mascot_boop_5",
-        actor_channel="human",
-        delta=1,
-        transaction_ref="telemetry:mascot_boop",
-    )
-    return "accepted", len(unlocked)
+    return await _process_mascot_boop(session, caller)
 
 
 @router.post(

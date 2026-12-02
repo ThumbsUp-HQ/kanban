@@ -7,7 +7,9 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import threading
 import uuid
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -33,11 +35,13 @@ from database.models import (
 )
 from kanban.achievements.rules import (
     DAILY_TRIAGE_THRESHOLD,
+    MASCOT_BOOP_FAST_COUNT,
     SNAPBACK_TTL_SECONDS,
     SPARKLE_NONCE_TTL_SECONDS,
     STALE_BACKLOG_DAYS,
     UNIQUE_DEDUP_TTL_SECONDS,
     derive_simple_signals_for_activity,
+    evaluate_boop_sliding_window,
     is_crazy_ideas_state,
     is_dash_or_external_url,
     make_dedup_key,
@@ -69,6 +73,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kanban.achievements.evaluator")
 
 _registered = False
+_MAX_BOOP_TRACKED_USERS = 10_000
+_BOOP_WINDOW_MAXLEN = 64
+_BOOP_LOCK = threading.Lock()
+_BOOP_WINDOWS: OrderedDict[tuple[uuid.UUID, uuid.UUID], deque[datetime]] = OrderedDict()
 
 
 @dataclass(frozen=True, slots=True)
@@ -925,6 +933,60 @@ async def evaluate_profile_completion(
     )
 
 
+def clear_boop_windows() -> None:
+    """Clear in-memory Meatloaf boop sliding windows for hermetic test suites."""
+    with _BOOP_LOCK:
+        _BOOP_WINDOWS.clear()
+
+
+async def record_mascot_boop(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+    now: datetime | None = None,
+) -> list[UnlockedAchievement]:
+    """Record a mascot boop and unlock secret.mascot_boop_5 only on 5/10s or 20/60s bursts."""
+    now_utc = _now_utc(now)
+    key = (workspace_id, principal_id)
+    with _BOOP_LOCK:
+        window = _BOOP_WINDOWS.get(key)
+        if window is None:
+            if len(_BOOP_WINDOWS) >= _MAX_BOOP_TRACKED_USERS:
+                _BOOP_WINDOWS.popitem(last=False)
+            window = deque(maxlen=_BOOP_WINDOW_MAXLEN)
+            _BOOP_WINDOWS[key] = window
+        else:
+            _BOOP_WINDOWS.move_to_end(key)
+
+        triggered, count_10s, count_60s, kept = evaluate_boop_sliding_window(
+            list(window),
+            now_utc,
+        )
+        window.clear()
+        window.extend(kept[-_BOOP_WINDOW_MAXLEN:])
+
+    if not triggered:
+        return []
+
+    return await apply_metric_signal_and_notify(
+        session,
+        workspace_id=workspace_id,
+        principal_id=principal_id,
+        metric_key="secret.mascot_boop_5",
+        actor_channel="human",
+        delta=max(MASCOT_BOOP_FAST_COUNT, count_10s),
+        dedup_key=make_dedup_key(
+            "mascot_boop_unlock",
+            str(workspace_id),
+            str(principal_id),
+        ),
+        dedup_ttl_seconds=UNIQUE_DEDUP_TTL_SECONDS,
+        transaction_ref="telemetry:mascot_boop",
+        metadata={"count_10s": count_10s, "count_60s": count_60s},
+    )
+
+
 def register_achievement_listener() -> None:
     """Register the Meatloaf achievement activity listener idempotently."""
     global _registered  # noqa: PLW0603
@@ -938,4 +1000,5 @@ def clear_achievement_listener() -> None:
     global _registered  # noqa: PLW0603
     if handle_activity_event in _listeners:
         _listeners.remove(handle_activity_event)
+    clear_boop_windows()
     _registered = False
