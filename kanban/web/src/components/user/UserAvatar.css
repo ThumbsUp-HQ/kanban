@@ -1,0 +1,125 @@
+/* UserAvatar Styles (KAN-594) - Zero inline styles, canonical theme tokens only */
+
+.user-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  font-weight: 700;
+  font-family: var(--font-sans);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+/* Sizes: xs=16, sm=20, md=24, lg=28, xl=40, 2xl=72 */
+.user-avatar--xs {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+
+.user-avatar--sm {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+
+.user-avatar--md {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+
+.user-avatar--lg {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+}
+
+.user-avatar--xl {
+  width: 40px;
+  height: 40px;
+  font-size: 15px;
+}
+
+.user-avatar--2xl {
+  width: 72px;
+  height: 72px;
+  font-size: 26px;
+}
+
+/* 6 Deterministic Theme-Safe CSS Tone Classes */
+.user-avatar--tone-1 {
+  background-color: var(--sticky-amber);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar--tone-2 {
+  background-color: var(--sticky-mint);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar--tone-3 {
+  background-color: var(--sticky-sky);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar--tone-4 {
+  background-color: var(--sticky-lavender);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar--tone-5 {
+  background-color: var(--sticky-coral);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar--tone-6 {
+  background-color: var(--sticky-slate);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar--redacted {
+  background-color: var(--bg-hover);
+  color: var(--fg-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.user-avatar__fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.user-avatar__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
+
+.user-avatar__img--loading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.user-avatar__img--ready {
+  opacity: 1;
+}

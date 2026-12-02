@@ -20,6 +20,7 @@ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 import { ApiProblem } from '../../api/problem';
 import { qk } from '../../api/queryKeys';
 import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import {
   EntityIconPicker,
   type EntityIconPickerValue,
@@ -151,6 +152,7 @@ export interface WorkspacePrincipalItem {
   handle?: string | null;
   principal?: string | null;
   email?: string | null;
+  avatar_url?: string | null;
 }
 
 /**
@@ -3185,13 +3187,20 @@ export function ProjectSettingsPage(): JSX.Element {
                             setIsPickerOpen(false);
                           }}
                         >
-                          <span>
-                            {p.principal_type === 'AGENT'
-                              ? '🤖'
-                              : p.principal_type === 'GROUP'
-                                ? '👥'
-                                : '👤'}
-                          </span>
+                          {p.principal_type === 'AGENT' || p.principal_type === 'GROUP' ? (
+                            <span>
+                              {p.principal_type === 'AGENT' ? '🤖' : '👥'}
+                            </span>
+                          ) : (
+                            <UserAvatar
+                              size="sm"
+                              avatarUrl={p.avatar_url}
+                              displayName={p.display_name}
+                              handle={p.handle ?? p.principal}
+                              email={p.email}
+                              principalId={p.id}
+                            />
+                          )}
                           <span className="kb-principal-name">{p.display_name}</span>
                           {formatPrincipalHandle(p.handle, p.principal) && (
                             <span className="kb-principal-handle">
@@ -3247,6 +3256,17 @@ export function ProjectSettingsPage(): JSX.Element {
                   <tr key={m.id || m.principal_id}>
                     <td data-label="Principal">
                       <div className="kb-table-cell-content">
+                        {(!('principal_type' in m) ||
+                          (m as { principal_type?: string }).principal_type === 'USER' ||
+                          !(m as { principal_type?: string }).principal_type) && (
+                          <UserAvatar
+                            size="md"
+                            avatarUrl={(m as { avatar_url?: string | null }).avatar_url}
+                            displayName={m.display_name}
+                            handle={m.handle ?? m.principal}
+                            principalId={m.principal_id}
+                          />
+                        )}
                         <strong>{m.display_name ?? m.principal_id}</strong>
                         {formatPrincipalHandle(m.handle, m.principal) && (
                           <span className="kb-principal-handle">

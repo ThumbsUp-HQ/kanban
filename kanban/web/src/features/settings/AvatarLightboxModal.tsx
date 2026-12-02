@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect, useRef, type JSX } from 'react';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { isSafeUserAvatarUrl } from '../../components/user/UserAvatar';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -24,7 +25,8 @@ export function AvatarLightboxModal({
 }: AvatarLightboxModalProps): JSX.Element {
   const [zoom, setZoom] = useState<number>(1.0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [imageLoaded, setImageLoaded] = useState<boolean>(false);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const imageLoaded = loadedUrl === avatarUrl;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -34,21 +36,36 @@ export function AvatarLightboxModal({
 
   // Load avatar image
   useEffect(() => {
+    imageRef.current = null;
+
+    if (!isSafeUserAvatarUrl(avatarUrl)) {
+      onClose();
+      return;
+    }
+
     let active = true;
     const img = new Image();
     img.crossOrigin = 'anonymous';
 
     img.onload = () => {
       if (!active) return;
+      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+        imageRef.current = null;
+        setLoadedUrl(null);
+        onClose();
+        return;
+      }
       imageRef.current = img;
-      setImageLoaded(true);
+      setLoadedUrl(avatarUrl);
       setPan({ x: 0, y: 0 });
       setZoom(1.0);
     };
 
     img.onerror = () => {
       if (!active) return;
-      setImageLoaded(false);
+      imageRef.current = null;
+      setLoadedUrl(null);
+      onClose();
     };
 
     img.src = avatarUrl;
@@ -56,7 +73,7 @@ export function AvatarLightboxModal({
     return () => {
       active = false;
     };
-  }, [avatarUrl]);
+  }, [avatarUrl, onClose]);
 
   // Escape key handler
   useEffect(() => {
@@ -313,7 +330,7 @@ export function AvatarLightboxModal({
             aria-label="Zoom out"
             data-testid="avatar-lightbox-zoom-out"
             onClick={() => { handleZoomStep('out'); }}
-            disabled={zoom <= 1.0}
+            disabled={!imageLoaded || zoom <= 1.0}
           >
             -
           </button>
@@ -326,6 +343,7 @@ export function AvatarLightboxModal({
             value={zoom}
             aria-label="Zoom level"
             data-testid="avatar-lightbox-zoom-slider"
+            disabled={!imageLoaded}
             onChange={(e) => {
               const next = parseFloat(e.target.value);
               setZoom(next);
@@ -341,7 +359,7 @@ export function AvatarLightboxModal({
             aria-label="Zoom in"
             data-testid="avatar-lightbox-zoom-in"
             onClick={() => { handleZoomStep('in'); }}
-            disabled={zoom >= 4.0}
+            disabled={!imageLoaded || zoom >= 4.0}
           >
             +
           </button>
@@ -357,6 +375,7 @@ export function AvatarLightboxModal({
             aria-label="Reset zoom"
             data-testid="avatar-lightbox-reset-btn"
             onClick={handleResetZoom}
+            disabled={!imageLoaded}
           >
             Reset
           </button>

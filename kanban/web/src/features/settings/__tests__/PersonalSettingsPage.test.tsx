@@ -74,6 +74,59 @@ const mockPasskeys: api.WebauthnCredentialItem[] = [
   },
 ];
 
+function loadAvatarPreviewImage(): void {
+  const preview = screen.getByTestId('avatar-preview');
+  const img = preview.querySelector('img');
+  if (img) {
+    Object.defineProperty(img, 'naturalWidth', { value: 64, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 64, configurable: true });
+    fireEvent.load(img);
+  }
+}
+
+function stubCropModalDecode(): () => void {
+  const origImage = global.Image;
+  const getContextDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'getContext');
+  const toBlobDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toBlob');
+
+  class MockCropImage {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    width = 512;
+    height = 512;
+    naturalWidth = 512;
+    naturalHeight = 512;
+    private _src = '';
+    get src(): string {
+      return this._src;
+    }
+    set src(val: string) {
+      this._src = val;
+      setTimeout(() => {
+        if (this.onload) this.onload();
+      }, 0);
+    }
+  }
+  global.Image = MockCropImage as unknown as typeof Image;
+  HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+  });
+  HTMLCanvasElement.prototype.toBlob = vi.fn().mockImplementation((cb: (blob: Blob | null) => void) => {
+    cb(new Blob(['cropped-png'], { type: 'image/png' }));
+  });
+
+  return () => {
+    global.Image = origImage;
+    if (getContextDesc) {
+      Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', getContextDesc);
+    }
+    if (toBlobDesc) {
+      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', toBlobDesc);
+    }
+  };
+}
+
 describe('PersonalSettingsPage', () => {
   let queryClient: QueryClient;
 
@@ -323,13 +376,15 @@ describe('PersonalSettingsPage', () => {
     expect(clickSpy).toHaveBeenCalled();
 
     // Upload valid image file opens AvatarCropModal
+    const restoreCrop = stubCropModalDecode();
     const validFile = new File(['valid-image-bytes'], 'avatar.png', { type: 'image/png' });
     fireEvent.change(fileInput, { target: { files: [validFile] } });
 
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+    restoreCrop();
 
     await waitFor(() => {
       expect(api.uploadAvatar).toHaveBeenCalled();
@@ -337,7 +392,10 @@ describe('PersonalSettingsPage', () => {
     });
 
     // Remove avatar
-    expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
+    loadAvatarPreviewImage();
+    await waitFor(() => {
+      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
+    });
     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
 
     await waitFor(() => {
@@ -618,6 +676,10 @@ describe('PersonalSettingsPage', () => {
     });
 
     // Delete avatar failure
+    loadAvatarPreviewImage();
+    await waitFor(() => {
+      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
+    });
     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('alert-error').textContent).toContain('Delete avatar error');
@@ -904,17 +966,23 @@ describe('PersonalSettingsPage', () => {
       expect(screen.getByTestId('alert-error').textContent).toContain('Failed to update profile.');
     });
 
+    loadAvatarPreviewImage();
+    await waitFor(() => {
+      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
+    });
     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('alert-error').textContent).toContain('Failed to delete avatar.');
     });
 
+    const restoreCrop = stubCropModalDecode();
     const file = new File(['valid content'], 'pic.png', { type: 'image/png' });
     fireEvent.change(screen.getByTestId('avatar-file-input'), { target: { files: [file] } });
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+    restoreCrop();
     await waitFor(() => {
       expect(screen.getByTestId('alert-error').textContent).toContain('Failed to upload avatar.');
     });
@@ -1229,6 +1297,10 @@ describe('PersonalSettingsPage', () => {
     });
 
     // Delete avatar with non-Error rejection
+    loadAvatarPreviewImage();
+    await waitFor(() => {
+      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
+    });
     const deleteAvatarBtn = screen.getByTestId('remove-avatar-btn');
     fireEvent.click(deleteAvatarBtn);
     await waitFor(() => {
@@ -1247,6 +1319,7 @@ describe('PersonalSettingsPage', () => {
       avatar_url: null,
       display_name: null as unknown as string,
       username: null as unknown as string,
+      email: '',
     });
 
     const { unmount } = renderComponent();
@@ -1517,13 +1590,15 @@ describe('PersonalSettingsPage', () => {
     expect(tzSelect.value).toBe('Asia/Tokyo');
 
     // Upload avatar via crop modal
+    const restoreCrop = stubCropModalDecode();
     const file = new File(['valid content'], 'pic.png', { type: 'image/png' });
     fireEvent.change(screen.getByTestId('avatar-file-input'), { target: { files: [file] } });
 
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+    restoreCrop();
 
     await waitFor(() => {
       expect(screen.getByTestId('alert-success').textContent).toContain('Avatar uploaded successfully.');
@@ -1534,6 +1609,10 @@ describe('PersonalSettingsPage', () => {
     expect(tzSelect.value).toBe('Asia/Tokyo');
 
     // Remove avatar
+    loadAvatarPreviewImage();
+    await waitFor(() => {
+      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
+    });
     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('alert-success').textContent).toContain('Avatar removed.');
@@ -1571,8 +1650,12 @@ describe('PersonalSettingsPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('avatar-preview')).toBeDefined();
     });
+    loadAvatarPreviewImage();
 
     // Click avatar preview to open lightbox
+    await waitFor(() => {
+      expect(screen.getByTestId('avatar-preview').tagName.toLowerCase()).toBe('button');
+    });
     fireEvent.click(screen.getByTestId('avatar-preview'));
 
     await waitFor(() => {
@@ -1581,6 +1664,32 @@ describe('PersonalSettingsPage', () => {
 
     // Close lightbox
     fireEvent.click(screen.getByTestId('avatar-lightbox-close-btn'));
+    expect(screen.queryByTestId('avatar-lightbox-modal')).toBeNull();
+  });
+
+  it('hides zoom, hover overlay, remove button, and lightbox when avatar image fails to load', async () => {
+    vi.mocked(api.fetchMyProfile).mockResolvedValue({
+      ...mockProfile,
+      avatar_url: '/api/v1/users/11111111-1111-4111-8111-111111111111/avatar?v=broken',
+    });
+
+    renderComponent();
+    await waitFor(() => {
+      expect(screen.getByTestId('avatar-preview')).toBeDefined();
+    });
+
+    const preview = screen.getByTestId('avatar-preview');
+    const img = preview.querySelector('img');
+    expect(img).not.toBeNull();
+    if (img) {
+      fireEvent.error(img);
+    }
+
+    await waitFor(() => {
+      expect(screen.getByTestId('avatar-preview').tagName.toLowerCase()).toBe('div');
+    });
+    expect(screen.queryByRole('button', { name: 'Zoom profile picture' })).toBeNull();
+    expect(screen.queryByTestId('remove-avatar-btn')).toBeNull();
     expect(screen.queryByTestId('avatar-lightbox-modal')).toBeNull();
   });
 

@@ -16,6 +16,7 @@ import { Link, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import {
   EntityIconPicker,
   type EntityIconPickerValue,
@@ -1840,6 +1841,16 @@ export function WorkspaceSettingsPage(): JSX.Element {
                         <tr key={p.id} data-testid={`principal-row-${p.id}`}>
                           <td data-label="User">
                             <div className="kb-member-info">
+                              {pType === 'USER' && (
+                                <UserAvatar
+                                  size="md"
+                                  avatarUrl={(p as { avatar_url?: string | null }).avatar_url}
+                                  displayName={p.display_name}
+                                  handle={p.handle ?? p.principal}
+                                  email={p.email}
+                                  principalId={p.id}
+                                />
+                              )}
                               <span className="kb-member-name" data-testid={`member-name-${p.id}`}>
                                 {p.display_name ?? ((p.handle ?? p.principal) ? formatHandle(p.handle ?? p.principal) : p.id)}
                               </span>
@@ -2075,6 +2086,15 @@ export function WorkspaceSettingsPage(): JSX.Element {
                                   <tr key={m.id} data-testid={`group-member-row-${m.id}`}>
                                     <td data-label="Principal">
                                       <div className="kb-member-info">
+                                        {mType === 'USER' && (
+                                          <UserAvatar
+                                            size="md"
+                                            avatarUrl={(m as { avatar_url?: string | null }).avatar_url}
+                                            displayName={m.display_name}
+                                            handle={m.handle ?? m.principal}
+                                            principalId={m.id}
+                                          />
+                                        )}
                                         <span className="kb-member-name">
                                           {m.display_name ?? formatHandle(m.handle ?? m.principal ?? m.id)}
                                         </span>

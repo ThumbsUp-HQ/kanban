@@ -477,8 +477,8 @@ describe('Topbar', () => {
       </QueryClientProvider>,
     );
 
-    // Image alt fallback when display_name is empty
-    const avatarImg = screen.getByAltText('User avatar');
+    // Image renders inside decorative UserAvatar button
+    const avatarImg = screen.getByTestId('topbar-avatar-img');
     expect(avatarImg).toBeDefined();
 
     const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
@@ -618,7 +618,7 @@ describe('Topbar', () => {
       if (cardImg) {
         fireEvent.error(cardImg);
       }
-      expect(screen.getByTestId('topbar-avatar-initial').textContent).toBe('P');
+      expect(screen.getByTestId('topbar-avatar-initial').textContent).toBe('PA');
     });
 
     it('renders fallback initial when avatar_url is missing', () => {
@@ -641,7 +641,7 @@ describe('Topbar', () => {
       );
 
       const initialEl = screen.getByTestId('topbar-avatar-initial');
-      expect(initialEl.textContent).toBe('B');
+      expect(initialEl.textContent).toBe('BR');
       expect(screen.queryByTestId('topbar-avatar-img')).toBeNull();
     });
 
@@ -846,7 +846,7 @@ describe('Topbar', () => {
       );
 
       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
-      expect(avatarBtn.textContent).toContain('A');
+      expect(avatarBtn.textContent).toContain('U');
 
       // Open menu and test ArrowUp / ArrowDown navigation
       act(() => {

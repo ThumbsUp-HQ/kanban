@@ -17,6 +17,7 @@ export interface BoardAssignee {
   name?: string;
   display_name?: string;
   handle?: string;
+  avatar_url?: string | null | undefined;
   is_agent?: boolean;
   free_text?: string;
 }

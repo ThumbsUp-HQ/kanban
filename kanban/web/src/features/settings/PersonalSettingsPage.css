@@ -143,6 +143,14 @@
     font-size: 16px;
     min-height: 44px;
   }
+
+  .kb-avatar-lightbox-close-btn,
+  .kb-avatar-lightbox-zoom-btn,
+  .kb-avatar-crop-close-btn,
+  .kb-avatar-crop-zoom-btn {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
 }
 
 .kb-personal-settings-avatar-row {
@@ -183,6 +191,12 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-user-drag: none;
+}
+
+.kb-personal-settings-avatar-preview .user-avatar--2xl {
+  width: 100%;
+  height: 100%;
+  border: none;
 }
 
 .kb-personal-settings-avatar-actions {
@@ -685,6 +699,14 @@
   border-radius: 50%;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
   border: 2px dashed var(--accent-primary);
+}
+
+.kb-avatar-crop-error {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background-color: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
 }
 
 .kb-avatar-crop-controls {

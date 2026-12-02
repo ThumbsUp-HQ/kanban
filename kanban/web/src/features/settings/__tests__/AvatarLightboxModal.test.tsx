@@ -184,8 +184,29 @@ describe('AvatarLightboxModal', () => {
     );
 
     expect(screen.getByTestId('avatar-lightbox-modal')).toBeDefined();
-    // Wait for onerror to execute
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Zoom controls are disabled until image loads
+    expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-out').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('avatar-lightbox-zoom-slider').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-reset-btn').disabled).toBe(true);
+    // Wait for onerror to execute and auto-close
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it('auto-closes immediately on unsafe avatarUrl or 0x0 natural dimensions', async () => {
+    const onCloseUnsafe = vi.fn();
+    render(
+      <AvatarLightboxModal
+        avatarUrl="https://evil.example/avatar.png"
+        displayName="User"
+        onClose={onCloseUnsafe}
+      />,
+    );
+    await waitFor(() => {
+      expect(onCloseUnsafe).toHaveBeenCalled();
+    });
   });
 
   it('covers pointer move without active pointer and pinch zoom clamping', async () => {

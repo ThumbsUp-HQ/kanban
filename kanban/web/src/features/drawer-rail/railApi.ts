@@ -17,6 +17,7 @@ export interface AssigneeSuggestionItem {
   handle: string;
   display_name: string;
   type: 'USER' | 'AGENT' | (string & {});
+  avatar_url?: string | null | undefined;
 }
 
 export interface PrincipalAssignee {
@@ -27,6 +28,7 @@ export interface PrincipalAssignee {
     handle: string;
     display_name: string;
     type: string;
+    avatar_url?: string | null | undefined;
   };
 }
 

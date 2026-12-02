@@ -15,6 +15,7 @@ import {
 import { SafeMarkdownPreview } from './SafeMarkdownPreview';
 import { CommentComposer } from './CommentComposer';
 import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+import { UserAvatar } from '../../components/user/UserAvatar';
 
 export interface CommentCardProps {
   readonly comment: CommentResponse;
@@ -133,6 +134,14 @@ export function CommentCard({
       {/* Header */}
       <div className="comment-card__header">
         <div className="comment-card__author-info">
+          <UserAvatar
+            size="md"
+            avatarUrl={comment.author.avatar_url}
+            displayName={comment.author.display_name}
+            handle={comment.author.handle}
+            principalId={comment.author.id}
+            redacted={comment.author.redacted}
+          />
           <span className="comment-card__author-name">
             {comment.author.redacted
               ? (comment.author.label ?? 'External Collaborator')

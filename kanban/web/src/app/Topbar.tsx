@@ -23,6 +23,7 @@ import { useTheme, type Theme } from '../theme/ThemeProvider';
 import { type SystemStatus } from './useSystemStatus';
 import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
 import type { EntityIconType } from '../components/entity/EntityAvatar';
+import { UserAvatar } from '../components/user/UserAvatar';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
 import { getModKeyLabel } from './shortcuts';
@@ -261,21 +262,6 @@ export function Topbar({
 
   const activeTheme = themeContext.theme;
 
-  // Determine avatar initials or custom image
-  const trimmedDisplayName = user?.display_name?.trim();
-  const trimmedEmail = user?.email?.trim();
-  const validHandle =
-    user?.handle && !/^[0-9a-f]{8}/i.test(user.handle.replace(/^@+/, ''))
-      ? user.handle.replace(/^@+/, '')
-      : null;
-  const userInitial = (
-    (trimmedDisplayName && trimmedDisplayName.length > 0 ? trimmedDisplayName : null) ??
-    validHandle ??
-    (trimmedEmail && trimmedEmail.length > 0 ? trimmedEmail : null) ??
-    'A'
-  )
-    .charAt(0)
-    .toUpperCase();
   const isServerAdmin = Boolean(user?.is_server_admin);
   const isWorkspaceAdmin = Boolean(user?.is_workspace_admin ?? user?.is_server_admin);
   const canCreateProject = Boolean(
@@ -420,20 +406,20 @@ export function Topbar({
               setAvatarMenuOpen(!avatarMenuOpen);
             }}
           >
-            {user?.avatar_url && !isAvatarBroken ? (
-              <img
-                src={user.avatar_url}
-                alt={user.display_name ?? 'User avatar'}
-                className="kb-avatar-img"
-                data-testid="topbar-avatar-img"
-                draggable={false}
-                onError={() => {
-                  setFailedAvatarUrl(user.avatar_url ?? null);
-                }}
-              />
-            ) : (
-              <span data-testid="topbar-avatar-initial">{userInitial}</span>
-            )}
+            <UserAvatar
+              size="lg"
+              avatarUrl={user?.avatar_url}
+              displayName={user?.display_name}
+              handle={user?.handle}
+              email={user?.email}
+              principalId={user?.id}
+              broken={isAvatarBroken}
+              imgTestId="topbar-avatar-img"
+              fallbackTestId="topbar-avatar-initial"
+              onImageError={(url) => {
+                setFailedAvatarUrl(url);
+              }}
+            />
           </button>
           {silentUnreadCount > 0 && (
             <span
@@ -455,19 +441,18 @@ export function Topbar({
                 <>
                   <div className="kb-avatar-user-card" data-testid="topbar-user-profile">
                     <div className="kb-avatar-user-card-avatar">
-                      {user.avatar_url && !isAvatarBroken ? (
-                        <img
-                          src={user.avatar_url}
-                          alt={user.display_name ?? 'User avatar'}
-                          className="kb-avatar-img"
-                          draggable={false}
-                          onError={() => {
-                            setFailedAvatarUrl(user.avatar_url ?? null);
-                          }}
-                        />
-                      ) : (
-                        <span className="kb-avatar-fallback">{userInitial}</span>
-                      )}
+                      <UserAvatar
+                        size="xl"
+                        avatarUrl={user.avatar_url}
+                        displayName={user.display_name}
+                        handle={user.handle}
+                        email={user.email}
+                        principalId={user.id}
+                        broken={isAvatarBroken}
+                        onImageError={(url) => {
+                          setFailedAvatarUrl(url);
+                        }}
+                      />
                     </div>
                     <div className="kb-avatar-user-card-info">
                       <div className="kb-avatar-user-card-name" data-testid="topbar-user-name">

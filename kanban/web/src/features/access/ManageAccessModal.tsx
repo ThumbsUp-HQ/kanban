@@ -17,6 +17,7 @@ import { qk } from '../../api/queryKeys';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import { useOptionalShellPanels } from '../../app/shellPanels';
 import { AgentKillSwitchControl } from './AgentKillSwitchControl';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import {
@@ -361,7 +362,19 @@ export function ManageAccessModal({
                         data-testid={`principal-option-${p.id}`}
                       >
                         <div className="manage-access-result-item__info">
-                          <span aria-hidden="true">{typeIcon}</span>
+                          {p.principal_type === 'GROUP' ||
+                          p.principal_type === 'AGENT' ||
+                          p.principal_type === 'SERVICE_PRINCIPAL' ? (
+                            <span aria-hidden="true">{typeIcon}</span>
+                          ) : (
+                            <UserAvatar
+                              size="sm"
+                              avatarUrl={(p as { avatar_url?: string | null }).avatar_url}
+                              displayName={p.display_name}
+                              handle={p.handle}
+                              principalId={p.id}
+                            />
+                          )}
                           <strong>{p.display_name}</strong>
                           {p.handle && <span className="mono">{p.handle}</span>}
                         </div>
@@ -510,7 +523,19 @@ export function ManageAccessModal({
                 <tbody>
                   {directUsers.map((u) => (
                     <tr key={`user-${u.principal_id}`}>
-                      <td>{u.display_name} {u.handle && <span className="mono">{u.handle}</span>}</td>
+                      <td>
+                        <span className="manage-access-user-cell">
+                          <UserAvatar
+                            size="sm"
+                            avatarUrl={(u as { avatar_url?: string | null }).avatar_url}
+                            displayName={u.display_name}
+                            handle={u.handle}
+                            principalId={u.principal_id}
+                          />
+                          <span>{u.display_name}</span>
+                          {u.handle && <span className="mono">{u.handle}</span>}
+                        </span>
+                      </td>
                       <td>👤 User</td>
                       <td><span className="manage-access-badge-allow">ALLOW</span></td>
                       <td>{u.capabilities.join(', ')}</td>

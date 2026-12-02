@@ -43,6 +43,7 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { qk } from '../../api/queryKeys';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { AvatarCropModal } from './AvatarCropModal';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import { AvatarLightboxModal } from './AvatarLightboxModal';
 import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
@@ -185,6 +186,7 @@ export function PersonalSettingsPage(): JSX.Element {
   // Avatar crop modal and lightbox states
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [validAvatarUrl, setValidAvatarUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -193,6 +195,18 @@ export function PersonalSettingsPage(): JSX.Element {
     queryKey: ['myProfile'],
     queryFn: fetchMyProfile,
   });
+
+  const currentAvatarUrl = profile?.avatar_url ?? null;
+  const hasValidAvatar = Boolean(currentAvatarUrl && validAvatarUrl === currentAvatarUrl);
+  const handleAvatarValidChange = useCallback(
+    (valid: boolean) => {
+      setValidAvatarUrl(valid && currentAvatarUrl ? currentAvatarUrl : null);
+      if (!valid) {
+        setIsLightboxOpen(false);
+      }
+    },
+    [currentAvatarUrl],
+  );
 
   const { data: mfaStatus } = useQuery<MfaStatusResponse>({
     queryKey: ['myMfaStatus'],
@@ -763,7 +777,7 @@ export function PersonalSettingsPage(): JSX.Element {
         </p>
 
         <div className="kb-personal-settings-avatar-row">
-          {profile?.avatar_url ? (
+          {profile?.avatar_url && hasValidAvatar ? (
             <button
               type="button"
               className="kb-personal-settings-avatar-preview kb-personal-settings-avatar-preview-clickable"
@@ -771,10 +785,14 @@ export function PersonalSettingsPage(): JSX.Element {
               data-testid="avatar-preview"
               onClick={() => { setIsLightboxOpen(true); }}
             >
-              <img
-                src={profile.avatar_url}
-                alt={`${profile.display_name}'s avatar`}
-                draggable={false}
+              <UserAvatar
+                size="2xl"
+                avatarUrl={profile.avatar_url}
+                displayName={profile.display_name}
+                username={profile.username}
+                email={profile.email}
+                principalId={profile.id}
+                onValidImageChange={handleAvatarValidChange}
               />
               <div className="kb-personal-settings-avatar-hover-zoom" aria-hidden="true">
                 🔍
@@ -782,7 +800,15 @@ export function PersonalSettingsPage(): JSX.Element {
             </button>
           ) : (
             <div className="kb-personal-settings-avatar-preview" data-testid="avatar-preview">
-              <span>{((profile?.display_name ?? profile?.username ?? 'U')[0] ?? '').toUpperCase()}</span>
+              <UserAvatar
+                size="2xl"
+                avatarUrl={profile?.avatar_url}
+                displayName={profile?.display_name}
+                username={profile?.username}
+                email={profile?.email}
+                principalId={profile?.id}
+                onValidImageChange={handleAvatarValidChange}
+              />
             </div>
           )}
           <div className="kb-personal-settings-avatar-actions">
@@ -804,7 +830,7 @@ export function PersonalSettingsPage(): JSX.Element {
             >
               Upload Picture
             </button>
-            {profile?.avatar_url && (
+            {profile?.avatar_url && hasValidAvatar && (
               <button
                 type="button"
                 className="kb-personal-settings-btn kb-personal-settings-btn-danger"
@@ -1716,7 +1742,7 @@ export function PersonalSettingsPage(): JSX.Element {
         />
       )}
 
-      {isLightboxOpen && profile?.avatar_url && (
+      {isLightboxOpen && profile?.avatar_url && hasValidAvatar && (
         <AvatarLightboxModal
           avatarUrl={profile.avatar_url}
           displayName={profile.display_name}

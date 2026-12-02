@@ -4,6 +4,7 @@ import {
   dropTargetForElements,
 } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+import { UserAvatar } from '../../components/user/UserAvatar.tsx';
 import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
 import { GateStatusPill } from '../gates/GateStatusPill.tsx';
 import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
@@ -499,7 +500,14 @@ export function BoardCard({
           }
           return (
             <span key={chipKey} className="board-card-chip">
-              @{getUserHandle(a)}
+              <UserAvatar
+                size="xs"
+                avatarUrl={a.avatar_url}
+                displayName={a.display_name ?? a.name}
+                handle={a.handle}
+                principalId={a.id}
+              />
+              <span>@{getUserHandle(a)}</span>
             </span>
           );
         })}

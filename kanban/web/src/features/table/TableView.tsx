@@ -8,6 +8,7 @@ import {
 } from './tableColumns';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { StateBadge } from '../../components/state/StateBadge';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import {
   parseIssueNumber,
   parseTimestampMs,
@@ -730,12 +731,20 @@ export function TableView({
                                   key={a.id}
                                   className={`assignee-chip ${a.kind === 'free_text' ? 'assignee-chip--external' : ''}`}
                                 >
-                                  {a.kind === 'free_text' && (
+                                  {a.kind === 'free_text' ? (
                                     <EmojiHint
                                       kind="externalAssignee"
                                       testId="hint-external-assignee"
                                     />
-                                  )}
+                                  ) : a.principal.type !== 'AGENT' ? (
+                                    <UserAvatar
+                                      size="xs"
+                                      avatarUrl={a.principal.avatar_url}
+                                      displayName={a.principal.display_name}
+                                      handle={a.principal.handle}
+                                      principalId={a.principal.id}
+                                    />
+                                  ) : null}
                                   <span>{a.kind === 'free_text' ? a.free_text : (a.principal.display_name || a.principal.handle)}</span>
                                 </span>
                               ))}

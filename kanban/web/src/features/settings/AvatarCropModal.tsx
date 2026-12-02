@@ -28,7 +28,11 @@ export function AvatarCropModal({
 }: AvatarCropModalProps): JSX.Element {
   const [zoom, setZoom] = useState<number>(1.0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [imageLoaded, setImageLoaded] = useState<boolean>(false);
+  const [loadedFile, setLoadedFile] = useState<File | null>(null);
+  const [errorFile, setErrorFile] = useState<File | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const imageLoaded = loadedFile === file;
+  const imageError = errorFile === file;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -38,21 +42,32 @@ export function AvatarCropModal({
 
   // Load image from File
   useEffect(() => {
+    imageRef.current = null;
+
     let active = true;
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
 
     img.onload = () => {
       if (!active) return;
+      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+        imageRef.current = null;
+        setLoadedFile(null);
+        setErrorFile(file);
+        return;
+      }
       imageRef.current = img;
-      setImageLoaded(true);
+      setLoadedFile(file);
+      setErrorFile(null);
       setPan({ x: 0, y: 0 });
       setZoom(1.0);
     };
 
     img.onerror = () => {
       if (!active) return;
-      setImageLoaded(false);
+      imageRef.current = null;
+      setLoadedFile(null);
+      setErrorFile(file);
     };
 
     img.src = objectUrl;
@@ -248,8 +263,7 @@ export function AvatarCropModal({
 
   // Export 512x512 raster Blob
   const handleSave = (): void => {
-    if (!imageRef.current) {
-      void onSave(file);
+    if (!imageLoaded || imageError || isSaving || isExporting || !imageRef.current) {
       return;
     }
     const img = imageRef.current;
@@ -258,7 +272,7 @@ export function AvatarCropModal({
     exportCanvas.height = 512;
     const exportCtx = exportCanvas.getContext('2d');
     if (!exportCtx) {
-      void onSave(file);
+      setErrorFile(file);
       return;
     }
 
@@ -281,20 +295,23 @@ export function AvatarCropModal({
       expRenderH,
     );
 
-    if (typeof exportCanvas.toBlob === 'function') {
-      exportCanvas.toBlob(
-        (blob) => {
-          if (blob) {
-            void onSave(blob);
-          } else {
-            void onSave(file);
-          }
-        },
-        'image/png',
-      );
-    } else {
-      void onSave(file);
+    if (typeof exportCanvas.toBlob !== 'function') {
+      setErrorFile(file);
+      return;
     }
+
+    setIsExporting(true);
+    exportCanvas.toBlob(
+      (blob) => {
+        setIsExporting(false);
+        if (blob) {
+          void onSave(blob);
+        } else {
+          setErrorFile(file);
+        }
+      },
+      'image/png',
+    );
   };
 
   const backdropDismissProps = useBackdropDismiss(onClose, {
@@ -357,6 +374,12 @@ export function AvatarCropModal({
           <div className="kb-avatar-crop-guide" aria-hidden="true" />
         </div>
 
+        {imageError && (
+          <div className="kb-avatar-crop-error" role="alert" data-testid="avatar-crop-error">
+            Unable to decode image file. Please choose a valid PNG, JPEG, or WebP picture.
+          </div>
+        )}
+
         <div className="kb-avatar-crop-controls">
           <button
             type="button"
@@ -364,7 +387,7 @@ export function AvatarCropModal({
             aria-label="Zoom out"
             data-testid="avatar-crop-zoom-out"
             onClick={() => { handleZoomStep('out'); }}
-            disabled={zoom <= 1.0 || isSaving}
+            disabled={!imageLoaded || imageError || zoom <= 1.0 || isSaving || isExporting}
           >
             -
           </button>
@@ -377,7 +400,7 @@ export function AvatarCropModal({
             value={zoom}
             aria-label="Zoom level"
             data-testid="avatar-crop-zoom-slider"
-            disabled={isSaving}
+            disabled={!imageLoaded || imageError || isSaving || isExporting}
             onChange={(e) => {
               const next = parseFloat(e.target.value);
               setZoom(next);
@@ -393,7 +416,7 @@ export function AvatarCropModal({
             aria-label="Zoom in"
             data-testid="avatar-crop-zoom-in"
             onClick={() => { handleZoomStep('in'); }}
-            disabled={zoom >= 4.0 || isSaving}
+            disabled={!imageLoaded || imageError || zoom >= 4.0 || isSaving || isExporting}
           >
             +
           </button>
@@ -408,7 +431,7 @@ export function AvatarCropModal({
             className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
             data-testid="avatar-crop-cancel-btn"
             onClick={onClose}
-            disabled={isSaving}
+            disabled={isSaving || isExporting}
           >
             Cancel
           </button>
@@ -417,9 +440,9 @@ export function AvatarCropModal({
             className="kb-personal-settings-btn kb-personal-settings-btn-primary"
             data-testid="avatar-crop-save-btn"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={!imageLoaded || imageError || isSaving || isExporting}
           >
-            {isSaving ? 'Saving...' : 'Save Picture'}
+            {isSaving || isExporting ? 'Saving...' : 'Save Picture'}
           </button>
         </div>
       </div>

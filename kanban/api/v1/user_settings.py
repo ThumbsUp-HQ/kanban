@@ -291,25 +291,29 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
                     if pref_row:
                         if pref_row["timezone"]:
                             timezone = pref_row["timezone"]
-                        if pref_row["avatar_storage_key"]:
-                            # CASCADING CONTRACT [URI-03]: Canonical user avatar ?v= route.
-                            p_id = principal.principal_id
-                            sha_val = pref_row.get("avatar_sha256")
-                            if sha_val is not None:
-                                sha_hex = (
-                                    sha_val.hex()
-                                    if isinstance(sha_val, (bytes, bytearray, memoryview))
-                                    else str(sha_val)
-                                )
-                                avatar_url = f"/api/v1/users/{p_id}/avatar?v={sha_hex[:12]}"
+                        storage_key = pref_row["avatar_storage_key"]
+                        if storage_key:
+                            blob_store = _get_blob_store(request)
+                            if blob_store.exists(storage_key):
+                                # CASCADING CONTRACT [URI-03]: Canonical user avatar ?v= route.
+                                p_id = principal.principal_id
+                                sha_val = pref_row.get("avatar_sha256")
+                                if sha_val is not None:
+                                    sha_hex = (
+                                        sha_val.hex()
+                                        if isinstance(sha_val, (bytes, bytearray, memoryview))
+                                        else str(sha_val)
+                                    )
+                                    avatar_url = f"/api/v1/users/{p_id}/avatar?v={sha_hex[:12]}"
+                                else:
+                                    try:
+                                        bdata = blob_store.read(storage_key)
+                                        c_sha = hashlib.sha256(bdata).hexdigest()
+                                        avatar_url = f"/api/v1/users/{p_id}/avatar?v={c_sha[:12]}"
+                                    except Exception:  # noqa: BLE001
+                                        avatar_url = None
                             else:
-                                try:
-                                    blob_store = _get_blob_store(request)
-                                    bdata = blob_store.read(pref_row["avatar_storage_key"])
-                                    c_sha = hashlib.sha256(bdata).hexdigest()
-                                    avatar_url = f"/api/v1/users/{p_id}/avatar?v={c_sha[:12]}"
-                                except Exception:  # noqa: BLE001
-                                    avatar_url = f"/api/v1/users/{p_id}/avatar"
+                                avatar_url = None
             except Exception:  # noqa: BLE001, S110
                 pass
     else:

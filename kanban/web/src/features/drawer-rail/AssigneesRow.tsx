@@ -6,6 +6,7 @@ import {
   fetchAssigneeSuggestions,
 } from './railApi';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
 
@@ -190,7 +191,17 @@ export function AssigneesRow({
               className="assignee-pill assignee-pill--principal"
               data-testid={`assignee-principal-${asg.principal.handle}`}
             >
-              {isAgent ? <EmojiHint kind="agent" label="Autonomous agent" /> : null}
+              {isAgent ? (
+                <EmojiHint kind="agent" label="Autonomous agent" />
+              ) : (
+                <UserAvatar
+                  size="xs"
+                  avatarUrl={asg.principal.avatar_url}
+                  displayName={asg.principal.display_name}
+                  handle={asg.principal.handle}
+                  principalId={asg.principal.id}
+                />
+              )}
               <span className="assignee-pill__text">@{asg.principal.handle}</span>
               {canEdit ? (
                 <button
@@ -248,7 +259,17 @@ export function AssigneesRow({
                         }
                       }}
                     >
-                      {item.type === 'AGENT' ? <EmojiHint kind="agent" label="Autonomous agent" /> : null}
+                      {item.type === 'AGENT' ? (
+                        <EmojiHint kind="agent" label="Autonomous agent" />
+                      ) : (
+                        <UserAvatar
+                          size="sm"
+                          avatarUrl={item.avatar_url}
+                          displayName={item.display_name}
+                          handle={item.handle}
+                          principalId={item.id}
+                        />
+                      )}
                       <span>@{item.handle}</span>
                       <span className="assignees-menu__item-name">
                         {item.display_name}

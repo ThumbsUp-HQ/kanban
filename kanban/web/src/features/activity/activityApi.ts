@@ -15,6 +15,7 @@ export interface ActorSummary {
   readonly slug?: string;
   readonly display_name?: string;
   readonly handle?: string;
+  readonly avatar_url?: string | null | undefined;
   readonly redacted?: boolean;
   readonly label?: string;
 }
@@ -81,6 +82,7 @@ export interface CommentAuthor {
   readonly id: string;
   readonly handle?: string | undefined;
   readonly display_name?: string | undefined;
+  readonly avatar_url?: string | null | undefined;
   readonly redacted?: boolean | undefined;
   readonly label?: string | undefined;
 }

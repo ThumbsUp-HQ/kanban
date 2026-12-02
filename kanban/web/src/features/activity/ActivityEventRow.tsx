@@ -4,6 +4,7 @@
 
 import React, { useState, type JSX } from 'react';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import type {
   ActivityItem,
   GatePayload,
@@ -371,7 +372,14 @@ export function ActivityEventRow({
       {item.actor.type === 'AGENT' ? (
         <EmojiHint kind="agent" variant="tooltip" label={`Agent: ${actorName}`} content={actorName} />
       ) : (
-        <span className="event-row__bullet" aria-hidden="true">•</span>
+        <UserAvatar
+          size="sm"
+          avatarUrl={item.actor.avatar_url}
+          displayName={item.actor.display_name}
+          handle={item.actor.handle}
+          principalId={item.actor.id}
+          redacted={item.actor.redacted}
+        />
       )}
       <div className="event-row__content">
         <span className="event-row__actor">{actorName}</span>

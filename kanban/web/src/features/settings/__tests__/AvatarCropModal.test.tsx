@@ -20,6 +20,8 @@ describe('AvatarCropModal', () => {
       onerror: (() => void) | null = null;
       width = 800;
       height = 600;
+      naturalWidth = 800;
+      naturalHeight = 600;
       private _src = '';
       get src(): string {
         return this._src;
@@ -59,9 +61,9 @@ describe('AvatarCropModal', () => {
     expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
     expect(screen.getByText('Crop Profile Picture')).toBeDefined();
 
-    // Wait for image onload to execute
+    // Wait for image onload to enable controls
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-zoom-in').disabled).toBe(false);
     });
 
     // Zoom in button
@@ -192,7 +194,7 @@ describe('AvatarCropModal', () => {
     render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
 
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
@@ -229,14 +231,17 @@ describe('AvatarCropModal', () => {
 
     render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
 
-    // Even if image fails to load, Save Picture falls back to onSave(file)
-    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith(file);
+      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
     });
+    expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-zoom-in').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('avatar-crop-zoom-slider').disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+    expect(onSave).not.toHaveBeenCalled();
   });
 
-  it('covers export canvas fallback branches when context or blob is missing', async () => {
+  it('fails closed without raw-file fallback when canvas context or blob export fails', async () => {
     const file = new File(['image-content'], 'test.png', { type: 'image/png' });
     const onSave = vi.fn();
     const onClose = vi.fn();
@@ -253,13 +258,14 @@ describe('AvatarCropModal', () => {
 
     const { unmount } = render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
 
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith(file);
+      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
     });
+    expect(onSave).not.toHaveBeenCalled();
     unmount();
     getContextSpy.mockRestore();
 
@@ -271,13 +277,14 @@ describe('AvatarCropModal', () => {
     const onSave2 = vi.fn();
     const { unmount: unmount2 } = render(<AvatarCropModal file={file} onSave={onSave2} onClose={onClose} />);
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
 
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
     await waitFor(() => {
-      expect(onSave2).toHaveBeenCalledWith(file);
+      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
     });
+    expect(onSave2).not.toHaveBeenCalled();
     unmount2();
     toBlobSpy.mockRestore();
 
@@ -290,13 +297,14 @@ describe('AvatarCropModal', () => {
     const onSave3 = vi.fn();
     render(<AvatarCropModal file={file} onSave={onSave3} onClose={onClose} />);
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
     });
 
     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
     await waitFor(() => {
-      expect(onSave3).toHaveBeenCalledWith(file);
+      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
     });
+    expect(onSave3).not.toHaveBeenCalled();
     HTMLCanvasElement.prototype.toBlob = origToBlob;
   });
 
@@ -395,37 +403,36 @@ describe('AvatarCropModal', () => {
     });
   });
 
-  it('handles toBlob returning null and fallback when toBlob is undefined', async () => {
-    const file = new File(['image-content'], 'test.png', { type: 'image/png' });
+  it('rejects 0x0 image and disables save without calling onSave', async () => {
+    class ZeroImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      width = 0;
+      height = 0;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      private _src = '';
+      get src(): string {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+        setTimeout(() => {
+          if (this.onload) this.onload();
+        }, 0);
+      }
+    }
+    global.Image = ZeroImage as unknown as typeof Image;
+
+    const file = new File(['zero-bytes'], 'zero.png', { type: 'image/png' });
     const onSave = vi.fn();
     const onClose = vi.fn();
-
-    // 1. toBlob returns null
-    HTMLCanvasElement.prototype.toBlob = vi.fn().mockImplementation((cb: (blob: Blob | null) => void) => {
-      cb(null);
-    });
-    const { unmount } = render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
+    render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
+      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
     });
-    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
-    expect(onSave).toHaveBeenCalledWith(file);
-    unmount();
-
-    // 2. toBlob is undefined
-    const onSave2 = vi.fn();
-    const origDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toBlob');
-    // @ts-expect-error testing missing toBlob
-    delete HTMLCanvasElement.prototype.toBlob;
-    render(<AvatarCropModal file={file} onSave={onSave2} onClose={onClose} />);
-    await waitFor(() => {
-      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
-    });
-    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
-    expect(onSave2).toHaveBeenCalledWith(file);
-    if (origDescriptor) {
-      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', origDescriptor);
-    }
+    expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(true);
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   describe('StudioDocLink Header Integration (KAN-499)', () => {

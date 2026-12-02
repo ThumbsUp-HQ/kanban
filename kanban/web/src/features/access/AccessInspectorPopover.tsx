@@ -14,6 +14,7 @@ import React, {
 import { useQuery } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import { positionHint } from '../../components/emoji/positionHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { useOptionalShellPanels } from '../../app/shellPanels';
@@ -337,6 +338,13 @@ export function AccessInspectorPopover({
                     return (
                       <div key={user.principal_id} className="access-inspector__row">
                         <div className="access-inspector__row-left">
+                          <UserAvatar
+                            size="sm"
+                            avatarUrl={(user as { avatar_url?: string | null }).avatar_url}
+                            displayName={user.display_name}
+                            handle={user.handle}
+                            principalId={user.principal_id}
+                          />
                           <span>{user.display_name}</span>
                           <span className="mono">{user.handle}</span>
                         </div>

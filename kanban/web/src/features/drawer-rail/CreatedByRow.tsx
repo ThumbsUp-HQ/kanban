@@ -2,6 +2,7 @@ import React, { useState, type JSX } from 'react';
 import { isAal2StepUpCode } from '../../api/problem';
 import type { CreatorSummary, IssueDetail } from '../drawer/slots';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { UserAvatar } from '../../components/user/UserAvatar';
 
 export interface CreatedByRowProps {
   issue: IssueDetail;
@@ -92,6 +93,18 @@ export function CreatedByRow({
       <span className="prop-row__label">Created by</span>
       <div className="prop-row__value">
         <div className="creator-row__container">
+          {prov?.created_by && typeof prov.created_by === 'object' ? (
+            <UserAvatar
+              size="sm"
+              avatarUrl={(prov.created_by as { avatar_url?: string | null }).avatar_url}
+              displayName={(prov.created_by as { display_name?: string | null }).display_name}
+              handle={prov.created_by.handle}
+              principalId={prov.created_by.id}
+              redacted={prov.created_by.redacted}
+            />
+          ) : typeof prov?.created_by === 'string' ? (
+            <UserAvatar size="sm" handle={prov.created_by} />
+          ) : null}
           <span className="creator-name" data-testid="creator-handle">
             {currentCreatorStr}
           </span>

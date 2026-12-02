@@ -4,6 +4,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { apiFetch } from '../../api/client';
 import { ApiProblem, isMfaEnrollmentRequiredCode } from '../../api/problem';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { UserAvatar } from '../../components/user/UserAvatar';
 import { AuthCardRow } from './AuthCardRow';
 import { AuthCardEditorDrawer } from './AuthCardEditorDrawer';
 import { LockoutPreventedBanner } from './LockoutPreventedBanner';
@@ -950,6 +951,16 @@ export function AuthStudioPage(): JSX.Element {
                       <tr key={u.id} className="auth-users-tr" data-testid={`auth-user-row-${u.id}`}>
                         <td className="auth-users-td" data-label="User / Handle">
                           <div className="auth-user-name-cell">
+                            {(u.type ?? 'USER').toUpperCase() === 'USER' && (
+                              <UserAvatar
+                                size="md"
+                                avatarUrl={(u as { avatar_url?: string | null }).avatar_url}
+                                displayName={u.display_name}
+                                handle={u.handle ?? u.principal}
+                                email={u.email}
+                                principalId={u.id}
+                              />
+                            )}
                             <span className="auth-user-display-name">
                               {u.display_name || (u.handle ?? u.principal)}
                             </span>

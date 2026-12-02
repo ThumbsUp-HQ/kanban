@@ -228,6 +228,13 @@
   border-color: var(--focus-ring);
 }
 
+.kb-avatar-button .user-avatar--lg,
+.kb-avatar-user-card-avatar .user-avatar--xl {
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
 .kb-avatar-img {
   width: 100%;
   height: 100%;
