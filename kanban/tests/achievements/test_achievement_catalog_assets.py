@@ -1,0 +1,328 @@
+"""Tests for Meatloaf achievement catalog parity, DB seeding, and WebP asset validation."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import struct
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from PIL import Image
+
+from database.seeds.achievement_catalog import (
+    ACHIEVEMENT_CATALOG,
+    ALLOWED_RARITIES,
+    PROGRESSIVE_SERIES_COUNT,
+    SINGLE_MILESTONE_COUNT,
+    TOTAL_ACHIEVEMENT_COUNT,
+    AchievementSeed,
+    _build_series,
+    _SeriesSpec,
+    seed_achievement_definitions,
+)
+from scripts import verify_meatloaf_assets as verifier
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _copy_valid_public_dir(tmp_path: Path) -> Path:
+    src_assets = _repo_root() / "kanban" / "web" / "public" / "assets" / "meatloaf"
+    dst_assets = tmp_path / "assets" / "meatloaf"
+    shutil.copytree(src_assets, dst_assets)
+    return tmp_path
+
+
+def _make_vp8_webp(width: int, height: int) -> bytes:
+    """Build a minimal valid lossy VP8 WebP payload."""
+    vp8_payload = bytearray(10)
+    vp8_payload[3:6] = b"\x9d\x01\x2a"
+    struct.pack_into("<HH", vp8_payload, 6, width & 0x3FFF, height & 0x3FFF)
+    riff_size = 4 + 8 + len(vp8_payload)
+    return (
+        b"RIFF"
+        + struct.pack("<I", riff_size)
+        + b"WEBP"
+        + b"VP8 "
+        + struct.pack("<I", len(vp8_payload))
+        + bytes(vp8_payload)
+    )
+
+
+def _make_vp8l_webp(width: int, height: int) -> bytes:
+    """Build a minimal valid lossless VP8L WebP payload."""
+    packed = ((width - 1) & 0x3FFF) | (((height - 1) & 0x3FFF) << 14)
+    vp8l_payload = b"\x2f" + struct.pack("<I", packed) + b"\x00\x00\x00\x00"
+    riff_size = 4 + 8 + len(vp8l_payload)
+    return (
+        b"RIFF"
+        + struct.pack("<I", riff_size)
+        + b"WEBP"
+        + b"VP8L"
+        + struct.pack("<I", len(vp8l_payload))
+        + vp8l_payload
+    )
+
+
+def _make_vp8x_webp(width: int, height: int) -> bytes:
+    """Build a minimal valid extended VP8X WebP payload."""
+    w_bytes = (width - 1).to_bytes(3, "little")
+    h_bytes = (height - 1).to_bytes(3, "little")
+    vp8x_payload = b"\x00\x00\x00\x00" + w_bytes + h_bytes
+    riff_size = 4 + 8 + len(vp8x_payload)
+    return (
+        b"RIFF"
+        + struct.pack("<I", riff_size)
+        + b"WEBP"
+        + b"VP8X"
+        + struct.pack("<I", len(vp8x_payload))
+        + vp8x_payload
+    )
+
+
+def test_catalog_counts_and_uniqueness() -> None:
+    """Verify 76 total achievements: 12 progressive 5-tier series + 16 single-shot/secret."""
+    assert len(ACHIEVEMENT_CATALOG) == TOTAL_ACHIEVEMENT_COUNT == 76
+
+    slugs = [entry.slug for entry in ACHIEVEMENT_CATALOG]
+    assert len(set(slugs)) == 76
+
+    series_entries = [entry for entry in ACHIEVEMENT_CATALOG if entry.series_slug is not None]
+    single_entries = [entry for entry in ACHIEVEMENT_CATALOG if entry.series_slug is None]
+    assert len(series_entries) == PROGRESSIVE_SERIES_COUNT * 5 == 60
+    assert len(single_entries) == SINGLE_MILESTONE_COUNT == 16
+
+    for series_slug in {entry.series_slug for entry in series_entries}:
+        tiers = sorted(
+            (entry for entry in series_entries if entry.series_slug == series_slug),
+            key=lambda entry: entry.tier or 0,
+        )
+        assert [t.tier for t in tiers] == [1, 2, 3, 4, 5]
+        assert tuple(t.rarity for t in tiers) == ALLOWED_RARITIES
+        assert [t.threshold_value for t in tiers] == sorted(t.threshold_value for t in tiers)
+
+
+def test_catalog_parity_with_external_manifest_when_available() -> None:
+    """Verify metric keys, card WebP filenames, and titles align with curated MANIFEST.json."""
+    manifest_path = Path("/home/adamoutler/meatloaf-kanban-achievements/MANIFEST.json")
+    if not manifest_path.is_file():
+        pytest.skip("External MANIFEST.json staging pack not mounted on this runner")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["total_cards"] == 28
+    assert manifest["total_unlockable_accomplishments"] == 76
+
+    catalog_by_metric: dict[str, list[AchievementSeed]] = {}
+    for entry in ACHIEVEMENT_CATALOG:
+        catalog_by_metric.setdefault(entry.metric_key, []).append(entry)
+
+    for card in manifest["cards"]:
+        metric_key = card["metric_or_rule_key"]
+        expected_asset = f"/assets/meatloaf/{Path(card['filename']).with_suffix('.webp').name}"
+        entries = catalog_by_metric.get(metric_key, [])
+        assert entries, f"Missing catalog entries for manifest metric {metric_key}"
+        assert all(e.icon_asset_path == expected_asset for e in entries)
+        expected_titles = [
+            part.strip() for part in card["achievement_titles"].split("->") if part.strip()
+        ]
+        assert [e.title for e in entries] == expected_titles
+
+
+def test_verify_meatloaf_assets_passes_on_repo_assets(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify production catalog and 28 WebP assets pass all checks cleanly."""
+    errors = verifier.verify_catalog_and_assets()
+    assert errors == []
+    assert verifier.main([]) == 0
+    captured = capsys.readouterr()
+    assert "OK: verified 76 achievement definitions and 28 1:1 WebP assets" in captured.out
+
+
+def test_verify_cli_usage_and_custom_public_dir(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify CLI handles custom --public-dir and invalid arguments."""
+    public_dir = _copy_valid_public_dir(tmp_path)
+    assert verifier.main(["--public-dir", str(public_dir)]) == 0
+    assert verifier.main(["--bad-flag"]) == 2
+    captured = capsys.readouterr()
+    assert "Usage:" in captured.err
+
+
+async def test_seed_achievement_definitions_idempotent_upsert() -> None:
+    """Verify seed helper issues INSERT ... ON CONFLICT (slug) DO UPDATE for all 76 rows."""
+    fake_session = AsyncMock()
+    count = await seed_achievement_definitions(fake_session)
+    assert count == 76
+    fake_session.execute.assert_awaited_once()
+
+    call_args = fake_session.execute.await_args
+    assert call_args is not None
+    sql_stmt = str(call_args.args[0])
+    params_list: list[dict[str, Any]] = call_args.args[1]
+    assert "INSERT INTO achievement_definitions" in sql_stmt
+    assert "ON CONFLICT (slug) DO UPDATE" in sql_stmt
+    assert len(params_list) == 76
+    assert len({row["slug"] for row in params_list}) == 76
+    assert all(isinstance(row["criteria_rule"], str) for row in params_list)
+
+    empty_session = AsyncMock()
+    assert await seed_achievement_definitions(empty_session, catalog=()) == 0
+    empty_session.execute.assert_not_called()
+
+
+def test_parse_webp_dimensions_formats_and_errors() -> None:
+    """Verify VP8, VP8L, and VP8X parsing plus rejection of corrupt headers."""
+    assert verifier.parse_webp_dimensions(_make_vp8_webp(512, 512)) == (512, 512)
+    assert verifier.parse_webp_dimensions(_make_vp8l_webp(256, 256)) == (256, 256)
+    assert verifier.parse_webp_dimensions(_make_vp8x_webp(128, 128)) == (128, 128)
+
+    with pytest.raises(ValueError, match="too short"):
+        verifier.parse_webp_dimensions(b"RIFF")
+
+    with pytest.raises(ValueError, match="magic header"):
+        verifier.parse_webp_dimensions(b"NOT_A_WEBP_HEADER_00000000000000")
+
+    bad_riff = b"RIFF" + struct.pack("<I", 999999) + b"WEBP" + b"VP8 " + b"\x00" * 20
+    with pytest.raises(ValueError, match="Corrupt RIFF"):
+        verifier.parse_webp_dimensions(bad_riff)
+
+    bad_vp8 = b"RIFF" + struct.pack("<I", 20) + b"WEBP" + b"VP8 " + b"\x00" * 18
+    with pytest.raises(ValueError, match="VP8 keyframe"):
+        verifier.parse_webp_dimensions(bad_vp8)
+
+    bad_vp8l = b"RIFF" + struct.pack("<I", 20) + b"WEBP" + b"VP8L" + b"\x00" * 18
+    with pytest.raises(ValueError, match="VP8L"):
+        verifier.parse_webp_dimensions(bad_vp8l)
+
+    bad_vp8x = b"RIFF" + struct.pack("<I", 17) + b"WEBP" + b"VP8X" + b"\x00" * 9
+    with pytest.raises(ValueError, match="VP8X"):
+        verifier.parse_webp_dimensions(bad_vp8x)
+
+    bad_chunk = b"RIFF" + struct.pack("<I", 20) + b"WEBP" + b"ANIM" + b"\x00" * 18
+    with pytest.raises(ValueError, match="Unsupported WebP chunk"):
+        verifier.parse_webp_dimensions(bad_chunk)
+
+    zero_dim = _make_vp8_webp(0, 512)
+    with pytest.raises(ValueError, match="Invalid WebP dimensions"):
+        verifier.parse_webp_dimensions(zero_dim)
+
+
+def test_negative_missing_corrupt_oversize_and_non_square_assets(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify negative detection for missing, corrupt, oversize, and non-square assets."""
+    # 1. Missing assets directory
+    errors_missing_dir = verifier.verify_catalog_and_assets(public_dir=tmp_path)
+    assert any("assets directory missing" in e for e in errors_missing_dir)
+
+    # 2. Missing single file
+    public_dir = _copy_valid_public_dir(tmp_path)
+    target = public_dir / "assets" / "meatloaf" / "01-first-kanban-thrill.webp"
+    target.unlink()
+    errors_missing = verifier.verify_catalog_and_assets(public_dir=public_dir)
+    assert any("Expected 28 WebP files" in e for e in errors_missing)
+    assert any("Missing referenced WebP asset" in e for e in errors_missing)
+
+    # 3. Corrupt WebP payload
+    target.write_bytes(b"corrupt non-webp bytes" * 4)
+    errors_corrupt = verifier.verify_catalog_and_assets(public_dir=public_dir)
+    assert any("Corrupt WebP asset" in e for e in errors_corrupt)
+    assert verifier.main(["--public-dir", str(public_dir)]) == 1
+    assert "ERROR:" in capsys.readouterr().err
+
+    # 4. Non-square WebP (128x64)
+    with Image.new("RGB", (128, 64), color=(20, 40, 60)) as non_sq:
+        non_sq.save(target, format="WEBP", quality=80)
+    errors_nonsquare = verifier.verify_catalog_and_assets(public_dir=public_dir)
+    assert any("not 1:1 square" in e for e in errors_nonsquare)
+
+    # 5. Oversize WebP (> 122880 bytes)
+    with Image.new("RGB", (512, 512), color=(20, 40, 60)) as sq:
+        sq.save(target, format="WEBP", quality=80)
+    oversize_errors = verifier.verify_catalog_and_assets(public_dir=public_dir, max_bytes=100)
+    assert any("exceeds 100 byte cap" in e for e in oversize_errors)
+
+
+def test_negative_catalog_entry_validation(tmp_path: Path) -> None:
+    """Verify catalog validator catches duplicate slugs, bad rarities, and invalid tiers."""
+    public_dir = _copy_valid_public_dir(tmp_path)
+
+    with pytest.raises(ValueError, match="exactly 5 tiers"):
+        _build_series(
+            _SeriesSpec(
+                series_slug="bad_series",
+                category="milestone",
+                icon_asset_path="/assets/meatloaf/02-sniff-test-reader.webp",
+                metric_key="m",
+                actor_channel="human",
+                description_template="{threshold}",
+                tiers=(("only_one", "Only One", 1),),
+            )
+        )
+
+    bad_entry = AchievementSeed(
+        slug="BAD SLUG!",
+        series_slug="dup_series",
+        tier=9,
+        title="   ",
+        description="",
+        category="milestone",
+        rarity="mythic",  # type: ignore[arg-type]
+        icon_asset_path="/assets/meatloaf/../escape.webp",
+        metric_key="x",
+        actor_channel="bot",  # type: ignore[arg-type]
+        threshold_value=0,
+    )
+    dup_series = AchievementSeed(
+        slug="valid_slug",
+        series_slug="dup_series",
+        tier=1,
+        title="Valid",
+        description="Valid desc",
+        category="milestone",
+        rarity="common",
+        icon_asset_path="/assets/meatloaf/01-first-kanban-thrill.webp",
+        metric_key="x",
+        actor_channel="human",
+        threshold_value=1,
+    )
+    bad_single = AchievementSeed(
+        slug="valid_slug",
+        series_slug=None,
+        tier=2,
+        title="Valid 2",
+        description="Valid desc 2",
+        category="milestone",
+        rarity="common",
+        icon_asset_path="/wrong/path.png",
+        metric_key="x",
+        actor_channel="human",
+        threshold_value=1,
+    )
+
+    errors = verifier.verify_catalog_and_assets(
+        public_dir=public_dir,
+        catalog=[bad_entry, dup_series, dup_series, bad_single],
+    )
+    joined = "\n".join(errors)
+    assert "Expected 76 catalog entries" in joined
+    assert "Duplicate achievement slugs" in joined
+    assert "Invalid slug format" in joined
+    assert "Invalid rarity" in joined
+    assert "Invalid actor_channel" in joined
+    assert "Threshold must be > 0" in joined
+    assert "Blank title" in joined
+    assert "Blank description" in joined
+    assert "Unsafe asset path traversal" in joined
+    assert "Invalid tier for series" in joined
+    assert "Duplicate (series_slug, tier) pair" in joined
+    assert "Single-shot milestone" in joined
+    assert "Invalid icon_asset_path" in joined
