@@ -795,4 +795,19 @@ describe('EmojiHint Component', () => {
     expect(contentFn).toHaveBeenCalled();
     expect(screen.getByText('Function Content')).toBeDefined();
   });
+
+  it('KAN-596: renders domain overline header and Esc <kbd> chip inside popup', () => {
+    render(<EmojiHint kind="access" testId="domain-kbd-hint" />);
+
+    const trigger = screen.getByTestId('domain-kbd-hint');
+    act(() => {
+      fireEvent.focus(trigger);
+    });
+
+    const popup = screen.getByTestId('domain-kbd-hint-popup');
+    const domainEl = popup.querySelector('.emoji-hint-domain');
+    const kbdEl = popup.querySelector('kbd.emoji-hint-kbd');
+    expect(domainEl?.textContent).toBe('Access Transparency (#1)');
+    expect(kbdEl?.textContent).toBe('Esc');
+  });
 });

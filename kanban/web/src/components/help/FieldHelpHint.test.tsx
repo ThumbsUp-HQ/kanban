@@ -1026,4 +1026,48 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
     expect(cssContent).not.toContain("[data-theme='dark']");
     expect(cssContent).not.toContain('@media (prefers-color-scheme: dark)');
   });
+
+  it('KAN-596: renders string[] validValues as bulleted <ul>, example via ExampleSnippet, and rejects unsafe docHref', () => {
+    const ctrl = createHintController();
+    render(
+      <FieldHelpHint
+        controller={ctrl}
+        title="Allowed Scopes"
+        summary="Select a token scope."
+        validValues={['read', 'write', 'admin']}
+        example="scope:read"
+        docHref="javascript:alert(1)"
+        testId="kan596-help"
+      />,
+    );
+
+    const trigger = screen.getByTestId('kan596-help');
+    fireEvent.click(trigger);
+
+    const popover = screen.getByTestId('kan596-help-popover');
+    const ul = popover.querySelector('ul.field-help-hint-ul');
+    expect(ul).not.toBeNull();
+    expect(ul?.querySelectorAll('li')).toHaveLength(3);
+    expect(popover.querySelector('dl')).toBeNull();
+    expect(popover.querySelector('.kb-example-snippet')).not.toBeNull();
+    expect(screen.queryByTestId('kan596-help-doc-link')).toBeNull();
+  });
+
+  it('KAN-596: rejects protocol-relative // and /\\ docHref values', () => {
+    for (const unsafeHref of ['//evil.com/docs', '/\\evil.com/docs']) {
+      const ctrl = createHintController();
+      const { unmount } = render(
+        <FieldHelpHint
+          controller={ctrl}
+          title="Unsafe Link"
+          summary="Checks docHref allowlist."
+          docHref={unsafeHref}
+          testId="unsafe-doc-help"
+        />,
+      );
+      fireEvent.click(screen.getByTestId('unsafe-doc-help'));
+      expect(screen.queryByTestId('unsafe-doc-help-doc-link')).toBeNull();
+      unmount();
+    }
+  });
 });

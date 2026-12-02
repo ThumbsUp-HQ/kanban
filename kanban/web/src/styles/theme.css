@@ -1,8 +1,16 @@
 :root {
+  /* 4-Tier Surface Hierarchy (KAN-596) */
+  --surface-canvas: #f4f6f9;
+  --surface-card: #ffffff;
+  --surface-well: #f1f5f9;
+  --surface-overlay: #ffffff;
+  --border-overlay: rgba(15, 23, 42, 0.14);
+  --shadow-overlay: 0 12px 32px -4px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+
   /* Light Theme Semantic Palette (Default) */
-  --bg-canvas: #f7f8fa;
-  --bg-surface: #ffffff;
-  --bg-surface-raised: #ffffff;
+  --bg-canvas: var(--surface-canvas);
+  --bg-surface: var(--surface-card);
+  --bg-surface-raised: var(--surface-overlay);
   --bg-hover: #f1f3f5;
   --fg-primary: #111827;
   --fg-secondary: #4b5563;
@@ -46,13 +54,40 @@
   --ok-bg: #047857;
   --ok-hover: #065f46;
   --brand-purple: #7c3aed;
-  --bg-card: #ffffff;
+  --bg-card: var(--surface-card);
   --bg-card-subtle: rgba(248, 250, 252, 0.6);
   --border-color-focus: #3b82f6;
-  --text-muted: #64748b;
+  --text-muted: var(--fg-muted);
   --badge-bg: rgba(59, 130, 246, 0.12);
-  --badge-fg: #2563eb;
+  --badge-fg: #1d4ed8;
   --badge-border: rgba(59, 130, 246, 0.3);
+
+  /* Semantic Callout Tokens (Light, WCAG 2.2 AA >= 4.5:1) */
+  --callout-info-bg: #eff6ff;
+  --callout-info-border: #bfdbfe;
+  --callout-info-accent: #1d4ed8;
+  --callout-info-fg: #1e3a8a;
+  --callout-info-icon-bg: #dbeafe;
+  --callout-tip-bg: #ecfdf5;
+  --callout-tip-border: #a7f3d0;
+  --callout-tip-accent: #047857;
+  --callout-tip-fg: #064e3b;
+  --callout-tip-icon-bg: #d1fae5;
+  --callout-important-bg: #f5f3ff;
+  --callout-important-border: #ddd6fe;
+  --callout-important-accent: #6d28d9;
+  --callout-important-fg: #4c1d95;
+  --callout-important-icon-bg: #ede9fe;
+  --callout-warning-bg: #fffbeb;
+  --callout-warning-border: #fde68a;
+  --callout-warning-accent: #92400e;
+  --callout-warning-fg: #78350f;
+  --callout-warning-icon-bg: #fef3c7;
+  --callout-danger-bg: #fff1f2;
+  --callout-danger-border: #fecdd3;
+  --callout-danger-accent: #be123c;
+  --callout-danger-fg: #881337;
+  --callout-danger-icon-bg: #ffe4e6;
 
   /* Role, Principal Type, Exclusive Group & RBAC Banner Semantic Tokens (KAN-582) */
   --role-admin-bg: #ede9fe;
@@ -84,9 +119,9 @@
   --default-pill-border: #fde68a;
 
   /* Canonical KB Theme Tokens (KANBA-213) */
-  --kb-color-bg-canvas: #f7f8fa;
-  --kb-color-bg-surface: #ffffff;
-  --kb-color-bg-surface-raised: #ffffff;
+  --kb-color-bg-canvas: var(--surface-canvas);
+  --kb-color-bg-surface: var(--surface-card);
+  --kb-color-bg-surface-raised: var(--surface-overlay);
   --kb-color-text-primary: #111827;
   --kb-color-text-secondary: #4b5563;
   --kb-color-border-subtle: #e5e7eb;
@@ -113,10 +148,18 @@
 }
 
 [data-theme="dark"] {
+  /* 4-Tier Surface Hierarchy (Dark, KAN-596) */
+  --surface-canvas: #0d0f13;
+  --surface-card: #151820;
+  --surface-well: #0f1218;
+  --surface-overlay: #1e232e;
+  --border-overlay: #333b4d;
+  --shadow-overlay: 0 16px 40px -4px rgba(0, 0, 0, 0.65), 0 4px 14px -2px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+
   /* Dark Theme Semantic Palette */
-  --bg-canvas: #0f1115;
-  --bg-surface: #16181d;
-  --bg-surface-raised: #1f232b;
+  --bg-canvas: var(--surface-canvas);
+  --bg-surface: var(--surface-card);
+  --bg-surface-raised: var(--surface-overlay);
   --bg-hover: #262b35;
   --fg-primary: #f9fafb;
   --fg-secondary: #9ca3af;
@@ -163,13 +206,40 @@
   --ok-bg: #047857;
   --ok-hover: #065f46;
   --brand-purple: #8b5cf6;
-  --bg-card: #0f172a;
+  --bg-card: var(--surface-card);
   --bg-card-subtle: rgba(15, 23, 42, 0.5);
   --border-color-focus: #3b82f6;
-  --text-muted: #94a3b8;
+  --text-muted: var(--fg-muted);
   --badge-bg: rgba(96, 165, 250, 0.16);
   --badge-fg: #93c5fd;
   --badge-border: rgba(96, 165, 250, 0.35);
+
+  /* Semantic Callout Tokens (Dark, WCAG 2.2 AA >= 4.5:1) */
+  --callout-info-bg: rgba(59, 130, 246, 0.14);
+  --callout-info-border: rgba(96, 165, 250, 0.35);
+  --callout-info-accent: #60a5fa;
+  --callout-info-fg: #dbeafe;
+  --callout-info-icon-bg: rgba(59, 130, 246, 0.22);
+  --callout-tip-bg: rgba(16, 185, 129, 0.14);
+  --callout-tip-border: rgba(52, 211, 153, 0.35);
+  --callout-tip-accent: #34d399;
+  --callout-tip-fg: #d1fae5;
+  --callout-tip-icon-bg: rgba(16, 185, 129, 0.22);
+  --callout-important-bg: rgba(139, 92, 246, 0.15);
+  --callout-important-border: rgba(167, 139, 250, 0.38);
+  --callout-important-accent: #c4b5fd;
+  --callout-important-fg: #ede9fe;
+  --callout-important-icon-bg: rgba(139, 92, 246, 0.24);
+  --callout-warning-bg: rgba(245, 158, 11, 0.14);
+  --callout-warning-border: rgba(251, 191, 36, 0.38);
+  --callout-warning-accent: #fbbf24;
+  --callout-warning-fg: #fef3c7;
+  --callout-warning-icon-bg: rgba(245, 158, 11, 0.22);
+  --callout-danger-bg: rgba(244, 63, 94, 0.14);
+  --callout-danger-border: rgba(251, 113, 133, 0.38);
+  --callout-danger-accent: #fda4af;
+  --callout-danger-fg: #ffe4e6;
+  --callout-danger-icon-bg: rgba(244, 63, 94, 0.22);
 
   /* Role, Principal Type, Exclusive Group & RBAC Banner Semantic Tokens (Dark Mode, KAN-582) */
   --role-admin-bg: rgba(139, 92, 246, 0.22);
@@ -201,9 +271,9 @@
   --default-pill-border: rgba(251, 191, 36, 0.45);
 
   /* Canonical KB Theme Tokens (Dark Mode, KANBA-213) */
-  --kb-color-bg-canvas: #0f1115;
-  --kb-color-bg-surface: #16181d;
-  --kb-color-bg-surface-raised: #1f232b;
+  --kb-color-bg-canvas: var(--surface-canvas);
+  --kb-color-bg-surface: var(--surface-card);
+  --kb-color-bg-surface-raised: var(--surface-overlay);
   --kb-color-text-primary: #f9fafb;
   --kb-color-text-secondary: #9ca3af;
   --kb-color-border-subtle: #2d333f;
@@ -231,10 +301,18 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    /* 4-Tier Surface Hierarchy (System Dark, KAN-596) */
+    --surface-canvas: #0d0f13;
+    --surface-card: #151820;
+    --surface-well: #0f1218;
+    --surface-overlay: #1e232e;
+    --border-overlay: #333b4d;
+    --shadow-overlay: 0 16px 40px -4px rgba(0, 0, 0, 0.65), 0 4px 14px -2px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+
     /* Dark Theme Semantic Palette for System Preference */
-    --bg-canvas: #0f1115;
-    --bg-surface: #16181d;
-    --bg-surface-raised: #1f232b;
+    --bg-canvas: var(--surface-canvas);
+    --bg-surface: var(--surface-card);
+    --bg-surface-raised: var(--surface-overlay);
     --bg-hover: #262b35;
     --fg-primary: #f9fafb;
     --fg-secondary: #9ca3af;
@@ -278,8 +356,8 @@
     --border-color: #374151;
     --text-primary: #f9fafb;
     --text-secondary: #d1d5db;
-    --text-muted: #94a3b8;
-    --bg-card: #0f172a;
+    --text-muted: var(--fg-muted);
+    --bg-card: var(--surface-card);
     --bg-card-subtle: rgba(15, 23, 42, 0.5);
     --bg-danger-subtle: #4c0519;
     --text-danger: #fecdd3;
@@ -298,6 +376,33 @@
     --badge-bg: rgba(96, 165, 250, 0.16);
     --badge-fg: #93c5fd;
     --badge-border: rgba(96, 165, 250, 0.35);
+
+    /* Semantic Callout Tokens (System Dark, WCAG 2.2 AA >= 4.5:1) */
+    --callout-info-bg: rgba(59, 130, 246, 0.14);
+    --callout-info-border: rgba(96, 165, 250, 0.35);
+    --callout-info-accent: #60a5fa;
+    --callout-info-fg: #dbeafe;
+    --callout-info-icon-bg: rgba(59, 130, 246, 0.22);
+    --callout-tip-bg: rgba(16, 185, 129, 0.14);
+    --callout-tip-border: rgba(52, 211, 153, 0.35);
+    --callout-tip-accent: #34d399;
+    --callout-tip-fg: #d1fae5;
+    --callout-tip-icon-bg: rgba(16, 185, 129, 0.22);
+    --callout-important-bg: rgba(139, 92, 246, 0.15);
+    --callout-important-border: rgba(167, 139, 250, 0.38);
+    --callout-important-accent: #c4b5fd;
+    --callout-important-fg: #ede9fe;
+    --callout-important-icon-bg: rgba(139, 92, 246, 0.24);
+    --callout-warning-bg: rgba(245, 158, 11, 0.14);
+    --callout-warning-border: rgba(251, 191, 36, 0.38);
+    --callout-warning-accent: #fbbf24;
+    --callout-warning-fg: #fef3c7;
+    --callout-warning-icon-bg: rgba(245, 158, 11, 0.22);
+    --callout-danger-bg: rgba(244, 63, 94, 0.14);
+    --callout-danger-border: rgba(251, 113, 133, 0.38);
+    --callout-danger-accent: #fda4af;
+    --callout-danger-fg: #ffe4e6;
+    --callout-danger-icon-bg: rgba(244, 63, 94, 0.22);
 
     /* Role, Principal Type, Exclusive Group & RBAC Banner Semantic Tokens (System Dark, KAN-582) */
     --role-admin-bg: rgba(139, 92, 246, 0.22);
@@ -329,9 +434,9 @@
     --default-pill-border: rgba(251, 191, 36, 0.45);
 
     /* Canonical KB Theme Tokens (System Dark Preference, KANBA-213) */
-    --kb-color-bg-canvas: #0f1115;
-    --kb-color-bg-surface: #16181d;
-    --kb-color-bg-surface-raised: #1f232b;
+    --kb-color-bg-canvas: var(--surface-canvas);
+    --kb-color-bg-surface: var(--surface-card);
+    --kb-color-bg-surface-raised: var(--surface-overlay);
     --kb-color-text-primary: #f9fafb;
     --kb-color-text-secondary: #9ca3af;
     --kb-color-border-subtle: #2d333f;

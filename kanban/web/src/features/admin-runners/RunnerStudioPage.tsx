@@ -13,6 +13,8 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
 import { AdvancedSection } from '../../ui/AdvancedSection';
+import { Callout } from '../../components/ui/Callout';
+import { ExampleSnippet } from '../../components/ui/ExampleSnippet';
 import './runnerStudio.css';
 
 export function RunnerStudioPage(): JSX.Element {
@@ -106,22 +108,31 @@ export function RunnerStudioPage(): JSX.Element {
         </div>
       </div>
 
-      <div
+      <Callout
+        variant="info"
+        title={
+          <span className="kb-runner-guidance-title">
+            🔄 Certificate Rotation &amp; Runner Lifecycle Guidance
+          </span>
+        }
+        testId="runner-rotation-guidance"
         className="kb-runner-rotation-guidance"
-        data-testid="runner-rotation-guidance"
       >
-        <h3 className="kb-runner-guidance-title">
-          🔄 Certificate Rotation & Runner Lifecycle Guidance
-        </h3>
         <p>
           Remote runner mTLS client certificates are cryptographically bound to the daemon instance and cannot be modified in place. To rotate expired or compromised certificates:
         </p>
         <ol>
           <li>Revoke the target runner using 1-Click Revoke (AAL2 verification required).</li>
           <li>Mint a fresh single-use enrollment token for the designated runner pool.</li>
-          <li>Re-enroll the runner daemon with fresh keypairs: <code>echo &quot;&lt;token&gt;&quot; | uv run kanban-agent-runner enroll --server-url {typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com'} --token-stdin --pool &lt;pool&gt;</code></li>
+          <li>
+            Re-enroll the runner daemon with fresh keypairs:
+            <ExampleSnippet
+              copyable
+              value={`echo "<token>" | uv run kanban-agent-runner enroll --server-url ${typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com'} --token-stdin --pool <pool>`}
+            />
+          </li>
         </ol>
-      </div>
+      </Callout>
 
       <div className="kb-runner-filters" data-testid="runner-status-filters">
         <button

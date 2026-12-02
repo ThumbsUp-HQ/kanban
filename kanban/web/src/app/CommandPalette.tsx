@@ -16,6 +16,7 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTheme } from '../theme/ThemeProvider';
 import { apiFetch } from '../api/client';
+import { ExampleSnippet } from '../components/ui/ExampleSnippet';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -722,34 +723,57 @@ export function CommandPalette({
           ) : (
             filteredOptions.map((opt, i) => {
               const isSelected = i === selectedIndex;
+              const prevCategory = i > 0 ? filteredOptions[i - 1]?.category : undefined;
+              const showCategoryHeader = opt.category !== prevCategory;
+              const CATEGORY_LABELS: Record<string, string> = {
+                issues: 'Issues',
+                stickies: 'Stickies',
+                docs: 'Docs',
+                pages: 'Pages',
+                navigation: 'Navigation',
+                theme: 'Theme',
+                actions: 'Actions',
+              };
+              const categoryLabel = CATEGORY_LABELS[opt.category] ?? opt.category;
+
               return (
-                <li
-                  key={opt.id}
-                  id={`kb-palette-opt-${opt.id}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  className="kb-palette-option"
-                  onClick={() => { executeOption(opt); }}
-                >
-                  <span className="kb-palette-option-icon" aria-hidden="true">
-                    {opt.icon}
-                  </span>
-                  <div className="kb-palette-option-content">
-                    <div className="kb-palette-option-header">
-                      <span className="kb-palette-option-title">
-                        {opt.title}
-                      </span>
-                      {opt.matchReason && (
-                        <span
-                          className="kb-palette-badge"
-                          data-testid={`match-reason-${opt.id}`}
-                        >
-                          {opt.matchReason}
+                <React.Fragment key={opt.id}>
+                  {showCategoryHeader && (
+                    <li role="presentation" className="kb-palette-category-header">
+                      {categoryLabel}
+                    </li>
+                  )}
+                  <li
+                    id={`kb-palette-opt-${opt.id}`}
+                    role="option"
+                    aria-selected={isSelected}
+                    aria-label={opt.title}
+                    className="kb-palette-option"
+                    onClick={() => { executeOption(opt); }}
+                  >
+                    <span className="kb-palette-option-icon" aria-hidden="true">
+                      {opt.icon}
+                    </span>
+                    <div className="kb-palette-option-content">
+                      <div className="kb-palette-option-header">
+                        <span className="kb-palette-option-title">
+                          {opt.title}
                         </span>
+                        {opt.matchReason && (
+                          <span
+                            className="kb-palette-badge"
+                            data-testid={`match-reason-${opt.id}`}
+                          >
+                            {opt.matchReason}
+                          </span>
+                        )}
+                      </div>
+                      {opt.meta && (
+                        <span className="kb-palette-option-meta">{opt.meta}</span>
                       )}
                     </div>
-                  </div>
-                </li>
+                  </li>
+                </React.Fragment>
               );
             })
           )}
@@ -760,6 +784,9 @@ export function CommandPalette({
           data-testid="palette-footer-legend"
           aria-label="Keyboard shortcuts legend"
         >
+          <span className="kb-palette-footer-example">
+            <ExampleSnippet inline label="Try:" value="KAN-42" />
+          </span>
           <span className="kb-palette-footer-item">
             <kbd className="kb-palette-kbd">↑</kbd>
             <kbd className="kb-palette-kbd">↓</kbd>

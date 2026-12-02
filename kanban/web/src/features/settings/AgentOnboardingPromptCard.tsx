@@ -2,6 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, useContext, useMemo, type JSX } from 'react';
+import { Callout } from '../../components/ui/Callout';
 import {
   useQuery,
   useMutation,
@@ -220,15 +221,15 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
         </div>
 
         {scope === 'global_allowed' && (
-          <div
-            className="kb-agent-onboarding-warning-banner"
-            role="alert"
-            data-testid="onboarding-scope-warning"
+          <Callout
+            variant="warning"
+            compact
+            testId="onboarding-scope-warning"
           >
-            ⚠️ <strong>Warning:</strong> Global installation permits modifying system-wide dot-directories
+            <strong>Warning:</strong> Global installation permits modifying system-wide dot-directories
             (~/.claude, ~/.codex, ~/.gemini, ~/.agents). Restricting configuration strictly to the local
             project folder (.agents/skills/ and AGENTS.md) is recommended to prevent workstation-level drift.
-          </div>
+          </Callout>
         )}
 
         <div className="kb-agent-onboarding-field kb-agent-onboarding-field-full">

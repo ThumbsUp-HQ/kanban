@@ -121,8 +121,8 @@
 }
 
 [data-theme='dark'] .kb-agent-card {
-  background-color: #1f2937;
-  border-color: #374151;
+  background-color: var(--surface-card);
+  border-color: var(--border-subtle);
 }
 
 /* Dark Mode Secondary Buttons (WCAG 2.2 AA Contrast >= 4.5:1) */
@@ -506,8 +506,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .kb-agent-card {
-    background-color: #1f2937;
-    border-color: #374151;
+    background-color: var(--surface-card);
+    border-color: var(--border-subtle);
   }
 
   :root:not([data-theme='light']) .kb-btn-secondary {
@@ -550,8 +550,8 @@
   }
 
   :root:not([data-theme='light']) .kb-validation-summary-card {
-    background-color: #1f2937;
-    border-color: #374151;
+    background-color: var(--surface-card);
+    border-color: var(--border-subtle);
   }
 
   :root:not([data-theme='light']) .kb-verdict-badge--success {

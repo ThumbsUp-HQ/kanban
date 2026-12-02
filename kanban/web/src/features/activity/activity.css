@@ -955,7 +955,7 @@
   margin: 8px 0;
   padding: 6px 12px;
   border-left: 3px solid var(--accent-primary);
-  background: var(--bg-surface-raised);
+  background: var(--surface-well);
   border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
   color: var(--fg-secondary);
 }

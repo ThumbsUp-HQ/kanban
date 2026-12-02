@@ -700,22 +700,22 @@ export function StandaloneStatusPanel({
               </div>
             </div>
 
-            <div style={{ marginTop: '16px' }}>
+            <div className="standalone-panel__advanced-wrap">
               <AdvancedSection
                 title="Advanced Technical Details"
                 summary="Storage mount parameters, PostgreSQL 16 engine socket dials, and runtime sandbox constraints"
                 testId="standalone-advanced-technical-details"
               >
-                <div style={{ padding: '8px 0', fontSize: '0.825rem', color: 'var(--kb-color-text-secondary)' }}>
-                  <div style={{ marginBottom: '6px' }}>
+                <div className="standalone-panel__advanced-list">
+                  <div>
                     <strong>Database Storage Engine:</strong>{' '}
                     <code>PostgreSQL 16 (Unix Domain Socket /var/run/postgresql)</code>
                   </div>
-                  <div style={{ marginBottom: '6px' }}>
+                  <div>
                     <strong>Row-Level Security:</strong>{' '}
                     <code>FORCE ROW LEVEL SECURITY (Active on all tenant tables)</code>
                   </div>
-                  <div style={{ marginBottom: '6px' }}>
+                  <div>
                     <strong>Storage Volume Mount:</strong>{' '}
                     <code>Mount: {status?.data_mount_point ?? '/var/lib/kanban/data'} | FSType: {status?.data_mount_fstype ?? 'overlayfs'}</code>
                   </div>

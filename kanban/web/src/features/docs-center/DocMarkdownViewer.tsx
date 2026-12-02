@@ -3,6 +3,8 @@
 
 import React, { type JSX, type ReactNode } from 'react';
 import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
+import { Callout } from '../../components/ui/Callout';
+import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
 import {
   CHAPTER_BY_SLUG,
   resolveChapterSlug,
@@ -20,6 +22,9 @@ export interface DocMarkdownViewerProps {
 
 export function resolveSafeDocLinkHref(url: string): string | null {
   const trimmed = url.trim();
+  if (trimmed.includes('\\') || trimmed.startsWith('/\\')) {
+    return null;
+  }
   const lower = trimmed.toLowerCase();
   if (
     lower.startsWith('https://') ||
@@ -317,10 +322,13 @@ export function DocMarkdownViewer({
   const blocks: ReactNode[] = [];
   const normalized = content
     .replace(/\r\n/g, '\n')
-    .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '');
+    .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
   const lines = normalized.split('\n');
 
   let inCodeBlock = false;
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
   let codeLang = '';
   let codeLines: string[] = [];
   let inDetails = false;
@@ -372,11 +380,59 @@ export function DocMarkdownViewer({
 
   const flushBlockquote = (): void => {
     if (blockquoteLines.length === 0) return;
-    const bqText = blockquoteLines.join(' ').trim();
+    const rawLines = [...blockquoteLines];
     blockquoteLines = [];
+
+    const firstNonEmptyIdx = rawLines.findIndex((l) => l.trim().length > 0);
+    const firstLine = firstNonEmptyIdx >= 0 ? (rawLines[firstNonEmptyIdx] ?? '') : '';
+    const alertMatch = parseGfmAlertMarker(firstLine);
+
+    const buildParagraphs = (linesToRender: string[], keySeed: string): ReactNode[] => {
+      const paragraphs: string[] = [];
+      let current: string[] = [];
+      for (const l of linesToRender) {
+        if (l.trim() === '') {
+          if (current.length > 0) {
+            paragraphs.push(current.join(' ').trim());
+            current = [];
+          }
+        } else {
+          current.push(l.trim());
+        }
+      }
+      if (current.length > 0) {
+        paragraphs.push(current.join(' ').trim());
+      }
+      return paragraphs.map((p, idx) => (
+        <p key={`${keySeed}-p-${String(idx)}`}>
+          {renderInlineMarkdown(p, `${keySeed}-p-${String(idx)}`, onNavigateSection, onNavigateDoc)}
+        </p>
+      ));
+    };
+
+    if (alertMatch && firstNonEmptyIdx >= 0) {
+      const bodyLines = [...rawLines.slice(firstNonEmptyIdx + 1)];
+      if (alertMatch.rest) {
+        bodyLines.unshift(alertMatch.rest);
+      }
+      const keySeed = `callout-${String(blockIdx++)}`;
+      blocks.push(
+        <Callout
+          key={keySeed}
+          variant={alertMatch.spec.variant}
+          title={alertMatch.spec.title}
+          className="kb-doc-callout"
+        >
+          {buildParagraphs(bodyLines, keySeed)}
+        </Callout>,
+      );
+      return;
+    }
+
+    const keySeed = `bq-${String(blockIdx++)}`;
     blocks.push(
-      <blockquote key={`bq-${String(blockIdx++)}`} className="kb-doc-blockquote">
-        {renderInlineMarkdown(bqText, `bq-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
+      <blockquote key={keySeed} className="kb-doc-blockquote">
+        {buildParagraphs(rawLines, keySeed)}
       </blockquote>,
     );
   };
@@ -507,9 +563,15 @@ export function DocMarkdownViewer({
       continue;
     }
 
-    // Code block toggle
-    if (trimmed.startsWith('```')) {
-      if (inCodeBlock) {
+    // Code block toggle (CommonMark-compliant backtick/tilde fence length tracking)
+    if (inCodeBlock) {
+      const closeMatch = /^(`{3,}|~{3,})\s*$/.exec(trimmed);
+      if (
+        closeMatch?.[1] &&
+        fenceChar !== null &&
+        closeMatch[1].startsWith(fenceChar) &&
+        closeMatch[1].length >= fenceLen
+      ) {
         if (codeLang === 'mermaid') {
           blocks.push(
             <MermaidBlockView
@@ -530,20 +592,30 @@ export function DocMarkdownViewer({
           );
         }
         inCodeBlock = false;
+        fenceChar = null;
+        fenceLen = 0;
         codeLang = '';
         codeLines = [];
-      } else {
-        flushAll();
-        inCodeBlock = true;
-        codeLang = trimmed.slice(3).trim().toLowerCase();
-        codeLines = [];
+        continue;
       }
+      codeLines.push(line);
       continue;
     }
 
-    if (inCodeBlock) {
-      codeLines.push(line);
-      continue;
+    const openFenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openFenceMatch?.[1]) {
+      const marker = openFenceMatch[1];
+      const info = (openFenceMatch[2] ?? '').trim();
+      const isValidBacktickFence = !marker.startsWith('`') || !info.includes('`');
+      if (isValidBacktickFence) {
+        flushAll();
+        inCodeBlock = true;
+        fenceChar = marker.startsWith('~') ? '~' : '`';
+        fenceLen = marker.length;
+        codeLang = info.toLowerCase();
+        codeLines = [];
+        continue;
+      }
     }
 
     // Markdown Table line

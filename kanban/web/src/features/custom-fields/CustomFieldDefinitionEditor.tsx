@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSystemStatus } from '../../app/useSystemStatus';
 import { NotFoundView } from '../../app/routes';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { Callout } from '../../components/ui/Callout';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
 import { FlavorDecisionMatrix } from './FlavorDecisionMatrix';
 import { PresetGallery } from './PresetGallery';
@@ -1016,15 +1017,12 @@ export function CustomFieldDefinitionEditor({
 
         {/* Inline Guidance Callout for Standalone Mode (Scripted Mode Only) */}
         {fieldKind === 'scripted' && !isTierBAvailable && (
-          <div
-            className="custom-field-standalone-callout"
-            role="status"
-            data-testid="standalone-guidance-callout"
+          <Callout
+            variant="info"
+            compact
+            testId="standalone-guidance-callout"
           >
-            <span className="custom-field-standalone-callout-icon" aria-hidden="true">
-              💡
-            </span>
-            <div className="custom-field-standalone-callout-text">
+            <div>
               <strong>Standalone Mode Active:</strong> Scalar (&lt;1ms), Formula (&lt;5ms), and WebAssembly (&lt;25ms) work out of the box in Standalone mode.{' '}
               <a
                 href="/docs/Guide-Custom-Fields"
@@ -1041,23 +1039,20 @@ export function CustomFieldDefinitionEditor({
                 Promote to Multi-Container &rarr;
               </a>
             </div>
-          </div>
+          </Callout>
         )}
 
         {/* Warning Banner for Pre-Existing nsjail Field from Backup */}
         {fieldKind === 'scripted' && selectedField?.tier === 'nsjail' && !isTierBAvailable && (
-          <div
-            className="custom-field-warning-banner"
-            role="alert"
-            data-testid="preexisting-nsjail-warning-banner"
+          <Callout
+            variant="warning"
+            compact
+            testId="preexisting-nsjail-warning-banner"
           >
-            <span className="custom-field-warning-banner-icon" aria-hidden="true">
-              ⚠️
-            </span>
-            <div className="custom-field-warning-banner-text">
+            <div>
               <strong>Pre-Existing nsjail Field (Imported from Backup):</strong> Execution sandbox is unavailable in Standalone mode. You can inspect and edit configuration, but execution requires promoting to multi-container compose.
             </div>
-          </div>
+          </Callout>
         )}
 
         {/* Starter Presets & 4-Flavor Decision Matrix (when creating new scripted definition) */}

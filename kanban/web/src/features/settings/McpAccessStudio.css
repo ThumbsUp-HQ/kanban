@@ -215,11 +215,11 @@
 .kb-mcp-key-hint {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
-  color: var(--accent-primary, #79c0ff);
-  background-color: var(--bg-surface-raised, #0d1117);
+  color: var(--accent-primary);
+  background-color: var(--surface-well);
   padding: 4px 8px;
   border-radius: 4px;
-  border: 1px solid var(--border-subtle, #30363d);
+  border: 1px solid var(--border-subtle);
 }
 
 .kb-mcp-tier-badge {
@@ -261,7 +261,7 @@
 }
 
 .kb-mcp-status-revoked {
-  color: #8b949e;
+  color: var(--fg-muted);
   text-decoration: line-through;
 }
 
@@ -369,9 +369,9 @@
 }
 
 .kb-mcp-mint-error {
-  background-color: rgba(248, 81, 73, 0.15);
-  border: 1px solid rgba(248, 81, 73, 0.4);
-  color: #f85149;
+  background-color: var(--callout-danger-bg);
+  border: 1px solid var(--callout-danger-border);
+  color: var(--callout-danger-fg);
   border-radius: 6px;
   padding: 10px 14px;
   font-size: 0.8125rem;
@@ -418,14 +418,14 @@
 
 .kb-mcp-form-select optgroup {
   font-weight: 600;
-  color: var(--kb-color-text-secondary, var(--fg-secondary, #8b949e));
-  background-color: var(--bg-surface-raised, #161b22);
+  color: var(--fg-secondary);
+  background-color: var(--surface-well);
 }
 
 .kb-mcp-form-select option {
   font-weight: normal;
-  color: var(--kb-color-text-primary, var(--fg-primary, #f0f6fc));
-  background-color: var(--bg-surface, #0d1117);
+  color: var(--fg-primary);
+  background-color: var(--surface-card);
 }
 
 .kb-mcp-question-num {
@@ -452,12 +452,12 @@
 
 .kb-mcp-key-summary {
   padding: 8px 12px;
-  background-color: var(--bg-surface-raised, #161b22);
-  border: 1px solid var(--border-subtle, #30363d);
+  background-color: var(--surface-well);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   font-size: 0.8125rem;
   line-height: 1.4;
-  color: var(--kb-color-text-primary, var(--fg-primary, #f0f6fc));
+  color: var(--fg-primary);
 }
 
 .kb-mcp-form-actions {
@@ -486,7 +486,7 @@
 
 .kb-mcp-warning-text {
   font-size: 0.8125rem;
-  color: #e3b341;
+  color: var(--callout-warning-fg);
   margin: 0;
   line-height: 1.4;
 }
@@ -507,8 +507,8 @@
   gap: 8px;
   max-height: 160px;
   overflow-y: auto;
-  background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #0d1117));
-  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #30363d));
+  background-color: var(--surface-well);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 10px 12px;
 }
@@ -528,7 +528,7 @@
 }
 
 .kb-mcp-unlimited-pill {
-  color: #e3b341;
+  color: var(--callout-warning-fg);
   font-weight: 500;
 }
 
@@ -545,10 +545,10 @@
 .kb-mcp-pills-group {
   display: inline-flex;
   gap: 6px;
-  background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #161b22));
+  background-color: var(--surface-well);
   padding: 4px;
   border-radius: 8px;
-  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #30363d));
+  border: 1px solid var(--border-subtle);
 }
 
 .kb-mcp-filter-pill {

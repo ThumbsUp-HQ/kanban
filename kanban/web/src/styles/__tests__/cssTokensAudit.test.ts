@@ -245,6 +245,12 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
       'features/settings/WorkspaceSettingsPage.tsx',
       'features/settings/ProjectSettingsPage.tsx',
       'components/emoji/SingleEmojiPicker.tsx',
+      'components/ui/Callout.tsx',
+      'components/ui/ExampleSnippet.tsx',
+      'dev/TokenStory.tsx',
+      'features/admin-auth/AuthStudioPage.tsx',
+      'features/workflows/DefaultWorkflowHooksStudio.tsx',
+      'features/standalone/StandaloneStatusPanel.tsx',
     ]) {
       const tsx = fs.readFileSync(path.join(SRC_DIR, relTsx), 'utf8');
       expect(tsx, `${relTsx} must not contain CSP-violating inline style={{}}`).not.toContain(

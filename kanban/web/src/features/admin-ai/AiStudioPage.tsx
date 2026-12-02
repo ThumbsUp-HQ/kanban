@@ -2,6 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, useEffect, useCallback, useRef, type JSX } from 'react';
+import { Callout } from '../../components/ui/Callout';
 import {
   fetchAiProviders,
   disableAiProvider,
@@ -325,15 +326,14 @@ export function AiStudioPage({
       </div>
 
       {airGapMode && (
-        <div className="kb-air-gap-banner" data-testid="air-gap-active-banner">
-          <span className="kb-air-gap-banner-icon" aria-hidden="true">
-            🛡️
-          </span>
-          <div className="kb-air-gap-banner-content">
-            <strong>Enterprise Air-Gap Mode Active</strong>
-            Cloud AI providers (OpenAI, Gemini) are blocked by enterprise security policy. Only local zero-egress runtimes (Ollama) are authorized for completions.
-          </div>
-        </div>
+        <Callout
+          variant="warning"
+          compact
+          title="Enterprise Air-Gap Mode Active"
+          testId="air-gap-active-banner"
+        >
+          Cloud AI providers (OpenAI, Gemini) are blocked by enterprise security policy. Only local zero-egress runtimes (Ollama) are authorized for completions.
+        </Callout>
       )}
 
       {error && (

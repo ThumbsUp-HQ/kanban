@@ -785,8 +785,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       const themeCssPath = path.resolve(__dirname, '../../../styles/theme.css');
       const themeCss = fs.readFileSync(themeCssPath, 'utf8');
 
-      // Light theme: --badge-fg: #2563eb; Dark theme: --badge-fg: #93c5fd;
-      expect(themeCss).toContain('--badge-fg: #2563eb;');
+      // Light theme: --badge-fg: #1d4ed8; Dark theme: --badge-fg: #93c5fd;
+      expect(themeCss).toContain('--badge-fg: #1d4ed8;');
       expect(themeCss).toContain('--badge-fg: #93c5fd;');
 
       // Luminance & contrast check:

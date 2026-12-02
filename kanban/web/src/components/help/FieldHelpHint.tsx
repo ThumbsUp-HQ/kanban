@@ -13,7 +13,17 @@ import { defaultHintController, type HintController } from '../emoji/hintTiming'
 import { HintPortal } from '../emoji/HintPortal';
 import { positionHint } from '../emoji/positionHint';
 import { useOptionalShellPanels } from '../../app/shellPanels';
+import { ExampleSnippet } from '../ui/ExampleSnippet';
 import './FieldHelpHint.css';
+
+function isSafeDocHref(href: string | undefined): href is string {
+  if (!href) return false;
+  const trimmed = href.trim();
+  if (trimmed.startsWith('/')) {
+    return !trimmed.startsWith('//') && !trimmed.startsWith('/\\');
+  }
+  return trimmed.startsWith('https://');
+}
 
 export interface FieldHelpValueItem {
   label: string;
@@ -388,6 +398,11 @@ export function FieldHelpHint({
     }
   };
 
+  const isStringList =
+    Array.isArray(validValues) && validValues.every((v) => typeof v === 'string');
+
+  const safeDocHref = isSafeDocHref(docHref) ? docHref.trim() : undefined;
+
   // Normalize validValues into array
   const normalizedValues: FieldHelpValueItem[] = React.useMemo(() => {
     if (!validValues) return [];
@@ -403,14 +418,14 @@ export function FieldHelpHint({
   }, [validValues]);
 
   const handleDocLinkClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
-    if (shellPanels && docHref) {
+    if (shellPanels && safeDocHref) {
       e.preventDefault();
       suppressNextFocusRef.current = true;
       triggerRef.current?.setAttribute('data-kb-suppress-focus', 'true');
       triggerRef.current?.focus();
       suppressNextFocusRef.current = true;
       ctrl.close(popupId);
-      shellPanels.openPanel('help', { href: docHref, title });
+      shellPanels.openPanel('help', { href: safeDocHref, title });
     }
   };
 
@@ -484,21 +499,29 @@ export function FieldHelpHint({
             {normalizedValues.length > 0 && (
               <div className="field-help-hint-values">
                 <span className="field-help-hint-subhead">Valid Values:</span>
-                <dl className="field-help-hint-dl">
-                  {normalizedValues.map((v, i) => (
-                    <React.Fragment key={v.label || String(i)}>
-                      <dt className="field-help-hint-dt">{v.label}</dt>
-                      <dd className="field-help-hint-dd">{v.description}</dd>
-                    </React.Fragment>
-                  ))}
-                </dl>
+                {isStringList ? (
+                  <ul className="field-help-hint-ul">
+                    {normalizedValues.map((v, i) => (
+                      <li key={v.label || String(i)}>{v.label}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <dl className="field-help-hint-dl">
+                    {normalizedValues.map((v, i) => (
+                      <React.Fragment key={v.label || String(i)}>
+                        <dt className="field-help-hint-dt">{v.label}</dt>
+                        <dd className="field-help-hint-dd">{v.description}</dd>
+                      </React.Fragment>
+                    ))}
+                  </dl>
+                )}
               </div>
             )}
 
             {example && (
               <div className="field-help-hint-example">
                 <span className="field-help-hint-subhead">Example:</span>
-                <code className="field-help-hint-code">{example}</code>
+                <ExampleSnippet value={example} />
               </div>
             )}
 
@@ -511,18 +534,20 @@ export function FieldHelpHint({
               </div>
             )}
 
-            <div className="field-help-hint-footer">
-              <a
-                className="field-help-hint-link"
-                href={docHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid={testId ? `${testId}-doc-link` : 'field-help-doc-link'}
-                onClick={handleDocLinkClick}
-              >
-                More info -&gt;
-              </a>
-            </div>
+            {safeDocHref && (
+              <div className="field-help-hint-footer">
+                <a
+                  className="field-help-hint-link"
+                  href={safeDocHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid={testId ? `${testId}-doc-link` : 'field-help-doc-link'}
+                  onClick={handleDocLinkClick}
+                >
+                  More info -&gt;
+                </a>
+              </div>
+            )}
           </div>
         </HintPortal>
       )}
