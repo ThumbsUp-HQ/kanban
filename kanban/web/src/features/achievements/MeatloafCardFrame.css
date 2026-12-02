@@ -1,224 +1,233 @@
 /* Chamfered Tech-Bracket Frame for Meatloaf Achievement Cards (KAN-258 / KAN-591) */
 
 .meatloaf-card {
-  --meatloaf-rarity-color: #E09F3E;
-  --meatloaf-matte-bg: #f3ede0;
-  --meatloaf-matte-border: #d9ceb8;
-  --meatloaf-matte-shadow: rgba(17, 24, 39, 0.08);
-  --meatloaf-viewport-bg: #e7dfd0;
-  --meatloaf-nameplate-bg: #151821;
-  --meatloaf-nameplate-fg: #f9fafb;
-  --meatloaf-chamfer: 14px;
-  --meatloaf-frame-pad: 12px;
-  --meatloaf-bracket-size: 14px;
-  --meatloaf-bracket-thickness: 2.5px;
-  --meatloaf-reticle-len: 12px;
-  --meatloaf-card-width: 240px;
-  --meatloaf-nameplate-size: 0.75rem;
-  --meatloaf-nameplate-pad: 5px 14px;
-
   position: relative;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   width: 100%;
-  max-width: var(--meatloaf-card-width);
+  max-width: 240px;
   margin: 0;
   padding-bottom: 12px;
   box-sizing: border-box;
 }
 
-[data-theme="dark"] .meatloaf-card {
-  --meatloaf-matte-bg: #1d1b18;
-  --meatloaf-matte-border: #38332c;
-  --meatloaf-matte-shadow: rgba(0, 0, 0, 0.35);
-  --meatloaf-viewport-bg: #12110f;
-  --meatloaf-nameplate-bg: #0e1017;
-  --meatloaf-nameplate-fg: #f9fafb;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .meatloaf-card {
-    --meatloaf-matte-bg: #1d1b18;
-    --meatloaf-matte-border: #38332c;
-    --meatloaf-matte-shadow: rgba(0, 0, 0, 0.35);
-    --meatloaf-viewport-bg: #12110f;
-    --meatloaf-nameplate-bg: #0e1017;
-    --meatloaf-nameplate-fg: #f9fafb;
-  }
-}
-
-/* Rarity Modifiers */
-.meatloaf-card--common {
-  --meatloaf-rarity-color: #E09F3E;
-}
-
-.meatloaf-card--silver {
-  --meatloaf-rarity-color: #B8C4CC;
-}
-
-.meatloaf-card--gold {
-  --meatloaf-rarity-color: #F2B705;
-}
-
-.meatloaf-card--epic {
-  --meatloaf-rarity-color: #2EAE6D;
-}
-
-.meatloaf-card--legendary {
-  --meatloaf-rarity-color: #8A4FFF;
-}
-
-/* Size Variants */
 .meatloaf-card--sm {
-  --meatloaf-card-width: 148px;
-  --meatloaf-chamfer: 10px;
-  --meatloaf-frame-pad: 8px;
-  --meatloaf-bracket-size: 10px;
-  --meatloaf-bracket-thickness: 2px;
-  --meatloaf-reticle-len: 8px;
-  --meatloaf-nameplate-size: 0.625rem;
-  --meatloaf-nameplate-pad: 3px 10px;
+  max-width: 148px;
 }
 
 .meatloaf-card--md {
-  --meatloaf-card-width: 240px;
-  --meatloaf-chamfer: 14px;
-  --meatloaf-frame-pad: 12px;
-  --meatloaf-bracket-size: 14px;
-  --meatloaf-bracket-thickness: 2.5px;
-  --meatloaf-reticle-len: 12px;
-  --meatloaf-nameplate-size: 0.75rem;
-  --meatloaf-nameplate-pad: 5px 14px;
+  max-width: 240px;
 }
 
 .meatloaf-card--lg {
-  --meatloaf-card-width: 340px;
-  --meatloaf-chamfer: 18px;
-  --meatloaf-frame-pad: 16px;
-  --meatloaf-bracket-size: 18px;
-  --meatloaf-bracket-thickness: 3px;
-  --meatloaf-reticle-len: 16px;
-  --meatloaf-nameplate-size: 0.8125rem;
-  --meatloaf-nameplate-pad: 6px 18px;
+  max-width: 340px;
+}
+
+.meatloaf-card--has-tooltip:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 4px;
+  border-radius: 12px;
 }
 
 /* Warm Matte Frame Enclosure */
 .meatloaf-card__frame {
   position: relative;
   width: 100%;
-  padding: var(--meatloaf-frame-pad);
-  background: var(--meatloaf-matte-bg);
-  border: 1.5px solid var(--meatloaf-matte-border);
+  padding: 12px;
+  background: #f3ede0;
+  border: 2.5px solid #E09F3E;
   border-radius: 10px;
-  box-shadow:
-    0 2px 10px var(--meatloaf-matte-shadow),
-    inset 0 0 0 1px color-mix(in srgb, var(--meatloaf-rarity-color) 28%, transparent);
+  box-shadow: 0 2px 10px rgba(17, 24, 39, 0.08);
   transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
-.meatloaf-card:hover .meatloaf-card__frame {
-  border-color: var(--meatloaf-rarity-color);
-  box-shadow:
-    0 6px 18px color-mix(in srgb, var(--meatloaf-rarity-color) 26%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--meatloaf-rarity-color) 55%, transparent);
+.meatloaf-card--sm .meatloaf-card__frame {
+  padding: 8px;
+}
+
+.meatloaf-card--lg .meatloaf-card__frame {
+  padding: 16px;
+}
+
+[data-theme="dark"] .meatloaf-card__frame {
+  background: #1d1b18;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .meatloaf-card__frame {
+    background: #1d1b18;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  }
 }
 
 /* Four Symmetrical L-Shaped Corner Rail Brackets */
 .meatloaf-card__bracket {
   position: absolute;
-  width: var(--meatloaf-bracket-size);
-  height: var(--meatloaf-bracket-size);
-  border-color: var(--meatloaf-rarity-color);
+  width: 14px;
+  height: 14px;
+  border-color: #E09F3E;
   border-style: solid;
   border-width: 0;
   pointer-events: none;
   z-index: 3;
 }
 
+.meatloaf-card--sm .meatloaf-card__bracket {
+  width: 10px;
+  height: 10px;
+}
+
+.meatloaf-card--lg .meatloaf-card__bracket {
+  width: 18px;
+  height: 18px;
+}
+
 .meatloaf-card__bracket--tl {
   top: 4px;
   left: 4px;
-  border-top-width: var(--meatloaf-bracket-thickness);
-  border-left-width: var(--meatloaf-bracket-thickness);
+  border-top-width: 2.5px;
+  border-left-width: 2.5px;
 }
 
 .meatloaf-card__bracket--tr {
   top: 4px;
   right: 4px;
-  border-top-width: var(--meatloaf-bracket-thickness);
-  border-right-width: var(--meatloaf-bracket-thickness);
+  border-top-width: 2.5px;
+  border-right-width: 2.5px;
 }
 
 .meatloaf-card__bracket--bl {
   bottom: 4px;
   left: 4px;
-  border-bottom-width: var(--meatloaf-bracket-thickness);
-  border-left-width: var(--meatloaf-bracket-thickness);
+  border-bottom-width: 2.5px;
+  border-left-width: 2.5px;
 }
 
 .meatloaf-card__bracket--br {
   bottom: 4px;
   right: 4px;
-  border-bottom-width: var(--meatloaf-bracket-thickness);
-  border-right-width: var(--meatloaf-bracket-thickness);
+  border-bottom-width: 2.5px;
+  border-right-width: 2.5px;
+}
+
+.meatloaf-card--sm .meatloaf-card__bracket--tl {
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+
+.meatloaf-card--sm .meatloaf-card__bracket--tr {
+  border-top-width: 2px;
+  border-right-width: 2px;
+}
+
+.meatloaf-card--sm .meatloaf-card__bracket--bl {
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+}
+
+.meatloaf-card--sm .meatloaf-card__bracket--br {
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+}
+
+.meatloaf-card--lg .meatloaf-card__bracket--tl {
+  border-top-width: 3px;
+  border-left-width: 3px;
+}
+
+.meatloaf-card--lg .meatloaf-card__bracket--tr {
+  border-top-width: 3px;
+  border-right-width: 3px;
+}
+
+.meatloaf-card--lg .meatloaf-card__bracket--bl {
+  border-bottom-width: 3px;
+  border-left-width: 3px;
+}
+
+.meatloaf-card--lg .meatloaf-card__bracket--br {
+  border-bottom-width: 3px;
+  border-right-width: 3px;
 }
 
 /* Outer Reticle Ticks */
 .meatloaf-card__reticle {
   position: absolute;
-  background: var(--meatloaf-rarity-color);
-  opacity: 0.78;
+  background: #E09F3E;
+  opacity: 0.85;
   pointer-events: none;
   z-index: 3;
 }
 
 .meatloaf-card__reticle--top {
-  top: -4px;
+  top: -5px;
   left: 50%;
-  width: var(--meatloaf-reticle-len);
+  width: 12px;
   height: 2px;
   transform: translateX(-50%);
 }
 
 .meatloaf-card__reticle--bottom {
-  bottom: -4px;
+  bottom: -5px;
   left: 50%;
-  width: var(--meatloaf-reticle-len);
+  width: 12px;
   height: 2px;
   transform: translateX(-50%);
 }
 
 .meatloaf-card__reticle--left {
-  left: -4px;
+  left: -5px;
   top: 50%;
   width: 2px;
-  height: var(--meatloaf-reticle-len);
+  height: 12px;
   transform: translateY(-50%);
 }
 
 .meatloaf-card__reticle--right {
-  right: -4px;
+  right: -5px;
   top: 50%;
   width: 2px;
-  height: var(--meatloaf-reticle-len);
+  height: 12px;
   transform: translateY(-50%);
+}
+
+.meatloaf-card--sm .meatloaf-card__reticle--top,
+.meatloaf-card--sm .meatloaf-card__reticle--bottom {
+  width: 8px;
+}
+
+.meatloaf-card--sm .meatloaf-card__reticle--left,
+.meatloaf-card--sm .meatloaf-card__reticle--right {
+  height: 8px;
+}
+
+.meatloaf-card--lg .meatloaf-card__reticle--top,
+.meatloaf-card--lg .meatloaf-card__reticle--bottom {
+  width: 16px;
+}
+
+.meatloaf-card--lg .meatloaf-card__reticle--left,
+.meatloaf-card--lg .meatloaf-card__reticle--right {
+  height: 16px;
 }
 
 /* 1:1 Illustration Window with 45-Degree Chamfered Top Corners */
 .meatloaf-card__viewport-bezel {
   position: relative;
   width: 100%;
-  padding: 2px;
-  background: var(--meatloaf-rarity-color);
-  clip-path: polygon(
-    var(--meatloaf-chamfer) 0,
-    calc(100% - var(--meatloaf-chamfer)) 0,
-    100% var(--meatloaf-chamfer),
-    100% 100%,
-    0 100%,
-    0 var(--meatloaf-chamfer)
-  );
+  padding: 3px;
+  background: #E09F3E;
+  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%, 0 14px);
+}
+
+.meatloaf-card--sm .meatloaf-card__viewport-bezel {
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%, 0 10px);
+}
+
+.meatloaf-card--lg .meatloaf-card__viewport-bezel {
+  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%, 0 18px);
 }
 
 .meatloaf-card__viewport {
@@ -226,15 +235,26 @@
   width: 100%;
   aspect-ratio: 1 / 1;
   overflow: hidden;
-  background: var(--meatloaf-viewport-bg);
-  clip-path: polygon(
-    calc(var(--meatloaf-chamfer) - 1px) 0,
-    calc(100% - var(--meatloaf-chamfer) + 1px) 0,
-    100% calc(var(--meatloaf-chamfer) - 1px),
-    100% 100%,
-    0 100%,
-    0 calc(var(--meatloaf-chamfer) - 1px)
-  );
+  background: #e7dfd0;
+  clip-path: polygon(13px 0, calc(100% - 13px) 0, 100% 13px, 100% 100%, 0 100%, 0 13px);
+}
+
+.meatloaf-card--sm .meatloaf-card__viewport {
+  clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%, 0 9px);
+}
+
+.meatloaf-card--lg .meatloaf-card__viewport {
+  clip-path: polygon(17px 0, calc(100% - 17px) 0, 100% 17px, 100% 100%, 0 100%, 0 17px);
+}
+
+[data-theme="dark"] .meatloaf-card__viewport {
+  background: #12110f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .meatloaf-card__viewport {
+    background: #12110f;
+  }
 }
 
 .meatloaf-card__image {
@@ -271,7 +291,7 @@
   width: 44px;
   height: 44px;
   border-radius: 9999px;
-  border: 2px solid var(--meatloaf-rarity-color);
+  border: 2px solid #E09F3E;
   background: rgba(15, 17, 21, 0.85);
   color: #f9fafb;
   font-family: var(--font-sans);
@@ -323,13 +343,13 @@
   z-index: 4;
   margin: -14px auto 0;
   max-width: calc(100% - 16px);
-  padding: var(--meatloaf-nameplate-pad);
+  padding: 5px 14px;
   border-radius: 9999px;
-  border: 1.5px solid var(--meatloaf-rarity-color);
-  background: var(--meatloaf-nameplate-bg);
-  color: var(--meatloaf-nameplate-fg);
+  border: 2px solid #E09F3E;
+  background: #151821;
+  color: #f9fafb;
   font-family: var(--font-sans);
-  font-size: var(--meatloaf-nameplate-size);
+  font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: 0.06em;
@@ -341,9 +361,214 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
 }
 
+.meatloaf-card--sm .meatloaf-card__nameplate {
+  padding: 3px 10px;
+  font-size: 0.625rem;
+}
+
+.meatloaf-card--lg .meatloaf-card__nameplate {
+  padding: 6px 18px;
+  font-size: 0.8125rem;
+}
+
+[data-theme="dark"] .meatloaf-card__nameplate {
+  background: #0e1017;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .meatloaf-card__nameplate {
+    background: #0e1017;
+  }
+}
+
+/* Accessible Hover / Focus-Within Cumulative Tier Tooltip */
+.meatloaf-card__tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translate(-50%, 4px);
+  width: max-content;
+  max-width: 280px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1.5px solid #E09F3E;
+  background: #151821;
+  color: #f9fafb;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  text-align: left;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 20;
+  transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
+}
+
+.meatloaf-card:hover .meatloaf-card__tooltip,
+.meatloaf-card:focus-within .meatloaf-card__tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.meatloaf-card__tooltip-row + .meatloaf-card__tooltip-row {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.meatloaf-card__tooltip-label {
+  font-weight: 700;
+  color: #E09F3E;
+}
+
+.meatloaf-card__tooltip-row--previous .meatloaf-card__tooltip-text {
+  color: #cbd5e1;
+}
+
+/* 5 Rarity Tier Border & Accent Color Modifiers */
+
+/* Common: Warm Amber (#E09F3E) */
+.meatloaf-card--common .meatloaf-card__frame,
+.meatloaf-card--common .meatloaf-card__bracket,
+.meatloaf-card--common .meatloaf-card__secret-glyph,
+.meatloaf-card--common .meatloaf-card__nameplate,
+.meatloaf-card--common .meatloaf-card__tooltip {
+  border-color: #E09F3E;
+}
+
+.meatloaf-card--common .meatloaf-card__reticle,
+.meatloaf-card--common .meatloaf-card__viewport-bezel {
+  background: #E09F3E;
+}
+
+.meatloaf-card--common .meatloaf-card__tooltip-label {
+  color: #E09F3E;
+}
+
+.meatloaf-card--common.meatloaf-card--has-tooltip:focus-visible {
+  outline-color: #E09F3E;
+}
+
+.meatloaf-card--common:hover .meatloaf-card__frame,
+.meatloaf-card--common:focus-within .meatloaf-card__frame {
+  box-shadow: 0 6px 18px rgba(224, 159, 62, 0.34), 0 0 0 1.5px #E09F3E;
+}
+
+/* Silver: Brushed Steel (#B8C4CC) */
+.meatloaf-card--silver .meatloaf-card__frame,
+.meatloaf-card--silver .meatloaf-card__bracket,
+.meatloaf-card--silver .meatloaf-card__secret-glyph,
+.meatloaf-card--silver .meatloaf-card__nameplate,
+.meatloaf-card--silver .meatloaf-card__tooltip {
+  border-color: #B8C4CC;
+}
+
+.meatloaf-card--silver .meatloaf-card__reticle,
+.meatloaf-card--silver .meatloaf-card__viewport-bezel {
+  background: #B8C4CC;
+}
+
+.meatloaf-card--silver .meatloaf-card__tooltip-label {
+  color: #B8C4CC;
+}
+
+.meatloaf-card--silver.meatloaf-card--has-tooltip:focus-visible {
+  outline-color: #B8C4CC;
+}
+
+.meatloaf-card--silver:hover .meatloaf-card__frame,
+.meatloaf-card--silver:focus-within .meatloaf-card__frame {
+  box-shadow: 0 6px 18px rgba(184, 196, 204, 0.34), 0 0 0 1.5px #B8C4CC;
+}
+
+/* Gold: Burnished Gold (#F2B705) */
+.meatloaf-card--gold .meatloaf-card__frame,
+.meatloaf-card--gold .meatloaf-card__bracket,
+.meatloaf-card--gold .meatloaf-card__secret-glyph,
+.meatloaf-card--gold .meatloaf-card__nameplate,
+.meatloaf-card--gold .meatloaf-card__tooltip {
+  border-color: #F2B705;
+}
+
+.meatloaf-card--gold .meatloaf-card__reticle,
+.meatloaf-card--gold .meatloaf-card__viewport-bezel {
+  background: #F2B705;
+}
+
+.meatloaf-card--gold .meatloaf-card__tooltip-label {
+  color: #F2B705;
+}
+
+.meatloaf-card--gold.meatloaf-card--has-tooltip:focus-visible {
+  outline-color: #F2B705;
+}
+
+.meatloaf-card--gold:hover .meatloaf-card__frame,
+.meatloaf-card--gold:focus-within .meatloaf-card__frame {
+  box-shadow: 0 6px 18px rgba(242, 183, 5, 0.34), 0 0 0 1.5px #F2B705;
+}
+
+/* Epic: Circuit Emerald (#2EAE6D) */
+.meatloaf-card--epic .meatloaf-card__frame,
+.meatloaf-card--epic .meatloaf-card__bracket,
+.meatloaf-card--epic .meatloaf-card__secret-glyph,
+.meatloaf-card--epic .meatloaf-card__nameplate,
+.meatloaf-card--epic .meatloaf-card__tooltip {
+  border-color: #2EAE6D;
+}
+
+.meatloaf-card--epic .meatloaf-card__reticle,
+.meatloaf-card--epic .meatloaf-card__viewport-bezel {
+  background: #2EAE6D;
+}
+
+.meatloaf-card--epic .meatloaf-card__tooltip-label {
+  color: #2EAE6D;
+}
+
+.meatloaf-card--epic.meatloaf-card--has-tooltip:focus-visible {
+  outline-color: #2EAE6D;
+}
+
+.meatloaf-card--epic:hover .meatloaf-card__frame,
+.meatloaf-card--epic:focus-within .meatloaf-card__frame {
+  box-shadow: 0 6px 18px rgba(46, 174, 109, 0.34), 0 0 0 1.5px #2EAE6D;
+}
+
+/* Legendary: Royal Amethyst (#8A4FFF) */
+.meatloaf-card--legendary .meatloaf-card__frame,
+.meatloaf-card--legendary .meatloaf-card__bracket,
+.meatloaf-card--legendary .meatloaf-card__secret-glyph,
+.meatloaf-card--legendary .meatloaf-card__nameplate,
+.meatloaf-card--legendary .meatloaf-card__tooltip {
+  border-color: #8A4FFF;
+}
+
+.meatloaf-card--legendary .meatloaf-card__reticle,
+.meatloaf-card--legendary .meatloaf-card__viewport-bezel {
+  background: #8A4FFF;
+}
+
+.meatloaf-card--legendary .meatloaf-card__tooltip-label {
+  color: #8A4FFF;
+}
+
+.meatloaf-card--legendary.meatloaf-card--has-tooltip:focus-visible {
+  outline-color: #8A4FFF;
+}
+
+.meatloaf-card--legendary:hover .meatloaf-card__frame,
+.meatloaf-card--legendary:focus-within .meatloaf-card__frame {
+  box-shadow: 0 6px 20px rgba(138, 79, 255, 0.38), 0 0 0 1.5px #8A4FFF;
+}
+
 /* Reduced Motion Fallback: Static Border, Zero Animations */
 .meatloaf-card--reduced-motion .meatloaf-card__frame,
-.meatloaf-card--reduced-motion .meatloaf-card__foil {
+.meatloaf-card--reduced-motion .meatloaf-card__foil,
+.meatloaf-card--reduced-motion .meatloaf-card__tooltip {
   animation: none !important;
   transition: none !important;
 }
@@ -354,7 +579,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .meatloaf-card__frame,
-  .meatloaf-card__foil {
+  .meatloaf-card__foil,
+  .meatloaf-card__tooltip {
     animation: none !important;
     transition: none !important;
   }

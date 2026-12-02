@@ -105,6 +105,16 @@ def test_catalog_counts_and_uniqueness() -> None:
         assert tuple(t.rarity for t in tiers) == ALLOWED_RARITIES
         assert [t.threshold_value for t in tiers] == sorted(t.threshold_value for t in tiers)
 
+    boop = next(entry for entry in single_entries if entry.slug == "meatloaf_boop")
+    assert boop.description == (
+        "Boop Meatloaf 5 times within 10 seconds or 20 times within 1 minute "
+        "in the Profile Trophy Yard"
+    )
+    assert boop.criteria_rule["windows"] == [
+        {"count": 5, "seconds": 10},
+        {"count": 20, "seconds": 60},
+    ]
+
 
 def test_catalog_parity_with_external_manifest_when_available() -> None:
     """Verify metric keys, card WebP filenames, and titles align with curated MANIFEST.json."""

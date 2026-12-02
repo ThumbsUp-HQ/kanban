@@ -1,8 +1,13 @@
-import React, { useEffect, useState, type JSX } from 'react';
+import React, { useEffect, useId, useState, type JSX } from 'react';
 import './MeatloafCardFrame.css';
 
 export type MeatloafRarity = 'common' | 'silver' | 'gold' | 'epic' | 'legendary';
 export type MeatloafCardSize = 'sm' | 'md' | 'lg';
+
+export interface MeatloafHoverDetails {
+  currentEarnedText: string;
+  previousEarnedText?: string | null;
+}
 
 export interface MeatloafCardFrameProps {
   rarity: MeatloafRarity;
@@ -12,6 +17,7 @@ export interface MeatloafCardFrameProps {
   secretLocked?: boolean;
   size?: MeatloafCardSize;
   className?: string;
+  hoverDetails?: MeatloafHoverDetails;
 }
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
@@ -21,6 +27,16 @@ function readReducedMotionPreference(): boolean {
     return false;
   }
   return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+function buildNativeTitle(hoverDetails?: MeatloafHoverDetails): string | undefined {
+  if (!hoverDetails) {
+    return undefined;
+  }
+  if (hoverDetails.previousEarnedText) {
+    return `Current Tier: ${hoverDetails.currentEarnedText} | Previous Tier: ${hoverDetails.previousEarnedText}`;
+  }
+  return `Current Tier: ${hoverDetails.currentEarnedText}`;
 }
 
 /**
@@ -35,7 +51,9 @@ export function MeatloafCardFrame({
   secretLocked = false,
   size = 'md',
   className,
+  hoverDetails,
 }: MeatloafCardFrameProps): JSX.Element {
+  const tooltipId = useId();
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
     readReducedMotionPreference,
   );
@@ -65,10 +83,13 @@ export function MeatloafCardFrame({
     `meatloaf-card--${size}`,
     secretLocked ? 'meatloaf-card--secret-locked' : '',
     prefersReducedMotion ? 'meatloaf-card--reduced-motion' : '',
+    hoverDetails ? 'meatloaf-card--has-tooltip' : '',
     className ?? '',
   ]
     .filter(Boolean)
     .join(' ');
+
+  const nativeTitle = buildNativeTitle(hoverDetails);
 
   return (
     <figure
@@ -76,6 +97,9 @@ export function MeatloafCardFrame({
       data-rarity={rarity}
       data-size={size}
       data-secret-locked={secretLocked ? 'true' : 'false'}
+      title={nativeTitle}
+      tabIndex={hoverDetails ? 0 : undefined}
+      aria-describedby={hoverDetails ? tooltipId : undefined}
     >
       <div className="meatloaf-card__frame">
         <span
@@ -134,6 +158,30 @@ export function MeatloafCardFrame({
       </div>
 
       <figcaption className="meatloaf-card__nameplate">{caption}</figcaption>
+
+      {hoverDetails && (
+        <div
+          id={tooltipId}
+          role="tooltip"
+          className="meatloaf-card__tooltip"
+          data-testid="meatloaf-hover-tooltip"
+        >
+          <div className="meatloaf-card__tooltip-row">
+            <span className="meatloaf-card__tooltip-label">Current Tier:</span>{' '}
+            <span className="meatloaf-card__tooltip-text">
+              {hoverDetails.currentEarnedText}
+            </span>
+          </div>
+          {hoverDetails.previousEarnedText && (
+            <div className="meatloaf-card__tooltip-row meatloaf-card__tooltip-row--previous">
+              <span className="meatloaf-card__tooltip-label">Previous Tier:</span>{' '}
+              <span className="meatloaf-card__tooltip-text">
+                {hoverDetails.previousEarnedText}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </figure>
   );
 }
