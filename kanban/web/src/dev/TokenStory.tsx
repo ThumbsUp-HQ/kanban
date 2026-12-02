@@ -1,5 +1,7 @@
 import React, { useRef } from 'react';
 import { useTheme, type Theme } from '../theme/ThemeProvider';
+import { Callout } from '../components/ui/Callout';
+import { ExampleSnippet } from '../components/ui/ExampleSnippet';
 import './TokenStory.css';
 
 export const S61_TOKENS = [
@@ -171,7 +173,7 @@ export function TokenStory(): React.JSX.Element {
 
         {/* Sample Card */}
         <div className="ruler-sample-card" data-testid="ruler-sample-card">
-          <div style={{ fontWeight: 600, marginBottom: '8px' }}>Sample Card (--card-pad)</div>
+          <div className="token-story-card-title">Sample Card (--card-pad)</div>
           <div>Padding: 16px vertical, 18px horizontal</div>
         </div>
 
@@ -184,17 +186,17 @@ export function TokenStory(): React.JSX.Element {
         {/* Lanes with Gutter */}
         <div className="ruler-lane-container" data-testid="ruler-lane-container">
           <div className="ruler-lane" data-testid="ruler-lane-1">
-            <div style={{ fontWeight: 600 }}>Lane 1 (--board-col-w: 324px)</div>
-            <p style={{ fontSize: '0.875rem' }}>Gutter to Lane 2 is --board-col-gap: 20px.</p>
+            <div className="token-story-lane-title">Lane 1 (--board-col-w: 324px)</div>
+            <p className="token-story-lane-desc">Gutter to Lane 2 is --board-col-gap: 20px.</p>
           </div>
           <div className="ruler-lane" data-testid="ruler-lane-2">
-            <div style={{ fontWeight: 600 }}>Lane 2 (--board-col-w: 324px)</div>
-            <p style={{ fontSize: '0.875rem' }}>Spacious column width ensures breathable cards.</p>
+            <div className="token-story-lane-title">Lane 2 (--board-col-w: 324px)</div>
+            <p className="token-story-lane-desc">Spacious column width ensures breathable cards.</p>
           </div>
         </div>
 
         {/* List Row & Property Row */}
-        <div style={{ marginTop: '20px' }}>
+        <div className="token-story-rows-wrap">
           <div className="ruler-list-row" data-testid="ruler-list-row">
             List Row Height (--list-row-h: 46px)
           </div>
@@ -208,23 +210,23 @@ export function TokenStory(): React.JSX.Element {
       <section className="token-section" data-testid="color-swatches">
         <h2>3. Semantic Palette & Contrast Ratios</h2>
 
-        <h3 style={{ marginTop: '12px', marginBottom: '8px' }}>6 Sticky Palette Colors (S8.1)</h3>
+        <h3 className="token-story-subhead-sm">6 Sticky Palette Colors (S8.1)</h3>
         <div className="sticky-swatches-container" data-testid="sticky-swatches-container">
           {STICKY_COLORS.map((sticky) => (
             <div
               key={sticky.varName}
               className="sticky-swatch-item"
-              style={{ backgroundColor: `var(${sticky.varName})` }}
+              data-swatch={sticky.varName}
             >
-              <div style={{ fontWeight: 600, color: 'var(--fg-primary)' }}>{sticky.name}</div>
-              <code style={{ fontSize: '0.625rem', color: 'var(--fg-secondary)' }}>
+              <div className="sticky-swatch-name">{sticky.name}</div>
+              <code className="sticky-swatch-var">
                 {sticky.varName}
               </code>
             </div>
           ))}
         </div>
 
-        <h3 style={{ marginTop: '16px', marginBottom: '8px' }}>Semantic Theme Colors</h3>
+        <h3 className="token-story-subhead-md">Semantic Theme Colors</h3>
         <div className="swatches-grid" data-testid="semantic-swatches-container">
           {SEMANTIC_COLORS.map((col) => (
             <div
@@ -234,13 +236,13 @@ export function TokenStory(): React.JSX.Element {
             >
               <div
                 className="swatch-preview"
-                style={{ backgroundColor: `var(${col.varName})` }}
+                data-swatch={col.varName}
               />
               <div className="swatch-info">
                 <div>
                   <code>{col.varName}</code>
                 </div>
-                <div style={{ color: 'var(--fg-secondary)', fontSize: '0.75rem' }}>
+                <div className="swatch-label-meta">
                   {col.label} {col.ratioDesc && `(${col.ratioDesc})`}
                 </div>
               </div>
@@ -257,6 +259,75 @@ export function TokenStory(): React.JSX.Element {
           Body text defaults to 15px with a 26px line height, providing editorial breathing room
           while issue keys like <span className="typography-mono-key" data-testid="typography-mono-key">KAN-142</span> use JetBrains Mono tabular numerals.
         </p>
+
+        <div className="typography-scale-stack" data-testid="typography-scale-tokens">
+          <div className="type-sample-page-title">Page Title (--type-page-title)</div>
+          <div className="type-sample-section-title">Section Title (--type-section-title)</div>
+          <div className="type-sample-overline">Overline Header (--type-overline)</div>
+          <div className="type-sample-field-label">Field Label (--type-field-label)</div>
+          <div className="type-sample-helper">Helper text (--type-helper)</div>
+          <code className="type-sample-code-chip">Code chip (--type-code-chip)</code>
+        </div>
+      </section>
+
+      {/* (f) 4-Tier Surface Hierarchy */}
+      <section className="token-section" data-testid="surface-tiers-showcase">
+        <h2>5. 4-Tier Surface Hierarchy</h2>
+        <div className="surface-tiers-grid">
+          <div className="surface-tier-card surface-tier-card--canvas">
+            <strong>Tier 0: Canvas</strong>
+            <code>--surface-canvas</code>
+          </div>
+          <div className="surface-tier-card surface-tier-card--card">
+            <strong>Tier 1: Card</strong>
+            <code>--surface-card</code>
+          </div>
+          <div className="surface-tier-card surface-tier-card--well">
+            <strong>Tier 2: Well</strong>
+            <code>--surface-well</code>
+          </div>
+          <div className="surface-tier-card surface-tier-card--overlay">
+            <strong>Tier 3: Overlay</strong>
+            <code>--surface-overlay</code>
+          </div>
+        </div>
+      </section>
+
+      {/* (g) Semantic Callouts & ExampleSnippets */}
+      <section className="token-section" data-testid="callouts-showcase">
+        <h2>6. Semantic Callouts & Example Snippets</h2>
+        <div className="callouts-showcase-stack">
+          <Callout variant="info" title="Note (info)" testId="showcase-callout-info">
+            Informational guidance on --callout-info-bg.
+          </Callout>
+          <Callout variant="tip" title="Tip (tip)" testId="showcase-callout-tip">
+            Helpful shortcut or best practice on --callout-tip-bg.
+          </Callout>
+          <Callout variant="important" title="Important (important)" testId="showcase-callout-important">
+            Key architectural requirement on --callout-important-bg.
+          </Callout>
+          <Callout variant="warning" title="Warning (warning)" testId="showcase-callout-warning">
+            Non-blocking caution on --callout-warning-bg.
+          </Callout>
+          <Callout
+            variant="danger"
+            title="Caution (danger, collapsible)"
+            collapsible
+            defaultOpen={true}
+            testId="showcase-callout-danger"
+          >
+            Destructive or security-critical warning on --callout-danger-bg.
+          </Callout>
+          <ExampleSnippet
+            label="CLI Example:"
+            value="uv run kanban-ctl db check-migrations"
+            copyable
+            testId="showcase-example-snippet"
+          />
+          <div>
+            Inline example: <ExampleSnippet inline label="Try:" value="KAN-596" />
+          </div>
+        </div>
       </section>
     </div>
   );

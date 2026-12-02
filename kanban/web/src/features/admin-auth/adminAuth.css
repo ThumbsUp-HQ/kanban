@@ -1292,3 +1292,29 @@
   border-color: var(--bg-danger-hover, #b91c1c);
 }
 
+.auth-modal-title--danger {
+  color: var(--text-danger);
+}
+
+.auth-modal-paragraph {
+  margin-bottom: 12px;
+}
+
+.auth-break-glass-safeguards {
+  margin-bottom: 16px;
+}
+
+.auth-break-glass-safeguards__list {
+  font-size: 0.8rem;
+  padding-left: 18px;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.auth-modal-footer--end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+

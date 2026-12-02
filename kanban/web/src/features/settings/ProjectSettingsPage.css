@@ -245,10 +245,10 @@
 
 .kb-add-member-form {
   padding: 1rem;
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
-  border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
+  background: var(--surface-well);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
+  color: var(--fg-primary);
 }
 
 .kb-add-member-form h3 {

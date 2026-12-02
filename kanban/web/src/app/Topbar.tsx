@@ -503,16 +503,16 @@ export function Topbar({
                 })}
               </div>
 
-              <div className="kb-avatar-menu-divider" />
+              <div className="kb-menu-divider" />
 
-              <div className="kb-theme-menu-title">Settings & Admin</div>
+              <div className="kb-theme-menu-title">Account</div>
               <div className="kb-avatar-menu-list">
                 {/* Personal Settings Studio (KANBA-187) */}
                 <Link
                   to="/settings/profile"
                   role="menuitem"
                   data-testid="topbar-personal-settings-link"
-                  className="kb-theme-radio kb-avatar-menu-link"
+                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                   onClick={() => {
                     setAvatarMenuOpen(false);
                   }}
@@ -536,7 +536,7 @@ export function Topbar({
                   to="/settings/mcp"
                   role="menuitem"
                   data-testid="topbar-mcp-studio-link"
-                  className="kb-theme-radio kb-avatar-menu-link"
+                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                   onClick={() => {
                     setAvatarMenuOpen(false);
                   }}
@@ -548,33 +548,37 @@ export function Topbar({
                     MCP Keys & OAuth Apps
                   </span>
                 </Link>
+              </div>
 
-                {isWorkspaceAdmin && (
-                  <Link
-                    to="/workspaces/settings"
-                    role="menuitem"
-                    data-testid="topbar-workspace-settings-link"
-                    className="kb-theme-radio kb-avatar-menu-link"
-                    onClick={() => {
-                      setAvatarMenuOpen(false);
-                    }}
-                  >
-                    <span>
-                      <span aria-hidden="true" className="kb-avatar-menu-icon">
-                        🏢
-                      </span>
-                      Workspace Settings
-                    </span>
-                  </Link>
-                )}
+              {(isWorkspaceAdmin || isServerAdmin) && (
+                <>
+                  <div className="kb-menu-divider" />
+                  <div className="kb-theme-menu-title">Workspace</div>
+                  <div className="kb-avatar-menu-list">
+                    {isWorkspaceAdmin && (
+                      <Link
+                        to="/workspaces/settings"
+                        role="menuitem"
+                        data-testid="topbar-workspace-settings-link"
+                        className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                        onClick={() => {
+                          setAvatarMenuOpen(false);
+                        }}
+                      >
+                        <span>
+                          <span aria-hidden="true" className="kb-avatar-menu-icon">
+                            🏢
+                          </span>
+                          Workspace Settings
+                        </span>
+                      </Link>
+                    )}
 
-                {(isWorkspaceAdmin || isServerAdmin) && (
-                  <>
                     <Link
                       to="/admin/diagnostics"
                       role="menuitem"
                       data-testid="topbar-link-auditor-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -591,7 +595,7 @@ export function Topbar({
                       to="/workspaces/settings/ai"
                       role="menuitem"
                       data-testid="topbar-admin-ai-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -608,7 +612,7 @@ export function Topbar({
                       to="/workspaces/settings/agents"
                       role="menuitem"
                       data-testid="topbar-admin-agents-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -620,16 +624,20 @@ export function Topbar({
                         Autonomous Agents
                       </span>
                     </Link>
-                  </>
-                )}
+                  </div>
+                </>
+              )}
 
-                {isServerAdmin && (
-                  <>
+              {isServerAdmin && (
+                <>
+                  <div className="kb-menu-divider" />
+                  <div className="kb-theme-menu-title">Server Studios</div>
+                  <div className="kb-avatar-menu-list">
                     <Link
                       to="/admin/auth"
                       role="menuitem"
                       data-testid="topbar-admin-auth-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -646,7 +654,7 @@ export function Topbar({
                       to="/admin/workflows"
                       role="menuitem"
                       data-testid="topbar-admin-workflows-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -663,7 +671,7 @@ export function Topbar({
                       to="/admin/agent-runners"
                       role="menuitem"
                       data-testid="topbar-admin-runners-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -680,7 +688,7 @@ export function Topbar({
                       to="/admin/oauth"
                       role="menuitem"
                       data-testid="topbar-admin-oauth-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -697,7 +705,7 @@ export function Topbar({
                       to="/admin/imports"
                       role="menuitem"
                       data-testid="topbar-admin-imports-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -715,7 +723,7 @@ export function Topbar({
                       to="/admin/standalone"
                       role="menuitem"
                       data-testid="topbar-admin-standalone-link"
-                      className="kb-theme-radio kb-avatar-menu-link"
+                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
                       onClick={() => {
                         setAvatarMenuOpen(false);
                       }}
@@ -727,51 +735,55 @@ export function Topbar({
                         System Storage, Backups & Deployment
                       </span>
                     </Link>
-                  </>
-                )}
+                  </div>
+                </>
+              )}
+
+              <div className="kb-menu-divider" />
+              <div className="kb-theme-menu-title">Help & Docs</div>
+              <div className="kb-avatar-menu-list">
+                <Link
+                  to="/docs"
+                  role="menuitem"
+                  data-testid="topbar-avatar-docs-link"
+                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                  onClick={() => {
+                    setAvatarMenuOpen(false);
+                  }}
+                >
+                  <span>
+                    <span aria-hidden="true" className="kb-avatar-menu-icon">
+                      📖
+                    </span>
+                    Documentation Center
+                  </span>
+                </Link>
+
+                <Link
+                  to="/about"
+                  role="menuitem"
+                  data-testid="topbar-about-link"
+                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                  onClick={() => {
+                    setAvatarMenuOpen(false);
+                  }}
+                >
+                  <span>
+                    <span aria-hidden="true" className="kb-avatar-menu-icon">
+                      ℹ️
+                    </span>
+                    About 👍kanban
+                  </span>
+                </Link>
               </div>
 
-              <Link
-                to="/docs"
-                role="menuitem"
-                data-testid="topbar-avatar-docs-link"
-                className="kb-theme-radio kb-avatar-menu-link"
-                onClick={() => {
-                  setAvatarMenuOpen(false);
-                }}
-              >
-                <span>
-                  <span aria-hidden="true" className="kb-avatar-menu-icon">
-                    📖
-                  </span>
-                  Documentation Center
-                </span>
-              </Link>
-
-              <Link
-                to="/about"
-                role="menuitem"
-                data-testid="topbar-about-link"
-                className="kb-theme-radio kb-avatar-menu-link"
-                onClick={() => {
-                  setAvatarMenuOpen(false);
-                }}
-              >
-                <span>
-                  <span aria-hidden="true" className="kb-avatar-menu-icon">
-                    ℹ️
-                  </span>
-                  About 👍kanban
-                </span>
-              </Link>
-
-              <div className="kb-avatar-menu-divider" />
+              <div className="kb-menu-divider" />
 
               <button
                 type="button"
                 role="menuitem"
                 data-testid="logout-button"
-                className="kb-theme-radio kb-avatar-logout"
+                className="kb-theme-radio kb-avatar-logout kb-menu-item"
                 onClick={() => {
                   void handleLogout();
                 }}

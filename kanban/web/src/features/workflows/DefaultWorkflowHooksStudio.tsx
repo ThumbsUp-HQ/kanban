@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
+import { Callout } from '../../components/ui/Callout';
 import { isAal2StepUpCancelled } from '../../api/client';
 import {
   isTopLevelOverlayOpen,
@@ -334,36 +335,29 @@ export function DefaultWorkflowHooksStudio({
     <div
       className="workflow-studio default-workflow-hooks-studio"
       data-testid="default-workflow-hooks-studio"
-      style={{ padding: '1.5rem', maxWidth: '1200px', margin: '0 auto' }}
     >
       {isSystem && showSubnav && <AdminStudioSubnav activeTab="workflows" />}
 
       {/* Header */}
-      <header
-        className="workflow-studio-header"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginBottom: '1.5rem',
-          flexWrap: 'wrap',
-          gap: '1rem',
-        }}
-      >
+      <header className="workflow-studio-header default-hooks-header">
         <div>
-          <h1 className="workflow-studio-title" style={{ fontSize: '1.5rem', margin: '0 0 0.5rem 0' }}>
+          <h1 className="workflow-studio-title default-hooks-title">
             <span>⚡ {isSystem ? 'System-Wide Default Workflow Hooks' : 'Workspace Default Workflow Hooks'}</span>
           </h1>
-          <p style={{ margin: 0, color: 'var(--fg-secondary)', fontSize: '0.875rem' }}>
+          <p className="default-hooks-subtitle">
             {isSystem
               ? 'Define system-wide default workflow hook templates inherited automatically by all new projects across workspaces. Removable at the project level.'
               : 'Define workspace-level workflow hook templates inherited by newly created projects in this workspace, overriding system-wide templates.'}
           </p>
-          <p className="workflow-project-timeout-description" data-testid="default-studio-gate-explainer">
+          <Callout
+            variant="info"
+            compact
+            testId="default-studio-gate-explainer"
+          >
             A transition agent hook acts as an automatic clean-room approval gate (Transition, then Clean-Room Agent, then completion): it records its review comment on the ticket and returns pass or fail to the calling agent. Terminal transitions without a gate complete without review.
-          </p>
+          </Callout>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="default-hooks-header-actions">
           <StudioDocLink
             href="/docs/scripted-workflows-and-transition-helpers"
             title="Default Workflow Hooks Documentation"
@@ -382,7 +376,7 @@ export function DefaultWorkflowHooksStudio({
 
       {/* Error Banner (shown on page when dialog is closed) */}
       {!dialogOpen && (errorMessage !== null || error !== null) && (
-        <div className="workflow-alert workflow-alert-danger" role="alert" style={{ marginBottom: '1.5rem' }}>
+        <div className="workflow-alert workflow-alert-danger default-hooks-alert" role="alert">
           <span>{errorMessage ?? (error instanceof Error ? error.message : 'An error occurred')}</span>
           {errorMessage && <ErrorHelpHint error={errorMessage} />}
         </div>
@@ -390,7 +384,7 @@ export function DefaultWorkflowHooksStudio({
 
       {/* Loading State */}
       {isLoading && (
-        <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--fg-secondary)' }}>
+        <div className="default-hooks-loading">
           Loading default workflow hook templates...
         </div>
       )}
@@ -398,18 +392,12 @@ export function DefaultWorkflowHooksStudio({
       {/* Empty State */}
       {!isLoading && !error && templates.length === 0 && (
         <div
+          className="default-hooks-empty"
           data-testid="empty-templates-notice"
-          style={{
-            padding: '3rem',
-            textAlign: 'center',
-            background: 'var(--bg-surface)',
-            border: '1px dashed var(--border-subtle)',
-            borderRadius: '8px',
-          }}
         >
-          <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>⚡</div>
-          <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1.125rem' }}>No Default Workflow Hook Templates</h3>
-          <p style={{ margin: '0 0 1rem 0', color: 'var(--fg-secondary)', fontSize: '0.875rem' }}>
+          <div className="default-hooks-empty__icon">⚡</div>
+          <h3 className="default-hooks-empty__title">No Default Workflow Hook Templates</h3>
+          <p className="default-hooks-empty__desc">
             {isSystem
               ? 'No system default hook templates defined yet. New projects will be created without inherited transition gates.'
               : 'No workspace default hook templates defined yet. New projects will inherit system defaults if configured.'}
@@ -426,14 +414,7 @@ export function DefaultWorkflowHooksStudio({
 
       {/* Templates List */}
       {!isLoading && templates.length > 0 && (
-        <div
-          className="default-hooks-list"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.75rem',
-          }}
-        >
+        <div className="default-hooks-list">
           {templates.map((tpl) => {
             const fromText = tpl.from_state_name ?? '* Any State';
             const toText = tpl.to_state_name;
@@ -442,74 +423,51 @@ export function DefaultWorkflowHooksStudio({
             return (
               <article
                 key={tpl.id}
-                className={`hook-pipeline-row ${!tpl.is_enabled ? 'is-disabled' : ''}`}
+                className={`hook-pipeline-row default-hook-row ${!tpl.is_enabled ? 'is-disabled' : ''}`}
                 data-testid={`template-row-${tpl.id}`}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '1rem',
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: '8px',
-                  gap: '1rem',
-                  flexWrap: 'wrap',
-                }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', flex: 1 }}>
+                <div className="default-hook-row__main">
                   {/* Scope Badge */}
                   <span
-                    className={`workflow-studio-title-badge ${
+                    className={`workflow-studio-title-badge default-hook-scope-badge ${
                       tpl.scope_kind === 'system'
                         ? 'template-scope-badge-system'
                         : 'template-scope-badge-workspace'
                     }`}
-                    style={{
-                      textTransform: 'uppercase',
-                      fontSize: '0.7rem',
-                      fontWeight: 600,
-                    }}
                   >
                     {tpl.scope_kind}
                   </span>
 
                   {/* Hook Kind Badge */}
                   <span
-                    className={`hook-type-badge ${isAgent ? 'hook-type-agent' : 'hook-type-sync'}`}
-                    style={{ fontSize: '0.75rem' }}
+                    className={`hook-type-badge default-hook-type-badge ${isAgent ? 'hook-type-agent' : 'hook-type-sync'}`}
                   >
                     {isAgent ? '🤖 [Agent Gate]' : '⚡ [Sync Validator]'}
                   </span>
 
                   {/* Template Name */}
                   <strong
-                    className="hook-name"
+                    className="hook-name default-hook-name"
                     data-testid={`template-name-${tpl.id}`}
-                    style={{ fontSize: '1rem' }}
                   >
                     {tpl.name}
                   </strong>
 
                   {/* Transition Rule Badge */}
                   <span
-                    className="workflow-state-badge"
+                    className="workflow-state-badge default-hook-transition"
                     data-testid={`template-transition-${tpl.id}`}
-                    style={{ fontSize: '0.8rem', padding: '2px 8px' }}
                   >
                     <span>{fromText}</span>
-                    <span style={{ margin: '0 4px' }}>&rarr;</span>
-                    <span style={{ fontWeight: 600 }}>{toText}</span>
+                    <span className="default-hook-transition-arrow">&rarr;</span>
+                    <span className="default-hook-transition-to">{toText}</span>
                   </span>
 
                   {/* Agent Slug */}
                   {tpl.agent_slug && (
                     <span
+                      className="default-hook-mono-meta"
                       data-testid={`template-agent-slug-${tpl.id}`}
-                      style={{
-                        fontFamily: 'var(--font-mono, monospace)',
-                        fontSize: '0.8rem',
-                        color: 'var(--fg-secondary)',
-                      }}
                     >
                       @{tpl.agent_slug.replace(/^@+/, '')}
                     </span>
@@ -518,12 +476,8 @@ export function DefaultWorkflowHooksStudio({
                   {/* WASM Module SHA */}
                   {tpl.wasm_module_sha256 && (
                     <span
+                      className="default-hook-mono-meta"
                       data-testid={`template-wasm-sha-${tpl.id}`}
-                      style={{
-                        fontFamily: 'var(--font-mono, monospace)',
-                        fontSize: '0.8rem',
-                        color: 'var(--fg-secondary)',
-                      }}
                       title={tpl.wasm_module_sha256}
                     >
                       SHA: {tpl.wasm_module_sha256.slice(0, 8)}...
@@ -532,7 +486,7 @@ export function DefaultWorkflowHooksStudio({
 
                   {/* Timeout */}
                   {tpl.timeout_ms && (
-                    <span className="hook-metric-pill" style={{ fontSize: '0.75rem' }}>
+                    <span className="hook-metric-pill default-hook-metric">
                       {tpl.timeout_ms / 1000}s
                     </span>
                   )}
@@ -548,7 +502,7 @@ export function DefaultWorkflowHooksStudio({
                 </div>
 
                 {/* Right Actions */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <div className="default-hook-row__actions">
                   {/* Status Toggle */}
                   <label
                     className="hook-toggle-switch"
@@ -621,9 +575,8 @@ export function DefaultWorkflowHooksStudio({
               <div className="workflow-dialog-body">
                 {errorMessage && (
                   <div
-                    className="workflow-alert workflow-alert-danger"
+                    className="workflow-alert workflow-alert-danger default-hooks-dialog-alert"
                     role="alert"
-                    style={{ marginBottom: '0.5rem' }}
                   >
                     <span>{errorMessage}</span>
                     <ErrorHelpHint error={errorMessage} />
@@ -634,7 +587,7 @@ export function DefaultWorkflowHooksStudio({
                 <div>
                   <label
                     htmlFor="template-name-input"
-                    style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                    className="default-hook-form-label"
                   >
                     Template Name *
                   </label>
@@ -642,8 +595,7 @@ export function DefaultWorkflowHooksStudio({
                     id="template-name-input"
                     data-testid="template-name-input"
                     type="text"
-                    className="workflow-form-control"
-                    style={{ width: '100%' }}
+                    className="workflow-form-control default-hook-form-control"
                     placeholder="e.g. reality-checker-gate"
                     value={formName}
                     onChange={(e) => { setFormName(e.target.value); }}
@@ -657,7 +609,7 @@ export function DefaultWorkflowHooksStudio({
                   <div>
                     <label
                       htmlFor="template-from-state-input"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       From State (Optional)
                     </label>
@@ -665,21 +617,20 @@ export function DefaultWorkflowHooksStudio({
                       id="template-from-state-input"
                       data-testid="template-from-state-input"
                       type="text"
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       placeholder="* Any State"
                       value={formFromState}
                       onChange={(e) => { setFormFromState(e.target.value); }}
                       maxLength={80}
                     />
-                    <small style={{ color: 'var(--fg-secondary)', fontSize: '0.75rem' }}>
+                    <small className="default-hook-form-hint">
                       Leave blank or * for Any State wildcard
                     </small>
                   </div>
                   <div>
                     <label
                       htmlFor="template-to-state-input"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       To State *
                     </label>
@@ -687,8 +638,7 @@ export function DefaultWorkflowHooksStudio({
                       id="template-to-state-input"
                       data-testid="template-to-state-input"
                       type="text"
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       placeholder="e.g. Done"
                       value={formToState}
                       onChange={(e) => { setFormToState(e.target.value); }}
@@ -703,15 +653,14 @@ export function DefaultWorkflowHooksStudio({
                   <div>
                     <label
                       htmlFor="template-hook-kind-select"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       Hook Kind *
                     </label>
                     <select
                       id="template-hook-kind-select"
                       data-testid="template-hook-kind-select"
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       value={formHookKind}
                       onChange={(e) => {
                         const newKind = e.target.value;
@@ -733,7 +682,7 @@ export function DefaultWorkflowHooksStudio({
                     <div>
                       <label
                         htmlFor="template-agent-slug-input"
-                        style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                        className="default-hook-form-label"
                       >
                         Agent Slug *
                       </label>
@@ -741,8 +690,7 @@ export function DefaultWorkflowHooksStudio({
                         id="template-agent-slug-input"
                         data-testid="template-agent-slug-input"
                         type="text"
-                        className="workflow-form-control"
-                        style={{ width: '100%' }}
+                        className="workflow-form-control default-hook-form-control"
                         placeholder="@reality-checker"
                         value={formAgentSlug}
                         onChange={(e) => { setFormAgentSlug(e.target.value); }}
@@ -756,7 +704,7 @@ export function DefaultWorkflowHooksStudio({
                     <div>
                       <label
                         htmlFor="template-wasm-sha-input"
-                        style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                        className="default-hook-form-label"
                       >
                         Wasm Module SHA-256 *
                       </label>
@@ -764,8 +712,7 @@ export function DefaultWorkflowHooksStudio({
                         id="template-wasm-sha-input"
                         data-testid="template-wasm-sha-input"
                         type="text"
-                        className="workflow-form-control"
-                        style={{ width: '100%' }}
+                        className="workflow-form-control default-hook-form-control"
                         placeholder="64-character hex SHA-256"
                         value={formWasmSha256}
                         onChange={(e) => { setFormWasmSha256(e.target.value); }}
@@ -778,15 +725,14 @@ export function DefaultWorkflowHooksStudio({
                     <div>
                       <label
                         htmlFor="template-builtin-select"
-                        style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                        className="default-hook-form-label"
                       >
                         Builtin Guard *
                       </label>
                       <select
                         id="template-builtin-select"
                         data-testid="template-builtin-select"
-                        className="workflow-form-control"
-                        style={{ width: '100%' }}
+                        className="workflow-form-control default-hook-form-control"
                         value={formWasmSha256}
                         onChange={(e) => { setFormWasmSha256(e.target.value); }}
                       >
@@ -805,7 +751,7 @@ export function DefaultWorkflowHooksStudio({
                   <div>
                     <label
                       htmlFor="template-timeout-input"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       Timeout (ms)
                     </label>
@@ -816,8 +762,7 @@ export function DefaultWorkflowHooksStudio({
                       min={1000}
                       max={600000}
                       step={1000}
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       placeholder="60000"
                       value={formTimeoutMs}
                       onChange={(e) => { setFormTimeoutMs(e.target.value === '' ? '' : Number(e.target.value)); }}
@@ -826,15 +771,14 @@ export function DefaultWorkflowHooksStudio({
                   <div>
                     <label
                       htmlFor="template-policy-select"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       Failure Policy *
                     </label>
                     <select
                       id="template-policy-select"
                       data-testid="template-policy-select"
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       value={formFailurePolicy}
                       onChange={(e) => { setFormFailurePolicy(e.target.value as 'fail_closed' | 'fail_open_warn'); }}
                     >
@@ -849,7 +793,7 @@ export function DefaultWorkflowHooksStudio({
                   <div>
                     <label
                       htmlFor="template-sort-rank-input"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       Sort Rank
                     </label>
@@ -858,8 +802,7 @@ export function DefaultWorkflowHooksStudio({
                       data-testid="template-sort-rank-input"
                       type="number"
                       min={0}
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       value={formSortRank}
                       onChange={(e) => { setFormSortRank(Number(e.target.value)); }}
                     />
@@ -867,7 +810,7 @@ export function DefaultWorkflowHooksStudio({
                   <div>
                     <label
                       htmlFor="template-rework-input"
-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
+                      className="default-hook-form-label"
                     >
                       Max Rework Attempts
                     </label>
@@ -877,8 +820,7 @@ export function DefaultWorkflowHooksStudio({
                       type="number"
                       min={1}
                       max={20}
-                      className="workflow-form-control"
-                      style={{ width: '100%' }}
+                      className="workflow-form-control default-hook-form-control"
                       value={formMaxRework}
                       onChange={(e) => { setFormMaxRework(Number(e.target.value)); }}
                     />

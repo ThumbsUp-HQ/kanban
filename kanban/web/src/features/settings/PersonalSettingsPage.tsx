@@ -4,6 +4,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo, type JSX, type SyntheticEvent } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Callout } from '../../components/ui/Callout';
 import {
   fetchMyProfile,
   updateMyProfile,
@@ -1083,30 +1084,32 @@ export function PersonalSettingsPage(): JSX.Element {
         </div>
 
         {!isSecure && (
-          <div
-            className="kb-personal-settings-alert kb-personal-settings-alert-warning"
-            role="status"
-            data-testid="webauthn-insecure-context-notice"
+          <Callout
+            variant="warning"
+            compact
+            testId="webauthn-insecure-context-notice"
           >
             Browser WebAuthn requires HTTPS or localhost to register and use passkeys or security keys.
-          </div>
+          </Callout>
         )}
 
         {passkeyVerifiedBanner && (
-          <div
-            className="kb-personal-settings-alert kb-personal-settings-alert-success"
-            role="status"
-            data-testid="passkey-verified-banner"
+          <Callout
+            variant="tip"
+            compact
+            testId="passkey-verified-banner"
+            actions={
+              <button
+                type="button"
+                className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
+                onClick={() => { setPasskeyVerifiedBanner(null); }}
+              >
+                Dismiss
+              </button>
+            }
           >
             <span>{passkeyVerifiedBanner}</span>
-            <button
-              type="button"
-              className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
-              onClick={() => { setPasskeyVerifiedBanner(null); }}
-            >
-              Dismiss
-            </button>
-          </div>
+          </Callout>
         )}
 
         {passkeys && passkeys.length > 0 ? (

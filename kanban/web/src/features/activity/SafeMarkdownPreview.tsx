@@ -13,6 +13,8 @@ import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
 import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
 import { resolveMediaUrl } from '../../editor/media/mediaUrlResolver';
 import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
+import { Callout } from '../../components/ui/Callout';
+import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
 
 export type CommentBodyRenderer = (markdown: string) => ReactNode;
 
@@ -499,7 +501,11 @@ function renderDetailsBlock(
   );
 }
 
-function renderSingleHtmlDetails(rawHtml: string, keyPrefix: string): JSX.Element | null {
+function renderSingleHtmlDetails(
+  rawHtml: string,
+  keyPrefix: string,
+  ctx: RenderContext,
+): JSX.Element | null {
   const match = /^<details([^>]*)>([\s\S]*)<\/details>$/i.exec(rawHtml.trim());
   if (!match) return null;
   const attrs = match[1] ?? '';
@@ -519,7 +525,12 @@ function renderSingleHtmlDetails(rawHtml: string, keyPrefix: string): JSX.Elemen
       <summary className="safe-md__summary">{summaryText}</summary>
       {trimmedBody && (
         <div className="safe-md__details-body">
-          <SafeMarkdownPreview markdown={trimmedBody} className="safe-md__details-inner" />
+          <SafeMarkdownPreview
+            markdown={trimmedBody}
+            className="safe-md__details-inner"
+            disableMedia={ctx.disableMedia}
+            suppressRawHtml={ctx.suppressRawHtml}
+          />
         </div>
       )}
     </details>
@@ -592,13 +603,46 @@ export function renderBlockNodes(
         break;
       }
 
-      case 'blockquote':
+      case 'blockquote': {
+        const bqChildren = node.children ?? [];
+        const firstChildBlock = bqChildren[0];
+        const firstInline =
+          firstChildBlock?.type === 'paragraph' ? firstChildBlock.children?.[0] : undefined;
+        const alertMatch =
+          firstInline?.type === 'text'
+            ? parseGfmAlertMarker(firstInline.value ?? '')
+            : null;
+
+        if (alertMatch && firstChildBlock) {
+          const restInlines = firstChildBlock.children?.slice(1) ?? [];
+          const nextFirstParagraphChildren: MdastNode[] = alertMatch.rest
+            ? [{ type: 'text', value: alertMatch.rest }, ...restInlines]
+            : restInlines;
+          const bodyNodes: MdastNode[] =
+            nextFirstParagraphChildren.length > 0
+              ? [{ ...firstChildBlock, children: nextFirstParagraphChildren }, ...bqChildren.slice(1)]
+              : bqChildren.slice(1);
+
+          blocks.push(
+            <Callout
+              key={prefix}
+              variant={alertMatch.spec.variant}
+              title={alertMatch.spec.title}
+              className="safe-md__callout"
+            >
+              {renderBlockNodes(bodyNodes, ctx, prefix)}
+            </Callout>,
+          );
+          break;
+        }
+
         blocks.push(
           <blockquote key={prefix} className="safe-md__blockquote">
-            {renderBlockNodes(node.children ?? [], ctx, prefix)}
+            {renderBlockNodes(bqChildren, ctx, prefix)}
           </blockquote>,
         );
         break;
+      }
 
       case 'list':
         blocks.push(renderListNode(node, ctx, prefix));
@@ -659,7 +703,7 @@ export function renderBlockNodes(
           blocks.push(<hr key={`hr-${String(idx)}`} className="safe-md__hr" />);
           break;
         }
-        const singleDetails = renderSingleHtmlDetails(raw, `details-${String(idx)}`);
+        const singleDetails = renderSingleHtmlDetails(raw, `details-${String(idx)}`, ctx);
         if (singleDetails) {
           blocks.push(singleDetails);
           break;

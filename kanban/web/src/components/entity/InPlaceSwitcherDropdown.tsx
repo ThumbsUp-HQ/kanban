@@ -28,6 +28,7 @@ export interface InPlaceSwitcherDropdownProps<T extends InPlaceComboboxItem> {
   isFilterDirty: boolean;
   emptyMessage?: string | undefined;
   showMoreTestId?: string | undefined;
+  shortcutHint?: string | undefined;
   getItemTestId: (item: T) => string;
   onHoverIndex: (index: number) => void;
   onSelectItem: (item: T) => void;
@@ -71,6 +72,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
   isFilterDirty,
   emptyMessage = 'No matching items',
   showMoreTestId,
+  shortcutHint,
   getItemTestId,
   onHoverIndex,
   onSelectItem,
@@ -244,6 +246,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
           </div>
         );
       })}
+      {shortcutHint && (
+        <div role="presentation" className="kb-switcher-footer">
+          <span>Shortcut:</span>
+          <kbd className="kb-switcher-kbd">{shortcutHint}</kbd>
+        </div>
+      )}
       </div>
       <div role="status" aria-live="polite" className="kb-switcher-sr-only">
         {itemOptions.length === 0 ? emptyMessage : ''}

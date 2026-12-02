@@ -81,10 +81,10 @@
   font-size: var(--text-sm);
   line-height: var(--leading-prose);
   color: var(--fg-primary);
-  background-color: var(--bg-surface-raised);
-  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-overlay);
+  border: 1px solid var(--border-overlay);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-overlay);
   z-index: 10070;
   user-select: text;
   -webkit-user-select: text;
@@ -127,9 +127,25 @@
   margin-bottom: var(--space-1);
 }
 
-/* Valid values definition list */
+/* Valid values definition list and bulleted string list */
 .field-help-hint-values {
   margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.field-help-hint-ul {
+  margin: 0;
+  padding-left: 1.125rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-xs);
+  color: var(--fg-secondary);
+}
+
+.field-help-hint-ul li {
+  line-height: 1.4;
 }
 
 .field-help-hint-dl {
@@ -157,6 +173,8 @@
 .field-help-hint-example,
 .field-help-hint-default {
   margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .field-help-hint-code {
@@ -177,12 +195,13 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  background-color: var(--state-started-bg);
-  border: 1px solid var(--state-started-border);
+  padding: var(--space-2);
+  background-color: var(--callout-warning-bg);
+  border: 1px solid var(--callout-warning-border);
+  border-left: 3px solid var(--callout-warning-accent);
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
-  color: var(--fg-primary);
+  color: var(--callout-warning-fg);
 }
 
 .field-help-hint-caution-icon {

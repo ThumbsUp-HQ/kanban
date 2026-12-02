@@ -313,6 +313,10 @@ export function EmojiHint({
             onBlur={handlePopupBlur}
             onKeyDown={handlePopupKeyDown}
           >
+            <div className="emoji-hint-header">
+              <span className="emoji-hint-domain">{safeEntry.domain}</span>
+              <kbd className="emoji-hint-kbd">Esc</kbd>
+            </div>
             <div className="emoji-hint-popup-content">{resolvedContent}</div>
             {effectiveAction && (
               <button

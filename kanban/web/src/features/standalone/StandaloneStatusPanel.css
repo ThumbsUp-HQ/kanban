@@ -781,4 +781,18 @@
   margin: 0;
 }
 
+.standalone-panel__advanced-wrap {
+  margin-top: 16px;
+}
+
+.standalone-panel__advanced-list {
+  padding: 8px 0;
+  font-size: 0.825rem;
+  color: var(--fg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+
 

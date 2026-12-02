@@ -1756,6 +1756,7 @@ export function Sidebar({
               ariaLabel="Switch workspace"
               testId="sidebar-workspace-dropdown"
               showMoreTestId="sidebar-workspace-dropdown-show-more-option"
+              shortcutHint="Shift+W"
               options={workspaceCombobox.options}
               activeIndex={workspaceCombobox.activeIndex}
               shouldScroll={workspaceCombobox.shouldScroll}
@@ -1889,6 +1890,7 @@ export function Sidebar({
                 ariaLabel="Switch project"
                 testId="sidebar-project-dropdown"
                 showMoreTestId="sidebar-project-dropdown-show-more-option"
+                shortcutHint="Shift+P"
                 options={projectCombobox.options}
                 activeIndex={projectCombobox.activeIndex}
                 shouldScroll={projectCombobox.shouldScroll}

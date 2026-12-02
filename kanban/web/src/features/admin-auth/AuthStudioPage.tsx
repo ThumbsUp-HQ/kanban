@@ -4,6 +4,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { apiFetch } from '../../api/client';
 import { ApiProblem, isMfaEnrollmentRequiredCode } from '../../api/problem';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { Callout } from '../../components/ui/Callout';
 import { UserAvatar } from '../../components/user/UserAvatar';
 import { AuthCardRow } from './AuthCardRow';
 import { AuthCardEditorDrawer } from './AuthCardEditorDrawer';
@@ -1082,8 +1083,7 @@ export function AuthStudioPage(): JSX.Element {
             <div className="auth-modal-header">
               <h2
                 id="break-glass-modal-title"
-                className="auth-modal-title"
-                style={{ color: 'var(--text-danger, #dc2626)' }}
+                className="auth-modal-title auth-modal-title--danger"
               >
                 ⚠️ Break-Glass Anti-Lockout Warning
               </h2>
@@ -1097,26 +1097,19 @@ export function AuthStudioPage(): JSX.Element {
               </button>
             </div>
             <div className="auth-modal-body">
-              <p style={{ marginBottom: 12 }}>
+              <p className="auth-modal-paragraph">
                 <strong>Warning:</strong> You are attempting to {breakGlassTarget.action === 'disable' ? 'disable' : 'delete'}{' '}
                 <strong>{breakGlassTarget.card.display_name}</strong>.
               </p>
-              <p style={{ marginBottom: 12 }}>
+              <p className="auth-modal-paragraph">
                 This is the sole remaining active authentication card capable of authenticating a Server Administrator. At least one local administrator account or alternative active authentication card must remain configured to prevent lockout.
               </p>
-              <div
-                style={{
-                  background: 'var(--bg-surface-raised, #f8fafc)',
-                  border: '1px solid var(--border-subtle, #e2e8f0)',
-                  borderRadius: 6,
-                  padding: '10px 14px',
-                  marginBottom: 16,
-                }}
+              <Callout
+                variant="warning"
+                title="Three-Layer Anti-Lockout Safeguards"
+                className="auth-break-glass-safeguards"
               >
-                <p style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>
-                  Three-Layer Anti-Lockout Safeguards:
-                </p>
-                <ol style={{ fontSize: '0.8rem', paddingLeft: 18, margin: 0, lineHeight: 1.5 }}>
+                <ol className="auth-break-glass-safeguards__list">
                   <li>
                     <strong>Local Admin Card Invariant:</strong> Local Administrator card cannot be disabled without an active alternative provider with a verified login handshake within the past 15 minutes.
                   </li>
@@ -1127,9 +1120,9 @@ export function AuthStudioPage(): JSX.Element {
                     <strong>Active Session Step-Up (AAL2):</strong> Elevated administrative operations enforce session keepalive and biometric/password re-auth.
                   </li>
                 </ol>
-              </div>
+              </Callout>
             </div>
-            <div className="auth-modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div className="auth-modal-footer auth-modal-footer--end">
               <button
                 type="button"
                 className="auth-btn-secondary"

@@ -41,9 +41,19 @@ function parseCssCustomProperties(block: string): Record<string, string> {
   return props;
 }
 
+function resolvePropValue(props: Record<string, string>, key: string, depth = 0): string | undefined {
+  const raw = props[key];
+  if (!raw || depth > 4) return raw;
+  const varMatch = /^var\((--[a-z0-9-]+)\)$/.exec(raw.trim());
+  if (varMatch?.[1]) {
+    return resolvePropValue(props, varMatch[1], depth + 1);
+  }
+  return raw;
+}
+
 function getPairRatio(props: Record<string, string>, fgKey: string, bgKey: string): number {
-  const fg = props[fgKey];
-  const bg = props[bgKey];
+  const fg = resolvePropValue(props, fgKey);
+  const bg = resolvePropValue(props, bgKey);
   if (!fg || !bg) {
     throw new Error(`Missing property for ${fgKey} or ${bgKey}`);
   }
@@ -64,10 +74,14 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
   const darkProps = parseCssCustomProperties(darkMatch?.[1] ?? '');
 
   it('contains hex literals only for color properties in both themes', () => {
-    for (const [, val] of Object.entries(lightProps)) {
+    for (const key of Object.keys(lightProps)) {
+      if (key.startsWith('--shadow-')) continue;
+      const val = resolvePropValue(lightProps, key) ?? '';
       expect(val).toMatch(/^(#[0-9a-fA-F]{6}|rgba?\([^)]+\))$/);
     }
-    for (const [, val] of Object.entries(darkProps)) {
+    for (const key of Object.keys(darkProps)) {
+      if (key.startsWith('--shadow-')) continue;
+      const val = resolvePropValue(darkProps, key) ?? '';
       expect(val).toMatch(/^(#[0-9a-fA-F]{6}|rgba?\([^)]+\))$/);
     }
   });

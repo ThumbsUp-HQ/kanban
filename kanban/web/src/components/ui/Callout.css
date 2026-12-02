@@ -1,0 +1,193 @@
+.kb-callout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--callout-info-border);
+  border-left: 4px solid var(--callout-info-accent);
+  background-color: var(--callout-info-bg);
+  color: var(--callout-info-fg);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+.kb-callout--compact {
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  gap: var(--space-1, 4px);
+  font-size: 0.8125rem;
+}
+
+.kb-callout--info {
+  background-color: var(--callout-info-bg);
+  border-color: var(--callout-info-border);
+  border-left-color: var(--callout-info-accent);
+  color: var(--callout-info-fg);
+}
+
+.kb-callout--tip {
+  background-color: var(--callout-tip-bg);
+  border-color: var(--callout-tip-border);
+  border-left-color: var(--callout-tip-accent);
+  color: var(--callout-tip-fg);
+}
+
+.kb-callout--important {
+  background-color: var(--callout-important-bg);
+  border-color: var(--callout-important-border);
+  border-left-color: var(--callout-important-accent);
+  color: var(--callout-important-fg);
+}
+
+.kb-callout--warning {
+  background-color: var(--callout-warning-bg);
+  border-color: var(--callout-warning-border);
+  border-left-color: var(--callout-warning-accent);
+  color: var(--callout-warning-fg);
+}
+
+.kb-callout--danger {
+  background-color: var(--callout-danger-bg);
+  border-color: var(--callout-danger-border);
+  border-left-color: var(--callout-danger-accent);
+  color: var(--callout-danger-fg);
+}
+
+.kb-callout__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.kb-callout__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+
+.kb-callout__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full, 9999px);
+  flex-shrink: 0;
+  background-color: var(--callout-info-icon-bg);
+  color: var(--callout-info-accent);
+}
+
+.kb-callout--info .kb-callout__icon {
+  background-color: var(--callout-info-icon-bg);
+  color: var(--callout-info-accent);
+}
+
+.kb-callout--tip .kb-callout__icon {
+  background-color: var(--callout-tip-icon-bg);
+  color: var(--callout-tip-accent);
+}
+
+.kb-callout--important .kb-callout__icon {
+  background-color: var(--callout-important-icon-bg);
+  color: var(--callout-important-accent);
+}
+
+.kb-callout--warning .kb-callout__icon {
+  background-color: var(--callout-warning-icon-bg);
+  color: var(--callout-warning-accent);
+}
+
+.kb-callout--danger .kb-callout__icon {
+  background-color: var(--callout-danger-icon-bg);
+  color: var(--callout-danger-accent);
+}
+
+.kb-callout__title {
+  font-weight: 600;
+  font-size: var(--type-field-label, 0.875rem);
+  color: inherit;
+}
+
+.kb-callout__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  flex-shrink: 0;
+}
+
+.kb-callout__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  color: inherit;
+}
+
+.kb-callout__body p {
+  margin: 0;
+}
+
+.kb-callout__body--with-icon {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-3, 12px);
+}
+
+.kb-callout__body-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+  flex: 1;
+}
+
+.kb-callout__body-content p {
+  margin: 0;
+}
+
+.kb-callout__details {
+  width: 100%;
+}
+
+.kb-callout__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+}
+
+.kb-callout__summary::-webkit-details-marker {
+  display: none;
+}
+
+.kb-callout__summary:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+.kb-callout__chevron {
+  font-size: 0.75rem;
+  opacity: 0.8;
+  transition: transform 0.15s ease;
+}
+
+.kb-callout__details[open] .kb-callout__chevron {
+  transform: rotate(180deg);
+}
+
+.kb-callout__details[open] .kb-callout__body {
+  margin-top: var(--space-2, 8px);
+}
+
+@media (pointer: coarse) {
+  .kb-callout__summary {
+    min-height: var(--tap-min, 44px);
+  }
+}

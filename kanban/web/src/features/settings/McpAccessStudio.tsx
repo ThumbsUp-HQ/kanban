@@ -5,6 +5,7 @@ import React, { useState, useEffect, useCallback, useContext, useRef, type JSX }
 import { useParams, useSearchParams, Link } from 'react-router';
 import { useQuery, QueryClient, QueryClientContext } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
+import { Callout } from '../../components/ui/Callout';
 import {
   fetchConnectedApps,
   revokeConnectedApp,
@@ -843,25 +844,32 @@ export function McpAccessStudio({
       </div>
 
       {/* Recommended Agent Skills & Onboarding Callout */}
-      <div className="kb-mcp-llms-callout" data-testid="mcp-llms-txt-callout">
+      <Callout
+        variant="info"
+        compact
+        testId="mcp-llms-txt-callout"
+        className="kb-mcp-llms-callout"
+        actions={
+          <button
+            type="button"
+            className="kb-mcp-copy-prompt-btn"
+            data-testid="mcp-copy-llms-prompt-btn"
+            onClick={() => {
+              const origin = typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com';
+              void copyToClipboard(buildAgentOnboardingPrompt({ origin }));
+            }}
+          >
+            Copy Agent Skill Prompt
+          </button>
+        }
+      >
         <div className="kb-mcp-llms-callout-text">
           <span aria-hidden="true">🤖</span>{' '}
           <strong>Agent Onboarding &amp; Recommended Skills:</strong> Point your agent to{' '}
           <a href="/llms.txt" target="_blank" rel="noopener noreferrer">/llms.txt</a>{' '}
           to learn 👍kanban's ticket authoring rules, 3-surface MCP architecture, and start the 4-axis configuration interview.
         </div>
-        <button
-          type="button"
-          className="kb-mcp-copy-prompt-btn"
-          data-testid="mcp-copy-llms-prompt-btn"
-          onClick={() => {
-            const origin = typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com';
-            void copyToClipboard(buildAgentOnboardingPrompt({ origin }));
-          }}
-        >
-          Copy Agent Skill Prompt
-        </button>
-      </div>
+      </Callout>
 
       {/* Scope Filter Pills & Project Selector */}
       <div className="kb-mcp-filter-bar" data-testid="mcp-filter-bar">

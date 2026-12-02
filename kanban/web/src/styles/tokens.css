@@ -54,4 +54,20 @@
   --kb-list-split-w: 340px;
   --kb-switcher-max-h: calc(100dvh - 120px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Canonical Typography Hierarchy (KAN-596) */
+  --type-page-title: 1.5rem;
+  --type-page-title-weight: 700;
+  --type-page-title-lh: 1.25;
+  --type-section-title: 1.125rem;
+  --type-section-title-weight: 600;
+  --type-section-title-lh: 1.35;
+  --type-overline: 0.75rem;
+  --type-overline-weight: 700;
+  --type-overline-tracking: 0.06em;
+  --type-field-label: 0.875rem;
+  --type-field-label-weight: 600;
+  --type-helper: 0.75rem;
+  --type-helper-lh: 1.45;
+  --type-code-chip: 0.75rem;
 }

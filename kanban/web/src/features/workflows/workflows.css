@@ -1346,3 +1346,161 @@
   letter-spacing: 0.1em;
 }
 
+/* DefaultWorkflowHooksStudio (KAN-596: Zero inline styles) */
+.default-workflow-hooks-studio {
+  padding: 1.5rem;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.default-hooks-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.default-hooks-title {
+  font-size: var(--type-page-title, 1.5rem);
+  margin: 0 0 0.5rem 0;
+}
+
+.default-hooks-subtitle {
+  margin: 0 0 0.75rem 0;
+  color: var(--fg-secondary);
+  font-size: 0.875rem;
+}
+
+.default-hooks-header-actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.default-hooks-alert {
+  margin-bottom: 1.5rem;
+}
+
+.default-hooks-dialog-alert {
+  margin-bottom: 0.5rem;
+}
+
+.default-hooks-loading {
+  padding: 2rem;
+  text-align: center;
+  color: var(--fg-secondary);
+}
+
+.default-hooks-empty {
+  padding: 3rem;
+  text-align: center;
+  background: var(--surface-card);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 8px;
+}
+
+.default-hooks-empty__icon {
+  font-size: 2rem;
+  margin-bottom: 0.5rem;
+}
+
+.default-hooks-empty__title {
+  margin: 0 0 0.5rem 0;
+  font-size: var(--type-section-title, 1.125rem);
+}
+
+.default-hooks-empty__desc {
+  margin: 0 0 1rem 0;
+  color: var(--fg-secondary);
+  font-size: 0.875rem;
+}
+
+.default-hooks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.default-hook-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.default-hook-row__main {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.default-hook-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.default-hook-scope-badge {
+  text-transform: uppercase;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.default-hook-type-badge {
+  font-size: 0.75rem;
+}
+
+.default-hook-name {
+  font-size: 1rem;
+}
+
+.default-hook-transition {
+  font-size: 0.8rem;
+  padding: 2px 8px;
+}
+
+.default-hook-transition-arrow {
+  margin: 0 4px;
+}
+
+.default-hook-transition-to {
+  font-weight: 600;
+}
+
+.default-hook-mono-meta {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.8rem;
+  color: var(--fg-secondary);
+}
+
+.default-hook-metric {
+  font-size: 0.75rem;
+}
+
+.default-hook-form-label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 500;
+  margin-bottom: 0.25rem;
+}
+
+.default-hook-form-control {
+  width: 100%;
+}
+
+.default-hook-form-hint {
+  color: var(--fg-secondary);
+  font-size: 0.75rem;
+}
+
+
