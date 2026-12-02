@@ -272,8 +272,29 @@
 
 .kb-pinned-slot--filled {
   border-style: solid;
+  border-width: 2px;
   border-color: var(--border-subtle);
   background-color: var(--bg-surface-raised, var(--bg-surface));
+}
+
+.kb-pinned-slot--common {
+  border-color: #e09f3e;
+}
+
+.kb-pinned-slot--silver {
+  border-color: #b8c4cc;
+}
+
+.kb-pinned-slot--gold {
+  border-color: #f2b705;
+}
+
+.kb-pinned-slot--epic {
+  border-color: #2eae6d;
+}
+
+.kb-pinned-slot--legendary {
+  border-color: #8a4fff;
 }
 
 .kb-pinned-slot-thumb {
@@ -410,8 +431,9 @@
 
 /* Trophy Card */
 .kb-trophy-card {
+  position: relative;
   background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: 2px solid var(--border-subtle);
   border-radius: var(--radius-lg, 12px);
   padding: 18px;
   display: flex;
@@ -420,8 +442,28 @@
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
+.kb-trophy-card--rarity-common {
+  border-color: #e09f3e;
+}
+
+.kb-trophy-card--rarity-silver {
+  border-color: #b8c4cc;
+}
+
+.kb-trophy-card--rarity-gold {
+  border-color: #f2b705;
+}
+
+.kb-trophy-card--rarity-epic {
+  border-color: #2eae6d;
+}
+
+.kb-trophy-card--rarity-legendary {
+  border-color: #8a4fff;
+}
+
 .kb-trophy-card--unlocked {
-  border-color: var(--border-strong);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
 
 .kb-trophy-card--locked {
@@ -429,8 +471,55 @@
 }
 
 .kb-trophy-card--highlighted {
-  border-color: var(--accent-primary);
   box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* Hover & Focus-Within Cumulative Tier Tooltip */
+.kb-trophy-hover-zone {
+  position: relative;
+  outline: none;
+}
+
+.kb-trophy-hover-tooltip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface-raised, var(--bg-surface));
+  color: var(--fg-primary);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.kb-trophy-card:hover .kb-trophy-hover-tooltip,
+.kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.kb-trophy-tooltip-heading {
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.kb-trophy-tooltip-prev {
+  color: var(--fg-secondary);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
 }
 
 .kb-trophy-card-top {
@@ -756,6 +845,7 @@
 @media (prefers-reduced-motion: reduce) {
   .kb-meatloaf-boop-btn,
   .kb-trophy-card,
+  .kb-trophy-hover-tooltip,
   .kb-tier-pip,
   .kb-filter-chip,
   .kb-personal-tab {
@@ -763,7 +853,9 @@
   }
 
   .kb-meatloaf-boop-btn:hover,
-  .kb-meatloaf-boop-btn:active {
+  .kb-meatloaf-boop-btn:active,
+  .kb-trophy-card:hover .kb-trophy-hover-tooltip,
+  .kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
     transform: none;
   }
 }

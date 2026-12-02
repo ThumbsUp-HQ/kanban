@@ -132,6 +132,21 @@ function SeriesTrophyCard({
 
   const targetThreshold = series.next_threshold ?? activeTier.threshold_value;
   const pctRounded = Math.round(series.progress_pct);
+  const previousEarnedTiers = series.tiers.filter(
+    (t) => t.tier < activeTier.tier && t.unlocked,
+  );
+  const currentEarnedText = activeTier.unlocked
+    ? `Tier ${String(activeTier.tier)} (${activeTier.title}) earned: ${activeTier.description}`
+    : `Tier ${String(activeTier.tier)} (${activeTier.title}) goal: ${activeTier.description}`;
+  const previousEarnedText =
+    previousEarnedTiers.length > 0
+      ? `Previously earned: ${previousEarnedTiers
+          .map((t) => `T${String(t.tier)} ${t.title} (${t.description})`)
+          .join('; ')}`
+      : activeTier.tier > 1
+        ? 'Previously earned: Complete earlier tiers first'
+        : 'Previously earned: Starting tier';
+  const hoverTitle = `${currentEarnedText} | ${previousEarnedText}`;
 
   return (
     <article
@@ -139,6 +154,7 @@ function SeriesTrophyCard({
       data-testid={`series-card-${series.series_slug}`}
       className={[
         'kb-trophy-card',
+        `kb-trophy-card--rarity-${activeTier.rarity}`,
         hasAnyUnlock ? 'kb-trophy-card--unlocked' : 'kb-trophy-card--locked',
         isHighlighted ? 'kb-trophy-card--highlighted' : '',
       ]
@@ -149,24 +165,35 @@ function SeriesTrophyCard({
         <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
       ))}
 
-      <div className="kb-trophy-card-top">
-        <CardArtwork
-          src={series.icon_asset_path}
-          alt={activeTier.title}
-          rarity={activeTier.rarity}
-          caption={`Tier ${String(activeTier.tier)}`}
-          locked={!activeTier.unlocked}
-          secretLocked={false}
-        />
-        <div className="kb-trophy-header-info">
-          <div className="kb-trophy-badges-row">
-            <span className={`kb-rarity-pill kb-rarity-pill--${activeTier.rarity}`}>
-              {RARITY_LABELS[activeTier.rarity]}
-            </span>
-            <span className="kb-channel-pill">{CHANNEL_LABELS[series.actor_channel]}</span>
+      <div className="kb-trophy-hover-zone" tabIndex={0} title={hoverTitle}>
+        <div className="kb-trophy-card-top">
+          <CardArtwork
+            src={series.icon_asset_path}
+            alt={activeTier.title}
+            rarity={activeTier.rarity}
+            caption={`Tier ${String(activeTier.tier)}`}
+            locked={!activeTier.unlocked}
+            secretLocked={false}
+          />
+          <div className="kb-trophy-header-info">
+            <div className="kb-trophy-badges-row">
+              <span className={`kb-rarity-pill kb-rarity-pill--${activeTier.rarity}`}>
+                {RARITY_LABELS[activeTier.rarity]}
+              </span>
+              <span className="kb-channel-pill">{CHANNEL_LABELS[series.actor_channel]}</span>
+            </div>
+            <h3 className="kb-trophy-title">{activeTier.title}</h3>
+            <p className="kb-trophy-desc">{activeTier.description}</p>
           </div>
-          <h3 className="kb-trophy-title">{activeTier.title}</h3>
-          <p className="kb-trophy-desc">{activeTier.description}</p>
+        </div>
+
+        <div
+          className="kb-trophy-hover-tooltip"
+          role="tooltip"
+          data-testid="trophy-hover-tooltip"
+        >
+          <span className="kb-trophy-tooltip-heading">{currentEarnedText}</span>
+          <span className="kb-trophy-tooltip-prev">{previousEarnedText}</span>
         </div>
       </div>
 
@@ -263,6 +290,11 @@ function SingleMilestoneCard({
   const isPinned = pinnedIds.includes(milestone.achievement_id);
   const secretLocked = milestone.is_secret && !milestone.unlocked;
   const isHighlighted = highlightedSlug !== undefined && highlightedSlug === milestone.slug;
+  const currentEarnedText = secretLocked
+    ? 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!'
+    : milestone.unlocked
+      ? `${milestone.title} earned: ${milestone.description}`
+      : `${milestone.title} goal: ${milestone.description}`;
 
   return (
     <article
@@ -270,30 +302,41 @@ function SingleMilestoneCard({
       data-testid={`milestone-card-${milestone.slug}`}
       className={[
         'kb-trophy-card',
+        `kb-trophy-card--rarity-${milestone.rarity}`,
         milestone.unlocked ? 'kb-trophy-card--unlocked' : 'kb-trophy-card--locked',
         isHighlighted ? 'kb-trophy-card--highlighted' : '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
-      <div className="kb-trophy-card-top">
-        <CardArtwork
-          src={milestone.icon_asset_path}
-          alt={milestone.title}
-          rarity={milestone.rarity}
-          caption={secretLocked ? 'Secret' : RARITY_LABELS[milestone.rarity]}
-          locked={!milestone.unlocked}
-          secretLocked={secretLocked}
-        />
-        <div className="kb-trophy-header-info">
-          <div className="kb-trophy-badges-row">
-            <span className={`kb-rarity-pill kb-rarity-pill--${milestone.rarity}`}>
-              {RARITY_LABELS[milestone.rarity]}
-            </span>
-            {milestone.is_secret && <span className="kb-channel-pill">Secret</span>}
+      <div className="kb-trophy-hover-zone" tabIndex={0} title={currentEarnedText}>
+        <div className="kb-trophy-card-top">
+          <CardArtwork
+            src={milestone.icon_asset_path}
+            alt={milestone.title}
+            rarity={milestone.rarity}
+            caption={secretLocked ? 'Secret' : RARITY_LABELS[milestone.rarity]}
+            locked={!milestone.unlocked}
+            secretLocked={secretLocked}
+          />
+          <div className="kb-trophy-header-info">
+            <div className="kb-trophy-badges-row">
+              <span className={`kb-rarity-pill kb-rarity-pill--${milestone.rarity}`}>
+                {RARITY_LABELS[milestone.rarity]}
+              </span>
+              {milestone.is_secret && <span className="kb-channel-pill">Secret</span>}
+            </div>
+            <h3 className="kb-trophy-title">{milestone.title}</h3>
+            <p className="kb-trophy-desc">{milestone.description}</p>
           </div>
-          <h3 className="kb-trophy-title">{milestone.title}</h3>
-          <p className="kb-trophy-desc">{milestone.description}</p>
+        </div>
+
+        <div
+          className="kb-trophy-hover-tooltip"
+          role="tooltip"
+          data-testid="trophy-hover-tooltip"
+        >
+          <span className="kb-trophy-tooltip-heading">{currentEarnedText}</span>
         </div>
       </div>
 

@@ -307,19 +307,30 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
     expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
 
-    // 3 pinned showcase slots: 2 filled, 1 empty
+    // 3 pinned showcase slots: 2 filled (with colored rarity borders), 1 empty
     expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Ears Perk Up');
+    expect(screen.getByTestId('pinned-slot-0').className).toContain('kb-pinned-slot--silver');
     expect(screen.getByTestId('pinned-slot-1').textContent).toContain('First Kanban Thrill');
+    expect(screen.getByTestId('pinned-slot-1').className).toContain('kb-pinned-slot--common');
     expect(screen.getByTestId('pinned-slot-2').textContent).toContain('Empty Showcase Slot');
 
-    // Highlighted slug sniff-test-reader-t3 selects tier 3 and highlights card
+    // Highlighted slug sniff-test-reader-t3 selects tier 3, colored gold border, and cumulative hover tooltip
     const sniffCard = screen.getByTestId('series-card-sniff-test-reader');
     expect(sniffCard.className).toContain('kb-trophy-card--highlighted');
+    expect(sniffCard.className).toContain('kb-trophy-card--rarity-gold');
     expect(sniffCard.textContent).toContain('Context Hound');
 
-    // Click tier pip 1 -> shows Sniff Test
+    const sniffTooltip = sniffCard.querySelector('[data-testid="trophy-hover-tooltip"]');
+    expect(sniffTooltip).not.toBeNull();
+    expect(sniffTooltip?.textContent).toContain('Tier 3 (Context Hound) goal: Read 100 items');
+    expect(sniffTooltip?.textContent).toContain(
+      'Previously earned: T1 Sniff Test (Read 1 item); T2 Ears Perk Up (Read 50 items)',
+    );
+
+    // Click tier pip 1 -> shows Sniff Test and common border
     fireEvent.click(screen.getByTestId('tier-pip-sniff-test-reader-1'));
     expect(sniffCard.textContent).toContain('Sniff Test');
+    expect(sniffCard.className).toContain('kb-trophy-card--rarity-common');
 
     // Native <progress> element rendered without inline style attributes
     const progressEl = sniffCard.querySelector('progress');
@@ -327,17 +338,103 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     expect(progressEl?.getAttribute('value')).toBe('75');
     expect(container.querySelectorAll('[style]').length).toBe(0);
 
-    // Locked secret milestone displays masked title and description
+    // Locked secret milestone displays masked title, description, and masked hover tooltip
     const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
+    expect(secretCard.className).toContain('kb-trophy-card--rarity-common');
     expect(secretCard.textContent).toContain('???');
     expect(secretCard.textContent).toContain(
       'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
     );
+    const secretTooltip = secretCard.querySelector('[data-testid="trophy-hover-tooltip"]');
+    expect(secretTooltip?.textContent).toBe(
+      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
+    );
+
+    // Epic and legendary colored card borders rendered on unlocked trophies
+    expect(screen.getByTestId('milestone-card-ironclad-vault-bone').className).toContain(
+      'kb-trophy-card--rarity-epic',
+    );
+    expect(screen.getByTestId('series-card-puppy-wrangler-commander').className).toContain(
+      'kb-trophy-card--rarity-legendary',
+    );
   });
 
-  it('triggers 5-click Meatloaf boop telemetry and refreshes myAchievements', async () => {
+  it('triggers 5-click Meatloaf boop within 10s and refreshes myAchievements', async () => {
     const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
     const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
+    let fakeNow = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
+    });
+
+    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
+    for (let i = 0; i < 5; i += 1) {
+      fakeNow += 1000;
+      fireEvent.click(boopBtn);
+    }
+
+    await waitFor(() => {
+      expect(boopSpy).toHaveBeenCalledTimes(5);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
+      'Meatloaf loved that!',
+    );
+  });
+
+  it('triggers Meatloaf boop when 20 clicks occur within 60s even if <= 4 per 10s window', async () => {
+    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
+    let fakeNow = 2_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
+    });
+
+    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
+    // 19 clicks spaced 2.6s apart (49.4s total): max 4 clicks in any 10s window -> no unlock yet
+    for (let i = 0; i < 19; i += 1) {
+      fakeNow += 2600;
+      fireEvent.click(boopBtn);
+    }
+    expect(screen.getByTestId('meatloaf-trainer-card').textContent).not.toContain(
+      'Meatloaf loved that!',
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // 20th click at 52.0s (<= 60s window) -> unlocks!
+    fakeNow += 2600;
+    fireEvent.click(boopBtn);
+
+    await waitFor(() => {
+      expect(boopSpy).toHaveBeenCalledTimes(20);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
+      'Meatloaf loved that!',
+    );
+  });
+
+  it('does NOT unlock Meatloaf boop for 5 slow clicks spaced 3s apart (12s span)', async () => {
+    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
+    let fakeNow = 3_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -352,15 +449,17 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     const boopBtn = screen.getByTestId('meatloaf-boop-btn');
     for (let i = 0; i < 5; i += 1) {
       fireEvent.click(boopBtn);
+      fakeNow += 3000;
     }
 
     await waitFor(() => {
       expect(boopSpy).toHaveBeenCalledTimes(5);
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('meatloaf-trainer-card').textContent).not.toContain(
       'Meatloaf loved that!',
     );
+    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain('4/5 in 10s');
   });
 
   it('updates toast mode and pins/unpins badges with 3-slot limit enforcement', async () => {
