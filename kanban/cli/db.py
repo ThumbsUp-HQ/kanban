@@ -7,12 +7,38 @@ Thin wrapper delegating to database.migrations.cli to preserve layering.
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import sys
 from typing import TYPE_CHECKING
 
 from database.migrations.cli import _cmd_check_migrations, _cmd_new_migration
+from database.seeds.achievement_catalog import seed_achievement_definitions_from_url
 
 if TYPE_CHECKING:
     import argparse
+
+
+def _cmd_seed_achievements(args: argparse.Namespace) -> int:
+    """Idempotently seed all 76 Meatloaf achievement definitions."""
+    db_url = (
+        getattr(args, "db_url", None)
+        or os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+        or os.environ.get("KB_DATABASE_URL")
+    )
+    if not db_url:
+        sys.stderr.write(
+            "Missing --db-url, KANBAN_MIGRATOR_DATABASE_URL, DATABASE_URL, or KB_DATABASE_URL\n"
+        )
+        return 1
+    seeded = asyncio.run(seed_achievement_definitions_from_url(str(db_url)))
+    if getattr(args, "json_out", False):
+        sys.stdout.write(json.dumps({"seeded": seeded}) + "\n")
+    else:
+        sys.stdout.write(f"Seeded {seeded} Meatloaf achievement definitions.\n")
+    return 0
 
 
 def register_db_subparsers(
@@ -101,3 +127,20 @@ def register_db_subparsers(
         help="Output validation report as JSON",
     )
     check_p.set_defaults(func=_cmd_check_migrations)
+
+    # kanban-ctl db seed-achievements
+    seed_p = db_subs.add_parser(
+        "seed-achievements",
+        help="Idempotently seed the 76 Meatloaf achievement definitions",
+    )
+    seed_p.add_argument(
+        "--db-url",
+        default=None,
+        help="PostgreSQL connection URL (defaults to KANBAN_MIGRATOR_DATABASE_URL / DATABASE_URL)",
+    )
+    seed_p.add_argument(
+        "--json-out",
+        action="store_true",
+        help="Output JSON summary",
+    )
+    seed_p.set_defaults(func=_cmd_seed_achievements)

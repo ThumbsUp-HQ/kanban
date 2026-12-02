@@ -2,6 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, type JSX } from 'react';
+import { MeatloafCardFrame } from './MeatloafCardFrame';
 import type {
   AchievementRarity,
   SeriesActorChannel,
@@ -68,25 +69,22 @@ function CardArtwork({
   secretLocked,
 }: CardArtworkProps): JSX.Element {
   const frameClasses = [
-    'kb-trophy-frame',
-    `kb-trophy-frame--${rarity}`,
-    locked ? 'kb-trophy-frame--locked' : 'kb-trophy-frame--unlocked',
-    secretLocked ? 'kb-trophy-frame--secret-locked' : '',
+    'kb-trophy-meatloaf-frame',
+    locked && !secretLocked ? 'kb-trophy-meatloaf-frame--locked' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
   return (
-    <div className={frameClasses}>
-      <img
-        src={src}
-        alt={secretLocked ? 'Locked secret Meatloaf badge silhouette' : alt}
-        className="kb-trophy-frame-img"
-        loading="lazy"
-        draggable={false}
-      />
-      <span className="kb-trophy-frame-nameplate">{caption}</span>
-    </div>
+    <MeatloafCardFrame
+      rarity={rarity}
+      caption={caption}
+      src={src}
+      alt={secretLocked ? 'Locked secret Meatloaf badge silhouette' : alt}
+      secretLocked={secretLocked}
+      size="sm"
+      className={frameClasses}
+    />
   );
 }
 

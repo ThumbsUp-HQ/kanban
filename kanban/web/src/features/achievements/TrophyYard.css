@@ -528,6 +528,16 @@
   align-items: flex-start;
 }
 
+/* Chamfered Artwork Frame integration for TrophyCard */
+.kb-trophy-meatloaf-frame {
+  max-width: 108px;
+  flex-shrink: 0;
+}
+
+.kb-trophy-meatloaf-frame--locked .meatloaf-card__image {
+  filter: grayscale(0.75) opacity(0.68);
+}
+
 /* Chamfered Artwork Frame (CSP-safe pure CSS, aligned with MeatloafCardFrame) */
 .kb-trophy-frame {
   position: relative;

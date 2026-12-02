@@ -42,6 +42,7 @@ export interface SparkleResponse {
   status: SparkleDoneStatus;
   text: string;
   tokens?: number | undefined;
+  completion_id?: string | undefined;
   ttft_ms?: number | undefined;
   total_ms?: number | undefined;
 }
@@ -116,6 +117,7 @@ export function generateClientRequestId(): string {
 interface MutableStreamResult {
   completionText: string;
   completionTokens: number | undefined;
+  completionId: string | undefined;
   doneStatus: SparkleDoneStatus | null;
   ttftMs: number | undefined;
   totalMs: number | undefined;
@@ -131,12 +133,16 @@ function processSseBlock(block: string, res: MutableStreamResult): void {
       const parsed = JSON.parse(ev.data) as {
         text?: string;
         tokens?: number;
+        completion_id?: string;
       };
       if (typeof parsed.text === 'string') {
         res.completionText = parsed.text;
       }
       if (typeof parsed.tokens === 'number') {
         res.completionTokens = parsed.tokens;
+      }
+      if (typeof parsed.completion_id === 'string' && parsed.completion_id.length > 0) {
+        res.completionId = parsed.completion_id;
       }
     } else {
       const parsed = JSON.parse(ev.data) as {
@@ -223,6 +229,7 @@ export async function fetchSparkle(
     const streamResult: MutableStreamResult = {
       completionText: '',
       completionTokens: undefined,
+      completionId: undefined,
       doneStatus: null,
       ttftMs: undefined,
       totalMs: undefined,
@@ -281,6 +288,7 @@ export async function fetchSparkle(
         status: 'ok',
         text: streamResult.completionText,
         tokens: streamResult.completionTokens,
+        ...(streamResult.completionId ? { completion_id: streamResult.completionId } : {}),
         ttft_ms: streamResult.ttftMs,
         total_ms: streamResult.totalMs,
       };

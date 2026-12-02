@@ -8,14 +8,15 @@ Defines all 76 unlockable Meatloaf achievement definitions mapped to the 28 cura
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import Any, Final, Literal
 
 from sqlalchemy import text
-
-if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 Rarity = Literal["common", "silver", "gold", "epic", "legendary"]
 ActorChannel = Literal["human", "agent_delegated", "all"]
@@ -690,3 +691,35 @@ async def seed_achievement_definitions(
     rows = [entry.to_db_params() for entry in catalog]
     await session.execute(_UPSERT_ACHIEVEMENT_SQL, rows)
     return len(rows)
+
+
+async def seed_achievement_definitions_from_url(database_url: str) -> int:
+    """Connect to database_url and idempotently seed all 76 achievement definitions."""
+    engine = create_async_engine(database_url)
+    try:
+        session_maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with session_maker() as session:
+            count = await seed_achievement_definitions(session)
+            await session.commit()
+            return count
+    finally:
+        await engine.dispose()
+
+
+def main() -> int:
+    """CLI entrypoint for seeding Meatloaf achievement definitions."""
+    db_url = (
+        os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+        or os.environ.get("KB_DATABASE_URL")
+    )
+    if not db_url:
+        sys.stderr.write("Missing KANBAN_MIGRATOR_DATABASE_URL or DATABASE_URL\n")
+        return 1
+    seeded = asyncio.run(seed_achievement_definitions_from_url(db_url))
+    sys.stdout.write(f"Seeded {seeded} Meatloaf achievement definitions.\n")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

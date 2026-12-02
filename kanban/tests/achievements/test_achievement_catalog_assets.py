@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import struct
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from PIL import Image
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from database.seeds import achievement_catalog as cat_mod
 from database.seeds.achievement_catalog import (
     ACHIEVEMENT_CATALOG,
     ALLOWED_RARITIES,
@@ -23,6 +26,8 @@ from database.seeds.achievement_catalog import (
     _SeriesSpec,
     seed_achievement_definitions,
 )
+from kanban import app as app_mod
+from kanban.cli import db as cli_db
 from scripts import verify_meatloaf_assets as verifier
 
 
@@ -336,3 +341,85 @@ def test_negative_catalog_entry_validation(tmp_path: Path) -> None:
     assert "Duplicate (series_slug, tier) pair" in joined
     assert "Single-shot milestone" in joined
     assert "Invalid icon_asset_path" in joined
+
+
+def test_seed_cli_entrypoints(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify CLI seed-achievements and catalog main() using real asyncio.run."""
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    cli_db.register_db_subparsers(sub)
+
+    for var in ("KANBAN_MIGRATOR_DATABASE_URL", "DATABASE_URL", "KB_DATABASE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    assert cat_mod.main() == 1
+    assert "Missing" in capsys.readouterr().err
+
+    parsed_missing = parser.parse_args(["db", "seed-achievements"])
+    assert parsed_missing.func(parsed_missing) == 1
+    assert "Missing" in capsys.readouterr().err
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u@h/d")
+    with patch.object(cat_mod, "seed_achievement_definitions_from_url", AsyncMock(return_value=76)):
+        assert cat_mod.main() == 0
+        assert "Seeded 76" in capsys.readouterr().out
+
+    with patch.object(cli_db, "seed_achievement_definitions_from_url", AsyncMock(return_value=76)):
+        parsed_json = parser.parse_args(
+            ["db", "seed-achievements", "--db-url", "pg://x", "--json-out"]
+        )
+        assert parsed_json.func(parsed_json) == 0
+        assert json.loads(capsys.readouterr().out) == {"seeded": 76}
+        parsed_text = parser.parse_args(["db", "seed-achievements", "--db-url", "pg://x"])
+        assert parsed_text.func(parsed_text) == 0
+        assert "Seeded 76" in capsys.readouterr().out
+
+
+async def test_seed_from_url_and_startup_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify seed_achievement_definitions_from_url and startup catalog seeder."""
+    fake_session = AsyncMock()
+    fake_session_ctx = MagicMock()
+    fake_session_ctx.__aenter__ = AsyncMock(return_value=fake_session)
+    fake_session_ctx.__aexit__ = AsyncMock(return_value=False)
+    fake_engine = MagicMock(spec=AsyncEngine)
+    fake_engine.dispose = AsyncMock()
+
+    with (
+        patch.object(cat_mod, "create_async_engine", return_value=fake_engine),
+        patch.object(cat_mod, "async_sessionmaker", return_value=lambda: fake_session_ctx),
+    ):
+        count = await cat_mod.seed_achievement_definitions_from_url("postgresql+asyncpg://u@h/d")
+        assert count == 76
+        fake_session.commit.assert_awaited_once()
+        fake_engine.dispose.assert_awaited_once()
+
+    await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=MagicMock()))  # noqa: SLF001
+
+    mock_conn = AsyncMock()
+    mock_count_res = MagicMock()
+    mock_count_res.scalar_one.return_value = 76
+    mock_conn.execute = AsyncMock(return_value=mock_count_res)
+    mock_engine = MagicMock(spec=AsyncEngine)
+    mock_engine.connect.return_value.__aenter__ = AsyncMock(return_value=mock_conn)
+    mock_engine.connect.return_value.__aexit__ = AsyncMock(return_value=False)
+    await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=mock_engine))  # noqa: SLF001
+
+    mock_count_res.scalar_one.return_value = 0
+    monkeypatch.setenv("KANBAN_MIGRATOR_DATABASE_URL", "postgresql+asyncpg://mig@h/d")
+    migrator_seed = AsyncMock(return_value=76)
+    with patch.object(app_mod, "seed_achievement_definitions_from_url", migrator_seed):
+        await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=mock_engine))  # noqa: SLF001
+        migrator_seed.assert_awaited_once_with("postgresql+asyncpg://mig@h/d")
+
+    monkeypatch.delenv("KANBAN_MIGRATOR_DATABASE_URL", raising=False)
+    fallback_session = AsyncMock()
+    fallback_ctx = MagicMock()
+    fallback_ctx.__aenter__ = AsyncMock(return_value=fallback_session)
+    fallback_ctx.__aexit__ = AsyncMock(return_value=False)
+    with (
+        patch.object(app_mod, "AsyncSession", return_value=fallback_ctx),
+        patch.object(app_mod, "seed_achievement_definitions", AsyncMock(return_value=76)),
+    ):
+        await app_mod._seed_achievement_catalog_on_startup(MagicMock(_engine=mock_engine))  # noqa: SLF001
+        fallback_session.commit.assert_awaited_once()

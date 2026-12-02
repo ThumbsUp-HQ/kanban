@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from kanban.achievements.evaluator import register_achievement_listener
+from kanban.api.v1.achievements import router as achievements_router
 from kanban.api.v1.activity import router as activity_router
 from kanban.api.v1.admin.acl import router as admin_acl_router
 from kanban.api.v1.admin.ai_providers import (
@@ -189,6 +190,7 @@ def build_v1_router() -> APIRouter:  # noqa: PLR0915
     v1.include_router(system_status_router)
     v1.include_router(admin_standalone_router)
     v1.include_router(user_settings_router)
+    v1.include_router(achievements_router)
     v1.include_router(telemetry_metrics_router)
     register_achievement_listener()
     return v1

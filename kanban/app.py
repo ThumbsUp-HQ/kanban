@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import importlib
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -20,12 +21,17 @@ from fastapi import APIRouter, FastAPI, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, RedirectResponse
 
 from database.outbox.broker import build_realtime_broker
 from database.outbox.relay import OutboxRelay
+from database.seeds.achievement_catalog import (
+    ACHIEVEMENT_CATALOG,
+    seed_achievement_definitions,
+    seed_achievement_definitions_from_url,
+)
 from database.session import RLSSessionFactory
 from kanban.api.deps import DenyAllResolver
 from kanban.api.internal.mcp_ephemeral import router as mcp_ephemeral_router
@@ -77,7 +83,6 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from sqlalchemy.ext.asyncio import AsyncEngine
     from starlette.types import ASGIApp, Receive, Scope, Send
 
     from mcp.settings import McpSettings
@@ -275,6 +280,31 @@ def _start_outbox_relay(
         return task, relay_stop_event
 
 
+async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
+    """Idempotently ensure the 76 Meatloaf achievement definitions exist in PostgreSQL."""
+    engine = getattr(session_target, "_engine", None)
+    if not isinstance(engine, AsyncEngine):
+        return
+
+    async with engine.connect() as conn:
+        count_res = await conn.execute(text("SELECT COUNT(*) FROM public.achievement_definitions"))
+        existing_count = int(count_res.scalar_one() or 0)
+
+    if existing_count >= len(ACHIEVEMENT_CATALOG):
+        return
+
+    migrator_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
+    if migrator_url:
+        seeded = await seed_achievement_definitions_from_url(migrator_url)
+        logger.info("Seeded %d Meatloaf achievement definitions via migrator URL", seeded)
+        return
+
+    async with AsyncSession(engine) as session:
+        seeded = await seed_achievement_definitions(session)
+        await session.commit()
+        logger.info("Seeded %d Meatloaf achievement definitions on startup", seeded)
+
+
 async def _run_startup_checks(app: FastAPI, session_target: object | None) -> None:
     if session_target is None:
         return
@@ -282,6 +312,10 @@ async def _run_startup_checks(app: FastAPI, session_target: object | None) -> No
         await verify_schema_head(session_target)  # type: ignore[arg-type]
     except Exception:
         logger.debug("Startup schema-head check skipped or failed", exc_info=True)
+    try:
+        await _seed_achievement_catalog_on_startup(session_target)
+    except Exception:
+        logger.debug("Startup Meatloaf achievement catalog seed skipped or failed", exc_info=True)
     try:
         key_material = getattr(app.state, "key_material", None)
         app_settings = getattr(app.state, "settings", None)

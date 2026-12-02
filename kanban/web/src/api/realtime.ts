@@ -64,6 +64,7 @@ export const SSE_EVENT_NAMES: readonly string[] = [
   'notification.created',
   'notification.read',
   'notification.read_all',
+  'notification.achievement_unlocked',
 ];
 
 function wsUrl(customPath = '/ws'): string {

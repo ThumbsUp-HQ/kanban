@@ -327,6 +327,18 @@ def run_migrations(
 
     log_phase("migrations", "schema migrations applied successfully")
 
+    seed_python = str(Path(BIN_ALEMBIC).with_name("python"))
+    seed_res = run_as_postgres(
+        [seed_python, "-m", "database.seeds.achievement_catalog"],
+        timeout=30.0,
+        check=False,
+        env=mig_env,
+    )
+    if seed_res.returncode == 0:
+        log_phase("migrations", "meatloaf achievement catalog seeded")
+    else:
+        log_phase("migrations", f"Warning: achievement seed returned {seed_res.returncode}")
+
     # Ensure column-level SELECT (principal_id, username) + RLS policy for kanban_app,
     # grant SELECT on alembic_version for pg_dump backups,
     # then drop LOGIN privilege on kanban_migrator.
