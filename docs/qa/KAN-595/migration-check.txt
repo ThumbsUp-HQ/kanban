@@ -1,0 +1,15 @@
+OK: All 95 migrations valid. Single head: p6_32_workspace_admin_rls_parity
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 17 items
+
+database/tests/test_p1_17_models.py .........                            [ 52%]
+database/tests/migrations/test_p6_32_workspace_admin_rls_parity_migration.py . [ 58%]
+                                                                         [ 58%]
+kanban/tests/test_feature_comparison_parity.py .......                   [100%]
+
+============================== 17 passed in 2.92s ==============================

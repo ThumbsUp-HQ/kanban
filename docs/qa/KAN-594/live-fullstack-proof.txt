@@ -1,0 +1,20 @@
+=== KAN-594 Zero-Mock Local Fullstack HTTP Proof ===
+Server: http://127.0.0.1:18921
+DB: kanban_qa_594_595 (alembic_version=p6_32_workspace_admin_rls_parity, role=kanban_app, FORCE RLS)
+
+1. User 'Adam Outler' (user_preferences.avatar_storage_key set to missing blob on disk):
+   GET /api/v1/auth/me -> HTTP 200
+   display_name='Adam Outler', avatar_url=None
+   Created issue KAN-5 (id=01a2391d-2c8d-7b0c-a47d-5a1598773eac) + comment for board/drawer verification.
+
+2. User 'admin' (valid PNG blob exists on disk):
+   GET /api/v1/auth/me -> HTTP 200
+   display_name='admin', avatar_url='/api/v1/users/01a23919-ed04-7e38-8c8b-1ccbbabe1617/avatar?v=e8e232362a60'
+   GET /api/v1/users/01a23919-ed04-7e38-8c8b-1ccbbabe1617/avatar?v=e8e232362a60 -> HTTP 200, Content-Type=image/png, bytes=393
+
+=== Playwright Chromium Verification (Zero-Mock Local Container) ===
+- desktop-light-monogram-2letter-AO.png (1440x900 Light): 'Adam Outler' with missing blob -> crisp 'AO' 2-letter monogram in Topbar, Me-Menu, and /settings/profile; 0 broken <img>, 0 Zoom/Remove buttons; 0 pageerror, 0 console.error.
+- desktop-dark-monogram-1letter-A-broken404.png (1440x900 Dark): Single-token 'admin' after deleting avatar blob on disk (HTTP 404 on /api/v1/users/{id}/avatar) -> crisp 'A' 1-letter monogram in Dark mode, 0 broken <img>, 0 Zoom/Remove buttons; 0 pageerror, 0 unexpected console.error.
+- mobile-monogram-settings-390x844.png (390x844 Mobile): /settings/profile + Topbar 'AO' monogram unclipped with 44px touch targets; 0 pageerror, 0 console.error.
+- desktop-light-valid-avatar-zoom-lightbox.png (1440x900 Light): Real PNG uploaded on /settings/profile -> decoded avatar, active Remove button, and open AvatarLightboxModal with zoom slider; 0 pageerror, 0 console.error.
+- board-and-drawer-monograms.png (1440x900 Light): /projects/KAN/issues?layout=board + KAN-1 issue drawer showing UserAvatar monograms; 0 pageerror, 0 console.error.

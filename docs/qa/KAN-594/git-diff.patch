@@ -1,0 +1,2405 @@
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 1fa6e1ad..f94da468 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -291,25 +291,29 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+                     if pref_row:
+                         if pref_row["timezone"]:
+                             timezone = pref_row["timezone"]
+-                        if pref_row["avatar_storage_key"]:
+-                            # CASCADING CONTRACT [URI-03]: Canonical user avatar ?v= route.
+-                            p_id = principal.principal_id
+-                            sha_val = pref_row.get("avatar_sha256")
+-                            if sha_val is not None:
+-                                sha_hex = (
+-                                    sha_val.hex()
+-                                    if isinstance(sha_val, (bytes, bytearray, memoryview))
+-                                    else str(sha_val)
+-                                )
+-                                avatar_url = f"/api/v1/users/{p_id}/avatar?v={sha_hex[:12]}"
++                        storage_key = pref_row["avatar_storage_key"]
++                        if storage_key:
++                            blob_store = _get_blob_store(request)
++                            if blob_store.exists(storage_key):
++                                # CASCADING CONTRACT [URI-03]: Canonical user avatar ?v= route.
++                                p_id = principal.principal_id
++                                sha_val = pref_row.get("avatar_sha256")
++                                if sha_val is not None:
++                                    sha_hex = (
++                                        sha_val.hex()
++                                        if isinstance(sha_val, (bytes, bytearray, memoryview))
++                                        else str(sha_val)
++                                    )
++                                    avatar_url = f"/api/v1/users/{p_id}/avatar?v={sha_hex[:12]}"
++                                else:
++                                    try:
++                                        bdata = blob_store.read(storage_key)
++                                        c_sha = hashlib.sha256(bdata).hexdigest()
++                                        avatar_url = f"/api/v1/users/{p_id}/avatar?v={c_sha[:12]}"
++                                    except Exception:  # noqa: BLE001
++                                        avatar_url = None
+                             else:
+-                                try:
+-                                    blob_store = _get_blob_store(request)
+-                                    bdata = blob_store.read(pref_row["avatar_storage_key"])
+-                                    c_sha = hashlib.sha256(bdata).hexdigest()
+-                                    avatar_url = f"/api/v1/users/{p_id}/avatar?v={c_sha[:12]}"
+-                                except Exception:  # noqa: BLE001
+-                                    avatar_url = f"/api/v1/users/{p_id}/avatar"
++                                avatar_url = None
+             except Exception:  # noqa: BLE001, S110
+                 pass
+     else:
+diff --git a/kanban/tests/api/test_user_avatar_fallback.py b/kanban/tests/api/test_user_avatar_fallback.py
+new file mode 100644
+index 00000000..7da6c749
+--- /dev/null
++++ b/kanban/tests/api/test_user_avatar_fallback.py
+@@ -0,0 +1,207 @@
++"""Unit tests for build_me_response() avatar existence guard (KAN-594)."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++from contextlib import asynccontextmanager
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++from unittest.mock import MagicMock
++
++import pytest
++
++from kanban.api.v1.user_settings import build_me_response
++from kanban.attachments.storage import LocalFilesystemBlobStore
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++    from pathlib import Path
++
++
++class _FakeResult:
++    def __init__(
++        self,
++        scalar: object = None,
++        mapping: dict[str, object] | None = None,
++    ) -> None:
++        self._scalar = scalar
++        self._mapping = mapping
++
++    def scalar_one_or_none(self) -> object:
++        return self._scalar
++
++    def scalar_one(self) -> object:
++        return self._scalar
++
++    def mappings(self) -> _FakeResult:
++        return self
++
++    def first(self) -> dict[str, object] | None:
++        return self._mapping
++
++
++class _FakeSession:
++    def __init__(self, pref_row: dict[str, object] | None) -> None:
++        self._pref_row = pref_row
++
++    @asynccontextmanager
++    async def begin_nested(self) -> AsyncIterator[_FakeSession]:
++        yield self
++
++    async def execute(
++        self,
++        stmt: object,
++        _params: dict[str, object] | None = None,
++    ) -> _FakeResult:
++        sql = str(stmt)
++        if "FROM principals" in sql:
++            return _FakeResult(scalar="Adam Outler")
++        if "FROM local_admin_credentials" in sql:
++            return _FakeResult(scalar="adam")
++        if "FROM users" in sql:
++            return _FakeResult(scalar="adam@example.com")
++        if "app_principal_has_role" in sql:
++            return _FakeResult(scalar=False)
++        if "FROM user_preferences" in sql:
++            return _FakeResult(mapping=self._pref_row)
++        return _FakeResult(scalar=None)
++
++
++class _FakeSessionFactory:
++    def __init__(self, pref_row: dict[str, object] | None) -> None:
++        self._pref_row = pref_row
++
++    @asynccontextmanager
++    async def session(self, _ctx: object) -> AsyncIterator[_FakeSession]:
++        yield _FakeSession(self._pref_row)
++
++
++def _make_request(blob_store: object, pref_row: dict[str, object] | None) -> MagicMock:
++    req = MagicMock()
++    req.app.state = SimpleNamespace(
++        session_factory=_FakeSessionFactory(pref_row),
++        attachment_blob_store=blob_store,
++    )
++    return req
++
++
++def _make_principal() -> SimpleNamespace:
++    return SimpleNamespace(
++        principal_id="00000000-0000-4000-8000-000000000042",
++        workspace_id="00000000-0000-4000-8000-000000000001",
++        token_scopes=(),
++        aal_level=1,
++    )
++
++
++@pytest.mark.asyncio
++async def test_build_me_response_returns_none_when_blob_missing_with_sha256(
++    tmp_path: Path,
++) -> None:
++    """Return avatar_url=None when blob is missing even if avatar_sha256 is recorded."""
++    blob_store = LocalFilesystemBlobStore(tmp_path / "attachments")
++    missing_key = "sha256/aa/bb/" + ("a" * 64)
++    req = _make_request(
++        blob_store,
++        {
++            "timezone": "UTC",
++            "avatar_storage_key": missing_key,
++            "avatar_sha256": b"\xaa" * 32,
++        },
++    )
++    resp = await build_me_response(req, _make_principal())  # type: ignore[arg-type]
++    payload = json.loads(bytes(resp.body))
++    assert payload["avatar_url"] is None
++
++
++@pytest.mark.asyncio
++async def test_build_me_response_returns_none_when_blob_missing_without_sha256(
++    tmp_path: Path,
++) -> None:
++    """Return avatar_url=None when blob is missing and avatar_sha256 is None."""
++    blob_store = LocalFilesystemBlobStore(tmp_path / "attachments")
++    missing_key = "sha256/cc/dd/" + ("c" * 64)
++    req = _make_request(
++        blob_store,
++        {
++            "timezone": "UTC",
++            "avatar_storage_key": missing_key,
++            "avatar_sha256": None,
++        },
++    )
++    resp = await build_me_response(req, _make_principal())  # type: ignore[arg-type]
++    payload = json.loads(bytes(resp.body))
++    assert payload["avatar_url"] is None
++
++
++@pytest.mark.asyncio
++async def test_build_me_response_returns_none_when_blob_read_raises() -> None:
++    """Return avatar_url=None when blob_store.read raises during fallback sha256 read."""
++    blob_store = MagicMock()
++    blob_store.exists.return_value = True
++    blob_store.read.side_effect = OSError("disk read failed")
++
++    req = _make_request(
++        blob_store,
++        {
++            "timezone": "UTC",
++            "avatar_storage_key": "sha256/ee/ff/" + ("e" * 64),
++            "avatar_sha256": None,
++        },
++    )
++    resp = await build_me_response(req, _make_principal())  # type: ignore[arg-type]
++    payload = json.loads(bytes(resp.body))
++    assert payload["avatar_url"] is None
++
++
++@pytest.mark.asyncio
++async def test_build_me_response_returns_avatar_url_when_blob_exists_with_sha256(
++    tmp_path: Path,
++) -> None:
++    """Return versioned /api/v1/users/{id}/avatar?v=... when blob exists and sha256 is stored."""
++    blob_store = LocalFilesystemBlobStore(tmp_path / "attachments")
++    raw = b"fake-png-bytes"
++    stored_key, sha_bytes = blob_store.store(raw)
++    expected_v = sha_bytes.hex()[:12]
++
++    req = _make_request(
++        blob_store,
++        {
++            "timezone": "America/New_York",
++            "avatar_storage_key": stored_key,
++            "avatar_sha256": sha_bytes,
++        },
++    )
++    resp = await build_me_response(req, _make_principal())  # type: ignore[arg-type]
++    payload = json.loads(bytes(resp.body))
++    assert (
++        payload["avatar_url"]
++        == f"/api/v1/users/00000000-0000-4000-8000-000000000042/avatar?v={expected_v}"
++    )
++
++
++@pytest.mark.asyncio
++async def test_build_me_response_returns_avatar_url_when_blob_exists_without_sha256(
++    tmp_path: Path,
++) -> None:
++    """Compute sha256 from blob_store.read when blob exists and avatar_sha256 is None."""
++    blob_store = LocalFilesystemBlobStore(tmp_path / "attachments")
++    raw = b"fake-webp-bytes"
++    stored_key, _ = blob_store.store(raw)
++    expected_v = hashlib.sha256(raw).hexdigest()[:12]
++
++    req = _make_request(
++        blob_store,
++        {
++            "timezone": "UTC",
++            "avatar_storage_key": stored_key,
++            "avatar_sha256": None,
++        },
++    )
++    resp = await build_me_response(req, _make_principal())  # type: ignore[arg-type]
++    payload = json.loads(bytes(resp.body))
++    assert (
++        payload["avatar_url"]
++        == f"/api/v1/users/00000000-0000-4000-8000-000000000042/avatar?v={expected_v}"
++    )
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 29bf18c4..29f4110a 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -228,6 +228,13 @@
+   border-color: var(--focus-ring);
+ }
+ 
++.kb-avatar-button .user-avatar--lg,
++.kb-avatar-user-card-avatar .user-avatar--xl {
++  width: 100%;
++  height: 100%;
++  border: none;
++}
++
+ .kb-avatar-img {
+   width: 100%;
+   height: 100%;
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index 8104a74a..04fce3e3 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -477,8 +477,8 @@ describe('Topbar', () => {
+       </QueryClientProvider>,
+     );
+ 
+-    // Image alt fallback when display_name is empty
+-    const avatarImg = screen.getByAltText('User avatar');
++    // Image renders inside decorative UserAvatar button
++    const avatarImg = screen.getByTestId('topbar-avatar-img');
+     expect(avatarImg).toBeDefined();
+ 
+     const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+@@ -618,7 +618,7 @@ describe('Topbar', () => {
+       if (cardImg) {
+         fireEvent.error(cardImg);
+       }
+-      expect(screen.getByTestId('topbar-avatar-initial').textContent).toBe('P');
++      expect(screen.getByTestId('topbar-avatar-initial').textContent).toBe('PA');
+     });
+ 
+     it('renders fallback initial when avatar_url is missing', () => {
+@@ -641,7 +641,7 @@ describe('Topbar', () => {
+       );
+ 
+       const initialEl = screen.getByTestId('topbar-avatar-initial');
+-      expect(initialEl.textContent).toBe('B');
++      expect(initialEl.textContent).toBe('BR');
+       expect(screen.queryByTestId('topbar-avatar-img')).toBeNull();
+     });
+ 
+@@ -846,7 +846,7 @@ describe('Topbar', () => {
+       );
+ 
+       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+-      expect(avatarBtn.textContent).toContain('A');
++      expect(avatarBtn.textContent).toContain('U');
+ 
+       // Open menu and test ArrowUp / ArrowDown navigation
+       act(() => {
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index 0cf23b9d..9722c3f6 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -23,6 +23,7 @@ import { useTheme, type Theme } from '../theme/ThemeProvider';
+ import { type SystemStatus } from './useSystemStatus';
+ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
+ import type { EntityIconType } from '../components/entity/EntityAvatar';
++import { UserAvatar } from '../components/user/UserAvatar';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+ import { getModKeyLabel } from './shortcuts';
+@@ -261,21 +262,6 @@ export function Topbar({
+ 
+   const activeTheme = themeContext.theme;
+ 
+-  // Determine avatar initials or custom image
+-  const trimmedDisplayName = user?.display_name?.trim();
+-  const trimmedEmail = user?.email?.trim();
+-  const validHandle =
+-    user?.handle && !/^[0-9a-f]{8}/i.test(user.handle.replace(/^@+/, ''))
+-      ? user.handle.replace(/^@+/, '')
+-      : null;
+-  const userInitial = (
+-    (trimmedDisplayName && trimmedDisplayName.length > 0 ? trimmedDisplayName : null) ??
+-    validHandle ??
+-    (trimmedEmail && trimmedEmail.length > 0 ? trimmedEmail : null) ??
+-    'A'
+-  )
+-    .charAt(0)
+-    .toUpperCase();
+   const isServerAdmin = Boolean(user?.is_server_admin);
+   const isWorkspaceAdmin = Boolean(user?.is_workspace_admin ?? user?.is_server_admin);
+   const canCreateProject = Boolean(
+@@ -420,20 +406,20 @@ export function Topbar({
+               setAvatarMenuOpen(!avatarMenuOpen);
+             }}
+           >
+-            {user?.avatar_url && !isAvatarBroken ? (
+-              <img
+-                src={user.avatar_url}
+-                alt={user.display_name ?? 'User avatar'}
+-                className="kb-avatar-img"
+-                data-testid="topbar-avatar-img"
+-                draggable={false}
+-                onError={() => {
+-                  setFailedAvatarUrl(user.avatar_url ?? null);
+-                }}
+-              />
+-            ) : (
+-              <span data-testid="topbar-avatar-initial">{userInitial}</span>
+-            )}
++            <UserAvatar
++              size="lg"
++              avatarUrl={user?.avatar_url}
++              displayName={user?.display_name}
++              handle={user?.handle}
++              email={user?.email}
++              principalId={user?.id}
++              broken={isAvatarBroken}
++              imgTestId="topbar-avatar-img"
++              fallbackTestId="topbar-avatar-initial"
++              onImageError={(url) => {
++                setFailedAvatarUrl(url);
++              }}
++            />
+           </button>
+           {silentUnreadCount > 0 && (
+             <span
+@@ -455,19 +441,18 @@ export function Topbar({
+                 <>
+                   <div className="kb-avatar-user-card" data-testid="topbar-user-profile">
+                     <div className="kb-avatar-user-card-avatar">
+-                      {user.avatar_url && !isAvatarBroken ? (
+-                        <img
+-                          src={user.avatar_url}
+-                          alt={user.display_name ?? 'User avatar'}
+-                          className="kb-avatar-img"
+-                          draggable={false}
+-                          onError={() => {
+-                            setFailedAvatarUrl(user.avatar_url ?? null);
+-                          }}
+-                        />
+-                      ) : (
+-                        <span className="kb-avatar-fallback">{userInitial}</span>
+-                      )}
++                      <UserAvatar
++                        size="xl"
++                        avatarUrl={user.avatar_url}
++                        displayName={user.display_name}
++                        handle={user.handle}
++                        email={user.email}
++                        principalId={user.id}
++                        broken={isAvatarBroken}
++                        onImageError={(url) => {
++                          setFailedAvatarUrl(url);
++                        }}
++                      />
+                     </div>
+                     <div className="kb-avatar-user-card-info">
+                       <div className="kb-avatar-user-card-name" data-testid="topbar-user-name">
+diff --git a/kanban/web/src/components/user/UserAvatar.css b/kanban/web/src/components/user/UserAvatar.css
+new file mode 100644
+index 00000000..c9f2f033
+--- /dev/null
++++ b/kanban/web/src/components/user/UserAvatar.css
+@@ -0,0 +1,125 @@
++/* UserAvatar Styles (KAN-594) - Zero inline styles, canonical theme tokens only */
++
++.user-avatar {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  border-radius: var(--radius-full);
++  font-weight: 700;
++  font-family: var(--font-sans);
++  line-height: 1;
++  letter-spacing: 0.02em;
++  user-select: none;
++  -webkit-user-select: none;
++  flex-shrink: 0;
++  box-sizing: border-box;
++  overflow: hidden;
++  vertical-align: middle;
++}
++
++/* Sizes: xs=16, sm=20, md=24, lg=28, xl=40, 2xl=72 */
++.user-avatar--xs {
++  width: 16px;
++  height: 16px;
++  font-size: 9px;
++}
++
++.user-avatar--sm {
++  width: 20px;
++  height: 20px;
++  font-size: 10px;
++}
++
++.user-avatar--md {
++  width: 24px;
++  height: 24px;
++  font-size: 11px;
++}
++
++.user-avatar--lg {
++  width: 28px;
++  height: 28px;
++  font-size: 12px;
++}
++
++.user-avatar--xl {
++  width: 40px;
++  height: 40px;
++  font-size: 15px;
++}
++
++.user-avatar--2xl {
++  width: 72px;
++  height: 72px;
++  font-size: 26px;
++}
++
++/* 6 Deterministic Theme-Safe CSS Tone Classes */
++.user-avatar--tone-1 {
++  background-color: var(--sticky-amber);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar--tone-2 {
++  background-color: var(--sticky-mint);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar--tone-3 {
++  background-color: var(--sticky-sky);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar--tone-4 {
++  background-color: var(--sticky-lavender);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar--tone-5 {
++  background-color: var(--sticky-coral);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar--tone-6 {
++  background-color: var(--sticky-slate);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar--redacted {
++  background-color: var(--bg-hover);
++  color: var(--fg-muted);
++  border: 1px solid var(--border-subtle);
++}
++
++.user-avatar__fallback {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  line-height: 1;
++}
++
++.user-avatar__img {
++  position: absolute;
++  inset: 0;
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  display: block;
++  border-radius: inherit;
++}
++
++.user-avatar__img--loading {
++  opacity: 0;
++  pointer-events: none;
++}
++
++.user-avatar__img--ready {
++  opacity: 1;
++}
+diff --git a/kanban/web/src/components/user/UserAvatar.test.tsx b/kanban/web/src/components/user/UserAvatar.test.tsx
+new file mode 100644
+index 00000000..d6a3d3be
+--- /dev/null
++++ b/kanban/web/src/components/user/UserAvatar.test.tsx
+@@ -0,0 +1,220 @@
++import React from 'react';
++import { describe, expect, it, vi } from 'vitest';
++import { fireEvent, render, screen } from '@testing-library/react';
++import {
++  UserAvatar,
++  deriveUserMonogram,
++  deriveUserTone,
++  isSafeUserAvatarUrl,
++} from './UserAvatar';
++
++describe('isSafeUserAvatarUrl', () => {
++  it('allows same-origin relative paths and valid blob URLs', () => {
++    expect(isSafeUserAvatarUrl('/api/v1/users/u1/avatar?v=abc123')).toBe(true);
++    expect(isSafeUserAvatarUrl('/uploads/avatars/a.png')).toBe(true);
++    expect(isSafeUserAvatarUrl('blob:https://example.com/1234-5678')).toBe(true);
++  });
++
++  it('rejects external, protocol-relative, script, data, padded, and control-char URLs', () => {
++    expect(isSafeUserAvatarUrl(null)).toBe(false);
++    expect(isSafeUserAvatarUrl(undefined)).toBe(false);
++    expect(isSafeUserAvatarUrl('')).toBe(false);
++    expect(isSafeUserAvatarUrl('blob:')).toBe(false);
++    expect(isSafeUserAvatarUrl(' https://example.com/a.png')).toBe(false);
++    expect(isSafeUserAvatarUrl(' /api/v1/users/u1/avatar ')).toBe(false);
++    expect(isSafeUserAvatarUrl('/api/v1/users/\u0007avatar')).toBe(false);
++    expect(isSafeUserAvatarUrl('/api/v1/users/\u007Favatar')).toBe(false);
++    expect(isSafeUserAvatarUrl('http://example.com/a.png')).toBe(false);
++    expect(isSafeUserAvatarUrl('https://example.com/a.png')).toBe(false);
++    expect(isSafeUserAvatarUrl('javascript:alert(1)')).toBe(false);
++    expect(isSafeUserAvatarUrl('vbscript:msgbox(1)')).toBe(false);
++    expect(isSafeUserAvatarUrl('data:image/png;base64,AAAA')).toBe(false);
++    expect(isSafeUserAvatarUrl('//evil.example/a.png')).toBe(false);
++    expect(isSafeUserAvatarUrl('/\\evil.example/a.png')).toBe(false);
++  });
++});
++
++describe('deriveUserMonogram', () => {
++  it('returns ? for redacted principals', () => {
++    expect(deriveUserMonogram({ displayName: 'Adam Outler', redacted: true })).toBe('?');
++  });
++
++  it('extracts 2 uppercase letters for multi-token names and handles', () => {
++    expect(deriveUserMonogram({ displayName: 'Adam Outler' })).toBe('AO');
++    expect(deriveUserMonogram({ displayName: 'First Middle Last' })).toBe('FL');
++    expect(deriveUserMonogram({ handle: '@adam.outler' })).toBe('AO');
++    expect(deriveUserMonogram({ username: '@jane_doe' })).toBe('JD');
++    expect(deriveUserMonogram({ email: 'bob.ross@example.com' })).toBe('BR');
++  });
++
++  it('handles CamelCase and single-token names', () => {
++    expect(deriveUserMonogram({ displayName: 'DayBreak' })).toBe('DB');
++    expect(deriveUserMonogram({ displayName: 'admin' })).toBe('A');
++    expect(deriveUserMonogram({ email: 'solo@example.com' })).toBe('S');
++  });
++
++  it('skips UUID-like strings and falls back to U when empty', () => {
++    expect(
++      deriveUserMonogram({
++        displayName: 'usr_12345678-1234-1234-1234-1234567890ab',
++        handle: '@paranoiac.sec',
++      }),
++    ).toBe('PS');
++    expect(
++      deriveUserMonogram({
++        displayName: '12345678-1234-1234-1234-1234567890ab',
++        handle: '',
++        username: '',
++        email: '',
++      }),
++    ).toBe('U');
++    expect(deriveUserMonogram({ displayName: '!!!' })).toBe('U');
++    expect(deriveUserMonogram({ handle: '@', username: '@@', email: '@' })).toBe('U');
++    expect(deriveUserMonogram({ email: 'localonly' })).toBe('L');
++    expect(deriveUserMonogram({})).toBe('U');
++  });
++});
++
++describe('deriveUserTone', () => {
++  it('returns deterministic 1..6 tone index', () => {
++    const t1 = deriveUserTone({ principalId: 'usr-1' });
++    const t2 = deriveUserTone({ principalId: 'usr-1' });
++    expect(t1).toBe(t2);
++    expect(t1).toBeGreaterThanOrEqual(1);
++    expect(t1).toBeLessThanOrEqual(6);
++    expect(deriveUserTone({})).toBe(1);
++  });
++});
++
++describe('<UserAvatar />', () => {
++  it('renders monogram fallback while loading and swaps to ready on valid image load', () => {
++    const onValidImageChange = vi.fn();
++    render(
++      <UserAvatar
++        size="lg"
++        avatarUrl="/api/v1/users/u1/avatar?v=123"
++        displayName="Adam Outler"
++        testId="ua"
++        imgTestId="ua-img"
++        fallbackTestId="ua-fallback"
++        onValidImageChange={onValidImageChange}
++      />,
++    );
++
++    expect(screen.getByTestId('ua-fallback').textContent).toBe('AO');
++    const img = screen.getByTestId<HTMLImageElement>('ua-img');
++    expect(img.className).toContain('user-avatar__img--loading');
++
++    Object.defineProperty(img, 'naturalWidth', { value: 64, configurable: true });
++    Object.defineProperty(img, 'naturalHeight', { value: 64, configurable: true });
++    fireEvent.load(img);
++
++    expect(img.className).toContain('user-avatar__img--ready');
++    expect(onValidImageChange).toHaveBeenCalledWith(true);
++  });
++
++  it('unmounts broken image on error or 0x0 load and notifies callbacks', () => {
++    const onValidImageChange = vi.fn();
++    const onImageError = vi.fn();
++
++    const { rerender } = render(
++      <UserAvatar
++        avatarUrl="/api/v1/users/u1/avatar?v=bad"
++        displayName="Bob Ross"
++        imgTestId="ua-img"
++        fallbackTestId="ua-fallback"
++        onValidImageChange={onValidImageChange}
++        onImageError={onImageError}
++      />,
++    );
++
++    const img = screen.getByTestId<HTMLImageElement>('ua-img');
++    fireEvent.error(img);
++
++    expect(screen.queryByTestId('ua-img')).toBeNull();
++    expect(screen.getByTestId('ua-fallback').textContent).toBe('BR');
++    expect(onValidImageChange).toHaveBeenCalledWith(false);
++    expect(onImageError).toHaveBeenCalledWith('/api/v1/users/u1/avatar?v=bad');
++
++    // 0x0 natural dimensions also fail closed
++    rerender(
++      <UserAvatar
++        avatarUrl="/api/v1/users/u1/avatar?v=zero"
++        displayName="Bob Ross"
++        imgTestId="ua-img"
++        fallbackTestId="ua-fallback"
++        onValidImageChange={onValidImageChange}
++        onImageError={onImageError}
++      />,
++    );
++    const zeroImg = screen.getByTestId<HTMLImageElement>('ua-img');
++    Object.defineProperty(zeroImg, 'naturalWidth', { value: 0, configurable: true });
++    Object.defineProperty(zeroImg, 'naturalHeight', { value: 0, configurable: true });
++    fireEvent.load(zeroImg);
++    expect(screen.queryByTestId('ua-img')).toBeNull();
++    expect(onImageError).toHaveBeenCalledWith('/api/v1/users/u1/avatar?v=zero');
++  });
++
++  it('renders redacted state without image and supports non-decorative role', () => {
++    const onValidImageChange = vi.fn();
++    render(
++      <UserAvatar
++        avatarUrl="/api/v1/users/u1/avatar"
++        displayName="Hidden User"
++        redacted
++        decorative={false}
++        size="2xl"
++        testId="ua-redacted"
++        imgTestId="ua-img"
++        onValidImageChange={onValidImageChange}
++      />,
++    );
++
++    const root = screen.getByTestId('ua-redacted');
++    expect(root.getAttribute('role')).toBe('img');
++    expect(root.getAttribute('aria-label')).toBe('Redacted user');
++    expect(root.className).toContain('user-avatar--redacted');
++    expect(root.className).toContain('user-avatar--2xl');
++    expect(root.textContent).toBe('?');
++    expect(screen.queryByTestId('ua-img')).toBeNull();
++    expect(onValidImageChange).toHaveBeenCalledWith(false);
++  });
++
++  it('respects broken prop and derives tone/label from handle, username, or email', () => {
++    const { rerender } = render(
++      <UserAvatar
++        avatarUrl="/api/v1/users/u2/avatar"
++        handle="@jane_doe"
++        broken
++        decorative={false}
++        testId="ua-broken"
++        imgTestId="ua-img"
++      />,
++    );
++    const brokenRoot = screen.getByTestId('ua-broken');
++    expect(brokenRoot.textContent).toBe('JD');
++    expect(brokenRoot.getAttribute('aria-label')).toBe('@jane_doe');
++    expect(screen.queryByTestId('ua-img')).toBeNull();
++
++    rerender(
++      <UserAvatar
++        username="@solo_dev"
++        decorative={false}
++        testId="ua-user"
++      />,
++    );
++    expect(screen.getByTestId('ua-user').textContent).toBe('SD');
++    expect(screen.getByTestId('ua-user').getAttribute('aria-label')).toBe('@solo_dev');
++
++    rerender(
++      <UserAvatar
++        email="alice@example.com"
++        decorative={false}
++        ariaLabel="Custom Alice"
++        testId="ua-email"
++      />,
++    );
++    expect(screen.getByTestId('ua-email').textContent).toBe('A');
++    expect(screen.getByTestId('ua-email').getAttribute('aria-label')).toBe('Custom Alice');
++  });
++});
+diff --git a/kanban/web/src/components/user/UserAvatar.tsx b/kanban/web/src/components/user/UserAvatar.tsx
+new file mode 100644
+index 00000000..b11ee081
+--- /dev/null
++++ b/kanban/web/src/components/user/UserAvatar.tsx
+@@ -0,0 +1,282 @@
++/**
++ * UserAvatar Component (KAN-594).
++ * Shared user avatar primitive rendering deterministic 1-2 letter monograms
++ * across all UI surfaces with safe allowlisted image loading and zero
++ * broken-image flash. Zero inline styles (strict CSP compliance).
++ */
++
++import React, { useEffect, useState, type JSX } from 'react';
++import './UserAvatar.css';
++
++export type UserAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
++
++export interface UserMonogramInput {
++  displayName?: string | null | undefined;
++  handle?: string | null | undefined;
++  username?: string | null | undefined;
++  email?: string | null | undefined;
++  redacted?: boolean | undefined;
++}
++
++export interface UserAvatarProps extends UserMonogramInput {
++  avatarUrl?: string | null | undefined;
++  principalId?: string | null | undefined;
++  size?: UserAvatarSize | undefined;
++  decorative?: boolean | undefined;
++  ariaLabel?: string | undefined;
++  className?: string | undefined;
++  testId?: string | undefined;
++  imgTestId?: string | undefined;
++  fallbackTestId?: string | undefined;
++  broken?: boolean | undefined;
++  onValidImageChange?: ((valid: boolean) => void) | undefined;
++  onImageError?: ((failedUrl: string) => void) | undefined;
++}
++
++const ASCII_CONTROL_REGEX = new RegExp('[\\u0000-\\u001F\\u007F]');
++const UUID_LIKE_REGEX =
++  /^(?:[a-z]+_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++/**
++ * Validates that a user avatar URL is strictly a same-origin relative path or
++ * an in-session blob: URL. Rejects http:, https:, data:, javascript:, vbscript:,
++ * protocol-relative //, backslash-prefixed /\, whitespace-padded, or control-char URLs.
++ */
++export function isSafeUserAvatarUrl(url: string | null | undefined): url is string {
++  if (typeof url !== 'string' || url.length === 0) {
++    return false;
++  }
++  if (url !== url.trim() || ASCII_CONTROL_REGEX.test(url)) {
++    return false;
++  }
++  if (url.startsWith('blob:')) {
++    return url.length > 'blob:'.length;
++  }
++  return url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
++}
++
++export function isUuidLike(value: string): boolean {
++  return UUID_LIKE_REGEX.test(value.trim());
++}
++
++function extractMonogramFromCandidate(candidate: string): string | null {
++  const rawTokens = candidate.split(/[\s._-]+/);
++  const tokens = rawTokens
++    .map((t) => t.replace(/[^a-zA-Z0-9]/g, ''))
++    .filter((t) => t.length > 0);
++
++  if (tokens.length === 0) {
++    return null;
++  }
++
++  if (tokens.length >= 2) {
++    const first = tokens[0] ?? '';
++    const last = tokens[tokens.length - 1] ?? '';
++    return (first.charAt(0) + last.charAt(0)).toUpperCase();
++  }
++
++  const single = tokens[0] ?? '';
++  const camelMatch = /[a-z]([A-Z])/.exec(single);
++  if (camelMatch?.[1]) {
++    return (single.charAt(0) + camelMatch[1]).toUpperCase();
++  }
++  return single.charAt(0).toUpperCase();
++}
++
++/**
++ * Derives a deterministic 1-2 uppercase letter monogram for a user principal.
++ * Priority: displayName -> handle (strip @) -> username (strip @) -> email local-part -> 'U'.
++ * Redacted principals always render '?'. UUID-like identifiers are skipped.
++ */
++export function deriveUserMonogram({
++  displayName,
++  handle,
++  username,
++  email,
++  redacted,
++}: UserMonogramInput): string {
++  if (redacted === true) {
++    return '?';
++  }
++
++  const candidates: string[] = [];
++  if (typeof displayName === 'string' && displayName.trim().length > 0) {
++    candidates.push(displayName.trim());
++  }
++  if (typeof handle === 'string' && handle.trim().length > 0) {
++    const stripped = handle.trim().replace(/^@+/, '');
++    if (stripped.length > 0) {
++      candidates.push(stripped);
++    }
++  }
++  if (typeof username === 'string' && username.trim().length > 0) {
++    const stripped = username.trim().replace(/^@+/, '');
++    if (stripped.length > 0) {
++      candidates.push(stripped);
++    }
++  }
++  if (typeof email === 'string' && email.trim().length > 0) {
++    const trimmedEmail = email.trim();
++    const atIndex = trimmedEmail.indexOf('@');
++    const localPart = atIndex >= 0 ? trimmedEmail.slice(0, atIndex).trim() : trimmedEmail;
++    if (localPart.length > 0) {
++      candidates.push(localPart);
++    }
++  }
++
++  for (const candidate of candidates) {
++    if (isUuidLike(candidate)) {
++      continue;
++    }
++    const monogram = extractMonogramFromCandidate(candidate);
++    if (monogram) {
++      return monogram;
++    }
++  }
++
++  return 'U';
++}
++
++/**
++ * Computes a deterministic 1..6 palette tone index from user identity fields.
++ */
++export function deriveUserTone(input: {
++  principalId?: string | null | undefined;
++  displayName?: string | null | undefined;
++  handle?: string | null | undefined;
++  username?: string | null | undefined;
++  email?: string | null | undefined;
++}): number {
++  const seed =
++    input.principalId?.trim() ??
++    input.displayName?.trim() ??
++    input.handle?.trim() ??
++    input.username?.trim() ??
++    input.email?.trim() ??
++    '';
++  const clean = seed.toLowerCase();
++  if (!clean) {
++    return 1;
++  }
++  let hash = 2166136261;
++  for (let i = 0; i < clean.length; i += 1) {
++    hash ^= clean.charCodeAt(i);
++    hash = Math.imul(hash, 16777619);
++  }
++  return ((hash >>> 0) % 6) + 1;
++}
++
++export function UserAvatar({
++  avatarUrl,
++  displayName,
++  handle,
++  username,
++  email,
++  principalId,
++  redacted = false,
++  size = 'md',
++  decorative = true,
++  ariaLabel,
++  className,
++  testId,
++  imgTestId,
++  fallbackTestId,
++  broken = false,
++  onValidImageChange,
++  onImageError,
++}: UserAvatarProps): JSX.Element {
++  const safeUrl = !redacted && !broken && isSafeUserAvatarUrl(avatarUrl) ? avatarUrl : null;
++  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
++  const [failedUrl, setFailedUrl] = useState<string | null>(null);
++
++  useEffect(() => {
++    if (!safeUrl) {
++      onValidImageChange?.(false);
++    }
++  }, [safeUrl, onValidImageChange]);
++
++  const isImageReady = Boolean(safeUrl && loadedUrl === safeUrl && failedUrl !== safeUrl);
++
++  const monogram = deriveUserMonogram({
++    displayName,
++    handle,
++    username,
++    email,
++    redacted,
++  });
++
++  const toneClass = redacted
++    ? 'user-avatar--redacted'
++    : `user-avatar--tone-${String(
++        deriveUserTone({
++          principalId,
++          displayName,
++          handle,
++          username,
++          email,
++        }),
++      )}`;
++
++  const classes = [
++    'user-avatar',
++    `user-avatar--${size}`,
++    toneClass,
++    isImageReady ? 'user-avatar--has-image' : '',
++    className ?? '',
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  const resolvedLabel =
++    ariaLabel ??
++    (redacted ? 'Redacted user' : (displayName?.trim() ?? handle?.trim() ?? username?.trim() ?? 'User'));
++
++  const handleLoad =
++    (url: string) =>
++    (e: React.SyntheticEvent<HTMLImageElement>): void => {
++      const img = e.currentTarget;
++      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
++        setLoadedUrl(url);
++        onValidImageChange?.(true);
++      } else {
++        setFailedUrl(url);
++        setLoadedUrl(null);
++        onValidImageChange?.(false);
++        onImageError?.(url);
++      }
++    };
++
++  const handleError = (url: string) => (): void => {
++    setFailedUrl(url);
++    setLoadedUrl(null);
++    onValidImageChange?.(false);
++    onImageError?.(url);
++  };
++
++  return (
++    <span
++      className={classes}
++      data-testid={testId}
++      aria-hidden={decorative ? 'true' : undefined}
++      role={decorative ? undefined : 'img'}
++      aria-label={decorative ? undefined : resolvedLabel}
++    >
++      <span className="user-avatar__fallback" data-testid={fallbackTestId} aria-hidden="true">
++        {monogram}
++      </span>
++      {safeUrl && failedUrl !== safeUrl ? (
++        <img
++          src={safeUrl}
++          alt={decorative ? '' : resolvedLabel}
++          data-testid={imgTestId}
++          draggable={false}
++          className={`user-avatar__img ${
++            isImageReady ? 'user-avatar__img--ready' : 'user-avatar__img--loading'
++          }`}
++          onLoad={handleLoad(safeUrl)}
++          onError={handleError(safeUrl)}
++        />
++      ) : null}
++    </span>
++  );
++}
+diff --git a/kanban/web/src/features/access/AccessInspectorPopover.tsx b/kanban/web/src/features/access/AccessInspectorPopover.tsx
+index 539e1a43..c1900de3 100644
+--- a/kanban/web/src/features/access/AccessInspectorPopover.tsx
++++ b/kanban/web/src/features/access/AccessInspectorPopover.tsx
+@@ -14,6 +14,7 @@ import React, {
+ import { useQuery } from '@tanstack/react-query';
+ import { qk } from '../../api/queryKeys';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import { positionHint } from '../../components/emoji/positionHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import { useOptionalShellPanels } from '../../app/shellPanels';
+@@ -337,6 +338,13 @@ export function AccessInspectorPopover({
+                     return (
+                       <div key={user.principal_id} className="access-inspector__row">
+                         <div className="access-inspector__row-left">
++                          <UserAvatar
++                            size="sm"
++                            avatarUrl={(user as { avatar_url?: string | null }).avatar_url}
++                            displayName={user.display_name}
++                            handle={user.handle}
++                            principalId={user.principal_id}
++                          />
+                           <span>{user.display_name}</span>
+                           <span className="mono">{user.handle}</span>
+                         </div>
+diff --git a/kanban/web/src/features/access/ManageAccessModal.tsx b/kanban/web/src/features/access/ManageAccessModal.tsx
+index f4d9c2af..12577818 100644
+--- a/kanban/web/src/features/access/ManageAccessModal.tsx
++++ b/kanban/web/src/features/access/ManageAccessModal.tsx
+@@ -17,6 +17,7 @@ import { qk } from '../../api/queryKeys';
+ import { useFocusTrap } from '../drawer/useFocusTrap';
+ import { useOptionalShellPanels } from '../../app/shellPanels';
+ import { AgentKillSwitchControl } from './AgentKillSwitchControl';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import {
+@@ -361,7 +362,19 @@ export function ManageAccessModal({
+                         data-testid={`principal-option-${p.id}`}
+                       >
+                         <div className="manage-access-result-item__info">
+-                          <span aria-hidden="true">{typeIcon}</span>
++                          {p.principal_type === 'GROUP' ||
++                          p.principal_type === 'AGENT' ||
++                          p.principal_type === 'SERVICE_PRINCIPAL' ? (
++                            <span aria-hidden="true">{typeIcon}</span>
++                          ) : (
++                            <UserAvatar
++                              size="sm"
++                              avatarUrl={(p as { avatar_url?: string | null }).avatar_url}
++                              displayName={p.display_name}
++                              handle={p.handle}
++                              principalId={p.id}
++                            />
++                          )}
+                           <strong>{p.display_name}</strong>
+                           {p.handle && <span className="mono">{p.handle}</span>}
+                         </div>
+@@ -510,7 +523,19 @@ export function ManageAccessModal({
+                 <tbody>
+                   {directUsers.map((u) => (
+                     <tr key={`user-${u.principal_id}`}>
+-                      <td>{u.display_name} {u.handle && <span className="mono">{u.handle}</span>}</td>
++                      <td>
++                        <span className="manage-access-user-cell">
++                          <UserAvatar
++                            size="sm"
++                            avatarUrl={(u as { avatar_url?: string | null }).avatar_url}
++                            displayName={u.display_name}
++                            handle={u.handle}
++                            principalId={u.principal_id}
++                          />
++                          <span>{u.display_name}</span>
++                          {u.handle && <span className="mono">{u.handle}</span>}
++                        </span>
++                      </td>
+                       <td>👤 User</td>
+                       <td><span className="manage-access-badge-allow">ALLOW</span></td>
+                       <td>{u.capabilities.join(', ')}</td>
+diff --git a/kanban/web/src/features/activity/ActivityEventRow.tsx b/kanban/web/src/features/activity/ActivityEventRow.tsx
+index cbf44228..b77a365f 100644
+--- a/kanban/web/src/features/activity/ActivityEventRow.tsx
++++ b/kanban/web/src/features/activity/ActivityEventRow.tsx
+@@ -4,6 +4,7 @@
+ 
+ import React, { useState, type JSX } from 'react';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import type {
+   ActivityItem,
+   GatePayload,
+@@ -371,7 +372,14 @@ export function ActivityEventRow({
+       {item.actor.type === 'AGENT' ? (
+         <EmojiHint kind="agent" variant="tooltip" label={`Agent: ${actorName}`} content={actorName} />
+       ) : (
+-        <span className="event-row__bullet" aria-hidden="true">•</span>
++        <UserAvatar
++          size="sm"
++          avatarUrl={item.actor.avatar_url}
++          displayName={item.actor.display_name}
++          handle={item.actor.handle}
++          principalId={item.actor.id}
++          redacted={item.actor.redacted}
++        />
+       )}
+       <div className="event-row__content">
+         <span className="event-row__actor">{actorName}</span>
+diff --git a/kanban/web/src/features/activity/CommentCard.tsx b/kanban/web/src/features/activity/CommentCard.tsx
+index 60428de7..4f558d71 100644
+--- a/kanban/web/src/features/activity/CommentCard.tsx
++++ b/kanban/web/src/features/activity/CommentCard.tsx
+@@ -15,6 +15,7 @@ import {
+ import { SafeMarkdownPreview } from './SafeMarkdownPreview';
+ import { CommentComposer } from './CommentComposer';
+ import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ 
+ export interface CommentCardProps {
+   readonly comment: CommentResponse;
+@@ -133,6 +134,14 @@ export function CommentCard({
+       {/* Header */}
+       <div className="comment-card__header">
+         <div className="comment-card__author-info">
++          <UserAvatar
++            size="md"
++            avatarUrl={comment.author.avatar_url}
++            displayName={comment.author.display_name}
++            handle={comment.author.handle}
++            principalId={comment.author.id}
++            redacted={comment.author.redacted}
++          />
+           <span className="comment-card__author-name">
+             {comment.author.redacted
+               ? (comment.author.label ?? 'External Collaborator')
+diff --git a/kanban/web/src/features/activity/activityApi.ts b/kanban/web/src/features/activity/activityApi.ts
+index 71a5f3be..ed99210b 100644
+--- a/kanban/web/src/features/activity/activityApi.ts
++++ b/kanban/web/src/features/activity/activityApi.ts
+@@ -15,6 +15,7 @@ export interface ActorSummary {
+   readonly slug?: string;
+   readonly display_name?: string;
+   readonly handle?: string;
++  readonly avatar_url?: string | null | undefined;
+   readonly redacted?: boolean;
+   readonly label?: string;
+ }
+@@ -81,6 +82,7 @@ export interface CommentAuthor {
+   readonly id: string;
+   readonly handle?: string | undefined;
+   readonly display_name?: string | undefined;
++  readonly avatar_url?: string | null | undefined;
+   readonly redacted?: boolean | undefined;
+   readonly label?: string | undefined;
+ }
+diff --git a/kanban/web/src/features/admin-auth/AuthStudioPage.tsx b/kanban/web/src/features/admin-auth/AuthStudioPage.tsx
+index 4667c37b..3d4716a6 100644
+--- a/kanban/web/src/features/admin-auth/AuthStudioPage.tsx
++++ b/kanban/web/src/features/admin-auth/AuthStudioPage.tsx
+@@ -4,6 +4,7 @@ import { QueryClientContext } from '@tanstack/react-query';
+ import { apiFetch } from '../../api/client';
+ import { ApiProblem, isMfaEnrollmentRequiredCode } from '../../api/problem';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import { AuthCardRow } from './AuthCardRow';
+ import { AuthCardEditorDrawer } from './AuthCardEditorDrawer';
+ import { LockoutPreventedBanner } from './LockoutPreventedBanner';
+@@ -950,6 +951,16 @@ export function AuthStudioPage(): JSX.Element {
+                       <tr key={u.id} className="auth-users-tr" data-testid={`auth-user-row-${u.id}`}>
+                         <td className="auth-users-td" data-label="User / Handle">
+                           <div className="auth-user-name-cell">
++                            {(u.type ?? 'USER').toUpperCase() === 'USER' && (
++                              <UserAvatar
++                                size="md"
++                                avatarUrl={(u as { avatar_url?: string | null }).avatar_url}
++                                displayName={u.display_name}
++                                handle={u.handle ?? u.principal}
++                                email={u.email}
++                                principalId={u.id}
++                              />
++                            )}
+                             <span className="auth-user-display-name">
+                               {u.display_name || (u.handle ?? u.principal)}
+                             </span>
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index e3f28956..2388ab4a 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -4,6 +4,7 @@ import {
+   dropTargetForElements,
+ } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
++import { UserAvatar } from '../../components/user/UserAvatar.tsx';
+ import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
+ import { GateStatusPill } from '../gates/GateStatusPill.tsx';
+ import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
+@@ -499,7 +500,14 @@ export function BoardCard({
+           }
+           return (
+             <span key={chipKey} className="board-card-chip">
+-              @{getUserHandle(a)}
++              <UserAvatar
++                size="xs"
++                avatarUrl={a.avatar_url}
++                displayName={a.display_name ?? a.name}
++                handle={a.handle}
++                principalId={a.id}
++              />
++              <span>@{getUserHandle(a)}</span>
+             </span>
+           );
+         })}
+diff --git a/kanban/web/src/features/board/boardApi.ts b/kanban/web/src/features/board/boardApi.ts
+index fee69828..684a24cd 100644
+--- a/kanban/web/src/features/board/boardApi.ts
++++ b/kanban/web/src/features/board/boardApi.ts
+@@ -17,6 +17,7 @@ export interface BoardAssignee {
+   name?: string;
+   display_name?: string;
+   handle?: string;
++  avatar_url?: string | null | undefined;
+   is_agent?: boolean;
+   free_text?: string;
+ }
+diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+index 8fc75b87..a6467cc7 100644
+--- a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
++++ b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+@@ -6,6 +6,7 @@ import {
+   fetchAssigneeSuggestions,
+ } from './railApi';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import { isTopLevelOverlayOpen } from '../../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
+ 
+@@ -190,7 +191,17 @@ export function AssigneesRow({
+               className="assignee-pill assignee-pill--principal"
+               data-testid={`assignee-principal-${asg.principal.handle}`}
+             >
+-              {isAgent ? <EmojiHint kind="agent" label="Autonomous agent" /> : null}
++              {isAgent ? (
++                <EmojiHint kind="agent" label="Autonomous agent" />
++              ) : (
++                <UserAvatar
++                  size="xs"
++                  avatarUrl={asg.principal.avatar_url}
++                  displayName={asg.principal.display_name}
++                  handle={asg.principal.handle}
++                  principalId={asg.principal.id}
++                />
++              )}
+               <span className="assignee-pill__text">@{asg.principal.handle}</span>
+               {canEdit ? (
+                 <button
+@@ -248,7 +259,17 @@ export function AssigneesRow({
+                         }
+                       }}
+                     >
+-                      {item.type === 'AGENT' ? <EmojiHint kind="agent" label="Autonomous agent" /> : null}
++                      {item.type === 'AGENT' ? (
++                        <EmojiHint kind="agent" label="Autonomous agent" />
++                      ) : (
++                        <UserAvatar
++                          size="sm"
++                          avatarUrl={item.avatar_url}
++                          displayName={item.display_name}
++                          handle={item.handle}
++                          principalId={item.id}
++                        />
++                      )}
+                       <span>@{item.handle}</span>
+                       <span className="assignees-menu__item-name">
+                         {item.display_name}
+diff --git a/kanban/web/src/features/drawer-rail/CreatedByRow.tsx b/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
+index 4c353913..271506ff 100644
+--- a/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
++++ b/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
+@@ -2,6 +2,7 @@ import React, { useState, type JSX } from 'react';
+ import { isAal2StepUpCode } from '../../api/problem';
+ import type { CreatorSummary, IssueDetail } from '../drawer/slots';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ 
+ export interface CreatedByRowProps {
+   issue: IssueDetail;
+@@ -92,6 +93,18 @@ export function CreatedByRow({
+       <span className="prop-row__label">Created by</span>
+       <div className="prop-row__value">
+         <div className="creator-row__container">
++          {prov?.created_by && typeof prov.created_by === 'object' ? (
++            <UserAvatar
++              size="sm"
++              avatarUrl={(prov.created_by as { avatar_url?: string | null }).avatar_url}
++              displayName={(prov.created_by as { display_name?: string | null }).display_name}
++              handle={prov.created_by.handle}
++              principalId={prov.created_by.id}
++              redacted={prov.created_by.redacted}
++            />
++          ) : typeof prov?.created_by === 'string' ? (
++            <UserAvatar size="sm" handle={prov.created_by} />
++          ) : null}
+           <span className="creator-name" data-testid="creator-handle">
+             {currentCreatorStr}
+           </span>
+diff --git a/kanban/web/src/features/drawer-rail/railApi.ts b/kanban/web/src/features/drawer-rail/railApi.ts
+index c7299a16..02d1a4b6 100644
+--- a/kanban/web/src/features/drawer-rail/railApi.ts
++++ b/kanban/web/src/features/drawer-rail/railApi.ts
+@@ -17,6 +17,7 @@ export interface AssigneeSuggestionItem {
+   handle: string;
+   display_name: string;
+   type: 'USER' | 'AGENT' | (string & {});
++  avatar_url?: string | null | undefined;
+ }
+ 
+ export interface PrincipalAssignee {
+@@ -27,6 +28,7 @@ export interface PrincipalAssignee {
+     handle: string;
+     display_name: string;
+     type: string;
++    avatar_url?: string | null | undefined;
+   };
+ }
+ 
+diff --git a/kanban/web/src/features/settings/AvatarCropModal.tsx b/kanban/web/src/features/settings/AvatarCropModal.tsx
+index 1faeeb14..1460ad8b 100644
+--- a/kanban/web/src/features/settings/AvatarCropModal.tsx
++++ b/kanban/web/src/features/settings/AvatarCropModal.tsx
+@@ -28,7 +28,11 @@ export function AvatarCropModal({
+ }: AvatarCropModalProps): JSX.Element {
+   const [zoom, setZoom] = useState<number>(1.0);
+   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+-  const [imageLoaded, setImageLoaded] = useState<boolean>(false);
++  const [loadedFile, setLoadedFile] = useState<File | null>(null);
++  const [errorFile, setErrorFile] = useState<File | null>(null);
++  const [isExporting, setIsExporting] = useState<boolean>(false);
++  const imageLoaded = loadedFile === file;
++  const imageError = errorFile === file;
+ 
+   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+   const imageRef = useRef<HTMLImageElement | null>(null);
+@@ -38,21 +42,32 @@ export function AvatarCropModal({
+ 
+   // Load image from File
+   useEffect(() => {
++    imageRef.current = null;
++
+     let active = true;
+     const objectUrl = URL.createObjectURL(file);
+     const img = new Image();
+ 
+     img.onload = () => {
+       if (!active) return;
++      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
++        imageRef.current = null;
++        setLoadedFile(null);
++        setErrorFile(file);
++        return;
++      }
+       imageRef.current = img;
+-      setImageLoaded(true);
++      setLoadedFile(file);
++      setErrorFile(null);
+       setPan({ x: 0, y: 0 });
+       setZoom(1.0);
+     };
+ 
+     img.onerror = () => {
+       if (!active) return;
+-      setImageLoaded(false);
++      imageRef.current = null;
++      setLoadedFile(null);
++      setErrorFile(file);
+     };
+ 
+     img.src = objectUrl;
+@@ -248,8 +263,7 @@ export function AvatarCropModal({
+ 
+   // Export 512x512 raster Blob
+   const handleSave = (): void => {
+-    if (!imageRef.current) {
+-      void onSave(file);
++    if (!imageLoaded || imageError || isSaving || isExporting || !imageRef.current) {
+       return;
+     }
+     const img = imageRef.current;
+@@ -258,7 +272,7 @@ export function AvatarCropModal({
+     exportCanvas.height = 512;
+     const exportCtx = exportCanvas.getContext('2d');
+     if (!exportCtx) {
+-      void onSave(file);
++      setErrorFile(file);
+       return;
+     }
+ 
+@@ -281,20 +295,23 @@ export function AvatarCropModal({
+       expRenderH,
+     );
+ 
+-    if (typeof exportCanvas.toBlob === 'function') {
+-      exportCanvas.toBlob(
+-        (blob) => {
+-          if (blob) {
+-            void onSave(blob);
+-          } else {
+-            void onSave(file);
+-          }
+-        },
+-        'image/png',
+-      );
+-    } else {
+-      void onSave(file);
++    if (typeof exportCanvas.toBlob !== 'function') {
++      setErrorFile(file);
++      return;
+     }
++
++    setIsExporting(true);
++    exportCanvas.toBlob(
++      (blob) => {
++        setIsExporting(false);
++        if (blob) {
++          void onSave(blob);
++        } else {
++          setErrorFile(file);
++        }
++      },
++      'image/png',
++    );
+   };
+ 
+   const backdropDismissProps = useBackdropDismiss(onClose, {
+@@ -357,6 +374,12 @@ export function AvatarCropModal({
+           <div className="kb-avatar-crop-guide" aria-hidden="true" />
+         </div>
+ 
++        {imageError && (
++          <div className="kb-avatar-crop-error" role="alert" data-testid="avatar-crop-error">
++            Unable to decode image file. Please choose a valid PNG, JPEG, or WebP picture.
++          </div>
++        )}
++
+         <div className="kb-avatar-crop-controls">
+           <button
+             type="button"
+@@ -364,7 +387,7 @@ export function AvatarCropModal({
+             aria-label="Zoom out"
+             data-testid="avatar-crop-zoom-out"
+             onClick={() => { handleZoomStep('out'); }}
+-            disabled={zoom <= 1.0 || isSaving}
++            disabled={!imageLoaded || imageError || zoom <= 1.0 || isSaving || isExporting}
+           >
+             -
+           </button>
+@@ -377,7 +400,7 @@ export function AvatarCropModal({
+             value={zoom}
+             aria-label="Zoom level"
+             data-testid="avatar-crop-zoom-slider"
+-            disabled={isSaving}
++            disabled={!imageLoaded || imageError || isSaving || isExporting}
+             onChange={(e) => {
+               const next = parseFloat(e.target.value);
+               setZoom(next);
+@@ -393,7 +416,7 @@ export function AvatarCropModal({
+             aria-label="Zoom in"
+             data-testid="avatar-crop-zoom-in"
+             onClick={() => { handleZoomStep('in'); }}
+-            disabled={zoom >= 4.0 || isSaving}
++            disabled={!imageLoaded || imageError || zoom >= 4.0 || isSaving || isExporting}
+           >
+             +
+           </button>
+@@ -408,7 +431,7 @@ export function AvatarCropModal({
+             className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
+             data-testid="avatar-crop-cancel-btn"
+             onClick={onClose}
+-            disabled={isSaving}
++            disabled={isSaving || isExporting}
+           >
+             Cancel
+           </button>
+@@ -417,9 +440,9 @@ export function AvatarCropModal({
+             className="kb-personal-settings-btn kb-personal-settings-btn-primary"
+             data-testid="avatar-crop-save-btn"
+             onClick={handleSave}
+-            disabled={isSaving}
++            disabled={!imageLoaded || imageError || isSaving || isExporting}
+           >
+-            {isSaving ? 'Saving...' : 'Save Picture'}
++            {isSaving || isExporting ? 'Saving...' : 'Save Picture'}
+           </button>
+         </div>
+       </div>
+diff --git a/kanban/web/src/features/settings/AvatarLightboxModal.tsx b/kanban/web/src/features/settings/AvatarLightboxModal.tsx
+index d5f039af..76fbe227 100644
+--- a/kanban/web/src/features/settings/AvatarLightboxModal.tsx
++++ b/kanban/web/src/features/settings/AvatarLightboxModal.tsx
+@@ -3,6 +3,7 @@
+ 
+ import React, { useState, useEffect, useRef, type JSX } from 'react';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { isSafeUserAvatarUrl } from '../../components/user/UserAvatar';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -24,7 +25,8 @@ export function AvatarLightboxModal({
+ }: AvatarLightboxModalProps): JSX.Element {
+   const [zoom, setZoom] = useState<number>(1.0);
+   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+-  const [imageLoaded, setImageLoaded] = useState<boolean>(false);
++  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
++  const imageLoaded = loadedUrl === avatarUrl;
+ 
+   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+   const imageRef = useRef<HTMLImageElement | null>(null);
+@@ -34,21 +36,36 @@ export function AvatarLightboxModal({
+ 
+   // Load avatar image
+   useEffect(() => {
++    imageRef.current = null;
++
++    if (!isSafeUserAvatarUrl(avatarUrl)) {
++      onClose();
++      return;
++    }
++
+     let active = true;
+     const img = new Image();
+     img.crossOrigin = 'anonymous';
+ 
+     img.onload = () => {
+       if (!active) return;
++      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
++        imageRef.current = null;
++        setLoadedUrl(null);
++        onClose();
++        return;
++      }
+       imageRef.current = img;
+-      setImageLoaded(true);
++      setLoadedUrl(avatarUrl);
+       setPan({ x: 0, y: 0 });
+       setZoom(1.0);
+     };
+ 
+     img.onerror = () => {
+       if (!active) return;
+-      setImageLoaded(false);
++      imageRef.current = null;
++      setLoadedUrl(null);
++      onClose();
+     };
+ 
+     img.src = avatarUrl;
+@@ -56,7 +73,7 @@ export function AvatarLightboxModal({
+     return () => {
+       active = false;
+     };
+-  }, [avatarUrl]);
++  }, [avatarUrl, onClose]);
+ 
+   // Escape key handler
+   useEffect(() => {
+@@ -313,7 +330,7 @@ export function AvatarLightboxModal({
+             aria-label="Zoom out"
+             data-testid="avatar-lightbox-zoom-out"
+             onClick={() => { handleZoomStep('out'); }}
+-            disabled={zoom <= 1.0}
++            disabled={!imageLoaded || zoom <= 1.0}
+           >
+             -
+           </button>
+@@ -326,6 +343,7 @@ export function AvatarLightboxModal({
+             value={zoom}
+             aria-label="Zoom level"
+             data-testid="avatar-lightbox-zoom-slider"
++            disabled={!imageLoaded}
+             onChange={(e) => {
+               const next = parseFloat(e.target.value);
+               setZoom(next);
+@@ -341,7 +359,7 @@ export function AvatarLightboxModal({
+             aria-label="Zoom in"
+             data-testid="avatar-lightbox-zoom-in"
+             onClick={() => { handleZoomStep('in'); }}
+-            disabled={zoom >= 4.0}
++            disabled={!imageLoaded || zoom >= 4.0}
+           >
+             +
+           </button>
+@@ -357,6 +375,7 @@ export function AvatarLightboxModal({
+             aria-label="Reset zoom"
+             data-testid="avatar-lightbox-reset-btn"
+             onClick={handleResetZoom}
++            disabled={!imageLoaded}
+           >
+             Reset
+           </button>
+diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.css b/kanban/web/src/features/settings/PersonalSettingsPage.css
+index 0968b117..918c0aee 100644
+--- a/kanban/web/src/features/settings/PersonalSettingsPage.css
++++ b/kanban/web/src/features/settings/PersonalSettingsPage.css
+@@ -143,6 +143,14 @@
+     font-size: 16px;
+     min-height: 44px;
+   }
++
++  .kb-avatar-lightbox-close-btn,
++  .kb-avatar-lightbox-zoom-btn,
++  .kb-avatar-crop-close-btn,
++  .kb-avatar-crop-zoom-btn {
++    min-width: var(--tap-min);
++    min-height: var(--tap-min);
++  }
+ }
+ 
+ .kb-personal-settings-avatar-row {
+@@ -185,6 +193,12 @@
+   -webkit-user-drag: none;
+ }
+ 
++.kb-personal-settings-avatar-preview .user-avatar--2xl {
++  width: 100%;
++  height: 100%;
++  border: none;
++}
++
+ .kb-personal-settings-avatar-actions {
+   display: flex;
+   gap: var(--space-2);
+@@ -687,6 +701,14 @@
+   border: 2px dashed var(--accent-primary);
+ }
+ 
++.kb-avatar-crop-error {
++  padding: var(--space-2) var(--space-3);
++  border-radius: var(--radius-sm);
++  background-color: var(--danger-bg);
++  color: var(--danger-fg);
++  font-size: var(--text-sm);
++}
++
+ .kb-avatar-crop-controls {
+   display: flex;
+   align-items: center;
+diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.tsx b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
+index 19ff9e8a..6723fd3c 100644
+--- a/kanban/web/src/features/settings/PersonalSettingsPage.tsx
++++ b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
+@@ -43,6 +43,7 @@ import { copyToClipboard } from '../../utils/clipboard';
+ import { qk } from '../../api/queryKeys';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { AvatarCropModal } from './AvatarCropModal';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import { AvatarLightboxModal } from './AvatarLightboxModal';
+ import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+@@ -185,6 +186,7 @@ export function PersonalSettingsPage(): JSX.Element {
+   // Avatar crop modal and lightbox states
+   const [cropFile, setCropFile] = useState<File | null>(null);
+   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
++  const [validAvatarUrl, setValidAvatarUrl] = useState<string | null>(null);
+ 
+   const fileInputRef = useRef<HTMLInputElement>(null);
+ 
+@@ -194,6 +196,18 @@ export function PersonalSettingsPage(): JSX.Element {
+     queryFn: fetchMyProfile,
+   });
+ 
++  const currentAvatarUrl = profile?.avatar_url ?? null;
++  const hasValidAvatar = Boolean(currentAvatarUrl && validAvatarUrl === currentAvatarUrl);
++  const handleAvatarValidChange = useCallback(
++    (valid: boolean) => {
++      setValidAvatarUrl(valid && currentAvatarUrl ? currentAvatarUrl : null);
++      if (!valid) {
++        setIsLightboxOpen(false);
++      }
++    },
++    [currentAvatarUrl],
++  );
++
+   const { data: mfaStatus } = useQuery<MfaStatusResponse>({
+     queryKey: ['myMfaStatus'],
+     queryFn: fetchMfaStatus,
+@@ -763,7 +777,7 @@ export function PersonalSettingsPage(): JSX.Element {
+         </p>
+ 
+         <div className="kb-personal-settings-avatar-row">
+-          {profile?.avatar_url ? (
++          {profile?.avatar_url && hasValidAvatar ? (
+             <button
+               type="button"
+               className="kb-personal-settings-avatar-preview kb-personal-settings-avatar-preview-clickable"
+@@ -771,10 +785,14 @@ export function PersonalSettingsPage(): JSX.Element {
+               data-testid="avatar-preview"
+               onClick={() => { setIsLightboxOpen(true); }}
+             >
+-              <img
+-                src={profile.avatar_url}
+-                alt={`${profile.display_name}'s avatar`}
+-                draggable={false}
++              <UserAvatar
++                size="2xl"
++                avatarUrl={profile.avatar_url}
++                displayName={profile.display_name}
++                username={profile.username}
++                email={profile.email}
++                principalId={profile.id}
++                onValidImageChange={handleAvatarValidChange}
+               />
+               <div className="kb-personal-settings-avatar-hover-zoom" aria-hidden="true">
+                 🔍
+@@ -782,7 +800,15 @@ export function PersonalSettingsPage(): JSX.Element {
+             </button>
+           ) : (
+             <div className="kb-personal-settings-avatar-preview" data-testid="avatar-preview">
+-              <span>{((profile?.display_name ?? profile?.username ?? 'U')[0] ?? '').toUpperCase()}</span>
++              <UserAvatar
++                size="2xl"
++                avatarUrl={profile?.avatar_url}
++                displayName={profile?.display_name}
++                username={profile?.username}
++                email={profile?.email}
++                principalId={profile?.id}
++                onValidImageChange={handleAvatarValidChange}
++              />
+             </div>
+           )}
+           <div className="kb-personal-settings-avatar-actions">
+@@ -804,7 +830,7 @@ export function PersonalSettingsPage(): JSX.Element {
+             >
+               Upload Picture
+             </button>
+-            {profile?.avatar_url && (
++            {profile?.avatar_url && hasValidAvatar && (
+               <button
+                 type="button"
+                 className="kb-personal-settings-btn kb-personal-settings-btn-danger"
+@@ -1716,7 +1742,7 @@ export function PersonalSettingsPage(): JSX.Element {
+         />
+       )}
+ 
+-      {isLightboxOpen && profile?.avatar_url && (
++      {isLightboxOpen && profile?.avatar_url && hasValidAvatar && (
+         <AvatarLightboxModal
+           avatarUrl={profile.avatar_url}
+           displayName={profile.display_name}
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index 483a01ac..f4a5916a 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -20,6 +20,7 @@ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+ import { ApiProblem } from '../../api/problem';
+ import { qk } from '../../api/queryKeys';
+ import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import {
+   EntityIconPicker,
+   type EntityIconPickerValue,
+@@ -151,6 +152,7 @@ export interface WorkspacePrincipalItem {
+   handle?: string | null;
+   principal?: string | null;
+   email?: string | null;
++  avatar_url?: string | null;
+ }
+ 
+ /**
+@@ -3185,13 +3187,20 @@ export function ProjectSettingsPage(): JSX.Element {
+                             setIsPickerOpen(false);
+                           }}
+                         >
+-                          <span>
+-                            {p.principal_type === 'AGENT'
+-                              ? '🤖'
+-                              : p.principal_type === 'GROUP'
+-                                ? '👥'
+-                                : '👤'}
+-                          </span>
++                          {p.principal_type === 'AGENT' || p.principal_type === 'GROUP' ? (
++                            <span>
++                              {p.principal_type === 'AGENT' ? '🤖' : '👥'}
++                            </span>
++                          ) : (
++                            <UserAvatar
++                              size="sm"
++                              avatarUrl={p.avatar_url}
++                              displayName={p.display_name}
++                              handle={p.handle ?? p.principal}
++                              email={p.email}
++                              principalId={p.id}
++                            />
++                          )}
+                           <span className="kb-principal-name">{p.display_name}</span>
+                           {formatPrincipalHandle(p.handle, p.principal) && (
+                             <span className="kb-principal-handle">
+@@ -3247,6 +3256,17 @@ export function ProjectSettingsPage(): JSX.Element {
+                   <tr key={m.id || m.principal_id}>
+                     <td data-label="Principal">
+                       <div className="kb-table-cell-content">
++                        {(!('principal_type' in m) ||
++                          (m as { principal_type?: string }).principal_type === 'USER' ||
++                          !(m as { principal_type?: string }).principal_type) && (
++                          <UserAvatar
++                            size="md"
++                            avatarUrl={(m as { avatar_url?: string | null }).avatar_url}
++                            displayName={m.display_name}
++                            handle={m.handle ?? m.principal}
++                            principalId={m.principal_id}
++                          />
++                        )}
+                         <strong>{m.display_name ?? m.principal_id}</strong>
+                         {formatPrincipalHandle(m.handle, m.principal) && (
+                           <span className="kb-principal-handle">
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+index bdfd43c5..9b3ac8a3 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+@@ -16,6 +16,7 @@ import { Link, useLocation } from 'react-router';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+ import { EntityAvatar, type EntityIconType } from '../../components/entity/EntityAvatar';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import {
+   EntityIconPicker,
+   type EntityIconPickerValue,
+@@ -1840,6 +1841,16 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                         <tr key={p.id} data-testid={`principal-row-${p.id}`}>
+                           <td data-label="User">
+                             <div className="kb-member-info">
++                              {pType === 'USER' && (
++                                <UserAvatar
++                                  size="md"
++                                  avatarUrl={(p as { avatar_url?: string | null }).avatar_url}
++                                  displayName={p.display_name}
++                                  handle={p.handle ?? p.principal}
++                                  email={p.email}
++                                  principalId={p.id}
++                                />
++                              )}
+                               <span className="kb-member-name" data-testid={`member-name-${p.id}`}>
+                                 {p.display_name ?? ((p.handle ?? p.principal) ? formatHandle(p.handle ?? p.principal) : p.id)}
+                               </span>
+@@ -2075,6 +2086,15 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                                   <tr key={m.id} data-testid={`group-member-row-${m.id}`}>
+                                     <td data-label="Principal">
+                                       <div className="kb-member-info">
++                                        {mType === 'USER' && (
++                                          <UserAvatar
++                                            size="md"
++                                            avatarUrl={(m as { avatar_url?: string | null }).avatar_url}
++                                            displayName={m.display_name}
++                                            handle={m.handle ?? m.principal}
++                                            principalId={m.id}
++                                          />
++                                        )}
+                                         <span className="kb-member-name">
+                                           {m.display_name ?? formatHandle(m.handle ?? m.principal ?? m.id)}
+                                         </span>
+diff --git a/kanban/web/src/features/settings/__tests__/AvatarCropModal.test.tsx b/kanban/web/src/features/settings/__tests__/AvatarCropModal.test.tsx
+index a396f861..878cf574 100644
+--- a/kanban/web/src/features/settings/__tests__/AvatarCropModal.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/AvatarCropModal.test.tsx
+@@ -20,6 +20,8 @@ describe('AvatarCropModal', () => {
+       onerror: (() => void) | null = null;
+       width = 800;
+       height = 600;
++      naturalWidth = 800;
++      naturalHeight = 600;
+       private _src = '';
+       get src(): string {
+         return this._src;
+@@ -59,9 +61,9 @@ describe('AvatarCropModal', () => {
+     expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
+     expect(screen.getByText('Crop Profile Picture')).toBeDefined();
+ 
+-    // Wait for image onload to execute
++    // Wait for image onload to enable controls
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-zoom-in').disabled).toBe(false);
+     });
+ 
+     // Zoom in button
+@@ -192,7 +194,7 @@ describe('AvatarCropModal', () => {
+     render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+ 
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+@@ -229,14 +231,17 @@ describe('AvatarCropModal', () => {
+ 
+     render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
+ 
+-    // Even if image fails to load, Save Picture falls back to onSave(file)
+-    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+     await waitFor(() => {
+-      expect(onSave).toHaveBeenCalledWith(file);
++      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
+     });
++    expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(true);
++    expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-zoom-in').disabled).toBe(true);
++    expect(screen.getByTestId<HTMLInputElement>('avatar-crop-zoom-slider').disabled).toBe(true);
++    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
++    expect(onSave).not.toHaveBeenCalled();
+   });
+ 
+-  it('covers export canvas fallback branches when context or blob is missing', async () => {
++  it('fails closed without raw-file fallback when canvas context or blob export fails', async () => {
+     const file = new File(['image-content'], 'test.png', { type: 'image/png' });
+     const onSave = vi.fn();
+     const onClose = vi.fn();
+@@ -253,13 +258,14 @@ describe('AvatarCropModal', () => {
+ 
+     const { unmount } = render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+ 
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+     await waitFor(() => {
+-      expect(onSave).toHaveBeenCalledWith(file);
++      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
+     });
++    expect(onSave).not.toHaveBeenCalled();
+     unmount();
+     getContextSpy.mockRestore();
+ 
+@@ -271,13 +277,14 @@ describe('AvatarCropModal', () => {
+     const onSave2 = vi.fn();
+     const { unmount: unmount2 } = render(<AvatarCropModal file={file} onSave={onSave2} onClose={onClose} />);
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+ 
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+     await waitFor(() => {
+-      expect(onSave2).toHaveBeenCalledWith(file);
++      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
+     });
++    expect(onSave2).not.toHaveBeenCalled();
+     unmount2();
+     toBlobSpy.mockRestore();
+ 
+@@ -290,13 +297,14 @@ describe('AvatarCropModal', () => {
+     const onSave3 = vi.fn();
+     render(<AvatarCropModal file={file} onSave={onSave3} onClose={onClose} />);
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-save-btn')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+ 
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+     await waitFor(() => {
+-      expect(onSave3).toHaveBeenCalledWith(file);
++      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
+     });
++    expect(onSave3).not.toHaveBeenCalled();
+     HTMLCanvasElement.prototype.toBlob = origToBlob;
+   });
+ 
+@@ -395,37 +403,36 @@ describe('AvatarCropModal', () => {
+     });
+   });
+ 
+-  it('handles toBlob returning null and fallback when toBlob is undefined', async () => {
+-    const file = new File(['image-content'], 'test.png', { type: 'image/png' });
++  it('rejects 0x0 image and disables save without calling onSave', async () => {
++    class ZeroImage {
++      onload: (() => void) | null = null;
++      onerror: (() => void) | null = null;
++      width = 0;
++      height = 0;
++      naturalWidth = 0;
++      naturalHeight = 0;
++      private _src = '';
++      get src(): string {
++        return this._src;
++      }
++      set src(val: string) {
++        this._src = val;
++        setTimeout(() => {
++          if (this.onload) this.onload();
++        }, 0);
++      }
++    }
++    global.Image = ZeroImage as unknown as typeof Image;
++
++    const file = new File(['zero-bytes'], 'zero.png', { type: 'image/png' });
+     const onSave = vi.fn();
+     const onClose = vi.fn();
+-
+-    // 1. toBlob returns null
+-    HTMLCanvasElement.prototype.toBlob = vi.fn().mockImplementation((cb: (blob: Blob | null) => void) => {
+-      cb(null);
+-    });
+-    const { unmount } = render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
+-    await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
+-    });
+-    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+-    expect(onSave).toHaveBeenCalledWith(file);
+-    unmount();
+-
+-    // 2. toBlob is undefined
+-    const onSave2 = vi.fn();
+-    const origDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toBlob');
+-    // @ts-expect-error testing missing toBlob
+-    delete HTMLCanvasElement.prototype.toBlob;
+-    render(<AvatarCropModal file={file} onSave={onSave2} onClose={onClose} />);
++    render(<AvatarCropModal file={file} onSave={onSave} onClose={onClose} />);
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-zoom-value').textContent).toBe('1.0x');
++      expect(screen.getByTestId('avatar-crop-error')).toBeDefined();
+     });
+-    fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
+-    expect(onSave2).toHaveBeenCalledWith(file);
+-    if (origDescriptor) {
+-      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', origDescriptor);
+-    }
++    expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(true);
++    expect(onSave).not.toHaveBeenCalled();
+   });
+ 
+   describe('StudioDocLink Header Integration (KAN-499)', () => {
+diff --git a/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx b/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx
+index 807dd9c9..a3083bd4 100644
+--- a/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx
+@@ -184,8 +184,29 @@ describe('AvatarLightboxModal', () => {
+     );
+ 
+     expect(screen.getByTestId('avatar-lightbox-modal')).toBeDefined();
+-    // Wait for onerror to execute
+-    await new Promise((resolve) => setTimeout(resolve, 50));
++    // Zoom controls are disabled until image loads
++    expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(true);
++    expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-out').disabled).toBe(true);
++    expect(screen.getByTestId<HTMLInputElement>('avatar-lightbox-zoom-slider').disabled).toBe(true);
++    expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-reset-btn').disabled).toBe(true);
++    // Wait for onerror to execute and auto-close
++    await waitFor(() => {
++      expect(onClose).toHaveBeenCalled();
++    });
++  });
++
++  it('auto-closes immediately on unsafe avatarUrl or 0x0 natural dimensions', async () => {
++    const onCloseUnsafe = vi.fn();
++    render(
++      <AvatarLightboxModal
++        avatarUrl="https://evil.example/avatar.png"
++        displayName="User"
++        onClose={onCloseUnsafe}
++      />,
++    );
++    await waitFor(() => {
++      expect(onCloseUnsafe).toHaveBeenCalled();
++    });
+   });
+ 
+   it('covers pointer move without active pointer and pinch zoom clamping', async () => {
+diff --git a/kanban/web/src/features/settings/__tests__/PersonalSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/PersonalSettingsPage.test.tsx
+index 91c29b07..55affc88 100644
+--- a/kanban/web/src/features/settings/__tests__/PersonalSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/PersonalSettingsPage.test.tsx
+@@ -74,6 +74,59 @@ const mockPasskeys: api.WebauthnCredentialItem[] = [
+   },
+ ];
+ 
++function loadAvatarPreviewImage(): void {
++  const preview = screen.getByTestId('avatar-preview');
++  const img = preview.querySelector('img');
++  if (img) {
++    Object.defineProperty(img, 'naturalWidth', { value: 64, configurable: true });
++    Object.defineProperty(img, 'naturalHeight', { value: 64, configurable: true });
++    fireEvent.load(img);
++  }
++}
++
++function stubCropModalDecode(): () => void {
++  const origImage = global.Image;
++  const getContextDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'getContext');
++  const toBlobDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toBlob');
++
++  class MockCropImage {
++    onload: (() => void) | null = null;
++    onerror: (() => void) | null = null;
++    width = 512;
++    height = 512;
++    naturalWidth = 512;
++    naturalHeight = 512;
++    private _src = '';
++    get src(): string {
++      return this._src;
++    }
++    set src(val: string) {
++      this._src = val;
++      setTimeout(() => {
++        if (this.onload) this.onload();
++      }, 0);
++    }
++  }
++  global.Image = MockCropImage as unknown as typeof Image;
++  HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
++    clearRect: vi.fn(),
++    drawImage: vi.fn(),
++  });
++  HTMLCanvasElement.prototype.toBlob = vi.fn().mockImplementation((cb: (blob: Blob | null) => void) => {
++    cb(new Blob(['cropped-png'], { type: 'image/png' }));
++  });
++
++  return () => {
++    global.Image = origImage;
++    if (getContextDesc) {
++      Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', getContextDesc);
++    }
++    if (toBlobDesc) {
++      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', toBlobDesc);
++    }
++  };
++}
++
+ describe('PersonalSettingsPage', () => {
+   let queryClient: QueryClient;
+ 
+@@ -323,13 +376,15 @@ describe('PersonalSettingsPage', () => {
+     expect(clickSpy).toHaveBeenCalled();
+ 
+     // Upload valid image file opens AvatarCropModal
++    const restoreCrop = stubCropModalDecode();
+     const validFile = new File(['valid-image-bytes'], 'avatar.png', { type: 'image/png' });
+     fireEvent.change(fileInput, { target: { files: [validFile] } });
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
++    restoreCrop();
+ 
+     await waitFor(() => {
+       expect(api.uploadAvatar).toHaveBeenCalled();
+@@ -337,7 +392,10 @@ describe('PersonalSettingsPage', () => {
+     });
+ 
+     // Remove avatar
+-    expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
++    loadAvatarPreviewImage();
++    await waitFor(() => {
++      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
++    });
+     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
+ 
+     await waitFor(() => {
+@@ -618,6 +676,10 @@ describe('PersonalSettingsPage', () => {
+     });
+ 
+     // Delete avatar failure
++    loadAvatarPreviewImage();
++    await waitFor(() => {
++      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
++    });
+     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
+     await waitFor(() => {
+       expect(screen.getByTestId('alert-error').textContent).toContain('Delete avatar error');
+@@ -904,17 +966,23 @@ describe('PersonalSettingsPage', () => {
+       expect(screen.getByTestId('alert-error').textContent).toContain('Failed to update profile.');
+     });
+ 
++    loadAvatarPreviewImage();
++    await waitFor(() => {
++      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
++    });
+     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
+     await waitFor(() => {
+       expect(screen.getByTestId('alert-error').textContent).toContain('Failed to delete avatar.');
+     });
+ 
++    const restoreCrop = stubCropModalDecode();
+     const file = new File(['valid content'], 'pic.png', { type: 'image/png' });
+     fireEvent.change(screen.getByTestId('avatar-file-input'), { target: { files: [file] } });
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
++    restoreCrop();
+     await waitFor(() => {
+       expect(screen.getByTestId('alert-error').textContent).toContain('Failed to upload avatar.');
+     });
+@@ -1229,6 +1297,10 @@ describe('PersonalSettingsPage', () => {
+     });
+ 
+     // Delete avatar with non-Error rejection
++    loadAvatarPreviewImage();
++    await waitFor(() => {
++      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
++    });
+     const deleteAvatarBtn = screen.getByTestId('remove-avatar-btn');
+     fireEvent.click(deleteAvatarBtn);
+     await waitFor(() => {
+@@ -1247,6 +1319,7 @@ describe('PersonalSettingsPage', () => {
+       avatar_url: null,
+       display_name: null as unknown as string,
+       username: null as unknown as string,
++      email: '',
+     });
+ 
+     const { unmount } = renderComponent();
+@@ -1517,13 +1590,15 @@ describe('PersonalSettingsPage', () => {
+     expect(tzSelect.value).toBe('Asia/Tokyo');
+ 
+     // Upload avatar via crop modal
++    const restoreCrop = stubCropModalDecode();
+     const file = new File(['valid content'], 'pic.png', { type: 'image/png' });
+     fireEvent.change(screen.getByTestId('avatar-file-input'), { target: { files: [file] } });
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-crop-modal')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-crop-save-btn').disabled).toBe(false);
+     });
+     fireEvent.click(screen.getByTestId('avatar-crop-save-btn'));
++    restoreCrop();
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('alert-success').textContent).toContain('Avatar uploaded successfully.');
+@@ -1534,6 +1609,10 @@ describe('PersonalSettingsPage', () => {
+     expect(tzSelect.value).toBe('Asia/Tokyo');
+ 
+     // Remove avatar
++    loadAvatarPreviewImage();
++    await waitFor(() => {
++      expect(screen.getByTestId('remove-avatar-btn')).toBeDefined();
++    });
+     fireEvent.click(screen.getByTestId('remove-avatar-btn'));
+     await waitFor(() => {
+       expect(screen.getByTestId('alert-success').textContent).toContain('Avatar removed.');
+@@ -1571,8 +1650,12 @@ describe('PersonalSettingsPage', () => {
+     await waitFor(() => {
+       expect(screen.getByTestId('avatar-preview')).toBeDefined();
+     });
++    loadAvatarPreviewImage();
+ 
+     // Click avatar preview to open lightbox
++    await waitFor(() => {
++      expect(screen.getByTestId('avatar-preview').tagName.toLowerCase()).toBe('button');
++    });
+     fireEvent.click(screen.getByTestId('avatar-preview'));
+ 
+     await waitFor(() => {
+@@ -1584,6 +1667,32 @@ describe('PersonalSettingsPage', () => {
+     expect(screen.queryByTestId('avatar-lightbox-modal')).toBeNull();
+   });
+ 
++  it('hides zoom, hover overlay, remove button, and lightbox when avatar image fails to load', async () => {
++    vi.mocked(api.fetchMyProfile).mockResolvedValue({
++      ...mockProfile,
++      avatar_url: '/api/v1/users/11111111-1111-4111-8111-111111111111/avatar?v=broken',
++    });
++
++    renderComponent();
++    await waitFor(() => {
++      expect(screen.getByTestId('avatar-preview')).toBeDefined();
++    });
++
++    const preview = screen.getByTestId('avatar-preview');
++    const img = preview.querySelector('img');
++    expect(img).not.toBeNull();
++    if (img) {
++      fireEvent.error(img);
++    }
++
++    await waitFor(() => {
++      expect(screen.getByTestId('avatar-preview').tagName.toLowerCase()).toBe('div');
++    });
++    expect(screen.queryByRole('button', { name: 'Zoom profile picture' })).toBeNull();
++    expect(screen.queryByTestId('remove-avatar-btn')).toBeNull();
++    expect(screen.queryByTestId('avatar-lightbox-modal')).toBeNull();
++  });
++
+   it('renders default empty fallbacks when profile fields are null or empty', async () => {
+     vi.mocked(api.fetchMyProfile).mockResolvedValue({
+       ...mockProfile,
+diff --git a/kanban/web/src/features/table/TableView.tsx b/kanban/web/src/features/table/TableView.tsx
+index 6b6b700a..a2200f7a 100644
+--- a/kanban/web/src/features/table/TableView.tsx
++++ b/kanban/web/src/features/table/TableView.tsx
+@@ -8,6 +8,7 @@ import {
+ } from './tableColumns';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import { StateBadge } from '../../components/state/StateBadge';
++import { UserAvatar } from '../../components/user/UserAvatar';
+ import {
+   parseIssueNumber,
+   parseTimestampMs,
+@@ -730,12 +731,20 @@ export function TableView({
+                                   key={a.id}
+                                   className={`assignee-chip ${a.kind === 'free_text' ? 'assignee-chip--external' : ''}`}
+                                 >
+-                                  {a.kind === 'free_text' && (
++                                  {a.kind === 'free_text' ? (
+                                     <EmojiHint
+                                       kind="externalAssignee"
+                                       testId="hint-external-assignee"
+                                     />
+-                                  )}
++                                  ) : a.principal.type !== 'AGENT' ? (
++                                    <UserAvatar
++                                      size="xs"
++                                      avatarUrl={a.principal.avatar_url}
++                                      displayName={a.principal.display_name}
++                                      handle={a.principal.handle}
++                                      principalId={a.principal.id}
++                                    />
++                                  ) : null}
+                                   <span>{a.kind === 'free_text' ? a.free_text : (a.principal.display_name || a.principal.handle)}</span>
+                                 </span>
+                               ))}
+diff --git a/kanban/web/src/features/views/viewsApi.ts b/kanban/web/src/features/views/viewsApi.ts
+index e56334fd..74fe1684 100644
+--- a/kanban/web/src/features/views/viewsApi.ts
++++ b/kanban/web/src/features/views/viewsApi.ts
+@@ -30,6 +30,7 @@ export interface PrincipalSummary {
+   handle: string;
+   display_name: string;
+   type: string;
++  avatar_url?: string | null | undefined;
+ }
+ 
+ export interface PrincipalAssignee {

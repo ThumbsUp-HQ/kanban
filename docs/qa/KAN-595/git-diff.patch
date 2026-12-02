@@ -1,0 +1,1663 @@
+diff --git a/README.md b/README.md
+index ba2804fd..d9080eff 100644
+--- a/README.md
++++ b/README.md
+@@ -172,7 +172,7 @@ flowchart LR
+ 
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+-| **`database/`** | 97 SQLAlchemy 2.0 models, 94 Alembic single-head migrations / SQL up files, Universal Object Graph, SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 97 SQLAlchemy 2.0 models, 95 Alembic single-head migrations / SQL up files, Universal Object Graph, SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+ | **`kanban/`** | FastAPI app (`307` paths, `412` operations, `411` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools; 24 standard suite), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` LOD YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Sparkle FIM (`<150ms` p95), `cli_pipe` & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, zero-shell `execve`, `kanban-agent validate-*` offline test workbench |
+diff --git a/database/migrations/sql/p6_32_workspace_admin_rls_parity.down.sql b/database/migrations/sql/p6_32_workspace_admin_rls_parity.down.sql
+new file mode 100644
+index 00000000..78c42549
+--- /dev/null
++++ b/database/migrations/sql/p6_32_workspace_admin_rls_parity.down.sql
+@@ -0,0 +1,148 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Migration p6_32_workspace_admin_rls_parity.down.sql
++-- Restore exact p5_11, p5_12, and p3_04 definitions.
++
++-- 1. Restore custom_field_definitions RLS policies (p5_11)
++DROP POLICY IF EXISTS custom_field_definitions_insert_rls ON custom_field_definitions;
++CREATE POLICY custom_field_definitions_insert_rls ON custom_field_definitions
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_definitions_update_rls ON custom_field_definitions;
++CREATE POLICY custom_field_definitions_update_rls ON custom_field_definitions
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_definitions_delete_rls ON custom_field_definitions;
++CREATE POLICY custom_field_definitions_delete_rls ON custom_field_definitions
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++-- 2. Restore custom_field_approvals RLS policies (p5_12)
++DROP POLICY IF EXISTS custom_field_approvals_select_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_select_rls
++    ON custom_field_approvals
++    FOR SELECT
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND (
++            app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])
++            OR EXISTS (
++                SELECT 1 FROM role_bindings rb
++                WHERE rb.principal_id = ANY (app_effective_principal_set())
++                  AND rb.workspace_id = custom_field_approvals.workspace_id
++                  AND rb.role::text IN ('WORKSPACE_ADMIN', 'SERVER_ADMIN')
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS custom_field_approvals_insert_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_insert_rls
++    ON custom_field_approvals
++    FOR INSERT
++    WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_approvals_update_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_update_rls
++    ON custom_field_approvals
++    FOR UPDATE
++    USING (
++        workspace_id = app_current_workspace_id()
++    )
++    WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_approvals_delete_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_delete_rls
++    ON custom_field_approvals
++    FOR DELETE
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++-- 3. Restore issues_creator_provenance_bu() trigger function (p3_04)
++CREATE OR REPLACE FUNCTION issues_creator_provenance_bu()
++RETURNS trigger
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_actor uuid;
++    v_target_ws uuid;
++BEGIN
++    IF NEW.original_created_by_id IS DISTINCT FROM OLD.original_created_by_id THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_PROVENANCE_IMMUTABLE';
++    END IF;
++
++    IF NEW.created_by_id IS NOT DISTINCT FROM OLD.created_by_id THEN
++        IF NEW.creator_modified_by_id IS DISTINCT FROM OLD.creator_modified_by_id
++           OR NEW.creator_modified_at IS DISTINCT FROM OLD.creator_modified_at THEN
++            RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_PROVENANCE_IMMUTABLE';
++        END IF;
++        RETURN NEW;
++    END IF;
++
++    v_actor := app_current_principal_id();
++    IF v_actor IS NULL THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'RLS_CONTEXT_REQUIRED';
++    END IF;
++
++    IF NOT app_principal_has_role(NEW.project_id, ARRAY['PROJECT_ADMIN','SERVER_ADMIN']) THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_OVERRIDE_FORBIDDEN';
++    END IF;
++
++    IF NOT EXISTS (SELECT 1 FROM users WHERE id = v_actor) THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_OVERRIDE_ACTOR_NOT_USER';
++    END IF;
++
++    SELECT workspace_id INTO v_target_ws FROM users WHERE id = NEW.created_by_id;
++    IF NOT FOUND OR v_target_ws <> NEW.workspace_id THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_OVERRIDE_WORKSPACE_MISMATCH';
++    END IF;
++
++    NEW.creator_modified_by_id := v_actor;
++    NEW.creator_modified_at := clock_timestamp();
++
++    UPDATE objects SET created_by_id = NEW.created_by_id WHERE id = NEW.id;
++
++    PERFORM append_activity(
++        NEW.workspace_id,
++        NEW.id,
++        'issue'::object_kind,
++        v_actor,
++        'CREATOR_OVERRIDDEN',
++        jsonb_build_object(
++            'from_user_id', OLD.created_by_id,
++            'to_user_id', NEW.created_by_id,
++            'old_created_by_id', OLD.created_by_id,
++            'new_created_by_id', NEW.created_by_id,
++            'original_created_by_id', OLD.original_created_by_id,
++            'reason', NULLIF(current_setting('app.override_reason', true), '')
++        )
++    );
++
++    RETURN NEW;
++END;
++$$;
++
++GRANT EXECUTE ON FUNCTION issues_creator_provenance_bu() TO kanban_app;
+diff --git a/database/migrations/sql/p6_32_workspace_admin_rls_parity.up.sql b/database/migrations/sql/p6_32_workspace_admin_rls_parity.up.sql
+new file mode 100644
+index 00000000..bca99a69
+--- /dev/null
++++ b/database/migrations/sql/p6_32_workspace_admin_rls_parity.up.sql
+@@ -0,0 +1,145 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Migration p6_32_workspace_admin_rls_parity.up.sql
++-- Grant WORKSPACE_ADMIN parity in RLS policies for custom_field_definitions,
++-- custom_field_approvals, and issues_creator_provenance_bu().
++
++-- 1. custom_field_definitions RLS policies
++DROP POLICY IF EXISTS custom_field_definitions_insert_rls ON custom_field_definitions;
++CREATE POLICY custom_field_definitions_insert_rls ON custom_field_definitions
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_definitions_update_rls ON custom_field_definitions;
++CREATE POLICY custom_field_definitions_update_rls ON custom_field_definitions
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_definitions_delete_rls ON custom_field_definitions;
++CREATE POLICY custom_field_definitions_delete_rls ON custom_field_definitions
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++-- 2. custom_field_approvals RLS policies
++DROP POLICY IF EXISTS custom_field_approvals_select_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_select_rls
++    ON custom_field_approvals
++    FOR SELECT
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++    );
++
++DROP POLICY IF EXISTS custom_field_approvals_insert_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_insert_rls
++    ON custom_field_approvals
++    FOR INSERT
++    WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_approvals_update_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_update_rls
++    ON custom_field_approvals
++    FOR UPDATE
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++    )
++    WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++DROP POLICY IF EXISTS custom_field_approvals_delete_rls ON custom_field_approvals;
++CREATE POLICY custom_field_approvals_delete_rls
++    ON custom_field_approvals
++    FOR DELETE
++    USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        AND app_current_aal_level() >= 2
++    );
++
++-- 3. issues_creator_provenance_bu() trigger function
++CREATE OR REPLACE FUNCTION issues_creator_provenance_bu()
++RETURNS trigger
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_actor uuid;
++    v_target_ws uuid;
++BEGIN
++    IF NEW.original_created_by_id IS DISTINCT FROM OLD.original_created_by_id THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_PROVENANCE_IMMUTABLE';
++    END IF;
++
++    IF NEW.created_by_id IS NOT DISTINCT FROM OLD.created_by_id THEN
++        IF NEW.creator_modified_by_id IS DISTINCT FROM OLD.creator_modified_by_id
++           OR NEW.creator_modified_at IS DISTINCT FROM OLD.creator_modified_at THEN
++            RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_PROVENANCE_IMMUTABLE';
++        END IF;
++        RETURN NEW;
++    END IF;
++
++    v_actor := app_current_principal_id();
++    IF v_actor IS NULL THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'RLS_CONTEXT_REQUIRED';
++    END IF;
++
++    IF NOT app_principal_has_role(NEW.project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN']) THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_OVERRIDE_FORBIDDEN';
++    END IF;
++
++    IF NOT EXISTS (SELECT 1 FROM users WHERE id = v_actor) THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_OVERRIDE_ACTOR_NOT_USER';
++    END IF;
++
++    SELECT workspace_id INTO v_target_ws FROM users WHERE id = NEW.created_by_id;
++    IF NOT FOUND OR v_target_ws <> NEW.workspace_id THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'CREATOR_OVERRIDE_WORKSPACE_MISMATCH';
++    END IF;
++
++    NEW.creator_modified_by_id := v_actor;
++    NEW.creator_modified_at := clock_timestamp();
++
++    UPDATE objects SET created_by_id = NEW.created_by_id WHERE id = NEW.id;
++
++    PERFORM append_activity(
++        NEW.workspace_id,
++        NEW.id,
++        'issue'::object_kind,
++        v_actor,
++        'CREATOR_OVERRIDDEN',
++        jsonb_build_object(
++            'from_user_id', OLD.created_by_id,
++            'to_user_id', NEW.created_by_id,
++            'old_created_by_id', OLD.created_by_id,
++            'new_created_by_id', NEW.created_by_id,
++            'original_created_by_id', OLD.original_created_by_id,
++            'reason', NULLIF(current_setting('app.override_reason', true), '')
++        )
++    );
++
++    RETURN NEW;
++END;
++$$;
++
++GRANT EXECUTE ON FUNCTION issues_creator_provenance_bu() TO kanban_app;
+diff --git a/database/migrations/versions/p6_32_workspace_admin_rls_parity.py b/database/migrations/versions/p6_32_workspace_admin_rls_parity.py
+new file mode 100644
+index 00000000..f53feb9e
+--- /dev/null
++++ b/database/migrations/versions/p6_32_workspace_admin_rls_parity.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""workspace admin rls parity for custom fields approvals and provenance.
++
++Revision ID: p6_32_workspace_admin_rls_parity
++Revises: p6_32_meatloaf_achievements
++Create Date: 2026-12-02 23:06:07.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_32_workspace_admin_rls_parity"
++down_revision: str | None = "p6_32_meatloaf_achievements"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_32_workspace_admin_rls_parity migration."""
++    execute_sql_file("p6_32_workspace_admin_rls_parity.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_32_workspace_admin_rls_parity migration."""
++    execute_sql_file("p6_32_workspace_admin_rls_parity.down.sql")
+diff --git a/database/tests/migrations/test_p6_32_workspace_admin_rls_parity_migration.py b/database/tests/migrations/test_p6_32_workspace_admin_rls_parity_migration.py
+new file mode 100644
+index 00000000..f68a3ab0
+--- /dev/null
++++ b/database/tests/migrations/test_p6_32_workspace_admin_rls_parity_migration.py
+@@ -0,0 +1,24 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_32_workspace_admin_rls_parity."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_32_workspace_admin_rls_parity_migration_lifecycle() -> None:
++    """Verify p6_32_workspace_admin_rls_parity upgrade and downgrade revert cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_32_workspace_admin_rls_parity")
++        assert prev_rev == "p6_32_meatloaf_achievements"
++
++        # 1. Upgrade to p6_32_workspace_admin_rls_parity
++        await harness.upgrade("p6_32_workspace_admin_rls_parity")
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_32_workspace_admin_rls_parity")
+diff --git a/kanban/api/v1/schemas/projects.py b/kanban/api/v1/schemas/projects.py
+index 01482c23..d2238866 100644
+--- a/kanban/api/v1/schemas/projects.py
++++ b/kanban/api/v1/schemas/projects.py
+@@ -247,6 +247,10 @@ class ProjectAutocompleteItem(BaseModel):
+         default=None,
+         description="Cache-busted icon endpoint URL when icon_type is 'image'",
+     )
++    is_project_admin: bool = Field(
++        default=False,
++        description="Whether the caller holds ADMIN capability on this project",
++    )
+ 
+ 
+ class ProjectAutocompleteResponse(BaseModel):
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index f94da468..6f3b8c31 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -766,13 +766,14 @@ async def change_password(  # noqa: C901
+ 
+         proj_admin_res = await session.execute(
+             text(
+-                "SELECT 1 FROM role_bindings "
+-                "WHERE principal_id = :p_id "
+-                "  AND role IN ('SERVER_ADMIN', 'PROJECT_ADMIN')"
+-            ),
+-            {"p_id": principal.principal_id},
++                "SELECT EXISTS ("
++                "  SELECT 1 FROM role_bindings "
++                "  WHERE principal_id = ANY (app_effective_principal_set()) "
++                "    AND role::text IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN')"
++                ")"
++            )
+         )
+-        is_admin = is_server_admin or (proj_admin_res.scalar_one_or_none() is not None)
++        is_admin = is_server_admin or bool(proj_admin_res.scalar_one())
+ 
+         min_len = ADMIN_MIN_PASSWORD_LENGTH if is_admin else USER_MIN_PASSWORD_LENGTH
+         if len(body.new_password) < min_len:
+diff --git a/kanban/auth/identity_service.py b/kanban/auth/identity_service.py
+index c1952b2b..ab4df16b 100644
+--- a/kanban/auth/identity_service.py
++++ b/kanban/auth/identity_service.py
+@@ -378,14 +378,14 @@ class DatabaseIdentityResolver:
+             {"id": identity_row["id"]},
+         )
+ 
+-        # Check if principal holds SERVER_ADMIN or PROJECT_ADMIN
++        # Check if principal holds SERVER_ADMIN, WORKSPACE_ADMIN, or PROJECT_ADMIN
+         admin_res = await db_session.execute(
+             text(
+                 "SELECT 1 FROM role_bindings "
+-                "WHERE principal_id = :p_id AND role IN ('SERVER_ADMIN', 'PROJECT_ADMIN') "
++                "WHERE principal_id = ANY (app_effective_principal_set()) "
++                "  AND role::text IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+                 "LIMIT 1"
+             ),
+-            {"p_id": identity_row["principal_id"]},
+         )
+         is_admin = admin_res.scalar() is not None
+ 
+diff --git a/kanban/custom_fields/approvals.py b/kanban/custom_fields/approvals.py
+index cdbbd6f7..bd8b4989 100644
+--- a/kanban/custom_fields/approvals.py
++++ b/kanban/custom_fields/approvals.py
+@@ -221,9 +221,10 @@ class CustomFieldApprovalService:
+         if definition is None:
+             not_found()
+ 
+-        # Caller must hold PROJECT_ADMIN or SERVER_ADMIN on the field's project
++        # Caller must hold PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN on the field's project
+         stmt_adm = text(
+-            "SELECT app_principal_has_role(:proj_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])"
++            "SELECT app_principal_has_role(:proj_id, "
++            "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
+         )
+         is_admin = bool(
+             (await session.execute(stmt_adm, {"proj_id": definition.project_id})).scalar_one()
+@@ -548,7 +549,8 @@ class CustomFieldApprovalService:
+         del caller
+         if row.required_tier == "PROJECT_ADMIN":
+             stmt = text(
+-                "SELECT app_principal_has_role(:proj_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])"
++                "SELECT app_principal_has_role(:proj_id, "
++                "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
+             )
+             return bool((await session.execute(stmt, {"proj_id": row.project_id})).scalar_one())
+         if row.required_tier == "WORKSPACE_ADMIN":
+diff --git a/kanban/custom_fields/service.py b/kanban/custom_fields/service.py
+index acc4d29c..ed243a59 100644
+--- a/kanban/custom_fields/service.py
++++ b/kanban/custom_fields/service.py
+@@ -165,10 +165,11 @@ class CustomFieldDefinitionService:
+         caller: PrincipalContext,
+         project_id: uuid.UUID,
+     ) -> bool:
+-        """Return True if caller holds PROJECT_ADMIN on project or SERVER_ADMIN."""
++        """Return True if caller holds PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN."""
+         del caller  # Session binds caller RLS/GUC context
+         stmt = text(
+-            "SELECT app_principal_has_role(:project_id, ARRAY['PROJECT_ADMIN', 'SERVER_ADMIN'])"
++            "SELECT app_principal_has_role(:project_id, "
++            "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
+         )
+         return bool((await session.execute(stmt, {"project_id": project_id})).scalar_one())
+ 
+diff --git a/kanban/services/issue_move.py b/kanban/services/issue_move.py
+index f4d83f69..b9f2cb45 100644
+--- a/kanban/services/issue_move.py
++++ b/kanban/services/issue_move.py
+@@ -213,7 +213,7 @@ async def _enforce_wip_limits(
+             await session.execute(
+                 text(
+                     "SELECT app_principal_has_role(:project_id, "
+-                    "ARRAY['PROJECT_ADMIN','SERVER_ADMIN'])"
++                    "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
+                 ),
+                 {"project_id": moved_issue.project_id},
+             )
+diff --git a/kanban/services/issue_provenance.py b/kanban/services/issue_provenance.py
+index 56773fb2..7490d983 100644
+--- a/kanban/services/issue_provenance.py
++++ b/kanban/services/issue_provenance.py
+@@ -111,11 +111,12 @@ async def _verify_admin_override_auth(
+     caller: PrincipalContext,
+     project_id: uuid.UUID,
+ ) -> None:
+-    """Verify PROJECT_ADMIN/SERVER_ADMIN and AAL2 requirements."""
++    """Verify PROJECT_ADMIN/WORKSPACE_ADMIN/SERVER_ADMIN and AAL2 requirements."""
+     has_admin_role = (
+         await session.execute(
+             text(
+-                "SELECT app_principal_has_role(:project_id, ARRAY['PROJECT_ADMIN','SERVER_ADMIN'])"
++                "SELECT app_principal_has_role(:project_id, "
++                "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
+             ),
+             {"project_id": project_id},
+         )
+diff --git a/kanban/services/projects.py b/kanban/services/projects.py
+index a03b21cf..1604dd39 100644
+--- a/kanban/services/projects.py
++++ b/kanban/services/projects.py
+@@ -170,25 +170,31 @@ async def serialize_project(
+     cap_names = capabilities_to_names(caps)
+     is_project_admin = "ADMIN" in cap_names
+ 
+-    rb_res = await session.execute(
+-        text(
+-            "SELECT role::text FROM role_bindings "
+-            "WHERE principal_id = :p_id AND project_id = :proj_id "
+-            "LIMIT 1"
+-        ),
+-        {"p_id": caller.principal_id, "proj_id": project.id},
+-    )
+-    explicit_role = rb_res.scalar_one_or_none()
+-    if explicit_role:
+-        project_role = explicit_role
+-    elif is_project_admin:
++    if is_project_admin:
+         project_role = "PROJECT_ADMIN"
+-    elif "EDIT" in cap_names:
+-        project_role = "MEMBER"
+-    elif "VIEW" in cap_names:
+-        project_role = "VIEWER"
+     else:
+-        project_role = None
++        rb_res = await session.execute(
++            text(
++                "SELECT role::text FROM role_bindings "
++                "WHERE principal_id = :p_id AND project_id = :proj_id "
++                "  AND role::text <> 'PROJECT_ADMIN' "
++                "ORDER BY CASE role::text "
++                "  WHEN 'MEMBER' THEN 1 "
++                "  WHEN 'VIEWER' THEN 2 "
++                "  ELSE 3 END "
++                "LIMIT 1"
++            ),
++            {"p_id": caller.principal_id, "proj_id": project.id},
++        )
++        explicit_role = rb_res.scalar_one_or_none()
++        if explicit_role:
++            project_role = explicit_role
++        elif "EDIT" in cap_names:
++            project_role = "MEMBER"
++        elif "VIEW" in cap_names:
++            project_role = "VIEWER"
++        else:
++            project_role = None
+ 
+     ws_id = workspace.id if workspace is not None else project.workspace_id
+     ws_slug = workspace.slug if workspace is not None else ""
+@@ -368,7 +374,17 @@ async def autocomplete_projects(
+     if boundary is not None and not boundary.project_allowlist and boundary.scope_tier == "project":
+         return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
+ 
++    token_allows_admin = Capability.ADMIN in parse_token_scope_mask(caller.token_scopes)
++    boundary_allows_admin = boundary is None or Capability.ADMIN in Capability(
++        boundary.capability_mask
++    )
++    can_admin_scope = token_allows_admin and boundary_allows_admin
++
+     total_count_col = func.count().over().label("total_count")
++    is_project_admin_col = func.coalesce(
++        func.app_has_object_capability(Project.id, int(Capability.ADMIN)),
++        False,
++    ).label("is_project_admin")
+     stmt = (
+         select(
+             Project.id,
+@@ -378,6 +394,7 @@ async def autocomplete_projects(
+             Project.icon_type,
+             Project.icon_emoji,
+             Project.icon_sha256,
++            is_project_admin_col,
+             total_count_col,
+         )
+         .join(
+@@ -430,6 +447,7 @@ async def autocomplete_projects(
+                 coerce_icon_type(row.icon_type),
+                 row.icon_sha256,
+             ),
++            is_project_admin=bool(row.is_project_admin) and can_admin_scope,
+         )
+         for row in rows
+     ]
+diff --git a/kanban/tests/security/test_workspace_admin_project_rbac.py b/kanban/tests/security/test_workspace_admin_project_rbac.py
+new file mode 100644
+index 00000000..d038ad09
+--- /dev/null
++++ b/kanban/tests/security/test_workspace_admin_project_rbac.py
+@@ -0,0 +1,542 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Real PostgreSQL FORCE RLS parity tests for WORKSPACE_ADMIN project RBAC (KAN-595)."""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++from contextlib import asynccontextmanager
++from datetime import UTC, datetime
++from typing import TYPE_CHECKING
++
++import pytest
++from fastapi import Request
++from sqlalchemy import select, text
++
++from database.models import Project
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.schemas.custom_fields import (
++    CustomFieldApprovalApproveRequest,
++    CustomFieldApprovalRequestCreate,
++    CustomFieldCreateRequest,
++    CustomFieldUpdateRequest,
++)
++from kanban.api.v1.schemas.issue_move import IssueMoveRequest
++from kanban.api.v1.schemas.issue_provenance import IssueOverrideCreatorRequest
++from kanban.api.v1.user_settings import ChangePasswordRequest, change_password
++from kanban.custom_fields.approvals import CustomFieldApprovalService
++from kanban.custom_fields.service import CustomFieldDefinitionService
++from kanban.security.permissions import Capability
++from kanban.services.issue_move import move_issue
++from kanban.services.issue_provenance import override_issue_created_by
++from kanban.services.projects import autocomplete_projects, serialize_project
++from kanban.tests.security.helpers import (
++    add_acl_entry,
++    add_role_binding,
++    create_project,
++    create_registered_object,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++async def _bind_kanban_app_rls(
++    session: AsyncSession,
++    *,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    aal_level: int = 2,
++) -> None:
++    """Drop to kanban_app role and bind RLS GUCs for real FORCE RLS enforcement."""
++    await session.execute(text("SET LOCAL ROLE kanban_app"))
++    await session.execute(
++        text(
++            "SELECT "
++            "set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true), "
++            "set_config('app.aal_level', :aal, true), "
++            "set_config('app.token_scopes', 'read write admin', true)"
++        ),
++        {"p_id": str(principal_id), "w_id": str(workspace_id), "aal": str(aal_level)},
++    )
++
++
++def _make_caller(
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    *,
++    aal_level: int = 2,
++    token_scopes: tuple[str, ...] = ("session",),
++) -> PrincipalContext:
++    """Build a PrincipalContext for a pure WORKSPACE_ADMIN (is_server_admin=False)."""
++    return PrincipalContext(
++        principal_id=principal_id,
++        workspace_id=workspace_id,
++        principal_type="USER",
++        token_scopes=token_scopes,
++        aal_level=aal_level,
++        aal2_verified_at=datetime.now(UTC) if aal_level >= 2 else None,
++    )
++
++
++async def _seed_workspace_and_project(
++    session: AsyncSession,
++) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
++    """Seed workspace, project, owner, and a pure WORKSPACE_ADMIN with no project binding."""
++    ws_id = await create_workspace(session, name="RBAC Parity WS")
++    owner_id = await create_user(session, ws_id, handle="@owner", display_name="Owner User")
++    ws_admin_id = await create_user(
++        session, ws_id, handle="@wsadmin", display_name="Workspace Admin"
++    )
++    await add_role_binding(
++        session, ws_id, ws_admin_id, "WORKSPACE_ADMIN", scope_type="workspace", project_id=None
++    )
++
++    proj_id = await create_project(
++        session, ws_id, identifier="RBAC", name="RBAC Parity Project", created_by_id=owner_id
++    )
++    await add_role_binding(session, ws_id, owner_id, "PROJECT_ADMIN", project_id=proj_id)
++    await rebuild_era(session, ws_id)
++    return ws_id, proj_id, owner_id, ws_admin_id
++
++
++@pytest.mark.asyncio
++async def test_autocomplete_projects_workspace_admin_and_explicit_deny(
++    db_session: AsyncSession,
++) -> None:
++    """autocomplete_projects returns is_project_admin=True for WORKSPACE_ADMIN, False on DENY."""
++    ws_id, proj_id, _owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++    caller = _make_caller(ws_admin_id, ws_id)
++
++    await _bind_kanban_app_rls(db_session, principal_id=ws_admin_id, workspace_id=ws_id)
++    res = await autocomplete_projects(db_session, caller, q="RBAC")
++    assert len(res.items) == 1
++    assert res.items[0].identifier == "RBAC"
++    assert res.items[0].is_project_admin is True
++
++    # Reset role to add explicit DENY on ADMIN for ws_admin_id on proj_id
++    await db_session.execute(text("RESET ROLE"))
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        proj_id,
++        ws_admin_id,
++        capability_mask=int(Capability.ADMIN),
++        effect="DENY",
++        created_by_id=ws_admin_id,
++    )
++    await rebuild_era(db_session, ws_id)
++
++    await _bind_kanban_app_rls(db_session, principal_id=ws_admin_id, workspace_id=ws_id)
++    res_denied = await autocomplete_projects(db_session, caller, q="RBAC")
++    assert len(res_denied.items) == 1
++    assert res_denied.items[0].is_project_admin is False
++
++
++@pytest.mark.asyncio
++async def test_serialize_project_workspace_admin_precedence_over_member_binding(
++    db_session: AsyncSession,
++) -> None:
++    """serialize_project returns project_role='PROJECT_ADMIN' even if a MEMBER binding exists."""
++    ws_id, proj_id, _owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++    await add_role_binding(db_session, ws_id, ws_admin_id, "MEMBER", project_id=proj_id)
++    await rebuild_era(db_session, ws_id)
++
++    caller = _make_caller(ws_admin_id, ws_id)
++    await _bind_kanban_app_rls(db_session, principal_id=ws_admin_id, workspace_id=ws_id)
++    project = (await db_session.execute(select(Project).where(Project.id == proj_id))).scalar_one()
++
++    serialized = await serialize_project(db_session, caller, project)
++    assert serialized.project_role == "PROJECT_ADMIN"
++    assert "ADMIN" in serialized.capabilities
++
++
++@pytest.mark.asyncio
++async def test_custom_field_definition_crud_workspace_admin_under_force_rls(
++    db_session: AsyncSession,
++) -> None:
++    """WORKSPACE_ADMIN with AAL2 can create, update, and delete custom field definitions."""
++    ws_id, _proj_id, _owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++    caller = _make_caller(ws_admin_id, ws_id, aal_level=2)
++
++    await _bind_kanban_app_rls(
++        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
++    )
++
++    created = await CustomFieldDefinitionService.create_definition(
++        db_session,
++        caller,
++        "RBAC",
++        CustomFieldCreateRequest(
++            slug="ws-admin-field",
++            name="WS Admin Field",
++            field_kind="editable",
++            output_format="text",
++        ),
++    )
++    assert created.slug == "ws-admin-field"
++
++    updated = await CustomFieldDefinitionService.update_definition(
++        db_session,
++        caller,
++        "RBAC",
++        str(created.id),
++        CustomFieldUpdateRequest(name="WS Admin Field Updated"),
++    )
++    assert updated.name == "WS Admin Field Updated"
++
++    await CustomFieldDefinitionService.delete_definition(
++        db_session, caller, "RBAC", str(created.id)
++    )
++
++
++@pytest.mark.asyncio
++async def test_custom_field_approvals_workspace_admin_under_force_rls(
++    db_session: AsyncSession,
++) -> None:
++    """WORKSPACE_ADMIN can approve PROJECT_ADMIN tier & delete, not SERVER_ADMIN_DUAL."""
++    ws_id, proj_id, owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++    caller = _make_caller(ws_admin_id, ws_id, aal_level=2)
++
++    # Create a scripted field requiring PROJECT_ADMIN approval (PROJECT + PROJECT_ADMIN_SP)
++    await _bind_kanban_app_rls(
++        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
++    )
++    field_def = await CustomFieldDefinitionService.create_definition(
++        db_session,
++        caller,
++        "RBAC",
++        CustomFieldCreateRequest(
++            slug="ws-admin-scripted",
++            name="WS Admin Scripted",
++            field_kind="scripted",
++            tier="wasm",
++            output_format="text",
++            script_source="def compute(issue): return 'ok'",
++            target_scope="PROJECT",
++            credential_mode="PROJECT_ADMIN_SP",
++        ),
++    )
++    assert field_def.manifest_sha256 is not None
++
++    approval = await CustomFieldApprovalService.request_approval(
++        db_session,
++        caller,
++        str(field_def.id),
++        CustomFieldApprovalRequestCreate(
++            manifest_sha256=field_def.manifest_sha256,
++            justification="Workspace admin escalation approval test under FORCE RLS",
++        ),
++    )
++    assert approval.required_tier == "PROJECT_ADMIN"
++
++    # WORKSPACE_ADMIN passes _check_approver_tier for PROJECT_ADMIN and WORKSPACE_ADMIN,
++    # but MUST be rejected for SERVER_ADMIN_DUAL.
++    approved = await CustomFieldApprovalService.approve(
++        db_session,
++        caller,
++        approval.id,
++        CustomFieldApprovalApproveRequest(
++            manifest_sha256=field_def.manifest_sha256,
++            sp_warning_acknowledged=True,
++        ),
++        auth_pepper=b"test-pepper-32-bytes-long-padding",
++    )
++    assert approved.status == "APPROVED"
++
++    # Delete approval under FORCE RLS
++    del_res = await db_session.execute(
++        text("DELETE FROM custom_field_approvals WHERE id = :id RETURNING id"),
++        {"id": approval.id},
++    )
++    assert del_res.scalar_one() == approval.id
++
++    # Verify SERVER_ADMIN_DUAL remains forbidden to WORKSPACE_ADMIN
++    await db_session.execute(text("RESET ROLE"))
++    server_field_id = uuid.uuid4()
++    manifest_bytes = hashlib.sha256(b"server-scope").digest()
++    await db_session.execute(
++        text(
++            "INSERT INTO custom_field_definitions "
++            "(id, workspace_id, project_id, slug, name, tier, output_format, "
++            " script_source, target_scope, credential_mode, manifest_sha256, created_by_id) "
++            "VALUES (:id, :ws, :proj, 'srv-dual', 'Srv Dual', 'wasm', 'text', "
++            " 'def compute(i): return 1', 'SERVER', 'SERVER_ADMIN_SP', :msha, :actor)"
++        ),
++        {
++            "id": server_field_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "msha": manifest_bytes,
++            "actor": owner_id,
++        },
++    )
++    dual_approval_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO custom_field_approvals "
++            "(id, workspace_id, project_id, field_id, manifest_sha256, target_scope, "
++            " credential_mode, required_tier, status, requested_by_id, justification) "
++            "VALUES (:id, :ws, :proj, :fid, :msha, 'SERVER', 'SERVER_ADMIN_SP', "
++            " 'SERVER_ADMIN_DUAL', 'PENDING', :actor, 'Server dual approval check')"
++        ),
++        {
++            "id": dual_approval_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "fid": server_field_id,
++            "msha": manifest_bytes,
++            "actor": owner_id,
++        },
++    )
++
++    await _bind_kanban_app_rls(
++        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
++    )
++    with pytest.raises(ProblemException) as exc_info:
++        await CustomFieldApprovalService.approve(
++            db_session,
++            caller,
++            dual_approval_id,
++            CustomFieldApprovalApproveRequest(
++                manifest_sha256=manifest_bytes.hex(),
++                sp_warning_acknowledged=True,
++            ),
++            auth_pepper=b"test-pepper-32-bytes-long-padding",
++        )
++    assert exc_info.value.status == 403
++
++
++@pytest.mark.asyncio
++async def test_wip_hard_limit_override_workspace_admin(db_session: AsyncSession) -> None:
++    """WORKSPACE_ADMIN can override hard WIP limits when moving issues."""
++    ws_id, proj_id, owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++
++    s1_id = uuid.uuid4()
++    s2_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO workflow_states "
++            "(id, workspace_id, project_id, name, state_group, color_hex, "
++            " sort_order, wip_hard_limit) "
++            "VALUES (:s1, :ws, :proj, 'WIP Todo', 'unstarted', '#64748b', 10, NULL), "
++            "       (:s2, :ws, :proj, 'WIP Doing', 'started', '#3b82f6', 11, 1)"
++        ),
++        {"s1": s1_id, "s2": s2_id, "ws": ws_id, "proj": proj_id},
++    )
++
++    issue1_id = await create_registered_object(
++        db_session,
++        ws_id,
++        kind="issue",
++        key="RBAC-1",
++        title="Existing Doing Issue",
++        project_id=proj_id,
++        created_by_id=owner_id,
++    )
++    issue2_id = await create_registered_object(
++        db_session,
++        ws_id,
++        kind="issue",
++        key="RBAC-2",
++        title="Issue To Override WIP",
++        project_id=proj_id,
++        created_by_id=owner_id,
++    )
++    await db_session.execute(
++        text("UPDATE projects SET issue_seq_counter = 20 WHERE id = :proj"),
++        {"proj": proj_id},
++    )
++    prio_id = (
++        await db_session.execute(
++            text("SELECT id FROM project_priorities WHERE project_id = :proj LIMIT 1"),
++            {"proj": proj_id},
++        )
++    ).scalar_one()
++
++    await db_session.execute(
++        text(
++            "INSERT INTO issues (id, object_type, workspace_id, project_id, sequence_id, "
++            " summary, state_id, board_rank, priority_id, created_by_id, original_created_by_id) "
++            "VALUES (:i1, 'issue', :ws, :proj, 1, 'Existing Doing', :s2, "
++            "        '000001', :prio, :owner, :owner), "
++            "       (:i2, 'issue', :ws, :proj, 2, 'Override WIP', :s1, "
++            "        '000002', :prio, :owner, :owner)"
++        ),
++        {
++            "i1": issue1_id,
++            "i2": issue2_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "s1": s1_id,
++            "s2": s2_id,
++            "prio": prio_id,
++            "owner": owner_id,
++        },
++    )
++
++    caller = _make_caller(ws_admin_id, ws_id, aal_level=2)
++    await _bind_kanban_app_rls(
++        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
++    )
++
++    moved = await move_issue(
++        db_session,
++        caller,
++        str(issue2_id),
++        IssueMoveRequest(
++            target_state_id=s2_id,
++            wip_override_reason="Workspace admin urgent WIP override",
++        ),
++    )
++    assert moved.state_id == s2_id
++
++
++@pytest.mark.asyncio
++async def test_creator_provenance_override_workspace_admin_under_force_rls(
++    db_session: AsyncSession,
++) -> None:
++    """WORKSPACE_ADMIN can override issue creator via service + issues_creator_provenance_bu()."""
++    ws_id, proj_id, owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++    target_user_id = await create_user(
++        db_session, ws_id, handle="@target", display_name="Target Creator"
++    )
++    await add_role_binding(
++        session=db_session,
++        ws_id=ws_id,
++        principal_id=target_user_id,
++        role="MEMBER",
++        project_id=proj_id,
++    )
++    await rebuild_era(db_session, ws_id)
++
++    s1_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO workflow_states "
++            "(id, workspace_id, project_id, name, state_group, color_hex, sort_order) "
++            "VALUES (:s1, :ws, :proj, 'Prov Todo', 'unstarted', '#64748b', 10)"
++        ),
++        {"s1": s1_id, "ws": ws_id, "proj": proj_id},
++    )
++    issue_id = await create_registered_object(
++        db_session,
++        ws_id,
++        kind="issue",
++        key="RBAC-10",
++        title="Provenance Test",
++        project_id=proj_id,
++        created_by_id=owner_id,
++    )
++    await db_session.execute(
++        text("UPDATE projects SET issue_seq_counter = 20 WHERE id = :proj"),
++        {"proj": proj_id},
++    )
++    prio_id = (
++        await db_session.execute(
++            text("SELECT id FROM project_priorities WHERE project_id = :proj LIMIT 1"),
++            {"proj": proj_id},
++        )
++    ).scalar_one()
++
++    await db_session.execute(
++        text(
++            "INSERT INTO issues (id, object_type, workspace_id, project_id, sequence_id, "
++            " summary, state_id, board_rank, priority_id, created_by_id, original_created_by_id) "
++            "VALUES (:id, 'issue', :ws, :proj, 10, 'Provenance Test', "
++            "        :s1, '000010', :prio, :owner, :owner)"
++        ),
++        {
++            "id": issue_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "s1": s1_id,
++            "prio": prio_id,
++            "owner": owner_id,
++        },
++    )
++
++    caller = _make_caller(ws_admin_id, ws_id, aal_level=2)
++    await _bind_kanban_app_rls(
++        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
++    )
++
++    updated_issue, _ = await override_issue_created_by(
++        db_session,
++        caller,
++        str(issue_id),
++        IssueOverrideCreatorRequest(
++            created_by=str(target_user_id),
++            reason="Workspace admin provenance override verification",
++        ),
++    )
++    assert updated_issue.created_by_id == target_user_id
++
++
++@pytest.mark.asyncio
++async def test_change_password_14_char_and_identity_mfa_for_workspace_admin(
++    db_session: AsyncSession,
++) -> None:
++    """WORKSPACE_ADMIN enforces 14-char password minimum and triggers mfa_pending on bound login."""
++    ws_id, _proj_id, _owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
++    caller = _make_caller(ws_admin_id, ws_id, aal_level=2)
++
++    class _FakeSessionFactory:
++        @asynccontextmanager
++        async def session(self, _ctx: object) -> AsyncIterator[AsyncSession]:
++            await _bind_kanban_app_rls(
++                db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
++            )
++            yield db_session
++
++    fake_state = type("State", (), {"session_factory": _FakeSessionFactory()})()
++    fake_app = type("FakeApp", (), {"state": fake_state})()
++    req = Request(
++        {
++            "type": "http",
++            "method": "POST",
++            "path": "/api/v1/auth/me/password",
++            "headers": [],
++            "app": fake_app,
++        }
++    )
++
++    with pytest.raises(ProblemException) as exc_info:
++        await change_password(
++            ChangePasswordRequest(
++                current_password="OldPassword123!",  # noqa: S106
++                new_password="ShortPass12!",  # noqa: S106
++            ),
++            req,
++            caller,
++        )
++    assert exc_info.value.code == "PASSWORD_TOO_SHORT"
++    assert exc_info.value.detail is not None
++    assert "14" in exc_info.value.detail
++
++    # Verify identity_service role_bindings check matches WORKSPACE_ADMIN
++    await db_session.execute(text("RESET ROLE"))
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true)"
++        ),
++        {"p_id": str(ws_admin_id), "w_id": str(ws_id)},
++    )
++    admin_res = await db_session.execute(
++        text(
++            "SELECT 1 FROM role_bindings "
++            "WHERE principal_id = ANY (app_effective_principal_set()) "
++            "  AND role::text IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
++            "LIMIT 1"
++        )
++    )
++    assert admin_res.scalar() == 1
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index ff744ad9..ca20cb44 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -162,7 +162,7 @@ def test_codebase_metrics_parity() -> None:
+     sql_up_files = list((ROOT_DIR / "database" / "migrations" / "sql").glob("*.up.sql"))
+     versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
+     alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
+-    assert len(sql_up_files) >= 94, f"Expected >=94 SQL up files, got {len(sql_up_files)}"
++    assert len(sql_up_files) >= 95, f"Expected >=95 SQL up files, got {len(sql_up_files)}"
+     assert len(alembic_files) == len(sql_up_files), (
+         f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
+     )
+@@ -184,7 +184,7 @@ def test_codebase_metrics_parity() -> None:
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "97 SQLAlchemy 2.0 models" in readme_text
+-    assert "94 Alembic single-head migrations" in readme_text
++    assert "95 Alembic single-head migrations" in readme_text
+     assert "307" in readme_text
+     assert "412" in readme_text
+     assert "411" in readme_text
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 298be190..92df22d4 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -523,6 +523,12 @@ export function AppShell({
+           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
+           activeProjectWorkspace={isInsideProject ? activeProjectWorkspace : undefined}
+           modulesEnabled={modulesEnabled}
++          projectIsAdmin={
++            isInsideProject && projectRouteCtx.projectKey
++              ? projectRouteCtx.isProjectAdmin
++              : undefined
++          }
++          projectCapabilities={effectiveProjectCaps}
+           triggerButtonRef={hamburgerButtonRef}
+           user={currentUser}
+         />
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 08a4d181..433f2f5f 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -92,6 +92,8 @@ export interface SidebarProps {
+   projectIconUrl?: string | null | undefined;
+   activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
+   modulesEnabled?: boolean | undefined;
++  projectIsAdmin?: boolean | undefined;
++  projectCapabilities?: readonly string[] | undefined;
+   activePath?: string | undefined;
+   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+   user?: {
+@@ -227,6 +229,8 @@ export function Sidebar({
+   projectIconUrl,
+   activeProjectWorkspace,
+   modulesEnabled = true,
++  projectIsAdmin,
++  projectCapabilities,
+   activePath: activePathProp,
+   triggerButtonRef,
+   user,
+@@ -485,6 +489,13 @@ export function Sidebar({
+                 icon_emoji: detail.icon_emoji,
+                 icon_url: detail.icon_url,
+                 modules_enabled: detail.modules_enabled ?? true,
++                is_project_admin:
++                  typeof detail.is_project_admin === 'boolean'
++                    ? detail.is_project_admin
++                    : undefined,
++                capabilities: Array.isArray(detail.capabilities)
++                  ? detail.capabilities
++                  : undefined,
+               },
+             ];
+           });
+@@ -520,6 +531,8 @@ export function Sidebar({
+             icon_emoji: projectIconEmoji,
+             icon_url: projectIconUrl,
+             modules_enabled: modulesEnabled,
++            is_project_admin: projectIsAdmin,
++            capabilities: projectCapabilities ? [...projectCapabilities] : undefined,
+           }
+         : null;
+ 
+@@ -540,6 +553,9 @@ export function Sidebar({
+             icon_type: projectIconType ?? existing.icon_type,
+             icon_emoji: projectIconEmoji !== undefined ? projectIconEmoji : existing.icon_emoji,
+             icon_url: projectIconUrl !== undefined ? projectIconUrl : existing.icon_url,
++            is_project_admin: projectIsAdmin ?? existing.is_project_admin,
++            capabilities:
++              projectCapabilities !== undefined ? [...projectCapabilities] : existing.capabilities,
+           };
+           return copy;
+         }
+@@ -555,6 +571,8 @@ export function Sidebar({
+     projectIconEmoji,
+     projectIconUrl,
+     modulesEnabled,
++    projectIsAdmin,
++    projectCapabilities,
+   ]);
+ 
+   const effectiveActiveProjectKey =
+@@ -1523,12 +1541,16 @@ export function Sidebar({
+                         <span>Analytics</span>
+                       </NavLink>
+                     </li>
+-                    {(proj.is_project_admin ??
+-                      proj.capabilities?.includes('ADMIN') ??
+-                      proj.capabilities?.includes('PROJECT_ADMIN') ??
+-                      user?.is_server_admin ??
+-                      user?.is_workspace_admin ??
+-                      (proj.capabilities ?? proj.is_project_admin) === undefined) && (
++                    {(proj.is_project_admin === true ||
++                      proj.capabilities?.includes('ADMIN') === true ||
++                      proj.capabilities?.includes('PROJECT_ADMIN') === true ||
++                      (proj.is_project_admin !== false &&
++                        (user?.is_server_admin === true ||
++                          user?.is_workspace_admin === true ||
++                          user?.workspace_capabilities?.includes('ADMIN') === true)) ||
++                      (!user &&
++                        proj.capabilities === undefined &&
++                        proj.is_project_admin === undefined)) && (
+                       <>
+                         <li>
+                           <NavLink
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index 9722c3f6..fa995ab9 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -263,7 +263,11 @@ export function Topbar({
+   const activeTheme = themeContext.theme;
+ 
+   const isServerAdmin = Boolean(user?.is_server_admin);
+-  const isWorkspaceAdmin = Boolean(user?.is_workspace_admin ?? user?.is_server_admin);
++  const isWorkspaceAdmin = Boolean(
++    user?.is_workspace_admin === true ||
++      (user?.is_workspace_admin === undefined && user?.is_server_admin === true) ||
++      user?.workspace_capabilities?.includes('ADMIN'),
++  );
+   const canCreateProject = Boolean(
+     user?.is_workspace_admin === true ||
+       user?.is_server_admin === true ||
+diff --git a/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx b/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
+new file mode 100644
+index 00000000..116cf976
+--- /dev/null
++++ b/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
+@@ -0,0 +1,282 @@
++import React from 'react';
++import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
++import { MemoryRouter, Route, Routes } from 'react-router';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { Sidebar } from '../Sidebar';
++import { Topbar } from '../Topbar';
++import { ShellPanelsProvider } from '../shellPanels';
++import { ThemeProvider } from '../../theme/ThemeProvider';
++import { WorkspaceHomeView } from '../routes';
++import { ProjectSettingsPage } from '../../features/settings/ProjectSettingsPage';
++
++function makeClient(): QueryClient {
++  return new QueryClient({
++    defaultOptions: {
++      queries: { retry: false },
++    },
++  });
++}
++
++function requestUrl(input: RequestInfo | URL): string {
++  if (typeof input === 'string') {
++    return input;
++  }
++  if (input instanceof URL) {
++    return input.toString();
++  }
++  return input.url;
++}
++
++function mockJsonResponse(payload: unknown, status = 200): Promise<Response> {
++  return Promise.resolve({
++    ok: status >= 200 && status < 300,
++    status,
++    json: () => Promise.resolve(payload),
++  } as Response);
++}
++
++describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
++  const originalFetch = global.fetch;
++
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  afterEach(() => {
++    global.fetch = originalFetch;
++    cleanup();
++  });
++
++  it('Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny', () => {
++    const qc1 = makeClient();
++    const { unmount: unmountWsAdmin } = render(
++      <QueryClientProvider client={qc1}>
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <Sidebar
++            projectKey="KAN"
++            projectName="Kanban"
++            user={{ is_server_admin: false, is_workspace_admin: true }}
++          />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++    expect(screen.getByText('Workflows')).toBeDefined();
++    expect(screen.getByText('Custom Fields')).toBeDefined();
++    expect(screen.getByText('Project Settings')).toBeDefined();
++    unmountWsAdmin();
++
++    const qc2 = makeClient();
++    const { unmount: unmountMember } = render(
++      <QueryClientProvider client={qc2}>
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <Sidebar
++            projectKey="KAN"
++            projectName="Kanban"
++            user={{ is_server_admin: false, is_workspace_admin: false }}
++          />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++    expect(screen.queryByText('Workflows')).toBeNull();
++    expect(screen.queryByText('Custom Fields')).toBeNull();
++    expect(screen.queryByText('Project Settings')).toBeNull();
++    unmountMember();
++
++    const qc3 = makeClient();
++    render(
++      <QueryClientProvider client={qc3}>
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <Sidebar
++            projectKey="KAN"
++            projectName="Kanban"
++            projectIsAdmin={false}
++            projectCapabilities={['VIEW']}
++            user={{ is_server_admin: false, is_workspace_admin: true }}
++          />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++    expect(screen.queryByText('Workflows')).toBeNull();
++    expect(screen.queryByText('Custom Fields')).toBeNull();
++    expect(screen.queryByText('Project Settings')).toBeNull();
++  });
++
++  it('Topbar shows Workspace Settings for WORKSPACE_ADMIN and hides for plain MEMBER', () => {
++    const qc1 = makeClient();
++    const { unmount } = render(
++      <QueryClientProvider client={qc1}>
++        <ThemeProvider>
++          <ShellPanelsProvider>
++            <MemoryRouter>
++              <Topbar
++                user={{
++                  id: 'u-ws',
++                  handle: 'wsadmin',
++                  display_name: 'WS Admin',
++                  is_server_admin: false,
++                  is_workspace_admin: true,
++                }}
++              />
++            </MemoryRouter>
++          </ShellPanelsProvider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++    fireEvent.click(screen.getByRole('button', { name: 'User profile and settings' }));
++    expect(screen.getByTestId('topbar-workspace-settings-link')).toBeDefined();
++    unmount();
++
++    const qc2 = makeClient();
++    render(
++      <QueryClientProvider client={qc2}>
++        <ThemeProvider>
++          <ShellPanelsProvider>
++            <MemoryRouter>
++              <Topbar
++                user={{
++                  id: 'u-mem',
++                  handle: 'member',
++                  display_name: 'Plain Member',
++                  is_server_admin: false,
++                  is_workspace_admin: false,
++                }}
++              />
++            </MemoryRouter>
++          </ShellPanelsProvider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++    fireEvent.click(screen.getByRole('button', { name: 'User profile and settings' }));
++    expect(screen.queryByTestId('topbar-workspace-settings-link')).toBeNull();
++  });
++
++  it('WorkspaceHomeView renders Settings and Custom Fields links for WORKSPACE_ADMIN and respects explicit deny', async () => {
++    global.fetch = vi.fn((input: RequestInfo | URL) => {
++      const url = requestUrl(input);
++      if (url.includes('/api/v1/auth/me')) {
++        return mockJsonResponse({
++          id: 'u-ws',
++          is_server_admin: false,
++          is_workspace_admin: true,
++          workspace_role: 'WORKSPACE_ADMIN',
++        });
++      }
++      if (url.includes('/api/v1/projects')) {
++        return mockJsonResponse({
++          items: [
++            {
++              id: 'p-1',
++              identifier: 'KAN',
++              name: 'Kanban Core',
++              is_project_admin: true,
++              capabilities: ['ADMIN'],
++            },
++            {
++              id: 'p-2',
++              identifier: 'DENY',
++              name: 'Denied Proj',
++              is_project_admin: false,
++              capabilities: ['VIEW'],
++            },
++          ],
++        });
++      }
++      return mockJsonResponse({}, 404);
++    });
++
++    const qc = makeClient();
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter>
++          <WorkspaceHomeView />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('project-card-KAN')).toBeDefined();
++    });
++
++    const settingsLinks = screen.getAllByText('Settings');
++    expect(settingsLinks).toHaveLength(1);
++    expect(settingsLinks[0]?.getAttribute('href')).toBe('/projects/KAN/settings');
++
++    const cfLinks = screen.getAllByText('Custom Fields');
++    expect(cfLinks).toHaveLength(1);
++    expect(cfLinks[0]?.getAttribute('href')).toBe('/projects/KAN/settings/custom-fields');
++  });
++
++  it('ProjectSettingsPage allows WORKSPACE_ADMIN (is_project_admin=true) and blocks plain MEMBER', async () => {
++    global.fetch = vi.fn((input: RequestInfo | URL) => {
++      const url = requestUrl(input);
++      if (url.includes('/api/v1/projects/KAN')) {
++        return mockJsonResponse({
++          id: 'p-1',
++          identifier: 'KAN',
++          name: 'Kanban Core',
++          is_project_admin: true,
++          capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++          project_role: 'PROJECT_ADMIN',
++          modules_enabled: true,
++        });
++      }
++      if (url.includes('/api/v1/auth/me')) {
++        return mockJsonResponse({
++          id: 'u-ws',
++          is_server_admin: false,
++          is_workspace_admin: true,
++        });
++      }
++      return mockJsonResponse({ items: [] });
++    });
++
++    const qc1 = makeClient();
++    const { unmount } = render(
++      <QueryClientProvider client={qc1}>
++        <MemoryRouter initialEntries={['/projects/KAN/settings']}>
++          <Routes>
++            <Route path="/projects/:projectKey/settings" element={<ProjectSettingsPage />} />
++          </Routes>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('project-settings-page')).toBeDefined();
++      expect(screen.queryByRole('alert')).toBeNull();
++    });
++    unmount();
++
++    global.fetch = vi.fn((input: RequestInfo | URL) => {
++      const url = requestUrl(input);
++      if (url.includes('/api/v1/projects/KAN')) {
++        return mockJsonResponse({
++          id: 'p-1',
++          identifier: 'KAN',
++          name: 'Kanban Core',
++          is_project_admin: false,
++          capabilities: ['VIEW', 'EDIT'],
++          project_role: 'MEMBER',
++          modules_enabled: true,
++        });
++      }
++      return mockJsonResponse({ items: [] });
++    });
++
++    const qc2 = makeClient();
++    render(
++      <QueryClientProvider client={qc2}>
++        <MemoryRouter initialEntries={['/projects/KAN/settings']}>
++          <Routes>
++            <Route path="/projects/:projectKey/settings" element={<ProjectSettingsPage />} />
++          </Routes>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByRole('alert')).toBeDefined();
++    });
++  });
++});
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 7fc842bd..613b7c04 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -488,13 +488,26 @@ function WorkspaceHomeInner({
+                 >
+                   Docs
+                 </Link>
+-                {(proj.is_project_admin ?? proj.capabilities?.includes('ADMIN')) && (
+-                  <Link
+-                    to={`/projects/${proj.identifier}/settings/custom-fields`}
+-                    className="kb-project-card-secondary-link"
+-                  >
+-                    Custom Fields
+-                  </Link>
++                {(proj.is_project_admin === true ||
++                  proj.capabilities?.includes('ADMIN') === true ||
++                  proj.capabilities?.includes('PROJECT_ADMIN') === true ||
++                  (proj.is_project_admin === undefined &&
++                    (currentUser?.is_workspace_admin === true ||
++                      currentUser?.is_server_admin === true))) && (
++                  <>
++                    <Link
++                      to={`/projects/${proj.identifier}/settings`}
++                      className="kb-project-card-secondary-link"
++                    >
++                      Settings
++                    </Link>
++                    <Link
++                      to={`/projects/${proj.identifier}/settings/custom-fields`}
++                      className="kb-project-card-secondary-link"
++                    >
++                      Custom Fields
++                    </Link>
++                  </>
+                 )}
+               </div>
+             </article>
+@@ -1986,7 +1999,10 @@ export function ProjectRouteContainer(): JSX.Element {
+   const projectName = projectData?.name ?? 'kanban';
+   const resolvedKey = projectData?.identifier ?? projectKey ?? '';
+   const capabilities = projectData?.capabilities ?? (projectData === null || projectData === undefined ? ['EDIT', 'ADMIN'] : []);
+-  const isProjectAdmin = projectData?.is_project_admin ?? capabilities.includes('ADMIN');
++  const isProjectAdmin =
++    projectData?.is_project_admin === true ||
++    capabilities.includes('ADMIN') ||
++    capabilities.includes('PROJECT_ADMIN');
+ 
+   return (
+     <ProjectRouteContext.Provider
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index f4a5916a..577511cd 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -691,7 +691,9 @@ export function ProjectSettingsPage(): JSX.Element {
+   };
+ 
+   const canMutateProject = (): boolean =>
+-    project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
++    project?.is_project_admin === true ||
++    project?.capabilities?.includes('ADMIN') === true ||
++    project?.capabilities?.includes('PROJECT_ADMIN') === true;
+ 
+   const handleProjectIconChange = async (next: EntityIconPickerValue): Promise<void> => {
+     if (!canMutateProject()) return;
+@@ -1596,7 +1598,9 @@ export function ProjectSettingsPage(): JSX.Element {
+   }
+ 
+   const isProjectAdmin =
+-    project?.is_project_admin === true || (project?.capabilities?.includes('ADMIN') ?? false);
++    (project?.is_project_admin ?? false) ||
++    (project?.capabilities?.includes('ADMIN') ?? false) ||
++    (project?.capabilities?.includes('PROJECT_ADMIN') ?? false);
+ 
+   const backToBoardHref = `/projects/${encodeURIComponent(projectKey)}/issues`;
+   const boardDisplayKey =

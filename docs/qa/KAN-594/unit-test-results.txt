@@ -1,0 +1,77 @@
+=== Backend Pytest (KAN-594) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 16 items
+
+kanban/tests/api/test_user_avatar_fallback.py::test_build_me_response_returns_none_when_blob_missing_with_sha256 PASSED [  6%]
+kanban/tests/api/test_user_avatar_fallback.py::test_build_me_response_returns_none_when_blob_missing_without_sha256 PASSED [ 12%]
+kanban/tests/api/test_user_avatar_fallback.py::test_build_me_response_returns_none_when_blob_read_raises PASSED [ 18%]
+kanban/tests/api/test_user_avatar_fallback.py::test_build_me_response_returns_avatar_url_when_blob_exists_with_sha256 PASSED [ 25%]
+kanban/tests/api/test_user_avatar_fallback.py::test_build_me_response_returns_avatar_url_when_blob_exists_without_sha256 PASSED [ 31%]
+kanban/tests/api/test_user_personal_settings.py::test_user_personal_settings_profile_and_avatar_lifecycle PASSED [ 37%]
+kanban/tests/api/test_user_personal_settings.py::test_password_change_policy_and_session_revocation PASSED [ 43%]
+kanban/tests/api/test_user_personal_settings.py::test_passkey_rename_and_mfa_status PASSED [ 50%]
+kanban/tests/api/test_user_personal_settings.py::test_admin_totp_last_factor_guard PASSED [ 56%]
+kanban/tests/api/test_user_personal_settings.py::test_user_personal_settings_validation_errors PASSED [ 62%]
+kanban/tests/api/test_user_personal_settings.py::test_build_me_response_fallbacks PASSED [ 68%]
+kanban/tests/api/test_user_personal_settings.py::test_user_settings_avatar_etag_and_blob_error PASSED [ 75%]
+kanban/tests/api/test_user_personal_settings.py::test_user_settings_password_change_branches PASSED [ 81%]
+kanban/tests/api/test_user_personal_settings.py::test_user_settings_pepper_and_svg_rejection PASSED [ 87%]
+kanban/tests/api/test_user_personal_settings.py::test_user_settings_raw_binary_upload_and_delete_empty PASSED [ 93%]
+kanban/tests/api/test_user_personal_settings.py::test_user_settings_server_admin_and_guest_roles PASSED [100%]
+
+============================= 16 passed in 14.13s ==============================
+Name                                            Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------------
+kanban/api/v1/user_settings.py                    572    188    162     22    63%   179-180, 233-234, 237-238, 278-279, 292->294, 317-318, 324-335, 337-343, 361->385, 364->385, 381->385, 438-439, 465-466, 479->491, 481->491, 482->491, 484, 486->482, 507, 542, 549, 558-561, 590-591, 629-630, 643-644, 676-677, 697->700, 751-752, 847-855, 880-881, 898-921, 986-989, 994-1016, 1021-1050, 1055-1061, 1065-1067, 1113-1155, 1170-1209, 1221-1223, 1234-1238, 1256-1406
+kanban/tests/api/test_user_avatar_fallback.py      98      0     10      0   100%
+-------------------------------------------------------------------------------------------
+TOTAL                                             670    188    172     22    68%
+
+=== Frontend Vitest (KAN-594) ===
+
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 25ms
+ ✓ src/components/user/UserAvatar.test.tsx (11 tests) 67ms
+ ✓ src/features/settings/__tests__/AvatarLightboxModal.test.tsx (11 tests) 242ms
+ ✓ src/features/settings/__tests__/AvatarCropModal.test.tsx (13 tests) 408ms
+ ✓ src/app/Topbar.test.tsx (28 tests) 1527ms
+   ✓ Topbar (28)
+     ✓ navigates via avatar menu admin links and closes menu on click 466ms
+ ✓ src/features/settings/__tests__/PersonalSettingsPage.test.tsx (80 tests) 10576ms
+   ✓ PersonalSettingsPage (80)
+     ✓ regenerates recovery codes and displays modal 2193ms
+     ✓ cancels passkey rename modal when clicking cancel 358ms
+     ✓ covers show/hide password toggle and TOTP setup modal cancel 386ms
+     ✓ handles Test Key cancellation and error conditions 338ms
+
+ Test Files  6 passed (6)
+      Tests  151 passed (151)
+   Start at  18:29:19
+   Duration  11.80s (tests 69%, environment 25%, import 5%, transform 1%)
+
+
+=== Frontend Vitest Coverage: UserAvatar.tsx ===
+
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/components/user/UserAvatar.test.tsx (11 tests) 63ms
+
+ Test Files  1 passed (1)
+      Tests  11 passed (11)
+   Start at  18:29:31
+   Duration  1.14s (environment 76%, import 12%, tests 7%, worker 4%, transform 1%)
+
+ % Coverage report from v8
+----------------|---------|----------|---------|---------|-------------------
+File            | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------------|---------|----------|---------|---------|-------------------
+All files       |     100 |    95.41 |     100 |     100 |                   
+ UserAvatar.tsx |     100 |    95.41 |     100 |     100 | 73-78,232,270     
+----------------|---------|----------|---------|---------|-------------------
