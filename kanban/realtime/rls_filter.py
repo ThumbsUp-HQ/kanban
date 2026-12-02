@@ -16,12 +16,16 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 __all__ = [
+    "ACHIEVEMENT_NOTIFICATION_TOPIC",
     "EXTERNAL_COLLABORATOR_REDACTED",
     "NOTIFICATION_TOPICS",
     "OutboxEventLike",
     "authorize_event_recipients",
+    "is_notification_topic",
     "redact_event_payload",
 ]
+
+ACHIEVEMENT_NOTIFICATION_TOPIC: Final[str] = "notification.achievement_unlocked"
 
 NOTIFICATION_TOPICS: Final[frozenset[str]] = frozenset(
     {
@@ -30,6 +34,18 @@ NOTIFICATION_TOPICS: Final[frozenset[str]] = frozenset(
         "notification.read_all",
     }
 )
+
+
+def is_notification_topic(topic: str | None) -> bool:
+    """Return True if topic is a recipient-scoped notification channel event."""
+    if not isinstance(topic, str):
+        return False
+    return (
+        topic in NOTIFICATION_TOPICS
+        or topic == ACHIEVEMENT_NOTIFICATION_TOPIC
+        or topic.startswith("notification.")
+    )
+
 
 EXTERNAL_COLLABORATOR_REDACTED: Final[dict[str, Any]] = {
     "redacted": True,
@@ -81,10 +97,7 @@ def _filter_notification_candidates(
     raw_payload: Any = getattr(event, "payload", None)
     payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
 
-    is_notif = (
-        isinstance(topic, str)
-        and (topic in NOTIFICATION_TOPICS or topic.startswith("notification."))
-    ) or "recipient_principal_id" in payload
+    is_notif = is_notification_topic(topic) or "recipient_principal_id" in payload
     if not is_notif:
         return set(candidate_principals)
 

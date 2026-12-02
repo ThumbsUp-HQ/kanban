@@ -1,0 +1,393 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+"""API tests for POST /api/v1/telemetry/metrics, Sparkle nonces, and domain hooks."""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import select
+
+from database.models import AchievementDefinition, UserAchievement, UserMetricCounter
+from database.session import RLSContext, RLSSessionFactory
+from kanban.achievements.evaluator import (
+    clear_achievement_listener,
+    mint_sparkle_nonce,
+    register_achievement_listener,
+)
+from kanban.api.deps import PrincipalContext
+from kanban.security.ratelimit.base import RateLimitDecision
+from kanban.security.ratelimit.pg import PgRateLimiter
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from httpx import AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+    from kanban.tests.api.conftest import ApiEnv, SeededUser
+
+pytestmark = pytest.mark.committed_db
+
+
+async def _seed_telemetry_defs(session: AsyncSession) -> None:
+    defs = [
+        ("full-read-1", "view.full_read.any", 1, "human", False),
+        ("thread-read-1", "view.full_read.comment_thread", 1, "human", False),
+        ("sparkle-1", "ai.assist.accepted", 1, "all", False),
+        ("shortcuts-25", "ux.keyboard_shortcuts_25", 25, "human", False),
+        ("dark-mode", "ux.dark_theme_enabled", 1, "human", False),
+        ("boop-5", "secret.mascot_boop_5", 5, "human", True),
+        ("collab-1", "collab.touch.any", 1, "all", False),
+    ]
+    for slug, mkey, thresh, ch, secret in defs:
+        session.add(
+            AchievementDefinition(
+                id=uuid.uuid4(),
+                slug=slug,
+                series_slug=None,
+                tier=None,
+                title=slug,
+                description=slug,
+                category="telemetry",
+                rarity="common",
+                icon_asset_path="/assets/meatloaf/02-sniff-test-reader.webp",
+                metric_key=mkey,
+                actor_channel=ch,
+                threshold_value=thresh,
+                is_secret=secret,
+            )
+        )
+    await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_telemetry_auth_batch_validation_and_rate_limit(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+) -> None:
+    """Verify 401 unauth, 422 batch > 20 / empty, and 429 rate limit on telemetry endpoint."""
+    api_env.resolver.principal = None
+    unauth_resp = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "mascot_boop"}]},
+    )
+    assert unauth_resp.status_code == 401
+
+    alice = await make_user("tel_alice")
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=alice.id,
+        workspace_id=alice.workspace_id,
+        token_scopes=("session",),
+    )
+
+    over_resp = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "mascot_boop"} for _ in range(21)]},
+    )
+    assert over_resp.status_code == 422
+
+    empty_resp = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": []},
+    )
+    assert empty_resp.status_code == 422
+
+    with patch.object(
+        PgRateLimiter,
+        "hit",
+        return_value=RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=15),
+    ):
+        rl_resp = await api_env.client.post(
+            "/api/v1/telemetry/metrics",
+            json={"events": [{"event_kind": "mascot_boop"}]},
+        )
+        assert rl_resp.status_code == 429
+        assert rl_resp.headers.get("retry-after") == "15"
+
+    # service_bot caller is rejected cleanly
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=alice.id,
+        workspace_id=alice.workspace_id,
+        token_scopes=("agent:write",),
+        is_mcp_credential=True,
+        token_kind="api_key",  # noqa: S106
+        owner_kind="service_bot",
+    )
+    bot_resp = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "mascot_boop"}]},
+    )
+    assert bot_resp.status_code == 202
+    assert bot_resp.json() == {"accepted": 0, "deduped": 0, "rejected": 1, "unlocked_count": 0}
+
+
+@pytest.mark.asyncio
+async def test_full_read_capability_view_and_revision_dedup(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., AsyncClient],
+) -> None:
+    """Verify full_read Capability.VIEW enforcement and (principal, object, revision) dedup."""
+    await _seed_telemetry_defs(api_env.seed)
+    alice = await make_user("read_alice")
+    bob = await make_user("read_bob")
+    await make_project("PRV", created_by=alice, roles={alice: "PROJECT_ADMIN"})
+
+    as_principal(alice)
+    issue_resp = await api_env.client.post(
+        "/api/v1/projects/PRV/issues",
+        json={"summary": "Private Ticket", "description_markdown": "Secret text"},
+    )
+    assert issue_resp.status_code == 201
+    issue_id = issue_resp.json()["id"]
+
+    comment_resp = await api_env.client.post(
+        f"/api/v1/issues/{issue_id}/comments",
+        json={"body_markdown": "Long thread comment"},
+    )
+    assert comment_resp.status_code == 201
+    comment_id = comment_resp.json()["id"]
+
+    r1 = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={
+            "events": [
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": issue_id,
+                    "content_revision": "rev-1",
+                    "dwell_ms": 3200,
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "comment",
+                    "object_id": comment_id,
+                    "content_revision": "c-1",
+                    "dwell_ms": 2500,
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "wiki",
+                    "object_id": "kan-534-workload-identity",
+                    "content_revision": "w-1",
+                },
+            ]
+        },
+    )
+    assert r1.status_code == 202
+    assert r1.json() == {"accepted": 3, "deduped": 0, "rejected": 0, "unlocked_count": 2}
+
+    r2 = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={
+            "events": [
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": issue_id,
+                    "content_revision": "rev-1",
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "comment",
+                    "object_id": comment_id,
+                    "content_revision": "c-1",
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "wiki",
+                    "object_id": "kan-534-workload-identity",
+                    "content_revision": "w-1",
+                },
+            ]
+        },
+    )
+    assert r2.status_code == 202
+    assert r2.json()["deduped"] == 3
+    assert r2.json()["accepted"] == 0
+
+    r3 = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={
+            "events": [
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": issue_id,
+                    "content_revision": "rev-2",
+                }
+            ]
+        },
+    )
+    assert r3.status_code == 202
+    assert r3.json()["accepted"] == 1
+
+    # Invalid object IDs rejected cleanly
+    r_bad = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={
+            "events": [
+                {"event_kind": "full_read", "object_kind": "issue", "object_id": "not-uuid"},
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "comment",
+                    "object_id": str(uuid.uuid4()),
+                },
+                {"event_kind": "shortcut_used", "shortcut_key": "   "},
+            ]
+        },
+    )
+    assert r_bad.status_code == 202
+    assert r_bad.json()["rejected"] == 3
+
+    as_principal(bob)
+    r_bob = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={
+            "events": [
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "issue",
+                    "object_id": issue_id,
+                    "content_revision": "rev-1",
+                },
+                {
+                    "event_kind": "full_read",
+                    "object_kind": "comment",
+                    "object_id": comment_id,
+                    "content_revision": "c-1",
+                },
+            ]
+        },
+    )
+    assert r_bob.status_code == 202
+    assert r_bob.json() == {"accepted": 0, "deduped": 0, "rejected": 2, "unlocked_count": 0}
+
+
+@pytest.mark.asyncio
+async def test_sparkle_nonce_single_use_shortcuts_theme_boop_and_hooks(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., AsyncClient],
+    pg_worker_db: AsyncEngine,
+) -> None:
+    """Verify Sparkle single-use nonce, 25 shortcuts, theme_dark, mascot_boop, reaction hook."""
+    clear_achievement_listener()
+    register_achievement_listener()
+    await _seed_telemetry_defs(api_env.seed)
+
+    alice = await make_user("ux_alice", workspace_role="WORKSPACE_ADMIN")
+    bob = await make_user("ux_bob")
+    await make_project("UXP", created_by=alice, roles={alice: "PROJECT_ADMIN"})
+
+    completion_id = str(uuid.uuid4())
+    factory = RLSSessionFactory(pg_worker_db)
+    async with factory.session(
+        RLSContext(principal_id=alice.id, workspace_id=alice.workspace_id, aal_level=1)
+    ) as nonce_sess:
+        assert await mint_sparkle_nonce(nonce_sess, alice.id, completion_id) is True
+
+    # Bob cannot consume Alice's completion_id
+    as_principal(bob)
+    bob_sp = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "sparkle_accepted", "completion_id": completion_id}]},
+    )
+    assert bob_sp.status_code == 202
+    assert bob_sp.json()["rejected"] == 1
+
+    # Alice consumes her completion_id once -> accepted=1, unlocked=1; replay -> rejected=1
+    as_principal(alice)
+    alice_sp1 = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "sparkle_accepted", "completion_id": completion_id}]},
+    )
+    assert alice_sp1.status_code == 202
+    assert alice_sp1.json() == {"accepted": 1, "deduped": 0, "rejected": 0, "unlocked_count": 1}
+
+    alice_sp2 = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "sparkle_accepted", "completion_id": completion_id}]},
+    )
+    assert alice_sp2.status_code == 202
+    assert alice_sp2.json()["rejected"] == 1
+
+    res_theme = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "theme_dark"}, {"event_kind": "theme_dark"}]},
+    )
+    assert res_theme.status_code == 202
+    assert res_theme.json() == {"accepted": 1, "deduped": 1, "rejected": 0, "unlocked_count": 1}
+
+    batch1 = [{"event_kind": "shortcut_used", "shortcut_key": f"key-{i}"} for i in range(20)]
+    r_sc1 = await api_env.client.post("/api/v1/telemetry/metrics", json={"events": batch1})
+    assert r_sc1.status_code == 202
+    assert r_sc1.json() == {"accepted": 20, "deduped": 0, "rejected": 0, "unlocked_count": 0}
+
+    batch2 = [
+        {"event_kind": "shortcut_used", "shortcut_key": "key-0"},
+        {"event_kind": "shortcut_used", "shortcut_key": "key-1"},
+        *[{"event_kind": "shortcut_used", "shortcut_key": f"key-{i}"} for i in range(20, 25)],
+    ]
+    r_sc2 = await api_env.client.post("/api/v1/telemetry/metrics", json={"events": batch2})
+    assert r_sc2.status_code == 202
+    assert r_sc2.json() == {"accepted": 5, "deduped": 2, "rejected": 0, "unlocked_count": 1}
+
+    r_boop = await api_env.client.post(
+        "/api/v1/telemetry/metrics",
+        json={"events": [{"event_kind": "mascot_boop"} for _ in range(5)]},
+    )
+    assert r_boop.status_code == 202
+    assert r_boop.json() == {"accepted": 5, "deduped": 0, "rejected": 0, "unlocked_count": 1}
+
+    issue_resp = await api_env.client.post(
+        "/api/v1/projects/UXP/issues",
+        json={"summary": "React Issue", "description_markdown": "React here"},
+    )
+    assert issue_resp.status_code == 201
+    issue_id = issue_resp.json()["id"]
+    c_resp = await api_env.client.post(
+        f"/api/v1/issues/{issue_id}/comments",
+        json={"body_markdown": "Nice!"},
+    )
+    assert c_resp.status_code == 201
+    comment_id = c_resp.json()["id"]
+
+    react_1 = await api_env.client.put(
+        f"/api/v1/comments/{comment_id}/reactions/%F0%9F%91%8D",
+    )
+    assert react_1.status_code in (200, 201)
+    react_2 = await api_env.client.put(
+        f"/api/v1/comments/{comment_id}/reactions/%F0%9F%91%8D",
+    )
+    assert react_2.status_code in (200, 201)
+
+    collab_cnt = (
+        await api_env.seed.execute(
+            select(UserMetricCounter.value).where(
+                UserMetricCounter.principal_id == alice.id,
+                UserMetricCounter.metric_key == "collab.touch.any",
+            )
+        )
+    ).scalar_one()
+    assert collab_cnt == 1
+
+    unlocked = set(
+        (
+            await api_env.seed.execute(
+                select(AchievementDefinition.slug)
+                .join(UserAchievement, UserAchievement.achievement_id == AchievementDefinition.id)
+                .where(UserAchievement.principal_id == alice.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {"sparkle-1", "dark-mode", "shortcuts-25", "boop-5", "collab-1"} <= unlocked

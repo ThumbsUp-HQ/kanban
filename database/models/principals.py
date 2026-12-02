@@ -240,6 +240,12 @@ class UserPreference(Base):
     agent_onboarding_prefs_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    achievement_toast_mode: Mapped[str] = mapped_column(
+        String, nullable=False, default="all", server_default=text("'all'")
+    )
+    pinned_achievement_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
     )

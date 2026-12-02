@@ -15,6 +15,7 @@ from starlette.requests import Request  # noqa: TC002  # Required at runtime for
 from starlette.responses import JSONResponse
 
 from database.session import RLSContext
+from kanban.achievements.evaluator import record_totp_confirm_metric
 from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException
 from kanban.auth.mfa.policy import require_aal2
@@ -230,6 +231,8 @@ async def confirm_totp(
 
     async with session_factory.session(rls_ctx) as session:
         confirmed = await service.confirm(session, principal.principal_id, body.code)
+        if confirmed:
+            await record_totp_confirm_metric(session, principal=principal)
         if confirmed and body.enrollment_id is not None:
             session_service: SessionService | None = getattr(
                 request.app.state, "session_service", None

@@ -21,8 +21,8 @@ import hmac
 import json
 import logging
 from collections.abc import Sequence  # noqa: TC003  # Runtime annotation for route candidates
-from typing import TYPE_CHECKING, Annotated, Any, Final
-from uuid import UUID
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Cookie, Depends, Header, Request
 from fastapi.responses import StreamingResponse
@@ -31,6 +31,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agent.providers.router import ProviderRouter, RouteCandidate
 from agent.sparkle.pipeline import SparkleRequest, SparkleResult, run_sparkle_pipeline
+from database.session import RLSContext
+from kanban.achievements.evaluator import mint_sparkle_nonce
 from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
@@ -215,6 +217,27 @@ def _resolve_provider_router(request: Request, workspace_id: UUID) -> ProviderRo
     return ProviderRouter(workspace_id=workspace_id, candidates=candidates, air_gap_mode=air_gap)
 
 
+async def _mint_completion_nonce(
+    session_factory: Any,  # noqa: ANN401
+    principal: PrincipalContext,
+    completion_id: str,
+) -> None:
+    """Best-effort persistence of a single-use 5m Sparkle completion nonce."""
+    if session_factory is None or not callable(getattr(session_factory, "session", None)):
+        return
+    try:
+        nonce_ctx = RLSContext(
+            principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+            token_scopes=principal.token_scopes,
+            aal_level=cast("Literal[1, 2]", principal.aal_level),
+        )
+        async with session_factory.session(nonce_ctx) as nonce_session:
+            await mint_sparkle_nonce(nonce_session, principal.principal_id, completion_id)
+    except Exception:
+        _logger.debug("Unable to persist Sparkle completion_id nonce", exc_info=True)
+
+
 @router.post("/complete")
 async def complete_sparkle(
     request: Request,
@@ -281,7 +304,15 @@ async def complete_sparkle(
             return
 
         if result.status == "ok":
-            payload = json.dumps({"text": result.text, "tokens": result.tokens})
+            completion_id = str(uuid4())
+            await _mint_completion_nonce(session_factory, principal, completion_id)
+            payload = json.dumps(
+                {
+                    "text": result.text,
+                    "tokens": result.tokens,
+                    "completion_id": completion_id,
+                }
+            )
             yield f"event: completion\ndata: {payload}\n\n"
 
         if await request.is_disconnected():
