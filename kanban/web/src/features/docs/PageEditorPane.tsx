@@ -17,6 +17,7 @@ import { fetchPage, updatePage, type PageResponse } from './docsApi';
 import { ApiProblem } from '../../api/problem';
 import { MarkdownEditor } from '../../editor/MarkdownEditor';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
 import './DocsWorkspaceView.css';
 
 export interface PageEditorPaneProps {
@@ -72,6 +73,13 @@ function InnerEditorForm({
   const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const docReadSentinelRef = useReadCompletionObserver({
+    objectId: page.id,
+    objectKind: 'doc',
+    contentRevision: `${String(page.version_seq)}:${page.body_sha256}`,
+    wordCount: countWords(title) + countWords(markdown),
+    enabled: Boolean(page.id),
+  });
 
   // Save mutation
   const saveMutation = useMutation({
@@ -419,6 +427,12 @@ function InnerEditorForm({
             Saving...
           </div>
         )}
+        <div
+          ref={docReadSentinelRef}
+          className="kb-read-sentinel"
+          aria-hidden="true"
+          data-testid="doc-read-sentinel"
+        />
       </div>
     </Container>
   );

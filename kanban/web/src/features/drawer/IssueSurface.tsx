@@ -58,6 +58,7 @@ import { fetchComments, type CommentResponse, type CommentList } from '../activi
 import { copyToClipboard } from '../../utils/clipboard';
 import { CsvImportExportModal } from '../views/CsvImportExportModal';
 import { ReportExportModal } from '../reports/ReportExportModal';
+import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
 import './IssueSurface.css';
 
 let moduleMountCounter = 0;
@@ -457,6 +458,21 @@ function IssueSurfaceContent({
   const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
 
   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
+  const readObjectId = issueObjectId ?? (typeof issue?.id === 'string' ? issue.id : undefined);
+  const readRevision =
+    issue?.etag ??
+    (typeof issue?.description_sha256 === 'string' ? issue.description_sha256 : undefined);
+  const readWordCount = countWords(issue?.summary) + countWords(issue?.description_markdown);
+  const issueReadSentinelRef = useReadCompletionObserver({
+    objectId: readObjectId,
+    objectKind: 'issue',
+    contentRevision: readRevision,
+    wordCount: readWordCount,
+    enabled:
+      Boolean(readObjectId) &&
+      !isPlaceholderData &&
+      issue?.description_markdown !== undefined,
+  });
 
   useRealtimeSubscription([
     issueKey ? `issue:${issueKey}` : null,
@@ -1519,6 +1535,12 @@ function IssueSurfaceContent({
             )}
           </div>
         </details>
+        <div
+          ref={issueReadSentinelRef}
+          className="kb-read-sentinel"
+          aria-hidden="true"
+          data-testid="issue-read-sentinel"
+        />
       </>
     );
 
@@ -2199,6 +2221,12 @@ function IssueSurfaceContent({
                       )}
                     </div>
                   </details>
+                  <div
+                    ref={issueReadSentinelRef}
+                    className="kb-read-sentinel"
+                    aria-hidden="true"
+                    data-testid="issue-read-sentinel"
+                  />
                 </div>
 
                 {/* Right Column */}

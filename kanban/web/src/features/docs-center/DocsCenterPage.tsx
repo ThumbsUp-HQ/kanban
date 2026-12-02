@@ -31,6 +31,7 @@ import {
   useBackdropDismiss,
 } from '../../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../../hooks/useOutsideClickDismiss';
+import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
 import './DocsCenterPage.css';
 
 export type CategoryFilter = 'all' | WikiChapterCategory;
@@ -59,6 +60,14 @@ export function DocsCenterPage(): JSX.Element {
   useDocumentTitle(
     formatDocumentTitle(['Docs', chapter.title !== 'Documentation' ? chapter.title : null]),
   );
+
+  const wikiReadSentinelRef = useReadCompletionObserver({
+    objectId: chapter.slug,
+    objectKind: 'wiki',
+    contentRevision: `order-${String(chapter.order)}-len-${String(chapter.content.length)}`,
+    wordCount: countWords(chapter.content),
+    enabled: Boolean(chapter.slug),
+  });
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -576,6 +585,12 @@ export function DocsCenterPage(): JSX.Element {
                 <div />
               )}
             </nav>
+            <div
+              ref={wikiReadSentinelRef}
+              className="kb-read-sentinel"
+              aria-hidden="true"
+              data-testid="wiki-read-sentinel"
+            />
           </div>
         </main>
 
