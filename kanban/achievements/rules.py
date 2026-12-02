@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
 from kanban.achievements.schemas import ActorChannel, DefinitionChannel, MetricSignalSpec
@@ -14,7 +15,7 @@ from kanban.services.activity import ActivityEventType
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 EDIT_COALESCE_SECONDS: Final[int] = 120
 SPARKLE_NONCE_TTL_SECONDS: Final[int] = 300
@@ -22,6 +23,10 @@ UNIQUE_DEDUP_TTL_SECONDS: Final[int] = 315_360_000  # 10 years
 SNAPBACK_TTL_SECONDS: Final[int] = 2_592_000  # 30 days
 STALE_BACKLOG_DAYS: Final[int] = 30
 DAILY_TRIAGE_THRESHOLD: Final[int] = 10
+MASCOT_BOOP_FAST_COUNT: Final[int] = 5
+MASCOT_BOOP_FAST_WINDOW_SECONDS: Final[int] = 10
+MASCOT_BOOP_SUSTAINED_COUNT: Final[int] = 20
+MASCOT_BOOP_SUSTAINED_WINDOW_SECONDS: Final[int] = 60
 
 _HTTP_URL_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>)\"']+", re.IGNORECASE)
 _NON_ALNUM_RE: Final[re.Pattern[str]] = re.compile(r"[^a-z0-9]")
@@ -321,6 +326,34 @@ def is_dash_or_external_url(text_val: str | None) -> bool:
     if not isinstance(text_val, str) or not text_val:
         return False
     return bool(_HTTP_URL_RE.search(text_val))
+
+
+def evaluate_boop_sliding_window(
+    timestamps: Sequence[datetime],
+    now: datetime,
+) -> tuple[bool, int, int, list[datetime]]:
+    """Evaluate 5-in-10s or 20-in-60s sliding window for secret.mascot_boop_5.
+
+    Normalizes timestamps to UTC, prunes entries outside the trailing 60-second
+    window, appends the current hit, and returns:
+    ``(triggered, count_10s, count_60s, pruned_timestamps)``.
+    """
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    cutoff_60s = now_utc - timedelta(seconds=MASCOT_BOOP_SUSTAINED_WINDOW_SECONDS)
+    cutoff_10s = now_utc - timedelta(seconds=MASCOT_BOOP_FAST_WINDOW_SECONDS)
+
+    pruned: list[datetime] = []
+    for ts in timestamps:
+        ts_utc = ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
+        if cutoff_60s <= ts_utc <= now_utc:
+            pruned.append(ts_utc)
+    pruned.append(now_utc)
+    pruned.sort()
+
+    count_10s = sum(1 for ts in pruned if ts >= cutoff_10s)
+    count_60s = len(pruned)
+    triggered = count_10s >= MASCOT_BOOP_FAST_COUNT or count_60s >= MASCOT_BOOP_SUSTAINED_COUNT
+    return triggered, count_10s, count_60s, pruned
 
 
 def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913

@@ -32,8 +32,10 @@ from database.session import RLSContext
 from kanban.achievements.evaluator import (
     apply_metric_signal_and_notify,
     clear_achievement_listener,
+    clear_boop_windows,
     evaluate_profile_completion,
     handle_activity_event,
+    record_mascot_boop,
     record_reaction_metric,
     record_repo_binding_metric,
     record_totp_confirm_metric,
@@ -44,6 +46,7 @@ from kanban.achievements.rules import (
     PROGRESSIVE_SERIES_METRICS,
     SINGLE_MILESTONE_METRICS,
     derive_simple_signals_for_activity,
+    evaluate_boop_sliding_window,
     is_crazy_ideas_state,
     is_dash_or_external_url,
     make_dedup_key,
@@ -1457,3 +1460,99 @@ async def test_evaluator_module_dash_and_passkey_totp(db_session: AsyncSession) 
         [user, bot],
     )
     assert recipients == {user}
+
+
+@pytest.mark.asyncio
+async def test_mascot_boop_sliding_window_rules(db_session: AsyncSession) -> None:
+    """Verify mascot_boop unlocks ONLY on >=5 in 10s OR >=20 in 60s, never slow spaced boops."""
+    t0 = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
+
+    # Pure helper: 4 hits in 10s does NOT trigger; naive timestamp gets UTC-normalized
+    triggered_4, c10_4, c60_4, hist_4 = evaluate_boop_sliding_window(
+        [t0.replace(tzinfo=None), t0 + timedelta(seconds=2), t0 + timedelta(seconds=4)],
+        t0 + timedelta(seconds=6),
+    )
+    assert triggered_4 is False
+    assert (c10_4, c60_4) == (4, 4)
+    assert len(hist_4) == 4
+
+    # Old timestamps >60s ago are pruned cleanly
+    triggered_old, c10_old, c60_old, _ = evaluate_boop_sliding_window(
+        [t0 - timedelta(seconds=90), t0 - timedelta(seconds=65)],
+        t0,
+    )
+    assert (triggered_old, c10_old, c60_old) == (False, 1, 1)
+
+    ws = await create_workspace(db_session, name="BoopWindowWS")
+    slow_user = await create_user(db_session, ws, handle="@slowboop", display_name="Slow Boop")
+    fast_user = await create_user(db_session, ws, handle="@fastboop", display_name="Fast Boop")
+    sustained_user = await create_user(
+        db_session, ws, handle="@sustainedboop", display_name="Sustained Boop"
+    )
+    await _seed_definition(
+        db_session,
+        slug="boop-5",
+        metric_key="secret.mascot_boop_5",
+        threshold_value=5,
+        actor_channel="human",
+        rarity="common",
+        is_secret=True,
+    )
+    clear_boop_windows()
+
+    # Negative: 5 slow boops spaced 4s apart (0, 4, 8, 12, 16s) -> max 3 in 10s, 5 in 60s
+    for idx in range(5):
+        res = await record_mascot_boop(
+            db_session,
+            workspace_id=ws,
+            principal_id=slow_user,
+            now=t0 + timedelta(seconds=idx * 4),
+        )
+        assert res == []
+
+    slow_cnt = (
+        await db_session.execute(
+            select(UserMetricCounter.value).where(
+                UserMetricCounter.principal_id == slow_user,
+                UserMetricCounter.metric_key == "secret.mascot_boop_5",
+            )
+        )
+    ).scalar_one_or_none()
+    assert slow_cnt is None
+
+    # Positive 1: 5 rapid boops spaced 2s apart (0, 2, 4, 6, 8s <= 10s) -> unlocks on 5th
+    for idx in range(4):
+        assert (
+            await record_mascot_boop(
+                db_session,
+                workspace_id=ws,
+                principal_id=fast_user,
+                now=t0 + timedelta(seconds=idx * 2),
+            )
+            == []
+        )
+    fast_unlock = await record_mascot_boop(
+        db_session,
+        workspace_id=ws,
+        principal_id=fast_user,
+        now=t0 + timedelta(seconds=8),
+    )
+    assert [u.slug for u in fast_unlock] == ["boop-5"]
+
+    # Positive 2: 20 boops spaced 2.8s apart (0..53.2s <= 60s, max 4 in any 10s) -> unlocks on 20th
+    for idx in range(19):
+        res = await record_mascot_boop(
+            db_session,
+            workspace_id=ws,
+            principal_id=sustained_user,
+            now=t0 + timedelta(seconds=idx * 2.8),
+        )
+        assert res == []
+    sustained_unlock = await record_mascot_boop(
+        db_session,
+        workspace_id=ws,
+        principal_id=sustained_user,
+        now=t0 + timedelta(seconds=19 * 2.8),
+    )
+    assert [u.slug for u in sustained_unlock] == ["boop-5"]
+    assert sustained_unlock[0].metric_value == 5
