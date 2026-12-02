@@ -647,7 +647,10 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         series_slug=None,
         tier=None,
         title="Meatloaf Boop!",
-        description="Boop Meatloaf portrait 5 times in the Profile Trophy Yard.",
+        description=(
+            "Boop Meatloaf 5 times within 10 seconds or 20 times within 1 minute "
+            "in the Profile Trophy Yard"
+        ),
         category="ux",
         rarity="common",
         icon_asset_path="/assets/meatloaf/28-meatloaf-nose-boop.webp",
@@ -655,7 +658,14 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         actor_channel="human",
         threshold_value=5,
         is_secret=True,
-        criteria_rule={"kind": "secret", "metric_key": "secret.mascot_boop_5"},
+        criteria_rule={
+            "kind": "secret",
+            "metric_key": "secret.mascot_boop_5",
+            "windows": [
+                {"count": 5, "seconds": 10},
+                {"count": 20, "seconds": 60},
+            ],
+        },
     ),
 )
 

@@ -183,11 +183,12 @@ describe('MeatloafCardFrame (KAN-591)', () => {
     ).toBe(false);
   });
 
-  it('enforces chamfer clip-path, uppercase nameplate, 5 rarity hex tokens, and reduced-motion CSS', () => {
+  it('enforces chamfer clip-path, colored tier borders, uppercase nameplate, 5 rarity hex tokens, and reduced-motion CSS', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
     expect(css).toContain('clip-path: polygon(');
     expect(css).toContain('text-transform: uppercase;');
     expect(css).toContain('border-radius: 9999px;');
+    expect(css).toContain('border: 2.5px solid #E09F3E;');
     expect(css).toContain('#E09F3E');
     expect(css).toContain('#B8C4CC');
     expect(css).toContain('#F2B705');
@@ -195,6 +196,57 @@ describe('MeatloafCardFrame (KAN-591)', () => {
     expect(css).toContain('#8A4FFF');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
     expect(css).toContain('.meatloaf-card--reduced-motion');
+    expect(css).toContain('.meatloaf-card:hover .meatloaf-card__tooltip');
     expect(css).toContain('animation: none !important;');
+  });
+
+  it('renders accessible hover tooltip and title fallback with current and previous tier accomplishments', () => {
+    const { container, rerender } = render(
+      <MeatloafCardFrame
+        rarity="gold"
+        caption="Context Hound"
+        src="/assets/meatloaf/02-sniff-test-reader.webp"
+        alt="Context Hound"
+        hoverDetails={{
+          currentEarnedText: 'Read 100 docs or issues to the end',
+          previousEarnedText: 'Tier 1: Read 1 doc; Tier 2: Read 50 docs',
+        }}
+      />,
+    );
+
+    const figure = container.querySelector('figure');
+    expect(figure?.classList.contains('meatloaf-card--has-tooltip')).toBe(true);
+    expect(figure?.getAttribute('tabindex')).toBe('0');
+    expect(figure?.getAttribute('title')).toBe(
+      'Current Tier: Read 100 docs or issues to the end | Previous Tier: Tier 1: Read 1 doc; Tier 2: Read 50 docs',
+    );
+
+    const tooltip = screen.getByTestId('meatloaf-hover-tooltip');
+    expect(tooltip.getAttribute('role')).toBe('tooltip');
+    expect(figure?.getAttribute('aria-describedby')).toBe(tooltip.getAttribute('id'));
+    expect(tooltip.textContent).toContain('Current Tier:');
+    expect(tooltip.textContent).toContain('Read 100 docs or issues to the end');
+    expect(tooltip.textContent).toContain('Previous Tier:');
+    expect(tooltip.textContent).toContain('Tier 1: Read 1 doc; Tier 2: Read 50 docs');
+    expect(container.querySelectorAll('[style]')).toHaveLength(0);
+
+    // Rerender without previousEarnedText
+    rerender(
+      <MeatloafCardFrame
+        rarity="common"
+        caption="Sniff Test"
+        src="/assets/meatloaf/02-sniff-test-reader.webp"
+        alt="Sniff Test"
+        hoverDetails={{
+          currentEarnedText: 'Read 1 doc or issue to the end',
+          previousEarnedText: null,
+        }}
+      />,
+    );
+
+    expect(figure?.getAttribute('title')).toBe('Current Tier: Read 1 doc or issue to the end');
+    const updatedTooltip = screen.getByTestId('meatloaf-hover-tooltip');
+    expect(updatedTooltip.textContent).toContain('Read 1 doc or issue to the end');
+    expect(updatedTooltip.textContent).not.toContain('Previous Tier:');
   });
 });
