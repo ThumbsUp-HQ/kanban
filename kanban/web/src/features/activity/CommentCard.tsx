@@ -14,6 +14,7 @@ import {
 } from './activityApi';
 import { SafeMarkdownPreview } from './SafeMarkdownPreview';
 import { CommentComposer } from './CommentComposer';
+import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
 
 export interface CommentCardProps {
   readonly comment: CommentResponse;
@@ -50,6 +51,18 @@ export function CommentCard({
     currentUserId &&
     (comment.author_id === currentUserId || comment.author.id === currentUserId)
   );
+  const commentWordCount = countWords(comment.body_markdown);
+  const commentReadSentinelRef = useReadCompletionObserver({
+    objectId: comment.id,
+    objectKind: 'comment',
+    contentRevision:
+      comment.etag ?? comment.body_sha256 ?? comment.edited_at ?? comment.created_at,
+    wordCount: commentWordCount,
+    enabled:
+      !comment.deleted &&
+      depth === 0 &&
+      (commentWordCount >= 25 || (comment.replies?.length ?? 0) > 0),
+  });
 
   const handleCopyPermalink = (): void => {
     const fullUrl = `${window.location.origin}${location.pathname}${location.search}#comment-${comment.id}`;
@@ -311,6 +324,14 @@ export function CommentCard({
             />
           ))}
         </div>
+      )}
+      {!comment.deleted && depth === 0 && (
+        <div
+          ref={commentReadSentinelRef}
+          className="kb-read-sentinel"
+          aria-hidden="true"
+          data-testid={`comment-read-sentinel-${comment.id}`}
+        />
       )}
     </article>
   );

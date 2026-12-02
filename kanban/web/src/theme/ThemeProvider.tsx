@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { enqueueTelemetryEvent } from '../features/achievements/telemetryClient';
 
 export type Theme = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
@@ -80,7 +81,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
     return theme;
   }, [theme, systemDark]);
 
+  const themeRef = useRef<Theme>(theme);
+
   useEffect(() => {
+    themeRef.current = theme;
     if (theme === 'system') {
       delete document.documentElement.dataset.theme;
     } else {
@@ -88,15 +92,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
     }
   }, [theme]);
 
-  const setTheme = (newTheme: Theme): void => {
+  const setTheme = useCallback((newTheme: Theme): void => {
     const sanitized = sanitizeTheme(newTheme);
+    if (sanitized === 'dark' && themeRef.current !== 'dark') {
+      enqueueTelemetryEvent({ event_kind: 'theme_dark' });
+    }
+    themeRef.current = sanitized;
     setThemeState(sanitized);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, sanitized);
     } catch {
       // Ignore storage errors in restricted contexts
     }
-  };
+  }, []);
 
   const contextValue = useMemo<ThemeContextValue>(
     () => ({
@@ -104,7 +112,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
       resolvedTheme,
       setTheme,
     }),
-    [theme, resolvedTheme],
+    [theme, resolvedTheme, setTheme],
   );
 
   return <ThemeContext.Provider value={contextValue}>{children}</ThemeContext.Provider>;

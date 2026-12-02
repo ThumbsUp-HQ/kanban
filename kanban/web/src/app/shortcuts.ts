@@ -3,6 +3,8 @@
  * Single global listener with composing and input boundary guards.
  */
 
+import { enqueueTelemetryEvent } from '../features/achievements/telemetryClient';
+
 export interface ShortcutOptions {
   readonly allowInInputs?: boolean;
 }
@@ -164,6 +166,10 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     }
     if (matchesCombo(event, item.combo)) {
       item.handler(event);
+      enqueueTelemetryEvent({
+        event_kind: 'shortcut_used',
+        shortcut_key: item.combo,
+      });
       break;
     }
   }

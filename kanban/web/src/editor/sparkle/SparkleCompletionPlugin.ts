@@ -32,6 +32,7 @@ import {
   setBadgeContextMenuSuppression,
   consumeBadgeContextMenuSuppression,
 } from './contextMenuMatrix';
+import { enqueueTelemetryEvent } from '../../features/achievements/telemetryClient';
 import './sparkle.css';
 
 export interface SparklePluginState {
@@ -40,6 +41,7 @@ export interface SparklePluginState {
   activeSuggestion: string;
   activePos: number | null;
   coords: { top: number; left: number } | null;
+  completionId?: string | null | undefined;
 }
 
 export interface CreateSparklePluginOptions {
@@ -64,6 +66,7 @@ export type SparklePluginMeta =
       activeSuggestion?: string;
       activePos?: number | null;
       coords?: { top: number; left: number } | null;
+      completionId?: string | null;
     }
   | { type: 'ACCEPT_SUGGESTION' }
   | { type: 'DISMISS_SUGGESTION'; reason?: string };
@@ -79,12 +82,20 @@ export function acceptSparkleSuggestion(view: EditorView): boolean {
   const suggestion = pluginState.activeSuggestion;
   const pos = pluginState.activePos;
   if (!suggestion || pos === null) return false;
+  const completionId = pluginState.completionId;
 
   const tr = view.state.tr;
   closeHistory(tr);
   tr.insertText(suggestion, pos);
   tr.setMeta(sparklePluginKey, { type: 'ACCEPT_SUGGESTION' });
   view.dispatch(tr);
+
+  enqueueTelemetryEvent({
+    event_kind: 'sparkle_accepted',
+    ...(typeof completionId === 'string' && completionId.length > 0
+      ? { completion_id: completionId }
+      : {}),
+  });
   return true;
 }
 
@@ -152,6 +163,7 @@ export function createSparkleCompletionPlugin(
           activeSuggestion: '',
           activePos: null,
           coords: null,
+          completionId: null,
         };
       },
 
@@ -167,6 +179,10 @@ export function createSparkleCompletionPlugin(
               meta.activeSuggestion ?? prevState.activeSuggestion;
             const nextPos = meta.activePos ?? prevState.activePos;
             const nextCoords = meta.coords ?? prevState.coords;
+            const nextCompletionId =
+              meta.completionId !== undefined
+                ? meta.completionId
+                : prevState.completionId;
 
             let nextDecos = DecorationSet.empty;
             if (
@@ -187,6 +203,7 @@ export function createSparkleCompletionPlugin(
               activeSuggestion: nextSuggestion,
               activePos: nextPos,
               coords: nextCoords,
+              completionId: nextCompletionId,
             };
           }
 
@@ -201,6 +218,7 @@ export function createSparkleCompletionPlugin(
               activeSuggestion: '',
               activePos: null,
               coords: null,
+              completionId: null,
             };
           }
 
@@ -215,6 +233,7 @@ export function createSparkleCompletionPlugin(
               activeSuggestion: '',
               activePos: null,
               coords: null,
+              completionId: null,
             };
           }
         }
@@ -503,6 +522,12 @@ export function createSparkleCompletionPlugin(
               );
               localMachine = readyMachine;
 
+              const rawCompletionId = (response as { completion_id?: unknown }).completion_id;
+              const completionId =
+                typeof rawCompletionId === 'string' && rawCompletionId.length > 0
+                  ? rawCompletionId
+                  : null;
+
               const updateTr = editorView.state.tr;
               updateTr.setMeta(sparklePluginKey, {
                 type: 'SET_MACHINE_STATE',
@@ -510,6 +535,7 @@ export function createSparkleCompletionPlugin(
                 activeSuggestion: response.text,
                 activePos: pos,
                 coords: { top: coords.top, left: coords.left },
+                completionId,
               });
               editorView.dispatch(updateTr);
 

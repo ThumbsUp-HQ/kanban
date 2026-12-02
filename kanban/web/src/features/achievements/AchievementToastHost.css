@@ -1,0 +1,212 @@
+/* Copyright 2026 Kanban Platform Contributors */
+/* Apache-2.0 License. See LICENSE for details. */
+
+.kb-achievement-toast-host {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + var(--safe-area-bottom, 0px));
+  z-index: 1050;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.kb-achievement-toast {
+  pointer-events: auto;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  height: 68px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background-color: var(--bg-surface-raised, #ffffff);
+  color: var(--fg-primary, #111827);
+  border: 2px solid var(--border-strong, #d1d5db);
+  box-shadow:
+    0 10px 24px -6px rgba(15, 23, 42, 0.24),
+    0 4px 10px -4px rgba(15, 23, 42, 0.14);
+  animation: kb-achievement-toast-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kb-achievement-toast--common {
+  border-color: #e09f3e;
+}
+
+.kb-achievement-toast--silver {
+  border-color: #b8c4cc;
+}
+
+.kb-achievement-toast--gold {
+  border-color: #f2b705;
+}
+
+.kb-achievement-toast--epic {
+  border-color: #2eae6d;
+}
+
+.kb-achievement-toast--legendary {
+  border-color: #8a4fff;
+}
+
+.kb-achievement-toast__action {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.kb-achievement-toast__action:focus-visible {
+  outline: 2px solid var(--focus-ring, #2563eb);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.kb-achievement-toast__thumb {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  display: block;
+  background-color: var(--bg-secondary, #f1f3f5);
+}
+
+.kb-achievement-toast__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.kb-achievement-toast__eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-secondary, #4b5563);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kb-achievement-toast--common .kb-achievement-toast__eyebrow {
+  color: #b46d12;
+}
+
+.kb-achievement-toast--gold .kb-achievement-toast__eyebrow {
+  color: #9e7400;
+}
+
+.kb-achievement-toast--epic .kb-achievement-toast__eyebrow {
+  color: #158049;
+}
+
+.kb-achievement-toast--legendary .kb-achievement-toast__eyebrow {
+  color: #6d28d9;
+}
+
+[data-theme='dark'] .kb-achievement-toast--common .kb-achievement-toast__eyebrow {
+  color: #f3b85d;
+}
+
+[data-theme='dark'] .kb-achievement-toast--silver .kb-achievement-toast__eyebrow {
+  color: #d0dae0;
+}
+
+[data-theme='dark'] .kb-achievement-toast--gold .kb-achievement-toast__eyebrow {
+  color: #ffd046;
+}
+
+[data-theme='dark'] .kb-achievement-toast--epic .kb-achievement-toast__eyebrow {
+  color: #4ade80;
+}
+
+[data-theme='dark'] .kb-achievement-toast--legendary .kb-achievement-toast__eyebrow {
+  color: #b794ff;
+}
+
+.kb-achievement-toast__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--fg-primary, #111827);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kb-achievement-toast__close {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary, #4b5563);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.kb-achievement-toast__close:hover {
+  background-color: var(--bg-hover, #f1f3f5);
+  color: var(--fg-primary, #111827);
+}
+
+.kb-achievement-toast__close:focus-visible {
+  outline: 2px solid var(--focus-ring, #2563eb);
+  outline-offset: 1px;
+}
+
+@keyframes kb-achievement-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kb-achievement-toast-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 480px) {
+  .kb-achievement-toast-host {
+    right: 12px;
+    bottom: calc(12px + var(--safe-area-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-achievement-toast {
+    animation: kb-achievement-toast-fade 10ms linear both;
+  }
+}

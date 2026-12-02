@@ -24,6 +24,7 @@ import { CommandPalette, type CachedIssue } from './CommandPalette';
 import { ShortcutsCheatSheetModal } from './ShortcutsCheatSheetModal';
 import { GlobalErrorAlertEnhancer } from '../components/help/ErrorHelpHint';
 import { WebSudoModalHost } from '../components/help/WebSudoModalHost';
+import { AchievementToastHost } from '../features/achievements/AchievementToastHost';
 import { registerShellPanel, ShellPanelsProvider } from './shellPanels';
 import { registerShortcut } from './shortcuts';
 import { RealtimeStatus } from '../api/RealtimeStatus';
@@ -604,6 +605,9 @@ export function AppShell({
 
         {/* Global WebSudo Modal Host & Request Replay Coordinator (KAN-404) */}
         <WebSudoModalHost />
+
+        {/* Non-intrusive Meatloaf Achievement Micro-Toast Host (KAN-589) */}
+        <AchievementToastHost />
       </div>
     </ShellPanelsProvider>
   );

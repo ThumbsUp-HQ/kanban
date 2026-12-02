@@ -29,6 +29,7 @@ import type { GateActivityItem } from '../gates/types';
 import { CommentCard } from './CommentCard';
 import { CommentComposer } from './CommentComposer';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
 import './activity.css';
 
 export interface ActivitySectionProps {
@@ -206,6 +207,26 @@ export function ActivitySection({
   // Build rendered items based on active tab
   const activityItems = activityData?.items ?? [];
   const comments = commentsData?.items ?? [];
+  const threadWordCount = comments.reduce(
+    (sum, c) =>
+      sum +
+      countWords(c.body_markdown) +
+      (c.replies?.reduce((rSum, r) => rSum + countWords(r.body_markdown), 0) ?? 0),
+    0,
+  );
+  const latestComment = comments[comments.length - 1];
+  const threadReadSentinelRef = useReadCompletionObserver({
+    objectId: issue.id ?? issue.object_id,
+    objectKind: 'comment',
+    contentRevision: latestComment
+      ? `${String(comments.length)}:${latestComment.id}:${latestComment.edited_at ?? latestComment.created_at}`
+      : undefined,
+    wordCount: threadWordCount,
+    enabled:
+      shouldFetchComments &&
+      comments.length > 0 &&
+      Boolean(issue.id ?? issue.object_id),
+  });
 
   return (
     <section
@@ -391,6 +412,14 @@ export function ActivitySection({
           >
             Load older activity
           </button>
+        )}
+        {shouldFetchComments && comments.length > 0 && (
+          <div
+            ref={threadReadSentinelRef}
+            className="kb-read-sentinel"
+            aria-hidden="true"
+            data-testid="activity-thread-read-sentinel"
+          />
         )}
       </div>
 
