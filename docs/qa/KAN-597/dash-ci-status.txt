@@ -1,0 +1,38 @@
+# KAN-597 Dash CI & Parallel DAG Pre-Push Summary
+
+- Ticket: KAN-597 ([CI/DX] Parallelize CI & Local Test Suites into Zero-Wait t=0 Fan-Out Branches with Pre-Push & Publish Fan-In Gates)
+- Pre-Push Merged Commit on main: a81f547bb1bd7bece179c1813f188cabba870b6c (merge of feat/KAN-597-parallel-ci-fanout 73a472d775440369e4949956bec765afcaa0696c)
+- Baseline Dash CI Status Before Batch 1A Push:
+  - Provider: forgejo (ThumbsUp-HQ/kanban, workflow ci.yml, run_id 1087)
+  - Status: success
+  - URL: https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/runs/249/jobs/0/attempt/1
+
+## Parallel DAG Topology (Verified on Merged main)
+
+### Forgejo (.forgejo/workflows/ci.yml)
+- 11 zero-wait t=0 fan-out jobs (needs: []):
+  1. lint-type
+  2. license-gate
+  3. py-unit-fast (KB_TEST_SKIP_PG_CHECK: "1")
+  4. web-check-build
+  5. web-unit (vitest --maxWorkers=4 --coverage)
+  6. py-db-tests
+  7. py-kanban-api
+  8. py-kanban-core
+  9. stride-security-gate
+  10. perf-budgets
+  11. docker-build (SHA-tagged runtime-slim and standalone)
+- Fan-In #1: coverage-gate (needs: py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core; coverage combine --keep && coverage report --fail-under=95 + if: always() /ci-cov/${GITHUB_SHA} cleanup)
+- Fan-In #2: docker-push (needs: all 11 t=0 jobs + coverage-gate; push to main only)
+- Concurrency serialization: flock over -v kanban-ci-locks:/locks in scripts/ci/upload_dash_log.sh and scripts/ci/with_ci_base.sh
+- Every Forgejo job preserves Upload logs to Dash (if: always()) as its final step.
+
+### GitHub Actions (.github/workflows/ci.yml)
+- 6 zero-wait t=0 verification jobs (needs: []):
+  lint-and-syntax, py-fast-smoke, web-check-build, web-unit, docker-slim-smoke, docker-standalone-smoke
+- Fan-In: docker-publish (needs all 6 t=0 jobs)
+
+### Pre-Push Verification on Merged main (a81f547b)
+- uv run pytest scripts/tests/test_ci_workflow.py kanban/tests/ci/test_github_workflows.py -q: 35 passed in 2.30s (100% repo test_*.py shard mapping verified against merged main including KAN-600 migration test)
+- python3 -m scripts.check_no_dashes --all: exit 0
+- Note: Post-push live Dash CI run URL and final status are reported to Coordinator on the swarm board after pushing main to forgejo and origin (preserving sha256sum manifest parity for committed bytes).
