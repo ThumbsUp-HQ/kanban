@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -27,6 +28,16 @@ from database.bootstrap import bootstrap_cluster
 logger = logging.getLogger("database.testing.pg_harness")
 
 _TRUNCATE_STATEMENTS: dict[AsyncEngine, str | None] = {}
+_VALID_DB_IDENT = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$")
+_TEMPLATE_ADVISORY_LOCK_KEY = 0x4B42544D504C  # "KBTMPL" advisory lock key
+
+
+def validate_db_identifier(identifier: str, *, label: str = "database identifier") -> str:
+    """Validate that a PostgreSQL database/prefix identifier is safe for DDL."""
+    if not _VALID_DB_IDENT.fullmatch(identifier):
+        msg = f"Invalid {label} {identifier!r}: must match ^[a-zA-Z_][a-zA-Z0-9_]{{0,62}}$"
+        raise HarnessConfigError(msg)
+    return identifier
 
 
 class HarnessConfigError(ValueError):
@@ -205,15 +216,18 @@ async def ensure_template(
         msg = "TCP test hosts are forbidden; use a Unix socket directory"
         raise HarnessConfigError(msg)
 
+    validate_db_identifier(template_db_name, label="template database")
+
     default_sql_dir = Path(__file__).resolve().parent / "template_sql"
     resolved_sql_dir = sql_dir if sql_dir is not None else default_sql_dir
     resolved_root = repo_root if repo_root is not None else Path(__file__).resolve().parents[2]
 
     fingerprint = compute_template_fingerprint(resolved_sql_dir, resolved_root)
 
-    conn = await asyncpg.connect(user=resolved_user, database="postgres", host=resolved_host)
+    lock_conn = await asyncpg.connect(user=resolved_user, database="postgres", host=resolved_host)
     try:
-        row = await conn.fetchrow(
+        await lock_conn.execute("SELECT pg_advisory_lock($1)", _TEMPLATE_ADVISORY_LOCK_KEY)
+        row = await lock_conn.fetchrow(
             "SELECT d.oid, pg_catalog.shobj_description(d.oid, 'pg_database') AS comment "
             "FROM pg_catalog.pg_database d WHERE d.datname = $1",
             template_db_name,
@@ -222,38 +236,77 @@ async def ensure_template(
             if row["comment"] == fingerprint:
                 return fingerprint
             with contextlib.suppress(asyncpg.PostgresError):
-                await conn.execute(f"ALTER DATABASE {template_db_name} WITH is_template = false")
-            await conn.execute(f"DROP DATABASE IF EXISTS {template_db_name} WITH (FORCE)")
-        await conn.execute(f"CREATE DATABASE {template_db_name}")
+                await lock_conn.execute(
+                    f"ALTER DATABASE {template_db_name} WITH is_template = false"
+                )
+            await lock_conn.execute(f"DROP DATABASE IF EXISTS {template_db_name} WITH (FORCE)")
+        await lock_conn.execute(f"CREATE DATABASE {template_db_name}")
+
+        # Step A: Bootstrap cluster roles and extensions
+        superuser_dsn = build_dsn(database=template_db_name, host=resolved_host, user=resolved_user)
+        await bootstrap_cluster(superuser_dsn)
+
+        # Step B: Run Alembic migrations if alembic.ini is present
+        alembic_ini_path: Path | None = None
+        for candidate in (
+            resolved_root / "database" / "alembic.ini",
+            resolved_root / "alembic.ini",
+        ):
+            if candidate.is_file():
+                alembic_ini_path = candidate
+                break
+
+        if alembic_ini_path is not None:
+            await asyncio.to_thread(_run_template_alembic, alembic_ini_path, superuser_dsn)
+
+        # Step C: Apply custom template SQL files
+        await _apply_template_sql(resolved_sql_dir, template_db_name, resolved_host, resolved_user)
+
+        # Step D: Record fingerprint and lock connections
+        await lock_conn.execute(f"COMMENT ON DATABASE {template_db_name} IS '{fingerprint}'")
+        await lock_conn.execute(f"ALTER DATABASE {template_db_name} WITH ALLOW_CONNECTIONS false")
     finally:
-        await conn.close()
-
-    # Step A: Bootstrap cluster roles and extensions
-    superuser_dsn = build_dsn(database=template_db_name, host=resolved_host, user=resolved_user)
-    await bootstrap_cluster(superuser_dsn)
-
-    # Step B: Run Alembic migrations if alembic.ini is present
-    alembic_ini_path: Path | None = None
-    for candidate in (resolved_root / "database" / "alembic.ini", resolved_root / "alembic.ini"):
-        if candidate.is_file():
-            alembic_ini_path = candidate
-            break
-
-    if alembic_ini_path is not None:
-        await asyncio.to_thread(_run_template_alembic, alembic_ini_path, superuser_dsn)
-
-    # Step C: Apply custom template SQL files
-    await _apply_template_sql(resolved_sql_dir, template_db_name, resolved_host, resolved_user)
-
-    # Step D: Record fingerprint and lock connections
-    conn = await asyncpg.connect(user=resolved_user, database="postgres", host=resolved_host)
-    try:
-        await conn.execute(f"COMMENT ON DATABASE {template_db_name} IS '{fingerprint}'")
-        await conn.execute(f"ALTER DATABASE {template_db_name} WITH ALLOW_CONNECTIONS false")
-    finally:
-        await conn.close()
+        with contextlib.suppress(asyncpg.PostgresError):
+            await lock_conn.execute("SELECT pg_advisory_unlock($1)", _TEMPLATE_ADVISORY_LOCK_KEY)
+        await lock_conn.close()
 
     return fingerprint
+
+
+def prewarm_template(
+    socket_dir: str | None = None,
+    user: str | None = None,
+    template_db_name: str | None = None,
+    timeout_seconds: float = 10.0,
+) -> str:
+    """Verify PostgreSQL readiness and build/reuse the golden template database once."""
+    resolved_socket = (
+        socket_dir if socket_dir is not None else os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
+    )
+    resolved_user = user if user is not None else os.environ.get("KB_TEST_PGUSER", "kanban_test")
+    resolved_tmpl = (
+        template_db_name
+        if template_db_name is not None
+        else os.environ.get("KB_TEST_TEMPLATE_DB", "kanban_template")
+    )
+
+    if not resolved_socket.startswith("/"):
+        msg = "TCP test hosts are forbidden; use a Unix socket directory"
+        raise HarnessConfigError(msg)
+
+    if not check_pg_ready(
+        socket_dir=resolved_socket, user=resolved_user, timeout_seconds=timeout_seconds
+    ):
+        msg = f"PG test server unavailable at {resolved_socket}; run make testdb-up"
+        raise HarnessUnavailableError(msg)
+
+    return asyncio.run(
+        ensure_template(
+            socket_dir=resolved_socket,
+            user=resolved_user,
+            template_db_name=resolved_tmpl,
+        )
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -268,10 +321,10 @@ def pytest_configure(config: pytest.Config) -> None:
     user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
     tmpl_db = os.environ.get("KB_TEST_TEMPLATE_DB", "kanban_template")
 
-    if not check_pg_ready(socket_dir=socket_dir, user=user, timeout_seconds=10.0):
-        pytest.exit(f"PG test server unavailable at {socket_dir}; run make testdb-up", returncode=3)
-
-    asyncio.run(ensure_template(socket_dir=socket_dir, user=user, template_db_name=tmpl_db))
+    try:
+        prewarm_template(socket_dir=socket_dir, user=user, template_db_name=tmpl_db)
+    except HarnessUnavailableError as exc:
+        pytest.exit(str(exc), returncode=3)
 
 
 @pytest.fixture(scope="session")
@@ -280,16 +333,29 @@ async def pg_worker_db(request: pytest.FixtureRequest) -> AsyncGenerator[AsyncEn
     worker_id = getattr(request.config, "workerinput", {}).get(
         "workerid", os.environ.get("PYTEST_XDIST_WORKER", "master")
     )
-    prefix = os.environ.get("KB_TEST_DB_PREFIX", "kanban_test")
-    db_name = f"{prefix}_{worker_id}"
+    prefix = validate_db_identifier(
+        os.environ.get("KB_TEST_DB_PREFIX", "kanban_test"),
+        label="KB_TEST_DB_PREFIX",
+    )
+    db_name = validate_db_identifier(f"{prefix}_{worker_id}", label="worker database")
     socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
     user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
-    tmpl_db = os.environ.get("KB_TEST_TEMPLATE_DB", "kanban_template")
+    tmpl_db = validate_db_identifier(
+        os.environ.get("KB_TEST_TEMPLATE_DB", "kanban_template"),
+        label="KB_TEST_TEMPLATE_DB",
+    )
 
     admin_conn = await asyncpg.connect(user=user, database="postgres", host=socket_dir)
     try:
-        await admin_conn.execute(f"DROP DATABASE IF EXISTS {db_name} WITH (FORCE)")
-        await admin_conn.execute(f"CREATE DATABASE {db_name} TEMPLATE {tmpl_db}")
+        await admin_conn.execute("SELECT pg_advisory_lock($1)", _TEMPLATE_ADVISORY_LOCK_KEY)
+        try:
+            await admin_conn.execute(f"DROP DATABASE IF EXISTS {db_name} WITH (FORCE)")
+            await admin_conn.execute(f"CREATE DATABASE {db_name} TEMPLATE {tmpl_db}")
+        finally:
+            with contextlib.suppress(asyncpg.PostgresError):
+                await admin_conn.execute(
+                    "SELECT pg_advisory_unlock($1)", _TEMPLATE_ADVISORY_LOCK_KEY
+                )
     finally:
         await admin_conn.close()
 

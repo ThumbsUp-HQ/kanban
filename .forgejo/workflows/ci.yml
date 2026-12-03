@@ -21,6 +21,7 @@ jobs:
       - name: Lint and type checks (cached ci-base)
         shell: bash
         run: |
+          # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh make-check -- \
             scripts/ci/with_ci_base.sh 'uv sync --locked --no-build-isolation && make check'
 
@@ -31,11 +32,140 @@ jobs:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh lint-type
 
-  python-tests:
+  license-gate:
     runs-on: [inferrence1]
     timeout-minutes: 20
     env:
-      CI_JOB_NAME: python-tests
+      CI_JOB_NAME: license-gate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: License gate (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh license -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+              make license
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh license-gate
+
+  py-unit-fast:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: py-unit-fast
+      KB_TEST_SKIP_PG_CHECK: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run fast non-DB Python unit tests with coverage (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh py-unit-fast -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                scripts/tests \
+                mcp/tests \
+                --ignore=mcp/tests/admin \
+                --ignore=mcp/tests/agent \
+                --ignore=mcp/tests/docs/test_docs_tools.py \
+                --ignore=mcp/tests/test_ephemeral_auth.py \
+                tests/test_workspace_layout.py \
+                tests/unit \
+                tests/integration \
+                tests/deploy \
+                --ignore=tests/deploy/test_standalone_container.py \
+                kanban/tests/ci \
+                kanban/tests/content \
+                kanban/tests/docs \
+                kanban/tests/sandbox \
+                kanban/tests/util \
+                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                --cov-branch --cov-report= -q
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh py-unit-fast
+
+  web-check-build:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: web-check-build
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run web typecheck, lint, OpenAPI schema check, and Vite/SBOM build (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh web-check-build -- \
+            scripts/ci/with_ci_base.sh '
+              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+              pnpm --dir kanban/web typecheck &&
+              pnpm --dir kanban/web lint &&
+              pnpm --dir kanban/web check:api &&
+              pnpm --dir kanban/web build
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh web-check-build
+
+  web-unit:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: web-unit
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run web Vitest unit tests with coverage (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh web-unit -- \
+            scripts/ci/with_ci_base.sh '
+              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh web-unit
+
+  py-db-tests:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: py-db-tests
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -44,24 +174,23 @@ jobs:
         shell: bash
         run: scripts/ci/run_and_log.sh testdb-up -- make testdb-up
 
-      - name: Run tests with coverage (cached ci-base)
+      - name: Run database test shard with coverage (cached ci-base)
         shell: bash
         run: |
-          mkdir -p reports
-          scripts/ci/run_and_log.sh pytest -- \
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh py-db-tests -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
-              uv run --no-sync pytest -n 4 --dist=loadscope \
-                --ignore=tests/perf \
-                --ignore=tests/security \
+              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                database/tests \
                 --ignore=database/tests/migrations \
                 --ignore=database/tests/test_migration_modules.py \
                 --ignore=database/tests/test_migration_wip_limits.py \
                 --ignore=database/tests/test_p3_17_search_migration.py \
-                --ignore=tests/deploy/test_standalone_container.py \
                 --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
-                --cov-branch --cov-report=term-missing --cov-report=xml:reports/coverage.xml \
-                --cov-fail-under=95 --junitxml=reports/pytest.xml
+                --cov-branch --cov-report= -q
             '
 
       - name: Stop test database
@@ -74,7 +203,103 @@ jobs:
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-        run: scripts/ci/upload_dash_log.sh python-tests
+        run: scripts/ci/upload_dash_log.sh py-db-tests
+
+  py-kanban-api:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: py-kanban-api
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Start test database
+        shell: bash
+        run: scripts/ci/run_and_log.sh testdb-up -- make testdb-up
+
+      - name: Run Kanban API and MCP DB test shard with coverage (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh py-kanban-api -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                kanban/tests/api \
+                kanban/tests/mcp \
+                mcp/tests/admin \
+                mcp/tests/agent \
+                mcp/tests/docs/test_docs_tools.py \
+                mcp/tests/test_ephemeral_auth.py \
+                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                --cov-branch --cov-report= -q
+            '
+
+      - name: Stop test database
+        if: always()
+        shell: bash
+        run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh py-kanban-api
+
+  py-kanban-core:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: py-kanban-core
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Start test database
+        shell: bash
+        run: scripts/ci/run_and_log.sh testdb-up -- make testdb-up
+
+      - name: Run Kanban core, agent, and workflow test shard with coverage (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh py-kanban-core -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                kanban/tests \
+                --ignore=kanban/tests/api \
+                --ignore=kanban/tests/mcp \
+                --ignore=kanban/tests/ci \
+                --ignore=kanban/tests/content \
+                --ignore=kanban/tests/docs \
+                --ignore=kanban/tests/sandbox \
+                --ignore=kanban/tests/util \
+                agent/tests \
+                tests/agent \
+                tests/mcp \
+                tests/workflows \
+                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                --cov-branch --cov-report= -q
+            '
+
+      - name: Stop test database
+        if: always()
+        shell: bash
+        run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh py-kanban-core
 
   stride-security-gate:
     runs-on: [inferrence1]
@@ -92,10 +317,13 @@ jobs:
       - name: Run STRIDE security and DDL migration lifecycle tests (cached ci-base)
         shell: bash
         run: |
+          # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh stride-tests -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
-              uv run --no-sync pytest tests/security database/tests/migrations \
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                tests/security \
+                database/tests/migrations \
                 database/tests/test_migration_modules.py \
                 database/tests/test_migration_wip_limits.py \
                 database/tests/test_p3_17_search_migration.py -q
@@ -113,104 +341,7 @@ jobs:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh stride-security-gate
 
-  web-tests:
-    needs: [docker-build]
-    runs-on: [inferrence1]
-    timeout-minutes: 20
-    env:
-      CI_JOB_NAME: web-tests
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: Run web typecheck, lint, unit tests, and build (cached ci-base)
-        shell: bash
-        run: |
-          scripts/ci/run_and_log.sh web-suite -- \
-            scripts/ci/with_ci_base.sh '
-              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
-              pnpm --dir kanban/web typecheck &&
-              pnpm --dir kanban/web lint &&
-              pnpm --dir kanban/web test:unit --coverage &&
-              pnpm --dir kanban/web build
-            '
-
-      - name: Upload logs to Dash
-        if: always()
-        shell: bash
-        env:
-          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-        run: scripts/ci/upload_dash_log.sh web-tests
-
-  license-gate:
-    runs-on: [inferrence1]
-    timeout-minutes: 20
-    env:
-      CI_JOB_NAME: license-gate
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: License gate (cached ci-base)
-        shell: bash
-        run: |
-          scripts/ci/run_and_log.sh license -- \
-            scripts/ci/with_ci_base.sh '
-              uv sync --locked --no-build-isolation &&
-              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
-              make license
-            '
-
-      - name: Upload logs to Dash
-        if: always()
-        shell: bash
-        env:
-          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-        run: scripts/ci/upload_dash_log.sh license-gate
-
-  docker-build:
-    runs-on: [inferrence1]
-    timeout-minutes: 20
-    env:
-      CI_JOB_NAME: docker-build
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Warm cached ci-base image
-        shell: bash
-        run: |
-          scripts/ci/run_and_log.sh build-ci-base -- \
-            scripts/ci/with_ci_base.sh 'python3 --version && uv --version && node --version && pnpm --version'
-
-      - name: Build runtime-slim image
-        shell: bash
-        run: |
-          scripts/ci/run_and_log.sh build-runtime-slim -- \
-            docker buildx build --target runtime-slim --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT=$(git rev-list --count HEAD) -t kanban:runtime-slim --load .
-
-      - name: Build standalone image
-        shell: bash
-        run: |
-          scripts/ci/run_and_log.sh build-standalone -- \
-            docker buildx build --target standalone --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT=$(git rev-list --count HEAD) -t kanban:standalone --load .
-
-      - name: List built images
-        shell: bash
-        run: scripts/ci/run_and_log.sh image-list -- docker image ls kanban
-
-      - name: Upload logs to Dash
-        if: always()
-        shell: bash
-        env:
-          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-        run: scripts/ci/upload_dash_log.sh docker-build
-
   perf-budgets:
-    needs: [docker-build]
     runs-on: [inferrence1]
     timeout-minutes: 20
     env:
@@ -226,6 +357,7 @@ jobs:
       - name: Run SLA Performance Budget Gate (cached ci-base)
         shell: bash
         run: |
+          # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh perf-budgets -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
@@ -245,8 +377,94 @@ jobs:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh perf-budgets
 
+  docker-build:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: docker-build
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Warm cached ci-base image
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh build-ci-base -- \
+            scripts/ci/with_ci_base.sh 'python3 --version && uv --version && node --version && pnpm --version'
+
+      - name: Build runtime-slim image
+        shell: bash
+        run: |
+          scripts/ci/run_and_log.sh build-runtime-slim -- \
+            docker buildx build --target runtime-slim --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t kanban:runtime-slim-${{ github.sha }} --load .
+
+      - name: Build standalone image
+        shell: bash
+        run: |
+          scripts/ci/run_and_log.sh build-standalone -- \
+            docker buildx build --target standalone --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t kanban:standalone-${{ github.sha }} --load .
+
+      - name: List built images
+        shell: bash
+        run: scripts/ci/run_and_log.sh image-list -- docker image ls kanban
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh docker-build
+
+  coverage-gate:
+    needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: coverage-gate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Combine shard coverage and enforce >=95% gate (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh coverage-gate -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              for shard in py-unit-fast py-db-tests py-kanban-api py-kanban-core; do
+                test -s "/ci-cov/${GITHUB_SHA}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
+              done &&
+              rm -f .coverage &&
+              uv run --no-sync coverage combine --keep \
+                "/ci-cov/${GITHUB_SHA}/.coverage.py-unit-fast" \
+                "/ci-cov/${GITHUB_SHA}/.coverage.py-db-tests" \
+                "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-api" \
+                "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-core" &&
+              uv run --no-sync coverage report --fail-under=95
+            '
+
+      - name: Cleanup shared coverage directory
+        if: always()
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh coverage-cleanup -- \
+            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}"'
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh coverage-gate
+
   docker-push:
-    needs: [lint-type, python-tests, stride-security-gate, web-tests, license-gate, docker-build, perf-budgets]
+    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, py-db-tests, py-kanban-api, py-kanban-core, stride-security-gate, perf-budgets, docker-build, coverage-gate]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: [inferrence1]
     timeout-minutes: 20
@@ -259,6 +477,7 @@ jobs:
       - name: Record push context
         shell: bash
         run: |
+          # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh push-context -- git log -1 --format=%H%n%s
 
       - name: Set up Docker Buildx

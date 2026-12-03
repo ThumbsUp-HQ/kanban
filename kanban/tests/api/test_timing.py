@@ -180,7 +180,8 @@ async def test_case_8_anti_enumeration_identical_response(
     await committed_db_session.commit()
 
     worker_id = getattr(request.config, "workerinput", {}).get("workerid", "master")
-    db_name = f"kanban_test_{worker_id}"
+    prefix = os.environ.get("KB_TEST_DB_PREFIX", "kanban_test")
+    db_name = f"{prefix}_{worker_id}"
     socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
     app_dsn = build_dsn(database=db_name, host=socket_dir, user="kanban_app")
 
@@ -255,7 +256,8 @@ async def test_case_10_statistical_timing_equalization(
     await committed_db_session.commit()
 
     worker_id = getattr(request.config, "workerinput", {}).get("workerid", "master")
-    db_name = f"kanban_test_{worker_id}"
+    prefix = os.environ.get("KB_TEST_DB_PREFIX", "kanban_test")
+    db_name = f"{prefix}_{worker_id}"
     socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
     app_dsn = build_dsn(database=db_name, host=socket_dir, user="kanban_app")
 
