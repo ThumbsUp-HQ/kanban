@@ -1,0 +1,88 @@
+$ uv run --no-sync pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py database/tests/test_pg_harness.py --cov=scripts.ci.local_parallel_gate --cov=database.testing.pg_harness --cov-branch --cov-report=term-missing -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-597-8782c21b/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-597-8782c21b
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 62 items
+
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [  1%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_permissions_field PASSED [  3%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [  4%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [  6%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [  8%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [  9%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 11%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 12%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 14%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 16%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 17%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 19%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 20%]
+scripts/tests/test_ci_workflow.py::test_github_jobs_use_ubuntu_latest PASSED [ 22%]
+scripts/tests/test_ci_workflow.py::test_github_workflow_has_zero_dash_or_inferrence_dependencies PASSED [ 24%]
+scripts/tests/test_ci_workflow.py::test_github_permissions_are_read_only PASSED [ 25%]
+scripts/tests/test_ci_workflow.py::test_github_every_job_has_bounded_timeout PASSED [ 27%]
+scripts/tests/test_ci_workflow.py::test_github_concurrency_cancels_superseded_runs PASSED [ 29%]
+scripts/tests/test_ci_workflow.py::test_github_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 30%]
+scripts/tests/test_ci_workflow.py::test_github_docker_publish_is_non_blocking_without_secrets PASSED [ 32%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 33%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 35%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 37%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 38%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 40%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 41%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 43%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 45%]
+scripts/tests/test_run_and_log.py::test_success_writes_log_and_zero_exit PASSED [ 46%]
+scripts/tests/test_run_and_log.py::test_failure_propagates_exit_code PASSED [ 48%]
+scripts/tests/test_run_and_log.py::test_output_is_teed_to_stdout_and_log PASSED [ 50%]
+scripts/tests/test_run_and_log.py::test_path_traversal_log_name_rejected PASSED [ 51%]
+scripts/tests/test_run_and_log.py::test_uppercase_and_slash_names_rejected PASSED [ 53%]
+scripts/tests/test_run_and_log.py::test_missing_separator_is_usage_error PASSED [ 54%]
+scripts/tests/test_run_and_log.py::test_arguments_are_not_shell_expanded PASSED [ 56%]
+scripts/tests/test_run_and_log.py::test_default_dir_uses_job_name PASSED [ 58%]
+scripts/tests/test_upload_dash_log.py::test_uploads_job_log_with_auth_sha_and_existing_log PASSED [ 59%]
+scripts/tests/test_upload_dash_log.py::test_token_never_printed PASSED   [ 61%]
+scripts/tests/test_upload_dash_log.py::test_missing_token_skips_without_failing PASSED [ 62%]
+scripts/tests/test_upload_dash_log.py::test_no_logs_skips_without_failing PASSED [ 64%]
+scripts/tests/test_upload_dash_log.py::test_unreachable_dash_never_fails_job PASSED [ 66%]
+scripts/tests/test_upload_dash_log.py::test_invalid_job_name_rejected PASSED [ 67%]
+kanban/tests/ci/test_github_workflows.py::test_workflow_syntax_and_runner_targets PASSED [ 69%]
+kanban/tests/ci/test_github_workflows.py::test_github_ci_t0_fanout_and_publish_fanin PASSED [ 70%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides0-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 72%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides1-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 74%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides2-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 75%]
+kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [ 77%]
+kanban/tests/ci/test_github_workflows.py::test_github_workflow_secrets_isolation PASSED [ 79%]
+database/tests/test_pg_harness.py::test_01_a_positive_isolation_insert PASSED [ 80%]
+database/tests/test_pg_harness.py::test_01_b_positive_isolation_assert_clean PASSED [ 82%]
+database/tests/test_pg_harness.py::test_02_savepoint_join_outer_transaction_open PASSED [ 83%]
+database/tests/test_pg_harness.py::test_03_a_committed_db_insert PASSED  [ 85%]
+database/tests/test_pg_harness.py::test_03_b_committed_db_truncate_and_identity_restart PASSED [ 87%]
+database/tests/test_pg_harness.py::test_04_negative_security_socket_and_dsn_rejections PASSED [ 88%]
+database/tests/test_pg_harness.py::test_05_boundary_ensure_template_caching PASSED [ 90%]
+database/tests/test_pg_harness.py::test_06_negative_committed_db_session_without_marker PASSED [ 91%]
+database/tests/test_pg_harness.py::test_07_build_dsn_defaults PASSED     [ 93%]
+database/tests/test_pg_harness.py::test_08_check_pg_ready_failure_branches PASSED [ 95%]
+database/tests/test_pg_harness.py::test_09_compute_fingerprint_variations PASSED [ 96%]
+database/tests/test_pg_harness.py::test_10_ensure_template_tcp_rejection PASSED [ 98%]
+database/tests/test_pg_harness.py::test_11_pytest_configure_lifecycle PASSED [100%]
+
+=============================== warnings summary ===============================
+database/tests/test_pg_harness.py::test_04_negative_security_socket_and_dsn_rejections
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-597-8782c21b/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+database/testing/pg_harness.py        246      2     66      9    96%   133->137, 173, 177, 195->193, 251->259, 255->251, 259->263, 437->exit, 462->exit
+scripts/ci/local_parallel_gate.py     204      1     50      3    98%   451->448, 469->476, 593
+-------------------------------------------------------------------------------
+TOTAL                                 450      3    116     12    97%
+======================== 62 passed, 1 warning in 20.53s ========================

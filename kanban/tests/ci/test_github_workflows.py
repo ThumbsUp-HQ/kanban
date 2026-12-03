@@ -32,6 +32,16 @@ USES_PINNED_PATTERN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 DASH_NOTICE = "Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
 
 
+EXPECTED_T0_JOBS = [
+    "lint-and-syntax",
+    "py-fast-smoke",
+    "web-check-build",
+    "web-unit",
+    "docker-slim-smoke",
+    "docker-standalone-smoke",
+]
+
+
 def _load_workflow(path: Path) -> dict[str, Any]:
     """Parse a workflow YAML file using safe_load."""
     content = path.read_text(encoding="utf-8")
@@ -74,6 +84,16 @@ def test_workflow_syntax_and_runner_targets() -> None:
                     assert USES_PINNED_PATTERN.match(uses), (
                         f"Step '{step_name}' in {job_id} uses unpinned action: {uses}"
                     )
+
+
+def test_github_ci_t0_fanout_and_publish_fanin() -> None:
+    """Verifies the 6 public CI verification jobs start at t=0 and gate docker-publish."""
+    workflow = _load_workflow(WORKFLOWS_DIR / "ci.yml")
+    jobs = cast("dict[str, dict[str, Any]]", workflow["jobs"])
+    assert list(jobs) == [*EXPECTED_T0_JOBS, "docker-publish"]
+    for job_id in EXPECTED_T0_JOBS:
+        assert jobs[job_id].get("needs", []) == [], f"{job_id} must start at t=0 (needs: [])"
+    assert jobs["docker-publish"]["needs"] == EXPECTED_T0_JOBS
 
 
 @pytest.mark.parametrize(

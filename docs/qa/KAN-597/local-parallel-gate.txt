@@ -1,0 +1,6 @@
+$ uv run --no-sync python -m scripts.ci.local_parallel_gate --only lint-type,license-gate,web-check-build,web-unit,py-db-tests
+[PASS] license-gate (2.01s)
+[PASS] lint-type (4.32s)
+[PASS] py-db-tests (24.66s)
+[PASS] web-check-build (217.83s)
+[PASS] web-unit (225.53s)

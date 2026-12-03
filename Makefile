@@ -1,4 +1,4 @@
-.PHONY: check fmt testdb-up testdb-down license image-slim image-standalone hadolint compose-check db-new-migration db-check-migrations
+.PHONY: check check-parallel fmt testdb-up testdb-down license image-slim image-standalone hadolint compose-check db-new-migration db-check-migrations install-hooks
 
 check:
 	uv run ruff check .
@@ -7,6 +7,12 @@ check:
 	uv run lint-imports
 	uv run python -m scripts.check_no_dashes --all
 	uv run python -m database.migrations.cli check-migrations --static-only
+
+check-parallel:
+	uv run python -m scripts.ci.local_parallel_gate
+
+install-hooks:
+	uv run python -m scripts.ci.local_parallel_gate --install-hook
 
 fmt:
 	uv run ruff format .

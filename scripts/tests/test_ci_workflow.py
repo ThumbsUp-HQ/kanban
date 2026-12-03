@@ -1,42 +1,116 @@
-"""Structural and security tests for CI workflows (KB-P0-06 / KANBA-28).
-
-The project uses a dual-workflow topology:
-1. Forgejo CI (``.forgejo/workflows/ci.yml``): runs the complete gate suite on the
-   self-hosted runner ``inferrence1`` with Dash CI reporting and local postgres fixtures.
-2. GitHub CI (``.github/workflows/ci.yml``): runs lightweight, neutered smoke checks on
-   ``ubuntu-latest`` for public GitHub pushes and pull requests without private runner
-   or internal Dash endpoint dependencies.
-"""
+"""Structural, shard-mapping, locking, and coverage gate tests for CI workflows (KAN-597)."""
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shlex
+import shutil
+import stat
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
+import coverage
 import pytest
 import yaml
+
+from database.testing.pg_harness import (
+    HarnessConfigError,
+    HarnessUnavailableError,
+    prewarm_template,
+    validate_db_identifier,
+)
+from scripts.ci.local_parallel_gate import (
+    COVERAGE_SHARDS,
+    GateConfig,
+    GateShard,
+    build_local_shards,
+    build_shard_env,
+    combine_and_check_coverage,
+    install_pre_push_hook,
+    run_shards_parallel,
+    select_shards,
+)
+from scripts.ci.local_parallel_gate import (
+    main as gate_main,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GITHUB_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 FORGEJO_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
-FORGEJO_JOB_IDS = [
+UPLOAD_DASH_SCRIPT = REPO_ROOT / "scripts" / "ci" / "upload_dash_log.sh"
+WITH_CI_BASE_SCRIPT = REPO_ROOT / "scripts" / "ci" / "with_ci_base.sh"
+
+FORGEJO_T0_JOB_IDS = [
     "lint-type",
-    "python-tests",
-    "stride-security-gate",
-    "web-tests",
     "license-gate",
-    "docker-build",
+    "py-unit-fast",
+    "web-check-build",
+    "web-unit",
+    "py-db-tests",
+    "py-kanban-api",
+    "py-kanban-core",
+    "stride-security-gate",
     "perf-budgets",
+    "docker-build",
+]
+FORGEJO_JOB_IDS = [
+    *FORGEJO_T0_JOB_IDS,
+    "coverage-gate",
     "docker-push",
 ]
-GITHUB_JOB_IDS = [
+FORGEJO_PY_TEST_SHARDS = [
+    "py-unit-fast",
+    "py-db-tests",
+    "py-kanban-api",
+    "py-kanban-core",
+    "stride-security-gate",
+    "perf-budgets",
+]
+FORGEJO_DB_SHARDS = [
+    "py-db-tests",
+    "py-kanban-api",
+    "py-kanban-core",
+    "stride-security-gate",
+    "perf-budgets",
+]
+FORGEJO_COV_SHARDS = [
+    "py-unit-fast",
+    "py-db-tests",
+    "py-kanban-api",
+    "py-kanban-core",
+]
+
+GITHUB_T0_JOB_IDS = [
     "lint-and-syntax",
-    "web-smoke",
-    "docker-smoke",
+    "py-fast-smoke",
+    "web-check-build",
+    "web-unit",
+    "docker-slim-smoke",
+    "docker-standalone-smoke",
+]
+GITHUB_JOB_IDS = [
+    *GITHUB_T0_JOB_IDS,
     "docker-publish",
 ]
+
+CONTAINER_ONLY_TESTS = {
+    "tests/deploy/test_standalone_container.py",
+    "tests/perf/test_perf_standalone_boot.py",
+}
+IGNORED_WALK_DIRS = {".venv", "node_modules", ".git", ".kb-pgsock", "__pycache__"}
+
 USES_PATTERN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+JOB_NAME_PATTERN = re.compile(r"^[a-z0-9-]+$")
 ALLOWED_SECRETS = {"DASH_TOKEN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
 DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
 
@@ -74,14 +148,104 @@ def _run_text(job: dict[str, Any]) -> str:
     return "\n".join(str(s.get("run", "")) for s in job["steps"])
 
 
+def _extract_pytest_tokens(run_script: str) -> list[str]:
+    """Extract the argv tokens belonging to the `pytest ...` command inside a shell step."""
+    match = re.search(r"pytest\s+(.*?)(?:&&|\n\s*[\"']?\s*$|\Z)", run_script, re.DOTALL)
+    if not match:
+        return []
+    body = match.group(1).split("'")[0]
+    return shlex.split(body)
+
+
+def _split_pytest_targets_and_ignores(tokens: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split pytest tokens into target paths and --ignore= exclusions."""
+    targets: list[str] = []
+    ignores: list[str] = []
+    skip_next = False
+    expect_ignore = False
+    for tok in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if expect_ignore:
+            ignores.append(tok.rstrip("/"))
+            expect_ignore = False
+        elif tok in {"-n", "--dist"}:
+            skip_next = True
+        elif tok == "--ignore":
+            expect_ignore = True
+        elif tok.startswith("--ignore="):
+            ignores.append(tok.split("=", 1)[1].rstrip("/"))
+        elif not tok.startswith("-"):
+            targets.append(tok.rstrip("/"))
+    return (targets, ignores)
+
+
+def _resolve_pytest_files(repo_root: Path, tokens: Sequence[str]) -> set[str]:
+    """Resolve pytest target paths and --ignore= exclusions to relative test_*.py paths."""
+    targets, ignores = _split_pytest_targets_and_ignores(tokens)
+    matched: set[str] = set()
+    for target in targets:
+        target_path = repo_root / target
+        if target_path.is_file() and target_path.name.startswith("test_"):
+            matched.add(target)
+        elif target_path.is_dir():
+            for py_file in target_path.rglob("test_*.py"):
+                if not any(part in IGNORED_WALK_DIRS for part in py_file.parts):
+                    matched.add(py_file.relative_to(repo_root).as_posix())
+
+    return {
+        rel
+        for rel in matched
+        if not any(rel == ign or rel.startswith(f"{ign}/") for ign in ignores)
+    }
+
+
+def _discover_repo_test_files(repo_root: Path) -> set[str]:
+    """Discover 100% of test_*.py files in the repository."""
+    found: set[str] = set()
+    for path in repo_root.rglob("test_*.py"):
+        rel = path.relative_to(repo_root)
+        if any(part in IGNORED_WALK_DIRS for part in rel.parts):
+            continue
+        found.add(rel.as_posix())
+    return found
+
+
+def assert_all_tests_mapped(
+    discovered: set[str],
+    mapped_by_shard: Mapping[str, set[str]],
+    *,
+    allowed_container_only: set[str],
+) -> None:
+    """Assert every discovered test_*.py file is mapped to at least one shard."""
+    all_mapped: set[str] = set()
+    for shard_files in mapped_by_shard.values():
+        all_mapped.update(shard_files)
+
+    unmapped = sorted(discovered - all_mapped - allowed_container_only)
+    assert not unmapped, f"Unmapped test_*.py files not assigned to any CI shard: {unmapped}"
+
+
 # --- Forgejo (Self-Hosted Runner) Tests ---
 
 
-def test_forgejo_jobs_exist_on_inferrence1(forgejo_jobs: dict[str, dict[str, Any]]) -> None:
-    """Positive: all local pipeline jobs run on the self-hosted inferrence1 runner."""
+def test_forgejo_jobs_t0_fanout_and_unique_job_names(
+    forgejo_jobs: dict[str, dict[str, Any]],
+) -> None:
+    """Positive: 11 t=0 jobs start with needs: [], unique valid CI_JOB_NAME, on inferrence1."""
     assert list(forgejo_jobs) == FORGEJO_JOB_IDS
-    for job in forgejo_jobs.values():
-        assert job["runs-on"] == ["inferrence1"]
+    seen_names: set[str] = set()
+    for name, job in forgejo_jobs.items():
+        assert job["runs-on"] == ["inferrence1"], name
+        ci_job_name = job.get("env", {}).get("CI_JOB_NAME")
+        assert ci_job_name == name, name
+        assert JOB_NAME_PATTERN.fullmatch(ci_job_name), ci_job_name
+        assert ci_job_name not in seen_names
+        seen_names.add(ci_job_name)
+
+    for job_id in FORGEJO_T0_JOB_IDS:
+        assert forgejo_jobs[job_id].get("needs", []) == [], f"{job_id} must start at t=0"
 
 
 def test_forgejo_omits_unsupported_permissions_field(
@@ -145,29 +309,32 @@ def test_forgejo_secrets_are_scoped_to_their_jobs(forgejo_jobs: dict[str, dict[s
             assert "secrets." not in str(step.get("run", "")), (name, step["name"])
 
 
-def test_forgejo_docker_push_gating_and_dependencies(
+def test_forgejo_coverage_gate_and_docker_push_fanin(
     forgejo_jobs: dict[str, dict[str, Any]],
 ) -> None:
-    """Security: docker-push runs only for main pushes, after all seven other jobs succeed."""
-    job = forgejo_jobs["docker-push"]
-    assert job["needs"] == [
-        "lint-type",
-        "python-tests",
-        "stride-security-gate",
-        "web-tests",
-        "license-gate",
-        "docker-build",
-        "perf-budgets",
-    ]
-    assert job["if"] == "github.ref == 'refs/heads/main' && github.event_name == 'push'"
-    uses = [s["uses"].split("@")[0] for s in job["steps"] if "uses" in s]
+    """Positive: coverage-gate and docker-push fan in properly and enforce >=95% coverage."""
+    cov_job = forgejo_jobs["coverage-gate"]
+    assert cov_job["needs"] == FORGEJO_COV_SHARDS
+    cov_run = _run_text(cov_job)
+    assert "coverage combine" in cov_run
+    assert "coverage report --fail-under=95" in cov_run
+    assert 'rm -rf "/ci-cov/${GITHUB_SHA}"' in cov_run
+    cleanup_step = next(
+        s for s in cov_job["steps"] if s.get("name") == "Cleanup shared coverage directory"
+    )
+    assert cleanup_step["if"] == "always()"
+
+    push_job = forgejo_jobs["docker-push"]
+    assert push_job["needs"] == [*FORGEJO_T0_JOB_IDS, "coverage-gate"]
+    assert push_job["if"] == "github.ref == 'refs/heads/main' && github.event_name == 'push'"
+    uses = [s["uses"].split("@")[0] for s in push_job["steps"] if "uses" in s]
     assert uses == [
         "actions/checkout",
         "docker/setup-buildx-action",
         "docker/login-action",
         "docker/build-push-action",
     ]
-    push = next(s for s in job["steps"] if s.get("name") == "Build and push Docker image")
+    push = next(s for s in push_job["steps"] if s.get("name") == "Build and push Docker image")
     assert push["with"]["push"] is True
     assert push["with"]["tags"] == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest"
 
@@ -193,34 +360,116 @@ def test_forgejo_dash_upload_runs_always_as_last_step(
         assert dash["run"] == f"scripts/ci/upload_dash_log.sh {name}", name
 
 
-def test_forgejo_python_tests_enforce_coverage_threshold(
+def test_forgejo_shard_worker_bounds_and_db_isolation(
     forgejo_jobs: dict[str, dict[str, Any]],
 ) -> None:
-    """Boundary: python-tests fails below 95% branch coverage and runs serially on shared DB."""
-    run = _run_text(forgejo_jobs["python-tests"])
-    assert "--cov-fail-under=95" in run
-    assert "--cov-branch" in run
-    assert "make testdb-up" in run
-    assert "make testdb-down" in run
-    assert "-n auto" not in run
+    """Boundary: shards use -n 2 --dist=loadscope, --maxWorkers=4, and PG lifecycle."""
+    fast_job = forgejo_jobs["py-unit-fast"]
+    assert fast_job["env"]["KB_TEST_SKIP_PG_CHECK"] == "1"
+    fast_run = _run_text(fast_job)
+    assert "make testdb-up" not in fast_run
+    assert "-n 2 --dist=loadscope" in fast_run
+
+    web_unit_run = _run_text(forgejo_jobs["web-unit"])
+    assert "--maxWorkers=4" in web_unit_run
+    assert "--coverage" in web_unit_run
+
+    for cov_shard in FORGEJO_COV_SHARDS:
+        run = _run_text(forgejo_jobs[cov_shard])
+        assert "/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" in run
+        assert "--cov-branch" in run
+        assert "--cov-fail-under" not in run
+
+    xdist_shards = [
+        "py-unit-fast",
+        "py-db-tests",
+        "py-kanban-api",
+        "py-kanban-core",
+        "stride-security-gate",
+    ]
+    for xdist_shard in xdist_shards:
+        run = _run_text(forgejo_jobs[xdist_shard])
+        assert "-n 2 --dist=loadscope" in run
+        assert "-n auto" not in run
+        assert "-n 4" not in run
+
+    for db_shard in FORGEJO_DB_SHARDS:
+        run = _run_text(forgejo_jobs[db_shard])
+        assert "make testdb-up" in run
+        assert "make testdb-down" in run
+        teardown = next(
+            s for s in forgejo_jobs[db_shard]["steps"] if s.get("name") == "Stop test database"
+        )
+        assert teardown["if"] == "always()", db_shard
 
 
-def test_forgejo_testdb_teardown_always_runs(forgejo_jobs: dict[str, dict[str, Any]]) -> None:
-    """Positive: DB teardown runs on failure too."""
-    step = next(
-        s for s in forgejo_jobs["python-tests"]["steps"] if s.get("name") == "Stop test database"
+# --- 100% test_*.py Shard Mapping & Negative Orphan Tests ---
+
+
+def test_all_repo_test_files_mapped_to_ci_shards(
+    forgejo_jobs: dict[str, dict[str, Any]],
+) -> None:
+    """Positive: 100% of **/test_*.py files are mapped to at least one Forgejo CI shard."""
+    for rel in CONTAINER_ONLY_TESTS:
+        content = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "@pytest.mark.container" in content, rel
+
+    discovered = _discover_repo_test_files(REPO_ROOT)
+    assert discovered
+
+    mapped_by_shard: dict[str, set[str]] = {}
+    for shard_id in FORGEJO_PY_TEST_SHARDS:
+        tokens = _extract_pytest_tokens(_run_text(forgejo_jobs[shard_id]))
+        files = _resolve_pytest_files(REPO_ROOT, tokens)
+        assert files, f"Shard {shard_id} resolved zero test files"
+        mapped_by_shard[shard_id] = files
+
+    assert_all_tests_mapped(
+        discovered,
+        mapped_by_shard,
+        allowed_container_only=CONTAINER_ONLY_TESTS,
     )
-    assert step["if"] == "always()"
+
+    local_mapped: dict[str, set[str]] = {}
+    for shard in build_local_shards():
+        if "pytest" in shard.cmd:
+            idx = shard.cmd.index("pytest")
+            local_mapped[shard.name] = _resolve_pytest_files(REPO_ROOT, shard.cmd[idx + 1 :])
+    assert_all_tests_mapped(
+        discovered,
+        local_mapped,
+        allowed_container_only=CONTAINER_ONLY_TESTS,
+    )
+
+
+def test_negative_orphan_test_file_detected(forgejo_jobs: dict[str, dict[str, Any]]) -> None:
+    """Negative: an unmapped orphan test_*.py file triggers a shard-mapping failure."""
+    discovered = _discover_repo_test_files(REPO_ROOT) | {"new_feature/tests/test_orphan_gate.py"}
+    mapped_by_shard = {
+        shard_id: _resolve_pytest_files(
+            REPO_ROOT,
+            _extract_pytest_tokens(_run_text(forgejo_jobs[shard_id])),
+        )
+        for shard_id in FORGEJO_PY_TEST_SHARDS
+    }
+    with pytest.raises(AssertionError, match=r"test_orphan_gate\.py"):
+        assert_all_tests_mapped(
+            discovered,
+            mapped_by_shard,
+            allowed_container_only=CONTAINER_ONLY_TESTS,
+        )
 
 
 # --- GitHub (Public Neutered Runner) Tests ---
 
 
 def test_github_jobs_use_ubuntu_latest(github_jobs: dict[str, dict[str, Any]]) -> None:
-    """Positive: public GitHub jobs run on standard ubuntu-latest, never inferrence1."""
+    """Positive: public GitHub jobs run on ubuntu-latest at t=0, never inferrence1."""
     assert list(github_jobs) == GITHUB_JOB_IDS
     for name, job in github_jobs.items():
         assert job["runs-on"] == "ubuntu-latest", f"{name} must run on ubuntu-latest"
+    for job_id in GITHUB_T0_JOB_IDS:
+        assert github_jobs[job_id].get("needs", []) == [], job_id
 
 
 def test_github_workflow_has_zero_dash_or_inferrence_dependencies() -> None:
@@ -268,17 +517,458 @@ def test_github_every_uses_is_pinned_to_a_full_commit_sha(
 def test_github_docker_publish_is_non_blocking_without_secrets(
     github_jobs: dict[str, dict[str, Any]],
 ) -> None:
-    """Positive: GitHub docker-publish checks credentials and skips cleanly if unconfigured."""
+    """Positive: GitHub docker-publish depends on all 6 t=0 jobs and skips if unconfigured."""
     job = github_jobs["docker-publish"]
-    assert job["needs"] == ["lint-and-syntax", "web-smoke", "docker-smoke"]
+    assert job["needs"] == GITHUB_T0_JOB_IDS
     check_step = next(s for s in job["steps"] if s.get("id") == "check-auth")
     assert "configured=true" in check_step["run"]
     assert "configured=false" in check_step["run"]
 
 
+# --- flock Concurrency & Shell Volume Tests ---
+
+
+def test_ci_scripts_declare_shared_lock_and_cov_volumes() -> None:
+    """Positive: CI helper scripts declare kanban-ci-locks:/locks and kanban-ci-cov:/ci-cov."""
+    upload_text = UPLOAD_DASH_SCRIPT.read_text(encoding="utf-8")
+    assert "-v kanban-ci-locks:/locks" in upload_text
+    assert "flock" in upload_text
+
+    base_text = WITH_CI_BASE_SCRIPT.read_text(encoding="utf-8")
+    assert "-v kanban-ci-locks:/locks" in base_text
+    assert "kanban-ci-cov:/ci-cov" in base_text
+    assert "KB_TEST_SKIP_PG_CHECK" in base_text
+    assert "KB_TEST_DB_PREFIX" in base_text
+    assert "flock" in base_text
+
+
+@pytest.fixture
+def concurrent_dash_server(socket_enabled: None) -> Iterator[tuple[str, dict[str, Any]]]:  # noqa: ARG001
+    """Run a fake Dash HTTP server with GET-to-POST delay to detect race conditions."""
+    state: dict[str, Any] = {"log": "", "lock": threading.Lock(), "posts": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            with state["lock"]:
+                current = state["log"]
+            time.sleep(0.04)
+            payload = json.dumps({"log": current}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length).decode()
+            with state["lock"]:
+                state["log"] = body
+                state["posts"] += 1
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield (f"http://127.0.0.1:{server.server_port}", state)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_upload_dash_log_flock_serializes_concurrent_uploads(
+    tmp_path: Path,
+    concurrent_dash_server: tuple[str, dict[str, Any]],
+) -> None:
+    """Concurrency: parallel upload_dash_log.sh runs preserve all 6 logs under flock."""
+    url, state = concurrent_dash_server
+    lock_dir = tmp_path / "locks"
+    jobs = [f"job-{i}" for i in range(6)]
+    for job in jobs:
+        log_dir = tmp_path / "logs" / job
+        log_dir.mkdir(parents=True)
+        (log_dir / "step.log").write_text(f"output for {job}\n", encoding="utf-8")
+        (log_dir / "step.exit").write_text("0\n", encoding="utf-8")
+
+    def _invoke(job: str) -> int:
+        env = {
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+            "DASH_TOKEN": "tok-concurrency",
+            "DASH_URL": url,
+            "GITHUB_SHA": "sha-concurrent-597",
+            "CI_LOG_DIR": str(tmp_path / "logs" / job),
+            "CI_LOCK_DIR": str(lock_dir),
+        }
+        proc = subprocess.run(
+            [str(UPLOAD_DASH_SCRIPT), job],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        rcs = list(pool.map(_invoke, jobs))
+
+    assert rcs == [0] * 6
+    assert state["posts"] == 6
+    for job in jobs:
+        assert f"##### job: {job} #####" in state["log"]
+        assert f"output for {job}" in state["log"]
+
+
+def test_with_ci_base_flock_serializes_cold_image_build(tmp_path: Path) -> None:
+    """Concurrency: parallel with_ci_base.sh invocations build the cold image only once."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    state_dir = tmp_path / "docker-state"
+    state_dir.mkdir()
+    lock_dir = tmp_path / "locks"
+
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        f'STATE="{state_dir}"\n'
+        'cmd="${1:-}"\n'
+        'if [ "$cmd" = "image" ] && [ "${2:-}" = "inspect" ]; then\n'
+        '  test -f "${STATE}/built"\n'
+        "  exit $?\n"
+        "fi\n"
+        'if [ "$cmd" = "build" ]; then\n'
+        "  sleep 0.1\n"
+        '  printf "1\\n" >> "${STATE}/build-count"\n'
+        '  touch "${STATE}/built"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IEXEC)
+
+    def _invoke(_idx: int) -> int:
+        env = dict(os.environ)
+        env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+        env["CI_LOCK_DIR"] = str(lock_dir)
+        proc = subprocess.run(
+            [str(WITH_CI_BASE_SCRIPT), "true"],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rcs = list(pool.map(_invoke, range(3)))
+
+    assert rcs == [0, 0, 0]
+    build_lines = (state_dir / "build-count").read_text(encoding="utf-8").splitlines()
+    assert len(build_lines) == 1, f"Expected single cold build under flock, got {len(build_lines)}"
+
+
+# --- coverage combine Fail-Closed & local_parallel_gate Tests ---
+
+
+def _write_cov_file(target_file: Path, source_file: Path, executed_lines: list[int]) -> None:
+    cov = coverage.Coverage(data_file=str(target_file), branch=False)
+    data = cov.get_data()
+    data.add_lines({str(source_file.resolve()): executed_lines})
+    cov.save()
+
+
+def test_combine_and_check_coverage_fail_closed_cases(tmp_path: Path) -> None:
+    """Negative & Positive: combine_and_check_coverage fails closed on missing or <95% coverage."""
+    cfg = GateConfig(repo_root=tmp_path, cov_dir=tmp_path, fail_under=95)
+
+    # 1. Missing shard file + empty shard file fail closed
+    empty_file = tmp_path / ".coverage.shard-b"
+    empty_file.write_bytes(b"")
+    ok_missing, msg_missing = combine_and_check_coverage(
+        tmp_path, ["shard-a", "shard-b"], config=cfg
+    )
+    assert ok_missing is False
+    assert "Missing or empty coverage shard(s): shard-a, shard-b" in msg_missing
+
+    # 2. Real coverage combine with <95% fails closed
+    src = tmp_path / "sample_mod.py"
+    src.write_text(
+        "def fn(flag: bool) -> int:\n"
+        "    if flag:\n"
+        "        return 1\n"
+        "    a = 2\n"
+        "    b = 3\n"
+        "    return a + b\n",
+        encoding="utf-8",
+    )
+    cov_dir_low = tmp_path / "cov-low"
+    cov_dir_low.mkdir()
+    _write_cov_file(cov_dir_low / ".coverage.s1", src, [1, 2, 3])
+    _write_cov_file(cov_dir_low / ".coverage.s2", src, [1])
+    ok_low, msg_low = combine_and_check_coverage(
+        cov_dir_low,
+        ["s1", "s2"],
+        config=GateConfig(repo_root=tmp_path, cov_dir=cov_dir_low, fail_under=95),
+    )
+    assert ok_low is False
+    assert "coverage report --fail-under=95 failed" in msg_low
+
+    # 3. Real coverage combine hitting 100% passes and keeps shard files
+    cov_dir_high = tmp_path / "cov-high"
+    cov_dir_high.mkdir()
+    _write_cov_file(cov_dir_high / ".coverage.s1", src, [1, 2, 3])
+    _write_cov_file(cov_dir_high / ".coverage.s2", src, [1, 2, 4, 5, 6])
+    ok_high, msg_high = combine_and_check_coverage(
+        cov_dir_high,
+        ["s1", "s2"],
+        config=GateConfig(repo_root=tmp_path, cov_dir=cov_dir_high, fail_under=95),
+    )
+    assert ok_high is True
+    assert "sample_mod.py" in msg_high
+
+    # 4. Failed combine subprocess fails closed
+    def _fail_combine(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env)
+        return subprocess.CompletedProcess(list(cmd), returncode=2, stdout="", stderr="corrupt db")
+
+    ok_err, msg_err = combine_and_check_coverage(
+        cov_dir_high,
+        ["s1", "s2"],
+        config=GateConfig(
+            repo_root=tmp_path, cov_dir=cov_dir_high, fail_under=95, runner=_fail_combine
+        ),
+    )
+    assert ok_err is False
+    assert "coverage combine failed" in msg_err
+
+
+def test_local_parallel_gate_prewarms_once_and_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Positive & Negative: local_parallel_gate pre-warms once, isolates prefixes, fails closed."""
+    prewarm_calls = 0
+
+    def _fake_prewarm() -> str:
+        nonlocal prewarm_calls
+        prewarm_calls += 1
+        return "fp-123"
+
+    recorded_envs: dict[str, Mapping[str, str]] = {}
+
+    def _fake_runner(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        _ = cwd
+        if "coverage" in cmd:
+            return subprocess.CompletedProcess(list(cmd), 0, "TOTAL 98%", "")
+        cov_file = env.get("COVERAGE_FILE", "")
+        if cov_file:
+            shard_name = Path(cov_file).name.removeprefix(".coverage.")
+            Path(cov_file).parent.mkdir(parents=True, exist_ok=True)
+            Path(cov_file).write_text("dummy", encoding="utf-8")
+            recorded_envs[shard_name] = dict(env)
+        elif len(cmd) > 2 and "ruff" in cmd[2]:
+            recorded_envs["lint-type"] = dict(env)
+        return subprocess.CompletedProcess(list(cmd), 0, "ok", "")
+
+    rc = gate_main(
+        ["--repo-root", str(tmp_path), "--cov-dir", str(tmp_path / "cov"), "--workers", "4"],
+        runner=_fake_runner,
+        prewarm_fn=_fake_prewarm,
+    )
+    assert rc == 0
+    assert prewarm_calls == 1
+    assert recorded_envs["py-unit-fast"]["KB_TEST_SKIP_PG_CHECK"] == "1"
+    assert recorded_envs["py-db-tests"]["KB_TEST_DB_PREFIX"] == "kb_local_db"
+    assert recorded_envs["py-kanban-api"]["KB_TEST_DB_PREFIX"] == "kb_local_api"
+    assert recorded_envs["py-kanban-core"]["KB_TEST_DB_PREFIX"] == "kb_local_core"
+
+    # Failing shard buffers failure output (including streams without trailing newline)
+    def _failing_runner(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env)
+        if "scripts.license_gate" in cmd:
+            return subprocess.CompletedProcess(list(cmd), 1, "bad license", "gpl found")
+        return subprocess.CompletedProcess(list(cmd), 0, "", "")
+
+    rc_fail = gate_main(
+        ["--repo-root", str(tmp_path), "--only", "lint-type,license-gate"],
+        runner=_failing_runner,
+        prewarm_fn=_fake_prewarm,
+    )
+    assert rc_fail == 1
+    captured = capsys.readouterr()
+    assert "=== FAILURE: license-gate (exit 1) ===" in captured.err
+    assert "bad license\n" in captured.err
+    assert "gpl found\n" in captured.err
+
+    # Failing shard with empty stdout/stderr still exits 1 cleanly
+    def _empty_fail_runner(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env)
+        return subprocess.CompletedProcess(list(cmd), 1, "", "")
+
+    assert (
+        gate_main(
+            ["--repo-root", str(tmp_path), "--only", "license-gate"],
+            runner=_empty_fail_runner,
+            prewarm_fn=_fake_prewarm,
+        )
+        == 1
+    )
+
+
+def test_local_parallel_gate_cli_branches_and_hook_install(tmp_path: Path) -> None:
+    """Boundary: cover shard selection filters, PG error exit, cov fail, and pre-push hook."""
+    shards = build_local_shards()
+    no_pg = select_shards(shards, skip_pg=True, skip_web=True, skip_license=True)
+    assert all(not s.needs_pg and s.category not in {"web", "license"} for s in no_pg)
+
+    with pytest.raises(ValueError, match="Unknown shard"):
+        select_shards(shards, only=["does-not-exist"])
+
+    def _no_cov_writer(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env)
+        return subprocess.CompletedProcess(list(cmd), 0, "ok", "")
+
+    assert (
+        gate_main(
+            ["--repo-root", str(tmp_path), "--only", "nope"],
+            runner=_no_cov_writer,
+        )
+        == 2
+    )
+    assert (
+        gate_main(
+            ["--repo-root", str(tmp_path), "--only", ""],
+            runner=_no_cov_writer,
+        )
+        == 2
+    )
+
+    def _unavailable_prewarm() -> str:
+        msg = "PG offline"
+        raise HarnessUnavailableError(msg)
+
+    assert (
+        gate_main(
+            ["--repo-root", str(tmp_path), "--only", "py-db-tests"],
+            runner=_no_cov_writer,
+            prewarm_fn=_unavailable_prewarm,
+        )
+        == 3
+    )
+
+    cov_dir = tmp_path / "cov-keep"
+    assert (
+        gate_main(
+            [
+                "--repo-root",
+                str(tmp_path),
+                "--cov-dir",
+                str(cov_dir),
+                "--keep-cov",
+                "--only",
+                ",".join(COVERAGE_SHARDS),
+            ],
+            runner=_no_cov_writer,
+            prewarm_fn=lambda: "fp",
+        )
+        == 1
+    )
+
+    custom = GateShard(name="x", cmd=("true",), env_overrides={"EXTRA": "1"})
+    built_env = build_shard_env({"BASE": "0"}, custom, tmp_path)
+    assert built_env["KB_TEST_SKIP_PG_CHECK"] == "1"
+    assert built_env["EXTRA"] == "1"
+
+    called = False
+
+    def _should_not_prewarm() -> str:
+        nonlocal called
+        called = True
+        return "fp"
+
+    res = run_shards_parallel(
+        [custom],
+        config=GateConfig(
+            repo_root=tmp_path,
+            cov_dir=tmp_path,
+            max_workers=2,
+            base_env={},
+            runner=_no_cov_writer,
+            prewarm_fn=_should_not_prewarm,
+        ),
+    )
+    assert not called
+    assert len(res) == 1
+
+    # install_pre_push_hook inside a git repo (including subdirectory relative git-path)
+    git_repo = tmp_path / "git-repo"
+    git_repo.mkdir()
+    subprocess.run(["git", "init"], cwd=git_repo, check=True, capture_output=True)
+    assert gate_main(["--repo-root", str(git_repo), "--install-hook"]) == 0
+    hook_file = git_repo / ".git" / "hooks" / "pre-push"
+    assert hook_file.is_file()
+    assert "exec make check-parallel" in hook_file.read_text(encoding="utf-8")
+    assert hook_file.stat().st_mode & stat.S_IXUSR
+
+    # Non-git isolated directory fallback (not nested under git_repo)
+    non_git = Path("/tmp") / f"kanban-non-git-{os.getpid()}"
+    non_git.mkdir(parents=True, exist_ok=True)
+    try:
+        fallback_hook = install_pre_push_hook(non_git)
+        assert fallback_hook == non_git / ".git" / "hooks" / "pre-push"
+    finally:
+        shutil.rmtree(non_git, ignore_errors=True)
+
+
+def test_pg_harness_identifier_validation_and_prewarm_guards() -> None:
+    """Security & Boundary: validate_db_identifier and prewarm_template enforce strict guards."""
+    assert validate_db_identifier("kb_local_db") == "kb_local_db"
+    for bad in ("kb-local", "1bad", "bad; DROP", ""):
+        with pytest.raises(HarnessConfigError, match="Invalid"):
+            validate_db_identifier(bad)
+
+    with pytest.raises(HarnessConfigError, match="TCP test hosts are forbidden"):
+        prewarm_template(socket_dir="127.0.0.1")
+
+    with pytest.raises(HarnessUnavailableError, match="PG test server unavailable"):
+        prewarm_template(socket_dir="/tmp/non_existent_kan597_sock", timeout_seconds=0.1)
+
+
 def test_ci_doc_has_required_sections() -> None:
-    """Positive: docs/CI.md documents jobs, log reading and Dash verification."""
+    """Positive: docs/CI.md documents parallel jobs, pre-push gate, locks, and Dash verification."""
     text = (REPO_ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
-    for heading in ("## Jobs", "## Reading Logs", "## Dash Verification"):
+    for heading in (
+        "## Jobs",
+        "## Pre-Push Local Gate",
+        "## Reading Logs",
+        "## Dash Verification",
+    ):
         assert heading in text
-    assert "https://dash.hackedyour.info/llms.txt" in text
+    for job_id in (*FORGEJO_JOB_IDS, *GITHUB_JOB_IDS):
+        assert job_id in text, job_id
+    for token in (
+        "make check-parallel",
+        "make install-hooks",
+        "pre-push",
+        "kanban-ci-cov",
+        "kanban-ci-locks",
+        "https://dash.hackedyour.info/llms.txt",
+    ):
+        assert token in text, token
