@@ -1,7 +1,7 @@
 # API & Backend Specialist Forensic Audit: `KAN-601` (`[KB-NAVIGATION-AND-SETTINGS-IA-OVERHAUL] Declutter Sidebar & Admin Footer, Fix Workspace Settings Tab Shift & Overhaul Project Settings into In-Place 3-Group IA`)
 
 - **Ticket:** `KAN-601`
-- **Audited Commit (`main`):** `100f541c050687423ecb54d415db32d5d9c97b0b`
+- **Audited Commit (`main`):** `024063acff80f6ee66854e20ff7a63cee19a43f7`
 - **Reviewer:** `backend-architect` (Read-Only Specialist Subagent)
 - **Scope:** Read-only `AAL1` vs mutating `AAL2` security boundary on `GET /api/v1/projects/{project}/approved-wasm-modules` (`workflow_hooks.py`, `builtins.py`), backwards-compatible route redirects (`routes.tsx`), `WorkspaceSettingsPage` `Access` tab API/RBAC invariants, and `ProjectSettingsPage` 3-group IA embedded studio contracts (`McpAccessStudio`, `WorkflowStudioPage`, `CustomFieldDefinitionEditor`).
 

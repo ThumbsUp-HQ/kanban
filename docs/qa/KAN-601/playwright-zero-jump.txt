@@ -1,0 +1,8 @@
+KAN-601 WorkspaceSettingsPage Zero-Jump Verification (1440x900, Chromium)
+URL: http://127.0.0.1:58747/settings/workspace
+[tab=general] headerTop=100px tabsTop=221.09375px (baseline)
+[tab=access] headerTop=100px (delta=0px) tabsTop=221.09375px (delta=0px)
+[tab=roles] headerTop=100px (delta=0px) tabsTop=221.09375px (delta=0px)
+[tab=members] headerTop=100px (delta=0px) tabsTop=221.09375px (delta=0px)
+ASSERTION PASS: headerTop delta === 0px and tabsTop delta === 0px across General -> Access -> Roles & Permissions -> Members
+EXIT CODE: 0
