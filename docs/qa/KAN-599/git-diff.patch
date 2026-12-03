@@ -320,7 +320,7 @@ index d1812e2f..ad7678e0 100644
            role="tooltip"
            data-testid="trophy-hover-tooltip"
 diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
-index e9a21b62..6858c95b 100644
+index e9a21b62..08692495 100644
 --- a/kanban/web/src/features/achievements/TrophyYard.css
 +++ b/kanban/web/src/features/achievements/TrophyYard.css
 @@ -45,6 +45,7 @@
@@ -360,13 +360,13 @@ index e9a21b62..6858c95b 100644
  
 +.kb-trophy-card:has(.kb-trophy-hover-zone:hover),
 +.kb-trophy-card:has(.kb-trophy-hover-zone:focus-visible) {
-+  z-index: 40;
++  z-index: 50;
 +}
 +
  .kb-trophy-card--rarity-common {
    border-color: #e09f3e;
  }
-@@ -481,17 +491,25 @@
+@@ -481,38 +491,52 @@
    box-shadow: 0 0 0 3px var(--focus-ring);
  }
  
@@ -389,28 +389,49 @@ index e9a21b62..6858c95b 100644
    left: 0;
    right: 0;
 -  top: calc(100% + 6px);
+-  z-index: 30;
 +  bottom: calc(100% + 8px);
 +  top: auto;
-   z-index: 30;
++  z-index: 60;
    padding: 10px 12px;
    border-radius: var(--radius-md, 8px);
-@@ -507,12 +525,12 @@
-   opacity: 0;
+-  border: 1px solid var(--border-strong);
+-  background-color: var(--bg-surface-raised, var(--bg-surface));
+-  color: var(--fg-primary);
+-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
++  border: 1px solid var(--border-overlay, var(--border-strong, #cbd5e1));
++  background-color: var(--surface-overlay, #ffffff);
++  color: var(--fg-primary, #111827);
++  box-shadow: var(--shadow-overlay, 0 12px 28px rgba(15, 23, 42, 0.24));
+   font-size: 0.78rem;
+   line-height: 1.45;
+   display: flex;
+   flex-direction: column;
+   gap: 6px;
+-  opacity: 0;
++  opacity: 1;
    visibility: hidden;
    pointer-events: none;
 -  transform: translateY(-4px);
+-  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
 +  transform: translateY(4px);
-   transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
++  transition: transform 0.12s ease;
  }
  
 -.kb-trophy-card:hover .kb-trophy-hover-tooltip,
 -.kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++[data-theme='dark'] .kb-trophy-hover-tooltip {
++  background-color: var(--surface-overlay, #1e232e);
++  border-color: var(--border-overlay, var(--border-strong, #374151));
++  color: var(--fg-primary, #f9fafb);
++}
++
 +.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip,
 +.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip {
    opacity: 1;
    visibility: visible;
    transform: translateY(0);
-@@ -859,6 +877,29 @@
+@@ -859,6 +883,29 @@
    gap: 12px;
  }
  
@@ -440,7 +461,7 @@ index e9a21b62..6858c95b 100644
  @media (prefers-reduced-motion: reduce) {
    .kb-meatloaf-boop-btn,
    .kb-trophy-card,
-@@ -871,8 +912,8 @@
+@@ -871,8 +918,8 @@
  
    .kb-meatloaf-boop-btn:hover,
    .kb-meatloaf-boop-btn:active,
@@ -826,7 +847,7 @@ index daf7caa9..17e9f4ee 100644
      </section>
    );
 diff --git a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
-index 419a62d9..56bb2a20 100644
+index 419a62d9..94986c2d 100644
 --- a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
 +++ b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
 @@ -2,6 +2,8 @@
@@ -957,7 +978,7 @@ index 419a62d9..56bb2a20 100644
      const fetchSpy = vi
        .spyOn(achApi, 'fetchMyAchievements')
        .mockRejectedValueOnce('raw non-error rejection')
-@@ -598,25 +626,94 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+@@ -598,25 +626,96 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
      });
      expect(fetchSpy).toHaveBeenCalledTimes(2);
  
@@ -1053,6 +1074,8 @@ index 419a62d9..56bb2a20 100644
 +    const css = fs.readFileSync(cssPath, 'utf-8');
 +    expect(css).toContain('bottom: calc(100% + 8px);');
 +    expect(css).toContain('top: auto;');
++    expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');
++    expect(css).toContain("[data-theme='dark'] .kb-trophy-hover-tooltip");
 +    expect(css).toContain('.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip');
 +    expect(css).toContain('.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip');
 +    expect(css).not.toContain('.kb-trophy-card:hover .kb-trophy-hover-tooltip');

@@ -1,3 +1,4 @@
+=== Pytest Achievements Suite & Coverage (KAN-599) ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-599-a31cbfa4/.venv/bin/python
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-599-a31cbfa4
@@ -43,7 +44,8 @@ kanban/tests/achievements/test_token_attribution.py::test_principal_context_acto
 kanban/tests/achievements/test_token_attribution.py::test_resolver_populates_credential_metadata_for_personal_mcp_and_oauth PASSED [ 97%]
 kanban/tests/achievements/test_token_attribution.py::test_delegated_api_actions_credit_human_owner_under_agent_delegated_channel PASSED [100%]
 
-============================= 36 passed in 16.63s ==============================
+============================= 36 passed in 18.46s ==============================
+
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
 database/seeds/achievement_catalog.py      85      0      8      0   100%
@@ -56,12 +58,12 @@ TOTAL                                     212      0     58      0   100%
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-599-a31cbfa4/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (13 tests) 1577ms
+ ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (13 tests) 1567ms
 
  Test Files  1 passed (1)
       Tests  13 passed (13)
-   Start at  21:38:33
-   Duration  3.00s (tests 59%, environment 25%, import 9%, transform 6%, worker 1%)
+   Start at  21:54:23
+   Duration  3.04s (tests 58%, environment 27%, import 8%, transform 6%, worker 2%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
