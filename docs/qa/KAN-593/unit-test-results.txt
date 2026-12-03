@@ -1,0 +1,78 @@
+=== Agent gates, harnesses, context, and repo_view_image suites (branch coverage) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-593-f04481dc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 245 items
+
+agent/tests/gates/test_gate_runner.py ......................             [  8%]
+agent/tests/gates/test_gate_runner_context_loading.py .......            [ 11%]
+agent/tests/gates/test_gate_runner_lease_heartbeat.py ...                [ 13%]
+agent/tests/gates/test_gate_runner_rls_session.py ......                 [ 15%]
+agent/tests/gates/test_runner_record_failure_regression.py .             [ 15%]
+agent/tests/gates/test_runner_skip_locked.py .                           [ 16%]
+agent/tests/gates/test_worker.py ...........                             [ 20%]
+agent/tests/harnesses/test_in_app_sdk.py ..........                      [ 24%]
+agent/tests/harnesses/test_in_app_sdk_clean_room_budgets.py ....         [ 26%]
+agent/tests/harnesses/test_in_app_sdk_loop.py ........                   [ 29%]
+agent/tests/harnesses/test_remote_runner_harness.py .......              [ 32%]
+agent/tests/context/test_repo_context.py .....                           [ 34%]
+agent/tests/context/test_transcript_collector.py ...                     [ 35%]
+agent/tests/context/test_transition_context.py ........                  [ 39%]
+agent/tests/context/test_transition_context_spotlighting.py ...          [ 40%]
+agent/tests/context/test_verdict.py ...............                      [ 46%]
+agent/tests/tools/test_repo_view_image.py .........                      [ 50%]
+agent/tests/providers/test_multimodal_and_num_ctx.py ............        [ 55%]
+tests/agent/test_gate_harness_registration.py .......................... [ 65%]
+..                                                                       [ 66%]
+tests/agent/test_in_app_sdk_multiturn.py ............................... [ 79%]
+..................                                                       [ 86%]
+tests/agent/test_ollama_chat_tools.py ..................                 [ 93%]
+tests/agent/test_repo_context_sync.py ...............                    [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+agent/gates/runner.py             419      9    132     18    95%   488->499, 530->658, 621->644, 655->658, 707->710, 717->752, 721->723, 723->752, 728->752, 730->752, 744->752, 749-750, 787->710, 856->860, 861-862, 870, 883-884, 888->892, 919->905, 942->905, 944-945
+agent/gates/worker.py             181      7     40      4    95%   178, 181, 191->193, 199-200, 365-367, 436->exit
+agent/harnesses/in_app_sdk.py     543     15    178     12    96%   320->323, 332, 335->330, 396-397, 401-402, 553, 558-559, 705-728, 1000->1032, 1050->1099, 1076->1088, 1167->1169, 1169->1171
+---------------------------------------------------------------------------
+TOTAL                            1143     31    350     34    96%
+============================= 245 passed in 21.68s =============================
+
+=== Kanban proof & workflow enforcement suites + loop proof combined coverage ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-593-f04481dc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 39 items
+
+kanban/tests/issues/test_proof.py .....                                  [ 12%]
+kanban/tests/issues/test_proof_validation.py ......                      [ 28%]
+kanban/tests/api/test_gate_enforcement_hardening.py ...............      [ 66%]
+kanban/tests/api/test_issue_workflow.py .............                    [100%]
+
+============================= 39 passed in 13.38s ==============================
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-593-f04481dc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 8 items
+
+agent/tests/harnesses/test_in_app_sdk_loop.py ........                   [100%]
+
+============================== 8 passed in 7.35s ===============================
+Combined 2 files
+Name                     Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------
+kanban/issues/proof.py     260      6    102      6    97%   157-158, 190-191, 238-239, 299->303, 318->322, 322->324
+--------------------------------------------------------------------
+TOTAL                      260      6    102      6    97%

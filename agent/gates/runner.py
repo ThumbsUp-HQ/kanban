@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import or_, select, text
 
 from agent.gates.worker import GateWorker, HarnessRegistry
+from database.models.activity import ActivityRecord
 from database.models.agent_definition import AgentDefinition
 from database.models.ai import AIProviderConfig
 from database.models.issues import Issue, IssueComment
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "GateRunner",
     "GateWorkerRunner",
     "start_gate_worker",
 ]
@@ -130,6 +132,68 @@ async def _load_repo_context(session: Any, project_id: uuid.UUID) -> RepoContext
     return _RepoContext(head_commit=resolved.head_commit, mirror_path=resolved.mirror_path)
 
 
+def _coerce_uuid(val: object) -> uuid.UUID | None:
+    """Convert a UUID or non-empty UUID string to uuid.UUID, else None."""
+    if val is None:
+        return None
+    if isinstance(val, uuid.UUID):
+        return val
+    text_val = str(val).strip()
+    if not text_val:
+        return None
+    return uuid.UUID(text_val)
+
+
+async def _load_latest_verification_proof(
+    session: Any,  # noqa: ANN401
+    issue_id: uuid.UUID,
+) -> dict[str, Any] | None:
+    """Load the latest WORK_COMPLETED verification_proof payload for an issue, if any."""
+    try:
+        res = await session.execute(
+            select(ActivityRecord)
+            .where(
+                ActivityRecord.object_id == issue_id,
+                ActivityRecord.event_type == "WORK_COMPLETED",
+            )
+            .order_by(ActivityRecord.recorded_at.desc())
+            .limit(1)
+        )
+        row = res.scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not load WORK_COMPLETED proof for issue %s: %s", issue_id, exc)
+        return None
+
+    if row is None or (
+        not isinstance(row, ActivityRecord) and getattr(row, "event_type", None) != "WORK_COMPLETED"
+    ):
+        return None
+
+    payload: object
+    if getattr(row, "encryption_ver", 0) == 1:
+        try:
+            from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
+            from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
+
+            key_row = (
+                await session.execute(
+                    select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
+                )
+            ).scalar_one_or_none()
+            payload = unwrap_activity_payload(row, key_row)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
+            return None
+    else:
+        payload = getattr(row, "payload", None)
+
+    if isinstance(payload, dict) and any(
+        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
+    ):
+        return dict(payload)
+    return None
+
+
 class GateWorkerRunner:
     """Consumes pending transition gate invocations and coordinates asynchronous decisions."""
 
@@ -200,18 +264,9 @@ class GateWorkerRunner:
 
         return ws_id, admin_pid
 
-    async def record_decision(
-        self, execution_id: object, hook_id: object, decision: object
-    ) -> None:
-        """Forward validated decision to GateCoordinator within an authorized RLS session."""
-        if self.session_factory is None:
-            return
-
-        exec_uuid = (
-            execution_id
-            if isinstance(execution_id, uuid.UUID)
-            else (uuid.UUID(str(execution_id)) if execution_id else None)
-        )
+    def _build_admin_ctx(self, execution_id: object) -> RLSContext:
+        """Build an AAL2 admin RLSContext bound to the execution workspace and principal."""
+        exec_uuid = _coerce_uuid(execution_id)
         ctx_info = self._execution_contexts.get(exec_uuid, {}) if exec_uuid else {}
         ws_id = ctx_info.get("workspace_id") or self.workspace_id or uuid.UUID(int=0)
         p_id = (
@@ -220,13 +275,21 @@ class GateWorkerRunner:
             or ctx_info.get("agent_principal_id")
             or uuid.UUID(int=0)
         )
-
-        admin_ctx = RLSContext(
+        return RLSContext(
             principal_id=p_id,
             workspace_id=ws_id,
             token_scopes=("admin",),
             aal_level=2,
         )
+
+    async def record_decision(
+        self, execution_id: object, hook_id: object, decision: object
+    ) -> None:
+        """Forward validated decision to GateCoordinator within an authorized RLS session."""
+        if self.session_factory is None:
+            return
+
+        admin_ctx = self._build_admin_ctx(execution_id)
         async with self.session_factory.session(admin_ctx) as session:
             await GateCoordinator.record_decision(
                 session=session,
@@ -249,26 +312,7 @@ class GateWorkerRunner:
         if self.session_factory is None:
             return
 
-        exec_uuid = (
-            execution_id
-            if isinstance(execution_id, uuid.UUID)
-            else (uuid.UUID(str(execution_id)) if execution_id else None)
-        )
-        ctx_info = self._execution_contexts.get(exec_uuid, {}) if exec_uuid else {}
-        ws_id = ctx_info.get("workspace_id") or self.workspace_id or uuid.UUID(int=0)
-        p_id = (
-            ctx_info.get("admin_principal_id")
-            or self.admin_principal_id
-            or ctx_info.get("agent_principal_id")
-            or uuid.UUID(int=0)
-        )
-
-        admin_ctx = RLSContext(
-            principal_id=p_id,
-            workspace_id=ws_id,
-            token_scopes=("admin",),
-            aal_level=2,
-        )
+        admin_ctx = self._build_admin_ctx(execution_id)
         async with self.session_factory.session(admin_ctx) as session:
             await GateCoordinator.record_failure(
                 session=session,
@@ -277,6 +321,29 @@ class GateWorkerRunner:
                 code=code,
                 invocation_id=invocation_id,
                 detail=detail,
+            )
+            await session.commit()
+
+    async def record_transcript(
+        self,
+        execution_id: object,
+        hook_id: object,
+        transcript_data: dict[str, Any],
+    ) -> None:
+        """Forward scrubbed gate transcript to GateCoordinator within an authorized RLS session."""
+        if self.session_factory is None:
+            return
+        exec_uuid = _coerce_uuid(execution_id)
+        if exec_uuid is None:
+            return
+        hook_uuid = _coerce_uuid(hook_id)
+        admin_ctx = self._build_admin_ctx(execution_id)
+        async with self.session_factory.session(admin_ctx) as session:
+            await GateCoordinator.record_transcript(
+                session=session,
+                execution_id=exec_uuid,
+                hook_id=hook_uuid,
+                transcript_fields=transcript_data,
             )
             await session.commit()
 
@@ -363,11 +430,16 @@ class GateWorkerRunner:
                 await session.get(WorkflowState, execution.to_state_id) if execution else None
             )
 
-            exec_dict = {
+            raw_to_name = getattr(to_state, "name", None) if to_state else None
+            to_state_name = raw_to_name if isinstance(raw_to_name, str) else "Done"
+            raw_to_group = getattr(to_state, "state_group", None) if to_state else None
+            to_state_group = raw_to_group if isinstance(raw_to_group, str) else None
+            exec_dict: dict[str, Any] = {
                 "id": str(execution.id) if execution else execution_id_str,
                 "project_key": project.identifier if project else "KAN",
                 "from_state": from_state.name if from_state else "Unknown",
-                "to_state": to_state.name if to_state else "Done",
+                "to_state": to_state_name,
+                "to_state_group": to_state_group,
                 "actor": str(execution.invoking_principal_id) if execution else "@system",
                 "allowed_mutable_fields": (
                     hook.allowed_mutable_fields if hook else ("labels", "priority")
@@ -407,7 +479,23 @@ class GateWorkerRunner:
                 "provider_kind": agent_def.provider_kind if agent_def else None,
                 "system_instructions_md": (agent_def.system_instructions_md if agent_def else ""),
                 "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
+                "to_state": to_state_name,
+                "to_state_group": to_state_group,
             }
+            is_done_target = (
+                to_state_group == "completed" or to_state_name.strip().lower() == "done"
+            )
+            if is_done_target:
+                proof_payload = (
+                    await _load_latest_verification_proof(session, issue.id)
+                    if issue is not None
+                    else None
+                )
+                if proof_payload is None and isinstance(payload.get("verification_proof"), dict):
+                    proof_payload = dict(payload["verification_proof"])
+                if proof_payload is not None:
+                    exec_dict["verification_proof"] = proof_payload
+                    agent_dict["verification_proof"] = proof_payload
             if repo_ctx is not None:
                 from kanban.repos.mirror import resolve_mirror_base_dir  # noqa: PLC0415
 
@@ -885,3 +973,6 @@ async def start_gate_worker(
     )
     task = asyncio.create_task(runner.run(stop_event))
     return task, stop_event
+
+
+GateRunner = GateWorkerRunner

@@ -7,22 +7,30 @@ from __future__ import annotations
 import re
 import unicodedata
 import urllib.parse
-from typing import Annotated, Final, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 __all__ = [
     "ARTIFACT_PATH_REGEX",
     "CI_RUN_URL_REGEX",
+    "PASSING_PROOF_GRADES",
     "QA_DIR_REGEX",
     "REPORT_PATH_REGEX",
+    "CommittedProofVerificationResult",
     "RealityCheckerProof",
     "VerificationProof",
     "validate_ci_run_url",
     "validate_ci_run_url_live",
     "validate_proof_ticket_key",
     "validate_reality_checker_report",
+    "verify_committed_verification_proof",
 ]
+
+PASSING_PROOF_GRADES: Final[frozenset[str]] = frozenset({"A", "A-", "A+"})
 
 QA_DIR_REGEX: Final[str] = r"\Adocs/qa/([A-Z][A-Z0-9]{1,9}-[0-9]{1,18})/?\Z"
 ARTIFACT_PATH_REGEX: Final[str] = (
@@ -362,3 +370,117 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
             "in realistic quality certification or deployment readiness assessment"
         )
         raise ValueError(msg)
+
+
+class CommittedProofVerificationResult(BaseModel):
+    """Structured outcome of pre-loop git-tree verification for a VerificationProof packet."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    valid: bool
+    checked_paths: list[str] = Field(default_factory=list)
+    missing_paths: list[str] = Field(default_factory=list)
+    invalid_findings: list[str] = Field(default_factory=list)
+    report_error: str | None = None
+    summary_markdown: str
+
+
+async def verify_committed_verification_proof(  # noqa: C901
+    raw_proof: VerificationProof | dict[str, Any],
+    *,
+    expected_ticket_key: str | None = None,
+    head_commit: str | None = None,
+    path_exists: Callable[[str], Awaitable[bool]],
+    read_text: Callable[[str], Awaitable[str]],
+) -> CommittedProofVerificationResult:
+    """Verify verification_proof paths exist at head_commit and validate committed report_path."""
+    commit_label = head_commit[:12] if head_commit else "HEAD"
+    try:
+        proof = (
+            raw_proof
+            if isinstance(raw_proof, VerificationProof)
+            else VerificationProof.model_validate(raw_proof)
+        )
+    except (ValidationError, ValueError) as exc:
+        err_msg = f"Invalid verification_proof schema: {exc}"
+        return CommittedProofVerificationResult(
+            valid=False,
+            invalid_findings=[err_msg],
+            report_error=str(exc),
+            summary_markdown=(
+                f"PRE-LOOP PROOF VERIFICATION FAILED at {commit_label}:\n"
+                f"- {err_msg}\n"
+                "Grade: F - verification_proof packet failed schema validation."
+            ),
+        )
+
+    findings: list[str] = []
+    if expected_ticket_key:
+        try:
+            validate_proof_ticket_key(proof, expected_ticket_key)
+        except ValueError as exc:
+            findings.append(str(exc))
+
+    if (
+        proof.reality_checker.verdict != "READY"
+        or proof.reality_checker.grade not in PASSING_PROOF_GRADES
+    ):
+        findings.append(
+            "reality_checker verdict/grade must be READY with grade A, A-, or A+ "
+            f"(got {proof.reality_checker.verdict} / {proof.reality_checker.grade})"
+        )
+
+    report_path = proof.reality_checker.report_path
+    unique_paths: list[str] = list(dict.fromkeys([report_path, *proof.artifacts]))
+
+    checked_paths: list[str] = []
+    missing_paths: list[str] = []
+    for relpath in unique_paths:
+        checked_paths.append(relpath)
+        try:
+            exists = await path_exists(relpath)
+        except Exception as exc:  # noqa: BLE001
+            exists = False
+            findings.append(f"Error checking committed path '{relpath}' at {commit_label}: {exc}")
+        if not exists:
+            missing_paths.append(relpath)
+            findings.append(f"Missing committed proof artifact at {commit_label}: {relpath}")
+
+    report_error: str | None = None
+    if report_path not in missing_paths:
+        try:
+            report_markdown = await read_text(report_path)
+            validate_reality_checker_report(report_markdown, require_ready=True)
+        except Exception as exc:  # noqa: BLE001
+            report_error = str(exc)
+            findings.append(
+                f"Committed reality-checker report '{report_path}' failed validation: {exc}"
+            )
+
+    if not missing_paths and not findings and report_error is None:
+        return CommittedProofVerificationResult(
+            valid=True,
+            checked_paths=checked_paths,
+            missing_paths=[],
+            invalid_findings=[],
+            report_error=None,
+            summary_markdown=(
+                f"PRE-LOOP PROOF VERIFICATION PASSED at {commit_label}: "
+                f"verified {len(checked_paths)} committed paths including {report_path}."
+            ),
+        )
+
+    bullet_lines = "\n".join(f"- {item}" for item in findings)
+    summary = (
+        f"PRE-LOOP PROOF VERIFICATION FAILED at {commit_label}:\n"
+        f"{bullet_lines}\n"
+        "Grade: F - submitted verification_proof references missing or invalid repo artifacts."
+    )
+    return CommittedProofVerificationResult(
+        valid=False,
+        checked_paths=checked_paths,
+        missing_paths=missing_paths,
+        invalid_findings=findings,
+        report_error=report_error,
+        summary_markdown=summary,
+    )

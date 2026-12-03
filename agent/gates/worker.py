@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
+import time
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from agent.context.transition_context import (
@@ -16,7 +18,7 @@ from agent.context.transition_context import (
 from agent.context.verdict import VerdictParseError, parse_verdict_output
 from agent.providers.errors import ProviderTimeout
 from kanban.security.scrubber import scrub_text
-from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
+from kanban.workflows.gate_types import GateDecision, resolve_effective_gate_timeout_ms
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -64,6 +66,35 @@ def _accepts_detail(func: Callable[..., object]) -> bool:
     return "detail" in params or any(
         p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
     )
+
+
+def _attach_verification_proof(
+    agent_def: object,
+    execution: object,
+    issue: object,
+    payload: dict[str, Any],
+) -> object:
+    """Forward verification_proof onto dict agent_def when carried by execution/issue/payload."""
+    if not isinstance(agent_def, dict) or "verification_proof" in agent_def:
+        return agent_def
+    for source in (execution, issue, payload):
+        vp = (
+            source.get("verification_proof")
+            if isinstance(source, dict)
+            else getattr(source, "verification_proof", None)
+        )
+        if isinstance(vp, dict):
+            return {**agent_def, "verification_proof": vp}
+    return agent_def
+
+
+def _with_effective_latency(decision: GateDecision, ctx: object, fallback_ms: int) -> GateDecision:
+    """Populate non-zero latency_ms on GateDecision dataclasses when unset."""
+    if decision.latency_ms <= 0:
+        tc_dur = getattr(getattr(ctx, "transcript_collector", None), "duration_ms", None)
+        eff_lat = tc_dur if isinstance(tc_dur, int) and tc_dur > 0 else fallback_ms
+        return dataclasses.replace(decision, latency_ms=eff_lat)
+    return decision
 
 
 class HarnessRegistry:
@@ -325,6 +356,8 @@ class GateWorker:
                 hook_timeout_ms=None, project_default_timeout_ms=None, agent_timeout_ms=None
             )
 
+        effective_agent_def = _attach_verification_proof(agent_def, execution, issue, payload)
+
         ctx: RenderedContext | None = None
         try:
             try:
@@ -332,9 +365,10 @@ class GateWorker:
             except Exception as exc:  # noqa: BLE001
                 await self._record_failure(execution_id, hook_id, "CONTEXT_BUILD_FAILED", exc)
                 return
+            t_run_start = time.perf_counter()
             try:
                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
-                    raw_output = await harness.run(ctx, agent_def)
+                    raw_output = await harness.run(ctx, effective_agent_def)
             except (TimeoutError, ProviderTimeout):
                 await self._persist_ctx_transcript(
                     execution_id,
@@ -358,19 +392,22 @@ class GateWorker:
                 await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
                 return
 
+            elapsed_run_ms = max(1, round((time.perf_counter() - t_run_start) * 1000.0))
             try:
                 result = parse_verdict_output(raw_output, ctx)
+                decision = _with_effective_latency(result.decision, ctx, elapsed_run_ms)
+                outcome_label = (
+                    "approved" if getattr(decision, "decision", None) == "approve" else "rejected"
+                )
                 await self._persist_ctx_transcript(
                     execution_id,
                     hook_id,
                     ctx,
-                    "approved" if result.decision.decision == "approve" else "rejected",
+                    outcome_label,
                     is_partial=False,
                     force_outcome=True,
                 )
-                await self._invoke_coordinator(
-                    "record_decision", execution_id, hook_id, result.decision
-                )
+                await self._invoke_coordinator("record_decision", execution_id, hook_id, decision)
             except VerdictParseError as exc:
                 await self._persist_ctx_transcript(
                     execution_id,

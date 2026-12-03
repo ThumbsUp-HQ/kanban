@@ -12,6 +12,7 @@ import time
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from uuid import UUID
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.providers.base import (
@@ -23,12 +24,17 @@ from agent.providers.base import (
     ToolCallingProvider,
     ToolDefinition,
 )
+from agent.providers.errors import ProviderTimeout
 from agent.testing.fixtures import FixtureLLMProvider
 from agent.tools.mcp_read_tools import (
     ALLOWED_MCP_READ_TOOLS,
     EphemeralMcpReadToolkit,
 )
-from agent.tools.repo_path_guard import RepoToolPolicyError, normalize_repo_relpath
+from agent.tools.repo_path_guard import (
+    RepoToolPolicyError,
+    is_secret_repo_path,
+    normalize_repo_relpath,
+)
 from agent.tools.repo_tools import BareGitRepoToolkit
 from agent.tools.schemas import (
     MCP_READ_TOOL_DEFINITIONS,
@@ -42,10 +48,12 @@ if TYPE_CHECKING:
 
     from agent.budget import BudgetEnforcer, Reservation
     from agent.context.transition_context import RenderedContext
+    from kanban.issues.proof import CommittedProofVerificationResult
 
 __all__ = [
     "DEFAULT_ESTIMATE_TOKENS",
     "DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS",
+    "FINAL_VERDICT_RESERVE_MS",
     "HARDENED_GATE_PREAMBLE",
     "MAX_IMAGES_PER_RUN",
     "MAX_IMAGES_PER_TURN",
@@ -57,6 +65,7 @@ __all__ = [
     "StrictVerdictSchema",
     "ToolCallTrace",
     "TransitionVerdictPayload",
+    "compute_final_verdict_reserve_ms",
     "load_reality_checker_guidance",
 ]
 
@@ -69,6 +78,11 @@ MAX_IMAGES_PER_TURN: Final[int] = 4
 MAX_TOTAL_IMAGE_BYTES: Final[int] = 6 * 1024 * 1024
 DEFAULT_ESTIMATE_TOKENS: Final[int] = 1024
 DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS: Final[int] = 8192
+FINAL_VERDICT_RESERVE_MS: Final[int] = 90_000
+_RESERVE_SCALE_BASE_CUTOFF_MS: Final[int] = 300_000
+_MAX_TTFT_DEADLINE_MS: Final[int] = 600_000
+_MAX_RAW_PROOF_BLOB_BYTES: Final[int] = 1_048_576
+_LINE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+ \| (.*)$")
 CODE_TOOL_LOOP_LIMIT_EXCEEDED: Final[str] = "TOOL_LOOP_LIMIT_EXCEEDED"
 CODE_TOOL_NOT_PERMITTED: Final[str] = "TOOL_NOT_PERMITTED"
 FATAL_POLICY_CODES: Final[frozenset[str]] = frozenset(
@@ -240,6 +254,183 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
         raise RepoToolPolicyError(CODE_TOOL_LOOP_LIMIT_EXCEEDED, msg)
 
 
+def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
+    """Return deadline reserve ms for FINAL VERDICT TURN (>=90_000ms at >=300_000ms)."""
+    if cutoff_ms <= 0:
+        return 0
+    if cutoff_ms >= _RESERVE_SCALE_BASE_CUTOFF_MS:
+        return FINAL_VERDICT_RESERVE_MS
+    return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
+
+
+def _strip_line_prefixes(text: str) -> str:
+    """Strip repo_read_file line-number prefixes when every non-empty line carries one."""
+    lines = text.splitlines()
+    non_empty = [line for line in lines if line]
+    if not non_empty:
+        return text
+    if all(_LINE_PREFIX_RE.match(line) for line in non_empty):
+        stripped: list[str] = []
+        for line in lines:
+            if not line:
+                stripped.append("")
+            else:
+                m = _LINE_PREFIX_RE.match(line)
+                stripped.append(m.group(1) if m is not None else line)
+        return "\n".join(stripped)
+    return text
+
+
+def _extract_transition_proof_context(
+    ctx: RenderedContext,
+    agent_def: object,
+    user_message: str,
+) -> tuple[bool, str | None, dict[str, Any] | None]:
+    """Extract (is_done_transition, issue_key, verification_proof) from context and agent_def."""
+    doc: object = None
+    try:
+        doc = yaml.safe_load(user_message)
+    except yaml.YAMLError:
+        doc = None
+
+    transition = doc.get("transition") if isinstance(doc, dict) else None
+    yaml_to_state = transition.get("to_state") if isinstance(transition, dict) else None
+    yaml_issue_key = transition.get("issue") if isinstance(transition, dict) else None
+    yaml_proof = doc.get("verification_proof") if isinstance(doc, dict) else None
+
+    agent_dict = agent_def if isinstance(agent_def, dict) else {}
+    agent_to_state = getattr(agent_def, "to_state", None) or agent_dict.get("to_state")
+    agent_to_group = getattr(agent_def, "to_state_group", None) or agent_dict.get("to_state_group")
+    eff_to_state = str(agent_to_state or yaml_to_state or "").strip()
+    is_done = (
+        str(agent_to_group or "").strip().lower() == "completed" or eff_to_state.lower() == "done"
+    )
+
+    raw_proof = (
+        getattr(agent_def, "verification_proof", None)
+        or agent_dict.get("verification_proof")
+        or getattr(ctx, "verification_proof", None)
+        or yaml_proof
+    )
+    proof_dict: dict[str, Any] | None = None
+    if isinstance(raw_proof, dict):
+        proof_dict = raw_proof
+    elif raw_proof is not None and hasattr(raw_proof, "model_dump"):
+        dumped = raw_proof.model_dump()
+        if isinstance(dumped, dict):
+            proof_dict = dumped
+
+    issue_key = str(yaml_issue_key).strip() if yaml_issue_key else None
+    return is_done, issue_key or None, proof_dict
+
+
+def _parse_blob_paths_from_tree(tree_out: str) -> set[str]:
+    """Extract regular blob relative paths from git ls-tree output."""
+    blobs: set[str] = set()
+    for line in tree_out.splitlines():
+        if "\t" not in line:
+            continue
+        meta, fpath = line.split("\t", 1)
+        parts = meta.split()
+        if (
+            len(parts) >= 2  # noqa: PLR2004
+            and parts[0] in ("100644", "100755")
+            and parts[1] == "blob"
+        ):
+            blobs.add(fpath.strip())
+    return blobs
+
+
+async def _collect_qa_dir_blobs(repo_toolkit: BareGitRepoToolkit, qa_dir: object) -> set[str]:
+    """List non-truncated regular blobs under qa_dir in a single repo_tree call."""
+    if not isinstance(qa_dir, str) or not qa_dir.strip():
+        return set()
+    try:
+        norm_qa_dir = normalize_repo_relpath(qa_dir.strip())
+        if not norm_qa_dir or is_secret_repo_path(norm_qa_dir):
+            return set()
+        tree_out = await repo_toolkit.repo_tree(path=norm_qa_dir, max_depth=6)
+    except (RepoToolPolicyError, ValueError):
+        return set()
+    if "[TRUNCATED" in tree_out:
+        return set()
+    return _parse_blob_paths_from_tree(tree_out)
+
+
+async def _repo_blob_exists(
+    repo_toolkit: BareGitRepoToolkit,
+    relpath: str,
+    cached_blobs: set[str],
+) -> bool:
+    """Return True iff relpath is a regular committed file blob at head_commit."""
+    try:
+        norm = normalize_repo_relpath(relpath)
+    except RepoToolPolicyError:
+        return False
+    if not norm or is_secret_repo_path(norm):
+        return False
+    if norm in cached_blobs:
+        return True
+    out = await repo_toolkit.repo_tree(path=norm, max_depth=1)
+    return norm in _parse_blob_paths_from_tree(out)
+
+
+async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -> str:
+    """Read raw UTF-8 text of a committed blob at head_commit (supports duck-typed mocks)."""
+    norm = normalize_repo_relpath(relpath)
+    if not norm or is_secret_repo_path(norm):
+        msg = f"Invalid or restricted proof report path: {relpath}"
+        raise ValueError(msg)
+    exec_git = getattr(repo_toolkit, "_exec_git", None)
+    head_commit = getattr(repo_toolkit, "head_commit", None)
+    if callable(exec_git) and isinstance(head_commit, str):
+        rc_ls, out_ls, _err_ls = await exec_git(
+            "ls-tree", "--end-of-options", head_commit, "--", norm
+        )
+        entry = out_ls.decode("utf-8", errors="replace").strip()
+        if rc_ls != 0 or not entry:
+            msg = f"Report '{norm}' not found at {head_commit}"
+            raise ValueError(msg)
+        meta = entry.split("\t", 1)[0].split()
+        if len(meta) < 2 or meta[0] not in ("100644", "100755") or meta[1] != "blob":  # noqa: PLR2004
+            msg = f"Report '{norm}' is not a regular file blob"
+            raise ValueError(msg)
+        blob_ref = f"{head_commit}:{norm}"
+        rc_cat, out_cat, _err_cat = await exec_git("cat-file", "-p", "--end-of-options", blob_ref)
+        if rc_cat != 0:
+            msg = f"Failed to read report '{norm}' at {head_commit}"
+            raise ValueError(msg)
+        if len(out_cat) > _MAX_RAW_PROOF_BLOB_BYTES:
+            msg = f"Report '{norm}' exceeds maximum size ({_MAX_RAW_PROOF_BLOB_BYTES} bytes)"
+            raise ValueError(msg)
+        if b"\0" in out_cat:
+            msg = f"Report '{norm}' is binary"
+            raise ValueError(msg)
+        return bytes(out_cat).decode("utf-8", errors="replace")
+
+    raw_text = await repo_toolkit.repo_read_file(path=norm, start_line=1, end_line=400)
+    return _strip_line_prefixes(str(raw_text))
+
+
+async def _verify_repo_proof(
+    repo_toolkit: BareGitRepoToolkit,
+    proof: dict[str, Any],
+    *,
+    expected_ticket_key: str | None,
+) -> CommittedProofVerificationResult:
+    """Verify verification_proof artifact paths and report_path content at head_commit."""
+    from kanban.issues.proof import verify_committed_verification_proof  # noqa: PLC0415
+
+    cached_blobs = await _collect_qa_dir_blobs(repo_toolkit, proof.get("qa_dir"))
+    return await verify_committed_verification_proof(
+        proof,
+        expected_ticket_key=expected_ticket_key,
+        head_commit=getattr(repo_toolkit, "head_commit", None),
+        path_exists=lambda p: _repo_blob_exists(repo_toolkit, p, cached_blobs),
+        read_text=lambda p: _read_repo_blob_text(repo_toolkit, p),
+    )
+
+
 class InAppSdkHarness:
     """In-app SDK transition harness executing bounded tool loops for transition gates."""
 
@@ -407,6 +598,7 @@ class InAppSdkHarness:
         repo_toolkit: BareGitRepoToolkit | None,
         mcp_toolkit: EphemeralMcpReadToolkit,
         num_ctx: int | None = None,
+        started_at_s: float | None = None,
     ) -> tuple[StrictVerdictSchema, str, int, int]:
         """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
         metadata: dict[str, Any] = {"agent_slug": agent_slug, "transition_to": "Done"}
@@ -414,6 +606,10 @@ class InAppSdkHarness:
             ChatMessage(role="system", content=system_prompt),
             ChatMessage(role="user", content=user_message),
         ]
+        t_loop_start = started_at_s if started_at_s is not None else time.perf_counter()
+        reserve_ms = compute_final_verdict_reserve_ms(cutoff_ms)
+        tool_loop_cutoff_ms = max(0, cutoff_ms - reserve_ms)
+        deadline_reserve_hit = False
         p_tok = c_tok = 0
         cumulative = 0
         seen_image_paths: set[str] = set()
@@ -426,18 +622,30 @@ class InAppSdkHarness:
             collector.record_message("system", system_prompt, turn_index=0)
             collector.record_message("user", user_message, turn_index=0)
         for _turn in range(self.max_turns):
-            resp = await provider.chat_turn(
-                ChatTurnRequest(
-                    model=model_name,
-                    messages=tuple(messages),
-                    tools=tools,
-                    max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
-                    num_ctx=num_ctx,
-                    ttft_deadline_ms=cutoff_ms,
-                    metadata=metadata,
-                    think=False,
+            elapsed_ms = (time.perf_counter() - t_loop_start) * 1000.0
+            if elapsed_ms >= tool_loop_cutoff_ms:
+                deadline_reserve_hit = True
+                break
+            turn_ttft_ms = max(1, min(_MAX_TTFT_DEADLINE_MS, int(tool_loop_cutoff_ms - elapsed_ms)))
+            try:
+                resp = await provider.chat_turn(
+                    ChatTurnRequest(
+                        model=model_name,
+                        messages=tuple(messages),
+                        tools=tools,
+                        max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+                        num_ctx=num_ctx,
+                        ttft_deadline_ms=turn_ttft_ms,
+                        metadata=metadata,
+                        think=False,
+                    )
                 )
-            )
+            except ProviderTimeout:
+                elapsed_after_ms = (time.perf_counter() - t_loop_start) * 1000.0
+                if tool_loop_cutoff_ms <= elapsed_after_ms < cutoff_ms:
+                    deadline_reserve_hit = True
+                    break
+                raise
             p_tok += resp.prompt_tokens
             c_tok += resp.completion_tokens
             if collector is not None:
@@ -575,7 +783,18 @@ class InAppSdkHarness:
                 )
             if budget_hit:
                 break
-        if not finished:
+        if deadline_reserve_hit:
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=(
+                        "Deadline reserve reached before final verdict cutoff. You MUST now "
+                        "emit your final structured verdict (including a Grade: F reject rationale "
+                        "if verification is incomplete) based on evidence gathered so far."
+                    ),
+                )
+            )
+        elif not finished:
             # Graceful degradation: budget exhausted -> force the final verdict turn.
             messages.append(
                 ChatMessage(
@@ -597,6 +816,8 @@ class InAppSdkHarness:
                 ),
             )
         )
+        final_elapsed_ms = (time.perf_counter() - t_loop_start) * 1000.0
+        final_ttft_ms = max(1, min(_MAX_TTFT_DEADLINE_MS, int(cutoff_ms - final_elapsed_ms)))
         final = await provider.chat_turn(
             ChatTurnRequest(
                 model=model_name,
@@ -606,7 +827,7 @@ class InAppSdkHarness:
                 max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
                 num_ctx=num_ctx,
                 think=False,
-                ttft_deadline_ms=cutoff_ms,
+                ttft_deadline_ms=final_ttft_ms,
                 metadata=metadata,
             )
         )
@@ -735,6 +956,89 @@ class InAppSdkHarness:
             system_prompt = f"{preamble}\n{system_instructions}".strip()
             user_message = ctx.yaml_bytes.decode("utf-8")
 
+            # Pre-loop committed artifact and report_path verification on Done transitions
+            if repo_toolkit is not None:
+                is_done_transition, issue_key, proof_payload = _extract_transition_proof_context(
+                    ctx, agent_def, user_message
+                )
+                if is_done_transition and proof_payload is not None:
+                    preloop_t0 = time.perf_counter()
+                    proof_res = await _verify_repo_proof(
+                        repo_toolkit,
+                        proof_payload,
+                        expected_ticket_key=issue_key,
+                    )
+                    preloop_ms = (time.perf_counter() - preloop_t0) * 1000.0
+                    if not proof_res.valid:
+                        if reservation is not None and budget_enforcer is not None:
+                            await budget_enforcer.settle(reservation, 0, session=self.session)
+                            reservation = None
+                        preloop_trace = ToolCallTrace(
+                            tool_name="pre_loop_proof_verify",
+                            args_redacted={
+                                "head_commit": repo_toolkit.head_commit,
+                                "paths": list(proof_res.checked_paths),
+                            },
+                            duration_ms=preloop_ms,
+                            status="error",
+                            output_bytes=len(proof_res.summary_markdown.encode("utf-8")),
+                        )
+                        self.last_tool_traces.append(preloop_trace)
+                        fail_dict: dict[str, Any] = {
+                            "schema": "kb-transition-verdict/v1",
+                            "decision": "reject",
+                            "grade": "F",
+                            "reason_markdown": proof_res.summary_markdown,
+                            "cited_files": list(proof_res.checked_paths),
+                            "field_updates": {},
+                            "add_labels": ["qa-needs-work"],
+                            "add_links": [],
+                            "nonce": ctx.verdict_nonce,
+                        }
+                        fail_bytes = json.dumps(fail_dict).encode("utf-8")
+                        total_lat = (time.perf_counter() - t_start) * 1000.0
+                        if ctx.transcript_collector is not None:
+                            ctx.transcript_collector.record_message(
+                                "system", system_prompt, turn_index=0
+                            )
+                            ctx.transcript_collector.record_message(
+                                "user", user_message, turn_index=0
+                            )
+                            ctx.transcript_collector.record_tool_call(
+                                call_id="preloop-proof-verify",
+                                turn_index=0,
+                                tool_name="pre_loop_proof_verify",
+                                args=preloop_trace.args_redacted,
+                                output_preview=proof_res.summary_markdown,
+                                output_bytes=preloop_trace.output_bytes,
+                                duration_ms=preloop_ms,
+                                status="error",
+                            )
+                            ctx.transcript_collector.record_message(
+                                "assistant", fail_bytes.decode("utf-8"), turn_index=1
+                            )
+                            ctx.transcript_collector.harness_kind = "in_app_sdk"
+                            ctx.transcript_collector.model_id = model_name
+                            ctx.transcript_collector.provider_kind = str(
+                                getattr(agent_def, "provider_kind", None)
+                                or agent_dict.get("provider_kind")
+                                or "sdk"
+                            )
+                            ctx.transcript_collector.set_outcome(
+                                "rejected",
+                                is_partial=False,
+                                duration_ms=max(1, round(total_lat)),
+                            )
+                        self.last_report = HarnessRunReport(
+                            decision="reject",
+                            tool_traces=tuple(self.last_tool_traces),
+                            total_latency_ms=total_lat,
+                            prompt_tokens=0,
+                            completion_tokens=0,
+                        )
+                        return fail_bytes
+                    user_message = f"{user_message}\n\n{proof_res.summary_markdown}"
+
             # Check if cassette replay provides a tool_script
             if isinstance(provider, FixtureLLMProvider):
                 cas = provider._find_matching_cassette(  # noqa: SLF001
@@ -830,6 +1134,7 @@ class InAppSdkHarness:
                         repo_toolkit=repo_toolkit,
                         mcp_toolkit=mcp_toolkit,
                         num_ctx=num_ctx,
+                        started_at_s=t_start,
                     )
             else:
                 req = StructuredRequest(
@@ -889,7 +1194,7 @@ class InAppSdkHarness:
                 ctx.transcript_collector.set_outcome(
                     "approved" if raw_dict.get("decision") == "approve" else "rejected",
                     is_partial=False,
-                    duration_ms=round(total_lat),
+                    duration_ms=max(1, round(total_lat)),
                 )
             self.last_report = HarnessRunReport(
                 decision=str(raw_dict.get("decision", "reject")),
