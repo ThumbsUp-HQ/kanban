@@ -79,6 +79,10 @@ export interface ProjectMetadata {
   key: string;
   name: string;
   modules_enabled?: boolean;
+  effective_features?: {
+    cycles?: boolean;
+    modules?: boolean;
+  } | null;
   states?: ProjectWorkflowState[];
   priorities?: ProjectPriority[];
   labels?: ProjectLabel[];

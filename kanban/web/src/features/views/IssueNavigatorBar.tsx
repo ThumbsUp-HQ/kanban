@@ -40,6 +40,8 @@ export interface IssueNavigatorBarProps {
   issues?: IssueItem[];
   projectStates?: StateSummary[];
   modulesEnabled?: boolean;
+  cyclesEnabled?: boolean;
+  savedViewsEnabled?: boolean;
   activeFilters?: ActiveFilters;
   onFiltersChange?: (filters: ActiveFilters) => void;
   stateFilter?: ProjectStateFilterPreference | undefined;
@@ -72,6 +74,8 @@ export function IssueNavigatorBar({
   issues = [],
   projectStates = [],
   modulesEnabled = true,
+  cyclesEnabled = true,
+  savedViewsEnabled = true,
   activeFilters = {},
   onFiltersChange,
   stateFilter: controlledStateFilter,
@@ -785,22 +789,24 @@ export function IssueNavigatorBar({
           </select>
 
           {/* Cycle */}
-          <select
-            className="navigator-filter-select"
-            data-testid="navigator-filter-cycle"
-            aria-label="Filter by cycle"
-            value={currentCycle}
-            onChange={(e) => {
-              handleFilterChange('cycle', e.target.value);
-            }}
-          >
-            <option value="all">All Cycles</option>
-            {distinctCycles.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          {cyclesEnabled && (
+            <select
+              className="navigator-filter-select"
+              data-testid="navigator-filter-cycle"
+              aria-label="Filter by cycle"
+              value={currentCycle}
+              onChange={(e) => {
+                handleFilterChange('cycle', e.target.value);
+              }}
+            >
+              <option value="all">All Cycles</option>
+              {distinctCycles.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Module */}
           {modulesEnabled && (
@@ -860,7 +866,7 @@ export function IssueNavigatorBar({
       )}
 
       {/* Saved Views Chip Strip & Dropdown (KAN-365) */}
-      {savedViews.length > 0 && (
+      {savedViewsEnabled && savedViews.length > 0 && (
         <div
           className="navigator-saved-views-strip"
           data-testid="navigator-saved-views-strip"

@@ -5,6 +5,7 @@ import type { ProjectCycle, ProjectModule } from './railApi';
 export interface DatesCycleModulesRowsProps {
   issue: IssueDetail;
   modulesEnabled: boolean;
+  cyclesEnabled?: boolean | undefined;
   projectModules?: ProjectModule[] | undefined;
   projectCycles?: ProjectCycle[] | undefined;
   canEdit: boolean;
@@ -16,6 +17,7 @@ export interface DatesCycleModulesRowsProps {
 export function DatesCycleModulesRows({
   issue,
   modulesEnabled,
+  cyclesEnabled = true,
   projectModules = [],
   projectCycles = [],
   canEdit,
@@ -151,37 +153,39 @@ export function DatesCycleModulesRows({
         </div>
       ) : null}
 
-      <div className="prop-row" data-prop="cycle">
-        <label htmlFor="prop-cycle-select" className="prop-row__label">
-          Cycle
-        </label>
-        <div className="prop-row__value">
-          <select
-            id="prop-cycle-select"
-            aria-label="Cycle"
-            className="prop-row__select"
-            value={currentCycle?.id ?? rawCycleId}
-            disabled={!canEdit}
-            onChange={(e) => void handleCycleSelect(e)}
-          >
-            <option value="">None (Clear)</option>
-            {projectCycles.map((c) => {
-              const countText =
-                c.issue_count !== undefined
-                  ? ` (${String(c.completed_count ?? 0)}/${String(c.issue_count)})`
-                  : '';
-              const statusText = c.status ? ` [${c.status}]` : '';
-              return (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {statusText}
-                  {countText}
-                </option>
-              );
-            })}
-          </select>
+      {cyclesEnabled ? (
+        <div className="prop-row" data-prop="cycle">
+          <label htmlFor="prop-cycle-select" className="prop-row__label">
+            Cycle
+          </label>
+          <div className="prop-row__value">
+            <select
+              id="prop-cycle-select"
+              aria-label="Cycle"
+              className="prop-row__select"
+              value={currentCycle?.id ?? rawCycleId}
+              disabled={!canEdit}
+              onChange={(e) => void handleCycleSelect(e)}
+            >
+              <option value="">None (Clear)</option>
+              {projectCycles.map((c) => {
+                const countText =
+                  c.issue_count !== undefined
+                    ? ` (${String(c.completed_count ?? 0)}/${String(c.issue_count)})`
+                    : '';
+                const statusText = c.status ? ` [${c.status}]` : '';
+                return (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {statusText}
+                    {countText}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
         </div>
-      </div>
+      ) : null}
     </>
   );
 }

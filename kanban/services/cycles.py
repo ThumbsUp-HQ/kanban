@@ -24,6 +24,7 @@ from kanban.api.v1.schemas.cycles import (
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.features import require_project_feature
 from kanban.services.issue_keys import resolve_issue_ref
 
 if TYPE_CHECKING:
@@ -61,6 +62,12 @@ def _check_cycles_enabled(project: Project) -> None:
         )
 
 
+async def _ensure_cycles_enabled(session: AsyncSession, project: Project) -> None:
+    """Enforce both test-harness overrides and persisted workspace/project cycles feature flag."""
+    _check_cycles_enabled(project)
+    await require_project_feature(session, project, "cycles", label="Cycles")
+
+
 def _validate_dates(start_date: date | None, end_date: date | None) -> None:
     """Validate that end_date >= start_date when both are present."""
     if start_date is not None and end_date is not None and end_date < start_date:
@@ -96,7 +103,7 @@ async def _resolve_project(
         not_found()
 
     await require_capability(session, caller, project.id, required)
-    _check_cycles_enabled(project)
+    await _ensure_cycles_enabled(session, project)
     return project
 
 
@@ -233,7 +240,7 @@ async def get_cycle(
     await require_capability(session, caller, cycle.project_id, Capability.VIEW)
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     return await _serialize_cycle(session, cycle)
 
@@ -252,7 +259,7 @@ async def patch_cycle(
     await require_capability(session, caller, cycle.project_id, Capability.EDIT)
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     if cycle.status == "completed":
         raise ProblemException(
@@ -322,7 +329,7 @@ async def start_cycle(
     await require_capability(session, caller, cycle.project_id, Capability.EDIT)
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     if cycle.status != "upcoming":
         raise ProblemException(
@@ -386,7 +393,7 @@ async def complete_cycle(
     await require_capability(session, caller, cycle.project_id, Capability.EDIT)
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     if cycle.status != "active":
         raise ProblemException(
@@ -513,7 +520,7 @@ async def rollover_cycle(
     await require_capability(session, caller, cycle.project_id, Capability.EDIT)
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     if body.target_cycle_id == cycle.id:
         raise ProblemException(
@@ -611,7 +618,7 @@ async def delete_cycle(
     await require_capability(session, caller, cycle.project_id, Capability.ADMIN)
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     if cycle.status == "completed":
         raise ProblemException(
@@ -647,7 +654,7 @@ async def add_issue_to_cycle(
 
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     issue = await resolve_issue_ref(session, caller, issue_ref)
 
@@ -721,7 +728,7 @@ async def remove_issue_from_cycle(
 
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     issue = await resolve_issue_ref(session, caller, issue_ref)
 

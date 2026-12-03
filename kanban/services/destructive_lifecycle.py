@@ -397,6 +397,7 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
             detail=f"target_kind '{target_kind}' must be one of {sorted(ALLOWED_TARGET_KINDS)}",
         )
 
+    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     include_deleted = mode in ("permanent_purge", "restore")
     entity, obj, canonical_key = await _resolve_target_entity(
         session,
@@ -654,6 +655,7 @@ async def request_delete(
             detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
         )
 
+    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     include_deleted = mode == "permanent_purge"
     _entity, obj, _ = await _resolve_target_entity(
         session, caller, target_kind, target_ref, include_deleted=include_deleted
@@ -769,6 +771,7 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Confirmation token was issued to a different principal",
         )
 
+    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     include_deleted = mode == "permanent_purge"
     try:
         _, target_obj, _ = await _resolve_target_entity(
@@ -944,6 +947,7 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             )
 
         # 4b: Delete entity rows and objects spine
+        await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
         if target_kind == "issue":
             await session.execute(
                 delete(IssueComment).where(IssueComment.issue_id == target_obj.id)

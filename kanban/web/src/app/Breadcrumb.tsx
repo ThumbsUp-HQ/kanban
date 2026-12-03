@@ -22,6 +22,7 @@ import {
   type InPlaceComboboxItem,
 } from '../components/entity/useInPlaceCombobox';
 import { fetchProjectsForSwitcher } from '../components/entity/switcherApi';
+import type { ProjectEffectiveFeatures } from '../features/feature-toggles/featureToggles';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
 import './Breadcrumb.css';
@@ -32,6 +33,7 @@ export interface BreadcrumbProjectItem {
   icon_type?: EntityIconType | null | undefined;
   icon_emoji?: string | null | undefined;
   icon_url?: string | null | undefined;
+  effective_features?: Partial<ProjectEffectiveFeatures> | null | undefined;
 }
 
 export interface BreadcrumbProps {
@@ -46,6 +48,7 @@ export interface BreadcrumbProps {
   projectIconType?: EntityIconType | null | undefined;
   projectIconEmoji?: string | null | undefined;
   projectIconUrl?: string | null | undefined;
+  projectBoardEnabled?: boolean | undefined;
   projects?: readonly BreadcrumbProjectItem[] | undefined;
   projectsHasMore?: boolean | undefined;
   canCreateProject?: boolean | undefined;
@@ -69,6 +72,7 @@ export function Breadcrumb({
   projectIconType,
   projectIconEmoji,
   projectIconUrl,
+  projectBoardEnabled,
   projects,
   projectsHasMore = false,
   canCreateProject = false,
@@ -143,9 +147,15 @@ export function Breadcrumb({
 
   const handleSelectProject = useCallback(
     (item: InPlaceComboboxItem): void => {
-      void navigate(`/projects/${item.secondaryKey}/issues?layout=board`);
+      const targetProj = effectiveProjects.find((p) => p.identifier === item.secondaryKey);
+      const boardEnabled = targetProj?.effective_features?.board !== false;
+      void navigate(
+        boardEnabled
+          ? `/projects/${item.secondaryKey}/issues?layout=board`
+          : `/projects/${item.secondaryKey}/issues`,
+      );
     },
-    [navigate],
+    [effectiveProjects, navigate],
   );
 
   const handleCreateProjectClick = useCallback((): void => {
@@ -390,7 +400,13 @@ export function Breadcrumb({
                   </div>
                 ) : (
                   <Link
-                    to={`/projects/${projectKey}/issues?layout=board`}
+                    to={
+                      (projectBoardEnabled ??
+                        effectiveProjects.find((p) => p.identifier === projectKey)
+                          ?.effective_features?.board) !== false
+                        ? `/projects/${projectKey}/issues?layout=board`
+                        : `/projects/${projectKey}/issues`
+                    }
                     className="kb-breadcrumb-link kb-breadcrumb-project-link"
                     data-testid="breadcrumb-project-link"
                   >

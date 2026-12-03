@@ -261,6 +261,7 @@ async def _process_trash_purge_batch(  # noqa: C901, PLR0912, PLR0915
                 issue_key = canon_key or (f"{iss_row[2]}-{iss_row[0]}" if iss_row else str(obj_id))
                 target_proj_id = proj_id or (iss_row[1] if iss_row else None)
 
+                await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
                 await session.execute(delete(IssueComment).where(IssueComment.issue_id == obj_id))
                 await session.execute(delete(IssueAssignee).where(IssueAssignee.issue_id == obj_id))
                 await session.execute(delete(IssueLabel).where(IssueLabel.issue_id == obj_id))
@@ -332,6 +333,7 @@ async def _process_trash_purge_batch(  # noqa: C901, PLR0912, PLR0915
                 await session.execute(delete(ObjectRecord).where(ObjectRecord.id == obj_id))
 
             elif obj_type == ObjectKind.MODULE:
+                await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
                 await session.execute(delete(IssueModule).where(IssueModule.module_id == obj_id))
                 await session.execute(
                     delete(ProjectModuleDefault).where(ProjectModuleDefault.module_id == obj_id)
@@ -344,6 +346,7 @@ async def _process_trash_purge_batch(  # noqa: C901, PLR0912, PLR0915
                 await session.execute(delete(ObjectRecord).where(ObjectRecord.id == obj_id))
 
             elif obj_type == ObjectKind.PROJECT:
+                await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
                 issues_res = await session.execute(
                     select(Issue.id).where(Issue.project_id == obj_id)
                 )

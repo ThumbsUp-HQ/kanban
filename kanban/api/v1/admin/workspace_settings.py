@@ -19,9 +19,16 @@ from database.models.spine import Workspace
 from database.models.workspace_settings import WorkspaceSettings
 from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException
+from kanban.api.v1.schemas.features import WorkspaceFeatures, WorkspaceFeaturesPatch
 from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.entity_icons import build_entity_icon_url, resolve_icon_fields
+from kanban.services.features import (
+    DEFAULT_WORKSPACE_FEATURES_DICT,
+    apply_workspace_features_patch,
+    parse_workspace_features,
+    workspace_features_to_json,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,7 @@ class WorkspaceSettingsResponse(BaseModel):
     )
     report_export_enabled: bool = True
     report_export_allowed_roles: list[str] = Field(default_factory=lambda: ["ADMIN", "MEMBER"])
+    features: WorkspaceFeatures = Field(default_factory=WorkspaceFeatures)
     icon_type: Literal["letters", "emoji", "image"] = "letters"
     icon_emoji: str | None = None
     icon_url: str | None = None
@@ -80,6 +88,7 @@ class WorkspaceSettingsUpdate(BaseModel):
     issue_export_allowed_roles: list[str] | None = None
     report_export_enabled: bool | None = None
     report_export_allowed_roles: list[str] | None = None
+    features: WorkspaceFeaturesPatch | None = None
 
 
 async def require_workspace_or_server_admin(
@@ -145,6 +154,7 @@ async def _get_or_create_settings(
         issue_export_allowed_roles=["workspace_admin", "project_admin", "member"],
         report_export_enabled=True,
         report_export_allowed_roles=["ADMIN", "MEMBER"],
+        features_json=dict(DEFAULT_WORKSPACE_FEATURES_DICT),
     )
     session.add(settings)
     await session.flush()
@@ -185,6 +195,7 @@ def build_workspace_settings_response(
         report_export_allowed_roles=list(
             settings.report_export_allowed_roles or ["ADMIN", "MEMBER"]
         ),
+        features=parse_workspace_features(getattr(settings, "features_json", None)),
         icon_type=icon_type,  # type: ignore[arg-type]
         icon_emoji=icon_emoji,
         icon_url=icon_url,
@@ -318,6 +329,7 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         ),
         "report_export_enabled": settings.report_export_enabled,
         "report_export_allowed_roles": settings.report_export_allowed_roles,
+        "features": workspace_features_to_json(parse_workspace_features(settings.features_json)),
     }
 
     diff: dict[str, Any] = {}
@@ -462,6 +474,19 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         diff["report_export_allowed_roles"] = body.report_export_allowed_roles
         settings.report_export_allowed_roles = body.report_export_allowed_roles
 
+    if body.features is not None:
+        current_features = workspace_features_to_json(
+            parse_workspace_features(settings.features_json)
+        )
+        next_features = apply_workspace_features_patch(current_features, body.features)
+        if next_features != current_features:
+            diff["features"] = {
+                k: next_features[k]
+                for k in next_features
+                if next_features[k] != current_features.get(k)
+            }
+            settings.features_json = next_features
+
     if diff:
         await session.flush()
         await session.refresh(settings)
@@ -487,6 +512,9 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
             ),
             "report_export_enabled": settings.report_export_enabled,
             "report_export_allowed_roles": settings.report_export_allowed_roles,
+            "features": workspace_features_to_json(
+                parse_workspace_features(settings.features_json)
+            ),
         }
 
         await record_activity(

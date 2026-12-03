@@ -15483,6 +15483,18 @@
         "additionalProperties": false,
         "description": "Lightweight project item returned by ``GET /api/v1/projects/autocomplete``.",
         "properties": {
+          "effective_features": {
+            "$ref": "#/components/schemas/ProjectEffectiveFeatures",
+            "description": "Computed effective project features without N+1 fetches"
+          },
+          "feature_overrides": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Explicit per-project feature overrides (absent keys inherit workspace)",
+            "title": "Feature Overrides",
+            "type": "object"
+          },
           "icon_emoji": {
             "anyOf": [
               {
@@ -15533,6 +15545,12 @@
             "default": false,
             "description": "Whether the caller holds ADMIN capability on this project",
             "title": "Is Project Admin",
+            "type": "boolean"
+          },
+          "modules_enabled": {
+            "default": true,
+            "description": "Effective modules feature state for quick navigation filtering",
+            "title": "Modules Enabled",
             "type": "boolean"
           },
           "name": {
@@ -15616,6 +15634,16 @@
             "maxLength": 524288,
             "title": "Description Markdown",
             "type": "string"
+          },
+          "feature_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectFeatureOverridesPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "identifier": {
             "pattern": "^[A-Z][A-Z0-9]{1,9}$",
@@ -15728,6 +15756,17 @@
             "title": "Description Markdown",
             "type": "string"
           },
+          "feature_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectFeatureOverridesPatch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-project feature overrides (`null` inherits workspace default)"
+          },
           "icon_emoji": {
             "anyOf": [
               {
@@ -15793,6 +15832,211 @@
           "name"
         ],
         "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectEffectiveFeatures": {
+        "additionalProperties": false,
+        "description": "Computed effective feature flags for a project (override ?? workspace default).",
+        "properties": {
+          "analytics": {
+            "default": true,
+            "description": "Whether Flow Analytics are enabled",
+            "title": "Analytics",
+            "type": "boolean"
+          },
+          "board": {
+            "default": true,
+            "description": "Whether Kanban Board layout is enabled",
+            "title": "Board",
+            "type": "boolean"
+          },
+          "calendar": {
+            "default": true,
+            "description": "Whether Calendar layout is enabled",
+            "title": "Calendar",
+            "type": "boolean"
+          },
+          "cycles": {
+            "default": true,
+            "description": "Whether Cycles planning is enabled",
+            "title": "Cycles",
+            "type": "boolean"
+          },
+          "issues": {
+            "const": true,
+            "default": true,
+            "description": "Core Work Items (Issues) feature - always enabled",
+            "title": "Issues",
+            "type": "boolean"
+          },
+          "modules": {
+            "default": true,
+            "description": "Whether Modules grouping is enabled",
+            "title": "Modules",
+            "type": "boolean"
+          },
+          "project_docs": {
+            "default": true,
+            "description": "Whether Project Docs are enabled",
+            "title": "Project Docs",
+            "type": "boolean"
+          },
+          "project_stickies": {
+            "default": true,
+            "description": "Whether Project Stickies are enabled",
+            "title": "Project Stickies",
+            "type": "boolean"
+          },
+          "saved_views": {
+            "default": true,
+            "description": "Whether Saved Views are enabled",
+            "title": "Saved Views",
+            "type": "boolean"
+          },
+          "table": {
+            "default": true,
+            "description": "Whether Table layout is enabled",
+            "title": "Table",
+            "type": "boolean"
+          },
+          "timeline": {
+            "default": true,
+            "description": "Whether Timeline layout is enabled",
+            "title": "Timeline",
+            "type": "boolean"
+          }
+        },
+        "title": "ProjectEffectiveFeatures",
+        "type": "object"
+      },
+      "ProjectFeatureOverridesPatch": {
+        "additionalProperties": false,
+        "description": "Per-project feature override update payload (`null` clears override to inherit workspace).",
+        "properties": {
+          "analytics": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analytics"
+          },
+          "board": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar"
+          },
+          "cycles": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycles"
+          },
+          "issues": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Core Work Items (Issues) feature - rejects false with 422",
+            "title": "Issues"
+          },
+          "modules": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modules"
+          },
+          "project_docs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Docs"
+          },
+          "project_stickies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Stickies"
+          },
+          "saved_views": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Views"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "timeline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeline"
+          }
+        },
+        "title": "ProjectFeatureOverridesPatch",
         "type": "object"
       },
       "ProjectFlowMetricsResponse": {
@@ -16020,6 +16264,17 @@
             "description": "Updated project description in canonical Markdown",
             "title": "Description Markdown"
           },
+          "feature_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectFeatureOverridesPatch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-project feature overrides (`true`/`false`, or `null` to inherit)"
+          },
           "icon_emoji": {
             "anyOf": [
               {
@@ -16155,6 +16410,18 @@
             "description": "Project description in canonical Markdown",
             "title": "Description Markdown",
             "type": "string"
+          },
+          "effective_features": {
+            "$ref": "#/components/schemas/ProjectEffectiveFeatures",
+            "description": "Computed effective project features (override ?? workspace default)"
+          },
+          "feature_overrides": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Explicit per-project feature overrides (absent keys inherit workspace)",
+            "title": "Feature Overrides",
+            "type": "object"
           },
           "icon_emoji": {
             "anyOf": [
@@ -24746,10 +25013,269 @@
         "title": "WorkloadPolicyUpdateRequest",
         "type": "object"
       },
+      "WorkspaceFeatures": {
+        "additionalProperties": false,
+        "description": "Canonical workspace feature toggle map (3 workspace tools + 10 project defaults).",
+        "properties": {
+          "analytics": {
+            "default": true,
+            "description": "Default enablement for Project Flow Analytics",
+            "title": "Analytics",
+            "type": "boolean"
+          },
+          "board": {
+            "default": true,
+            "description": "Default enablement for Project Kanban Board",
+            "title": "Board",
+            "type": "boolean"
+          },
+          "calendar": {
+            "default": true,
+            "description": "Default enablement for Project Calendar layout",
+            "title": "Calendar",
+            "type": "boolean"
+          },
+          "cycles": {
+            "default": true,
+            "description": "Default enablement for Project Cycles",
+            "title": "Cycles",
+            "type": "boolean"
+          },
+          "drafts": {
+            "default": true,
+            "description": "Enable Workspace Drafts view",
+            "title": "Drafts",
+            "type": "boolean"
+          },
+          "issues": {
+            "const": true,
+            "default": true,
+            "description": "Core Work Items (Issues) feature - always enabled",
+            "title": "Issues",
+            "type": "boolean"
+          },
+          "modules": {
+            "default": true,
+            "description": "Default enablement for Project Modules",
+            "title": "Modules",
+            "type": "boolean"
+          },
+          "project_docs": {
+            "default": true,
+            "description": "Default enablement for Project Docs",
+            "title": "Project Docs",
+            "type": "boolean"
+          },
+          "project_stickies": {
+            "default": true,
+            "description": "Default enablement for Project Stickies",
+            "title": "Project Stickies",
+            "type": "boolean"
+          },
+          "saved_views": {
+            "default": true,
+            "description": "Default enablement for Project Saved Views",
+            "title": "Saved Views",
+            "type": "boolean"
+          },
+          "table": {
+            "default": true,
+            "description": "Default enablement for Project Table layout",
+            "title": "Table",
+            "type": "boolean"
+          },
+          "timeline": {
+            "default": true,
+            "description": "Default enablement for Project Timeline layout",
+            "title": "Timeline",
+            "type": "boolean"
+          },
+          "workspace_stickies": {
+            "default": true,
+            "description": "Enable Workspace Stickies board",
+            "title": "Workspace Stickies",
+            "type": "boolean"
+          },
+          "workspace_wiki": {
+            "default": true,
+            "description": "Enable Workspace Wiki documentation",
+            "title": "Workspace Wiki",
+            "type": "boolean"
+          }
+        },
+        "title": "WorkspaceFeatures",
+        "type": "object"
+      },
+      "WorkspaceFeaturesPatch": {
+        "additionalProperties": false,
+        "description": "Partial update payload for workspace feature toggles.",
+        "properties": {
+          "analytics": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analytics"
+          },
+          "board": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar"
+          },
+          "cycles": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycles"
+          },
+          "drafts": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafts"
+          },
+          "issues": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Core Work Items (Issues) feature - rejects false with 422",
+            "title": "Issues"
+          },
+          "modules": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modules"
+          },
+          "project_docs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Docs"
+          },
+          "project_stickies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Stickies"
+          },
+          "saved_views": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Views"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "timeline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeline"
+          },
+          "workspace_stickies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Stickies"
+          },
+          "workspace_wiki": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Wiki"
+          }
+        },
+        "title": "WorkspaceFeaturesPatch",
+        "type": "object"
+      },
       "WorkspaceResponse": {
         "additionalProperties": false,
         "description": "Workspace metadata descriptor.",
         "properties": {
+          "features": {
+            "$ref": "#/components/schemas/WorkspaceFeatures"
+          },
           "icon_emoji": {
             "anyOf": [
               {
@@ -24904,6 +25430,9 @@
           "display_name": {
             "title": "Display Name",
             "type": "string"
+          },
+          "features": {
+            "$ref": "#/components/schemas/WorkspaceFeatures"
           },
           "icon_emoji": {
             "anyOf": [
@@ -25070,6 +25599,16 @@
               }
             ],
             "title": "Display Name"
+          },
+          "features": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceFeaturesPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "icon_emoji": {
             "anyOf": [
@@ -25263,9 +25802,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2528",
-    "x-build-commit": "9e071e199b1a",
-    "x-openapi-bundle-hash": "298ac7b814fef4c809770baf1e0bffb71ea334a5ecd9918b5a66af6c8f7f0157"
+    "version": "0.2.2552",
+    "x-build-commit": "100f541c0506",
+    "x-openapi-bundle-hash": "a07a84ea0c0292c0f4b6243fea6e76ce650e44561e00b6d0e9cd04dd3afc1400"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -46238,7 +46777,7 @@
     },
     "/api/v1/projects/{project}/approved-wasm-modules": {
       "get": {
-        "description": "List approved Wasm modules, seeding verified built-in formulas if needed.",
+        "description": "List approved Wasm modules; seeds verified built-in formulas only when AAL2 is active.",
         "operationId": "list_approved_wasm_modules_api_v1_projects__project__approved_wasm_modules_get",
         "parameters": [
           {
@@ -51258,7 +51797,7 @@
     },
     "/api/v1/workspaces/{workspace_ref}/settings": {
       "get": {
-        "description": "Retrieve workspace settings by slug or UUID.",
+        "description": "Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN.",
         "operationId": "get_workspace_settings_by_ref_api_v1_workspaces__workspace_ref__settings_get",
         "parameters": [
           {

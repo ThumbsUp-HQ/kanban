@@ -188,6 +188,16 @@ def _map_cycle_error(exc: KbMcpError) -> KbMcpError:
             ),
             cli_example='kanban-cli-admin architect_project --action=update --project="<project>"',
         )
+    if code_str == "FEATURE_DISABLED":
+        return KbMcpError(
+            McpErrorCode.FEATURE_DISABLED,
+            msg,
+            fix_hint=(
+                "This feature is disabled in workspace or project settings. "
+                "Re-enable it via configure_workspace or architect_project."
+            ),
+            cli_example='kanban-cli-admin architect_project --action=get --project="<project>"',
+        )
     if code_str == "NOT_FOUND":
         return KbMcpError(
             McpErrorCode.NOT_FOUND,

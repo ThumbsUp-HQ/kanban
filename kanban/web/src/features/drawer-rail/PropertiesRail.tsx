@@ -29,6 +29,7 @@ import { DatesCycleModulesRows } from './DatesCycleModulesRows';
 import { ParentLabelsRows } from './ParentLabelsRows';
 import { CustomFieldsRailSection } from '../custom-fields/CustomFieldsRailSection';
 import { canModifyIssueField, hasIssuePermission } from '../drawer/permissions';
+import { useProjectRouteContext } from '../../app/ProjectRouteContext';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import './PropertiesRail.css';
 
@@ -79,8 +80,19 @@ export function PropertiesRail({
   const canEditCustomFields =
     canModifyIssueField(currentIssue, 'custom_fields') && canEdit && !isIssueEditLocked;
 
+  const routeCtx = useProjectRouteContext();
   const modulesEnabled =
-    (metadata?.modules_enabled ?? initialMetadata?.modules_enabled) !== false;
+    (metadata?.effective_features?.modules ??
+      metadata?.modules_enabled ??
+      initialMetadata?.effective_features?.modules ??
+      initialMetadata?.modules_enabled ??
+      (routeCtx.projectKey === projectKey ? routeCtx.effectiveFeatures?.modules : undefined)) !==
+    false;
+  const cyclesEnabled =
+    (metadata?.effective_features?.cycles ??
+      initialMetadata?.effective_features?.cycles ??
+      (routeCtx.projectKey === projectKey ? routeCtx.effectiveFeatures?.cycles : undefined)) !==
+    false;
 
   const customFieldsObj = currentIssue.custom_fields as Record<string, unknown> | undefined;
   const customFieldsCount = customFieldsObj
@@ -134,11 +146,15 @@ export function PropertiesRail({
         }
       }
 
+      const shouldLoadCycles =
+        (resolvedMeta?.effective_features?.cycles ??
+          (routeCtx.projectKey === projectKey ? routeCtx.effectiveFeatures?.cycles : undefined)) !==
+        false;
       try {
         const [prios, lbls, cycs] = await Promise.all([
           fetchProjectPriorities(projectKey).catch(() => []),
           fetchProjectLabels(projectKey).catch(() => []),
-          fetchProjectCycles(projectKey).catch(() => []),
+          shouldLoadCycles ? fetchProjectCycles(projectKey).catch(() => []) : Promise.resolve([]),
         ]);
         if (isMounted) {
           if (prios.length > 0) setPriorities(prios);
@@ -149,7 +165,8 @@ export function PropertiesRail({
         // Ignore in tests
       }
 
-      const shouldLoadModules = resolvedMeta?.modules_enabled === true;
+      const shouldLoadModules =
+        (resolvedMeta?.effective_features?.modules ?? resolvedMeta?.modules_enabled) === true;
       if (shouldLoadModules) {
         try {
           const mods = await fetchProjectModules(projectKey);
@@ -164,7 +181,7 @@ export function PropertiesRail({
     return () => {
       isMounted = false;
     };
-  }, [projectKey, initialMetadata]);
+  }, [projectKey, initialMetadata, routeCtx.projectKey, routeCtx.effectiveFeatures?.cycles]);
 
   const updateLocalIssue = (patch: Partial<IssueDetail>): void => {
     setCurrentIssue((prev) => {
@@ -328,6 +345,7 @@ export function PropertiesRail({
       <DatesCycleModulesRows
         issue={currentIssue}
         modulesEnabled={modulesEnabled}
+        cyclesEnabled={cyclesEnabled}
         projectModules={modules}
         projectCycles={cycles}
         canEdit={canEditDatesCycles}

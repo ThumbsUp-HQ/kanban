@@ -12,6 +12,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from kanban.api.v1.schemas.features import (
+    ProjectEffectiveFeatures,
+    ProjectFeatureOverridesPatch,
+)
 from kanban.security.access_manifest import AccessManifest  # noqa: TC001  # Pydantic runtime type
 
 IDENTIFIER_PATTERN = r"^[A-Z][A-Z0-9]{1,9}$"
@@ -35,6 +39,10 @@ class ProjectCreate(BaseModel):
     )
     modules_enabled: bool = Field(
         default=False, description="Whether sub-project modules feature is enabled"
+    )
+    feature_overrides: ProjectFeatureOverridesPatch | None = Field(
+        default=None,
+        description="Optional per-project feature overrides (`null` inherits workspace default)",
     )
     skip_loaded_sequence_numbers: bool | None = Field(
         default=None,
@@ -79,6 +87,10 @@ class ProjectPatch(BaseModel):
     )
     modules_enabled: bool | None = Field(
         default=None, description="Updated modules feature enablement toggle"
+    )
+    feature_overrides: ProjectFeatureOverridesPatch | None = Field(
+        default=None,
+        description="Per-project feature overrides (`true`/`false`, or `null` to inherit)",
     )
     skip_loaded_sequence_numbers: bool | None = Field(
         default=None, description="Updated skip loaded sequence numbers toggle"
@@ -132,6 +144,14 @@ class ProjectResponse(BaseModel):
     name: str = Field(description="Project human-readable display name")
     description_markdown: str = Field(description="Project description in canonical Markdown")
     modules_enabled: bool = Field(description="Whether the modules feature is enabled")
+    feature_overrides: dict[str, bool] = Field(
+        default_factory=dict,
+        description="Explicit per-project feature overrides (absent keys inherit workspace)",
+    )
+    effective_features: ProjectEffectiveFeatures = Field(
+        default_factory=ProjectEffectiveFeatures,
+        description="Computed effective project features (override ?? workspace default)",
+    )
     skip_loaded_sequence_numbers: bool = Field(
         description="Whether culturally loaded sequence numbers are skipped"
     )
@@ -250,6 +270,18 @@ class ProjectAutocompleteItem(BaseModel):
     is_project_admin: bool = Field(
         default=False,
         description="Whether the caller holds ADMIN capability on this project",
+    )
+    modules_enabled: bool = Field(
+        default=True,
+        description="Effective modules feature state for quick navigation filtering",
+    )
+    feature_overrides: dict[str, bool] = Field(
+        default_factory=dict,
+        description="Explicit per-project feature overrides (absent keys inherit workspace)",
+    )
+    effective_features: ProjectEffectiveFeatures = Field(
+        default_factory=ProjectEffectiveFeatures,
+        description="Computed effective project features without N+1 fetches",
     )
 
 

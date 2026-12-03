@@ -41,6 +41,7 @@ from kanban.security.permissions import (
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.features import require_project_feature, require_workspace_feature
 from kanban.services.lexorank import midpoint_rank
 from kanban.services.markdown_outline import extract_markdown_outline
 
@@ -264,6 +265,54 @@ async def _auto_create_root_doc(
     return uuid.UUID(str(new_doc_id))
 
 
+async def _ensure_doc_scope_feature(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID | None,
+) -> None:
+    """Enforce workspace_wiki (project_id=None) or project_docs (project_id!=None)."""
+    if project_id is None:
+        await require_workspace_feature(
+            session, workspace_id, "workspace_wiki", label="Workspace wiki"
+        )
+        return
+    project = await session.get(Project, project_id)
+    if project is not None:
+        await require_project_feature(session, project, "project_docs", label="Project docs")
+
+
+async def _ensure_doc_feature_by_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    doc_id: uuid.UUID,
+) -> None:
+    """Enforce feature toggle for an existing document UUID."""
+    row = (
+        await session.execute(
+            select(Doc.project_id).where(Doc.id == doc_id, Doc.workspace_id == workspace_id)
+        )
+    ).first()
+    if row is not None:
+        await _ensure_doc_scope_feature(session, workspace_id, row[0])
+
+
+async def _ensure_page_feature_by_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    page_id: uuid.UUID,
+) -> None:
+    """Enforce feature toggle for an existing page UUID via its parent Doc."""
+    row = (
+        await session.execute(
+            select(Doc.project_id)
+            .join(Page, Page.doc_id == Doc.id)
+            .where(Page.id == page_id, Page.workspace_id == workspace_id)
+        )
+    ).first()
+    if row is not None:
+        await _ensure_doc_scope_feature(session, workspace_id, row[0])
+
+
 async def _resolve_doc_id(  # noqa: RET503
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -333,6 +382,7 @@ async def _resolve_doc_id(  # noqa: RET503
             proj_id = p_row
 
     if proj_id is not None:
+        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
         existing_doc = (
             (
                 await session.execute(
@@ -586,8 +636,12 @@ async def list_docs(
     if project_id is not None:
         # Require VIEW capability on project
         await require_capability(session, caller, project_id, Capability.VIEW)
+        await _ensure_doc_scope_feature(session, caller.workspace_id, project_id)
         stmt = stmt.where(Doc.project_id == project_id)
     else:
+        await require_workspace_feature(
+            session, caller.workspace_id, "workspace_wiki", label="Workspace wiki"
+        )
         stmt = stmt.where(Doc.project_id.is_(None))
 
     stmt = stmt.order_by(Doc.title.asc(), Doc.id.asc())
@@ -623,8 +677,12 @@ async def create_doc(
 
     if body.project_id is not None:
         await require_capability(session, caller, body.project_id, Capability.EDIT)
+        await _ensure_doc_scope_feature(session, caller.workspace_id, body.project_id)
     else:
         await _require_workspace_doc_write(session, caller)
+        await require_workspace_feature(
+            session, caller.workspace_id, "workspace_wiki", label="Workspace wiki"
+        )
 
     base_slug = _to_slug(clean_title, "doc")
     canonical_key = await _allocate_unique_canonical_key(
@@ -720,6 +778,7 @@ async def get_doc(
         session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
     )
     caps = await require_capability(session, caller, doc_id, Capability.VIEW)
+    await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
 
     doc = (
         await session.execute(
@@ -790,6 +849,7 @@ async def update_doc(
         session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
     )
     await require_capability(session, caller, doc_id, Capability.EDIT)
+    await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
 
     doc_row = (
         await session.execute(
@@ -852,6 +912,7 @@ async def delete_doc(
         session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
     )
     await require_capability(session, caller, doc_id, Capability.DELETE)
+    await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
 
     # Soft trash doc in objects
     await session.execute(
@@ -887,6 +948,7 @@ async def get_doc_tree(
         session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
     )
     await require_capability(session, caller, doc_id, Capability.VIEW)
+    await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
 
     rows = (
         await session.execute(
@@ -910,6 +972,9 @@ async def create_workspace_page(
     workspace-level write guard. Fails closed with 403 for non-writers.
     """
     await _require_workspace_doc_write(session, caller)
+    await require_workspace_feature(
+        session, caller.workspace_id, "workspace_wiki", label="Workspace wiki"
+    )
     root_id = (
         (
             await session.execute(
@@ -948,6 +1013,9 @@ async def get_workspace_docs_tree(
     Single page query joined to live workspace docs; per-page VIEW filtering and
     restricted-ancestor masking follow get_doc_tree.
     """
+    await require_workspace_feature(
+        session, caller.workspace_id, "workspace_wiki", label="Workspace wiki"
+    )
     doc_obj = aliased(ObjectRecord)
     rows = (
         await session.execute(
@@ -1161,6 +1229,7 @@ async def create_page(
         session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
     )
     await require_capability(session, caller, doc_id, Capability.EDIT)
+    await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
     await _validate_parent_page(session, caller, body.parent_page_id, doc_id)
 
     clean_title = _clean_title(body.title)
@@ -1255,6 +1324,7 @@ async def get_page(
     """Retrieve full page detail, breadcrumbs, outline, and access metadata."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     caps = await require_capability(session, caller, page_id, Capability.VIEW)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     page_row = (
         await session.execute(
@@ -1380,6 +1450,7 @@ async def update_page(
     """Update page title or body markdown under optimistic concurrency."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     await require_capability(session, caller, page_id, Capability.EDIT)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     page_row = (
         await session.execute(
@@ -1441,6 +1512,7 @@ async def move_page(
     """Move a page to a new parent or re-order among siblings."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     await require_capability(session, caller, page_id, Capability.EDIT)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     page_row = (
         await session.execute(
@@ -1506,6 +1578,7 @@ async def delete_page(
     """Soft-trash page and all its hierarchical descendants."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     await require_capability(session, caller, page_id, Capability.DELETE)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     page_row = (
         await session.execute(
@@ -1547,6 +1620,7 @@ async def list_page_versions(
     """List historical version snapshots of a page."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     await require_capability(session, caller, page_id, Capability.VIEW)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     stmt = select(PageVersion).where(
         PageVersion.page_id == page_id,
@@ -1581,6 +1655,7 @@ async def get_page_version(
     """Retrieve a single historical version snapshot of a page."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     await require_capability(session, caller, page_id, Capability.VIEW)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     version_row = (
         await session.execute(
@@ -1616,6 +1691,7 @@ async def restore_page_version(
     """Restore historical version content into the current page under If-Match concurrency."""
     page_id = await _resolve_page_id(session, caller.workspace_id, page_ref)
     await require_capability(session, caller, page_id, Capability.EDIT)
+    await _ensure_page_feature_by_id(session, caller.workspace_id, page_id)
 
     page_row = (
         await session.execute(

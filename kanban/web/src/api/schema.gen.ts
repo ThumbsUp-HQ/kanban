@@ -5001,7 +5001,7 @@ export interface paths {
         };
         /**
          * List approved WebAssembly modules for project/workspace
-         * @description List approved Wasm modules, seeding verified built-in formulas if needed.
+         * @description List approved Wasm modules; seeds verified built-in formulas only when AAL2 is active.
          */
         get: operations["list_approved_wasm_modules_api_v1_projects__project__approved_wasm_modules_get"];
         put?: never;
@@ -6235,7 +6235,7 @@ export interface paths {
         };
         /**
          * Get workspace settings by workspace slug or ID
-         * @description Retrieve workspace settings by slug or UUID.
+         * @description Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN.
          */
         get: operations["get_workspace_settings_by_ref_api_v1_workspaces__workspace_ref__settings_get"];
         put?: never;
@@ -13769,6 +13769,15 @@ export interface components {
          * @description Lightweight project item returned by ``GET /api/v1/projects/autocomplete``.
          */
         ProjectAutocompleteItem: {
+            /** @description Computed effective project features without N+1 fetches */
+            effective_features?: components["schemas"]["ProjectEffectiveFeatures"];
+            /**
+             * Feature Overrides
+             * @description Explicit per-project feature overrides (absent keys inherit workspace)
+             */
+            feature_overrides?: {
+                [key: string]: boolean;
+            };
             /**
              * Icon Emoji
              * @description Single grapheme emoji when icon_type is 'emoji'
@@ -13803,6 +13812,12 @@ export interface components {
              * @default false
              */
             is_project_admin: boolean;
+            /**
+             * Modules Enabled
+             * @description Effective modules feature state for quick navigation filtering
+             * @default true
+             */
+            modules_enabled: boolean;
             /**
              * Name
              * @description Project human-readable display name
@@ -13850,6 +13865,7 @@ export interface components {
              * @default
              */
             description_markdown: string;
+            feature_overrides?: components["schemas"]["ProjectFeatureOverridesPatch"] | null;
             /** Identifier */
             identifier: string;
             /** Labels */
@@ -13899,6 +13915,8 @@ export interface components {
              * @default
              */
             description_markdown: string;
+            /** @description Optional per-project feature overrides (`null` inherits workspace default) */
+            feature_overrides?: components["schemas"]["ProjectFeatureOverridesPatch"] | null;
             /**
              * Icon Emoji
              * @description Single grapheme emoji when icon_type is 'emoji'
@@ -13930,6 +13948,110 @@ export interface components {
              * @description Whether to skip culturally loaded sequence numbers (defaults to workspace setting if omitted)
              */
             skip_loaded_sequence_numbers?: boolean | null;
+        };
+        /**
+         * ProjectEffectiveFeatures
+         * @description Computed effective feature flags for a project (override ?? workspace default).
+         */
+        ProjectEffectiveFeatures: {
+            /**
+             * Analytics
+             * @description Whether Flow Analytics are enabled
+             * @default true
+             */
+            analytics: boolean;
+            /**
+             * Board
+             * @description Whether Kanban Board layout is enabled
+             * @default true
+             */
+            board: boolean;
+            /**
+             * Calendar
+             * @description Whether Calendar layout is enabled
+             * @default true
+             */
+            calendar: boolean;
+            /**
+             * Cycles
+             * @description Whether Cycles planning is enabled
+             * @default true
+             */
+            cycles: boolean;
+            /**
+             * Issues
+             * @description Core Work Items (Issues) feature - always enabled
+             * @default true
+             * @constant
+             */
+            issues: true;
+            /**
+             * Modules
+             * @description Whether Modules grouping is enabled
+             * @default true
+             */
+            modules: boolean;
+            /**
+             * Project Docs
+             * @description Whether Project Docs are enabled
+             * @default true
+             */
+            project_docs: boolean;
+            /**
+             * Project Stickies
+             * @description Whether Project Stickies are enabled
+             * @default true
+             */
+            project_stickies: boolean;
+            /**
+             * Saved Views
+             * @description Whether Saved Views are enabled
+             * @default true
+             */
+            saved_views: boolean;
+            /**
+             * Table
+             * @description Whether Table layout is enabled
+             * @default true
+             */
+            table: boolean;
+            /**
+             * Timeline
+             * @description Whether Timeline layout is enabled
+             * @default true
+             */
+            timeline: boolean;
+        };
+        /**
+         * ProjectFeatureOverridesPatch
+         * @description Per-project feature override update payload (`null` clears override to inherit workspace).
+         */
+        ProjectFeatureOverridesPatch: {
+            /** Analytics */
+            analytics?: boolean | null;
+            /** Board */
+            board?: boolean | null;
+            /** Calendar */
+            calendar?: boolean | null;
+            /** Cycles */
+            cycles?: boolean | null;
+            /**
+             * Issues
+             * @description Core Work Items (Issues) feature - rejects false with 422
+             */
+            issues?: boolean | null;
+            /** Modules */
+            modules?: boolean | null;
+            /** Project Docs */
+            project_docs?: boolean | null;
+            /** Project Stickies */
+            project_stickies?: boolean | null;
+            /** Saved Views */
+            saved_views?: boolean | null;
+            /** Table */
+            table?: boolean | null;
+            /** Timeline */
+            timeline?: boolean | null;
         };
         /**
          * ProjectFlowMetricsResponse
@@ -14055,6 +14177,8 @@ export interface components {
              * @description Updated project description in canonical Markdown
              */
             description_markdown?: string | null;
+            /** @description Per-project feature overrides (`true`/`false`, or `null` to inherit) */
+            feature_overrides?: components["schemas"]["ProjectFeatureOverridesPatch"] | null;
             /**
              * Icon Emoji
              * @description Updated single grapheme emoji when icon_type is 'emoji'
@@ -14118,6 +14242,15 @@ export interface components {
              * @description Project description in canonical Markdown
              */
             description_markdown: string;
+            /** @description Computed effective project features (override ?? workspace default) */
+            effective_features?: components["schemas"]["ProjectEffectiveFeatures"];
+            /**
+             * Feature Overrides
+             * @description Explicit per-project feature overrides (absent keys inherit workspace)
+             */
+            feature_overrides?: {
+                [key: string]: boolean;
+            };
             /**
              * Icon Emoji
              * @description Single grapheme emoji when icon_type is 'emoji'
@@ -17858,10 +17991,139 @@ export interface components {
             surface?: ("agent" | "docs") | null;
         };
         /**
+         * WorkspaceFeatures
+         * @description Canonical workspace feature toggle map (3 workspace tools + 10 project defaults).
+         */
+        WorkspaceFeatures: {
+            /**
+             * Analytics
+             * @description Default enablement for Project Flow Analytics
+             * @default true
+             */
+            analytics: boolean;
+            /**
+             * Board
+             * @description Default enablement for Project Kanban Board
+             * @default true
+             */
+            board: boolean;
+            /**
+             * Calendar
+             * @description Default enablement for Project Calendar layout
+             * @default true
+             */
+            calendar: boolean;
+            /**
+             * Cycles
+             * @description Default enablement for Project Cycles
+             * @default true
+             */
+            cycles: boolean;
+            /**
+             * Drafts
+             * @description Enable Workspace Drafts view
+             * @default true
+             */
+            drafts: boolean;
+            /**
+             * Issues
+             * @description Core Work Items (Issues) feature - always enabled
+             * @default true
+             * @constant
+             */
+            issues: true;
+            /**
+             * Modules
+             * @description Default enablement for Project Modules
+             * @default true
+             */
+            modules: boolean;
+            /**
+             * Project Docs
+             * @description Default enablement for Project Docs
+             * @default true
+             */
+            project_docs: boolean;
+            /**
+             * Project Stickies
+             * @description Default enablement for Project Stickies
+             * @default true
+             */
+            project_stickies: boolean;
+            /**
+             * Saved Views
+             * @description Default enablement for Project Saved Views
+             * @default true
+             */
+            saved_views: boolean;
+            /**
+             * Table
+             * @description Default enablement for Project Table layout
+             * @default true
+             */
+            table: boolean;
+            /**
+             * Timeline
+             * @description Default enablement for Project Timeline layout
+             * @default true
+             */
+            timeline: boolean;
+            /**
+             * Workspace Stickies
+             * @description Enable Workspace Stickies board
+             * @default true
+             */
+            workspace_stickies: boolean;
+            /**
+             * Workspace Wiki
+             * @description Enable Workspace Wiki documentation
+             * @default true
+             */
+            workspace_wiki: boolean;
+        };
+        /**
+         * WorkspaceFeaturesPatch
+         * @description Partial update payload for workspace feature toggles.
+         */
+        WorkspaceFeaturesPatch: {
+            /** Analytics */
+            analytics?: boolean | null;
+            /** Board */
+            board?: boolean | null;
+            /** Calendar */
+            calendar?: boolean | null;
+            /** Cycles */
+            cycles?: boolean | null;
+            /** Drafts */
+            drafts?: boolean | null;
+            /**
+             * Issues
+             * @description Core Work Items (Issues) feature - rejects false with 422
+             */
+            issues?: boolean | null;
+            /** Modules */
+            modules?: boolean | null;
+            /** Project Docs */
+            project_docs?: boolean | null;
+            /** Project Stickies */
+            project_stickies?: boolean | null;
+            /** Saved Views */
+            saved_views?: boolean | null;
+            /** Table */
+            table?: boolean | null;
+            /** Timeline */
+            timeline?: boolean | null;
+            /** Workspace Stickies */
+            workspace_stickies?: boolean | null;
+            /** Workspace Wiki */
+            workspace_wiki?: boolean | null;
+        };
+        /**
          * WorkspaceResponse
          * @description Workspace metadata descriptor.
          */
         WorkspaceResponse: {
+            features?: components["schemas"]["WorkspaceFeatures"];
             /** Icon Emoji */
             icon_emoji?: string | null;
             /**
@@ -17932,6 +18194,7 @@ export interface components {
             default_skip_loaded_sequence_numbers: boolean;
             /** Display Name */
             display_name: string;
+            features?: components["schemas"]["WorkspaceFeatures"];
             /** Icon Emoji */
             icon_emoji?: string | null;
             /**
@@ -18003,6 +18266,7 @@ export interface components {
             default_skip_loaded_sequence_numbers?: boolean | null;
             /** Display Name */
             display_name?: string | null;
+            features?: components["schemas"]["WorkspaceFeaturesPatch"] | null;
             /** Icon Emoji */
             icon_emoji?: string | null;
             /** Icon Type */

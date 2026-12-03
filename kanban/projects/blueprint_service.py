@@ -35,6 +35,7 @@ from database.models import (
     WorkflowState,
 )
 from kanban.api.problems import ProblemException
+from kanban.api.v1.schemas.features import ProjectFeatureOverridesPatch
 from kanban.api.v1.schemas.project_config import (
     EXCLUSIVE_GROUP_PATTERN,
     HEX_COLOR_PATTERN,
@@ -43,6 +44,12 @@ from kanban.api.v1.schemas.project_config import (
 from kanban.content.icon_validator import validate_custom_emoji
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.features import (
+    apply_project_overrides_patch,
+    compute_effective_project_features,
+    get_workspace_features,
+    normalize_project_overrides,
+)
 from kanban.services.projects import (
     _require_project_creator,
     get_project_or_404,
@@ -142,6 +149,7 @@ class ProjectBlueprint(BaseModel):
     priorities: list[BlueprintPriority] = Field(default_factory=list, max_length=MAX_PRIORITIES)
     labels: list[BlueprintLabel] = Field(default_factory=list, max_length=MAX_LABELS)
     modules_enabled: bool = False
+    feature_overrides: ProjectFeatureOverridesPatch | None = None
     modules: list[BlueprintModule] = Field(default_factory=list, max_length=MAX_MODULES)
     default_modules: list[str] = Field(default_factory=list)
     auto_archive_days: int | None = Field(default=None, ge=1, le=365)
@@ -243,6 +251,11 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
         if blueprint.modules_enabled:
             changes["modules_enabled"] = {"from": False, "to": True}
 
+        if blueprint.feature_overrides is not None:
+            bp_ov = apply_project_overrides_patch({}, blueprint.feature_overrides)
+            if bp_ov:
+                changes["feature_overrides"] = {"create": bp_ov}
+
         if blueprint.modules:
             changes["modules"] = {"create": [m.name for m in blueprint.modules]}
 
@@ -276,6 +289,12 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
             "from": project.modules_enabled,
             "to": blueprint.modules_enabled,
         }
+
+    if blueprint.feature_overrides is not None:
+        curr_ov = normalize_project_overrides(project.feature_overrides_json)
+        next_ov = apply_project_overrides_patch(curr_ov, blueprint.feature_overrides)
+        if next_ov != curr_ov:
+            changes["feature_overrides"] = {"from": curr_ov, "to": next_ov}
 
     # 2. Workflow states
     states_stmt = (
@@ -528,13 +547,21 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
                 )
             ).scalar_one()
 
+            ws_features = await get_workspace_features(session, caller.workspace_id)
+            init_ov = (
+                apply_project_overrides_patch({}, blueprint.feature_overrides)
+                if blueprint.feature_overrides is not None
+                else {}
+            )
+            init_mod = init_ov.get("modules", blueprint.modules_enabled)
             project = Project(
                 id=project_id,
                 workspace_id=caller.workspace_id,
                 identifier=blueprint.identifier,
                 name=blueprint.name,
                 description_markdown=blueprint.description_markdown,
-                modules_enabled=blueprint.modules_enabled,
+                modules_enabled=init_mod,
+                feature_overrides_json=init_ov,
                 auto_archive_days=blueprint.auto_archive_days,
             )
             session.add(project)
@@ -553,7 +580,20 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
             project_id = project.id
             project.name = blueprint.name
             project.description_markdown = blueprint.description_markdown
-            project.modules_enabled = blueprint.modules_enabled
+            if blueprint.feature_overrides is not None:
+                ws_features = await get_workspace_features(session, project.workspace_id)
+                next_ov = apply_project_overrides_patch(
+                    project.feature_overrides_json, blueprint.feature_overrides
+                )
+                project.feature_overrides_json = next_ov
+                project.modules_enabled = compute_effective_project_features(
+                    ws_features, next_ov
+                ).modules
+            else:
+                project.modules_enabled = blueprint.modules_enabled
+                curr_ov = normalize_project_overrides(project.feature_overrides_json)
+                curr_ov["modules"] = blueprint.modules_enabled
+                project.feature_overrides_json = curr_ov
             project.auto_archive_days = blueprint.auto_archive_days
             await session.flush()
 
@@ -887,6 +927,7 @@ async def get_blueprint(
     )
     default_modules = list((await session.execute(def_mod_q)).scalars().all())
 
+    ov_dict = normalize_project_overrides(project.feature_overrides_json)
     return ProjectBlueprint(
         identifier=project.identifier,
         name=project.name,
@@ -896,6 +937,7 @@ async def get_blueprint(
         priorities=blueprint_priorities,
         labels=blueprint_labels,
         modules_enabled=project.modules_enabled,
+        feature_overrides=ProjectFeatureOverridesPatch(**ov_dict) if ov_dict else None,
         modules=blueprint_modules,
         default_modules=default_modules,
         auto_archive_days=project.auto_archive_days,

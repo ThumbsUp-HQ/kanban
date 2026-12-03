@@ -21,6 +21,11 @@ import {
 } from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
 import type { EntityIconType } from '../components/entity/EntityAvatar';
+import {
+  DEFAULT_WORKSPACE_FEATURES,
+  normalizeWorkspaceFeatures,
+  type WorkspaceFeatures,
+} from '../features/feature-toggles/featureToggles';
 
 let fallbackClient: QueryClient | null = null;
 function getFallbackQueryClient(): QueryClient {
@@ -37,6 +42,7 @@ export interface WorkspaceListItem {
   icon_type?: EntityIconType | null | undefined;
   icon_emoji?: string | null | undefined;
   icon_url?: string | null | undefined;
+  features?: Partial<Record<string, unknown>> | null | undefined;
 }
 
 export interface ActiveProjectWorkspaceMeta {
@@ -55,6 +61,7 @@ export interface ActiveWorkspaceInfo {
   iconType: EntityIconType;
   iconEmoji: string | null;
   iconUrl: string | null;
+  features?: WorkspaceFeatures | undefined;
 }
 
 export interface UseActiveWorkspaceOptions {
@@ -70,6 +77,7 @@ export const DEFAULT_WORKSPACE_FALLBACK: ActiveWorkspaceInfo = {
   iconType: 'emoji',
   iconEmoji: '👍',
   iconUrl: null,
+  features: DEFAULT_WORKSPACE_FEATURES,
 };
 
 async function fetchWorkspaceList(signal?: AbortSignal): Promise<WorkspaceListItem[]> {
@@ -246,6 +254,7 @@ export function useActiveWorkspace(
           resolvedProjectMeta.workspace_icon_url ??
           matchedWorkspace?.icon_url ??
           null,
+        features: normalizeWorkspaceFeatures(matchedWorkspace?.features),
       };
     }
 
@@ -260,6 +269,7 @@ export function useActiveWorkspace(
         iconType: normalizeIconType(currentWorkspace.icon_type),
         iconEmoji: currentWorkspace.icon_emoji ?? null,
         iconUrl: currentWorkspace.icon_url ?? null,
+        features: normalizeWorkspaceFeatures(currentWorkspace.features),
       };
     }
 

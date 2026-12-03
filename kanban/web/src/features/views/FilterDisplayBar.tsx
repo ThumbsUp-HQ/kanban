@@ -33,6 +33,8 @@ export interface FilterDisplayBarProps {
   subGroupBy?: GroupAxis;
   onSubGroupByChange?: (subGroup: GroupAxis) => void;
   modulesEnabled?: boolean;
+  cyclesEnabled?: boolean;
+  savedViewsEnabled?: boolean;
   onSaveView?: () => void;
   onExport?: (format?: 'csv' | 'zip_csv') => void;
   onImport?: () => void;
@@ -73,6 +75,8 @@ export function FilterDisplayBar({
   subGroupBy = 'none',
   onSubGroupByChange,
   modulesEnabled = true,
+  cyclesEnabled = true,
+  savedViewsEnabled = true,
   onSaveView,
   onExport,
   onImport,
@@ -147,17 +151,22 @@ export function FilterDisplayBar({
           }))
         );
       }),
-      fetchProjectCycles(projectKey).then((res) => {
-        if (!active) return;
-        setLiveCycles(
-          res.map((c) => ({
-            key: c.id,
-            label: c.name,
-            category: 'cycle',
-          }))
-        );
-      }),
     ];
+
+    if (cyclesEnabled) {
+      fetches.push(
+        fetchProjectCycles(projectKey).then((res) => {
+          if (!active) return;
+          setLiveCycles(
+            res.map((c) => ({
+              key: c.id,
+              label: c.name,
+              category: 'cycle',
+            }))
+          );
+        })
+      );
+    }
 
     if (modulesEnabled) {
       fetches.push(
@@ -179,7 +188,7 @@ export function FilterDisplayBar({
     return () => {
       active = false;
     };
-  }, [projectKey, modulesEnabled]);
+  }, [projectKey, modulesEnabled, cyclesEnabled]);
 
   // Derive dynamic facets from issues collection
   const derivedFacets = useMemo(() => {
@@ -297,7 +306,7 @@ export function FilterDisplayBar({
 
     ...effectiveLabels,
 
-    ...effectiveCycles,
+    ...(cyclesEnabled ? effectiveCycles : []),
 
     ...(modulesEnabled ? effectiveModules : []),
 
@@ -308,7 +317,7 @@ export function FilterDisplayBar({
     { key: 'pending', label: '⏳🤖 Pending', category: 'gate_status' },
     { key: 'vetoed', label: '🛑🤖 Vetoed', category: 'gate_status' },
     { key: 'approved', label: '✅🤖 Approved', category: 'gate_status' },
-  ], [effectiveAssignees, effectiveLabels, effectiveCycles, effectiveModules, modulesEnabled]);
+  ], [effectiveAssignees, effectiveLabels, effectiveCycles, effectiveModules, cyclesEnabled, modulesEnabled]);
 
   const handleToggleFacet = (category: string, value: string) => {
     const current = activeFilters[category] ?? [];
@@ -356,24 +365,24 @@ export function FilterDisplayBar({
     }
   };
 
-  // Group options: exclude module if modulesEnabled is false
+  // Group options: exclude cycle/module when disabled
   const groupOptions: { value: GroupAxis; label: string }[] = [
     { value: 'state', label: 'State' },
     { value: 'priority', label: 'Priority' },
     { value: 'assignee', label: 'Assignee' },
-    { value: 'cycle', label: 'Cycle' },
+    ...(cyclesEnabled ? [{ value: 'cycle' as GroupAxis, label: 'Cycle' }] : []),
     ...(modulesEnabled ? [{ value: 'module' as GroupAxis, label: 'Module' }] : []),
     { value: 'label', label: 'Label' },
     { value: 'none', label: 'None' },
   ];
 
-  // Sub-group options: exclude current group axis and exclude module if modulesEnabled is false
+  // Sub-group options: exclude current group axis and exclude cycle/module when disabled
   const allSubOptions: { value: GroupAxis; label: string }[] = [
     { value: 'none', label: 'None' },
     { value: 'assignee', label: 'Assignee' },
     { value: 'priority', label: 'Priority' },
     { value: 'state', label: 'State' },
-    { value: 'cycle', label: 'Cycle' },
+    ...(cyclesEnabled ? [{ value: 'cycle' as GroupAxis, label: 'Cycle' }] : []),
     ...(modulesEnabled ? [{ value: 'module' as GroupAxis, label: 'Module' }] : []),
     { value: 'label', label: 'Label' },
   ];
@@ -532,7 +541,7 @@ export function FilterDisplayBar({
               aria-label="Search filter facets"
             />
             <div className="filter-facets-list">
-              {['state', 'priority', 'assignee', 'label', 'cycle', ...(modulesEnabled ? ['module'] : []), 'due_date', 'gate_status'].map(
+              {['state', 'priority', 'assignee', 'label', ...(cyclesEnabled ? ['cycle'] : []), ...(modulesEnabled ? ['module'] : []), 'due_date', 'gate_status'].map(
                 (cat) => {
                   const opts = filteredFacets.filter((f) => f.category === cat);
                   if (opts.length === 0) return null;
@@ -691,7 +700,7 @@ export function FilterDisplayBar({
           >
             <div className="filter-facet-category-title">Display Settings</div>
 
-            {savedViews.length > 0 && (
+            {savedViewsEnabled && savedViews.length > 0 && (
               <div
                 className="filter-display-saved-views-section"
                 data-testid="filter-display-saved-views-list"
@@ -715,17 +724,19 @@ export function FilterDisplayBar({
               </div>
             )}
 
-            <button
-              type="button"
-              className="filter-facet-option"
-              data-testid="filter-display-save-view-btn"
-              onClick={() => {
-                onSaveView?.();
-                setIsDisplayTuneOpen(false);
-              }}
-            >
-              Save as view
-            </button>
+            {savedViewsEnabled && (
+              <button
+                type="button"
+                className="filter-facet-option"
+                data-testid="filter-display-save-view-btn"
+                onClick={() => {
+                  onSaveView?.();
+                  setIsDisplayTuneOpen(false);
+                }}
+              >
+                Save as view
+              </button>
+            )}
             <div className="filter-facet-category-title">Export & Import</div>
             <button
               type="button"
@@ -810,7 +821,7 @@ export function FilterDisplayBar({
       </div>
 
       {/* Saved Views Chip Strip (KAN-365) */}
-      {savedViews.length > 0 && (
+      {savedViewsEnabled && savedViews.length > 0 && (
         <div
           className="filter-saved-views-strip navigator-saved-views-strip"
           data-testid="filter-display-saved-views"

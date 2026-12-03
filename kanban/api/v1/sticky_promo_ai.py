@@ -20,6 +20,7 @@ from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.stickies import StickyPromotePreviewResponse
 from kanban.security.access_manifest import build_access_manifest
 from kanban.security.permissions import Capability, require_capability
+from kanban.services.stickies import ensure_sticky_feature_enabled
 
 router = APIRouter(tags=["stickies-ai"])
 
@@ -123,6 +124,7 @@ async def preview_sticky_promotion(
         # 2. Permission checks: must have VIEW and EDIT on the sticky
         await require_capability(session, caller, sticky.id, Capability.VIEW)
         await require_capability(session, caller, sticky.id, Capability.EDIT)
+        await ensure_sticky_feature_enabled(session, sticky, check_doc_target=True)
 
         # 3. Status checks: already promoted or oversized
         if sticky.promoted_to_doc_id is not None:

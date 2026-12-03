@@ -438,12 +438,11 @@ describe('routes and AppShell integration', () => {
     expect(medAvatarImg?.getAttribute('src')).toBe('/api/v1/projects/MED/icon');
 
     const stretchedLink = within(kanCard).getByRole('link', { name: 'ThumbsUp Kanban' });
-    expect(stretchedLink.getAttribute('href')).toBe('/projects/KAN/issues?layout=board');
+    expect(stretchedLink.getAttribute('href')).toBe('/projects/KAN/board');
 
     fireEvent.click(stretchedLink);
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/projects/KAN/issues');
-      expect(router.state.location.search).toBe('?layout=board');
+      expect(router.state.location.pathname).toBe('/projects/KAN/board');
     });
   });
 

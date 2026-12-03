@@ -344,7 +344,19 @@
   margin-left: var(--space-2, 8px);
 }
 
-/* Zero-jump embedded panels inside Workspace & Project Settings (KAN-601) */
+/* Zero-jump embedded panels inside Workspace & Project Settings (KAN-601, KAN-602) */
+.kb-workspace-settings-container .kb-settings-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.kb-workspace-settings-container .kb-settings-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 0.6rem 0.75rem;
+}
+
 .kb-settings-panel > *:first-child {
   margin-top: 0;
 }

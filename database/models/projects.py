@@ -77,6 +77,11 @@ class Project(Base):
             "AND icon_content_type IS NOT NULL AND icon_sha256 IS NOT NULL)",
             name="chk_projects_icon_invariants",
         ),
+        CheckConstraint(
+            "jsonb_typeof(feature_overrides_json) = 'object' "
+            "AND NOT (feature_overrides_json ? 'issues')",
+            name="chk_projects_feature_overrides_json",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -93,6 +98,9 @@ class Project(Base):
     )
     modules_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
+    )
+    feature_overrides_json: Mapped[dict[str, bool]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     issue_seq_counter: Mapped[int] = mapped_column(
         BigInteger, nullable=False, server_default=text("0")
