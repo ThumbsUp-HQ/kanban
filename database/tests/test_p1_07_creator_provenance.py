@@ -405,6 +405,7 @@ async def test_03_negative_forbidden_roles(db_session: AsyncSession) -> None:
     u1 = await _create_user(db_session, ws, "u1@example.com", "User One")
     u2 = await _create_user(db_session, ws, "u2@example.com", "User Two")
     member_user = await _create_user(db_session, ws, "member@example.com", "Member User")
+    viewer_user = await _create_user(db_session, ws, "viewer@example.com", "Viewer User")
     ws_admin = await _create_user(db_session, ws, "wsadmin@example.com", "WS Admin")
     other_proj_admin = await _create_user(db_session, ws, "otheradmin@example.com", "Other Admin")
 
@@ -412,6 +413,7 @@ async def test_03_negative_forbidden_roles(db_session: AsyncSession) -> None:
     p2, _, _ = await _create_project(db_session, ws, u1, "P2")
 
     await _bind_role(db_session, ws, member_user, "MEMBER", p1)
+    await _bind_role(db_session, ws, viewer_user, "VIEWER", p1)
     await _bind_role(db_session, ws, ws_admin, "WORKSPACE_ADMIN")
     await _bind_role(db_session, ws, other_proj_admin, "PROJECT_ADMIN", p2)
 
@@ -428,15 +430,15 @@ async def test_03_negative_forbidden_roles(db_session: AsyncSession) -> None:
             )
     assert "CREATOR_OVERRIDE_FORBIDDEN" in str(exc_m.value)
 
-    # 3b: WORKSPACE_ADMIN on ws
-    await bind_ctx(db_session, ws_admin, ws)
-    with pytest.raises((IntegrityError, DBAPIError)) as exc_ws:
+    # 3b: VIEWER on p1
+    await bind_ctx(db_session, viewer_user, ws)
+    with pytest.raises((IntegrityError, DBAPIError)) as exc_vw:
         async with db_session.begin_nested():
             await db_session.execute(
                 text("UPDATE issues SET created_by_id = :u2 WHERE id = :i"),
                 {"u2": u2, "i": i_id},
             )
-    assert "CREATOR_OVERRIDE_FORBIDDEN" in str(exc_ws.value)
+    assert "CREATOR_OVERRIDE_FORBIDDEN" in str(exc_vw.value)
 
     # 3c: PROJECT_ADMIN of p2 attempting override on p1 issue
     await bind_ctx(db_session, other_proj_admin, ws)
@@ -448,7 +450,7 @@ async def test_03_negative_forbidden_roles(db_session: AsyncSession) -> None:
             )
     assert "CREATOR_OVERRIDE_FORBIDDEN" in str(exc_other.value)
 
-    # Verify no activity records were written
+    # Verify no activity records were written for rejected overrides
     act_count = (
         await db_session.execute(
             text("SELECT count(*) FROM activity_records WHERE object_id = :i"),
@@ -456,6 +458,20 @@ async def test_03_negative_forbidden_roles(db_session: AsyncSession) -> None:
         )
     ).scalar_one()
     assert act_count == 0
+
+    # 3d (KAN-595): WORKSPACE_ADMIN on ws IS authorized to override creator provenance
+    await bind_ctx(db_session, ws_admin, ws)
+    await db_session.execute(
+        text("UPDATE issues SET created_by_id = :u2 WHERE id = :i"),
+        {"u2": u2, "i": i_id},
+    )
+    ws_act_count = (
+        await db_session.execute(
+            text("SELECT count(*) FROM activity_records WHERE object_id = :i"),
+            {"i": i_id},
+        )
+    ).scalar_one()
+    assert ws_act_count == 1
 
 
 async def test_04_negative_provenance_immutability(db_session: AsyncSession) -> None:

@@ -322,25 +322,13 @@ async def test_02_rls_with_check_admin_only_gate(
             or "check" in str(exc_info.value).lower()
         )
 
-        # Direct UPDATE fails (MEMBER/VIEWER fail WITH CHECK; GUEST cannot see row -> rowcount 0)
-        if role_name == "guest_id":
-            async with db_session.begin_nested():
-                res = await db_session.execute(
-                    text("UPDATE custom_field_definitions SET name = 'Hacked' WHERE id = :id"),
-                    {"id": seed_id},
-                )
-                assert getattr(res, "rowcount", 0) == 0
-        else:
-            with pytest.raises(DBAPIError) as exc_info:
-                async with db_session.begin_nested():
-                    await db_session.execute(
-                        text("UPDATE custom_field_definitions SET name = 'Hacked' WHERE id = :id"),
-                        {"id": seed_id},
-                    )
-            assert (
-                "violates row-level security policy" in str(exc_info.value).lower()
-                or "check" in str(exc_info.value).lower()
+        # Direct UPDATE is blocked by custom_field_definitions_update_rls USING gate (rowcount 0)
+        async with db_session.begin_nested():
+            res = await db_session.execute(
+                text("UPDATE custom_field_definitions SET name = 'Hacked' WHERE id = :id"),
+                {"id": seed_id},
             )
+            assert getattr(res, "rowcount", 0) == 0
 
     # 2. PROJECT_ADMIN with app.aal_level = '1' fails WITH CHECK
     await bind_ctx(db_session, admin_id, ws_id)
