@@ -2363,3 +2363,80 @@ async def test_kan600_discoverable_passkey_login_rate_limits_and_edge_cases(
         )
         assert rl_ip_verify.status_code == 429
         assert rl_ip_verify.json()["code"] == "RATE_LIMITED"
+
+
+@pytest.mark.asyncio
+async def test_kan600_discoverable_passkey_login_consumes_challenge_even_on_failed_verify(
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+    webauthn_settings: Settings,
+) -> None:
+    """Single-use challenge remains consumed in DB even after verification fails 401."""
+    factory = RLSSessionFactory(pg_worker_db)
+    rate_limiter = PgRateLimiter(pg_worker_db)
+    await _setup_test_admin(
+        factory, key_material, username="pk_consume_user", password="Password123!"
+    )
+    app, _ = _create_app(factory, key_material, rate_limiter, webauthn_settings)
+    transport = httpx.ASGITransport(app=app)
+    auth = SoftAuthenticator()
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        pre_token, _ = await _get_pre_session_csrf(client)
+        login_res = await client.post(
+            "/api/v1/auth/local/login",
+            headers={CSRF_HEADER_NAME: pre_token},
+            json={"username": "pk_consume_user", "password": "Password123!"},
+        )
+        _sync_cookies(client, login_res)
+        csrf = login_res.json()["csrf_token"]
+        reg_opts = (
+            await client.post(
+                "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
+            )
+        ).json()
+        reg_cred = auth.create_credential(reg_opts, origin=ORIGIN, uv=True, up=True, sign_count=1)
+        reg_res = await client.post(
+            "/api/v1/auth/webauthn/register/verify",
+            headers={CSRF_HEADER_NAME: csrf},
+            json={"credential": reg_cred, "nickname": "Single Use Key"},
+        )
+        assert reg_res.status_code == 200
+        _sync_cookies(client, reg_res)
+        logout_res = await client.post(
+            "/api/v1/auth/logout",
+            headers={CSRF_HEADER_NAME: reg_res.json()["csrf_token"]},
+        )
+        _sync_cookies(client, logout_res)
+        unauth_csrf = logout_res.headers["X-CSRF-Token"]
+
+        # Issue one challenge
+        opts = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+
+        # First submission fails verification (uv=False -> 401 MFA_INVALID)
+        bad_assert = auth.get_assertion(opts, origin=ORIGIN, uv=False, up=True, sign_count=2)
+        bad_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": bad_assert},
+        )
+        assert bad_res.status_code == 401
+        assert bad_res.json()["code"] == "MFA_INVALID"
+
+        # Re-submitting a valid assertion with that SAME challenge must still fail 401
+        # because consumed_at remained committed despite the verification failure.
+        valid_replay_assert = auth.get_assertion(
+            opts, origin=ORIGIN, uv=True, up=True, sign_count=3
+        )
+        replay_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": valid_replay_assert},
+        )
+        assert replay_res.status_code == 401
+        assert replay_res.json()["code"] == "MFA_INVALID"

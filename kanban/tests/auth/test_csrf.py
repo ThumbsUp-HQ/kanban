@@ -565,6 +565,14 @@ async def test_csrf_token_bypass_and_login_branches(hmac_key: bytes) -> None:
         async def login_act() -> JSONResponse:
             return JSONResponse({"status": "logged_in"})
 
+        @app2.post("/api/v1/auth/webauthn/login/options")
+        async def webauthn_login_opts_act() -> JSONResponse:
+            return JSONResponse({"challenge": "abc"})
+
+        @app2.post("/api/v1/auth/webauthn/login/verify")
+        async def webauthn_login_verify_act() -> JSONResponse:
+            return JSONResponse({"status": "authenticated"})
+
         class SessionInjector:
             def __init__(self, inner: ASGIApp) -> None:
                 self.inner = inner
@@ -588,6 +596,19 @@ async def test_csrf_token_bypass_and_login_branches(hmac_key: bytes) -> None:
                 cookies={CSRF_COOKIE_NAME: pre_token},
             )
             assert res_login.status_code == 200
+            for path in (
+                "/api/v1/auth/webauthn/login/options",
+                "/api/v1/auth/webauthn/login/verify",
+            ):
+                res_pk = await cl_login.post(
+                    path,
+                    headers={
+                        "host": "testserver",
+                        CSRF_HEADER_NAME: pre_token,
+                    },
+                    cookies={CSRF_COOKIE_NAME: pre_token},
+                )
+                assert res_pk.status_code == 200
 
 
 @pytest.mark.anyio

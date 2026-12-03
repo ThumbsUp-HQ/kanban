@@ -24,10 +24,9 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (61 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 OK: All 96 migrations valid. Single head: p6_33_webauthn_discoverable_login
 
-=== Frontend Typecheck, Lint & Build ===
+=== Frontend Typecheck, Lint, Build & Check:API ===
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/kanban/web
 > tsc -b --noEmit
@@ -50,9 +49,10 @@ dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
 dist/assets/index-BzIqwIZT.css            800.90 kB │ gzip: 113.01 kB
 dist/assets/index-CEZ6CH0M.js           3,466.42 kB │ gzip: 958.26 kB
 
-[plugin builtin:vite-reporter] 
-(!) Some chunks are larger than 500 kB after minification. Consider:
-- Using dynamic import() to code-split the application
-- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
-- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.35s
+✓ built in 1.48s
+
+> @kanban/web@0.1.0 check:api /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/kanban/web
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/kanban/web/src/api/schema.gen.ts [1.2s]

@@ -337,7 +337,13 @@ class CsrfMiddleware(BaseHTTPMiddleware):
         if not validate_csrf_token(header_token, session_id, hmac_key):
             if (
                 session_id != PRE_SESSION_ID
-                and request.url.path in ("/api/v1/setup/claim", "/api/v1/auth/local/login")
+                and request.url.path
+                in (
+                    "/api/v1/setup/claim",
+                    "/api/v1/auth/local/login",
+                    "/api/v1/auth/webauthn/login/options",
+                    "/api/v1/auth/webauthn/login/verify",
+                )
                 and validate_csrf_token(header_token, PRE_SESSION_ID, hmac_key)
             ):
                 return None

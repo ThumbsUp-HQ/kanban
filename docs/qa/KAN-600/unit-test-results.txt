@@ -1,4 +1,4 @@
-=== Pytest Results ===
+=== Pytest + Coverage (Backend) ===
 👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
@@ -103,197 +103,116 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 62 items
+collecting ... collecting 19 items                                                            collecting 74 items                                                            collected 74 items                                                             
 
 kanban/tests/auth/test_webauthn.py::test_case_1_positive_lifecycle PASSED [  1%]
-kanban/tests/auth/test_webauthn.py::test_case_2_security_phishing_origin PASSED [  3%]
+kanban/tests/auth/test_webauthn.py::test_case_2_security_phishing_origin PASSED [  2%]
 kanban/tests/auth/test_webauthn.py::test_case_3_security_rp_id_hash PASSED [  4%]
-kanban/tests/auth/test_webauthn.py::test_case_4_security_uv_missing PASSED [  6%]
-kanban/tests/auth/test_webauthn.py::test_case_5_challenge_replay_and_expiry_and_session_binding PASSED [  8%]
-kanban/tests/auth/test_webauthn.py::test_case_6_security_credential_substitution PASSED [  9%]
-kanban/tests/auth/test_webauthn.py::test_case_7_security_clone_detection PASSED [ 11%]
-kanban/tests/auth/test_webauthn.py::test_case_8_security_type_confusion PASSED [ 12%]
-kanban/tests/auth/test_webauthn.py::test_case_9_boundary_credential_limit_and_nickname_length PASSED [ 14%]
-kanban/tests/auth/test_webauthn.py::test_case_10_deletion_invariants PASSED [ 16%]
-kanban/tests/auth/test_webauthn.py::test_case_11_configuration_validation PASSED [ 17%]
-kanban/tests/auth/test_webauthn.py::test_helpers_fallback_branches PASSED [ 19%]
-kanban/tests/auth/test_webauthn.py::test_auth_webauthn_endpoint_guard_branches PASSED [ 20%]
-kanban/tests/auth/test_webauthn.py::test_auth_webauthn_authorization_and_validation_branches PASSED [ 22%]
-kanban/tests/auth/test_webauthn.py::test_auth_webauthn_service_direct_edge_cases PASSED [ 24%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_positive_and_aal2 PASSED [ 25%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_security_and_lockout PASSED [ 27%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_rate_limits_and_edge_cases PASSED [ 29%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_hardware_fido2_key_up_only_compatibility PASSED [ 30%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_first_factor_deadlock_and_second_factor_staleness PASSED [ 32%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_workspace_admin_and_server_admin_last_factor_lockout PASSED [ 33%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_credential_metadata_and_clone_detection PASSED [ 35%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_step_up_methods_discovery PASSED [ 37%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_service_and_policy_direct_unit_branches PASSED [ 38%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_delete_totp_role_lockout_branches PASSED [ 40%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_problems_methods_serialization PASSED [ 41%]
-database/tests/migrations/test_p6_33_webauthn_discoverable_login_migration.py::test_p6_33_webauthn_discoverable_login_migration_lifecycle PASSED [ 43%]
-database/tests/migrations/test_p2_05b_migration.py::test_25b_webauthn_credentials_migration_lifecycle PASSED [ 45%]
-database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 46%]
-database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 48%]
-database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 50%]
-database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 51%]
-database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 53%]
-database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 54%]
-database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 56%]
-database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 58%]
-database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 59%]
-kanban/tests/security/test_security_model_contract.py::test_create_app_routes_100_percent_classified PASSED [ 61%]
-kanban/tests/security/test_security_model_contract.py::test_create_internal_app_routes_100_percent_classified PASSED [ 62%]
-kanban/tests/security/test_security_model_contract.py::test_create_mcp_app_routes_100_percent_classified PASSED [ 64%]
-kanban/tests/security/test_security_model_contract.py::test_create_agent_app_routes_100_percent_classified PASSED [ 66%]
-kanban/tests/security/test_security_model_contract.py::test_all_admin_routes_enforce_require_admin_aal2 PASSED [ 67%]
-kanban/tests/security/test_security_model_contract.py::test_all_internal_routes_enforce_verify_internal_service_auth PASSED [ 69%]
-kanban/tests/security/test_security_model_contract.py::test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers PASSED [ 70%]
-kanban/tests/security/test_security_model_contract.py::test_negative_unclassified_route_fails_closed PASSED [ 72%]
-kanban/tests/security/test_security_model_contract.py::test_negative_admin_route_without_aal2_fails_closed PASSED [ 74%]
-kanban/tests/security/test_security_model_contract.py::test_boundary_empty_or_mount_route_handling PASSED [ 75%]
-kanban/tests/test_export_openapi.py::test_export_openapi_valid_json PASSED [ 77%]
-kanban/tests/test_export_openapi.py::test_export_openapi_deterministic PASSED [ 79%]
-kanban/tests/test_export_openapi.py::test_export_openapi_contains_issue_routes PASSED [ 80%]
-kanban/tests/test_export_openapi.py::test_export_openapi_cli_to_file PASSED [ 82%]
-kanban/tests/test_export_openapi.py::test_export_openapi_cli_to_stdout PASSED [ 83%]
-kanban/tests/test_export_openapi.py::test_export_openapi_module_main_execution PASSED [ 85%]
-kanban/tests/test_export_openapi.py::test_export_openapi_issue_and_activity_response_schemas PASSED [ 87%]
-kanban/tests/test_export_openapi.py::test_export_openapi_security_schemes_and_top_level_security PASSED [ 88%]
-kanban/tests/test_export_openapi.py::test_export_openapi_public_routes_empty_security PASSED [ 90%]
-kanban/tests/test_export_openapi.py::test_export_openapi_rfc7807_responses_and_schemas PASSED [ 91%]
-kanban/tests/test_export_openapi.py::test_export_openapi_build_info_metadata_and_hashes PASSED [ 93%]
+kanban/tests/auth/test_webauthn.py::test_case_4_security_uv_missing PASSED [  5%]
+kanban/tests/auth/test_webauthn.py::test_case_5_challenge_replay_and_expiry_and_session_binding PASSED [  6%]
+kanban/tests/auth/test_webauthn.py::test_case_6_security_credential_substitution PASSED [  8%]
+kanban/tests/auth/test_webauthn.py::test_case_7_security_clone_detection PASSED [  9%]
+kanban/tests/auth/test_webauthn.py::test_case_8_security_type_confusion PASSED [ 10%]
+kanban/tests/auth/test_webauthn.py::test_case_9_boundary_credential_limit_and_nickname_length PASSED [ 12%]
+kanban/tests/auth/test_webauthn.py::test_case_10_deletion_invariants PASSED [ 13%]
+kanban/tests/auth/test_webauthn.py::test_case_11_configuration_validation PASSED [ 14%]
+kanban/tests/auth/test_webauthn.py::test_helpers_fallback_branches PASSED [ 16%]
+kanban/tests/auth/test_webauthn.py::test_auth_webauthn_endpoint_guard_branches PASSED [ 17%]
+kanban/tests/auth/test_webauthn.py::test_auth_webauthn_authorization_and_validation_branches PASSED [ 18%]
+kanban/tests/auth/test_webauthn.py::test_auth_webauthn_service_direct_edge_cases PASSED [ 20%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_positive_and_aal2 PASSED [ 21%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_security_and_lockout PASSED [ 22%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_rate_limits_and_edge_cases PASSED [ 24%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_consumes_challenge_even_on_failed_verify PASSED [ 25%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_hardware_fido2_key_up_only_compatibility PASSED [ 27%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_first_factor_deadlock_and_second_factor_staleness PASSED [ 28%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_workspace_admin_and_server_admin_last_factor_lockout PASSED [ 29%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_credential_metadata_and_clone_detection PASSED [ 31%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_step_up_methods_discovery PASSED [ 32%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_service_and_policy_direct_unit_branches PASSED [ 33%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_delete_totp_role_lockout_branches PASSED [ 35%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_problems_methods_serialization PASSED [ 36%]
+kanban/tests/auth/test_csrf.py::test_csrf_token_generation_and_validation PASSED [ 37%]
+kanban/tests/auth/test_csrf.py::test_csrf_cookie_headers PASSED          [ 39%]
+kanban/tests/auth/test_csrf.py::test_case_8_security_csrf_protections PASSED [ 40%]
+kanban/tests/auth/test_csrf.py::test_csrf_referer_validation PASSED      [ 41%]
+kanban/tests/auth/test_csrf.py::test_csrf_exempt_paths PASSED            [ 43%]
+kanban/tests/auth/test_csrf.py::test_csrf_token_validation_error_branches PASSED [ 44%]
+kanban/tests/auth/test_csrf.py::test_csrf_middleware_edge_cases PASSED   [ 45%]
+kanban/tests/auth/test_csrf.py::test_csrf_fallback_cookie_and_scope_branches PASSED [ 47%]
+kanban/tests/auth/test_csrf.py::test_csrf_token_bypass_and_login_branches PASSED [ 48%]
+kanban/tests/auth/test_csrf.py::test_csrf_middleware_dead_session_clears_cookies[asyncio] PASSED [ 50%]
+kanban/tests/auth/test_csrf.py::test_verify_same_origin_request_origin_null_referrer_policy PASSED [ 51%]
+database/tests/migrations/test_p6_33_webauthn_discoverable_login_migration.py::test_p6_33_webauthn_discoverable_login_migration_lifecycle PASSED [ 52%]
+database/tests/migrations/test_p2_05b_migration.py::test_25b_webauthn_credentials_migration_lifecycle PASSED [ 54%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 55%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 56%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 58%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 59%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 60%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 62%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 63%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 64%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 66%]
+kanban/tests/security/test_security_model_contract.py::test_create_app_routes_100_percent_classified PASSED [ 67%]
+kanban/tests/security/test_security_model_contract.py::test_create_internal_app_routes_100_percent_classified PASSED [ 68%]
+kanban/tests/security/test_security_model_contract.py::test_create_mcp_app_routes_100_percent_classified PASSED [ 70%]
+kanban/tests/security/test_security_model_contract.py::test_create_agent_app_routes_100_percent_classified PASSED [ 71%]
+kanban/tests/security/test_security_model_contract.py::test_all_admin_routes_enforce_require_admin_aal2 PASSED [ 72%]
+kanban/tests/security/test_security_model_contract.py::test_all_internal_routes_enforce_verify_internal_service_auth PASSED [ 74%]
+kanban/tests/security/test_security_model_contract.py::test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers PASSED [ 75%]
+kanban/tests/security/test_security_model_contract.py::test_negative_unclassified_route_fails_closed PASSED [ 77%]
+kanban/tests/security/test_security_model_contract.py::test_negative_admin_route_without_aal2_fails_closed PASSED [ 78%]
+kanban/tests/security/test_security_model_contract.py::test_boundary_empty_or_mount_route_handling PASSED [ 79%]
+kanban/tests/test_export_openapi.py::test_export_openapi_valid_json PASSED [ 81%]
+kanban/tests/test_export_openapi.py::test_export_openapi_deterministic PASSED [ 82%]
+kanban/tests/test_export_openapi.py::test_export_openapi_contains_issue_routes PASSED [ 83%]
+kanban/tests/test_export_openapi.py::test_export_openapi_cli_to_file PASSED [ 85%]
+kanban/tests/test_export_openapi.py::test_export_openapi_cli_to_stdout PASSED [ 86%]
+kanban/tests/test_export_openapi.py::test_export_openapi_module_main_execution PASSED [ 87%]
+kanban/tests/test_export_openapi.py::test_export_openapi_issue_and_activity_response_schemas PASSED [ 89%]
+kanban/tests/test_export_openapi.py::test_export_openapi_security_schemes_and_top_level_security PASSED [ 90%]
+kanban/tests/test_export_openapi.py::test_export_openapi_public_routes_empty_security PASSED [ 91%]
+kanban/tests/test_export_openapi.py::test_export_openapi_rfc7807_responses_and_schemas PASSED [ 93%]
+kanban/tests/test_export_openapi.py::test_export_openapi_build_info_metadata_and_hashes PASSED [ 94%]
 kanban/tests/test_export_openapi.py::test_export_openapi_no_duplicate_operation_ids PASSED [ 95%]
-kanban/tests/test_export_openapi.py::test_openapi_builder_enrich_paths_defensive_types PASSED [ 96%]
+kanban/tests/test_export_openapi.py::test_openapi_builder_enrich_paths_defensive_types PASSED [ 97%]
 kanban/tests/test_export_openapi.py::test_export_openapi_openid_configuration_public PASSED [ 98%]
 kanban/tests/test_export_openapi.py::test_api_docs_swagger_and_redoc_security_and_problem_schemas PASSED [100%]
 
-======================== 62 passed in 157.14s (0:02:37) ========================
+=============================== warnings summary ===============================
+kanban/tests/auth/test_csrf.py: 20 warnings
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
 
-=== Python Coverage ===
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 74 passed, 20 warnings in 151.89s (0:02:31) ==================
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
-kanban/api/v1/auth_webauthn.py     345      7     98      7    96%   123-126, 178->180, 201, 367-368, 469->476, 485->487, 723->725, 895->907
-kanban/auth/mfa/webauthn.py        239      9     64      3    96%   374-375, 462->464, 477-478, 496, 584-585, 629-630
+kanban/api/v1/auth_webauthn.py     347      7     98      7    96%   123-126, 178->180, 201, 367-368, 469->476, 485->487, 730->732, 902->914
+kanban/auth/mfa/webauthn.py        242      9     64      3    96%   374-375, 462->464, 477-478, 496, 584-585, 629-630
+kanban/auth/sessions/csrf.py       242     16     98     10    91%   159-160, 171->175, 173-174, 181->185, 184, 209-210, 238-245, 358, 375, 399->403, 441->445, 449->456
 kanban/ops/openapi_builder.py       98      1     44      5    96%   106->109, 199->202, 204->207, 209->exit, 275
 ----------------------------------------------------------------------------
-TOTAL                              682     17    206     15    96%
+TOTAL                              929     33    304     25    95%
 
-=== Vitest Results & Coverage ===
+=== Vitest + Coverage (Frontend) ===
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-600-55341a6a/kanban/web
       Coverage enabled with v8
 
  ✓ src/features/auth/webauthn.test.ts (9 tests) 22ms
  ✓ src/features/auth/authApi.test.ts (11 tests) 20ms
- ✓ src/api/RealtimeStatus.test.tsx (10 tests) 331ms
-stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents multiple concurrent submissions when isVerifying is active
-An update to SecondFactorStep inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents concurrent recovery code submission when isVerifying is true
-An update to SecondFactorStep inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents concurrent passkey assertions when isVerifying is already true
-An update to SecondFactorStep inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/auth/LoginPage.test.tsx > LoginPage (KB-P3-35) > copies emergency unlock command to clipboard
-An update to LoginPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/auth/SecondFactorStep.test.tsx (24 tests) 779ms
- ✓ src/features/settings/__tests__/PasskeyEnrollModal.test.tsx (26 tests) 835ms
-Not implemented: navigation to another Document
-stderr | src/features/auth/SetupClaimPage.test.tsx > SetupClaimPage (KB-P3-35) > prevents concurrent TOTP enrollment verification in Step 2
-An update to SetupClaimPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to SetupClaimPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to SetupClaimPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/auth/SetupClaimPage.test.tsx > SetupClaimPage (KB-P3-35) > covers Step 2 copy secret button and Step 3 copy/download/finish flow
-An update to SetupClaimPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-Not implemented: navigation to another Document
- ✓ src/features/auth/LoginPage.test.tsx (34 tests) 2072ms
-   ✓ LoginPage (KB-P3-35) (34)
-     ✓ renders 3 top buttons in API order, Primary badge only on first, and Local Admin only in disclosure (Mandatory Test Case 1) 320ms
- ✓ src/features/auth/SetupClaimPage.test.tsx (24 tests) 2140ms
-   ✓ SetupClaimPage (KB-P3-35) (24)
-     ✓ volatile secret: history.replaceState called with /setup and token cleared after claim (Mandatory Test Case 4) 301ms
+ ✓ src/api/RealtimeStatus.test.tsx (10 tests) 295ms
+ ✓ src/features/auth/SecondFactorStep.test.tsx (24 tests) 765ms
+ ✓ src/features/settings/__tests__/PasskeyEnrollModal.test.tsx (26 tests) 854ms
+ ✓ src/features/auth/LoginPage.test.tsx (34 tests) 2117ms
+ ✓ src/features/auth/SetupClaimPage.test.tsx (24 tests) 2280ms
 
  Test Files  7 passed (7)
       Tests  138 passed (138)
-   Start at  21:46:08
-   Duration  3.71s (environment 45%, tests 43%, import 8%, worker 3%, transform 1%)
+   Start at  22:08:58
+   Duration  3.93s (environment 46%, tests 44%, import 7%, worker 3%, transform 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------

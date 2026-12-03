@@ -712,11 +712,18 @@ async def login_verify(request: Request) -> JSONResponse:
     cred_id_str: str | None = None
     issued: IssuedSession | None = None
 
+    async with session_factory.session(anon_ctx) as challenge_session:
+        consumed_challenge_bytes = await service.consume_login_challenge(
+            challenge_session,
+            credential_payload=credential_payload,
+        )
+
     async with session_factory.session(anon_ctx) as session:
         try:
             cred_record, workspace_id = await service.verify_login(
                 session,
                 credential_payload=credential_payload,
+                consumed_challenge_bytes=consumed_challenge_bytes,
                 on_principal_resolved=_check_account_limit,
             )
             cred_id_str = str(cred_record.id)

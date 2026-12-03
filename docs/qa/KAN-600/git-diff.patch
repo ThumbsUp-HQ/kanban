@@ -307,7 +307,7 @@ index 00000000..1ecbbc76
 +        # 3. Upgrade back to head
 +        await harness.upgrade("p6_33_webauthn_discoverable_login")
 diff --git a/kanban/api/v1/auth_webauthn.py b/kanban/api/v1/auth_webauthn.py
-index 25edcc18..59bc6bff 100644
+index 25edcc18..bda48a60 100644
 --- a/kanban/api/v1/auth_webauthn.py
 +++ b/kanban/api/v1/auth_webauthn.py
 @@ -5,7 +5,7 @@
@@ -430,7 +430,7 @@ index 25edcc18..59bc6bff 100644
  
  
  # --- Registration Options ---
-@@ -588,6 +644,119 @@ async def authenticate_verify(
+@@ -588,6 +644,126 @@ async def authenticate_verify(
  authenticate_verify.allow_mfa_pending = True  # type: ignore[attr-defined]
  
  
@@ -502,11 +502,18 @@ index 25edcc18..59bc6bff 100644
 +    cred_id_str: str | None = None
 +    issued: IssuedSession | None = None
 +
++    async with session_factory.session(anon_ctx) as challenge_session:
++        consumed_challenge_bytes = await service.consume_login_challenge(
++            challenge_session,
++            credential_payload=credential_payload,
++        )
++
 +    async with session_factory.session(anon_ctx) as session:
 +        try:
 +            cred_record, workspace_id = await service.verify_login(
 +                session,
 +                credential_payload=credential_payload,
++                consumed_challenge_bytes=consumed_challenge_bytes,
 +                on_principal_resolved=_check_account_limit,
 +            )
 +            cred_id_str = str(cred_record.id)
@@ -551,7 +558,7 @@ index 25edcc18..59bc6bff 100644
  
  
 diff --git a/kanban/auth/mfa/webauthn.py b/kanban/auth/mfa/webauthn.py
-index 013d3934..66096c47 100644
+index 013d3934..8ae0d979 100644
 --- a/kanban/auth/mfa/webauthn.py
 +++ b/kanban/auth/mfa/webauthn.py
 @@ -35,11 +35,14 @@ from kanban.api.problems import ProblemException
@@ -754,6 +761,10 @@ index 013d3934..66096c47 100644
 -                "WebAuthn signature counter regression detected: new=%d <= stored=%d",
 -                new_sign_count,
 -                stored_sign_count,
+-            )
+-            await session.execute(
+-                text("SELECT kb_auth.webauthn_mark_clone(:cred_id)"),
+-                {"cred_id": cred_id_bytes},
 +            await self._record_clone_regression(
 +                session,
 +                cred_id_bytes=cred_id_bytes,
@@ -764,10 +775,6 @@ index 013d3934..66096c47 100644
 +                workspace_id=workspace_id,
 +                resolve_principal_ws=check_principal_active,
              )
--            await session.execute(
--                text("SELECT kb_auth.webauthn_mark_clone(:cred_id)"),
--                {"cred_id": cred_id_bytes},
--            )
 -            if workspace_id is not None:
 -                try:
 -                    await record_activity(
@@ -819,7 +826,7 @@ index 013d3934..66096c47 100644
              credential_id=cred_row["credential_id"],
              public_key=cred_row["public_key"],
              sign_count=new_sign_count,
-@@ -574,6 +642,116 @@ class WebauthnService:
+@@ -574,6 +642,134 @@ class WebauthnService:
              created_at=cred_row["created_at"],
              last_used_at=datetime.now(tz=UTC),
          )
@@ -847,14 +854,13 @@ index 013d3934..66096c47 100644
 +
 +        return json.loads(options_to_json(options))  # type: ignore[no-any-return]
 +
-+    async def verify_login(
++    async def consume_login_challenge(
 +        self,
 +        session: AsyncSession,
 +        *,
 +        credential_payload: dict[str, Any],
-+        on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
-+    ) -> tuple[WebauthnCredentialRecord, uuid.UUID]:
-+        """Verify 1st-factor discoverable Passkey assertion requiring UV=true and active user."""
++    ) -> bytes:
++        """Atomically consume the single-use 1st-factor login challenge."""
 +        resp_dict = credential_payload.get("response")
 +        challenge_bytes = _extract_client_data(resp_dict, "webauthn.get")
 +
@@ -870,6 +876,25 @@ index 013d3934..66096c47 100644
 +                title="MFA Invalid",
 +                detail="WebAuthn verification failed.",
 +            )
++        return challenge_bytes
++
++    async def verify_login(
++        self,
++        session: AsyncSession,
++        *,
++        credential_payload: dict[str, Any],
++        consumed_challenge_bytes: bytes | None = None,
++        on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
++    ) -> tuple[WebauthnCredentialRecord, uuid.UUID]:
++        """Verify 1st-factor discoverable Passkey assertion requiring UV=true and active user."""
++        challenge_bytes = (
++            consumed_challenge_bytes
++            if consumed_challenge_bytes is not None
++            else await self.consume_login_challenge(
++                session,
++                credential_payload=credential_payload,
++            )
++        )
 +
 +        record, _, resolved_workspace_id = await self._verify_credential_assertion(
 +            session,
@@ -936,6 +961,25 @@ index 013d3934..66096c47 100644
          return record, new_sign_count
  
      async def list_credentials(
+diff --git a/kanban/auth/sessions/csrf.py b/kanban/auth/sessions/csrf.py
+index 11e6d8e5..944d9d4f 100644
+--- a/kanban/auth/sessions/csrf.py
++++ b/kanban/auth/sessions/csrf.py
+@@ -337,7 +337,13 @@ class CsrfMiddleware(BaseHTTPMiddleware):
+         if not validate_csrf_token(header_token, session_id, hmac_key):
+             if (
+                 session_id != PRE_SESSION_ID
+-                and request.url.path in ("/api/v1/setup/claim", "/api/v1/auth/local/login")
++                and request.url.path
++                in (
++                    "/api/v1/setup/claim",
++                    "/api/v1/auth/local/login",
++                    "/api/v1/auth/webauthn/login/options",
++                    "/api/v1/auth/webauthn/login/verify",
++                )
+                 and validate_csrf_token(header_token, PRE_SESSION_ID, hmac_key)
+             ):
+                 return None
 diff --git a/kanban/ops/openapi_builder.py b/kanban/ops/openapi_builder.py
 index b86673ce..ca8ac0ad 100644
 --- a/kanban/ops/openapi_builder.py
@@ -948,11 +992,50 @@ index b86673ce..ca8ac0ad 100644
  )
  
  
+diff --git a/kanban/tests/auth/test_csrf.py b/kanban/tests/auth/test_csrf.py
+index cd9c0ca6..0e047d9e 100644
+--- a/kanban/tests/auth/test_csrf.py
++++ b/kanban/tests/auth/test_csrf.py
+@@ -565,6 +565,14 @@ async def test_csrf_token_bypass_and_login_branches(hmac_key: bytes) -> None:
+         async def login_act() -> JSONResponse:
+             return JSONResponse({"status": "logged_in"})
+ 
++        @app2.post("/api/v1/auth/webauthn/login/options")
++        async def webauthn_login_opts_act() -> JSONResponse:
++            return JSONResponse({"challenge": "abc"})
++
++        @app2.post("/api/v1/auth/webauthn/login/verify")
++        async def webauthn_login_verify_act() -> JSONResponse:
++            return JSONResponse({"status": "authenticated"})
++
+         class SessionInjector:
+             def __init__(self, inner: ASGIApp) -> None:
+                 self.inner = inner
+@@ -588,6 +596,19 @@ async def test_csrf_token_bypass_and_login_branches(hmac_key: bytes) -> None:
+                 cookies={CSRF_COOKIE_NAME: pre_token},
+             )
+             assert res_login.status_code == 200
++            for path in (
++                "/api/v1/auth/webauthn/login/options",
++                "/api/v1/auth/webauthn/login/verify",
++            ):
++                res_pk = await cl_login.post(
++                    path,
++                    headers={
++                        "host": "testserver",
++                        CSRF_HEADER_NAME: pre_token,
++                    },
++                    cookies={CSRF_COOKIE_NAME: pre_token},
++                )
++                assert res_pk.status_code == 200
+ 
+ 
+ @pytest.mark.anyio
 diff --git a/kanban/tests/auth/test_webauthn.py b/kanban/tests/auth/test_webauthn.py
-index 20d60024..c6d2a97d 100644
+index 20d60024..f527fc6d 100644
 --- a/kanban/tests/auth/test_webauthn.py
 +++ b/kanban/tests/auth/test_webauthn.py
-@@ -1986,3 +1986,380 @@ async def test_auth_webauthn_service_direct_edge_cases(
+@@ -1986,3 +1986,457 @@ async def test_auth_webauthn_service_direct_edge_cases(
              {"id": non_admin_cred_id2},
          )
          assert count2.scalar_one() == 0
@@ -1333,6 +1416,83 @@ index 20d60024..c6d2a97d 100644
 +        )
 +        assert rl_ip_verify.status_code == 429
 +        assert rl_ip_verify.json()["code"] == "RATE_LIMITED"
++
++
++@pytest.mark.asyncio
++async def test_kan600_discoverable_passkey_login_consumes_challenge_even_on_failed_verify(
++    pg_worker_db: AsyncEngine,
++    key_material: KeyMaterial,
++    webauthn_settings: Settings,
++) -> None:
++    """Single-use challenge remains consumed in DB even after verification fails 401."""
++    factory = RLSSessionFactory(pg_worker_db)
++    rate_limiter = PgRateLimiter(pg_worker_db)
++    await _setup_test_admin(
++        factory, key_material, username="pk_consume_user", password="Password123!"
++    )
++    app, _ = _create_app(factory, key_material, rate_limiter, webauthn_settings)
++    transport = httpx.ASGITransport(app=app)
++    auth = SoftAuthenticator()
++
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        pre_token, _ = await _get_pre_session_csrf(client)
++        login_res = await client.post(
++            "/api/v1/auth/local/login",
++            headers={CSRF_HEADER_NAME: pre_token},
++            json={"username": "pk_consume_user", "password": "Password123!"},
++        )
++        _sync_cookies(client, login_res)
++        csrf = login_res.json()["csrf_token"]
++        reg_opts = (
++            await client.post(
++                "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
++            )
++        ).json()
++        reg_cred = auth.create_credential(reg_opts, origin=ORIGIN, uv=True, up=True, sign_count=1)
++        reg_res = await client.post(
++            "/api/v1/auth/webauthn/register/verify",
++            headers={CSRF_HEADER_NAME: csrf},
++            json={"credential": reg_cred, "nickname": "Single Use Key"},
++        )
++        assert reg_res.status_code == 200
++        _sync_cookies(client, reg_res)
++        logout_res = await client.post(
++            "/api/v1/auth/logout",
++            headers={CSRF_HEADER_NAME: reg_res.json()["csrf_token"]},
++        )
++        _sync_cookies(client, logout_res)
++        unauth_csrf = logout_res.headers["X-CSRF-Token"]
++
++        # Issue one challenge
++        opts = (
++            await client.post(
++                "/api/v1/auth/webauthn/login/options",
++                headers={CSRF_HEADER_NAME: unauth_csrf},
++            )
++        ).json()
++
++        # First submission fails verification (uv=False -> 401 MFA_INVALID)
++        bad_assert = auth.get_assertion(opts, origin=ORIGIN, uv=False, up=True, sign_count=2)
++        bad_res = await client.post(
++            "/api/v1/auth/webauthn/login/verify",
++            headers={CSRF_HEADER_NAME: unauth_csrf},
++            json={"credential": bad_assert},
++        )
++        assert bad_res.status_code == 401
++        assert bad_res.json()["code"] == "MFA_INVALID"
++
++        # Re-submitting a valid assertion with that SAME challenge must still fail 401
++        # because consumed_at remained committed despite the verification failure.
++        valid_replay_assert = auth.get_assertion(
++            opts, origin=ORIGIN, uv=True, up=True, sign_count=3
++        )
++        replay_res = await client.post(
++            "/api/v1/auth/webauthn/login/verify",
++            headers={CSRF_HEADER_NAME: unauth_csrf},
++            json={"credential": valid_replay_assert},
++        )
++        assert replay_res.status_code == 401
++        assert replay_res.json()["code"] == "MFA_INVALID"
 diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
 index acf356f1..52ff3958 100644
 --- a/kanban/web/openapi.json
@@ -140053,7 +140213,7 @@ index 655fbe99..b2fa6428 100644
 +  });
  });
 diff --git a/kanban/web/src/features/auth/authApi.ts b/kanban/web/src/features/auth/authApi.ts
-index 24016888..821d72df 100644
+index 24016888..cfe57a65 100644
 --- a/kanban/web/src/features/auth/authApi.ts
 +++ b/kanban/web/src/features/auth/authApi.ts
 @@ -142,7 +142,7 @@ export function formatAuthError(error: unknown): FormattedError {
@@ -140070,7 +140230,7 @@ index 24016888..821d72df 100644
  }
  
 +export async function getWebauthnLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
-+  const result = (await apiFetch('POST', '/api/v1/auth/webauthn/login/options' as never, {
++  const result = (await apiFetch('POST', '/api/v1/auth/webauthn/login/options', {
 +    body: {},
 +  })) as
 +    | { options: PublicKeyCredentialRequestOptionsJSON }
@@ -140094,7 +140254,7 @@ index 24016888..821d72df 100644
 +  csrf_token: string;
 +  credential_id?: string;
 +}> {
-+  const result = await apiFetch('POST', '/api/v1/auth/webauthn/login/verify' as never, { body });
++  const result = await apiFetch('POST', '/api/v1/auth/webauthn/login/verify', { body });
 +  return result as {
 +    verified: boolean;
 +    authenticated: boolean;
