@@ -320,7 +320,7 @@ index d1812e2f..ad7678e0 100644
            role="tooltip"
            data-testid="trophy-hover-tooltip"
 diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
-index e9a21b62..08692495 100644
+index e9a21b62..ba07c086 100644
 --- a/kanban/web/src/features/achievements/TrophyYard.css
 +++ b/kanban/web/src/features/achievements/TrophyYard.css
 @@ -45,6 +45,7 @@
@@ -366,7 +366,7 @@ index e9a21b62..08692495 100644
  .kb-trophy-card--rarity-common {
    border-color: #e09f3e;
  }
-@@ -481,38 +491,52 @@
+@@ -481,38 +491,60 @@
    box-shadow: 0 0 0 3px var(--focus-ring);
  }
  
@@ -416,14 +416,22 @@ index e9a21b62..08692495 100644
 -  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
 +  transform: translateY(4px);
 +  transition: transform 0.12s ease;
- }
- 
--.kb-trophy-card:hover .kb-trophy-hover-tooltip,
--.kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++}
++
 +[data-theme='dark'] .kb-trophy-hover-tooltip {
 +  background-color: var(--surface-overlay, #1e232e);
 +  border-color: var(--border-overlay, var(--border-strong, #374151));
 +  color: var(--fg-primary, #f9fafb);
+ }
+ 
+-.kb-trophy-card:hover .kb-trophy-hover-tooltip,
+-.kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme='light']) .kb-trophy-hover-tooltip {
++    background-color: var(--surface-overlay, #1e232e);
++    border-color: var(--border-overlay, var(--border-strong, #374151));
++    color: var(--fg-primary, #f9fafb);
++  }
 +}
 +
 +.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip,
@@ -431,7 +439,7 @@ index e9a21b62..08692495 100644
    opacity: 1;
    visibility: visible;
    transform: translateY(0);
-@@ -859,6 +883,29 @@
+@@ -859,6 +891,58 @@
    gap: 12px;
  }
  
@@ -458,10 +466,39 @@ index e9a21b62..08692495 100644
 +  color: var(--fg-secondary);
 +}
 +
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-tier-pip,
++  .kb-filter-chip,
++  .kb-toast-mode-btn,
++  .kb-personal-tab {
++    min-height: var(--tap-min, 44px);
++  }
++
++  .kb-trophy-pin-btn,
++  .kb-pinned-unpin-btn {
++    min-width: var(--tap-min, 44px);
++    min-height: var(--tap-min, 44px);
++  }
++}
++
++@media (max-width: 767px) {
++  .kb-personal-tabs {
++    flex-wrap: nowrap;
++    gap: 0.25rem;
++    overflow-x: auto;
++  }
++
++  .kb-personal-tab {
++    padding: 0.5rem 0.65rem;
++    font-size: 0.88rem;
++    white-space: nowrap;
++  }
++}
++
  @media (prefers-reduced-motion: reduce) {
    .kb-meatloaf-boop-btn,
    .kb-trophy-card,
-@@ -871,8 +918,8 @@
+@@ -871,8 +955,8 @@
  
    .kb-meatloaf-boop-btn:hover,
    .kb-meatloaf-boop-btn:active,
@@ -847,7 +884,7 @@ index daf7caa9..17e9f4ee 100644
      </section>
    );
 diff --git a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
-index 419a62d9..94986c2d 100644
+index 419a62d9..093b7845 100644
 --- a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
 +++ b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
 @@ -2,6 +2,8 @@
@@ -978,7 +1015,7 @@ index 419a62d9..94986c2d 100644
      const fetchSpy = vi
        .spyOn(achApi, 'fetchMyAchievements')
        .mockRejectedValueOnce('raw non-error rejection')
-@@ -598,25 +626,96 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+@@ -598,25 +626,104 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
      });
      expect(fetchSpy).toHaveBeenCalledTimes(2);
  
@@ -1076,10 +1113,35 @@ index 419a62d9..94986c2d 100644
 +    expect(css).toContain('top: auto;');
 +    expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');
 +    expect(css).toContain("[data-theme='dark'] .kb-trophy-hover-tooltip");
++    expect(css).toContain(":root:not([data-theme='light']) .kb-trophy-hover-tooltip");
++    expect(css).toContain('@media (max-width: 767px), (pointer: coarse)');
++    expect(css).toContain('min-height: var(--tap-min, 44px);');
 +    expect(css).toContain('.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip');
 +    expect(css).toContain('.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip');
 +    expect(css).not.toContain('.kb-trophy-card:hover .kb-trophy-hover-tooltip');
 +    expect(css).not.toContain('.kb-trophy-card:focus-within .kb-trophy-hover-tooltip');
++
++    const settingsCssPath = path.resolve(__dirname, '..', '..', 'settings', 'PersonalSettingsPage.css');
++    const settingsCss = fs.readFileSync(settingsCssPath, 'utf-8');
++    expect(settingsCss).toContain('@media (max-width: 767px)');
++    expect(settingsCss).toContain('padding: 16px;');
    });
  
    it('integrates Profile & Security and Trophy Yard tabs in PersonalSettingsPage via ?tab=achievements#slug', async () => {
+diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.css b/kanban/web/src/features/settings/PersonalSettingsPage.css
+index 918c0aee..94bc1c83 100644
+--- a/kanban/web/src/features/settings/PersonalSettingsPage.css
++++ b/kanban/web/src/features/settings/PersonalSettingsPage.css
+@@ -12,6 +12,12 @@
+   font-family: var(--font-sans);
+ }
+ 
++@media (max-width: 767px) {
++  .kb-personal-settings-container {
++    padding: 16px;
++  }
++}
++
+ .kb-personal-settings-header {
+   margin-bottom: var(--section-gap);
+ }

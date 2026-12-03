@@ -12,6 +12,12 @@
   font-family: var(--font-sans);
 }
 
+@media (max-width: 767px) {
+  .kb-personal-settings-container {
+    padding: 16px;
+  }
+}
+
 .kb-personal-settings-header {
   margin-bottom: var(--section-gap);
 }
