@@ -238,77 +238,66 @@ describe('Menu & Navigation Consolidation Suite - KAN-364', () => {
     });
   });
 
-  describe('3. Project settings sub-navigation routes to General, Workflows, and Custom Fields', () => {
-    it('renders sub-navigation tabs and verifies routing to General, Workflows, and Custom Fields', async () => {
+  describe('3. Project settings 3-group IA renders General, Workflows, and Custom Fields in-place (KAN-601)', () => {
+    it('renders 3-group category switcher and switches across Standard, Security, and Advanced sub-tabs', async () => {
       render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/projects/KAN/settings']}>
             <Routes>
               <Route path="/projects/:projectKey/settings" element={<ProjectSettingsPage />} />
-              <Route
-                path="/projects/:projectKey/settings/workflows"
-                element={<div data-testid="workflows-studio-destination">Workflow Studio Destination</div>}
-              />
-              <Route
-                path="/projects/:projectKey/settings/custom-fields"
-                element={<div data-testid="custom-fields-destination">Custom Fields Destination</div>}
-              />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
       );
 
-      // Verify all sub-navigation tabs exist with preserved and new test IDs
+      // Standard group active by default
       await waitFor(() => {
+        expect(screen.getByTestId('group-standard')).toBeDefined();
+        expect(screen.getByTestId('group-security')).toBeDefined();
+        expect(screen.getByTestId('group-advanced')).toBeDefined();
         expect(screen.getByTestId('tab-general')).toBeDefined();
         expect(screen.getByTestId('tab-states')).toBeDefined();
-        expect(screen.getByTestId('tab-workflows')).toBeDefined();
-        expect(screen.getByTestId('tab-custom-fields')).toBeDefined();
         expect(screen.getByTestId('tab-priorities')).toBeDefined();
         expect(screen.getByTestId('tab-labels')).toBeDefined();
-        expect(screen.getByTestId('tab-members')).toBeDefined();
-        expect(screen.getByTestId('tab-roles')).toBeDefined();
-        expect(screen.getByTestId('tab-integrations')).toBeDefined();
-        expect(screen.getByTestId('tab-trash')).toBeDefined();
-        expect(screen.getByTestId('tab-danger')).toBeDefined();
       });
 
-      // Verify tab-workflows points to workflows sub-route and navigates on click
-      const workflowsTab = screen.getByTestId('tab-workflows');
-      expect(workflowsTab.getAttribute('href')).toBe('/projects/KAN/settings/workflows');
-      fireEvent.click(workflowsTab);
+      // Security group sub-tabs
+      fireEvent.click(screen.getByTestId('group-security'));
+      expect(screen.getByTestId('tab-members')).toBeDefined();
+      expect(screen.getByTestId('tab-roles')).toBeDefined();
+      expect(screen.getByTestId('tab-mcp')).toBeDefined();
 
-      await waitFor(() => {
-        expect(screen.getByTestId('workflows-studio-destination')).toBeDefined();
-      });
+      // Advanced group sub-tabs and in-place Workflow Studio
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      expect(screen.getByTestId('tab-workflows')).toBeDefined();
+      expect(screen.getByTestId('tab-custom-fields')).toBeDefined();
+      expect(screen.getByTestId('tab-ai-agents')).toBeDefined();
+      expect(screen.getByTestId('tab-trash')).toBeDefined();
+      expect(screen.getByTestId('tab-danger')).toBeDefined();
+      expect(screen.getByTestId('project-workflows-section')).toBeDefined();
     });
 
-    it('navigates to Custom Fields sub-route and switches tabs between General and States', async () => {
+    it('renders Custom Fields editor in-place under Advanced -> Custom Fields', async () => {
       render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/projects/KAN/settings']}>
             <Routes>
               <Route path="/projects/:projectKey/settings" element={<ProjectSettingsPage />} />
-              <Route
-                path="/projects/:projectKey/settings/custom-fields"
-                element={<div data-testid="custom-fields-destination">Custom Fields Destination</div>}
-              />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
       );
 
       await waitFor(() => {
-        expect(screen.getByTestId('tab-general')).toBeDefined();
+        expect(screen.getByTestId('group-advanced')).toBeDefined();
       });
 
-      // Click Custom Fields tab
-      const customFieldsTab = screen.getByTestId('tab-custom-fields');
-      expect(customFieldsTab.getAttribute('href')).toBe('/projects/KAN/settings/custom-fields');
-      fireEvent.click(customFieldsTab);
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      fireEvent.click(screen.getByTestId('tab-custom-fields'));
 
       await waitFor(() => {
-        expect(screen.getByTestId('custom-fields-destination')).toBeDefined();
+        expect(screen.getByTestId('project-custom-fields-section')).toBeDefined();
+        expect(screen.getByTestId('custom-fields-editor-layout')).toBeDefined();
       });
     });
 

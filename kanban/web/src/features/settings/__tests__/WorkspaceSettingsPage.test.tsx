@@ -3207,6 +3207,39 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
           expect(screen.getByText('Workspace icon reset to letters.')).toBeDefined();
         });
         expect(currentSettings.icon_type).toBe('letters');
+
+        // 7. Cover null csrf + minimal {} response + Aal2StepUpCancelledError on PATCH/PUT/DELETE
+        vi.spyOn(sessionGuardModule, 'ensureSessionCsrfToken').mockResolvedValue(null);
+        const aalCancelErr = new clientModule.Aal2StepUpCancelledError();
+        const apiSpy = vi.spyOn(clientModule, 'apiFetch');
+
+        // PATCH minimal {} response with null csrf
+        apiSpy.mockResolvedValueOnce({});
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-emoji'));
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-rocket'));
+        await waitFor(() => {
+          expect(screen.getByText('Workspace icon updated successfully.')).toBeDefined();
+        });
+
+        // PATCH Aal2StepUpCancelledError silent return
+        apiSpy.mockRejectedValueOnce(aalCancelErr);
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-lock'));
+
+        // PUT minimal {} response + PUT Aal2StepUpCancelledError + DELETE Aal2StepUpCancelledError
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-picture'));
+        apiSpy.mockRejectedValueOnce(aalCancelErr);
+        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        apiSpy.mockResolvedValueOnce({});
+        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        await waitFor(() => {
+          expect(screen.getByText('Workspace icon uploaded successfully.')).toBeDefined();
+        });
+        apiSpy.mockRejectedValueOnce(aalCancelErr);
+        fireEvent.click(screen.getByTestId('workspace-icon-picker-reset-letters-btn'));
       } finally {
         window.removeEventListener('kb:workspace-updated', eventHandler);
       }
@@ -3251,6 +3284,173 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
       );
       expect(screen.queryByTestId('workspace-icon-picker')).toBeNull();
       expect(screen.queryByTestId('save-workspace-btn')).toBeNull();
+    });
+  });
+
+  describe('KAN-601: Workspace Access Tab & Zero-Jump History ReplaceState', () => {
+    it('renders Access tab summary & policy cards, navigates via governance buttons, and uses history.replaceState instead of location.hash', async () => {
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        if (path.includes('/api/v1/auth/me')) {
+          return {
+            id: 'user-admin',
+            is_server_admin: true,
+            is_workspace_admin: true,
+          };
+        }
+        if (path.includes('/api/v1/admin/workspace-settings')) {
+          return {
+            workspace_id: 'ws-kan601',
+            name: 'Platform Core',
+            slug: 'platform-core',
+            default_project_visibility: 'private',
+            session_idle_timeout_min: 60,
+            session_absolute_timeout_min: 1440,
+            trash_retention_days: 30,
+            mcp_key_max_ttl_days: 90,
+            air_gap_mode: true,
+          };
+        }
+        if (path.includes('/api/v1/admin/principals')) {
+          return {
+            items: [
+              { id: 'u1', principal_type: 'USER', display_name: 'Alice', role: 'WORKSPACE_ADMIN' },
+              { id: 'g1', principal_type: 'GROUP', display_name: 'SecOps', handle: 'secops' },
+              { id: 'a1', principal_type: 'AGENT', display_name: 'QA Bot', handle: 'qabot' },
+            ],
+          };
+        }
+        if (path.includes('/api/v1/admin/rbac')) {
+          return { roles: [], permissions: [] };
+        }
+        return {};
+      });
+
+      const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+      renderComponent();
+
+      expect(await screen.findByTestId('tab-general')).toBeDefined();
+      const accessTab = screen.getByTestId('tab-access');
+      expect(accessTab).toBeDefined();
+
+      // Switch to Access tab
+      fireEvent.click(accessTab);
+      expect(replaceStateSpy).toHaveBeenCalledWith(
+        null,
+        '',
+        expect.stringContaining('#tab-access'),
+      );
+
+      expect(screen.getByTestId('workspace-access-section')).toBeDefined();
+      expect(screen.getByTestId('workspace-access-policy-callout')).toBeDefined();
+      expect(screen.getByTestId('workspace-access-visibility-card').textContent).toContain(
+        'Private (Explicit members only)',
+      );
+      expect(screen.getByTestId('workspace-access-principals-card').textContent).toContain(
+        '1 Users, 1 Groups, 1 Agents',
+      );
+      expect(screen.getByTestId('workspace-access-boundary-card').textContent).toContain(
+        'Air-Gap Mode Active',
+      );
+
+      // Governance shortcut buttons inside Access tab
+      fireEvent.click(screen.getByTestId('access-goto-roles-btn'));
+      expect(screen.getByTestId('workspace-roles-section')).toBeDefined();
+
+      fireEvent.click(accessTab);
+      fireEvent.click(screen.getByTestId('access-goto-groups-btn'));
+      expect(screen.getByTestId('workspace-groups-section')).toBeDefined();
+
+      fireEvent.click(accessTab);
+      fireEvent.click(screen.getByTestId('access-goto-members-btn'));
+      expect(screen.getByTestId('workspace-members-section')).toBeDefined();
+
+      // Verify parseTabFromHash supports all tabs including access, roles, ai, agents, workflows
+      expect(parseTabFromHash('#tab-access')).toBe('access');
+      expect(parseTabFromHash('access')).toBe('access');
+      expect(parseTabFromHash('#tab-roles')).toBe('roles');
+      expect(parseTabFromHash('roles')).toBe('roles');
+      expect(parseTabFromHash('#tab-ai')).toBe('ai');
+      expect(parseTabFromHash('ai')).toBe('ai');
+      expect(parseTabFromHash('#tab-agents')).toBe('agents');
+      expect(parseTabFromHash('agents')).toBe('agents');
+      expect(parseTabFromHash('#tab-workflows')).toBe('workflows');
+      expect(parseTabFromHash('workflows')).toBe('workflows');
+
+      // Exercise hashchange listener with #tab-access and empty hash
+      window.history.replaceState(null, '', '/settings/workspace#tab-access');
+      fireEvent(window, new HashChangeEvent('hashchange'));
+      expect(await screen.findByTestId('workspace-access-section')).toBeDefined();
+
+      window.history.replaceState(null, '', '/settings/workspace');
+      fireEvent(window, new HashChangeEvent('hashchange'));
+      expect(await screen.findByTestId('workspace-general-form')).toBeDefined();
+
+      replaceStateSpy.mockRestore();
+    });
+
+    it('supports ?tab=access query parameter on mount and enforces trash-only fallback for project-admin-only on hashchange', async () => {
+      window.history.replaceState(null, '', '/settings/workspace?tab=access');
+      let projectAdminOnly = false;
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        if (path.includes('/api/v1/auth/me')) {
+          return projectAdminOnly
+            ? { is_workspace_admin: false, is_server_admin: false, is_project_admin: true }
+            : { is_workspace_admin: true, is_server_admin: false };
+        }
+        if (path.includes('/api/v1/workspaces/current') || path.includes('/api/v1/admin/workspace-settings')) {
+          return {
+            id: 'ws-q1',
+            name: '',
+            slug: 'ws-q1',
+            default_visibility: 'workspace',
+            air_gap_mode: false,
+            session_idle_timeout_minutes: 30,
+            mcp_key_max_ttl_days: 7,
+          };
+        }
+        if (path.includes('/api/v1/admin/trash')) {
+          return { items: [], total: 0 };
+        }
+        return [];
+      });
+
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/settings/workspace?tab=access']}>
+            <WorkspaceSettingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByTestId('workspace-access-section')).toBeDefined();
+      expect(screen.getByTestId('workspace-access-visibility-card').textContent).toContain(
+        'Workspace (All members can view)',
+      );
+      expect(screen.getByTestId('workspace-access-boundary-card').textContent).toContain(
+        'Standard Zero-Trust Egress',
+      );
+      unmount();
+
+      // Project-admin-only forces trash tab even on #tab-access and empty hashchange
+      projectAdminOnly = true;
+      const { unmount: uProjOnly } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/settings/workspace?tab=access']}>
+            <WorkspaceSettingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('trash-empty-state')).toBeDefined();
+      window.history.replaceState(null, '', '/settings/workspace#tab-access');
+      fireEvent(window, new HashChangeEvent('hashchange'));
+      expect(screen.getByTestId('trash-empty-state')).toBeDefined();
+      window.history.replaceState(null, '', '/settings/workspace');
+      fireEvent(window, new HashChangeEvent('hashchange'));
+      expect(screen.getByTestId('trash-empty-state')).toBeDefined();
+      uProjOnly();
     });
   });
 });

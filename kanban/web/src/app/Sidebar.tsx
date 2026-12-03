@@ -20,7 +20,6 @@ import { CreateWorkspaceModal, type CreatedWorkspace } from '../features/workspa
 import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
 import { setCsrfToken } from '../api/client';
 import { QueryClientContext } from '@tanstack/react-query';
-import { useSystemStatus } from './useSystemStatus';
 import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
 import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
 import {
@@ -49,8 +48,6 @@ import {
   useBackdropDismiss,
 } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
-import { useOptionalShellPanels } from './shellPanels';
-import { UUID_REGEX } from '../features/access/useAccessInspector';
 import './Sidebar.css';
 
 export interface WorkspaceNavData {
@@ -96,6 +93,7 @@ export interface SidebarProps {
   projectCapabilities?: readonly string[] | undefined;
   activePath?: string | undefined;
   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  canManageWorkspaceSettings?: boolean | undefined;
   user?: {
     is_server_admin?: boolean | undefined;
     is_workspace_admin?: boolean | undefined;
@@ -103,6 +101,23 @@ export interface SidebarProps {
     workspace_capabilities?: string[] | null | undefined;
     workspace_permissions?: string[] | null | undefined;
   } | null | undefined;
+}
+
+/** Fail-closed gate determining whether principal can manage Workspace Settings. */
+export function canUserManageWorkspaceSettings(
+  user: SidebarProps['user'],
+): boolean {
+  if (!user) {
+    return false;
+  }
+  return (
+    user.is_workspace_admin === true ||
+    user.is_server_admin === true ||
+    user.workspace_role === 'WORKSPACE_ADMIN' ||
+    user.workspace_role === 'SERVER_ADMIN' ||
+    Boolean(user.workspace_capabilities?.includes('ADMIN')) ||
+    Boolean(user.workspace_permissions?.includes('workspace:admin'))
+  );
 }
 
 /** Fail-closed gate mirroring backend `workspace:create`; `is_workspace_admin` alone never grants. */
@@ -222,7 +237,6 @@ export function Sidebar({
   onExpandSidebar,
   onCollapseSidebar,
   projectKey,
-  projectId,
   projectName,
   projectIconType,
   projectIconEmoji,
@@ -233,12 +247,9 @@ export function Sidebar({
   projectCapabilities,
   activePath: activePathProp,
   triggerButtonRef,
+  canManageWorkspaceSettings: canManageWorkspaceSettingsProp,
   user,
 }: SidebarProps): JSX.Element {
-  const shellPanels = useOptionalShellPanels();
-  const { data: systemStatus } = useSystemStatus();
-  const systemVersion = systemStatus?.version ?? systemStatus?.openapi_version ?? '0.2.0';
-
   let locationPathname = '';
   let locationSearch = '';
   try {
@@ -272,6 +283,7 @@ export function Sidebar({
   }
 
   const currentPath = activePathProp ?? locationPathname;
+  const cleanCurrentPath = useMemo(() => currentPath.split(/[?#]/)[0] ?? '', [currentPath]);
   const focusedProjectKey = useMemo(() => extractProjectKeyFromPath(currentPath), [currentPath]);
 
   // Stored desktop collapse state (fallback when unmanaged)
@@ -630,10 +642,8 @@ export function Sidebar({
   }, [focusedProjectKey, focusProject]);
 
   const isViewer = user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
-  const isWorkspaceOrServerAdmin =
-    user?.is_workspace_admin === true ||
-    user?.is_server_admin === true ||
-    Boolean(user?.workspace_capabilities?.includes('ADMIN'));
+  const canManageWorkspaceSettings =
+    canManageWorkspaceSettingsProp ?? canUserManageWorkspaceSettings(user);
   const canCreateProject = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
   const canCreateWorkspace = canUserCreateWorkspace(user);
   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
@@ -782,7 +792,7 @@ export function Sidebar({
 
   const workspaceFooterActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
     const actions: InPlaceComboboxAction[] = [];
-    if (isWorkspaceOrServerAdmin) {
+    if (canManageWorkspaceSettings) {
       actions.push({
         id: 'workspace-settings',
         label: 'Workspace Settings',
@@ -793,10 +803,10 @@ export function Sidebar({
             onClose();
           }
           if (navigateFn) {
-            navigateFn('/workspaces/settings');
+            navigateFn('/settings/workspace');
           /* v8 ignore start */
           } else if (typeof window !== 'undefined') {
-            window.location.assign('/workspaces/settings');
+            window.location.assign('/settings/workspace');
           }
           /* v8 ignore stop */
         },
@@ -815,7 +825,7 @@ export function Sidebar({
       });
     }
     return actions;
-  }, [isWorkspaceOrServerAdmin, canCreateWorkspace, isOpen, onClose, navigateFn]);
+  }, [canManageWorkspaceSettings, canCreateWorkspace, isOpen, onClose, navigateFn]);
 
   const handleWorkspaceQueryChange = useCallback((q: string, dirty: boolean): void => {
     setWorkspaceLiveQuery({ q, dirty });
@@ -1153,41 +1163,6 @@ export function Sidebar({
     projectCombobox.isOpen,
   ]);
 
-  const handleOpenWorkspaceAccess = (): void => {
-    const activeTargetKey = focusedProjectKey ?? projectKey;
-    const matchedProj = activeTargetKey
-      ? fetchedProjects.find((p) => p.key === activeTargetKey && p.id && UUID_REGEX.test(p.id))
-      : undefined;
-    const firstProjWithUuid = fetchedProjects.find((p) => p.id && UUID_REGEX.test(p.id));
-    const targetObjectId =
-      (projectId && UUID_REGEX.test(projectId) ? projectId : undefined) ??
-      matchedProj?.id ??
-      firstProjWithUuid?.id;
-
-    if (isOpen && onClose) {
-      onClose();
-    }
-
-    if (targetObjectId) {
-      if (shellPanels) {
-        shellPanels.openPanel('access', targetObjectId);
-      } else if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('kb:open-access-inspector', {
-            detail: { objectId: targetObjectId },
-          }),
-        );
-      }
-      return;
-    }
-
-    if (navigateFn) {
-      navigateFn('/workspaces/settings');
-    } else if (typeof window !== 'undefined') {
-      window.location.assign('/workspaces/settings');
-    }
-  };
-
   const workspaceSection = (
     <div className="kb-sidebar-section" key="workspace-section">
       <div className="kb-sidebar-heading">Workspace</div>
@@ -1197,7 +1172,7 @@ export function Sidebar({
             <NavLink
               to="/"
               className="kb-sidebar-nav-item"
-              aria-current={currentPath === '/' ? 'page' : undefined}
+              aria-current={cleanCurrentPath === '/' ? 'page' : undefined}
             >
               <span className="kb-sidebar-icon" aria-hidden="true">
                 🏠
@@ -1210,7 +1185,7 @@ export function Sidebar({
               <NavLink
                 to="/drafts"
                 className="kb-sidebar-nav-item"
-                aria-current={currentPath === '/drafts' ? 'page' : undefined}
+                aria-current={cleanCurrentPath === '/drafts' ? 'page' : undefined}
               >
                 <span className="kb-sidebar-icon" aria-hidden="true">
                   📝
@@ -1223,7 +1198,7 @@ export function Sidebar({
             <NavLink
               to="/your-work"
               className="kb-sidebar-nav-item"
-              aria-current={currentPath === '/your-work' ? 'page' : undefined}
+              aria-current={cleanCurrentPath === '/your-work' ? 'page' : undefined}
             >
               <span className="kb-sidebar-icon" aria-hidden="true">
                 👤
@@ -1235,7 +1210,7 @@ export function Sidebar({
             <NavLink
               to="/stickies"
               className="kb-sidebar-nav-item"
-              aria-current={currentPath === '/stickies' ? 'page' : undefined}
+              aria-current={cleanCurrentPath === '/stickies' ? 'page' : undefined}
             >
               <span className="kb-sidebar-icon" aria-hidden="true">
                 🟨
@@ -1248,7 +1223,11 @@ export function Sidebar({
               to="/wiki"
               className="kb-sidebar-nav-item"
               data-testid="sidebar-workspace-wiki"
-              aria-current={currentPath === '/wiki' || currentPath.startsWith('/wiki/') ? 'page' : undefined}
+              aria-current={
+                cleanCurrentPath === '/wiki' || cleanCurrentPath.startsWith('/wiki/')
+                  ? 'page'
+                  : undefined
+              }
             >
               <span className="kb-sidebar-icon" aria-hidden="true">
                 📚
@@ -1256,40 +1235,6 @@ export function Sidebar({
               <span>Wiki</span>
             </NavLink>
           </li>
-          <li>
-            <button
-              type="button"
-              className="kb-sidebar-nav-item kb-sidebar-access-btn"
-              data-testid="sidebar-workspace-access"
-              aria-label="Access"
-              onClick={handleOpenWorkspaceAccess}
-            >
-              <span className="kb-sidebar-icon" aria-hidden="true">
-                🛡️
-              </span>
-              <span>Access</span>
-            </button>
-          </li>
-          {isWorkspaceOrServerAdmin && (
-            <li>
-              <NavLink
-                to="/workspaces/settings"
-                className="kb-sidebar-nav-item"
-                data-testid="sidebar-workspace-settings-link"
-                aria-current={
-                  currentPath === '/workspaces/settings' ||
-                  currentPath.startsWith('/workspaces/settings/')
-                    ? 'page'
-                    : undefined
-                }
-              >
-                <span className="kb-sidebar-icon" aria-hidden="true">
-                  ⚙️
-                </span>
-                <span>Workspace Settings</span>
-              </NavLink>
-            </li>
-          )}
         </ul>
       </nav>
     </div>
@@ -1550,63 +1495,28 @@ export function Sidebar({
                           user?.workspace_capabilities?.includes('ADMIN') === true)) ||
                       (!user &&
                         proj.capabilities === undefined &&
-                        proj.is_project_admin === undefined)) && (
-                      <>
+                        proj.is_project_admin === undefined)) && (() => {
+                      const isProjectSettingsActive =
+                        cleanCurrentPath === `/projects/${proj.key}/settings` ||
+                        cleanCurrentPath.startsWith(`/projects/${proj.key}/settings/`) ||
+                        (focusedProjectKey === proj.key &&
+                          /^\/w\/[^/]+\/p\/[^/]+\/settings(?:\/|$)/.test(cleanCurrentPath));
+                      return (
                         <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/settings/workflows`}
-                            className="kb-sidebar-nav-item"
-                            aria-current={
-                              currentPath.startsWith(
-                                `/projects/${proj.key}/settings/workflows`,
-                              )
-                                ? 'page'
-                                : undefined
-                            }
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              🔀
-                            </span>
-                            <span>Workflows</span>
-                          </NavLink>
-                        </li>
-                        <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/settings/custom-fields`}
-                            className="kb-sidebar-nav-item"
-                            aria-current={
-                              currentPath.startsWith(
-                                `/projects/${proj.key}/settings/custom-fields`,
-                              )
-                                ? 'page'
-                                : undefined
-                            }
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              ⚙️
-                            </span>
-                            <span>Custom Fields</span>
-                          </NavLink>
-                        </li>
-                        <li>
-                          <NavLink
+                          <Link
                             to={`/projects/${proj.key}/settings`}
-                            className="kb-sidebar-nav-item"
+                            className={`kb-sidebar-nav-item${isProjectSettingsActive ? ' active' : ''}`}
                             data-testid={`sidebar-project-settings-${proj.key}`}
-                            aria-current={
-                              currentPath === `/projects/${proj.key}/settings`
-                                ? 'page'
-                                : undefined
-                            }
+                            aria-current={isProjectSettingsActive ? 'page' : undefined}
                           >
                             <span className="kb-sidebar-icon" aria-hidden="true">
                               ⚙️
                             </span>
                             <span>Project Settings</span>
-                          </NavLink>
+                          </Link>
                         </li>
-                      </>
-                    )}
+                      );
+                    })()}
                   </ul>
                 )}
               </div>
@@ -1930,38 +1840,35 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Pinned Bottom Footer */}
-        <div className="kb-sidebar-footer" data-testid="sidebar-footer">
-          <NavLink
-            to="/docs"
-            className="kb-sidebar-about-link"
-            data-testid="sidebar-docs-link"
-            title="Documentation Center"
-            aria-current={
-              currentPath === '/docs' ||
-              currentPath.startsWith('/docs/') ||
-              currentPath.startsWith('/help')
-                ? 'page'
-                : undefined
-            }
-          >
-            <span className="kb-sidebar-icon" aria-hidden="true">
-              📖
-            </span>
-            <span>Docs</span>
-          </NavLink>
-          <Link
-            to="/about"
-            className="kb-sidebar-about-link"
-            data-testid="sidebar-about-link"
-            title="About 👍kanban"
-          >
-            <span className="kb-sidebar-icon" aria-hidden="true">
-              ℹ️
-            </span>
-            <span className="kb-sidebar-about-version">v{systemVersion}</span>
-          </Link>
-        </div>
+        {/* Pinned Bottom Footer (admin-only workspace settings shortcut) */}
+        {canManageWorkspaceSettings
+          ? (() => {
+              const isWorkspaceSettingsActive =
+                cleanCurrentPath === '/settings/workspace' ||
+                cleanCurrentPath.startsWith('/settings/workspace/') ||
+                cleanCurrentPath === '/workspaces/settings' ||
+                cleanCurrentPath.startsWith('/workspaces/settings/');
+              return (
+                <div className="kb-sidebar-footer" data-testid="sidebar-footer">
+                  <Link
+                    to="/settings/workspace"
+                    className={`kb-sidebar-nav-item kb-sidebar-footer-settings-link${
+                      isWorkspaceSettingsActive ? ' active' : ''
+                    }`}
+                    data-testid="sidebar-workspace-settings-link"
+                    aria-current={isWorkspaceSettingsActive ? 'page' : undefined}
+                  >
+                    <span className="kb-sidebar-icon" aria-hidden="true">
+                      ⚙️
+                    </span>
+                    <span className="kb-sidebar-footer-settings-label">
+                      {`${activeWorkspace.name || 'Workspace'} Settings`}
+                    </span>
+                  </Link>
+                </div>
+              );
+            })()
+          : null}
       </aside>
 
       <CreateProjectModal

@@ -1,0 +1,4522 @@
+diff --git a/kanban/api/v1/workflow_hooks.py b/kanban/api/v1/workflow_hooks.py
+index 61d7acdb..21c4e0ba 100644
+--- a/kanban/api/v1/workflow_hooks.py
++++ b/kanban/api/v1/workflow_hooks.py
+@@ -18,6 +18,7 @@ from kanban.workflows.builtins import (
+ )
+ from kanban.workflows.dry_run import DryRunPayload, DryRunResponse, run_dry_run
+ from kanban.workflows.hooks_service import (
++    AAL2_MIN_LEVEL,
+     TransitionRule,
+     WorkflowHookCreateRequest,
+     WorkflowHookReorderRequest,
+@@ -188,14 +189,20 @@ async def list_approved_wasm_modules(
+     caller: Caller,
+     session: Session,
+ ) -> list[WasmModuleSummaryResponse]:
+-    """List approved Wasm modules, seeding verified built-in formulas if needed."""
++    """List approved Wasm modules; seeds verified built-in formulas only when AAL2 is active."""
+     async with timing_floor(floor_ms=25.0):
+         project_obj = await get_project_or_404(session, caller, project)
+         await WorkflowHookService.require_admin(session, caller, project_obj.id)
++        can_seed = caller.aal_level >= AAL2_MIN_LEVEL
+         modules = await ensure_approved_wasm_modules(
+-            session, caller.workspace_id, caller.principal_id, project_id=project_obj.id
++            session,
++            caller.workspace_id,
++            caller.principal_id,
++            project_id=project_obj.id,
++            allow_seed=can_seed,
+         )
+-        await session.commit()
++        if can_seed:
++            await session.commit()
+         return modules
+ 
+ 
+diff --git a/kanban/tests/workflows/test_qa_proof_validator_wasm.py b/kanban/tests/workflows/test_qa_proof_validator_wasm.py
+index 38d33fab..994a9a4c 100644
+--- a/kanban/tests/workflows/test_qa_proof_validator_wasm.py
++++ b/kanban/tests/workflows/test_qa_proof_validator_wasm.py
+@@ -16,16 +16,20 @@ from __future__ import annotations
+ import hashlib
+ import json
+ import time
++import uuid
+ from typing import TYPE_CHECKING
+ 
+ import pytest
+ import wasmtime
++from sqlalchemy import delete, select
+ 
++from database.models.wasm_module import ApprovedWasmModule
+ from kanban.sandbox.wasm_runner import TierAWasmRunner, WasmRunError, WasmRunLimits
+ from kanban.workflows.builtins import (
+     _QA_PROOF_VALIDATOR_BYTES,
+     _QA_SHA256,
+     ensure_approved_wasm_modules,
++    seed_builtin_wasm,
+ )
+ 
+ if TYPE_CHECKING:
+@@ -173,3 +177,79 @@ async def test_ensure_approved_wasm_modules(
+     summaries2 = await ensure_approved_wasm_modules(api_env.seed, api_env.workspace_id, admin.id)
+     qa_mod2 = next(s for s in summaries2 if s.name == "qa-proof-validator")
+     assert qa_mod2.sha256 == qa_mod.sha256
++
++    # Read-only allow_seed=False returns canonical built-ins without DB write
++    existing_qa = (
++        await api_env.seed.execute(
++            select(ApprovedWasmModule).where(
++                ApprovedWasmModule.workspace_id == api_env.workspace_id,
++                ApprovedWasmModule.name == "qa-proof-validator",
++            )
++        )
++    ).scalar_one()
++    outdated_sha = b"\x11" * 32
++    existing_qa.sha256 = outdated_sha
++    await api_env.seed.flush()
++
++    summaries_readonly = await ensure_approved_wasm_modules(
++        api_env.seed, api_env.workspace_id, admin.id, allow_seed=False
++    )
++    qa_readonly = next(s for s in summaries_readonly if s.name == "qa-proof-validator")
++    assert qa_readonly.sha256 == _QA_SHA256.hex()
++
++    # Subsequent allow_seed=True heals outdated sha in DB
++    summaries_healed = await ensure_approved_wasm_modules(
++        api_env.seed, api_env.workspace_id, admin.id, allow_seed=True
++    )
++    qa_healed = next(s for s in summaries_healed if s.name == "qa-proof-validator")
++    assert qa_healed.sha256 == _QA_SHA256.hex()
++
++    # seed_builtin_wasm handles unknown sha, existing hit, and legacy sha insert
++    assert (
++        await seed_builtin_wasm(api_env.seed, api_env.workspace_id, admin.id, b"\xff" * 32) is None
++    )
++    existing_hit = await seed_builtin_wasm(api_env.seed, api_env.workspace_id, admin.id, _QA_SHA256)
++    assert existing_hit is not None
++    assert existing_hit.name == "qa-proof-validator"
++
++    # Delete existing rows and verify fresh insert + allow_seed=False static fallback
++    await api_env.seed.execute(
++        delete(ApprovedWasmModule).where(ApprovedWasmModule.workspace_id == api_env.workspace_id)
++    )
++    await api_env.seed.flush()
++
++    summaries_unseeded = await ensure_approved_wasm_modules(
++        api_env.seed, api_env.workspace_id, admin.id, allow_seed=False
++    )
++    assert len(summaries_unseeded) >= 3
++    assert any(s.name == "qa-proof-validator" for s in summaries_unseeded)
++
++    legacy_sha = bytes.fromhex("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
++    fresh_mod = await seed_builtin_wasm(api_env.seed, api_env.workspace_id, admin.id, legacy_sha)
++    assert fresh_mod is not None
++    assert fresh_mod.sha256 == legacy_sha
++
++    # Cover duplicate canonical sha dedupe (allow_seed=False) and existing_shas skip
++    dup_mod = ApprovedWasmModule(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=None,
++        sha256=_QA_SHA256,
++        name="qa-proof-validator",
++        wasm_bytes=fresh_mod.wasm_bytes,
++        approved_by_id=admin.id,
++    )
++    api_env.seed.add(dup_mod)
++    await api_env.seed.flush()
++    deduped = await ensure_approved_wasm_modules(
++        api_env.seed, api_env.workspace_id, admin.id, allow_seed=False
++    )
++    assert sum(1 for m in deduped if m.sha256 == _QA_SHA256.hex()) == 1
++
++    fresh_mod.name = "legacy-alias-qa"
++    dup_mod.name = "custom-alias-qa"
++    await api_env.seed.flush()
++    aliased = await ensure_approved_wasm_modules(
++        api_env.seed, api_env.workspace_id, admin.id, allow_seed=True
++    )
++    assert any(m.sha256 == _QA_SHA256.hex() for m in aliased)
+diff --git a/kanban/tests/workflows/test_workflow_hooks_api.py b/kanban/tests/workflows/test_workflow_hooks_api.py
+index 65458772..e8583e30 100644
+--- a/kanban/tests/workflows/test_workflow_hooks_api.py
++++ b/kanban/tests/workflows/test_workflow_hooks_api.py
+@@ -1126,3 +1126,49 @@ async def test_workflow_hooks_explicit_commit_durability(
+ 
+     # Clean up second hook
+     await client.delete(f"/api/v1/workflow-hooks/{hook_2_id}")
++
++
++async def test_approved_wasm_modules_aal1_project_admin_read_and_aal2_mutation_gate(
++    workflow_api_setup: dict[str, Any],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """KAN-601: AAL1 admin GET /approved-wasm-modules returns 200; mutations require AAL2."""
++    admin = workflow_api_setup["admin"]
++    member = workflow_api_setup["member"]
++
++    # 1. AAL1 project admin can read approved wasm modules (200 list) without RLS INSERT error
++    aal1_admin_client = as_principal(admin, aal_level=1)
++    res_aal1 = await aal1_admin_client.get("/api/v1/projects/WFAPI/approved-wasm-modules")
++    assert res_aal1.status_code == 200
++    modules = res_aal1.json()
++    assert isinstance(modules, list)
++    names = [m["name"] for m in modules]
++    assert "qa-proof-validator" in names
++    assert "security-invariant-validator" in names
++    assert "auto-label-mutator" in names
++
++    # 2. AAL1 non-admin still receives 404/403 anti-enumeration
++    aal1_member_client = as_principal(member, aal_level=1)
++    res_member = await aal1_member_client.get("/api/v1/projects/WFAPI/approved-wasm-modules")
++    assert res_member.status_code in (403, 404)
++
++    # 3. Mutating workflow-hooks endpoints still strictly reject AAL1 with 403 AAL2_REQUIRED
++    aal1_admin_client = as_principal(admin, aal_level=1)
++    qa_sha = "2274a8517568ba72a2aa1bf322bfe14b205ce47b712a0533929e7535010aeede"
++    res_create_aal1 = await aal1_admin_client.post(
++        "/api/v1/projects/WFAPI/workflow-hooks",
++        json={
++            "name": "AAL1 Blocked Hook",
++            "to_state": "In QA",
++            "hook_kind": "sync_validator",
++            "wasm_module_sha256": qa_sha,
++        },
++    )
++    assert res_create_aal1.status_code == 403
++    assert "AAL2" in res_create_aal1.text
++
++    res_sync_aal1 = await aal1_admin_client.post(
++        "/api/v1/projects/WFAPI/workflow-hooks/sync-defaults"
++    )
++    assert res_sync_aal1.status_code == 403
++    assert "AAL2" in res_sync_aal1.text
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index 7ce011ae..bc037530 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -45,6 +45,7 @@
+   padding: var(--board-canvas-pad, 24px 28px);
+   overflow-y: auto;
+   overflow-x: hidden;
++  scrollbar-gutter: stable;
+   box-sizing: border-box;
+   outline: none;
+   max-width: 100vw;
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index 57394314..dec1fe91 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -657,4 +657,46 @@ describe('AppShell', () => {
+     fireEvent.keyDown(screen.getByTestId('topbar-project-combobox-input'), { key: 'Escape' });
+     expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
+   });
++
++  it('KAN-601: handles /settings/workspace section, collapsed desktop Shift+W/Escape callbacks, and mobile Shift+W open', () => {
++    // 1. Collapsed desktop sidebar -> Shift+W calls onExpandSidebar, Escape calls onCollapseSidebar
++    vi.stubGlobal('innerWidth', 1440);
++    localStorage.setItem('kb.sidebar', 'collapsed');
++    const { unmount: uDesktop } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/settings/workspace/ai']}>
++            <AppShell />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    const desktopAside = screen.getByRole('complementary', { name: 'Sidebar navigation' });
++    expect(desktopAside.className).toContain('kb-sidebar-collapsed');
++    fireEvent.keyDown(window, { key: 'W', shiftKey: true });
++    expect(desktopAside.className).not.toContain('kb-sidebar-collapsed');
++    fireEvent.keyDown(screen.getByTestId('sidebar-workspace-combobox-input'), { key: 'Escape' });
++    expect(desktopAside.className).toContain('kb-sidebar-collapsed');
++    uDesktop();
++
++    // 2. Mobile viewport -> Shift+W calls onRequestMobileOpen
++    vi.stubGlobal('innerWidth', 390);
++    localStorage.setItem('kb.sidebar', 'expanded');
++    const { unmount: uMobile } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/settings/workspace']}>
++            <AppShell />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    const mobileAside = screen.getByRole('complementary', { name: 'Sidebar navigation' });
++    fireEvent.keyDown(window, { key: 'W', shiftKey: true });
++    expect(mobileAside.className).toContain('kb-sidebar-overlay');
++    uMobile();
++    vi.unstubAllGlobals();
++  });
+ });
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 92df22d4..74c762f4 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -100,13 +100,13 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
+   if (pathname.includes('/admin/diagnostics') || pathname.includes('/admin/link-auditor')) {
+     return 'Diagnostics';
+   }
+-  if (pathname.includes('/workspaces/settings/ai')) {
++  if (pathname.includes('/workspaces/settings/ai') || pathname.includes('/settings/workspace/ai')) {
+     return 'AI Providers';
+   }
+-  if (pathname.includes('/workspaces/settings/agents')) {
++  if (pathname.includes('/workspaces/settings/agents') || pathname.includes('/settings/workspace/agents')) {
+     return 'Autonomous Agents';
+   }
+-  if (pathname.includes('/workspaces/settings')) {
++  if (pathname.includes('/workspaces/settings') || pathname.includes('/settings/workspace')) {
+     return 'Workspace Settings';
+   }
+   if (pathname.includes('/settings/profile')) {
+diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
+index d6729ca5..621950be 100644
+--- a/kanban/web/src/app/Sidebar.css
++++ b/kanban/web/src/app/Sidebar.css
+@@ -500,35 +500,24 @@
+ /* Pinned Bottom Footer */
+ .kb-sidebar-footer {
+   flex-shrink: 0;
+-  padding: var(--space-3, 12px) var(--space-4, 16px);
++  padding: var(--space-2, 8px) var(--space-3, 12px);
+   display: flex;
+-  justify-content: space-between;
+   align-items: center;
+   border-top: 1px solid var(--border-subtle, #e5e7eb);
+   background: var(--bg-surface, #ffffff);
+   box-sizing: border-box;
+ }
+ 
+-.kb-sidebar-about-link {
+-  display: flex;
+-  align-items: center;
+-  gap: var(--space-2, 8px);
+-  color: var(--fg-muted, #525866);
+-  text-decoration: none;
+-  font-size: var(--text-xs, 0.75rem);
+-  padding: var(--space-1, 4px) var(--space-2, 8px);
+-  border-radius: var(--radius-sm, 4px);
+-  transition: color 0.15s ease, background 0.15s ease;
+-}
+-
+-.kb-sidebar-about-link:hover {
+-  color: var(--fg-primary, #111827);
+-  background: var(--bg-hover, #f1f3f5);
++.kb-sidebar-footer-settings-link {
++  width: 100%;
++  min-width: 0;
+ }
+ 
+-.kb-sidebar-about-version {
+-  font-family: var(--font-mono);
+-  font-weight: 500;
++.kb-sidebar-footer-settings-label {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+ }
+ 
+ /* Scrim for Mobile Overlay */
+@@ -578,7 +567,7 @@
+   .kb-sidebar-project-link,
+   .kb-sidebar-nav-item,
+   .kb-project-expand-row,
+-  .kb-sidebar-about-link,
++  .kb-sidebar-footer-settings-link,
+   .kb-workspace-dropdown-item,
+   .kb-workspace-dropdown-create-btn,
+   .kb-project-dropdown-item,
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 64e1bcf3..802f30e2 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -9,9 +9,10 @@ import {
+   extractProjectKeyFromPath,
+   SIDEBAR_STORAGE_KEY,
+   canUserCreateWorkspace,
++  canUserManageWorkspaceSettings,
+   dedupeWorkspaces,
+ } from './Sidebar';
+-import { ShellPanelsProvider, registerShellPanel } from './shellPanels';
++import { ShellPanelsProvider } from './shellPanels';
+ 
+ describe('Sidebar', () => {
+   beforeEach(() => {
+@@ -63,7 +64,8 @@ describe('Sidebar', () => {
+     expect(screen.getByRole('link', { name: /Modules/ })).toBeDefined();
+     expect(screen.queryByRole('link', { name: /Views/ })).toBeNull();
+     expect(screen.getAllByRole('link', { name: /Docs/ }).length).toBeGreaterThan(0);
+-    expect(screen.getByRole('link', { name: /Workflows/ })).toBeDefined();
++    expect(screen.queryByRole('link', { name: /Workflows/ })).toBeNull();
++    expect(screen.queryByRole('link', { name: /Custom Fields/ })).toBeNull();
+     expect(screen.getByRole('link', { name: /Project Settings/ })).toBeDefined();
+   });
+ 
+@@ -208,9 +210,9 @@ describe('Sidebar', () => {
+     expect(screen.getByText('Projects')).toBeDefined();
+   });
+ 
+-  it('KAN-573: omits workspace gear and renders Workspace Settings in WORKSPACE nav & dropdown for admins only (including server-only admin)', () => {
++  it('KAN-601: omits workspace gear & mid-tree links, and renders <Workspace Name> Settings in footer & dropdown for admins only', () => {
+     const { unmount: uServerAdmin } = render(
+-      <MemoryRouter initialEntries={['/workspaces/settings']}>
++      <MemoryRouter initialEntries={['/settings/workspace']}>
+         <Sidebar
+           user={{ is_workspace_admin: false, is_server_admin: true }}
+         />
+@@ -218,9 +220,13 @@ describe('Sidebar', () => {
+     );
+ 
+     expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
++    expect(screen.queryByTestId('sidebar-workspace-access')).toBeNull();
++    const footer = screen.getByTestId('sidebar-footer');
++    expect(footer).toBeDefined();
+     const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
+-    expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
++    expect(wsSettingsLink.getAttribute('href')).toBe('/settings/workspace');
+     expect(wsSettingsLink.getAttribute('aria-current')).toBe('page');
++    expect(wsSettingsLink.textContent).toContain('Settings');
+     fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+     expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).toContain('Workspace Settings');
+     uServerAdmin();
+@@ -232,10 +238,11 @@ describe('Sidebar', () => {
+         />
+       </MemoryRouter>,
+     );
++    expect(screen.getByTestId('sidebar-footer')).toBeDefined();
+     expect(screen.getByTestId('sidebar-workspace-settings-link')).toBeDefined();
+     uCapAdmin();
+ 
+-    // Sub-route /workspaces/settings/ai also marks Workspace Settings active; /docs/guide marks Docs active
++    // Legacy /workspaces/settings/ai also marks Workspace Settings active in footer
+     const { unmount: uSubRoute } = render(
+       <MemoryRouter initialEntries={['/workspaces/settings/ai']}>
+         <Sidebar user={{ is_workspace_admin: true }} />
+@@ -244,38 +251,16 @@ describe('Sidebar', () => {
+     expect(screen.getByTestId('sidebar-workspace-settings-link').getAttribute('aria-current')).toBe('page');
+     uSubRoute();
+ 
+-    const { unmount: uDocsSub } = render(
+-      <MemoryRouter initialEntries={['/docs/guide']}>
+-        <Sidebar />
+-      </MemoryRouter>,
+-    );
+-    expect(screen.getByTestId('sidebar-docs-link').getAttribute('aria-current')).toBe('page');
+-    uDocsSub();
+-
+-    // Access button without ShellPanelsProvider dispatches kb:open-access-inspector
+-    const accessEventSpy = vi.fn();
+-    window.addEventListener('kb:open-access-inspector', accessEventSpy);
+-    const { unmount: uNoProvider } = render(
+-      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+-        <Sidebar
+-          projectKey="KAN"
+-          projectId="00000000-0000-0000-0000-000000000002"
+-          user={{ workspace_role: 'MEMBER' }}
+-        />
+-      </MemoryRouter>,
+-    );
+-    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+-    expect(accessEventSpy).toHaveBeenCalledTimes(1);
+-    window.removeEventListener('kb:open-access-inspector', accessEventSpy);
+-    uNoProvider();
+-
+-    render(
++    // Non-admin member: .kb-sidebar-footer is completely omitted from DOM (null)
++    const { container } = render(
+       <MemoryRouter initialEntries={['/']}>
+         <Sidebar
+           user={{ is_workspace_admin: false, is_server_admin: false, workspace_role: 'MEMBER' }}
+         />
+       </MemoryRouter>,
+     );
++    expect(screen.queryByTestId('sidebar-footer')).toBeNull();
++    expect(container.querySelector('.kb-sidebar-footer')).toBeNull();
+     expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
+     fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+     expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).not.toContain('Workspace Settings');
+@@ -291,7 +276,7 @@ describe('Sidebar', () => {
+       { path: '/projects/KAN/cycles', name: 'Cycles' },
+       { path: '/projects/KAN/modules', name: 'Modules' },
+       { path: '/projects/KAN/docs', name: 'Docs' },
+-      { path: '/projects/KAN/settings/workflows', name: 'Workflows' },
++      { path: '/projects/KAN/settings/workflows', name: 'Project Settings' },
+       { path: '/projects/KAN/settings', name: 'Project Settings' },
+     ];
+ 
+@@ -660,14 +645,15 @@ describe('Sidebar', () => {
+     expect(screen.getByRole('link', { name: 'Timeline view' }).className).toContain('kb-subnav-active');
+     u3();
+ 
+-    // 4. Custom fields page
++    // 4. Project settings sub-path highlights Project Settings (Workflows & Custom Fields removed from tree)
+     const { unmount: u4 } = render(
+       <MemoryRouter initialEntries={['/projects/KAN/settings/custom-fields']}>
+         <Sidebar projectKey="KAN" activePath="/projects/KAN/settings/custom-fields" />
+       </MemoryRouter>,
+     );
+-    const customFieldsLink = screen.getByRole('link', { name: 'Custom Fields' });
+-    expect(customFieldsLink.getAttribute('aria-current')).toBe('page');
++    const projectSettingsLink = screen.getByRole('link', { name: 'Project Settings' });
++    expect(projectSettingsLink.getAttribute('aria-current')).toBe('page');
++    expect(screen.queryByRole('link', { name: 'Custom Fields' })).toBeNull();
+     u4();
+   });
+ 
+@@ -1359,13 +1345,13 @@ describe('Sidebar', () => {
+     expect(document.querySelector('.kb-sidebar-scrim-active')).toBeNull();
+     uClosed();
+ 
+-    // 2. /docs routes for docs link
++    // 2. /settings/workspace marks footer link active when canManageWorkspaceSettings is true
+     const { unmount: uHelp } = render(
+-      <MemoryRouter initialEntries={['/docs/getting-started']}>
+-        <Sidebar activePath="/docs/getting-started" />
++      <MemoryRouter initialEntries={['/settings/workspace']}>
++        <Sidebar activePath="/settings/workspace" canManageWorkspaceSettings={true} />
+       </MemoryRouter>,
+     );
+-    expect(screen.getByTestId('sidebar-docs-link').getAttribute('aria-current')).toBe('page');
++    expect(screen.getByTestId('sidebar-workspace-settings-link').getAttribute('aria-current')).toBe('page');
+     uHelp();
+ 
+     // 3. Layout board active subnav
+@@ -1628,7 +1614,12 @@ describe('Sidebar', () => {
+     const { container } = render(
+       <QueryClientProvider client={qc}>
+         <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board']}>
+-          <Sidebar projectKey="KAN" projectName="Kanban Platform" modulesEnabled={true} />
++          <Sidebar
++            projectKey="KAN"
++            projectName="Kanban Platform"
++            modulesEnabled={true}
++            user={{ is_workspace_admin: true }}
++          />
+         </MemoryRouter>
+       </QueryClientProvider>,
+     );
+@@ -1644,6 +1635,7 @@ describe('Sidebar', () => {
+     expect(children[1]?.getAttribute('data-testid')).toBe('sidebar-project-bar');
+     expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
+     expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-footer');
++    expect(screen.getByTestId('sidebar-workspace-settings-link').textContent).toContain('Engineering Core Settings');
+     expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
+ 
+     // Zero nested interactives, zero inline styles, zero hardcoded lightning emoji
+@@ -1909,94 +1901,56 @@ describe('Sidebar', () => {
+     expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
+   });
+ 
+-  it('KAN-570: renders 🛡️ Access as 5th Workspace item, opens access panel for project UUID, falls back to firstProject.id or /workspaces/settings', async () => {
+-    const ACTIVE_UUID = '00000000-0000-0000-0000-000000000002';
+-    const FIRST_UUID = '00000000-0000-0000-0000-000000000003';
+-    const openedArgs: unknown[] = [];
+-    const unregister = registerShellPanel('access', ({ arg, onClose }) => {
+-      openedArgs.push(arg);
+-      return (
+-        <div role="dialog" data-testid="mock-access-panel">
+-          <span>Access for {String(arg)}</span>
+-          <button type="button" onClick={onClose}>Close</button>
+-        </div>
+-      );
+-    });
++  it('KAN-601: declutters Workspace nav (omits Access & mid-tree Workspace Settings) and renders footer ONLY when canManageWorkspaceSettings === true', async () => {
++    expect(canUserManageWorkspaceSettings(null)).toBe(false);
++    expect(canUserManageWorkspaceSettings(undefined)).toBe(false);
++    expect(canUserManageWorkspaceSettings({ workspace_role: 'WORKSPACE_ADMIN' })).toBe(true);
++    expect(canUserManageWorkspaceSettings({ workspace_role: 'SERVER_ADMIN' })).toBe(true);
++    expect(canUserManageWorkspaceSettings({ workspace_permissions: ['workspace:admin'] })).toBe(true);
++
++    // 1. Viewer / standard member: zero Access button, zero mid-tree Workspace Settings, zero .kb-sidebar-footer in DOM
++    const onCloseMobile = vi.fn();
++    const { container: c1, unmount: u1 } = render(
++      <ShellPanelsProvider>
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <Sidebar
++            isOpen={true}
++            onClose={onCloseMobile}
++            projectKey="KAN"
++            projectName="Platform Core"
++            user={{ workspace_role: 'VIEWER', is_workspace_admin: false, is_server_admin: false }}
++          />
++        </MemoryRouter>
++      </ShellPanelsProvider>,
++    );
+ 
+-    try {
+-      // 1. Inside project with valid projectId UUID -> opens access panel for projectId (even for VIEWER)
+-      const onCloseMobile = vi.fn();
+-      const { unmount: u1 } = render(
+-        <ShellPanelsProvider>
+-          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+-            <Sidebar
+-              isOpen={true}
+-              onClose={onCloseMobile}
+-              projectKey="KAN"
+-              projectId={ACTIVE_UUID}
+-              projectName="Platform Core"
+-              user={{ workspace_role: 'VIEWER', is_workspace_admin: false, is_server_admin: false }}
+-            />
+-          </MemoryRouter>
+-        </ShellPanelsProvider>,
+-      );
++    expect(screen.queryByTestId('sidebar-workspace-access')).toBeNull();
++    expect(screen.queryByTestId('sidebar-footer')).toBeNull();
++    expect(c1.querySelector('.kb-sidebar-footer')).toBeNull();
++    u1();
+ 
+-      const accessBtn = screen.getByTestId('sidebar-workspace-access');
+-      expect(accessBtn).toBeDefined();
+-      expect(accessBtn.textContent).toContain('Access');
+-      fireEvent.click(accessBtn);
+-      expect(onCloseMobile).toHaveBeenCalledTimes(1);
+-      expect(openedArgs).toEqual([ACTIVE_UUID]);
+-      expect(screen.getByTestId('mock-access-panel')).toBeDefined();
+-      u1();
+-
+-      // 2. Outside project with fetched projects having UUID -> opens access panel for firstProject.id
+-      openedArgs.length = 0;
+-      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+-        if (url.includes('/api/v1/projects')) {
+-          return Promise.resolve(
+-            new Response(
+-              JSON.stringify({ items: [{ id: FIRST_UUID, identifier: 'OPS', name: 'Ops Core' }] }),
+-              { status: 200, headers: { 'Content-Type': 'application/json' } },
+-            ),
+-          );
+-        }
+-        return Promise.resolve(new Response('[]', { status: 200 }));
+-      });
++    // 2. Workspace admin navigating to /settings/workspace from footer link
++    const { Routes: RouterRoutes, Route: RouterRoute } = await import('react-router');
++    render(
++      <ShellPanelsProvider>
++        <MemoryRouter initialEntries={['/w/acme/p/KAN/settings/workflows']}>
++          <RouterRoutes>
++            <RouterRoute
++              path="/w/:workspaceSlug/p/:projectKey/settings/workflows"
++              element={<Sidebar projectKey="KAN" user={{ is_workspace_admin: true }} />}
++            />
++            <RouterRoute
++              path="/settings/workspace"
++              element={<div data-testid="ws-settings-dest">WS Settings</div>}
++            />
++          </RouterRoutes>
++        </MemoryRouter>
++      </ShellPanelsProvider>,
++    );
+ 
+-      const { unmount: u2 } = render(
+-        <ShellPanelsProvider>
+-          <MemoryRouter initialEntries={['/']}>
+-            <Sidebar />
+-          </MemoryRouter>
+-        </ShellPanelsProvider>,
+-      );
+-      await waitFor(() => {
+-        expect(screen.getByRole('button', { name: 'Project: Ops Core' })).toBeDefined();
+-      });
+-      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+-      expect(openedArgs).toEqual([FIRST_UUID]);
+-      u2();
+-
+-      // 3. No project UUID exists -> navigates to /workspaces/settings instead of invalid object access call
+-      vi.restoreAllMocks();
+-      const { Routes: RouterRoutes, Route: RouterRoute } = await import('react-router');
+-      render(
+-        <ShellPanelsProvider>
+-          <MemoryRouter initialEntries={['/']}>
+-            <RouterRoutes>
+-              <RouterRoute path="/" element={<Sidebar />} />
+-              <RouterRoute path="/workspaces/settings" element={<div data-testid="ws-settings-dest">WS Settings</div>} />
+-            </RouterRoutes>
+-          </MemoryRouter>
+-        </ShellPanelsProvider>,
+-      );
+-      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+-      expect(screen.getByTestId('ws-settings-dest')).toBeDefined();
+-    } finally {
+-      unregister();
+-    }
++    expect(screen.getByTestId('sidebar-project-settings-KAN').getAttribute('aria-current')).toBe('page');
++    fireEvent.click(screen.getByTestId('sidebar-workspace-settings-link'));
++    expect(screen.getByTestId('ws-settings-dest')).toBeDefined();
+   });
+ 
+   it('KAN-575: Shift+W expands collapsed sidebar and re-collapses on Escape; Shift+P opens transient project switcher on Workspace Home /', async () => {
+@@ -2466,18 +2420,6 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
+     fireEvent.click(kanOpt);
+     expect(onClose).toHaveBeenCalled();
+ 
+-    // Access button on mobile with fetched project UUID (no projectId prop, no shellPanels)
+-    onClose.mockClear();
+-    const accessEvents: CustomEvent[] = [];
+-    const onAccess = (ev: Event): void => {
+-      accessEvents.push(ev as CustomEvent);
+-    };
+-    window.addEventListener('kb:open-access-inspector', onAccess);
+-    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
+-    expect(onClose).toHaveBeenCalled();
+-    expect(accessEvents.length).toBe(1);
+-    window.removeEventListener('kb:open-access-inspector', onAccess);
+-
+     // Hotkey when document.activeElement is null/non-HTMLElement fallback & switching between open comboboxes
+     window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+     window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index e513e488..6f3fd7e5 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -20,7 +20,6 @@ import { CreateWorkspaceModal, type CreatedWorkspace } from '../features/workspa
+ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
+ import { setCsrfToken } from '../api/client';
+ import { QueryClientContext } from '@tanstack/react-query';
+-import { useSystemStatus } from './useSystemStatus';
+ import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+ import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
+ import {
+@@ -49,8 +48,6 @@ import {
+   useBackdropDismiss,
+ } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+-import { useOptionalShellPanels } from './shellPanels';
+-import { UUID_REGEX } from '../features/access/useAccessInspector';
+ import './Sidebar.css';
+ 
+ export interface WorkspaceNavData {
+@@ -96,6 +93,7 @@ export interface SidebarProps {
+   projectCapabilities?: readonly string[] | undefined;
+   activePath?: string | undefined;
+   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
++  canManageWorkspaceSettings?: boolean | undefined;
+   user?: {
+     is_server_admin?: boolean | undefined;
+     is_workspace_admin?: boolean | undefined;
+@@ -105,6 +103,23 @@ export interface SidebarProps {
+   } | null | undefined;
+ }
+ 
++/** Fail-closed gate determining whether principal can manage Workspace Settings. */
++export function canUserManageWorkspaceSettings(
++  user: SidebarProps['user'],
++): boolean {
++  if (!user) {
++    return false;
++  }
++  return (
++    user.is_workspace_admin === true ||
++    user.is_server_admin === true ||
++    user.workspace_role === 'WORKSPACE_ADMIN' ||
++    user.workspace_role === 'SERVER_ADMIN' ||
++    Boolean(user.workspace_capabilities?.includes('ADMIN')) ||
++    Boolean(user.workspace_permissions?.includes('workspace:admin'))
++  );
++}
++
+ /** Fail-closed gate mirroring backend `workspace:create`; `is_workspace_admin` alone never grants. */
+ export function canUserCreateWorkspace(
+   user:
+@@ -222,7 +237,6 @@ export function Sidebar({
+   onExpandSidebar,
+   onCollapseSidebar,
+   projectKey,
+-  projectId,
+   projectName,
+   projectIconType,
+   projectIconEmoji,
+@@ -233,12 +247,9 @@ export function Sidebar({
+   projectCapabilities,
+   activePath: activePathProp,
+   triggerButtonRef,
++  canManageWorkspaceSettings: canManageWorkspaceSettingsProp,
+   user,
+ }: SidebarProps): JSX.Element {
+-  const shellPanels = useOptionalShellPanels();
+-  const { data: systemStatus } = useSystemStatus();
+-  const systemVersion = systemStatus?.version ?? systemStatus?.openapi_version ?? '0.2.0';
+-
+   let locationPathname = '';
+   let locationSearch = '';
+   try {
+@@ -272,6 +283,7 @@ export function Sidebar({
+   }
+ 
+   const currentPath = activePathProp ?? locationPathname;
++  const cleanCurrentPath = useMemo(() => currentPath.split(/[?#]/)[0] ?? '', [currentPath]);
+   const focusedProjectKey = useMemo(() => extractProjectKeyFromPath(currentPath), [currentPath]);
+ 
+   // Stored desktop collapse state (fallback when unmanaged)
+@@ -630,10 +642,8 @@ export function Sidebar({
+   }, [focusedProjectKey, focusProject]);
+ 
+   const isViewer = user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
+-  const isWorkspaceOrServerAdmin =
+-    user?.is_workspace_admin === true ||
+-    user?.is_server_admin === true ||
+-    Boolean(user?.workspace_capabilities?.includes('ADMIN'));
++  const canManageWorkspaceSettings =
++    canManageWorkspaceSettingsProp ?? canUserManageWorkspaceSettings(user);
+   const canCreateProject = user ? ((user.is_workspace_admin ?? false) || (user.is_server_admin ?? false)) : true;
+   const canCreateWorkspace = canUserCreateWorkspace(user);
+   const canViewDrafts = !isViewer && user?.workspace_role !== 'WORKSPACE_GUEST';
+@@ -782,7 +792,7 @@ export function Sidebar({
+ 
+   const workspaceFooterActions = useMemo<readonly InPlaceComboboxAction[]>(() => {
+     const actions: InPlaceComboboxAction[] = [];
+-    if (isWorkspaceOrServerAdmin) {
++    if (canManageWorkspaceSettings) {
+       actions.push({
+         id: 'workspace-settings',
+         label: 'Workspace Settings',
+@@ -793,10 +803,10 @@ export function Sidebar({
+             onClose();
+           }
+           if (navigateFn) {
+-            navigateFn('/workspaces/settings');
++            navigateFn('/settings/workspace');
+           /* v8 ignore start */
+           } else if (typeof window !== 'undefined') {
+-            window.location.assign('/workspaces/settings');
++            window.location.assign('/settings/workspace');
+           }
+           /* v8 ignore stop */
+         },
+@@ -815,7 +825,7 @@ export function Sidebar({
+       });
+     }
+     return actions;
+-  }, [isWorkspaceOrServerAdmin, canCreateWorkspace, isOpen, onClose, navigateFn]);
++  }, [canManageWorkspaceSettings, canCreateWorkspace, isOpen, onClose, navigateFn]);
+ 
+   const handleWorkspaceQueryChange = useCallback((q: string, dirty: boolean): void => {
+     setWorkspaceLiveQuery({ q, dirty });
+@@ -1153,41 +1163,6 @@ export function Sidebar({
+     projectCombobox.isOpen,
+   ]);
+ 
+-  const handleOpenWorkspaceAccess = (): void => {
+-    const activeTargetKey = focusedProjectKey ?? projectKey;
+-    const matchedProj = activeTargetKey
+-      ? fetchedProjects.find((p) => p.key === activeTargetKey && p.id && UUID_REGEX.test(p.id))
+-      : undefined;
+-    const firstProjWithUuid = fetchedProjects.find((p) => p.id && UUID_REGEX.test(p.id));
+-    const targetObjectId =
+-      (projectId && UUID_REGEX.test(projectId) ? projectId : undefined) ??
+-      matchedProj?.id ??
+-      firstProjWithUuid?.id;
+-
+-    if (isOpen && onClose) {
+-      onClose();
+-    }
+-
+-    if (targetObjectId) {
+-      if (shellPanels) {
+-        shellPanels.openPanel('access', targetObjectId);
+-      } else if (typeof window !== 'undefined') {
+-        window.dispatchEvent(
+-          new CustomEvent('kb:open-access-inspector', {
+-            detail: { objectId: targetObjectId },
+-          }),
+-        );
+-      }
+-      return;
+-    }
+-
+-    if (navigateFn) {
+-      navigateFn('/workspaces/settings');
+-    } else if (typeof window !== 'undefined') {
+-      window.location.assign('/workspaces/settings');
+-    }
+-  };
+-
+   const workspaceSection = (
+     <div className="kb-sidebar-section" key="workspace-section">
+       <div className="kb-sidebar-heading">Workspace</div>
+@@ -1197,7 +1172,7 @@ export function Sidebar({
+             <NavLink
+               to="/"
+               className="kb-sidebar-nav-item"
+-              aria-current={currentPath === '/' ? 'page' : undefined}
++              aria-current={cleanCurrentPath === '/' ? 'page' : undefined}
+             >
+               <span className="kb-sidebar-icon" aria-hidden="true">
+                 🏠
+@@ -1210,7 +1185,7 @@ export function Sidebar({
+               <NavLink
+                 to="/drafts"
+                 className="kb-sidebar-nav-item"
+-                aria-current={currentPath === '/drafts' ? 'page' : undefined}
++                aria-current={cleanCurrentPath === '/drafts' ? 'page' : undefined}
+               >
+                 <span className="kb-sidebar-icon" aria-hidden="true">
+                   📝
+@@ -1223,7 +1198,7 @@ export function Sidebar({
+             <NavLink
+               to="/your-work"
+               className="kb-sidebar-nav-item"
+-              aria-current={currentPath === '/your-work' ? 'page' : undefined}
++              aria-current={cleanCurrentPath === '/your-work' ? 'page' : undefined}
+             >
+               <span className="kb-sidebar-icon" aria-hidden="true">
+                 👤
+@@ -1235,7 +1210,7 @@ export function Sidebar({
+             <NavLink
+               to="/stickies"
+               className="kb-sidebar-nav-item"
+-              aria-current={currentPath === '/stickies' ? 'page' : undefined}
++              aria-current={cleanCurrentPath === '/stickies' ? 'page' : undefined}
+             >
+               <span className="kb-sidebar-icon" aria-hidden="true">
+                 🟨
+@@ -1248,7 +1223,11 @@ export function Sidebar({
+               to="/wiki"
+               className="kb-sidebar-nav-item"
+               data-testid="sidebar-workspace-wiki"
+-              aria-current={currentPath === '/wiki' || currentPath.startsWith('/wiki/') ? 'page' : undefined}
++              aria-current={
++                cleanCurrentPath === '/wiki' || cleanCurrentPath.startsWith('/wiki/')
++                  ? 'page'
++                  : undefined
++              }
+             >
+               <span className="kb-sidebar-icon" aria-hidden="true">
+                 📚
+@@ -1256,40 +1235,6 @@ export function Sidebar({
+               <span>Wiki</span>
+             </NavLink>
+           </li>
+-          <li>
+-            <button
+-              type="button"
+-              className="kb-sidebar-nav-item kb-sidebar-access-btn"
+-              data-testid="sidebar-workspace-access"
+-              aria-label="Access"
+-              onClick={handleOpenWorkspaceAccess}
+-            >
+-              <span className="kb-sidebar-icon" aria-hidden="true">
+-                🛡️
+-              </span>
+-              <span>Access</span>
+-            </button>
+-          </li>
+-          {isWorkspaceOrServerAdmin && (
+-            <li>
+-              <NavLink
+-                to="/workspaces/settings"
+-                className="kb-sidebar-nav-item"
+-                data-testid="sidebar-workspace-settings-link"
+-                aria-current={
+-                  currentPath === '/workspaces/settings' ||
+-                  currentPath.startsWith('/workspaces/settings/')
+-                    ? 'page'
+-                    : undefined
+-                }
+-              >
+-                <span className="kb-sidebar-icon" aria-hidden="true">
+-                  ⚙️
+-                </span>
+-                <span>Workspace Settings</span>
+-              </NavLink>
+-            </li>
+-          )}
+         </ul>
+       </nav>
+     </div>
+@@ -1550,63 +1495,28 @@ export function Sidebar({
+                           user?.workspace_capabilities?.includes('ADMIN') === true)) ||
+                       (!user &&
+                         proj.capabilities === undefined &&
+-                        proj.is_project_admin === undefined)) && (
+-                      <>
++                        proj.is_project_admin === undefined)) && (() => {
++                      const isProjectSettingsActive =
++                        cleanCurrentPath === `/projects/${proj.key}/settings` ||
++                        cleanCurrentPath.startsWith(`/projects/${proj.key}/settings/`) ||
++                        (focusedProjectKey === proj.key &&
++                          /^\/w\/[^/]+\/p\/[^/]+\/settings(?:\/|$)/.test(cleanCurrentPath));
++                      return (
+                         <li>
+-                          <NavLink
+-                            to={`/projects/${proj.key}/settings/workflows`}
+-                            className="kb-sidebar-nav-item"
+-                            aria-current={
+-                              currentPath.startsWith(
+-                                `/projects/${proj.key}/settings/workflows`,
+-                              )
+-                                ? 'page'
+-                                : undefined
+-                            }
+-                          >
+-                            <span className="kb-sidebar-icon" aria-hidden="true">
+-                              🔀
+-                            </span>
+-                            <span>Workflows</span>
+-                          </NavLink>
+-                        </li>
+-                        <li>
+-                          <NavLink
+-                            to={`/projects/${proj.key}/settings/custom-fields`}
+-                            className="kb-sidebar-nav-item"
+-                            aria-current={
+-                              currentPath.startsWith(
+-                                `/projects/${proj.key}/settings/custom-fields`,
+-                              )
+-                                ? 'page'
+-                                : undefined
+-                            }
+-                          >
+-                            <span className="kb-sidebar-icon" aria-hidden="true">
+-                              ⚙️
+-                            </span>
+-                            <span>Custom Fields</span>
+-                          </NavLink>
+-                        </li>
+-                        <li>
+-                          <NavLink
++                          <Link
+                             to={`/projects/${proj.key}/settings`}
+-                            className="kb-sidebar-nav-item"
++                            className={`kb-sidebar-nav-item${isProjectSettingsActive ? ' active' : ''}`}
+                             data-testid={`sidebar-project-settings-${proj.key}`}
+-                            aria-current={
+-                              currentPath === `/projects/${proj.key}/settings`
+-                                ? 'page'
+-                                : undefined
+-                            }
++                            aria-current={isProjectSettingsActive ? 'page' : undefined}
+                           >
+                             <span className="kb-sidebar-icon" aria-hidden="true">
+                               ⚙️
+                             </span>
+                             <span>Project Settings</span>
+-                          </NavLink>
++                          </Link>
+                         </li>
+-                      </>
+-                    )}
++                      );
++                    })()}
+                   </ul>
+                 )}
+               </div>
+@@ -1930,38 +1840,35 @@ export function Sidebar({
+           )}
+         </div>
+ 
+-        {/* Pinned Bottom Footer */}
+-        <div className="kb-sidebar-footer" data-testid="sidebar-footer">
+-          <NavLink
+-            to="/docs"
+-            className="kb-sidebar-about-link"
+-            data-testid="sidebar-docs-link"
+-            title="Documentation Center"
+-            aria-current={
+-              currentPath === '/docs' ||
+-              currentPath.startsWith('/docs/') ||
+-              currentPath.startsWith('/help')
+-                ? 'page'
+-                : undefined
+-            }
+-          >
+-            <span className="kb-sidebar-icon" aria-hidden="true">
+-              📖
+-            </span>
+-            <span>Docs</span>
+-          </NavLink>
+-          <Link
+-            to="/about"
+-            className="kb-sidebar-about-link"
+-            data-testid="sidebar-about-link"
+-            title="About 👍kanban"
+-          >
+-            <span className="kb-sidebar-icon" aria-hidden="true">
+-              ℹ️
+-            </span>
+-            <span className="kb-sidebar-about-version">v{systemVersion}</span>
+-          </Link>
+-        </div>
++        {/* Pinned Bottom Footer (admin-only workspace settings shortcut) */}
++        {canManageWorkspaceSettings
++          ? (() => {
++              const isWorkspaceSettingsActive =
++                cleanCurrentPath === '/settings/workspace' ||
++                cleanCurrentPath.startsWith('/settings/workspace/') ||
++                cleanCurrentPath === '/workspaces/settings' ||
++                cleanCurrentPath.startsWith('/workspaces/settings/');
++              return (
++                <div className="kb-sidebar-footer" data-testid="sidebar-footer">
++                  <Link
++                    to="/settings/workspace"
++                    className={`kb-sidebar-nav-item kb-sidebar-footer-settings-link${
++                      isWorkspaceSettingsActive ? ' active' : ''
++                    }`}
++                    data-testid="sidebar-workspace-settings-link"
++                    aria-current={isWorkspaceSettingsActive ? 'page' : undefined}
++                  >
++                    <span className="kb-sidebar-icon" aria-hidden="true">
++                      ⚙️
++                    </span>
++                    <span className="kb-sidebar-footer-settings-label">
++                      {`${activeWorkspace.name || 'Workspace'} Settings`}
++                    </span>
++                  </Link>
++                </div>
++              );
++            })()
++          : null}
+       </aside>
+ 
+       <CreateProjectModal
+diff --git a/kanban/web/src/app/__tests__/AboutNavigation.test.tsx b/kanban/web/src/app/__tests__/AboutNavigation.test.tsx
+index 6f606dc0..7bad11f2 100644
+--- a/kanban/web/src/app/__tests__/AboutNavigation.test.tsx
++++ b/kanban/web/src/app/__tests__/AboutNavigation.test.tsx
+@@ -62,17 +62,15 @@ describe('About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34)', () => {
+     expect(aboutLink.textContent).toContain('About 👍kanban');
+   });
+ 
+-  it('Sidebar renders muted ℹ️ version link in footer', () => {
++  it('Sidebar omits version/about link from footer to declutter navigation (KAN-601)', () => {
+     render(
+       <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+         <Sidebar projectKey="KAN" projectName="kanban" modulesEnabled={true} />
+       </MemoryRouter>,
+     );
+ 
+-    const sidebarAboutLink = screen.getByTestId('sidebar-about-link');
+-    expect(sidebarAboutLink).toBeDefined();
+-    expect(sidebarAboutLink.getAttribute('href')).toBe('/about');
+-    expect(sidebarAboutLink.textContent).toMatch(/v0\.2\./);
++    expect(screen.queryByTestId('sidebar-about-link')).toBeNull();
++    expect(screen.queryByTestId('sidebar-footer')).toBeNull();
+   });
+ 
+   it('CommandPalette includes "About 👍kanban (License, API Docs & SBOM)" navigation command', () => {
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
+index 7af897ed..8b7eb57e 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN363.test.tsx
+@@ -63,11 +63,9 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+       expect(meMenuDocs.getAttribute('href')).toBe('/docs');
+       expect(meMenuDocs.textContent).toContain('Documentation Center');
+ 
+-      // 2. Sidebar Footer provides canonical sidebar docs access with active state
+-      const sidebarFooterDocs = screen.getByTestId('sidebar-docs-link');
+-      expect(sidebarFooterDocs).toBeDefined();
+-      expect(sidebarFooterDocs.getAttribute('href')).toBe('/docs');
+-      expect(sidebarFooterDocs.getAttribute('aria-current')).toBe('page');
++      // 2. Sidebar Footer removes Docs and version links (KAN-601)
++      expect(screen.queryByTestId('sidebar-docs-link')).toBeNull();
++      expect(screen.queryByTestId('sidebar-about-link')).toBeNull();
+ 
+       // 3. Workspace primary nav list only contains Home, Your work, and Stickies (docs duplicate removed)
+       const workspaceNav = screen.getByRole('navigation', { name: 'Workspace navigation' });
+@@ -104,15 +102,13 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+       expect(projectDocsLink.textContent).toContain('📄');
+       expect(projectDocsLink.textContent).toContain('Docs');
+ 
+-      // Global footer docs is distinct from project docs
+-      const globalFooterDocs = screen.getByTestId('sidebar-docs-link');
+-      expect(globalFooterDocs.getAttribute('href')).toBe('/docs');
+-      expect(globalFooterDocs.textContent).toContain('📖');
++      // Global footer docs removed in KAN-601 (Documentation Center lives in Topbar Me-Menu)
++      expect(screen.queryByTestId('sidebar-docs-link')).toBeNull();
+     });
+   });
+ 
+   describe('Test Case 2: Workspace Settings Deduplication and Sidebar Workspace Header Gear', () => {
+-    it('renders direct gear button in Sidebar header for workspace admins and maintains Topbar avatar link', () => {
++    it('renders Workspace Settings in Sidebar footer for workspace admins and maintains Topbar avatar link', () => {
+       render(
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+@@ -146,11 +142,11 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+         </QueryClientProvider>,
+       );
+ 
+-      // 1. Sidebar gear is removed; WORKSPACE nav provides Workspace Settings link for admin
++      // 1. Sidebar footer provides single <Workspace Name> Settings link -> /settings/workspace for admin (KAN-601)
+       expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+       const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
+       expect(wsSettingsLink).toBeDefined();
+-      expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
++      expect(wsSettingsLink.getAttribute('href')).toBe('/settings/workspace');
+ 
+       // 2. Topbar avatar menu retains topbar-workspace-settings-link for workspace admin
+       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
+@@ -335,9 +331,8 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
+       const topbarAbout = screen.getByTestId('topbar-about-link');
+       expect(topbarAbout.getAttribute('href')).toBe('/about');
+ 
+-      // 2. Sidebar footer About link
+-      const sidebarAbout = screen.getByTestId('sidebar-about-link');
+-      expect(sidebarAbout.getAttribute('href')).toBe('/about');
++      // 2. Sidebar footer omits About link (KAN-601)
++      expect(screen.queryByTestId('sidebar-about-link')).toBeNull();
+ 
+       // 3. Personal Settings footer About link
+       const personalSettingsAbout = await screen.findByTestId('personal-settings-about-link');
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN364.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN364.test.tsx
+index a7cd639f..12fc0898 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN364.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN364.test.tsx
+@@ -238,77 +238,66 @@ describe('Menu & Navigation Consolidation Suite - KAN-364', () => {
+     });
+   });
+ 
+-  describe('3. Project settings sub-navigation routes to General, Workflows, and Custom Fields', () => {
+-    it('renders sub-navigation tabs and verifies routing to General, Workflows, and Custom Fields', async () => {
++  describe('3. Project settings 3-group IA renders General, Workflows, and Custom Fields in-place (KAN-601)', () => {
++    it('renders 3-group category switcher and switches across Standard, Security, and Advanced sub-tabs', async () => {
+       render(
+         <QueryClientProvider client={queryClient}>
+           <MemoryRouter initialEntries={['/projects/KAN/settings']}>
+             <Routes>
+               <Route path="/projects/:projectKey/settings" element={<ProjectSettingsPage />} />
+-              <Route
+-                path="/projects/:projectKey/settings/workflows"
+-                element={<div data-testid="workflows-studio-destination">Workflow Studio Destination</div>}
+-              />
+-              <Route
+-                path="/projects/:projectKey/settings/custom-fields"
+-                element={<div data-testid="custom-fields-destination">Custom Fields Destination</div>}
+-              />
+             </Routes>
+           </MemoryRouter>
+         </QueryClientProvider>,
+       );
+ 
+-      // Verify all sub-navigation tabs exist with preserved and new test IDs
++      // Standard group active by default
+       await waitFor(() => {
++        expect(screen.getByTestId('group-standard')).toBeDefined();
++        expect(screen.getByTestId('group-security')).toBeDefined();
++        expect(screen.getByTestId('group-advanced')).toBeDefined();
+         expect(screen.getByTestId('tab-general')).toBeDefined();
+         expect(screen.getByTestId('tab-states')).toBeDefined();
+-        expect(screen.getByTestId('tab-workflows')).toBeDefined();
+-        expect(screen.getByTestId('tab-custom-fields')).toBeDefined();
+         expect(screen.getByTestId('tab-priorities')).toBeDefined();
+         expect(screen.getByTestId('tab-labels')).toBeDefined();
+-        expect(screen.getByTestId('tab-members')).toBeDefined();
+-        expect(screen.getByTestId('tab-roles')).toBeDefined();
+-        expect(screen.getByTestId('tab-integrations')).toBeDefined();
+-        expect(screen.getByTestId('tab-trash')).toBeDefined();
+-        expect(screen.getByTestId('tab-danger')).toBeDefined();
+       });
+ 
+-      // Verify tab-workflows points to workflows sub-route and navigates on click
+-      const workflowsTab = screen.getByTestId('tab-workflows');
+-      expect(workflowsTab.getAttribute('href')).toBe('/projects/KAN/settings/workflows');
+-      fireEvent.click(workflowsTab);
+-
+-      await waitFor(() => {
+-        expect(screen.getByTestId('workflows-studio-destination')).toBeDefined();
+-      });
++      // Security group sub-tabs
++      fireEvent.click(screen.getByTestId('group-security'));
++      expect(screen.getByTestId('tab-members')).toBeDefined();
++      expect(screen.getByTestId('tab-roles')).toBeDefined();
++      expect(screen.getByTestId('tab-mcp')).toBeDefined();
++
++      // Advanced group sub-tabs and in-place Workflow Studio
++      fireEvent.click(screen.getByTestId('group-advanced'));
++      expect(screen.getByTestId('tab-workflows')).toBeDefined();
++      expect(screen.getByTestId('tab-custom-fields')).toBeDefined();
++      expect(screen.getByTestId('tab-ai-agents')).toBeDefined();
++      expect(screen.getByTestId('tab-trash')).toBeDefined();
++      expect(screen.getByTestId('tab-danger')).toBeDefined();
++      expect(screen.getByTestId('project-workflows-section')).toBeDefined();
+     });
+ 
+-    it('navigates to Custom Fields sub-route and switches tabs between General and States', async () => {
++    it('renders Custom Fields editor in-place under Advanced -> Custom Fields', async () => {
+       render(
+         <QueryClientProvider client={queryClient}>
+           <MemoryRouter initialEntries={['/projects/KAN/settings']}>
+             <Routes>
+               <Route path="/projects/:projectKey/settings" element={<ProjectSettingsPage />} />
+-              <Route
+-                path="/projects/:projectKey/settings/custom-fields"
+-                element={<div data-testid="custom-fields-destination">Custom Fields Destination</div>}
+-              />
+             </Routes>
+           </MemoryRouter>
+         </QueryClientProvider>,
+       );
+ 
+       await waitFor(() => {
+-        expect(screen.getByTestId('tab-general')).toBeDefined();
++        expect(screen.getByTestId('group-advanced')).toBeDefined();
+       });
+ 
+-      // Click Custom Fields tab
+-      const customFieldsTab = screen.getByTestId('tab-custom-fields');
+-      expect(customFieldsTab.getAttribute('href')).toBe('/projects/KAN/settings/custom-fields');
+-      fireEvent.click(customFieldsTab);
++      fireEvent.click(screen.getByTestId('group-advanced'));
++      fireEvent.click(screen.getByTestId('tab-custom-fields'));
+ 
+       await waitFor(() => {
+-        expect(screen.getByTestId('custom-fields-destination')).toBeDefined();
++        expect(screen.getByTestId('project-custom-fields-section')).toBeDefined();
++        expect(screen.getByTestId('custom-fields-editor-layout')).toBeDefined();
+       });
+     });
+ 
+diff --git a/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx b/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
+index 116cf976..808053ce 100644
+--- a/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
++++ b/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
+@@ -61,8 +61,8 @@ describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
+         </MemoryRouter>
+       </QueryClientProvider>,
+     );
+-    expect(screen.getByText('Workflows')).toBeDefined();
+-    expect(screen.getByText('Custom Fields')).toBeDefined();
++    expect(screen.queryByText('Workflows')).toBeNull();
++    expect(screen.queryByText('Custom Fields')).toBeNull();
+     expect(screen.getByText('Project Settings')).toBeDefined();
+     unmountWsAdmin();
+ 
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index 7c88678c..deaeb90b 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -21,12 +21,17 @@ import {
+   DraftsWorkspaceRouteGuard,
+   NotFoundView,
+   ProjectMcpRedirect,
++  ProjectSettingsTabRedirect,
+   WorkspaceMcpRedirect,
+   AdminMcpRedirect,
++  AdminAiRedirect,
++  AdminAgentsRedirect,
++  WorkspaceAiRedirect,
+   ProjectRouteContext,
+   ProjectOverviewRoute,
+   ProjectIssuesRoute,
+   FullScreenIssueRoute,
++  IssueKeyRedirectRoute,
+ } from './routes';
+ import { saveDraft } from '../features/drafts/draftsStore';
+ import { ThemeProvider } from '../theme/ThemeProvider';
+@@ -75,8 +80,9 @@ describe('routes and AppShell integration', () => {
+     expect(screen.getByRole('link', { name: /Cycles/ })).toBeDefined();
+     expect(screen.getByRole('link', { name: /Modules/ })).toBeDefined();
+     expect(screen.queryByRole('link', { name: /Views/ })).toBeNull();
+-    expect(screen.getByTestId('sidebar-docs-link')).toBeDefined();
+-    expect(screen.getByRole('link', { name: /Workflows/ })).toBeDefined();
++    expect(screen.queryByTestId('sidebar-docs-link')).toBeNull();
++    expect(screen.queryByRole('link', { name: /^Workflows$/ })).toBeNull();
++    expect(screen.getByRole('link', { name: /Project Settings/ })).toBeDefined();
+ 
+     // Breadcrumb
+     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeDefined();
+@@ -1770,6 +1776,12 @@ describe('IssuesWorkspaceRoute', () => {
+         expect(screen.queryByTestId('edit-cycle-modal')).toBeNull();
+       });
+ 
++      // Toggle cycle burndown panel open and closed
++      fireEvent.click(screen.getByTestId('view-burndown-btn-c-cancel'));
++      expect(screen.getByTestId('cycle-burndown-container-c-cancel')).toBeDefined();
++      fireEvent.click(screen.getByTestId('view-burndown-btn-c-cancel'));
++      expect(screen.queryByTestId('cycle-burndown-container-c-cancel')).toBeNull();
++
+       // Open and cancel complete cycle
+       fireEvent.click(screen.getByTestId('complete-cycle-btn-c-cancel'));
+       expect(screen.getByTestId('complete-cycle-modal')).toBeDefined();
+@@ -2054,13 +2066,61 @@ describe('IssuesWorkspaceRoute', () => {
+       );
+       u3();
+ 
+-      // 4. AdminMcpRedirect
++      // 4. AdminMcpRedirect, AdminAiRedirect, AdminAgentsRedirect, WorkspaceAiRedirect & ProjectSettingsTabRedirect default
+       const { unmount: u4 } = render(
+-        <MemoryRouter initialEntries={['/admin/mcp']}>
++        <MemoryRouter initialEntries={['/admin/mcp?scope=server']}>
+           <AdminMcpRedirect />
+         </MemoryRouter>,
+       );
+       u4();
++      const { unmount: u4b } = render(
++        <MemoryRouter initialEntries={['/admin/mcp']}>
++          <AdminMcpRedirect />
++        </MemoryRouter>,
++      );
++      u4b();
++      const { unmount: uAi1 } = render(
++        <MemoryRouter initialEntries={['/admin/ai?tab=providers']}>
++          <AdminAiRedirect />
++        </MemoryRouter>,
++      );
++      uAi1();
++      const { unmount: uAi2 } = render(
++        <MemoryRouter initialEntries={['/admin/ai']}>
++          <AdminAiRedirect />
++        </MemoryRouter>,
++      );
++      uAi2();
++      const { unmount: uAg1 } = render(
++        <MemoryRouter initialEntries={['/admin/agents?q=qa']}>
++          <AdminAgentsRedirect />
++        </MemoryRouter>,
++      );
++      uAg1();
++      const { unmount: uAg2 } = render(
++        <MemoryRouter initialEntries={['/admin/agents']}>
++          <AdminAgentsRedirect />
++        </MemoryRouter>,
++      );
++      uAg2();
++      const { unmount: uProjDef } = render(
++        <MemoryRouter initialEntries={['/settings/workflows']}>
++          <ProjectSettingsTabRedirect tab="workflows" />
++        </MemoryRouter>,
++      );
++      uProjDef();
++      const { unmount: uWsAi1 } = render(
++        <MemoryRouter initialEntries={['/settings/ai?provider=gemini']}>
++          <WorkspaceAiRedirect />
++        </MemoryRouter>,
++      );
++      uWsAi1();
++      const { unmount: uWsAi2 } = render(
++        <MemoryRouter initialEntries={['/settings/ai']}>
++          <WorkspaceAiRedirect />
++        </MemoryRouter>,
++      );
++      uWsAi2();
+ 
+       // 5. Workspace switcher event listener while WorkspaceHomeView is mounted
+       const qcHome = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+@@ -2288,6 +2348,108 @@ describe('IssuesWorkspaceRoute', () => {
+         expect(screen.getByTestId('project-overview-page')).toBeDefined();
+       });
+       uWsStickies();
++
++      // 11. KAN-601: /projects/:key/settings/{workflows,custom-fields,mcp} redirect to settings?tab=... and /settings/workspace route works
++      for (const [legacyPath, expectedPathname, expectedTab] of [
++        ['/projects/KAN/settings/workflows', '/projects/KAN/settings', 'workflows'],
++        ['/projects/KAN/settings/custom-fields?extra=1', '/projects/KAN/settings', 'custom-fields'],
++        ['/projects/KAN/settings/mcp', '/projects/KAN/settings', 'mcp'],
++        ['/w/default/p/KAN/settings/workflows', '/w/default/p/KAN/settings', 'workflows'],
++        ['/w/default/p/KAN/settings/custom-fields', '/w/default/p/KAN/settings', 'custom-fields'],
++        ['/w/default/p/KAN/settings/mcp?extra=1', '/w/default/p/KAN/settings', 'mcp'],
++      ] as const) {
++        const routerRedir = createAppRouter([legacyPath]);
++        const { unmount: uRedir } = render(
++          <QueryClientProvider client={qcStickies}>
++            <ThemeProvider>
++              <RouterProvider router={routerRedir} />
++            </ThemeProvider>
++          </QueryClientProvider>,
++        );
++        await waitFor(() => {
++          expect(routerRedir.state.location.pathname).toBe(expectedPathname);
++          expect(new URLSearchParams(routerRedir.state.location.search).get('tab')).toBe(expectedTab);
++        });
++        uRedir();
++      }
++
++      const routerWsSettings = createAppRouter(['/settings/workspace']);
++      const { unmount: uWsSettings } = render(
++        <QueryClientProvider client={qcStickies}>
++          <ThemeProvider>
++            <RouterProvider router={routerWsSettings} />
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(routerWsSettings.state.location.pathname).toBe('/settings/workspace');
++      });
++      uWsSettings();
++
++      // 12. IssueKeyRedirectRoute branches (canonical_key with '-', plain key without '-', 404, missing param)
++      const qcResolve = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const fetchSpy = vi.spyOn(globalThis, 'fetch');
++
++      fetchSpy.mockResolvedValueOnce(
++        new Response(JSON.stringify({ canonical_key: 'KAN-42' }), {
++          status: 200,
++          headers: { 'Content-Type': 'application/json' },
++        }),
++      );
++      const { unmount: uRes1 } = render(
++        <QueryClientProvider client={qcResolve}>
++          <MemoryRouter initialEntries={['/i/KAN-42']}>
++            <Routes>
++              <Route path="/i/:issueKey" element={<IssueKeyRedirectRoute />} />
++              <Route path="/projects/:projectKey/issues/:issueKey" element={<div data-testid="resolved-issue">OK</div>} />
++            </Routes>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      expect(await screen.findByTestId('resolved-issue')).toBeDefined();
++      uRes1();
++
++      fetchSpy.mockResolvedValueOnce(
++        new Response(JSON.stringify({ key: 'PLAINKEY' }), {
++          status: 200,
++          headers: { 'Content-Type': 'application/json' },
++        }),
++      );
++      const { unmount: uRes2 } = render(
++        <QueryClientProvider client={qcResolve}>
++          <MemoryRouter initialEntries={['/i/PLAINKEY']}>
++            <Routes>
++              <Route path="/i/:issueKey" element={<IssueKeyRedirectRoute />} />
++              <Route path="/projects/:projectKey/issues/:issueKey" element={<div data-testid="resolved-plain">OK</div>} />
++            </Routes>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      expect(await screen.findByTestId('resolved-plain')).toBeDefined();
++      uRes2();
++
++      fetchSpy.mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
++      const { unmount: uRes3 } = render(
++        <QueryClientProvider client={qcResolve}>
++          <MemoryRouter initialEntries={['/i/MISSING-1']}>
++            <Routes>
++              <Route path="/i/:issueKey" element={<IssueKeyRedirectRoute />} />
++            </Routes>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      expect(await screen.findByTestId('not-found-path')).toBeDefined();
++      uRes3();
++
++      const { unmount: uRes4 } = render(
++        <QueryClientProvider client={qcResolve}>
++          <MemoryRouter initialEntries={['/i']}>
++            <IssueKeyRedirectRoute />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      expect(screen.getByTestId('not-found-path')).toBeDefined();
++      uRes4();
+     });
+   });
+ });
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 613b7c04..684dab4c 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -53,7 +53,6 @@ import { EntityStory } from '../dev/EntityStory';
+ import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+ import { ProjectOverviewView } from '../features/stickies/ProjectOverviewView';
+ import { WorkspaceStickiesView } from '../features/stickies/WorkspaceStickiesView';
+-import ProjectCustomFieldsSettingsRoute from '../routes/projects/settings/custom-fields';
+ import { apiClient, apiFetch } from '../api/client';
+ import { RouteErrorBoundary } from '../components/error/AppErrorModal';
+ import type { IssueDetail } from '../features/drawer/slots';
+@@ -73,7 +72,6 @@ import { OAuthClientGovernanceStudio } from '../features/oauth/OAuthClientGovern
+ import { PlaneImportStudio } from '../features/admin-imports/PlaneImportStudio';
+ import { PersonalSettingsPage } from '../features/settings/PersonalSettingsPage';
+ import { AboutPage } from '../features/about/AboutPage';
+-import { WorkflowStudioPage } from '../features/workflows/WorkflowStudioPage';
+ import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
+ import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
+ import { DocsCenterPage } from '../features/docs-center/DocsCenterPage';
+@@ -2106,17 +2104,23 @@ export function RootShellLayout(): JSX.Element {
+   return <AppShell projectKey={undefined} projectId={undefined} />;
+ }
+ 
+-export function ProjectMcpRedirect(): JSX.Element {
+-  const { projectKey } = useParams<{ projectKey?: string }>();
++export function ProjectSettingsTabRedirect({ tab }: { tab: string }): JSX.Element {
++  const { projectKey, workspaceSlug } = useParams<{
++    projectKey?: string;
++    workspaceSlug?: string;
++  }>();
+   const [searchParams] = useSearchParams();
+   const nextParams = new URLSearchParams(searchParams);
+-  if (!nextParams.has('scope')) {
+-    nextParams.set('scope', 'project');
+-  }
+-  if (projectKey && !nextParams.has('project')) {
+-    nextParams.set('project', projectKey);
+-  }
+-  return <Navigate to={`/settings/mcp?${nextParams.toString()}`} replace />;
++  nextParams.set('tab', tab);
++  const resolvedKey = encodeURIComponent(projectKey ?? 'KAN');
++  const basePath = workspaceSlug
++    ? `/w/${encodeURIComponent(workspaceSlug)}/p/${resolvedKey}/settings`
++    : `/projects/${resolvedKey}/settings`;
++  return <Navigate to={`${basePath}?${nextParams.toString()}`} replace />;
++}
++
++export function ProjectMcpRedirect(): JSX.Element {
++  return <ProjectSettingsTabRedirect tab="mcp" />;
+ }
+ 
+ export function WorkspaceMcpRedirect(): JSX.Element {
+@@ -2203,11 +2207,11 @@ const projectRouteChildren: RouteObject[] = [
+   },
+   {
+     path: 'settings/custom-fields',
+-    element: <ProjectCustomFieldsSettingsRoute />,
++    element: <ProjectSettingsTabRedirect tab="custom-fields" />,
+   },
+   {
+     path: 'settings/workflows',
+-    element: <WorkflowStudioPage />,
++    element: <ProjectSettingsTabRedirect tab="workflows" />,
+   },
+   {
+     path: 'settings',
+@@ -2321,6 +2325,30 @@ export const appRoutes: RouteObject[] = [
+             path: 'settings/mcp-keys',
+             element: <Navigate to="/settings/mcp" replace />,
+           },
++          {
++            path: 'settings/workspace',
++            element: <WorkspaceSettingsPage />,
++          },
++          {
++            path: 'settings/workspace/mcp',
++            element: <WorkspaceMcpRedirect />,
++          },
++          {
++            path: 'settings/workspace/ai',
++            element: (
++              <AdminRouteGuard>
++                <AiStudioPage showSubnav={false} />
++              </AdminRouteGuard>
++            ),
++          },
++          {
++            path: 'settings/workspace/agents',
++            element: (
++              <AdminRouteGuard>
++                <AgentStudioPage />
++              </AdminRouteGuard>
++            ),
++          },
+           {
+             path: 'workspaces/settings',
+             element: <WorkspaceSettingsPage />,
+diff --git a/kanban/web/src/features/a11y/formInputsA11y.test.tsx b/kanban/web/src/features/a11y/formInputsA11y.test.tsx
+index c1deb8fe..26e54a32 100644
+--- a/kanban/web/src/features/a11y/formInputsA11y.test.tsx
++++ b/kanban/web/src/features/a11y/formInputsA11y.test.tsx
+@@ -277,7 +277,8 @@ describe('Accessible Names, Associated Form Labels, and Error Announcements (KAN
+       expect(labelNameInput).toBeDefined();
+       expect(labelNameInput.getAttribute('id')).toBe('label-name-input');
+ 
+-      // 5. Danger Zone tab
++      // 5. Danger Zone tab (under Advanced group)
++      fireEvent.click(screen.getByTestId('group-advanced'));
+       const dangerTab = screen.getByTestId('tab-danger');
+       fireEvent.click(dangerTab);
+       expect(await screen.findByTestId('danger-section')).toBeDefined();
+diff --git a/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx b/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+index 1a4c0482..500ce012 100644
+--- a/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
++++ b/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+@@ -45,6 +45,7 @@ import './custom-fields.css';
+ export interface CustomFieldDefinitionEditorProps {
+   projectKey: string;
+   isAdmin?: boolean;
++  embedded?: boolean | undefined;
+ }
+ 
+ const DEFAULT_WASM_BASE64 =
+@@ -288,6 +289,7 @@ function asScriptedFormat(fmt: OutputFormatType): ScriptedOutputFormatType {
+ export function CustomFieldDefinitionEditor({
+   projectKey,
+   isAdmin = true,
++  embedded = false,
+ }: CustomFieldDefinitionEditorProps): JSX.Element {
+   const inRouter = useInRouterContext();
+   const queryClient = useQueryClient();
+@@ -863,27 +865,31 @@ export function CustomFieldDefinitionEditor({
+   const backToSettingsHref = `/projects/${encodeURIComponent(projectKey)}/settings`;
+ 
+   return (
+-    <div className="custom-fields-editor-layout" data-testid="custom-fields-editor-layout">
++    <div
++      className={`custom-fields-editor-layout${embedded ? ' custom-fields-editor-layout--embedded' : ''}`}
++      data-testid="custom-fields-editor-layout"
++    >
+       {/* Sidebar: Existing Definitions List */}
+       <aside className="custom-fields-editor-sidebar">
+-        {/* v8 ignore next 16 */}
+-        {inRouter ? (
+-          <Link
+-            to={backToSettingsHref}
+-            className="custom-fields-back-link"
+-            data-testid="back-to-project-settings-link"
+-          >
+-            &larr; Back to Project Settings
+-          </Link>
+-        ) : (
+-          <a
+-            href={backToSettingsHref}
+-            className="custom-fields-back-link"
+-            data-testid="back-to-project-settings-link"
+-          >
+-            &larr; Back to Project Settings
+-          </a>
+-        )}
++        {/* v8 ignore next 18 */}
++        {!embedded &&
++          (inRouter ? (
++            <Link
++              to={backToSettingsHref}
++              className="custom-fields-back-link"
++              data-testid="back-to-project-settings-link"
++            >
++              &larr; Back to Project Settings
++            </Link>
++          ) : (
++            <a
++              href={backToSettingsHref}
++              className="custom-fields-back-link"
++              data-testid="back-to-project-settings-link"
++            >
++              &larr; Back to Project Settings
++            </a>
++          ))}
+         <div className="custom-fields-editor-sidebar__header">
+           <h3 className="custom-fields-editor-sidebar__title">Custom Fields</h3>
+           <button
+diff --git a/kanban/web/src/features/custom-fields/CustomFieldsStudio.tsx b/kanban/web/src/features/custom-fields/CustomFieldsStudio.tsx
+index 079aea50..4d2d0cb5 100644
+--- a/kanban/web/src/features/custom-fields/CustomFieldsStudio.tsx
++++ b/kanban/web/src/features/custom-fields/CustomFieldsStudio.tsx
+@@ -8,6 +8,7 @@ export interface CustomFieldsStudioProps {
+   projectKey?: string | undefined;
+   isAdmin?: boolean | undefined;
+   readOnly?: boolean | undefined;
++  embedded?: boolean | undefined;
+ }
+ 
+ export function CustomFieldsStudio(props: CustomFieldsStudioProps): JSX.Element {
+@@ -16,6 +17,7 @@ export function CustomFieldsStudio(props: CustomFieldsStudioProps): JSX.Element
+       <CustomFieldDefinitionEditor
+         projectKey={props.projectKey ?? 'DEFAULT'}
+         isAdmin={props.isAdmin ?? !props.readOnly}
++        embedded={props.embedded}
+       />
+     </div>
+   );
+diff --git a/kanban/web/src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx b/kanban/web/src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx
+index d221f8e6..e115b88d 100644
+--- a/kanban/web/src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx
++++ b/kanban/web/src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx
+@@ -233,4 +233,187 @@ describe('CustomFieldDefinitionEditor Editable Mode (KAN-577)', () => {
+     expect(screen.getByTestId<HTMLSelectElement>('output-format-select').value).toBe('text');
+     expect(screen.getByTestId('script-source-textarea')).toBeDefined();
+   });
++
++  it('KAN-601: supports embedded mode without back-link and exercises text, url, number, date, and multi_select structured metadata controls', async () => {
++    vi.mocked(api.fetchProjectCustomFields).mockResolvedValue([]);
++    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter initialEntries={['/projects/KAN/settings?tab=custom-fields']}>
++          <CustomFieldDefinitionEditor projectKey="KAN" embedded />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    const layout = await screen.findByTestId('custom-fields-editor-layout');
++    expect(layout.className).toContain('custom-fields-editor-layout--embedded');
++    expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
++
++    fireEvent.click(screen.getByTestId('field-mode-editable'));
++
++    // 1. text metadata fields
++    fireEvent.change(screen.getByTestId('editable-field-type-select'), { target: { value: 'text' } });
++    fireEvent.change(screen.getByTestId('editable-text-placeholder'), { target: { value: '10.0.0.1' } });
++    fireEvent.change(screen.getByTestId('editable-text-max-length'), { target: { value: '128' } });
++    fireEvent.change(screen.getByTestId('editable-text-pattern'), { target: { value: '^[0-9.]+$' } });
++    fireEvent.change(screen.getByTestId('editable-text-pattern'), { target: { value: '   ' } });
++    fireEvent.click(screen.getByTestId('editable-text-monospace'));
++
++    // 2. url metadata fields
++    fireEvent.change(screen.getByTestId('editable-field-type-select'), { target: { value: 'url' } });
++    fireEvent.change(screen.getByTestId('editable-url-schemes-select'), { target: { value: 'https_http' } });
++    fireEvent.change(screen.getByTestId('editable-url-schemes-select'), { target: { value: 'https_only' } });
++    fireEvent.change(screen.getByTestId('editable-url-placeholder'), { target: { value: 'https://runbook.local' } });
++    fireEvent.change(screen.getByTestId('editable-url-host-suffixes'), { target: { value: 'thumbsup.dev, github.com' } });
++
++    // 3. number metadata fields
++    fireEvent.change(screen.getByTestId('editable-field-type-select'), { target: { value: 'number' } });
++    fireEvent.change(screen.getByTestId('editable-number-min'), { target: { value: '0' } });
++    fireEvent.change(screen.getByTestId('editable-number-min'), { target: { value: '' } });
++    fireEvent.change(screen.getByTestId('editable-number-max'), { target: { value: '100' } });
++    fireEvent.change(screen.getByTestId('editable-number-max'), { target: { value: '' } });
++    fireEvent.change(screen.getByTestId('editable-number-decimals'), { target: { value: '3' } });
++    fireEvent.change(screen.getByTestId('editable-number-unit'), { target: { value: 'ms' } });
++
++    // 4. date metadata fields
++    fireEvent.change(screen.getByTestId('editable-field-type-select'), { target: { value: 'date' } });
++    fireEvent.change(screen.getByTestId('editable-date-min'), { target: { value: '2026-01-01' } });
++    fireEvent.change(screen.getByTestId('editable-date-min'), { target: { value: '' } });
++    fireEvent.change(screen.getByTestId('editable-date-max'), { target: { value: '2026-12-31' } });
++    fireEvent.change(screen.getByTestId('editable-date-max'), { target: { value: '' } });
++
++    // 5. multi_select metadata fields
++    fireEvent.change(screen.getByTestId('editable-field-type-select'), { target: { value: 'multi_select' } });
++    fireEvent.change(screen.getByTestId('editable-multi-max-selections'), { target: { value: '5' } });
++    expect(screen.getByTestId<HTMLInputElement>('editable-multi-max-selections').value).toBe('5');
++
++    // 6. boolean metadata fields
++    fireEvent.change(screen.getByTestId('editable-field-type-select'), { target: { value: 'boolean' } });
++    fireEvent.change(screen.getByTestId('editable-bool-true-label'), { target: { value: 'Approved' } });
++    fireEvent.change(screen.getByTestId('editable-bool-false-label'), { target: { value: 'Blocked' } });
++    expect(screen.getByTestId<HTMLInputElement>('editable-bool-true-label').value).toBe('Approved');
++    expect(screen.getByTestId<HTMLInputElement>('editable-bool-false-label').value).toBe('Blocked');
++  });
++
++  it('loads pre-populated metadata across editable and badge formats and handles empty sort order', async () => {
++    vi.mocked(api.fetchProjectCustomFields).mockResolvedValue([
++      {
++        id: 'ef-text',
++        slug: 'ip_addr',
++        name: 'IP Address',
++        field_kind: 'editable',
++        tier: null,
++        output_format: 'text',
++        output_format_metadata: { placeholder: '10.0.0.1', max_length: 64, pattern: '^[0-9.]+$', monospace: true },
++        egress_allowlist: [],
++        is_enabled: true,
++        is_required: false,
++        show_in_create_modal: false,
++        sort_order: 1,
++      },
++      {
++        id: 'ef-url',
++        slug: 'runbook_url',
++        name: 'Runbook URL',
++        field_kind: 'editable',
++        tier: null,
++        output_format: 'url',
++        output_format_metadata: { placeholder: 'https://docs.local', allowed_schemes: ['https', 'http'], allowed_host_suffixes: ['docs.local'] },
++        egress_allowlist: [],
++        is_enabled: true,
++        is_required: false,
++        show_in_create_modal: false,
++        sort_order: 2,
++      },
++      {
++        id: 'ef-num',
++        slug: 'latency_ms',
++        name: 'Latency',
++        field_kind: 'editable',
++        tier: null,
++        output_format: 'number',
++        output_format_metadata: { min_value: 1, max_value: 999, maximum_fraction_digits: 4, unit_suffix: 'ms' },
++        egress_allowlist: [],
++        is_enabled: true,
++        is_required: false,
++        show_in_create_modal: false,
++        sort_order: 3,
++      },
++      {
++        id: 'ef-multi',
++        slug: 'tags_multi',
++        name: 'Tags Multi',
++        field_kind: 'editable',
++        tier: null,
++        output_format: 'multi_select',
++        output_format_metadata: { max_selections: 4, options: [{ value: 'a', label: 'A', color_token: 'info' }] },
++        egress_allowlist: [],
++        is_enabled: true,
++        is_required: false,
++        show_in_create_modal: false,
++        sort_order: 4,
++      },
++      {
++        id: 'sf-badge',
++        slug: 'risk_badge',
++        name: 'Risk Badge',
++        field_kind: 'scripted',
++        tier: 'wasm',
++        script_source: 'return "ok"',
++        output_format: 'badge',
++        output_format_metadata: { color_token: 'danger', allowed_labels: ['HIGH', 'LOW'] },
++        egress_allowlist: [],
++        is_enabled: true,
++        is_required: false,
++        show_in_create_modal: false,
++        sort_order: 5,
++      },
++    ]);
++
++    renderEditor();
++    expect(await screen.findByText('IP Address')).toBeDefined();
++
++    fireEvent.click(screen.getByText('IP Address'));
++    expect(screen.getByTestId<HTMLInputElement>('editable-text-placeholder').value).toBe('10.0.0.1');
++    expect(screen.getByTestId<HTMLInputElement>('editable-text-max-length').value).toBe('64');
++
++    fireEvent.click(screen.getByText('Runbook URL'));
++    expect(screen.getByTestId<HTMLInputElement>('editable-url-placeholder').value).toBe('https://docs.local');
++
++    fireEvent.click(screen.getByText('Latency'));
++    expect(screen.getByTestId<HTMLInputElement>('editable-number-decimals').value).toBe('4');
++    expect(screen.getByTestId<HTMLInputElement>('editable-number-unit').value).toBe('ms');
++
++    fireEvent.click(screen.getByText('Tags Multi'));
++    expect(screen.getByTestId<HTMLInputElement>('editable-multi-max-selections').value).toBe('4');
++    fireEvent.change(screen.getByTestId('field-sort-order-input'), { target: { value: '' } });
++    expect(screen.getByTestId<HTMLInputElement>('field-sort-order-input').value).toBe('0');
++
++    fireEvent.click(screen.getByText('Risk Badge'));
++    expect(screen.getByTestId<HTMLSelectElement>('output-format-select').value).toBe('badge');
++  });
++
++  it('handles empty {} output_format_metadata fallbacks across all editable and badge formats', async () => {
++    vi.mocked(api.fetchProjectCustomFields).mockResolvedValue([
++      { id: 'e-t', slug: 't', name: 'Empty Text', field_kind: 'editable', tier: null, output_format: 'text', output_format_metadata: {}, egress_allowlist: [], is_enabled: true, is_required: false, show_in_create_modal: false, sort_order: 1 },
++      { id: 'e-u', slug: 'u', name: 'Empty URL', field_kind: 'editable', tier: null, output_format: 'url', output_format_metadata: {}, egress_allowlist: [], is_enabled: true, is_required: false, show_in_create_modal: false, sort_order: 2 },
++      { id: 'e-n', slug: 'n', name: 'Empty Num', field_kind: 'editable', tier: null, output_format: 'number', output_format_metadata: {}, egress_allowlist: [], is_enabled: true, is_required: false, show_in_create_modal: false, sort_order: 3 },
++      { id: 'e-m', slug: 'm', name: 'Empty Multi', field_kind: 'editable', tier: null, output_format: 'multi_select', output_format_metadata: { options: [{}] }, egress_allowlist: [], is_enabled: true, is_required: false, show_in_create_modal: false, sort_order: 4 },
++      { id: 'e-b', slug: 'b', name: 'Empty Bool', field_kind: 'editable', tier: null, output_format: 'boolean', output_format_metadata: {}, egress_allowlist: [], is_enabled: true, is_required: false, show_in_create_modal: false, sort_order: 5 },
++      { id: 's-bg', slug: 'bg', name: 'Empty Badge', field_kind: 'scripted', tier: 'wasm', script_source: 'return "ok"', output_format: 'badge', output_format_metadata: {}, egress_allowlist: [], is_enabled: true, is_required: false, show_in_create_modal: false, sort_order: 6 },
++    ]);
++
++    renderEditor();
++    expect(await screen.findByText('Empty Text')).toBeDefined();
++
++    for (const label of ['Empty Text', 'Empty URL', 'Empty Num', 'Empty Multi', 'Empty Bool', 'Empty Badge']) {
++      fireEvent.click(screen.getByText(label));
++    }
++
++    // Also switch from scripted non-editable format ('badge') to 'editable' on a new field
++    fireEvent.click(screen.getByTestId('create-new-field-btn'));
++    fireEvent.change(screen.getByTestId('output-format-select'), { target: { value: 'badge' } });
++    fireEvent.click(screen.getByTestId('field-mode-editable'));
++    expect(screen.getByTestId<HTMLSelectElement>('editable-field-type-select').value).toBe('text');
++  });
+ });
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index 37750445..ebc6fb0d 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -394,6 +394,12 @@
+   overflow: hidden;
+ }
+ 
++.custom-fields-editor-layout--embedded {
++  border: 1px solid var(--border-subtle, #e5e7eb);
++  border-radius: var(--radius-lg, 8px);
++  background-color: var(--surface-card, var(--bg-surface, #ffffff));
++}
++
+ .custom-fields-editor-sidebar {
+   width: 260px;
+   flex: 0 0 260px;
+diff --git a/kanban/web/src/features/rbac/RbacPolicyBuilder.css b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
+index a4adf3aa..53f1e178 100644
+--- a/kanban/web/src/features/rbac/RbacPolicyBuilder.css
++++ b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
+@@ -9,6 +9,12 @@
+   max-width: 1200px;
+ }
+ 
++.kb-settings-panel .rbac-builder-container {
++  padding: 0;
++  margin-top: 0;
++  max-width: 100%;
++}
++
+ .rbac-narrative-header {
+   display: flex;
+   flex-wrap: wrap;
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.css b/kanban/web/src/features/settings/McpAccessStudio.css
+index 61e7d7fc..7f1551eb 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.css
++++ b/kanban/web/src/features/settings/McpAccessStudio.css
+@@ -9,6 +9,16 @@
+   font-family: var(--font-sans);
+ }
+ 
++.kb-mcp-studio-container--embedded {
++  padding: 0;
++  margin: 0;
++  max-width: 100%;
++}
++
++.kb-mcp-studio-title--embedded {
++  font-size: 1.25rem;
++}
++
+ .kb-mcp-studio-header {
+   margin-bottom: var(--section-gap);
+   display: flex;
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.tsx b/kanban/web/src/features/settings/McpAccessStudio.tsx
+index 666b0a77..e2061c76 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.tsx
++++ b/kanban/web/src/features/settings/McpAccessStudio.tsx
+@@ -221,6 +221,8 @@ export type ActiveView = 'mine' | 'governance';
+ 
+ export interface McpAccessStudioProps {
+   tier?: ('personal' | 'project' | 'workspace' | 'global') | undefined;
++  projectKeyOverride?: string | undefined;
++  embedded?: boolean | undefined;
+   allowUnlimitedKeys?: boolean | undefined;
+   user?: {
+     is_server_admin?: boolean;
+@@ -243,6 +245,8 @@ const fallbackQueryClient = new QueryClient({
+ 
+ export function McpAccessStudio({
+   tier,
++  projectKeyOverride,
++  embedded = false,
+   allowUnlimitedKeys,
+   user: propUser,
+   maxKeyTtlDays,
+@@ -270,7 +274,7 @@ export function McpAccessStudio({
+ 
+   const [activeScope, setActiveScope] = useState<ActiveScopeFilter>(resolvedInitialScope);
+   const [selectedProject, setSelectedProject] = useState<string | null>(
+-    queryProject ?? routeParams.projectKey ?? null,
++    projectKeyOverride ?? queryProject ?? routeParams.projectKey ?? null,
+   );
+   const [activeView, setActiveView] = useState<ActiveView>(
+     queryView === 'governance' ? 'governance' : 'mine',
+@@ -393,7 +397,9 @@ export function McpAccessStudio({
+   }, [projectsQuery.data, keys]);
+ 
+   const effectiveProjectKey =
++    (embedded && projectKeyOverride ? projectKeyOverride : null) ??
+     selectedProject ??
++    projectKeyOverride ??
+     queryProject ??
+     routeParams.projectKey ??
+     projects[0]?.identifier ??
+@@ -505,6 +511,7 @@ export function McpAccessStudio({
+ 
+   const handleScopeFilterChange = (newScope: ActiveScopeFilter): void => {
+     setActiveScope(newScope);
++    if (embedded) return;
+     setSearchParams((prev) => {
+       const updated = new URLSearchParams(prev);
+       if (newScope === 'all') {
+@@ -513,20 +520,22 @@ export function McpAccessStudio({
+         updated.set('scope', newScope);
+       }
+       return updated;
+-    });
++    }, { replace: true });
+   };
+ 
+   const handleProjectSelectChange = (newProject: string): void => {
+     setSelectedProject(newProject);
++    if (embedded) return;
+     setSearchParams((prev) => {
+       const updated = new URLSearchParams(prev);
+       updated.set('project', newProject);
+       return updated;
+-    });
++    }, { replace: true });
+   };
+ 
+   const handleViewToggle = (newView: ActiveView): void => {
+     setActiveView(newView);
++    if (embedded) return;
+     setSearchParams((prev) => {
+       const updated = new URLSearchParams(prev);
+       if (newView === 'governance') {
+@@ -535,7 +544,7 @@ export function McpAccessStudio({
+         updated.delete('view');
+       }
+       return updated;
+-    });
++    }, { replace: true });
+   };
+ 
+   const handleOpenMintModal = (): void => {
+@@ -768,10 +777,19 @@ export function McpAccessStudio({
+   }
+ 
+   return (
+-    <div className="kb-mcp-studio-container" data-testid="mcp-access-studio">
++    <div
++      className={`kb-mcp-studio-container${embedded ? ' kb-mcp-studio-container--embedded' : ''}`}
++      data-testid="mcp-access-studio"
++    >
+       <header className="kb-mcp-studio-header">
+         <div>
+-          <h1 className="kb-mcp-studio-title" data-testid="studio-title">{displayedTitle}</h1>
++          {embedded ? (
++            <h2 className="kb-mcp-studio-title kb-mcp-studio-title--embedded" data-testid="studio-title">
++              {displayedTitle}
++            </h2>
++          ) : (
++            <h1 className="kb-mcp-studio-title" data-testid="studio-title">{displayedTitle}</h1>
++          )}
+           <p className="kb-mcp-studio-subtitle">
+             Mint and manage Model Context Protocol API keys with explicit scope tiers and one-click revocation.
+           </p>
+@@ -872,6 +890,7 @@ export function McpAccessStudio({
+       </Callout>
+ 
+       {/* Scope Filter Pills & Project Selector */}
++      {!(embedded && tier === 'project') && (
+       <div className="kb-mcp-filter-bar" data-testid="mcp-filter-bar">
+         <div className="kb-mcp-pills-group" data-testid="mcp-pills-group">
+           <button
+@@ -940,6 +959,7 @@ export function McpAccessStudio({
+           </div>
+         )}
+       </div>
++      )}
+ 
+       {/* MCP Keys Table Section */}
+       <section className="kb-mcp-studio-section" data-testid="mcp-keys-section">
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
+index 3bff9366..2cd472ff 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.css
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
+@@ -84,6 +84,74 @@
+   border: 1px solid var(--border-success, #bbf7d0);
+ }
+ 
++.kb-settings-group-bar {
++  display: inline-flex;
++  align-items: center;
++  gap: 0.375rem;
++  padding: 0.25rem;
++  margin-bottom: 0.875rem;
++  border-radius: var(--radius-lg, 8px);
++  background: var(--surface-well, var(--bg-secondary, #f1f5f9));
++  border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
++  flex-wrap: wrap;
++}
++
++.kb-settings-group-btn {
++  padding: 0.45rem 1rem;
++  border-radius: var(--radius-md, 6px);
++  border: 1px solid transparent;
++  background: transparent;
++  color: var(--kb-color-text-secondary, var(--text-secondary, #475569));
++  font-size: 0.875rem;
++  font-weight: 600;
++  cursor: pointer;
++  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
++}
++
++.kb-settings-group-btn:hover {
++  color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
++}
++
++.kb-settings-group-btn-active {
++  background: var(--surface-card, var(--kb-color-bg-surface, #ffffff));
++  color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
++  border-color: var(--kb-color-border-subtle, var(--border-color, #cbd5e1));
++  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
++}
++
++[data-theme="dark"] .kb-settings-group-bar {
++  background: var(--surface-well, #0f1218);
++  border-color: var(--border-subtle, #2d333f);
++}
++
++[data-theme="dark"] .kb-settings-group-btn-active {
++  background: var(--surface-card, #151820);
++  color: #f8fafc;
++  border-color: #3f4756;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-settings-group-bar {
++    background: var(--surface-well, #0f1218);
++    border-color: var(--border-subtle, #2d333f);
++  }
++
++  :root:not([data-theme="light"]) .kb-settings-group-btn-active {
++    background: var(--surface-card, #151820);
++    color: #f8fafc;
++    border-color: #3f4756;
++  }
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-settings-group-btn,
++  .kb-settings-tab {
++    min-height: var(--tap-min, 44px);
++    display: inline-flex;
++    align-items: center;
++  }
++}
++
+ .kb-settings-tabs {
+   display: flex;
+   gap: 0.5rem;
+@@ -128,11 +196,77 @@
+   border-radius: 8px;
+ }
+ 
++.kb-settings-panel .rbac-builder-container,
++.kb-settings-panel .kb-ai-studio,
++.kb-settings-panel .kb-agent-studio,
++.kb-settings-panel .workflow-studio,
++.kb-settings-panel .kb-mcp-studio-container {
++  padding: 0;
++  margin-top: 0;
++  max-width: 100%;
++}
++
+ .kb-settings-form {
+   display: flex;
+   flex-direction: column;
+   gap: 1.25rem;
+-  max-width: 640px;
++  width: 100%;
++  max-width: 960px;
++}
++
++.kb-settings-card {
++  display: flex;
++  flex-direction: column;
++  gap: 1rem;
++  padding: 1.25rem;
++  border-radius: var(--radius-lg, 8px);
++  border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
++  background: var(--surface-card, var(--kb-color-bg-surface, #ffffff));
++  box-sizing: border-box;
++  width: 100%;
++}
++
++[data-theme="dark"] .kb-settings-card {
++  background: var(--surface-card, #151820);
++  border-color: var(--border-subtle, #2d333f);
++}
++
++.kb-general-identity-grid {
++  display: grid;
++  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
++  gap: 1.5rem;
++  align-items: start;
++  width: 100%;
++}
++
++.kb-general-fields-col {
++  display: flex;
++  flex-direction: column;
++  gap: 1rem;
++  min-width: 0;
++  width: 100%;
++}
++
++.kb-roles-section-subtitle {
++  margin-bottom: 1rem;
++}
++
++@media (max-width: 767px) {
++  .kb-general-identity-grid {
++    grid-template-columns: 1fr;
++  }
++
++  .kb-settings-group-bar {
++    display: flex;
++    width: 100%;
++    box-sizing: border-box;
++  }
++
++  .kb-settings-group-btn {
++    flex: 1 1 auto;
++    min-height: var(--tap-min, 44px);
++    text-align: center;
++  }
+ }
+ 
+ .kb-form-group {
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index cbd4aa42..3289116d 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -13,9 +13,18 @@
+  * 8. Danger Zone: 2-stage Project deletion with blast radius computation, sending mode: 'trash' and SERVER_ADMIN-only permanent purge.
+  */
+ 
+-import React, { useContext, useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
++import React, {
++  useContext,
++  useEffect,
++  useMemo,
++  useRef,
++  useState,
++  type JSX,
++  type ReactNode,
++  type SyntheticEvent,
++} from 'react';
+ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+-import { QueryClientContext } from '@tanstack/react-query';
++import { QueryClient, QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
+ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+ import { ApiProblem } from '../../api/problem';
+ import { qk } from '../../api/queryKeys';
+@@ -39,6 +48,9 @@ import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
+ import { AiStudioPage } from '../admin-ai/AiStudioPage';
+ import { AgentStudioPage } from '../admin-agents/AgentStudioPage';
+ import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
++import { McpAccessStudio } from './McpAccessStudio';
++import { WorkflowStudioPage } from '../workflows/WorkflowStudioPage';
++import { CustomFieldDefinitionEditor } from '../custom-fields/CustomFieldDefinitionEditor';
+ import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
+ import './ProjectSettingsPage.css';
+ 
+@@ -200,22 +212,130 @@ export interface DestructiveRequestOut {
+   expires_in_sec: number;
+ }
+ 
+-type SettingsTab =
++export type SettingsGroup = 'standard' | 'security' | 'advanced';
++
++export type SettingsTab =
+   | 'general'
+   | 'states'
+   | 'priorities'
+   | 'labels'
+   | 'members'
+   | 'roles'
+-  | 'integrations'
++  | 'mcp'
++  | 'workflows'
++  | 'custom-fields'
+   | 'ai-agents'
+   | 'trash'
+   | 'danger';
+ 
++export interface SettingsTabMeta {
++  readonly id: SettingsTab;
++  readonly label: string;
++  readonly testId: string;
++}
++
++export interface SettingsGroupMeta {
++  readonly id: SettingsGroup;
++  readonly label: string;
++  readonly testId: string;
++  readonly defaultTab: SettingsTab;
++  readonly tabs: readonly SettingsTabMeta[];
++}
++
++export const PROJECT_SETTINGS_GROUPS: readonly [
++  SettingsGroupMeta,
++  SettingsGroupMeta,
++  SettingsGroupMeta,
++] = [
++  {
++    id: 'standard',
++    label: 'Standard',
++    testId: 'group-standard',
++    defaultTab: 'general',
++    tabs: [
++      { id: 'general', label: 'General', testId: 'tab-general' },
++      { id: 'states', label: 'States & WIP', testId: 'tab-states' },
++      { id: 'priorities', label: 'Priorities', testId: 'tab-priorities' },
++      { id: 'labels', label: 'Labels', testId: 'tab-labels' },
++    ],
++  },
++  {
++    id: 'security',
++    label: 'Security',
++    testId: 'group-security',
++    defaultTab: 'members',
++    tabs: [
++      { id: 'members', label: 'Members & Access', testId: 'tab-members' },
++      { id: 'roles', label: 'Roles & Permissions', testId: 'tab-roles' },
++      { id: 'mcp', label: 'MCP Keys', testId: 'tab-mcp' },
++    ],
++  },
++  {
++    id: 'advanced',
++    label: 'Advanced',
++    testId: 'group-advanced',
++    defaultTab: 'workflows',
++    tabs: [
++      { id: 'workflows', label: 'Workflow Automation', testId: 'tab-workflows' },
++      { id: 'custom-fields', label: 'Custom Fields', testId: 'tab-custom-fields' },
++      { id: 'ai-agents', label: 'AI & Agents', testId: 'tab-ai-agents' },
++      { id: 'trash', label: 'Trash & Retention', testId: 'tab-trash' },
++      { id: 'danger', label: 'Danger Zone', testId: 'tab-danger' },
++    ],
++  },
++] as const;
++
++export function resolveSettingsTab(raw?: string | null): SettingsTab {
++  if (!raw) return 'general';
++  const clean = raw.trim().toLowerCase();
++  if (clean === 'general') return 'general';
++  if (clean === 'states' || clean === 'states-wip') return 'states';
++  if (clean === 'priorities') return 'priorities';
++  if (clean === 'labels') return 'labels';
++  if (clean === 'members' || clean === 'members-access') return 'members';
++  if (clean === 'roles' || clean === 'roles-permissions') return 'roles';
++  if (clean === 'mcp' || clean === 'mcp-keys') return 'mcp';
++  if (clean === 'workflows' || clean === 'workflow-automation' || clean === 'integrations') {
++    return 'workflows';
++  }
++  if (clean === 'custom-fields') return 'custom-fields';
++  if (clean === 'ai-agents' || clean === 'ai' || clean === 'agents') return 'ai-agents';
++  if (clean === 'trash' || clean === 'trash-retention') return 'trash';
++  if (clean === 'danger' || clean === 'danger-zone') return 'danger';
++  return 'general';
++}
++
++export function getGroupForTab(tab: SettingsTab): SettingsGroup {
++  if (tab === 'members' || tab === 'roles' || tab === 'mcp') {
++    return 'security';
++  }
++  if (
++    tab === 'workflows' ||
++    tab === 'custom-fields' ||
++    tab === 'ai-agents' ||
++    tab === 'trash' ||
++    tab === 'danger'
++  ) {
++    return 'advanced';
++  }
++  return 'standard';
++}
++
+ export function ProjectSettingsPage(): JSX.Element {
+   const { projectKey = 'KAN' } = useParams<{ projectKey: string }>();
+   const navigate = useNavigate();
+   const queryClient = useContext(QueryClientContext);
++  const fallbackQueryClient = useMemo(
++    () => (queryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })),
++    [queryClient],
++  );
++
++  const renderWithQueryClient = (node: ReactNode): JSX.Element => {
++    if (!queryClient && fallbackQueryClient) {
++      return <QueryClientProvider client={fallbackQueryClient}>{node}</QueryClientProvider>;
++    }
++    return <>{node}</>;
++  };
+ 
+   let searchParams: URLSearchParams | null = null;
+   let setSearchParams: ((params: URLSearchParams, opts?: { replace?: boolean }) => void) | null = null;
+@@ -228,15 +348,25 @@ export function ProjectSettingsPage(): JSX.Element {
+   }
+ 
+   const rawTab = searchParams?.get('tab');
+-  const initialTab: SettingsTab =
+-    rawTab &&
+-    ['general', 'states', 'priorities', 'labels', 'members', 'roles', 'integrations', 'ai-agents', 'trash', 'danger'].includes(
+-      rawTab,
+-    )
+-      ? (rawTab as SettingsTab)
+-      : 'general';
++  const initialTab: SettingsTab = resolveSettingsTab(rawTab);
+ 
+   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
++  const prevRawTabRef = useRef<string | null | undefined>(rawTab);
++
++  useEffect(() => {
++    if (rawTab !== prevRawTabRef.current) {
++      prevRawTabRef.current = rawTab;
++      setActiveTab(resolveSettingsTab(rawTab));
++    }
++  }, [rawTab]);
++
++  const activeGroup: SettingsGroup = getGroupForTab(activeTab);
++  const activeGroupMeta: SettingsGroupMeta =
++    activeGroup === 'security'
++      ? PROJECT_SETTINGS_GROUPS[1]
++      : activeGroup === 'advanced'
++        ? PROJECT_SETTINGS_GROUPS[2]
++        : PROJECT_SETTINGS_GROUPS[0];
+   const [project, setProject] = useState<ProjectDetail | null>(null);
+   const [members, setMembers] = useState<ProjectMember[]>([]);
+   const [states, setStates] = useState<WorkflowStateItem[]>([]);
+@@ -259,21 +389,40 @@ export function ProjectSettingsPage(): JSX.Element {
+     }
+   }, [errorMessage]);
+ 
+-  const handleTabSwitch = (tab: SettingsTab) => {
++  const handleTabSwitch = (tab: SettingsTab): void => {
+     setErrorMessage(null);
+     setSuccessMessage(null);
+     setActiveTab(tab);
+     if (searchParams && setSearchParams) {
+       const next = new URLSearchParams(searchParams);
+-      if (tab === 'general') {
+-        next.delete('tab');
+-      } else {
+-        next.set('tab', tab);
+-      }
++      next.set('tab', tab);
++      prevRawTabRef.current = tab;
+       setSearchParams(next, { replace: true });
+     }
+   };
+ 
++  const handleGroupSwitch = (group: SettingsGroup): void => {
++    const groupDef: SettingsGroupMeta =
++      group === 'security'
++        ? PROJECT_SETTINGS_GROUPS[1]
++        : group === 'advanced'
++          ? PROJECT_SETTINGS_GROUPS[2]
++          : PROJECT_SETTINGS_GROUPS[0];
++    if (activeGroup !== group) {
++      handleTabSwitch(groupDef.defaultTab);
++    }
++  };
++
++  useEffect(() => {
++    if (activeTab === 'custom-fields') {
++      void Promise.resolve(ensureSessionCsrfToken()).then((token) => {
++        if (token && typeof document !== 'undefined' && !/(?:^|;\s*)(?:__Host-)?kb_csrf=/.test(document.cookie)) {
++          document.cookie = `kb_csrf=${encodeURIComponent(token)}; Path=/; SameSite=Lax`;
++        }
++      });
++    }
++  }, [activeTab]);
++
+   // General Tab State
+   const [name, setName] = useState<string>('');
+   const [description, setDescription] = useState<string>('');
+@@ -1694,142 +1843,62 @@ export function ProjectSettingsPage(): JSX.Element {
+         />
+       </header>
+ 
++      {/* Tier 1: 3-Group Category Switcher (Standard | Security | Advanced) */}
++      <nav
++        className="kb-settings-group-bar"
++        role="tablist"
++        aria-label="Project Settings Categories"
++        data-testid="project-settings-groups"
++        onKeyDown={handleRovingTablistKeyDown}
++      >
++        {PROJECT_SETTINGS_GROUPS.map((group) => {
++          const isGroupActive = activeGroup === group.id;
++          return (
++            <button
++              key={group.id}
++              type="button"
++              role="tab"
++              tabIndex={isGroupActive ? 0 : -1}
++              aria-selected={isGroupActive}
++              data-testid={group.testId}
++              className={`kb-settings-group-btn ${isGroupActive ? 'kb-settings-group-btn-active' : ''}`}
++              onClick={() => {
++                handleGroupSwitch(group.id);
++              }}
++            >
++              {group.label}
++            </button>
++          );
++        })}
++      </nav>
++
++      {/* Tier 2: Underline Sub-Tabs for Active Category */}
+       <nav
+         className="kb-settings-tabs"
+         role="tablist"
+         aria-label="Project Settings Tabs"
++        data-testid="project-settings-subtabs"
+         onKeyDown={handleRovingTablistKeyDown}
+       >
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'general' ? 0 : -1}
+-          aria-selected={activeTab === 'general'}
+-          data-testid="tab-general"
+-          className={`kb-settings-tab ${activeTab === 'general' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('general'); }}
+-        >
+-          General
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'states' ? 0 : -1}
+-          aria-selected={activeTab === 'states'}
+-          data-testid="tab-states"
+-          className={`kb-settings-tab ${activeTab === 'states' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('states'); }}
+-        >
+-          Workflow States
+-        </button>
+-        <Link
+-          to={`/projects/${projectKey}/settings/workflows`}
+-          role="tab"
+-          tabIndex={-1}
+-          aria-selected={false}
+-          data-testid="tab-workflows"
+-          className="kb-settings-tab"
+-        >
+-          Workflows
+-        </Link>
+-        <Link
+-          to={`/projects/${projectKey}/settings/custom-fields`}
+-          role="tab"
+-          tabIndex={-1}
+-          aria-selected={false}
+-          data-testid="tab-custom-fields"
+-          className="kb-settings-tab"
+-        >
+-          Custom Fields
+-        </Link>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'priorities' ? 0 : -1}
+-          aria-selected={activeTab === 'priorities'}
+-          data-testid="tab-priorities"
+-          className={`kb-settings-tab ${activeTab === 'priorities' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('priorities'); }}
+-        >
+-          Priorities
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'labels' ? 0 : -1}
+-          aria-selected={activeTab === 'labels'}
+-          data-testid="tab-labels"
+-          className={`kb-settings-tab ${activeTab === 'labels' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('labels'); }}
+-        >
+-          Labels
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'members' ? 0 : -1}
+-          aria-selected={activeTab === 'members'}
+-          data-testid="tab-members"
+-          className={`kb-settings-tab ${activeTab === 'members' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('members'); }}
+-        >
+-          Members & Access
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'roles' ? 0 : -1}
+-          aria-selected={activeTab === 'roles'}
+-          data-testid="tab-roles"
+-          className={`kb-settings-tab ${activeTab === 'roles' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('roles'); }}
+-        >
+-          Roles &amp; Permissions
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'integrations' ? 0 : -1}
+-          aria-selected={activeTab === 'integrations'}
+-          data-testid="tab-integrations"
+-          className={`kb-settings-tab ${activeTab === 'integrations' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('integrations'); }}
+-        >
+-          Automation & Integrations
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'ai-agents' ? 0 : -1}
+-          aria-selected={activeTab === 'ai-agents'}
+-          data-testid="tab-ai-agents"
+-          className={`kb-settings-tab ${activeTab === 'ai-agents' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('ai-agents'); }}
+-        >
+-          AI &amp; Agents
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'trash' ? 0 : -1}
+-          aria-selected={activeTab === 'trash'}
+-          data-testid="tab-trash"
+-          className={`kb-settings-tab ${activeTab === 'trash' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('trash'); }}
+-        >
+-          Trash & Retention
+-        </button>
+-        <button
+-          type="button"
+-          role="tab"
+-          tabIndex={activeTab === 'danger' ? 0 : -1}
+-          aria-selected={activeTab === 'danger'}
+-          data-testid="tab-danger"
+-          className={`kb-settings-tab ${activeTab === 'danger' ? 'kb-settings-tab-active' : ''}`}
+-          onClick={() => { handleTabSwitch('danger'); }}
+-        >
+-          Danger Zone
+-        </button>
++        {activeGroupMeta.tabs.map((tab) => {
++          const isTabActive = activeTab === tab.id;
++          return (
++            <button
++              key={tab.id}
++              type="button"
++              role="tab"
++              tabIndex={isTabActive ? 0 : -1}
++              aria-selected={isTabActive}
++              data-testid={tab.testId}
++              className={`kb-settings-tab ${isTabActive ? 'kb-settings-tab-active' : ''}`}
++              onClick={() => {
++                handleTabSwitch(tab.id);
++              }}
++            >
++              {tab.label}
++            </button>
++          );
++        })}
+       </nav>
+ 
+       <div className="kb-settings-panel">
+@@ -1846,127 +1915,134 @@ export function ProjectSettingsPage(): JSX.Element {
+         )}
+         {/* 1. General Tab */}
+         {activeTab === 'general' && (
+-          <>
+-            <form className="kb-settings-form" onSubmit={handleSaveGeneral}>
+-            <div className="kb-settings-icon-section" data-testid="project-icon-section">
+-              <EntityIconPicker
+-                entityKind="project"
+-                name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
+-                identifier={project?.identifier ?? projectKey}
+-                value={iconValue}
+-                onChange={(next) => {
+-                  void handleProjectIconChange(next);
+-                }}
+-                onUploadImage={handleProjectIconUpload}
+-                onResetImage={handleProjectIconReset}
+-                disabled={isSaving}
+-                testId="project-icon-picker"
+-              />
+-            </div>
++          <form className="kb-settings-form" data-testid="project-general-form" onSubmit={handleSaveGeneral}>
++            <div className="kb-settings-card kb-general-identity-card">
++              <div className="kb-general-identity-grid">
++                <div className="kb-settings-icon-section" data-testid="project-icon-section">
++                  <EntityIconPicker
++                    entityKind="project"
++                    name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
++                    identifier={project?.identifier ?? projectKey}
++                    value={iconValue}
++                    onChange={(next) => {
++                      void handleProjectIconChange(next);
++                    }}
++                    onUploadImage={handleProjectIconUpload}
++                    onResetImage={handleProjectIconReset}
++                    disabled={isSaving}
++                    testId="project-icon-picker"
++                  />
++                </div>
+ 
+-            <div className="kb-form-group">
+-              <div className="kb-settings-label-row">
+-                <label htmlFor="proj-name-input">
+-                  Project Name
+-                </label>
+-                <FieldHelpHint
+-                  title="Project Name"
+-                  summary="Human-readable project name displayed across project boards and navigation."
+-                  defaultValue="My Project"
+-                  docHref="/docs/ticket-screen-and-work-item-features"
+-                  testId="proj-name-help"
+-                />
+-              </div>
+-              <input
+-                id="proj-name-input"
+-                data-testid="project-name-input"
+-                className="kb-input"
+-                type="text"
+-                value={name}
+-                onChange={(e) => { setName(e.target.value); }}
+-                required
+-              />
+-            </div>
++                <div className="kb-general-fields-col">
++                  <div className="kb-form-group">
++                    <div className="kb-settings-label-row">
++                      <label htmlFor="proj-name-input">
++                        Project Name
++                      </label>
++                      <FieldHelpHint
++                        title="Project Name"
++                        summary="Human-readable project name displayed across project boards and navigation."
++                        defaultValue="My Project"
++                        docHref="/docs/ticket-screen-and-work-item-features"
++                        testId="proj-name-help"
++                      />
++                    </div>
++                    <input
++                      id="proj-name-input"
++                      data-testid="project-name-input"
++                      className="kb-input"
++                      type="text"
++                      value={name}
++                      onChange={(e) => { setName(e.target.value); }}
++                      required
++                    />
++                  </div>
+ 
+-            <div className="kb-form-group">
+-              <div className="kb-settings-label-row">
+-                <label htmlFor="proj-desc-input">
+-                  Description (Markdown)
+-                </label>
+-                <FieldHelpHint
+-                  title="Description"
+-                  summary="Markdown-formatted project summary and scope guidelines."
+-                  defaultValue="None (blank)"
+-                  docHref="/docs/ticket-screen-and-work-item-features"
+-                  testId="proj-desc-help"
+-                />
++                  <div className="kb-form-group">
++                    <div className="kb-settings-label-row">
++                      <label htmlFor="proj-desc-input">
++                        Description (Markdown)
++                      </label>
++                      <FieldHelpHint
++                        title="Description"
++                        summary="Markdown-formatted project summary and scope guidelines."
++                        defaultValue="None (blank)"
++                        docHref="/docs/ticket-screen-and-work-item-features"
++                        testId="proj-desc-help"
++                      />
++                    </div>
++                    <textarea
++                      id="proj-desc-input"
++                      data-testid="project-desc-input"
++                      className="kb-textarea"
++                      rows={4}
++                      value={description}
++                      onChange={(e) => { setDescription(e.target.value); }}
++                    />
++                  </div>
++                </div>
+               </div>
+-              <textarea
+-                id="proj-desc-input"
+-                data-testid="project-desc-input"
+-                className="kb-textarea"
+-                rows={4}
+-                value={description}
+-                onChange={(e) => { setDescription(e.target.value); }}
+-              />
+             </div>
+ 
+-            <div className="kb-form-group kb-form-group-checkbox">
+-              <div className="kb-settings-label-row">
+-                <label className="kb-checkbox-label" htmlFor="enable-modules">
+-                  <input
+-                    type="checkbox"
+-                    id="enable-modules"
+-                    data-testid="project-modules-checkbox"
+-                    checked={modulesEnabled}
+-                    onChange={(e) => { setModulesEnabled(e.target.checked); }}
++            <div className="kb-settings-card kb-general-modules-card">
++              <div className="kb-form-group kb-form-group-checkbox">
++                <div className="kb-settings-label-row">
++                  <label className="kb-checkbox-label" htmlFor="enable-modules">
++                    <input
++                      type="checkbox"
++                      id="enable-modules"
++                      data-testid="project-modules-checkbox"
++                      checked={modulesEnabled}
++                      onChange={(e) => { setModulesEnabled(e.target.checked); }}
++                    />
++                    <span>Enable Modules for this project</span>
++                  </label>
++                  <FieldHelpHint
++                    title="Project Modules"
++                    summary="Enables multi-milestone and component bundling across project issues."
++                    defaultValue="Enabled (true)"
++                    docHref="/docs/ticket-screen-and-work-item-features#modules"
++                    testId="proj-modules-help"
+                   />
+-                  <span>Enable Modules for this project</span>
+-                </label>
+-                <FieldHelpHint
+-                  title="Project Modules"
+-                  summary="Enables multi-milestone and component bundling across project issues."
+-                  defaultValue="Enabled (true)"
+-                  docHref="/docs/ticket-screen-and-work-item-features#modules"
+-                  testId="proj-modules-help"
+-                />
++                </div>
+               </div>
+-            </div>
+ 
+-            {/* Default Modules Selector (when modulesEnabled is true) */}
+-            {modulesEnabled && (
+-              <div className="kb-default-modules-box" data-testid="default-modules-section">
+-                <label>Default Modules</label>
+-                <p className="kb-settings-subtitle">
+-                  Select modules assigned by default to newly created work items.
+-                </p>
+-                {availableModules.length === 0 ? (
+-                  <p className="kb-settings-subtitle">No modules created yet in this project.</p>
+-                ) : (
+-                  <div className="kb-modules-checklist" data-testid="default-modules-select">
+-                    {availableModules.map((mod) => (
+-                      <label key={mod.id} className="kb-checkbox-label" htmlFor={`default-module-${mod.id}`}>
+-                        <input
+-                          type="checkbox"
+-                          id={`default-module-${mod.id}`}
+-                          aria-label={`Default module ${mod.name}`}
+-                          data-testid={`default-module-${mod.id}`}
+-                          checked={defaultModuleIds.includes(mod.id)}
+-                          onChange={(e) => {
+-                            if (e.target.checked) {
+-                              setDefaultModuleIds((prev) => [...prev, mod.id]);
+-                            } else {
+-                              setDefaultModuleIds((prev) => prev.filter((id) => id !== mod.id));
+-                            }
+-                          }}
+-                        />
+-                        <span>🧩 {mod.name}</span>
+-                      </label>
+-                    ))}
+-                  </div>
+-                )}
+-              </div>
+-            )}
++              {/* Default Modules Selector (when modulesEnabled is true) */}
++              {modulesEnabled && (
++                <div className="kb-default-modules-box" data-testid="default-modules-section">
++                  <label>Default Modules</label>
++                  <p className="kb-settings-subtitle">
++                    Select modules assigned by default to newly created work items.
++                  </p>
++                  {availableModules.length === 0 ? (
++                    <p className="kb-settings-subtitle">No modules created yet in this project.</p>
++                  ) : (
++                    <div className="kb-modules-checklist" data-testid="default-modules-select">
++                      {availableModules.map((mod) => (
++                        <label key={mod.id} className="kb-checkbox-label" htmlFor={`default-module-${mod.id}`}>
++                          <input
++                            type="checkbox"
++                            id={`default-module-${mod.id}`}
++                            aria-label={`Default module ${mod.name}`}
++                            data-testid={`default-module-${mod.id}`}
++                            checked={defaultModuleIds.includes(mod.id)}
++                            onChange={(e) => {
++                              if (e.target.checked) {
++                                setDefaultModuleIds((prev) => [...prev, mod.id]);
++                              } else {
++                                setDefaultModuleIds((prev) => prev.filter((id) => id !== mod.id));
++                              }
++                            }}
++                          />
++                          <span>🧩 {mod.name}</span>
++                        </label>
++                      ))}
++                    </div>
++                  )}
++                </div>
++              )}
++            </div>
+ 
+             {/* Advanced Project Options (KB-ADVANCED-DISCLOSURE-03, KAN-369) */}
+             <AdvancedSection
+@@ -2113,19 +2189,18 @@ export function ProjectSettingsPage(): JSX.Element {
+               </div>
+             </AdvancedSection>
+ 
+-            <button
+-              type="submit"
+-              data-testid="save-general-btn"
+-              className="kb-btn kb-btn-primary"
+-              disabled={isSaving}
+-            >
+-              {isSaving ? 'Saving...' : 'Save Settings'}
+-            </button>
++            <div className="kb-settings-form-actions">
++              <button
++                type="submit"
++                data-testid="save-general-btn"
++                className="kb-btn kb-btn-primary"
++                disabled={isSaving}
++              >
++                {isSaving ? 'Saving...' : 'Save Settings'}
++              </button>
++            </div>
+           </form>
+-
+-          <AgentOnboardingPromptCard projectKey={projectKey} />
+-        </>
+-      )}
++        )}
+ 
+         {/* 2. Workflow States Tab */}
+         {activeTab === 'states' && (
+@@ -3311,9 +3386,12 @@ export function ProjectSettingsPage(): JSX.Element {
+           </div>
+         )}
+ 
+-        {/* 6. Automation & Integrations Tab */}
++        {/* 6. Roles & Permissions, MCP Keys, Workflow Automation, and Custom Fields Tabs */}
+         {activeTab === 'roles' && (
+           <div className="kb-settings-section" data-testid="project-roles-section">
++            <p className="kb-settings-subtitle kb-roles-section-subtitle" data-testid="project-roles-subtitle">
++              Configure which capabilities each role tier grants in this project; assign specific users, groups, and agents on the Members &amp; Access tab.
++            </p>
+             <RbacPolicyBuilder
+               projectId={project?.id}
+               isServerAdmin={isServerAdmin}
+@@ -3322,55 +3400,39 @@ export function ProjectSettingsPage(): JSX.Element {
+           </div>
+         )}
+ 
+-        {activeTab === 'integrations' && (
+-          <div className="kb-integrations-grid" data-testid="integrations-section">
+-            <Link
+-              to={`/projects/${projectKey}/settings/workflows`}
+-              className="kb-integration-card"
+-              data-testid="integration-workflows-card"
+-            >
+-              <div className="kb-card-icon">🔀</div>
+-              <div className="kb-card-content">
+-                <h3>Workflows &amp; States</h3>
+-                <p>Configure lifecycle hooks, state transition helpers, and automated scripts.</p>
+-              </div>
+-            </Link>
+-
+-            <Link
+-              to={`/projects/${projectKey}/settings/workflows#repo-bindings`}
+-              className="kb-integration-card"
+-              data-testid="integration-repo-bindings-card"
+-            >
+-              <div className="kb-card-icon">🔗</div>
+-              <div className="kb-card-content">
+-                <h3>Git Repository Bindings</h3>
+-                <p>Bind remote Git repositories and mTLS read-only runners for automated verification.</p>
+-              </div>
+-            </Link>
++        {activeTab === 'mcp' && (
++          <div className="kb-settings-section" data-testid="project-mcp-section">
++            {renderWithQueryClient(
++              <McpAccessStudio
++                tier="project"
++                embedded
++                projectKeyOverride={projectKey}
++              />,
++            )}
++          </div>
++        )}
+ 
+-            <Link
+-              to={`/projects/${projectKey}/settings/custom-fields`}
+-              className="kb-integration-card"
+-              data-testid="integration-custom-fields-card"
+-            >
+-              <div className="kb-card-icon">⚙️</div>
+-              <div className="kb-card-content">
+-                <h3>Custom Fields</h3>
+-                <p>Define custom structured attributes, formulas, and schema extensions.</p>
+-              </div>
+-            </Link>
++        {activeTab === 'workflows' && (
++          <div className="kb-settings-section" data-testid="project-workflows-section">
++            {renderWithQueryClient(
++              <WorkflowStudioPage
++                projectKeyOverride={projectKey}
++                isAdmin={true}
++                embedded
++              />,
++            )}
++          </div>
++        )}
+ 
+-            <Link
+-              to={`/settings/mcp?scope=project&project=${projectKey}`}
+-              className="kb-integration-card"
+-              data-testid="integration-mcp-card"
+-            >
+-              <div className="kb-card-icon">🤖</div>
+-              <div className="kb-card-content">
+-                <h3>Project MCP Keys</h3>
+-                <p>Manage scoped Model Context Protocol API tokens for autonomous agent runners.</p>
+-              </div>
+-            </Link>
++        {activeTab === 'custom-fields' && (
++          <div className="kb-settings-section" data-testid="project-custom-fields-section">
++            {renderWithQueryClient(
++              <CustomFieldDefinitionEditor
++                projectKey={projectKey}
++                isAdmin={true}
++                embedded
++              />,
++            )}
+           </div>
+         )}
+ 
+@@ -3485,7 +3547,10 @@ export function ProjectSettingsPage(): JSX.Element {
+ 
+         {activeTab === 'ai-agents' && (
+           <div className="kb-project-ai-agents-section" data-testid="project-ai-agents-section">
+-            <AiStudioPage projectId={project?.id} showSubnav={false} />
++            <AgentOnboardingPromptCard projectKey={projectKey} />
++            <div className="kb-project-agents-container">
++              <AiStudioPage projectId={project?.id} showSubnav={false} />
++            </div>
+             <div className="kb-project-agents-container">
+               <AgentStudioPage projectId={project?.id} />
+             </div>
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.css b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
+index 1673f3cc..fdb87c40 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.css
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
+@@ -300,4 +300,99 @@
+   margin-left: var(--space-2, 8px);
+ }
+ 
++/* Zero-jump embedded panels inside Workspace & Project Settings (KAN-601) */
++.kb-settings-panel > *:first-child {
++  margin-top: 0;
++}
++
++.kb-settings-panel .rbac-builder-container,
++.kb-settings-panel .kb-ai-studio,
++.kb-settings-panel .kb-agent-studio,
++.kb-settings-panel .workflow-studio,
++.kb-settings-panel .kb-mcp-studio-container,
++.kb-settings-panel .auth-studio-page,
++.kb-settings-panel .kb-auth-studio {
++  padding: 0;
++  margin-top: 0;
++  max-width: 100%;
++}
++
++/* Workspace Access Summary Tab (KAN-601) */
++.kb-workspace-access-section {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-5, 20px);
++  margin-top: 0;
++  padding: 0;
++}
++
++.kb-workspace-access-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
++  gap: var(--space-4, 16px);
++}
++
++.kb-workspace-access-card {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2, 8px);
++  padding: var(--space-4, 16px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e2e8f0));
++  background: var(--surface-card, var(--kb-color-bg-surface, #ffffff));
++}
++
++.kb-workspace-access-overline {
++  font-size: var(--type-overline, 0.75rem);
++  font-weight: 700;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++  color: var(--kb-color-text-secondary, var(--fg-muted, #64748b));
++}
++
++.kb-workspace-access-value {
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--kb-color-text-primary, var(--fg-primary, #0f172a));
++}
++
++.kb-workspace-access-meta {
++  font-size: 0.8125rem;
++  line-height: 1.45;
++  color: var(--kb-color-text-secondary, var(--fg-secondary, #475569));
++}
++
++.kb-workspace-access-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-3, 12px);
++  align-items: center;
++}
++
++.kb-workspace-access-link-btn {
++  display: inline-flex;
++  align-items: center;
++  text-decoration: none;
++}
++
++[data-theme="dark"] .kb-workspace-access-card {
++  background: var(--surface-card, #151820);
++  border-color: var(--border-subtle, #2d333f);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-workspace-access-card {
++    background: var(--surface-card, #151820);
++    border-color: var(--border-subtle, #2d333f);
++  }
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-workspace-access-actions .kb-btn,
++  .kb-workspace-access-link-btn {
++    min-height: var(--tap-min, 44px);
++  }
++}
++
++
+ 
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+index 946177b0..5fee3953 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+@@ -85,12 +85,22 @@ export function formatHandle(handle?: string | null): string {
+   return clean ? `@${clean}` : '';
+ }
+ 
+-export type WorkspaceTab = 'general' | 'members' | 'groups' | 'roles' | 'ai' | 'agents' | 'workflows' | 'trash';
++export type WorkspaceTab =
++  | 'general'
++  | 'access'
++  | 'members'
++  | 'groups'
++  | 'roles'
++  | 'ai'
++  | 'agents'
++  | 'workflows'
++  | 'trash';
+ 
+ export function parseTabFromHash(hash?: string | null): WorkspaceTab | null {
+   if (!hash) return null;
+   const clean = hash.trim().replace(/^#+/, '');
+   if (clean === 'tab-general' || clean === 'general') return 'general';
++  if (clean === 'tab-access' || clean === 'access') return 'access';
+   if (clean === 'tab-members' || clean === 'members') return 'members';
+   if (clean === 'tab-groups' || clean === 'groups') return 'groups';
+   if (clean === 'tab-roles' || clean === 'roles') return 'roles';
+@@ -178,7 +188,8 @@ export function WorkspaceSettingsPage(): JSX.Element {
+ 
+   const [rawActiveTab, setActiveTab] = useState<WorkspaceTab>(() => {
+     const rawHash = window.location.hash || locationHash;
+-    return parseTabFromHash(rawHash) ?? 'general';
++    const queryTab = location.search ? new URLSearchParams(location.search).get('tab') : null;
++    return parseTabFromHash(rawHash) ?? parseTabFromHash(queryTab) ?? 'general';
+   });
+ 
+   const activeTab: WorkspaceTab = isProjectAdminOnly ? 'trash' : rawActiveTab;
+@@ -188,7 +199,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
+       const currentHash = window.location.hash;
+       const clean = currentHash.replace(/^#+/, '').trim();
+       if (!clean) {
+-        setActiveTab(isProjectAdminOnly ? 'trash' : 'general');
++        const queryTab = window.location.search
++          ? new URLSearchParams(window.location.search).get('tab')
++          : null;
++        setActiveTab(isProjectAdminOnly ? 'trash' : (parseTabFromHash(queryTab) ?? 'general'));
+         return;
+       }
+       const parsed = parseTabFromHash(currentHash);
+@@ -204,10 +218,16 @@ export function WorkspaceSettingsPage(): JSX.Element {
+   }, [isProjectAdminOnly]);
+ 
+   const handleTabChange = (tab: WorkspaceTab): void => {
++    setErrorMessage(null);
++    setSuccessMessage(null);
+     setActiveTab(tab);
+     const targetHash = `#tab-${tab}`;
+     if (window.location.hash !== targetHash) {
+-      window.location.hash = targetHash;
++      window.history.replaceState(
++        null,
++        '',
++        `${window.location.pathname}${window.location.search}${targetHash}`,
++      );
+     }
+   };
+   const [settings, setSettings] = useState<WorkspaceSettingsData | null>(null);
+@@ -1047,6 +1067,17 @@ export function WorkspaceSettingsPage(): JSX.Element {
+   const groupsList = principals.filter(
+     (p) => (p.principal_type ?? p.type ?? '').toUpperCase() === 'GROUP',
+   );
++  const usersList = principals.filter(
++    (p) => (p.principal_type ?? p.type ?? 'USER').toUpperCase() === 'USER',
++  );
++  const agentsList = principals.filter((p) => {
++    const pt = (p.principal_type ?? p.type ?? '').toUpperCase();
++    return pt === 'AGENT' || pt === 'SERVICE_PRINCIPAL';
++  });
++  const adminPrincipalsCount = principals.filter((p) => {
++    const roleStr = (p.role ?? p.role_name ?? '').toUpperCase();
++    return roleStr === 'WORKSPACE_ADMIN' || roleStr === 'SERVER_ADMIN';
++  }).length;
+   const selectedGroup = groupsList.find((g) => g.id === selectedGroupId) ?? groupsList[0] ?? null;
+ 
+   return (
+@@ -1065,18 +1096,6 @@ export function WorkspaceSettingsPage(): JSX.Element {
+         </div>
+       </header>
+ 
+-      {errorMessage && (
+-        <div className="kb-settings-alert kb-settings-alert-error" role="alert">
+-          {errorMessage}
+-        </div>
+-      )}
+-
+-      {successMessage && (
+-        <div className="kb-settings-alert kb-settings-alert-success" role="status">
+-          {successMessage}
+-        </div>
+-      )}
+-
+       {/* Tabs */}
+       <nav
+         className="kb-settings-tabs"
+@@ -1096,7 +1115,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
+               className={`kb-settings-tab ${activeTab === 'general' ? 'kb-settings-tab-active' : ''}`}
+               onClick={() => { handleTabChange('general'); }}
+             >
+-              General & Policy
++              General &amp; Policy
++            </button>
++            <button
++              type="button"
++              role="tab"
++              id="tab-access"
++              tabIndex={activeTab === 'access' ? 0 : -1}
++              aria-selected={activeTab === 'access'}
++              data-testid="tab-access"
++              className={`kb-settings-tab ${activeTab === 'access' ? 'kb-settings-tab-active' : ''}`}
++              onClick={() => { handleTabChange('access'); }}
++            >
++              Access
+             </button>
+             <button
+               type="button"
+@@ -1187,6 +1218,18 @@ export function WorkspaceSettingsPage(): JSX.Element {
+       </nav>
+ 
+       <div className="kb-settings-panel">
++        {errorMessage && (
++          <div className="kb-settings-alert kb-settings-alert-error" role="alert">
++            {errorMessage}
++          </div>
++        )}
++
++        {successMessage && (
++          <div className="kb-settings-alert kb-settings-alert-success" role="status">
++            {successMessage}
++          </div>
++        )}
++
+         {activeTab === 'general' && (
+           <form onSubmit={handleSaveGeneral} className="kb-settings-form" data-testid="workspace-general-form">
+             {isWsOrServerAdmin ? (
+@@ -1723,6 +1766,86 @@ export function WorkspaceSettingsPage(): JSX.Element {
+           </form>
+         )}
+ 
++        {activeTab === 'access' && (
++          <div className="kb-workspace-access-section" data-testid="workspace-access-section">
++            <Callout
++              variant="info"
++              title="Transparent Workspace Sharing & Zero-Trust Access Policy"
++              testId="workspace-access-policy-callout"
++            >
++              Every project, issue, sticky, doc, and view inherits workspace tenancy boundaries enforced by PostgreSQL FORCE RLS and explicit capability bitmasks (VIEW, COMMENT, EDIT, TRANSITION, LINK, SHARE, ADMIN, DELETE) with explicit DENY precedence.
++            </Callout>
++
++            <div className="kb-workspace-access-grid" data-testid="workspace-access-summary-grid">
++              <div className="kb-workspace-access-card" data-testid="workspace-access-visibility-card">
++                <span className="kb-workspace-access-overline">Default Project Visibility</span>
++                <strong className="kb-workspace-access-value">
++                  {defaultVisibility === 'private'
++                    ? 'Private (Explicit members only)'
++                    : 'Workspace (All members can view)'}
++                </strong>
++                <span className="kb-workspace-access-meta">
++                  Controls baseline discovery for newly created projects in {(name.trim().length > 0 ? name : settings?.name) ?? 'this workspace'}.
++                </span>
++              </div>
++
++              <div className="kb-workspace-access-card" data-testid="workspace-access-principals-card">
++                <span className="kb-workspace-access-overline">Registered Principals</span>
++                <strong className="kb-workspace-access-value">
++                  {String(usersList.length)} Users, {String(groupsList.length)} Groups, {String(agentsList.length)} Agents
++                </strong>
++                <span className="kb-workspace-access-meta">
++                  {String(adminPrincipalsCount)} principal(s) hold administrative role grants in this workspace.
++                </span>
++              </div>
++
++              <div className="kb-workspace-access-card" data-testid="workspace-access-boundary-card">
++                <span className="kb-workspace-access-overline">Session &amp; Network Boundary</span>
++                <strong className="kb-workspace-access-value">
++                  {airGapMode ? 'Air-Gap Mode Active' : 'Standard Zero-Trust Egress'}
++                </strong>
++                <span className="kb-workspace-access-meta">
++                  Idle timeout: {formatIdleDuration(idleTimeout)} | MCP max TTL: {String(mcpKeyMaxTtl)} days
++                </span>
++              </div>
++            </div>
++
++            <div className="kb-workspace-access-actions" data-testid="workspace-access-actions">
++              <button
++                type="button"
++                className="kb-btn kb-btn-secondary"
++                data-testid="access-goto-members-btn"
++                onClick={() => { handleTabChange('members'); }}
++              >
++                Manage Workspace Members
++              </button>
++              <button
++                type="button"
++                className="kb-btn kb-btn-secondary"
++                data-testid="access-goto-groups-btn"
++                onClick={() => { handleTabChange('groups'); }}
++              >
++                Manage Groups
++              </button>
++              <button
++                type="button"
++                className="kb-btn kb-btn-secondary"
++                data-testid="access-goto-roles-btn"
++                onClick={() => { handleTabChange('roles'); }}
++              >
++                Configure Role Permissions
++              </button>
++              <Link
++                to="/settings/mcp?scope=workspace"
++                className="kb-btn kb-btn-secondary kb-workspace-access-link-btn"
++                data-testid="access-goto-mcp-link"
++              >
++                Workspace MCP Keys
++              </Link>
++            </div>
++          </div>
++        )}
++
+         {activeTab === 'members' && (
+           <div className="kb-members-section" data-testid="workspace-members-section">
+             <form onSubmit={handleCreateUser} className="kb-add-member-form" data-testid="create-user-form" noValidate>
+diff --git a/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx b/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx
+index 7821dc8a..e1623a2b 100644
+--- a/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx
+@@ -688,17 +688,17 @@ describe('Unified MCP Studio (KAN-31)', () => {
+       return <div data-testid="resolved-location">{loc.pathname}{loc.search}</div>;
+     }
+ 
+-    // 1. Project redirect: /projects/:projectKey/settings/mcp
++    // 1. Project redirect: /projects/:projectKey/settings/mcp -> /projects/:projectKey/settings?tab=mcp (KAN-601)
+     const { unmount: u1 } = render(
+       <MemoryRouter initialEntries={['/projects/PRJ1/settings/mcp?extra=1']}>
+         <Routes>
+           <Route path="/projects/:projectKey/settings/mcp" element={<ProjectMcpRedirect />} />
+-          <Route path="/settings/mcp" element={<RouteInspector />} />
++          <Route path="/projects/:projectKey/settings" element={<RouteInspector />} />
+         </Routes>
+       </MemoryRouter>,
+     );
+     expect(screen.getByTestId('resolved-location').textContent).toBe(
+-      '/settings/mcp?extra=1&scope=project&project=PRJ1',
++      '/projects/PRJ1/settings?extra=1&tab=mcp',
+     );
+     u1();
+ 
+diff --git a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+index 01ce5cf4..6f42888d 100644
+--- a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+@@ -7,10 +7,13 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { MemoryRouter } from 'react-router';
+ import {
++  PROJECT_SETTINGS_GROUPS,
+   ProjectSettingsPage,
+   computeNextSortOrder,
+   formatPrincipalHandle,
++  getGroupForTab,
+   parseOptionalWipLimit,
++  resolveSettingsTab,
+   type WorkflowStateItem,
+ } from '../ProjectSettingsPage';
+ import * as clientModule from '../../../api/client';
+@@ -84,33 +87,34 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     expect(await screen.findByTestId('project-settings-page')).toBeDefined();
+     expect(screen.getByRole('heading', { level: 1 })).toBeDefined();
+ 
+-    // Verify tabs
+-    const generalTab = screen.getByTestId('tab-general');
+-    const membersTab = screen.getByTestId('tab-members');
+-    const integrationsTab = screen.getByTestId('tab-integrations');
+-    const dangerTab = screen.getByTestId('tab-danger');
++    // Verify 3-group category bar and default Standard group
++    expect(screen.getByTestId('group-standard')).toBeDefined();
++    expect(screen.getByTestId('group-security')).toBeDefined();
++    expect(screen.getByTestId('group-advanced')).toBeDefined();
+ 
++    const generalTab = screen.getByTestId('tab-general');
+     expect(generalTab).toBeDefined();
+-    expect(membersTab).toBeDefined();
+-    expect(integrationsTab).toBeDefined();
+-    expect(dangerTab).toBeDefined();
+ 
+-    // General tab content
++    // General tab content (AgentOnboardingPromptCard moved out of General to AI & Agents)
+     expect(await screen.findByDisplayValue('Kanban Platform')).toBeDefined();
++    expect(screen.queryByTestId('agent-onboarding-prompt-card')).toBeNull();
+ 
+-    // Switch to Members & Access
++    // Switch to Security -> Members & Access
++    fireEvent.click(screen.getByTestId('group-security'));
++    const membersTab = screen.getByTestId('tab-members');
+     fireEvent.click(membersTab);
+     expect(await screen.findByText('Alice Admin')).toBeDefined();
+ 
+-    // Switch back to General
+-    fireEvent.click(generalTab);
++    // Switch back to Standard -> General
++    fireEvent.click(screen.getByTestId('group-standard'));
++    fireEvent.click(screen.getByTestId('tab-general'));
+     expect(await screen.findByDisplayValue('Kanban Platform')).toBeDefined();
+ 
+-    // Switch to Automation & Integrations
+-    fireEvent.click(integrationsTab);
+-    expect(screen.getByText('Workflows & States')).toBeDefined();
+-
+-    // Switch to Danger Zone
++    // Switch to Advanced -> Danger Zone & AI & Agents
++    fireEvent.click(screen.getByTestId('group-advanced'));
++    expect(screen.getByTestId('tab-workflows')).toBeDefined();
++    expect(screen.getByTestId('tab-custom-fields')).toBeDefined();
++    const dangerTab = screen.getByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+     expect(screen.getByText('Move Project to Trash')).toBeDefined();
+     expect(screen.getByTestId('request-delete-btn')).toBeDefined();
+@@ -120,6 +124,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     expect(aiAgentsTab).toBeDefined();
+     fireEvent.click(aiAgentsTab);
+     expect(await screen.findByTestId('project-ai-agents-section')).toBeDefined();
++    expect(screen.getByTestId('agent-onboarding-prompt-card')).toBeDefined();
+     expect(screen.getByTestId('ai-studio-page')).toBeDefined();
+     expect(screen.getByTestId('agent-studio-page')).toBeDefined();
+   });
+@@ -177,6 +182,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     renderComponent('KAN');
+ 
+     // Switch to members tab
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -290,6 +296,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -342,6 +349,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     renderComponent('KAN');
+ 
+     // Switch to Danger Zone
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const dangerTab = await screen.findByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -493,6 +501,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -550,6 +559,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const dangerTab = await screen.findByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -633,6 +643,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     });
+ 
+     // Switch to Members tab
++    fireEvent.click(screen.getByTestId('group-security'));
+     const membersTab = screen.getByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -659,6 +670,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     });
+ 
+     // Switch to Danger tab and test string request error
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const dangerTab = screen.getByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+     const requestBtn = await screen.findByTestId('request-delete-btn');
+@@ -740,6 +752,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -755,6 +768,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     });
+ 
+     // Switch to danger tab, request deletion, then execute with empty message rejection
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const dangerTab = screen.getByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -798,6 +812,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     renderComponent('KAN');
+ 
+     // 1. Members tab -> inspect effective access
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -806,6 +821,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     expect(accessEventSpy).toHaveBeenCalled();
+ 
+     // 2. Danger tab -> request delete error
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const dangerTab = screen.getByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -857,6 +873,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const dangerTab = await screen.findByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -1283,6 +1300,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -1475,6 +1493,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const trashTab = await screen.findByTestId('tab-trash');
+     fireEvent.click(trashTab);
+ 
+@@ -1669,6 +1688,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     });
+ 
+     // 4. Trash restore error
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const trashTab = screen.getByTestId('tab-trash');
+     fireEvent.click(trashTab);
+ 
+@@ -1731,6 +1751,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const trashTab = await screen.findByTestId('tab-trash');
+     fireEvent.click(trashTab);
+ 
+@@ -1879,6 +1900,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     expect(screen.getByText('No Color Label')).toBeDefined();
+ 
+     // 5. Members Tab: empty submit guard, member with no id
++    fireEvent.click(screen.getByTestId('group-security'));
+     const membersTab = screen.getByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -1895,6 +1917,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     fireEvent.mouseDown(dropdown);
+ 
+     // 6. Trash Tab: empty trash state
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const trashTab = screen.getByTestId('tab-trash');
+     fireEvent.click(trashTab);
+ 
+@@ -2049,6 +2072,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     });
+ 
+     // 4. Trash restore fallback error
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const trashTab = screen.getByTestId('tab-trash');
+     fireEvent.click(trashTab);
+ 
+@@ -2095,6 +2119,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     renderComponent('KAN');
+     expect(await screen.findByTestId('project-settings-page')).toBeDefined();
+ 
++    fireEvent.click(screen.getByTestId('group-security'));
+     const membersTab = screen.getByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -2168,6 +2193,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     expect(await screen.findByTestId('project-settings-page')).toBeDefined();
+ 
+     // 1. Members tab: check member with null role and search with null display_name
++    fireEvent.click(screen.getByTestId('group-security'));
+     const membersTab = screen.getByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -2184,6 +2210,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     expect(screen.getByTestId('principal-option-p-null-name')).toBeDefined();
+ 
+     // 2. Trash tab: filter trashed item with null kind
++    fireEvent.click(screen.getByTestId('group-advanced'));
+     const trashTab = screen.getByTestId('tab-trash');
+     fireEvent.click(trashTab);
+ 
+@@ -2255,6 +2282,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     const { container } = renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-security'));
+     const membersTab = await screen.findByTestId('tab-members');
+     fireEvent.click(membersTab);
+ 
+@@ -2374,6 +2402,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ 
+     const { unmount } = renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const dangerTab = await screen.findByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -2399,6 +2428,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     mockProjectIsTrashed = true;
+     renderComponent('KAN');
+ 
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const dangerTab2 = await screen.findByTestId('tab-danger');
+     fireEvent.click(dangerTab2);
+ 
+@@ -3016,6 +3046,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     renderComponent('KAN');
+ 
+     // Test danger zone permanent purge guard when project is not trashed
++    fireEvent.click(await screen.findByTestId('group-advanced'));
+     const dangerTab = await screen.findByTestId('tab-danger');
+     fireEvent.click(dangerTab);
+ 
+@@ -3031,6 +3062,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+     ).toBeDefined();
+ 
+     // Now test state delete modal error handling
++    fireEvent.click(screen.getByTestId('group-standard'));
+     const statesTab = screen.getByTestId('tab-states');
+     fireEvent.click(statesTab);
+ 
+@@ -3639,9 +3671,11 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       expect(labelAdvSection.open).toBe(true);
+       expect(screen.getByTestId('label-exclusive-group-input')).toBeDefined();
+ 
+-      // 5. Roles tab navigation
++      // 5. Roles tab navigation (under Security group)
++      fireEvent.click(screen.getByTestId('group-security'));
+       fireEvent.click(screen.getByTestId('tab-roles'));
+       expect(await screen.findByTestId('project-roles-section')).toBeDefined();
++      expect(screen.getByTestId('project-roles-subtitle')).toBeDefined();
+     });
+ 
+     it('renders normalized help hints and default values on project settings (KAN-394)', async () => {
+@@ -3754,6 +3788,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       });
+ 
+       renderComponent('KAN');
++      fireEvent.click(await screen.findByTestId('group-advanced'));
+       fireEvent.click(await screen.findByTestId('tab-danger'));
+       const deleteBtn = await screen.findByTestId('request-delete-btn');
+       fireEvent.click(deleteBtn);
+@@ -3794,6 +3829,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       });
+ 
+       renderComponent('KAN');
++      fireEvent.click(await screen.findByTestId('group-advanced'));
+       fireEvent.click(await screen.findByTestId('tab-danger'));
+       const deleteBtn = await screen.findByTestId('request-delete-btn');
+       fireEvent.click(deleteBtn);
+@@ -4195,6 +4231,41 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+           expect(screen.getByText('Project icon reset to letters.')).toBeDefined();
+         });
+         expect(currentProj.icon_type).toBe('letters');
++
++        // 7. Cover minimal { is_project_admin: true } response + Aal2StepUpCancelledError + fallback error on PATCH/PUT/DELETE
++        const aalCancelErr = new clientModule.Aal2StepUpCancelledError();
++        const apiSpy = vi.spyOn(clientModule, 'apiFetch');
++
++        apiSpy.mockResolvedValueOnce({ is_project_admin: true });
++        fireEvent.click(screen.getByTestId('project-icon-picker-tab-emoji'));
++        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-shield'));
++        await waitFor(() => {
++          expect(screen.getByText('Project icon updated successfully.')).toBeDefined();
++        });
++
++        apiSpy.mockRejectedValueOnce(aalCancelErr);
++        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
++
++        apiSpy.mockRejectedValueOnce({});
++        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
++        await waitFor(() => {
++          expect(screen.getByText('Failed to update project icon.')).toBeDefined();
++        });
++
++        fireEvent.click(screen.getByTestId('project-icon-picker-tab-picture'));
++        apiSpy.mockRejectedValueOnce(aalCancelErr);
++        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        apiSpy.mockResolvedValueOnce({ is_project_admin: true });
++        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        await waitFor(() => {
++          expect(screen.getByText('Project icon uploaded successfully.')).toBeDefined();
++        });
++        apiSpy.mockRejectedValueOnce(aalCancelErr);
++        fireEvent.click(screen.getByTestId('project-icon-picker-reset-letters-btn'));
+       } finally {
+         window.removeEventListener('kb:project-updated', eventHandler);
+       }
+@@ -4375,10 +4446,10 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+         wip_hard_limit: null,
+       });
+ 
+-      // Verify Git Repository Bindings card in Automation & Integrations
+-      fireEvent.click(screen.getByTestId('tab-integrations'));
+-      const repoCard = await screen.findByTestId('integration-repo-bindings-card');
+-      expect(repoCard.getAttribute('href')).toBe('/projects/KAN/settings/workflows#repo-bindings');
++      // Verify embedded Workflow Automation studio in Advanced group (KAN-601)
++      fireEvent.click(screen.getByTestId('group-advanced'));
++      fireEvent.click(screen.getByTestId('tab-workflows'));
++      expect(await screen.findByTestId('project-workflows-section')).toBeDefined();
+ 
+       // Direct unit coverage for parseOptionalWipLimit & computeNextSortOrder edge cases
+       expect(parseOptionalWipLimit('')).toBeNull();
+@@ -4390,4 +4461,150 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       expect(computeNextSortOrder([{ sort_order: Number.NaN }, { sort_order: -5 }, { sort_order: 20 }])).toBe(30);
+     });
+   });
++
++  describe('KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios', () => {
++    it('resolves all tab query aliases and maps every tab to its 3-group category', () => {
++      expect(PROJECT_SETTINGS_GROUPS.map((g) => g.id)).toEqual([
++        'standard',
++        'security',
++        'advanced',
++      ]);
++      expect(resolveSettingsTab()).toBe('general');
++      expect(resolveSettingsTab(null)).toBe('general');
++      expect(resolveSettingsTab('general')).toBe('general');
++      expect(resolveSettingsTab('states')).toBe('states');
++      expect(resolveSettingsTab('states-wip')).toBe('states');
++      expect(resolveSettingsTab('priorities')).toBe('priorities');
++      expect(resolveSettingsTab('labels')).toBe('labels');
++      expect(resolveSettingsTab('members')).toBe('members');
++      expect(resolveSettingsTab('members-access')).toBe('members');
++      expect(resolveSettingsTab('roles')).toBe('roles');
++      expect(resolveSettingsTab('roles-permissions')).toBe('roles');
++      expect(resolveSettingsTab('mcp')).toBe('mcp');
++      expect(resolveSettingsTab('mcp-keys')).toBe('mcp');
++      expect(resolveSettingsTab('workflows')).toBe('workflows');
++      expect(resolveSettingsTab('workflow-automation')).toBe('workflows');
++      expect(resolveSettingsTab('integrations')).toBe('workflows');
++      expect(resolveSettingsTab('custom-fields')).toBe('custom-fields');
++      expect(resolveSettingsTab('ai-agents')).toBe('ai-agents');
++      expect(resolveSettingsTab('ai')).toBe('ai-agents');
++      expect(resolveSettingsTab('agents')).toBe('ai-agents');
++      expect(resolveSettingsTab('trash')).toBe('trash');
++      expect(resolveSettingsTab('trash-retention')).toBe('trash');
++      expect(resolveSettingsTab('danger')).toBe('danger');
++      expect(resolveSettingsTab('danger-zone')).toBe('danger');
++      expect(resolveSettingsTab('unknown-legacy-tab')).toBe('general');
++
++      expect(getGroupForTab('general')).toBe('standard');
++      expect(getGroupForTab('states')).toBe('standard');
++      expect(getGroupForTab('priorities')).toBe('standard');
++      expect(getGroupForTab('labels')).toBe('standard');
++      expect(getGroupForTab('members')).toBe('security');
++      expect(getGroupForTab('roles')).toBe('security');
++      expect(getGroupForTab('mcp')).toBe('security');
++      expect(getGroupForTab('workflows')).toBe('advanced');
++      expect(getGroupForTab('custom-fields')).toBe('advanced');
++      expect(getGroupForTab('ai-agents')).toBe('advanced');
++      expect(getGroupForTab('trash')).toBe('advanced');
++      expect(getGroupForTab('danger')).toBe('advanced');
++    });
++
++    it('renders embedded MCP Keys, Workflow Automation, Custom Fields, and Roles subtitle via ?tab= deep links without back-links', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
++        await Promise.resolve();
++        const url = path;
++        if (url.includes('/api/v1/auth/me')) {
++          return {
++            id: 'admin-1',
++            aal_level: 1,
++            is_server_admin: false,
++            is_workspace_admin: true,
++          };
++        }
++        if (url.includes('/api/v1/projects/KAN/approved-wasm-modules')) {
++          return [];
++        }
++        if (url.includes('/api/v1/projects/KAN/workflow-hooks')) {
++          return [];
++        }
++        if (url.includes('/api/v1/projects/KAN/repo-bindings')) {
++          return [];
++        }
++        if (url.includes('/api/v1/projects/KAN/custom-fields')) {
++          return [];
++        }
++        if (url.includes('/api/v1/projects/KAN/roles')) {
++          return [];
++        }
++        if (url.includes('/api/v1/projects/KAN/mcp/keys') || url.includes('/mcp/keys')) {
++          return { items: [] };
++        }
++        if (url.includes('/api/v1/projects/KAN')) {
++          return {
++            id: 'p-1',
++            identifier: 'KAN',
++            name: 'Kanban Platform',
++            is_project_admin: true,
++          };
++        }
++        return [];
++      });
++
++      // Render without an outer QueryClientProvider to exercise fallback QueryClientProvider
++      render(
++        <MemoryRouter initialEntries={['/projects/KAN/settings?tab=mcp']}>
++          <ProjectSettingsPage />
++        </MemoryRouter>,
++      );
++
++      // Deep link ?tab=mcp opens Security -> MCP Keys in-place without back-link
++      expect(await screen.findByTestId('project-mcp-section')).toBeDefined();
++      expect(screen.getByTestId('group-security').getAttribute('aria-selected')).toBe('true');
++      expect(screen.getByTestId('tab-mcp').getAttribute('aria-selected')).toBe('true');
++      expect(screen.queryByTestId('mcp-studio-back-link')).toBeNull();
++      expect(screen.queryByTestId('mcp-scope-filter-bar')).toBeNull();
++
++      // Switch to Roles & Permissions and verify 1-line subtitle clarifying difference vs Members & Access
++      fireEvent.click(screen.getByTestId('tab-roles'));
++      const rolesSubtitle = await screen.findByTestId('project-roles-subtitle');
++      expect(rolesSubtitle.textContent).toContain('Members & Access');
++
++      // Switch to Advanced group -> defaults to Workflow Automation embedded in-place without back-link
++      fireEvent.click(screen.getByTestId('group-advanced'));
++      expect(await screen.findByTestId('project-workflows-section')).toBeDefined();
++      expect(screen.getByTestId('tab-workflows').getAttribute('aria-selected')).toBe('true');
++      expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
++
++      // Switch to Custom Fields embedded in-place without back-link
++      fireEvent.click(screen.getByTestId('tab-custom-fields'));
++      expect(await screen.findByTestId('project-custom-fields-section')).toBeDefined();
++      expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
++
++      // Switch back to Standard group -> defaults to General without AgentOnboardingPromptCard
++      fireEvent.click(screen.getByTestId('group-standard'));
++      expect(screen.getByTestId('tab-general').getAttribute('aria-selected')).toBe('true');
++      expect(screen.queryByTestId('agent-onboarding-prompt-card')).toBeNull();
++
++      // Clicking the already-active group preserves the active sub-tab without resetting
++      fireEvent.click(screen.getByTestId('tab-states'));
++      expect(screen.getByTestId('tab-states').getAttribute('aria-selected')).toBe('true');
++      fireEvent.click(screen.getByTestId('group-standard'));
++      expect(screen.getByTestId('tab-states').getAttribute('aria-selected')).toBe('true');
++
++      // Switch to General and validate out-of-range gate timeout on save + presets
++      fireEvent.click(screen.getByTestId('tab-general'));
++      const timeoutInput = await screen.findByTestId('project-default-gate-timeout-input');
++      fireEvent.change(timeoutInput, { target: { value: '500' } });
++      const generalForm = timeoutInput.closest('form');
++      if (generalForm) fireEvent.submit(generalForm);
++      expect(
++        await screen.findByText('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).'),
++      ).toBeDefined();
++      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-60s'));
++      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-3m'));
++      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-5m'));
++      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-10m'));
++      fireEvent.click(screen.getByTestId('project-gate-timeout-clear-btn'));
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
+index 255597ac..8042db82 100644
+--- a/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
+@@ -3207,6 +3207,39 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
+           expect(screen.getByText('Workspace icon reset to letters.')).toBeDefined();
+         });
+         expect(currentSettings.icon_type).toBe('letters');
++
++        // 7. Cover null csrf + minimal {} response + Aal2StepUpCancelledError on PATCH/PUT/DELETE
++        vi.spyOn(sessionGuardModule, 'ensureSessionCsrfToken').mockResolvedValue(null);
++        const aalCancelErr = new clientModule.Aal2StepUpCancelledError();
++        const apiSpy = vi.spyOn(clientModule, 'apiFetch');
++
++        // PATCH minimal {} response with null csrf
++        apiSpy.mockResolvedValueOnce({});
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-emoji'));
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-rocket'));
++        await waitFor(() => {
++          expect(screen.getByText('Workspace icon updated successfully.')).toBeDefined();
++        });
++
++        // PATCH Aal2StepUpCancelledError silent return
++        apiSpy.mockRejectedValueOnce(aalCancelErr);
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-emoji-option-lock'));
++
++        // PUT minimal {} response + PUT Aal2StepUpCancelledError + DELETE Aal2StepUpCancelledError
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-tab-picture'));
++        apiSpy.mockRejectedValueOnce(aalCancelErr);
++        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        apiSpy.mockResolvedValueOnce({});
++        fireEvent.change(screen.getByTestId('workspace-icon-picker-file-input'), {
++          target: { files: [svgFile] },
++        });
++        await waitFor(() => {
++          expect(screen.getByText('Workspace icon uploaded successfully.')).toBeDefined();
++        });
++        apiSpy.mockRejectedValueOnce(aalCancelErr);
++        fireEvent.click(screen.getByTestId('workspace-icon-picker-reset-letters-btn'));
+       } finally {
+         window.removeEventListener('kb:workspace-updated', eventHandler);
+       }
+@@ -3253,4 +3286,171 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
+       expect(screen.queryByTestId('save-workspace-btn')).toBeNull();
+     });
+   });
++
++  describe('KAN-601: Workspace Access Tab & Zero-Jump History ReplaceState', () => {
++    it('renders Access tab summary & policy cards, navigates via governance buttons, and uses history.replaceState instead of location.hash', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
++        await Promise.resolve();
++        if (path.includes('/api/v1/auth/me')) {
++          return {
++            id: 'user-admin',
++            is_server_admin: true,
++            is_workspace_admin: true,
++          };
++        }
++        if (path.includes('/api/v1/admin/workspace-settings')) {
++          return {
++            workspace_id: 'ws-kan601',
++            name: 'Platform Core',
++            slug: 'platform-core',
++            default_project_visibility: 'private',
++            session_idle_timeout_min: 60,
++            session_absolute_timeout_min: 1440,
++            trash_retention_days: 30,
++            mcp_key_max_ttl_days: 90,
++            air_gap_mode: true,
++          };
++        }
++        if (path.includes('/api/v1/admin/principals')) {
++          return {
++            items: [
++              { id: 'u1', principal_type: 'USER', display_name: 'Alice', role: 'WORKSPACE_ADMIN' },
++              { id: 'g1', principal_type: 'GROUP', display_name: 'SecOps', handle: 'secops' },
++              { id: 'a1', principal_type: 'AGENT', display_name: 'QA Bot', handle: 'qabot' },
++            ],
++          };
++        }
++        if (path.includes('/api/v1/admin/rbac')) {
++          return { roles: [], permissions: [] };
++        }
++        return {};
++      });
++
++      const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
++
++      renderComponent();
++
++      expect(await screen.findByTestId('tab-general')).toBeDefined();
++      const accessTab = screen.getByTestId('tab-access');
++      expect(accessTab).toBeDefined();
++
++      // Switch to Access tab
++      fireEvent.click(accessTab);
++      expect(replaceStateSpy).toHaveBeenCalledWith(
++        null,
++        '',
++        expect.stringContaining('#tab-access'),
++      );
++
++      expect(screen.getByTestId('workspace-access-section')).toBeDefined();
++      expect(screen.getByTestId('workspace-access-policy-callout')).toBeDefined();
++      expect(screen.getByTestId('workspace-access-visibility-card').textContent).toContain(
++        'Private (Explicit members only)',
++      );
++      expect(screen.getByTestId('workspace-access-principals-card').textContent).toContain(
++        '1 Users, 1 Groups, 1 Agents',
++      );
++      expect(screen.getByTestId('workspace-access-boundary-card').textContent).toContain(
++        'Air-Gap Mode Active',
++      );
++
++      // Governance shortcut buttons inside Access tab
++      fireEvent.click(screen.getByTestId('access-goto-roles-btn'));
++      expect(screen.getByTestId('workspace-roles-section')).toBeDefined();
++
++      fireEvent.click(accessTab);
++      fireEvent.click(screen.getByTestId('access-goto-groups-btn'));
++      expect(screen.getByTestId('workspace-groups-section')).toBeDefined();
++
++      fireEvent.click(accessTab);
++      fireEvent.click(screen.getByTestId('access-goto-members-btn'));
++      expect(screen.getByTestId('workspace-members-section')).toBeDefined();
++
++      // Verify parseTabFromHash supports all tabs including access, roles, ai, agents, workflows
++      expect(parseTabFromHash('#tab-access')).toBe('access');
++      expect(parseTabFromHash('access')).toBe('access');
++      expect(parseTabFromHash('#tab-roles')).toBe('roles');
++      expect(parseTabFromHash('roles')).toBe('roles');
++      expect(parseTabFromHash('#tab-ai')).toBe('ai');
++      expect(parseTabFromHash('ai')).toBe('ai');
++      expect(parseTabFromHash('#tab-agents')).toBe('agents');
++      expect(parseTabFromHash('agents')).toBe('agents');
++      expect(parseTabFromHash('#tab-workflows')).toBe('workflows');
++      expect(parseTabFromHash('workflows')).toBe('workflows');
++
++      // Exercise hashchange listener with #tab-access and empty hash
++      window.history.replaceState(null, '', '/settings/workspace#tab-access');
++      fireEvent(window, new HashChangeEvent('hashchange'));
++      expect(await screen.findByTestId('workspace-access-section')).toBeDefined();
++
++      window.history.replaceState(null, '', '/settings/workspace');
++      fireEvent(window, new HashChangeEvent('hashchange'));
++      expect(await screen.findByTestId('workspace-general-form')).toBeDefined();
++
++      replaceStateSpy.mockRestore();
++    });
++
++    it('supports ?tab=access query parameter on mount and enforces trash-only fallback for project-admin-only on hashchange', async () => {
++      window.history.replaceState(null, '', '/settings/workspace?tab=access');
++      let projectAdminOnly = false;
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
++        await Promise.resolve();
++        if (path.includes('/api/v1/auth/me')) {
++          return projectAdminOnly
++            ? { is_workspace_admin: false, is_server_admin: false, is_project_admin: true }
++            : { is_workspace_admin: true, is_server_admin: false };
++        }
++        if (path.includes('/api/v1/workspaces/current') || path.includes('/api/v1/admin/workspace-settings')) {
++          return {
++            id: 'ws-q1',
++            name: '',
++            slug: 'ws-q1',
++            default_visibility: 'workspace',
++            air_gap_mode: false,
++            session_idle_timeout_minutes: 30,
++            mcp_key_max_ttl_days: 7,
++          };
++        }
++        if (path.includes('/api/v1/admin/trash')) {
++          return { items: [], total: 0 };
++        }
++        return [];
++      });
++
++      const { unmount } = render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/settings/workspace?tab=access']}>
++            <WorkspaceSettingsPage />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      expect(await screen.findByTestId('workspace-access-section')).toBeDefined();
++      expect(screen.getByTestId('workspace-access-visibility-card').textContent).toContain(
++        'Workspace (All members can view)',
++      );
++      expect(screen.getByTestId('workspace-access-boundary-card').textContent).toContain(
++        'Standard Zero-Trust Egress',
++      );
++      unmount();
++
++      // Project-admin-only forces trash tab even on #tab-access and empty hashchange
++      projectAdminOnly = true;
++      const { unmount: uProjOnly } = render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/settings/workspace?tab=access']}>
++            <WorkspaceSettingsPage />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      expect(await screen.findByTestId('trash-empty-state')).toBeDefined();
++      window.history.replaceState(null, '', '/settings/workspace#tab-access');
++      fireEvent(window, new HashChangeEvent('hashchange'));
++      expect(screen.getByTestId('trash-empty-state')).toBeDefined();
++      window.history.replaceState(null, '', '/settings/workspace');
++      fireEvent(window, new HashChangeEvent('hashchange'));
++      expect(screen.getByTestId('trash-empty-state')).toBeDefined();
++      uProjOnly();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+index 4a6f8372..a7f7dc7c 100644
+--- a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
++++ b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+@@ -37,12 +37,14 @@ export interface WorkflowStudioPageProps {
+   projectKeyOverride?: string;
+   workspaceSlugOverride?: string;
+   isAdmin?: boolean;
++  embedded?: boolean | undefined;
+ }
+ 
+ export function WorkflowStudioPage({
+   projectKeyOverride,
+   workspaceSlugOverride,
+   isAdmin: propIsAdmin,
++  embedded = false,
+ }: WorkflowStudioPageProps): JSX.Element {
+   const params = useParams<{ projectKey?: string; workspaceSlug?: string }>();
+   const [searchParams] = useSearchParams();
+@@ -67,7 +69,12 @@ export function WorkflowStudioPage({
+     queryFn: async () => {
+       try {
+         const data: unknown = await apiFetch('GET', `/api/v1/projects/${encodeURIComponent(projectKey)}` as never);
+-        return data as { name?: string; capabilities?: string[]; default_gate_timeout_ms?: number | null };
++        return data as {
++          name?: string;
++          capabilities?: string[];
++          is_project_admin?: boolean;
++          default_gate_timeout_ms?: number | null;
++        };
+       } catch {
+         return null;
+       }
+@@ -79,6 +86,7 @@ export function WorkflowStudioPage({
+   const isUserAdmin = useMemo(() => {
+     if (queryNonAdmin) return false;
+     if (propIsAdmin !== undefined) return propIsAdmin;
++    if (projectQuery.data?.is_project_admin === true) return true;
+     const caps = projectQuery.data?.capabilities;
+     if (caps && Array.isArray(caps)) {
+       return caps.includes('ADMIN') || caps.includes('PROJECT_ADMIN');
+@@ -186,7 +194,10 @@ export function WorkflowStudioPage({
+   // If checking project permissions, show loading
+   if (projectQuery.isLoading && propIsAdmin === undefined && !queryNonAdmin) {
+     return (
+-      <div className="workflow-studio" data-testid="workflow-studio-page">
++      <div
++        className={`workflow-studio${embedded ? ' workflow-studio--embedded' : ''}`}
++        data-testid="workflow-studio-page"
++      >
+         <div className="empty-hooks-cta">Loading project permissions...</div>
+       </div>
+     );
+@@ -315,26 +326,37 @@ export function WorkflowStudioPage({
+   const backToSettingsHref = `/projects/${encodeURIComponent(projectKey)}/settings`;
+ 
+   return (
+-    <div className="workflow-studio" data-testid="workflow-studio-page">
+-      <div>
+-        <Link
+-          to={backToSettingsHref}
+-          className="workflow-back-link"
+-          data-testid="back-to-project-settings-link"
+-        >
+-          &larr; Back to Project Settings
+-        </Link>
+-      </div>
++    <div
++      className={`workflow-studio${embedded ? ' workflow-studio--embedded' : ''}`}
++      data-testid="workflow-studio-page"
++    >
++      {!embedded && (
++        <div>
++          <Link
++            to={backToSettingsHref}
++            className="workflow-back-link"
++            data-testid="back-to-project-settings-link"
++          >
++            &larr; Back to Project Settings
++          </Link>
++        </div>
++      )}
+ 
+       {/* Studio Header */}
+       <header className="workflow-studio-header">
+-        <h1 className="workflow-studio-title">
+-          <span className="workflow-studio-title-prefix">
+-            <span>⚙️ Project</span>
+-            <span className="workflow-studio-title-badge">{projectKey}</span>
+-          </span>
+-          <span className="workflow-studio-title-suffix">&gt; Scripted Workflows &amp; Transition Helpers</span>
+-        </h1>
++        {embedded ? (
++          <h2 className="workflow-studio-title">
++            Scripted Workflows &amp; Transition Helpers
++          </h2>
++        ) : (
++          <h1 className="workflow-studio-title">
++            <span className="workflow-studio-title-prefix">
++              <span>⚙️ Project</span>
++              <span className="workflow-studio-title-badge">{projectKey}</span>
++            </span>
++            <span className="workflow-studio-title-suffix">&gt; Scripted Workflows &amp; Transition Helpers</span>
++          </h1>
++        )}
+         <div className="workflow-studio-actions">
+           <StudioDocLink
+             href="/docs/scripted-workflows-and-transition-helpers"
+diff --git a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+index 3d3cc977..e22de695 100644
+--- a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
++++ b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+@@ -612,6 +612,69 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
+ 
+       expect(fetchSpy).not.toHaveBeenCalledWith('PATCH', '/api/v1/projects/KAN', expect.anything());
+       expect(screen.getByTestId('project-timeout-error').textContent).toContain('1,000 and 600,000 ms');
++
++      // Exercise 60s, 3m, 5m, Inherit presets and empty input clear
++      fireEvent.click(screen.getByTestId('project-timeout-preset-60s'));
++      expect(input.value).toBe('60000');
++      fireEvent.click(screen.getByTestId('project-timeout-preset-3m'));
++      expect(input.value).toBe('180000');
++      fireEvent.click(screen.getByTestId('project-timeout-preset-5m'));
++      expect(input.value).toBe('300000');
++      fireEvent.click(screen.getByTestId('project-timeout-preset-clear'));
++      expect(input.value).toBe('');
++      fireEvent.change(input, { target: { value: '120000' } });
++      expect(input.value).toBe('120000');
++      fireEvent.change(input, { target: { value: '' } });
++      expect(input.value).toBe('');
++    });
++
++    it('KAN-601: renders embedded mode with h2 heading, hides back-link, and dismisses sync alert', async () => {
++      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
++      vi.spyOn(api, 'syncDefaultWorkflowHooks').mockResolvedValue([]);
++      vi.spyOn(client, 'apiFetch').mockResolvedValue({ is_project_admin: true });
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      render(
++        <QueryClientProvider client={qc}>
++          <MemoryRouter initialEntries={['/projects/KAN/settings?tab=workflows']}>
++            <WorkflowStudioPage projectKeyOverride="KAN" embedded />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      const studio = await screen.findByTestId('workflow-studio-page');
++      expect(studio.className).toContain('workflow-studio--embedded');
++      expect(
++        await screen.findByRole('heading', { level: 2, name: /Scripted Workflows/i }),
++      ).toBeDefined();
++      expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
++
++      // Trigger sync defaults and dismiss the alert banner
++      fireEvent.click(screen.getByTestId('sync-default-hooks-btn'));
++      const statusAlert = await screen.findByTestId('sync-defaults-status');
++      expect(statusAlert).toBeDefined();
++      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
++      expect(screen.queryByTestId('sync-defaults-status')).toBeNull();
++
++      // Exercise Inherit (null) timeout save, Error rejection, and string rejection
++      const patchSpy = vi.spyOn(client, 'apiFetch');
++      fireEvent.click(screen.getByTestId('project-timeout-preset-clear'));
++      fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('project-timeout-success').textContent).toContain('agent defaults');
++      });
++
++      patchSpy.mockRejectedValueOnce(new Error('Custom timeout save failure'));
++      fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
++      expect(await screen.findByTestId('project-timeout-error')).toBeDefined();
++
++      patchSpy.mockRejectedValueOnce('non-error rejection');
++      fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('project-timeout-error').textContent).toContain(
++          'Failed to update project default gate timeout.',
++        );
++      });
+     });
+   });
+ });
+diff --git a/kanban/web/src/features/workflows/workflows.css b/kanban/web/src/features/workflows/workflows.css
+index 5324595d..87e64f49 100644
+--- a/kanban/web/src/features/workflows/workflows.css
++++ b/kanban/web/src/features/workflows/workflows.css
+@@ -16,6 +16,12 @@
+   line-height: var(--leading-prose);
+ }
+ 
++.workflow-studio--embedded {
++  padding: 0;
++  margin: 0;
++  max-width: 100%;
++}
++
+ /* Header */
+ .workflow-studio-header {
+   display: flex;
+diff --git a/kanban/workflows/builtins.py b/kanban/workflows/builtins.py
+index 06630e91..793053dd 100644
+--- a/kanban/workflows/builtins.py
++++ b/kanban/workflows/builtins.py
+@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
+ 
+ from pydantic import BaseModel, ConfigDict
+ from sqlalchemy import or_, select
+-from sqlalchemy.exc import IntegrityError
++from sqlalchemy.exc import DBAPIError, IntegrityError
+ 
+ from database.models.wasm_module import ApprovedWasmModule
+ 
+@@ -168,29 +168,27 @@ async def seed_builtin_wasm(
+         return mod
+ 
+ 
+-async def ensure_approved_wasm_modules(
++async def _seed_missing_or_outdated_builtins(
+     session: AsyncSession,
+     workspace_id: uuid.UUID,
+     principal_id: uuid.UUID,
+-    project_id: uuid.UUID | None = None,
+-) -> list[WasmModuleSummaryResponse]:
+-    """Ensure built-in verified Wasm formulas exist for workspace, returning public summaries."""
+-    # 1. Fetch existing approved modules for workspace (workspace-wide uniqueness on sha256)
+-    stmt = select(ApprovedWasmModule).where(
+-        ApprovedWasmModule.workspace_id == workspace_id,
+-    )
+-    existing_mods = list((await session.execute(stmt)).scalars().all())
+-    existing_names = {mod.name for mod in existing_mods}
++    project_id: uuid.UUID | None,
++    existing_mods: list[ApprovedWasmModule],
++) -> None:
++    """Insert missing built-in Wasm formulas or heal outdated hashes when write-authorized."""
+     existing_shas = {mod.sha256 for mod in existing_mods}
+-
+-    # 2. Seed any missing built-in formulas or update outdated sha for existing built-ins
+     for formula in BUILTIN_WASM_FORMULAS:
+         matching = next((m for m in existing_mods if m.name == formula.name), None)
+         if matching is not None:
+             if matching.sha256 != formula.sha256_bytes:
+-                matching.sha256 = formula.sha256_bytes
+-                matching.wasm_bytes = formula.wasm_bytes
+-                existing_shas.add(formula.sha256_bytes)
++                try:
++                    async with session.begin_nested():
++                        matching.sha256 = formula.sha256_bytes
++                        matching.wasm_bytes = formula.wasm_bytes
++                        await session.flush()
++                    existing_shas.add(formula.sha256_bytes)
++                except (IntegrityError, DBAPIError):
++                    await session.refresh(matching)
+         elif formula.sha256_bytes not in existing_shas:
+             new_mod = ApprovedWasmModule(
+                 id=uuid.uuid4(),
+@@ -206,25 +204,62 @@ async def ensure_approved_wasm_modules(
+                     session.add(new_mod)
+                     await session.flush()
+                 existing_mods.append(new_mod)
+-                existing_names.add(formula.name)
+                 existing_shas.add(formula.sha256_bytes)
+-            except IntegrityError:
+-                # Concurrent auto-seed race; safely ignore
++            except (IntegrityError, DBAPIError):
+                 pass
+ 
+     await session.flush()
+ 
+-    # 3. Format response summaries
++
++async def ensure_approved_wasm_modules(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    project_id: uuid.UUID | None = None,
++    *,
++    allow_seed: bool = True,
++) -> list[WasmModuleSummaryResponse]:
++    """Ensure built-in verified Wasm formulas exist for workspace, returning public summaries.
++
++    When ``allow_seed`` is False (for example, AAL1 read-only inspection), no database
++    INSERT or UPDATE statements are issued so RLS write policies requiring AAL2 are
++    never triggered on GET requests.
++    """
++    # 1. Fetch existing approved modules for workspace (workspace-wide uniqueness on sha256)
++    stmt = select(ApprovedWasmModule).where(
++        ApprovedWasmModule.workspace_id == workspace_id,
++    )
++    existing_mods = list((await session.execute(stmt)).scalars().all())
++
++    # 2. Seed any missing built-in formulas or update outdated sha when write-authorized
++    if allow_seed:
++        await _seed_missing_or_outdated_builtins(
++            session,
++            workspace_id,
++            principal_id,
++            project_id,
++            existing_mods,
++        )
++
++    # 3. Format response summaries (including static built-in formulas when unseeded at AAL1)
+     descriptions_by_name = {f.name: f.description for f in BUILTIN_WASM_FORMULAS}
+     latency_by_name = {f.name: f.target_latency_budget for f in BUILTIN_WASM_FORMULAS}
++    builtin_by_name = {f.name: f for f in BUILTIN_WASM_FORMULAS}
+ 
+     results: list[WasmModuleSummaryResponse] = []
+     seen_shas: set[str] = set()
++    seen_names: set[str] = set()
+     for mod in existing_mods:
+-        sha_hex = mod.sha256.hex()
++        canonical_builtin = builtin_by_name.get(mod.name)
++        sha_hex = (
++            canonical_builtin.sha256_hex
++            if canonical_builtin is not None and not allow_seed
++            else mod.sha256.hex()
++        )
+         if sha_hex in seen_shas:
+             continue
+         seen_shas.add(sha_hex)
++        seen_names.add(mod.name)
+         desc = descriptions_by_name.get(mod.name, "Approved WebAssembly transition module.")
+         lat = latency_by_name.get(mod.name, "<25ms")
+         results.append(
+@@ -236,4 +271,17 @@ async def ensure_approved_wasm_modules(
+             )
+         )
+ 
++    for formula in BUILTIN_WASM_FORMULAS:
++        if formula.sha256_hex not in seen_shas and formula.name not in seen_names:
++            seen_shas.add(formula.sha256_hex)
++            seen_names.add(formula.name)
++            results.append(
++                WasmModuleSummaryResponse(
++                    sha256=formula.sha256_hex,
++                    name=formula.name,
++                    description=formula.description,
++                    target_latency_budget=formula.target_latency_budget,
++                )
++            )
++
+     return results

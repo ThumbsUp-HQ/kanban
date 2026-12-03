@@ -37,12 +37,14 @@ export interface WorkflowStudioPageProps {
   projectKeyOverride?: string;
   workspaceSlugOverride?: string;
   isAdmin?: boolean;
+  embedded?: boolean | undefined;
 }
 
 export function WorkflowStudioPage({
   projectKeyOverride,
   workspaceSlugOverride,
   isAdmin: propIsAdmin,
+  embedded = false,
 }: WorkflowStudioPageProps): JSX.Element {
   const params = useParams<{ projectKey?: string; workspaceSlug?: string }>();
   const [searchParams] = useSearchParams();
@@ -67,7 +69,12 @@ export function WorkflowStudioPage({
     queryFn: async () => {
       try {
         const data: unknown = await apiFetch('GET', `/api/v1/projects/${encodeURIComponent(projectKey)}` as never);
-        return data as { name?: string; capabilities?: string[]; default_gate_timeout_ms?: number | null };
+        return data as {
+          name?: string;
+          capabilities?: string[];
+          is_project_admin?: boolean;
+          default_gate_timeout_ms?: number | null;
+        };
       } catch {
         return null;
       }
@@ -79,6 +86,7 @@ export function WorkflowStudioPage({
   const isUserAdmin = useMemo(() => {
     if (queryNonAdmin) return false;
     if (propIsAdmin !== undefined) return propIsAdmin;
+    if (projectQuery.data?.is_project_admin === true) return true;
     const caps = projectQuery.data?.capabilities;
     if (caps && Array.isArray(caps)) {
       return caps.includes('ADMIN') || caps.includes('PROJECT_ADMIN');
@@ -186,7 +194,10 @@ export function WorkflowStudioPage({
   // If checking project permissions, show loading
   if (projectQuery.isLoading && propIsAdmin === undefined && !queryNonAdmin) {
     return (
-      <div className="workflow-studio" data-testid="workflow-studio-page">
+      <div
+        className={`workflow-studio${embedded ? ' workflow-studio--embedded' : ''}`}
+        data-testid="workflow-studio-page"
+      >
         <div className="empty-hooks-cta">Loading project permissions...</div>
       </div>
     );
@@ -315,26 +326,37 @@ export function WorkflowStudioPage({
   const backToSettingsHref = `/projects/${encodeURIComponent(projectKey)}/settings`;
 
   return (
-    <div className="workflow-studio" data-testid="workflow-studio-page">
-      <div>
-        <Link
-          to={backToSettingsHref}
-          className="workflow-back-link"
-          data-testid="back-to-project-settings-link"
-        >
-          &larr; Back to Project Settings
-        </Link>
-      </div>
+    <div
+      className={`workflow-studio${embedded ? ' workflow-studio--embedded' : ''}`}
+      data-testid="workflow-studio-page"
+    >
+      {!embedded && (
+        <div>
+          <Link
+            to={backToSettingsHref}
+            className="workflow-back-link"
+            data-testid="back-to-project-settings-link"
+          >
+            &larr; Back to Project Settings
+          </Link>
+        </div>
+      )}
 
       {/* Studio Header */}
       <header className="workflow-studio-header">
-        <h1 className="workflow-studio-title">
-          <span className="workflow-studio-title-prefix">
-            <span>⚙️ Project</span>
-            <span className="workflow-studio-title-badge">{projectKey}</span>
-          </span>
-          <span className="workflow-studio-title-suffix">&gt; Scripted Workflows &amp; Transition Helpers</span>
-        </h1>
+        {embedded ? (
+          <h2 className="workflow-studio-title">
+            Scripted Workflows &amp; Transition Helpers
+          </h2>
+        ) : (
+          <h1 className="workflow-studio-title">
+            <span className="workflow-studio-title-prefix">
+              <span>⚙️ Project</span>
+              <span className="workflow-studio-title-badge">{projectKey}</span>
+            </span>
+            <span className="workflow-studio-title-suffix">&gt; Scripted Workflows &amp; Transition Helpers</span>
+          </h1>
+        )}
         <div className="workflow-studio-actions">
           <StudioDocLink
             href="/docs/scripted-workflows-and-transition-helpers"

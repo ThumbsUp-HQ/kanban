@@ -45,6 +45,7 @@ import './custom-fields.css';
 export interface CustomFieldDefinitionEditorProps {
   projectKey: string;
   isAdmin?: boolean;
+  embedded?: boolean | undefined;
 }
 
 const DEFAULT_WASM_BASE64 =
@@ -288,6 +289,7 @@ function asScriptedFormat(fmt: OutputFormatType): ScriptedOutputFormatType {
 export function CustomFieldDefinitionEditor({
   projectKey,
   isAdmin = true,
+  embedded = false,
 }: CustomFieldDefinitionEditorProps): JSX.Element {
   const inRouter = useInRouterContext();
   const queryClient = useQueryClient();
@@ -863,27 +865,31 @@ export function CustomFieldDefinitionEditor({
   const backToSettingsHref = `/projects/${encodeURIComponent(projectKey)}/settings`;
 
   return (
-    <div className="custom-fields-editor-layout" data-testid="custom-fields-editor-layout">
+    <div
+      className={`custom-fields-editor-layout${embedded ? ' custom-fields-editor-layout--embedded' : ''}`}
+      data-testid="custom-fields-editor-layout"
+    >
       {/* Sidebar: Existing Definitions List */}
       <aside className="custom-fields-editor-sidebar">
-        {/* v8 ignore next 16 */}
-        {inRouter ? (
-          <Link
-            to={backToSettingsHref}
-            className="custom-fields-back-link"
-            data-testid="back-to-project-settings-link"
-          >
-            &larr; Back to Project Settings
-          </Link>
-        ) : (
-          <a
-            href={backToSettingsHref}
-            className="custom-fields-back-link"
-            data-testid="back-to-project-settings-link"
-          >
-            &larr; Back to Project Settings
-          </a>
-        )}
+        {/* v8 ignore next 18 */}
+        {!embedded &&
+          (inRouter ? (
+            <Link
+              to={backToSettingsHref}
+              className="custom-fields-back-link"
+              data-testid="back-to-project-settings-link"
+            >
+              &larr; Back to Project Settings
+            </Link>
+          ) : (
+            <a
+              href={backToSettingsHref}
+              className="custom-fields-back-link"
+              data-testid="back-to-project-settings-link"
+            >
+              &larr; Back to Project Settings
+            </a>
+          ))}
         <div className="custom-fields-editor-sidebar__header">
           <h3 className="custom-fields-editor-sidebar__title">Custom Fields</h3>
           <button

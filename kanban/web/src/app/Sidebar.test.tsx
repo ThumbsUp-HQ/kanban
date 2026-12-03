@@ -9,9 +9,10 @@ import {
   extractProjectKeyFromPath,
   SIDEBAR_STORAGE_KEY,
   canUserCreateWorkspace,
+  canUserManageWorkspaceSettings,
   dedupeWorkspaces,
 } from './Sidebar';
-import { ShellPanelsProvider, registerShellPanel } from './shellPanels';
+import { ShellPanelsProvider } from './shellPanels';
 
 describe('Sidebar', () => {
   beforeEach(() => {
@@ -63,7 +64,8 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: /Modules/ })).toBeDefined();
     expect(screen.queryByRole('link', { name: /Views/ })).toBeNull();
     expect(screen.getAllByRole('link', { name: /Docs/ }).length).toBeGreaterThan(0);
-    expect(screen.getByRole('link', { name: /Workflows/ })).toBeDefined();
+    expect(screen.queryByRole('link', { name: /Workflows/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Custom Fields/ })).toBeNull();
     expect(screen.getByRole('link', { name: /Project Settings/ })).toBeDefined();
   });
 
@@ -208,9 +210,9 @@ describe('Sidebar', () => {
     expect(screen.getByText('Projects')).toBeDefined();
   });
 
-  it('KAN-573: omits workspace gear and renders Workspace Settings in WORKSPACE nav & dropdown for admins only (including server-only admin)', () => {
+  it('KAN-601: omits workspace gear & mid-tree links, and renders <Workspace Name> Settings in footer & dropdown for admins only', () => {
     const { unmount: uServerAdmin } = render(
-      <MemoryRouter initialEntries={['/workspaces/settings']}>
+      <MemoryRouter initialEntries={['/settings/workspace']}>
         <Sidebar
           user={{ is_workspace_admin: false, is_server_admin: true }}
         />
@@ -218,9 +220,13 @@ describe('Sidebar', () => {
     );
 
     expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+    expect(screen.queryByTestId('sidebar-workspace-access')).toBeNull();
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(footer).toBeDefined();
     const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
-    expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
+    expect(wsSettingsLink.getAttribute('href')).toBe('/settings/workspace');
     expect(wsSettingsLink.getAttribute('aria-current')).toBe('page');
+    expect(wsSettingsLink.textContent).toContain('Settings');
     fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
     expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).toContain('Workspace Settings');
     uServerAdmin();
@@ -232,10 +238,11 @@ describe('Sidebar', () => {
         />
       </MemoryRouter>,
     );
+    expect(screen.getByTestId('sidebar-footer')).toBeDefined();
     expect(screen.getByTestId('sidebar-workspace-settings-link')).toBeDefined();
     uCapAdmin();
 
-    // Sub-route /workspaces/settings/ai also marks Workspace Settings active; /docs/guide marks Docs active
+    // Legacy /workspaces/settings/ai also marks Workspace Settings active in footer
     const { unmount: uSubRoute } = render(
       <MemoryRouter initialEntries={['/workspaces/settings/ai']}>
         <Sidebar user={{ is_workspace_admin: true }} />
@@ -244,38 +251,16 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('sidebar-workspace-settings-link').getAttribute('aria-current')).toBe('page');
     uSubRoute();
 
-    const { unmount: uDocsSub } = render(
-      <MemoryRouter initialEntries={['/docs/guide']}>
-        <Sidebar />
-      </MemoryRouter>,
-    );
-    expect(screen.getByTestId('sidebar-docs-link').getAttribute('aria-current')).toBe('page');
-    uDocsSub();
-
-    // Access button without ShellPanelsProvider dispatches kb:open-access-inspector
-    const accessEventSpy = vi.fn();
-    window.addEventListener('kb:open-access-inspector', accessEventSpy);
-    const { unmount: uNoProvider } = render(
-      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
-        <Sidebar
-          projectKey="KAN"
-          projectId="00000000-0000-0000-0000-000000000002"
-          user={{ workspace_role: 'MEMBER' }}
-        />
-      </MemoryRouter>,
-    );
-    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
-    expect(accessEventSpy).toHaveBeenCalledTimes(1);
-    window.removeEventListener('kb:open-access-inspector', accessEventSpy);
-    uNoProvider();
-
-    render(
+    // Non-admin member: .kb-sidebar-footer is completely omitted from DOM (null)
+    const { container } = render(
       <MemoryRouter initialEntries={['/']}>
         <Sidebar
           user={{ is_workspace_admin: false, is_server_admin: false, workspace_role: 'MEMBER' }}
         />
       </MemoryRouter>,
     );
+    expect(screen.queryByTestId('sidebar-footer')).toBeNull();
+    expect(container.querySelector('.kb-sidebar-footer')).toBeNull();
     expect(screen.queryByTestId('sidebar-workspace-settings-link')).toBeNull();
     fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
     expect(screen.getByTestId('sidebar-workspace-dropdown').textContent).not.toContain('Workspace Settings');
@@ -291,7 +276,7 @@ describe('Sidebar', () => {
       { path: '/projects/KAN/cycles', name: 'Cycles' },
       { path: '/projects/KAN/modules', name: 'Modules' },
       { path: '/projects/KAN/docs', name: 'Docs' },
-      { path: '/projects/KAN/settings/workflows', name: 'Workflows' },
+      { path: '/projects/KAN/settings/workflows', name: 'Project Settings' },
       { path: '/projects/KAN/settings', name: 'Project Settings' },
     ];
 
@@ -660,14 +645,15 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: 'Timeline view' }).className).toContain('kb-subnav-active');
     u3();
 
-    // 4. Custom fields page
+    // 4. Project settings sub-path highlights Project Settings (Workflows & Custom Fields removed from tree)
     const { unmount: u4 } = render(
       <MemoryRouter initialEntries={['/projects/KAN/settings/custom-fields']}>
         <Sidebar projectKey="KAN" activePath="/projects/KAN/settings/custom-fields" />
       </MemoryRouter>,
     );
-    const customFieldsLink = screen.getByRole('link', { name: 'Custom Fields' });
-    expect(customFieldsLink.getAttribute('aria-current')).toBe('page');
+    const projectSettingsLink = screen.getByRole('link', { name: 'Project Settings' });
+    expect(projectSettingsLink.getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('link', { name: 'Custom Fields' })).toBeNull();
     u4();
   });
 
@@ -1359,13 +1345,13 @@ describe('Sidebar', () => {
     expect(document.querySelector('.kb-sidebar-scrim-active')).toBeNull();
     uClosed();
 
-    // 2. /docs routes for docs link
+    // 2. /settings/workspace marks footer link active when canManageWorkspaceSettings is true
     const { unmount: uHelp } = render(
-      <MemoryRouter initialEntries={['/docs/getting-started']}>
-        <Sidebar activePath="/docs/getting-started" />
+      <MemoryRouter initialEntries={['/settings/workspace']}>
+        <Sidebar activePath="/settings/workspace" canManageWorkspaceSettings={true} />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId('sidebar-docs-link').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('sidebar-workspace-settings-link').getAttribute('aria-current')).toBe('page');
     uHelp();
 
     // 3. Layout board active subnav
@@ -1628,7 +1614,12 @@ describe('Sidebar', () => {
     const { container } = render(
       <QueryClientProvider client={qc}>
         <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board']}>
-          <Sidebar projectKey="KAN" projectName="Kanban Platform" modulesEnabled={true} />
+          <Sidebar
+            projectKey="KAN"
+            projectName="Kanban Platform"
+            modulesEnabled={true}
+            user={{ is_workspace_admin: true }}
+          />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -1644,6 +1635,7 @@ describe('Sidebar', () => {
     expect(children[1]?.getAttribute('data-testid')).toBe('sidebar-project-bar');
     expect(children[2]?.getAttribute('data-testid')).toBe('sidebar-scroll-region');
     expect(children[3]?.getAttribute('data-testid')).toBe('sidebar-footer');
+    expect(screen.getByTestId('sidebar-workspace-settings-link').textContent).toContain('Engineering Core Settings');
     expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
 
     // Zero nested interactives, zero inline styles, zero hardcoded lightning emoji
@@ -1909,94 +1901,56 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
   });
 
-  it('KAN-570: renders 🛡️ Access as 5th Workspace item, opens access panel for project UUID, falls back to firstProject.id or /workspaces/settings', async () => {
-    const ACTIVE_UUID = '00000000-0000-0000-0000-000000000002';
-    const FIRST_UUID = '00000000-0000-0000-0000-000000000003';
-    const openedArgs: unknown[] = [];
-    const unregister = registerShellPanel('access', ({ arg, onClose }) => {
-      openedArgs.push(arg);
-      return (
-        <div role="dialog" data-testid="mock-access-panel">
-          <span>Access for {String(arg)}</span>
-          <button type="button" onClick={onClose}>Close</button>
-        </div>
-      );
-    });
+  it('KAN-601: declutters Workspace nav (omits Access & mid-tree Workspace Settings) and renders footer ONLY when canManageWorkspaceSettings === true', async () => {
+    expect(canUserManageWorkspaceSettings(null)).toBe(false);
+    expect(canUserManageWorkspaceSettings(undefined)).toBe(false);
+    expect(canUserManageWorkspaceSettings({ workspace_role: 'WORKSPACE_ADMIN' })).toBe(true);
+    expect(canUserManageWorkspaceSettings({ workspace_role: 'SERVER_ADMIN' })).toBe(true);
+    expect(canUserManageWorkspaceSettings({ workspace_permissions: ['workspace:admin'] })).toBe(true);
 
-    try {
-      // 1. Inside project with valid projectId UUID -> opens access panel for projectId (even for VIEWER)
-      const onCloseMobile = vi.fn();
-      const { unmount: u1 } = render(
-        <ShellPanelsProvider>
-          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
-            <Sidebar
-              isOpen={true}
-              onClose={onCloseMobile}
-              projectKey="KAN"
-              projectId={ACTIVE_UUID}
-              projectName="Platform Core"
-              user={{ workspace_role: 'VIEWER', is_workspace_admin: false, is_server_admin: false }}
+    // 1. Viewer / standard member: zero Access button, zero mid-tree Workspace Settings, zero .kb-sidebar-footer in DOM
+    const onCloseMobile = vi.fn();
+    const { container: c1, unmount: u1 } = render(
+      <ShellPanelsProvider>
+        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+          <Sidebar
+            isOpen={true}
+            onClose={onCloseMobile}
+            projectKey="KAN"
+            projectName="Platform Core"
+            user={{ workspace_role: 'VIEWER', is_workspace_admin: false, is_server_admin: false }}
+          />
+        </MemoryRouter>
+      </ShellPanelsProvider>,
+    );
+
+    expect(screen.queryByTestId('sidebar-workspace-access')).toBeNull();
+    expect(screen.queryByTestId('sidebar-footer')).toBeNull();
+    expect(c1.querySelector('.kb-sidebar-footer')).toBeNull();
+    u1();
+
+    // 2. Workspace admin navigating to /settings/workspace from footer link
+    const { Routes: RouterRoutes, Route: RouterRoute } = await import('react-router');
+    render(
+      <ShellPanelsProvider>
+        <MemoryRouter initialEntries={['/w/acme/p/KAN/settings/workflows']}>
+          <RouterRoutes>
+            <RouterRoute
+              path="/w/:workspaceSlug/p/:projectKey/settings/workflows"
+              element={<Sidebar projectKey="KAN" user={{ is_workspace_admin: true }} />}
             />
-          </MemoryRouter>
-        </ShellPanelsProvider>,
-      );
+            <RouterRoute
+              path="/settings/workspace"
+              element={<div data-testid="ws-settings-dest">WS Settings</div>}
+            />
+          </RouterRoutes>
+        </MemoryRouter>
+      </ShellPanelsProvider>,
+    );
 
-      const accessBtn = screen.getByTestId('sidebar-workspace-access');
-      expect(accessBtn).toBeDefined();
-      expect(accessBtn.textContent).toContain('Access');
-      fireEvent.click(accessBtn);
-      expect(onCloseMobile).toHaveBeenCalledTimes(1);
-      expect(openedArgs).toEqual([ACTIVE_UUID]);
-      expect(screen.getByTestId('mock-access-panel')).toBeDefined();
-      u1();
-
-      // 2. Outside project with fetched projects having UUID -> opens access panel for firstProject.id
-      openedArgs.length = 0;
-      vi.spyOn(window, 'fetch').mockImplementation((input) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.includes('/api/v1/projects')) {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({ items: [{ id: FIRST_UUID, identifier: 'OPS', name: 'Ops Core' }] }),
-              { status: 200, headers: { 'Content-Type': 'application/json' } },
-            ),
-          );
-        }
-        return Promise.resolve(new Response('[]', { status: 200 }));
-      });
-
-      const { unmount: u2 } = render(
-        <ShellPanelsProvider>
-          <MemoryRouter initialEntries={['/']}>
-            <Sidebar />
-          </MemoryRouter>
-        </ShellPanelsProvider>,
-      );
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: 'Project: Ops Core' })).toBeDefined();
-      });
-      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
-      expect(openedArgs).toEqual([FIRST_UUID]);
-      u2();
-
-      // 3. No project UUID exists -> navigates to /workspaces/settings instead of invalid object access call
-      vi.restoreAllMocks();
-      const { Routes: RouterRoutes, Route: RouterRoute } = await import('react-router');
-      render(
-        <ShellPanelsProvider>
-          <MemoryRouter initialEntries={['/']}>
-            <RouterRoutes>
-              <RouterRoute path="/" element={<Sidebar />} />
-              <RouterRoute path="/workspaces/settings" element={<div data-testid="ws-settings-dest">WS Settings</div>} />
-            </RouterRoutes>
-          </MemoryRouter>
-        </ShellPanelsProvider>,
-      );
-      fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
-      expect(screen.getByTestId('ws-settings-dest')).toBeDefined();
-    } finally {
-      unregister();
-    }
+    expect(screen.getByTestId('sidebar-project-settings-KAN').getAttribute('aria-current')).toBe('page');
+    fireEvent.click(screen.getByTestId('sidebar-workspace-settings-link'));
+    expect(screen.getByTestId('ws-settings-dest')).toBeDefined();
   });
 
   it('KAN-575: Shift+W expands collapsed sidebar and re-collapses on Escape; Shift+P opens transient project switcher on Workspace Home /', async () => {
@@ -2465,18 +2419,6 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
     const kanOpt = await screen.findByRole('option', { name: /Kanban/i });
     fireEvent.click(kanOpt);
     expect(onClose).toHaveBeenCalled();
-
-    // Access button on mobile with fetched project UUID (no projectId prop, no shellPanels)
-    onClose.mockClear();
-    const accessEvents: CustomEvent[] = [];
-    const onAccess = (ev: Event): void => {
-      accessEvents.push(ev as CustomEvent);
-    };
-    window.addEventListener('kb:open-access-inspector', onAccess);
-    fireEvent.click(screen.getByTestId('sidebar-workspace-access'));
-    expect(onClose).toHaveBeenCalled();
-    expect(accessEvents.length).toBe(1);
-    window.removeEventListener('kb:open-access-inspector', onAccess);
 
     // Hotkey when document.activeElement is null/non-HTMLElement fallback & switching between open comboboxes
     window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));

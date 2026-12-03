@@ -688,17 +688,17 @@ describe('Unified MCP Studio (KAN-31)', () => {
       return <div data-testid="resolved-location">{loc.pathname}{loc.search}</div>;
     }
 
-    // 1. Project redirect: /projects/:projectKey/settings/mcp
+    // 1. Project redirect: /projects/:projectKey/settings/mcp -> /projects/:projectKey/settings?tab=mcp (KAN-601)
     const { unmount: u1 } = render(
       <MemoryRouter initialEntries={['/projects/PRJ1/settings/mcp?extra=1']}>
         <Routes>
           <Route path="/projects/:projectKey/settings/mcp" element={<ProjectMcpRedirect />} />
-          <Route path="/settings/mcp" element={<RouteInspector />} />
+          <Route path="/projects/:projectKey/settings" element={<RouteInspector />} />
         </Routes>
       </MemoryRouter>,
     );
     expect(screen.getByTestId('resolved-location').textContent).toBe(
-      '/settings/mcp?extra=1&scope=project&project=PRJ1',
+      '/projects/PRJ1/settings?extra=1&tab=mcp',
     );
     u1();
 

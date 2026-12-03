@@ -62,17 +62,15 @@ describe('About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34)', () => {
     expect(aboutLink.textContent).toContain('About 👍kanban');
   });
 
-  it('Sidebar renders muted ℹ️ version link in footer', () => {
+  it('Sidebar omits version/about link from footer to declutter navigation (KAN-601)', () => {
     render(
       <MemoryRouter initialEntries={['/projects/KAN/issues']}>
         <Sidebar projectKey="KAN" projectName="kanban" modulesEnabled={true} />
       </MemoryRouter>,
     );
 
-    const sidebarAboutLink = screen.getByTestId('sidebar-about-link');
-    expect(sidebarAboutLink).toBeDefined();
-    expect(sidebarAboutLink.getAttribute('href')).toBe('/about');
-    expect(sidebarAboutLink.textContent).toMatch(/v0\.2\./);
+    expect(screen.queryByTestId('sidebar-about-link')).toBeNull();
+    expect(screen.queryByTestId('sidebar-footer')).toBeNull();
   });
 
   it('CommandPalette includes "About 👍kanban (License, API Docs & SBOM)" navigation command', () => {

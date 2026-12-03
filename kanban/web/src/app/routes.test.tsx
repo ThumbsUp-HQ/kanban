@@ -21,12 +21,17 @@ import {
   DraftsWorkspaceRouteGuard,
   NotFoundView,
   ProjectMcpRedirect,
+  ProjectSettingsTabRedirect,
   WorkspaceMcpRedirect,
   AdminMcpRedirect,
+  AdminAiRedirect,
+  AdminAgentsRedirect,
+  WorkspaceAiRedirect,
   ProjectRouteContext,
   ProjectOverviewRoute,
   ProjectIssuesRoute,
   FullScreenIssueRoute,
+  IssueKeyRedirectRoute,
 } from './routes';
 import { saveDraft } from '../features/drafts/draftsStore';
 import { ThemeProvider } from '../theme/ThemeProvider';
@@ -75,8 +80,9 @@ describe('routes and AppShell integration', () => {
     expect(screen.getByRole('link', { name: /Cycles/ })).toBeDefined();
     expect(screen.getByRole('link', { name: /Modules/ })).toBeDefined();
     expect(screen.queryByRole('link', { name: /Views/ })).toBeNull();
-    expect(screen.getByTestId('sidebar-docs-link')).toBeDefined();
-    expect(screen.getByRole('link', { name: /Workflows/ })).toBeDefined();
+    expect(screen.queryByTestId('sidebar-docs-link')).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Workflows$/ })).toBeNull();
+    expect(screen.getByRole('link', { name: /Project Settings/ })).toBeDefined();
 
     // Breadcrumb
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeDefined();
@@ -1770,6 +1776,12 @@ describe('IssuesWorkspaceRoute', () => {
         expect(screen.queryByTestId('edit-cycle-modal')).toBeNull();
       });
 
+      // Toggle cycle burndown panel open and closed
+      fireEvent.click(screen.getByTestId('view-burndown-btn-c-cancel'));
+      expect(screen.getByTestId('cycle-burndown-container-c-cancel')).toBeDefined();
+      fireEvent.click(screen.getByTestId('view-burndown-btn-c-cancel'));
+      expect(screen.queryByTestId('cycle-burndown-container-c-cancel')).toBeNull();
+
       // Open and cancel complete cycle
       fireEvent.click(screen.getByTestId('complete-cycle-btn-c-cancel'));
       expect(screen.getByTestId('complete-cycle-modal')).toBeDefined();
@@ -2054,13 +2066,61 @@ describe('IssuesWorkspaceRoute', () => {
       );
       u3();
 
-      // 4. AdminMcpRedirect
+      // 4. AdminMcpRedirect, AdminAiRedirect, AdminAgentsRedirect, WorkspaceAiRedirect & ProjectSettingsTabRedirect default
       const { unmount: u4 } = render(
-        <MemoryRouter initialEntries={['/admin/mcp']}>
+        <MemoryRouter initialEntries={['/admin/mcp?scope=server']}>
           <AdminMcpRedirect />
         </MemoryRouter>,
       );
       u4();
+      const { unmount: u4b } = render(
+        <MemoryRouter initialEntries={['/admin/mcp']}>
+          <AdminMcpRedirect />
+        </MemoryRouter>,
+      );
+      u4b();
+      const { unmount: uAi1 } = render(
+        <MemoryRouter initialEntries={['/admin/ai?tab=providers']}>
+          <AdminAiRedirect />
+        </MemoryRouter>,
+      );
+      uAi1();
+      const { unmount: uAi2 } = render(
+        <MemoryRouter initialEntries={['/admin/ai']}>
+          <AdminAiRedirect />
+        </MemoryRouter>,
+      );
+      uAi2();
+      const { unmount: uAg1 } = render(
+        <MemoryRouter initialEntries={['/admin/agents?q=qa']}>
+          <AdminAgentsRedirect />
+        </MemoryRouter>,
+      );
+      uAg1();
+      const { unmount: uAg2 } = render(
+        <MemoryRouter initialEntries={['/admin/agents']}>
+          <AdminAgentsRedirect />
+        </MemoryRouter>,
+      );
+      uAg2();
+      const { unmount: uProjDef } = render(
+        <MemoryRouter initialEntries={['/settings/workflows']}>
+          <ProjectSettingsTabRedirect tab="workflows" />
+        </MemoryRouter>,
+      );
+      uProjDef();
+      const { unmount: uWsAi1 } = render(
+        <MemoryRouter initialEntries={['/settings/ai?provider=gemini']}>
+          <WorkspaceAiRedirect />
+        </MemoryRouter>,
+      );
+      uWsAi1();
+      const { unmount: uWsAi2 } = render(
+        <MemoryRouter initialEntries={['/settings/ai']}>
+          <WorkspaceAiRedirect />
+        </MemoryRouter>,
+      );
+      uWsAi2();
 
       // 5. Workspace switcher event listener while WorkspaceHomeView is mounted
       const qcHome = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -2288,6 +2348,108 @@ describe('IssuesWorkspaceRoute', () => {
         expect(screen.getByTestId('project-overview-page')).toBeDefined();
       });
       uWsStickies();
+
+      // 11. KAN-601: /projects/:key/settings/{workflows,custom-fields,mcp} redirect to settings?tab=... and /settings/workspace route works
+      for (const [legacyPath, expectedPathname, expectedTab] of [
+        ['/projects/KAN/settings/workflows', '/projects/KAN/settings', 'workflows'],
+        ['/projects/KAN/settings/custom-fields?extra=1', '/projects/KAN/settings', 'custom-fields'],
+        ['/projects/KAN/settings/mcp', '/projects/KAN/settings', 'mcp'],
+        ['/w/default/p/KAN/settings/workflows', '/w/default/p/KAN/settings', 'workflows'],
+        ['/w/default/p/KAN/settings/custom-fields', '/w/default/p/KAN/settings', 'custom-fields'],
+        ['/w/default/p/KAN/settings/mcp?extra=1', '/w/default/p/KAN/settings', 'mcp'],
+      ] as const) {
+        const routerRedir = createAppRouter([legacyPath]);
+        const { unmount: uRedir } = render(
+          <QueryClientProvider client={qcStickies}>
+            <ThemeProvider>
+              <RouterProvider router={routerRedir} />
+            </ThemeProvider>
+          </QueryClientProvider>,
+        );
+        await waitFor(() => {
+          expect(routerRedir.state.location.pathname).toBe(expectedPathname);
+          expect(new URLSearchParams(routerRedir.state.location.search).get('tab')).toBe(expectedTab);
+        });
+        uRedir();
+      }
+
+      const routerWsSettings = createAppRouter(['/settings/workspace']);
+      const { unmount: uWsSettings } = render(
+        <QueryClientProvider client={qcStickies}>
+          <ThemeProvider>
+            <RouterProvider router={routerWsSettings} />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(routerWsSettings.state.location.pathname).toBe('/settings/workspace');
+      });
+      uWsSettings();
+
+      // 12. IssueKeyRedirectRoute branches (canonical_key with '-', plain key without '-', 404, missing param)
+      const qcResolve = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ canonical_key: 'KAN-42' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      const { unmount: uRes1 } = render(
+        <QueryClientProvider client={qcResolve}>
+          <MemoryRouter initialEntries={['/i/KAN-42']}>
+            <Routes>
+              <Route path="/i/:issueKey" element={<IssueKeyRedirectRoute />} />
+              <Route path="/projects/:projectKey/issues/:issueKey" element={<div data-testid="resolved-issue">OK</div>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('resolved-issue')).toBeDefined();
+      uRes1();
+
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ key: 'PLAINKEY' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      const { unmount: uRes2 } = render(
+        <QueryClientProvider client={qcResolve}>
+          <MemoryRouter initialEntries={['/i/PLAINKEY']}>
+            <Routes>
+              <Route path="/i/:issueKey" element={<IssueKeyRedirectRoute />} />
+              <Route path="/projects/:projectKey/issues/:issueKey" element={<div data-testid="resolved-plain">OK</div>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('resolved-plain')).toBeDefined();
+      uRes2();
+
+      fetchSpy.mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
+      const { unmount: uRes3 } = render(
+        <QueryClientProvider client={qcResolve}>
+          <MemoryRouter initialEntries={['/i/MISSING-1']}>
+            <Routes>
+              <Route path="/i/:issueKey" element={<IssueKeyRedirectRoute />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('not-found-path')).toBeDefined();
+      uRes3();
+
+      const { unmount: uRes4 } = render(
+        <QueryClientProvider client={qcResolve}>
+          <MemoryRouter initialEntries={['/i']}>
+            <IssueKeyRedirectRoute />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(screen.getByTestId('not-found-path')).toBeDefined();
+      uRes4();
     });
   });
 });

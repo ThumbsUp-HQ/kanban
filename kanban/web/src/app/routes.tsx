@@ -53,7 +53,6 @@ import { EntityStory } from '../dev/EntityStory';
 import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
 import { ProjectOverviewView } from '../features/stickies/ProjectOverviewView';
 import { WorkspaceStickiesView } from '../features/stickies/WorkspaceStickiesView';
-import ProjectCustomFieldsSettingsRoute from '../routes/projects/settings/custom-fields';
 import { apiClient, apiFetch } from '../api/client';
 import { RouteErrorBoundary } from '../components/error/AppErrorModal';
 import type { IssueDetail } from '../features/drawer/slots';
@@ -73,7 +72,6 @@ import { OAuthClientGovernanceStudio } from '../features/oauth/OAuthClientGovern
 import { PlaneImportStudio } from '../features/admin-imports/PlaneImportStudio';
 import { PersonalSettingsPage } from '../features/settings/PersonalSettingsPage';
 import { AboutPage } from '../features/about/AboutPage';
-import { WorkflowStudioPage } from '../features/workflows/WorkflowStudioPage';
 import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
 import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
 import { DocsCenterPage } from '../features/docs-center/DocsCenterPage';
@@ -2106,17 +2104,23 @@ export function RootShellLayout(): JSX.Element {
   return <AppShell projectKey={undefined} projectId={undefined} />;
 }
 
-export function ProjectMcpRedirect(): JSX.Element {
-  const { projectKey } = useParams<{ projectKey?: string }>();
+export function ProjectSettingsTabRedirect({ tab }: { tab: string }): JSX.Element {
+  const { projectKey, workspaceSlug } = useParams<{
+    projectKey?: string;
+    workspaceSlug?: string;
+  }>();
   const [searchParams] = useSearchParams();
   const nextParams = new URLSearchParams(searchParams);
-  if (!nextParams.has('scope')) {
-    nextParams.set('scope', 'project');
-  }
-  if (projectKey && !nextParams.has('project')) {
-    nextParams.set('project', projectKey);
-  }
-  return <Navigate to={`/settings/mcp?${nextParams.toString()}`} replace />;
+  nextParams.set('tab', tab);
+  const resolvedKey = encodeURIComponent(projectKey ?? 'KAN');
+  const basePath = workspaceSlug
+    ? `/w/${encodeURIComponent(workspaceSlug)}/p/${resolvedKey}/settings`
+    : `/projects/${resolvedKey}/settings`;
+  return <Navigate to={`${basePath}?${nextParams.toString()}`} replace />;
+}
+
+export function ProjectMcpRedirect(): JSX.Element {
+  return <ProjectSettingsTabRedirect tab="mcp" />;
 }
 
 export function WorkspaceMcpRedirect(): JSX.Element {
@@ -2203,11 +2207,11 @@ const projectRouteChildren: RouteObject[] = [
   },
   {
     path: 'settings/custom-fields',
-    element: <ProjectCustomFieldsSettingsRoute />,
+    element: <ProjectSettingsTabRedirect tab="custom-fields" />,
   },
   {
     path: 'settings/workflows',
-    element: <WorkflowStudioPage />,
+    element: <ProjectSettingsTabRedirect tab="workflows" />,
   },
   {
     path: 'settings',
@@ -2320,6 +2324,30 @@ export const appRoutes: RouteObject[] = [
           {
             path: 'settings/mcp-keys',
             element: <Navigate to="/settings/mcp" replace />,
+          },
+          {
+            path: 'settings/workspace',
+            element: <WorkspaceSettingsPage />,
+          },
+          {
+            path: 'settings/workspace/mcp',
+            element: <WorkspaceMcpRedirect />,
+          },
+          {
+            path: 'settings/workspace/ai',
+            element: (
+              <AdminRouteGuard>
+                <AiStudioPage showSubnav={false} />
+              </AdminRouteGuard>
+            ),
+          },
+          {
+            path: 'settings/workspace/agents',
+            element: (
+              <AdminRouteGuard>
+                <AgentStudioPage />
+              </AdminRouteGuard>
+            ),
           },
           {
             path: 'workspaces/settings',

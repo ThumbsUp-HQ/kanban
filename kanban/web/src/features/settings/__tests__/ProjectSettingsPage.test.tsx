@@ -7,10 +7,13 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import {
+  PROJECT_SETTINGS_GROUPS,
   ProjectSettingsPage,
   computeNextSortOrder,
   formatPrincipalHandle,
+  getGroupForTab,
   parseOptionalWipLimit,
+  resolveSettingsTab,
   type WorkflowStateItem,
 } from '../ProjectSettingsPage';
 import * as clientModule from '../../../api/client';
@@ -84,33 +87,34 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(await screen.findByTestId('project-settings-page')).toBeDefined();
     expect(screen.getByRole('heading', { level: 1 })).toBeDefined();
 
-    // Verify tabs
+    // Verify 3-group category bar and default Standard group
+    expect(screen.getByTestId('group-standard')).toBeDefined();
+    expect(screen.getByTestId('group-security')).toBeDefined();
+    expect(screen.getByTestId('group-advanced')).toBeDefined();
+
     const generalTab = screen.getByTestId('tab-general');
-    const membersTab = screen.getByTestId('tab-members');
-    const integrationsTab = screen.getByTestId('tab-integrations');
-    const dangerTab = screen.getByTestId('tab-danger');
-
     expect(generalTab).toBeDefined();
-    expect(membersTab).toBeDefined();
-    expect(integrationsTab).toBeDefined();
-    expect(dangerTab).toBeDefined();
 
-    // General tab content
+    // General tab content (AgentOnboardingPromptCard moved out of General to AI & Agents)
     expect(await screen.findByDisplayValue('Kanban Platform')).toBeDefined();
+    expect(screen.queryByTestId('agent-onboarding-prompt-card')).toBeNull();
 
-    // Switch to Members & Access
+    // Switch to Security -> Members & Access
+    fireEvent.click(screen.getByTestId('group-security'));
+    const membersTab = screen.getByTestId('tab-members');
     fireEvent.click(membersTab);
     expect(await screen.findByText('Alice Admin')).toBeDefined();
 
-    // Switch back to General
-    fireEvent.click(generalTab);
+    // Switch back to Standard -> General
+    fireEvent.click(screen.getByTestId('group-standard'));
+    fireEvent.click(screen.getByTestId('tab-general'));
     expect(await screen.findByDisplayValue('Kanban Platform')).toBeDefined();
 
-    // Switch to Automation & Integrations
-    fireEvent.click(integrationsTab);
-    expect(screen.getByText('Workflows & States')).toBeDefined();
-
-    // Switch to Danger Zone
+    // Switch to Advanced -> Danger Zone & AI & Agents
+    fireEvent.click(screen.getByTestId('group-advanced'));
+    expect(screen.getByTestId('tab-workflows')).toBeDefined();
+    expect(screen.getByTestId('tab-custom-fields')).toBeDefined();
+    const dangerTab = screen.getByTestId('tab-danger');
     fireEvent.click(dangerTab);
     expect(screen.getByText('Move Project to Trash')).toBeDefined();
     expect(screen.getByTestId('request-delete-btn')).toBeDefined();
@@ -120,6 +124,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(aiAgentsTab).toBeDefined();
     fireEvent.click(aiAgentsTab);
     expect(await screen.findByTestId('project-ai-agents-section')).toBeDefined();
+    expect(screen.getByTestId('agent-onboarding-prompt-card')).toBeDefined();
     expect(screen.getByTestId('ai-studio-page')).toBeDefined();
     expect(screen.getByTestId('agent-studio-page')).toBeDefined();
   });
@@ -177,6 +182,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     renderComponent('KAN');
 
     // Switch to members tab
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -290,6 +296,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -342,6 +349,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     renderComponent('KAN');
 
     // Switch to Danger Zone
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const dangerTab = await screen.findByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -493,6 +501,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -550,6 +559,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const dangerTab = await screen.findByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -633,6 +643,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     });
 
     // Switch to Members tab
+    fireEvent.click(screen.getByTestId('group-security'));
     const membersTab = screen.getByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -659,6 +670,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     });
 
     // Switch to Danger tab and test string request error
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const dangerTab = screen.getByTestId('tab-danger');
     fireEvent.click(dangerTab);
     const requestBtn = await screen.findByTestId('request-delete-btn');
@@ -740,6 +752,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -755,6 +768,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     });
 
     // Switch to danger tab, request deletion, then execute with empty message rejection
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const dangerTab = screen.getByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -798,6 +812,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     renderComponent('KAN');
 
     // 1. Members tab -> inspect effective access
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -806,6 +821,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(accessEventSpy).toHaveBeenCalled();
 
     // 2. Danger tab -> request delete error
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const dangerTab = screen.getByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -857,6 +873,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const dangerTab = await screen.findByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -1283,6 +1300,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -1475,6 +1493,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const trashTab = await screen.findByTestId('tab-trash');
     fireEvent.click(trashTab);
 
@@ -1669,6 +1688,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     });
 
     // 4. Trash restore error
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const trashTab = screen.getByTestId('tab-trash');
     fireEvent.click(trashTab);
 
@@ -1731,6 +1751,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const trashTab = await screen.findByTestId('tab-trash');
     fireEvent.click(trashTab);
 
@@ -1879,6 +1900,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(screen.getByText('No Color Label')).toBeDefined();
 
     // 5. Members Tab: empty submit guard, member with no id
+    fireEvent.click(screen.getByTestId('group-security'));
     const membersTab = screen.getByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -1895,6 +1917,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     fireEvent.mouseDown(dropdown);
 
     // 6. Trash Tab: empty trash state
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const trashTab = screen.getByTestId('tab-trash');
     fireEvent.click(trashTab);
 
@@ -2049,6 +2072,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     });
 
     // 4. Trash restore fallback error
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const trashTab = screen.getByTestId('tab-trash');
     fireEvent.click(trashTab);
 
@@ -2095,6 +2119,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     renderComponent('KAN');
     expect(await screen.findByTestId('project-settings-page')).toBeDefined();
 
+    fireEvent.click(screen.getByTestId('group-security'));
     const membersTab = screen.getByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -2168,6 +2193,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(await screen.findByTestId('project-settings-page')).toBeDefined();
 
     // 1. Members tab: check member with null role and search with null display_name
+    fireEvent.click(screen.getByTestId('group-security'));
     const membersTab = screen.getByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -2184,6 +2210,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(screen.getByTestId('principal-option-p-null-name')).toBeDefined();
 
     // 2. Trash tab: filter trashed item with null kind
+    fireEvent.click(screen.getByTestId('group-advanced'));
     const trashTab = screen.getByTestId('tab-trash');
     fireEvent.click(trashTab);
 
@@ -2255,6 +2282,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     const { container } = renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-security'));
     const membersTab = await screen.findByTestId('tab-members');
     fireEvent.click(membersTab);
 
@@ -2374,6 +2402,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
 
     const { unmount } = renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const dangerTab = await screen.findByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -2399,6 +2428,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     mockProjectIsTrashed = true;
     renderComponent('KAN');
 
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const dangerTab2 = await screen.findByTestId('tab-danger');
     fireEvent.click(dangerTab2);
 
@@ -3016,6 +3046,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     renderComponent('KAN');
 
     // Test danger zone permanent purge guard when project is not trashed
+    fireEvent.click(await screen.findByTestId('group-advanced'));
     const dangerTab = await screen.findByTestId('tab-danger');
     fireEvent.click(dangerTab);
 
@@ -3031,6 +3062,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     ).toBeDefined();
 
     // Now test state delete modal error handling
+    fireEvent.click(screen.getByTestId('group-standard'));
     const statesTab = screen.getByTestId('tab-states');
     fireEvent.click(statesTab);
 
@@ -3639,9 +3671,11 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       expect(labelAdvSection.open).toBe(true);
       expect(screen.getByTestId('label-exclusive-group-input')).toBeDefined();
 
-      // 5. Roles tab navigation
+      // 5. Roles tab navigation (under Security group)
+      fireEvent.click(screen.getByTestId('group-security'));
       fireEvent.click(screen.getByTestId('tab-roles'));
       expect(await screen.findByTestId('project-roles-section')).toBeDefined();
+      expect(screen.getByTestId('project-roles-subtitle')).toBeDefined();
     });
 
     it('renders normalized help hints and default values on project settings (KAN-394)', async () => {
@@ -3754,6 +3788,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       });
 
       renderComponent('KAN');
+      fireEvent.click(await screen.findByTestId('group-advanced'));
       fireEvent.click(await screen.findByTestId('tab-danger'));
       const deleteBtn = await screen.findByTestId('request-delete-btn');
       fireEvent.click(deleteBtn);
@@ -3794,6 +3829,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       });
 
       renderComponent('KAN');
+      fireEvent.click(await screen.findByTestId('group-advanced'));
       fireEvent.click(await screen.findByTestId('tab-danger'));
       const deleteBtn = await screen.findByTestId('request-delete-btn');
       fireEvent.click(deleteBtn);
@@ -4195,6 +4231,41 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
           expect(screen.getByText('Project icon reset to letters.')).toBeDefined();
         });
         expect(currentProj.icon_type).toBe('letters');
+
+        // 7. Cover minimal { is_project_admin: true } response + Aal2StepUpCancelledError + fallback error on PATCH/PUT/DELETE
+        const aalCancelErr = new clientModule.Aal2StepUpCancelledError();
+        const apiSpy = vi.spyOn(clientModule, 'apiFetch');
+
+        apiSpy.mockResolvedValueOnce({ is_project_admin: true });
+        fireEvent.click(screen.getByTestId('project-icon-picker-tab-emoji'));
+        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-shield'));
+        await waitFor(() => {
+          expect(screen.getByText('Project icon updated successfully.')).toBeDefined();
+        });
+
+        apiSpy.mockRejectedValueOnce(aalCancelErr);
+        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
+
+        apiSpy.mockRejectedValueOnce({});
+        fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
+        await waitFor(() => {
+          expect(screen.getByText('Failed to update project icon.')).toBeDefined();
+        });
+
+        fireEvent.click(screen.getByTestId('project-icon-picker-tab-picture'));
+        apiSpy.mockRejectedValueOnce(aalCancelErr);
+        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        apiSpy.mockResolvedValueOnce({ is_project_admin: true });
+        fireEvent.change(screen.getByTestId('project-icon-picker-file-input'), {
+          target: { files: [svgFile] },
+        });
+        await waitFor(() => {
+          expect(screen.getByText('Project icon uploaded successfully.')).toBeDefined();
+        });
+        apiSpy.mockRejectedValueOnce(aalCancelErr);
+        fireEvent.click(screen.getByTestId('project-icon-picker-reset-letters-btn'));
       } finally {
         window.removeEventListener('kb:project-updated', eventHandler);
       }
@@ -4375,10 +4446,10 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
         wip_hard_limit: null,
       });
 
-      // Verify Git Repository Bindings card in Automation & Integrations
-      fireEvent.click(screen.getByTestId('tab-integrations'));
-      const repoCard = await screen.findByTestId('integration-repo-bindings-card');
-      expect(repoCard.getAttribute('href')).toBe('/projects/KAN/settings/workflows#repo-bindings');
+      // Verify embedded Workflow Automation studio in Advanced group (KAN-601)
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      fireEvent.click(screen.getByTestId('tab-workflows'));
+      expect(await screen.findByTestId('project-workflows-section')).toBeDefined();
 
       // Direct unit coverage for parseOptionalWipLimit & computeNextSortOrder edge cases
       expect(parseOptionalWipLimit('')).toBeNull();
@@ -4388,6 +4459,152 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       expect(parseOptionalWipLimit('7')).toBe(7);
       expect(computeNextSortOrder([])).toBe(10);
       expect(computeNextSortOrder([{ sort_order: Number.NaN }, { sort_order: -5 }, { sort_order: 20 }])).toBe(30);
+    });
+  });
+
+  describe('KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios', () => {
+    it('resolves all tab query aliases and maps every tab to its 3-group category', () => {
+      expect(PROJECT_SETTINGS_GROUPS.map((g) => g.id)).toEqual([
+        'standard',
+        'security',
+        'advanced',
+      ]);
+      expect(resolveSettingsTab()).toBe('general');
+      expect(resolveSettingsTab(null)).toBe('general');
+      expect(resolveSettingsTab('general')).toBe('general');
+      expect(resolveSettingsTab('states')).toBe('states');
+      expect(resolveSettingsTab('states-wip')).toBe('states');
+      expect(resolveSettingsTab('priorities')).toBe('priorities');
+      expect(resolveSettingsTab('labels')).toBe('labels');
+      expect(resolveSettingsTab('members')).toBe('members');
+      expect(resolveSettingsTab('members-access')).toBe('members');
+      expect(resolveSettingsTab('roles')).toBe('roles');
+      expect(resolveSettingsTab('roles-permissions')).toBe('roles');
+      expect(resolveSettingsTab('mcp')).toBe('mcp');
+      expect(resolveSettingsTab('mcp-keys')).toBe('mcp');
+      expect(resolveSettingsTab('workflows')).toBe('workflows');
+      expect(resolveSettingsTab('workflow-automation')).toBe('workflows');
+      expect(resolveSettingsTab('integrations')).toBe('workflows');
+      expect(resolveSettingsTab('custom-fields')).toBe('custom-fields');
+      expect(resolveSettingsTab('ai-agents')).toBe('ai-agents');
+      expect(resolveSettingsTab('ai')).toBe('ai-agents');
+      expect(resolveSettingsTab('agents')).toBe('ai-agents');
+      expect(resolveSettingsTab('trash')).toBe('trash');
+      expect(resolveSettingsTab('trash-retention')).toBe('trash');
+      expect(resolveSettingsTab('danger')).toBe('danger');
+      expect(resolveSettingsTab('danger-zone')).toBe('danger');
+      expect(resolveSettingsTab('unknown-legacy-tab')).toBe('general');
+
+      expect(getGroupForTab('general')).toBe('standard');
+      expect(getGroupForTab('states')).toBe('standard');
+      expect(getGroupForTab('priorities')).toBe('standard');
+      expect(getGroupForTab('labels')).toBe('standard');
+      expect(getGroupForTab('members')).toBe('security');
+      expect(getGroupForTab('roles')).toBe('security');
+      expect(getGroupForTab('mcp')).toBe('security');
+      expect(getGroupForTab('workflows')).toBe('advanced');
+      expect(getGroupForTab('custom-fields')).toBe('advanced');
+      expect(getGroupForTab('ai-agents')).toBe('advanced');
+      expect(getGroupForTab('trash')).toBe('advanced');
+      expect(getGroupForTab('danger')).toBe('advanced');
+    });
+
+    it('renders embedded MCP Keys, Workflow Automation, Custom Fields, and Roles subtitle via ?tab= deep links without back-links', async () => {
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        const url = path;
+        if (url.includes('/api/v1/auth/me')) {
+          return {
+            id: 'admin-1',
+            aal_level: 1,
+            is_server_admin: false,
+            is_workspace_admin: true,
+          };
+        }
+        if (url.includes('/api/v1/projects/KAN/approved-wasm-modules')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/workflow-hooks')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/repo-bindings')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/custom-fields')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/roles')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/mcp/keys') || url.includes('/mcp/keys')) {
+          return { items: [] };
+        }
+        if (url.includes('/api/v1/projects/KAN')) {
+          return {
+            id: 'p-1',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            is_project_admin: true,
+          };
+        }
+        return [];
+      });
+
+      // Render without an outer QueryClientProvider to exercise fallback QueryClientProvider
+      render(
+        <MemoryRouter initialEntries={['/projects/KAN/settings?tab=mcp']}>
+          <ProjectSettingsPage />
+        </MemoryRouter>,
+      );
+
+      // Deep link ?tab=mcp opens Security -> MCP Keys in-place without back-link
+      expect(await screen.findByTestId('project-mcp-section')).toBeDefined();
+      expect(screen.getByTestId('group-security').getAttribute('aria-selected')).toBe('true');
+      expect(screen.getByTestId('tab-mcp').getAttribute('aria-selected')).toBe('true');
+      expect(screen.queryByTestId('mcp-studio-back-link')).toBeNull();
+      expect(screen.queryByTestId('mcp-scope-filter-bar')).toBeNull();
+
+      // Switch to Roles & Permissions and verify 1-line subtitle clarifying difference vs Members & Access
+      fireEvent.click(screen.getByTestId('tab-roles'));
+      const rolesSubtitle = await screen.findByTestId('project-roles-subtitle');
+      expect(rolesSubtitle.textContent).toContain('Members & Access');
+
+      // Switch to Advanced group -> defaults to Workflow Automation embedded in-place without back-link
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      expect(await screen.findByTestId('project-workflows-section')).toBeDefined();
+      expect(screen.getByTestId('tab-workflows').getAttribute('aria-selected')).toBe('true');
+      expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
+
+      // Switch to Custom Fields embedded in-place without back-link
+      fireEvent.click(screen.getByTestId('tab-custom-fields'));
+      expect(await screen.findByTestId('project-custom-fields-section')).toBeDefined();
+      expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
+
+      // Switch back to Standard group -> defaults to General without AgentOnboardingPromptCard
+      fireEvent.click(screen.getByTestId('group-standard'));
+      expect(screen.getByTestId('tab-general').getAttribute('aria-selected')).toBe('true');
+      expect(screen.queryByTestId('agent-onboarding-prompt-card')).toBeNull();
+
+      // Clicking the already-active group preserves the active sub-tab without resetting
+      fireEvent.click(screen.getByTestId('tab-states'));
+      expect(screen.getByTestId('tab-states').getAttribute('aria-selected')).toBe('true');
+      fireEvent.click(screen.getByTestId('group-standard'));
+      expect(screen.getByTestId('tab-states').getAttribute('aria-selected')).toBe('true');
+
+      // Switch to General and validate out-of-range gate timeout on save + presets
+      fireEvent.click(screen.getByTestId('tab-general'));
+      const timeoutInput = await screen.findByTestId('project-default-gate-timeout-input');
+      fireEvent.change(timeoutInput, { target: { value: '500' } });
+      const generalForm = timeoutInput.closest('form');
+      if (generalForm) fireEvent.submit(generalForm);
+      expect(
+        await screen.findByText('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).'),
+      ).toBeDefined();
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-60s'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-3m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-5m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-10m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-clear-btn'));
     });
   });
 });

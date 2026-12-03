@@ -221,6 +221,8 @@ export type ActiveView = 'mine' | 'governance';
 
 export interface McpAccessStudioProps {
   tier?: ('personal' | 'project' | 'workspace' | 'global') | undefined;
+  projectKeyOverride?: string | undefined;
+  embedded?: boolean | undefined;
   allowUnlimitedKeys?: boolean | undefined;
   user?: {
     is_server_admin?: boolean;
@@ -243,6 +245,8 @@ const fallbackQueryClient = new QueryClient({
 
 export function McpAccessStudio({
   tier,
+  projectKeyOverride,
+  embedded = false,
   allowUnlimitedKeys,
   user: propUser,
   maxKeyTtlDays,
@@ -270,7 +274,7 @@ export function McpAccessStudio({
 
   const [activeScope, setActiveScope] = useState<ActiveScopeFilter>(resolvedInitialScope);
   const [selectedProject, setSelectedProject] = useState<string | null>(
-    queryProject ?? routeParams.projectKey ?? null,
+    projectKeyOverride ?? queryProject ?? routeParams.projectKey ?? null,
   );
   const [activeView, setActiveView] = useState<ActiveView>(
     queryView === 'governance' ? 'governance' : 'mine',
@@ -393,7 +397,9 @@ export function McpAccessStudio({
   }, [projectsQuery.data, keys]);
 
   const effectiveProjectKey =
+    (embedded && projectKeyOverride ? projectKeyOverride : null) ??
     selectedProject ??
+    projectKeyOverride ??
     queryProject ??
     routeParams.projectKey ??
     projects[0]?.identifier ??
@@ -505,6 +511,7 @@ export function McpAccessStudio({
 
   const handleScopeFilterChange = (newScope: ActiveScopeFilter): void => {
     setActiveScope(newScope);
+    if (embedded) return;
     setSearchParams((prev) => {
       const updated = new URLSearchParams(prev);
       if (newScope === 'all') {
@@ -513,20 +520,22 @@ export function McpAccessStudio({
         updated.set('scope', newScope);
       }
       return updated;
-    });
+    }, { replace: true });
   };
 
   const handleProjectSelectChange = (newProject: string): void => {
     setSelectedProject(newProject);
+    if (embedded) return;
     setSearchParams((prev) => {
       const updated = new URLSearchParams(prev);
       updated.set('project', newProject);
       return updated;
-    });
+    }, { replace: true });
   };
 
   const handleViewToggle = (newView: ActiveView): void => {
     setActiveView(newView);
+    if (embedded) return;
     setSearchParams((prev) => {
       const updated = new URLSearchParams(prev);
       if (newView === 'governance') {
@@ -535,7 +544,7 @@ export function McpAccessStudio({
         updated.delete('view');
       }
       return updated;
-    });
+    }, { replace: true });
   };
 
   const handleOpenMintModal = (): void => {
@@ -768,10 +777,19 @@ export function McpAccessStudio({
   }
 
   return (
-    <div className="kb-mcp-studio-container" data-testid="mcp-access-studio">
+    <div
+      className={`kb-mcp-studio-container${embedded ? ' kb-mcp-studio-container--embedded' : ''}`}
+      data-testid="mcp-access-studio"
+    >
       <header className="kb-mcp-studio-header">
         <div>
-          <h1 className="kb-mcp-studio-title" data-testid="studio-title">{displayedTitle}</h1>
+          {embedded ? (
+            <h2 className="kb-mcp-studio-title kb-mcp-studio-title--embedded" data-testid="studio-title">
+              {displayedTitle}
+            </h2>
+          ) : (
+            <h1 className="kb-mcp-studio-title" data-testid="studio-title">{displayedTitle}</h1>
+          )}
           <p className="kb-mcp-studio-subtitle">
             Mint and manage Model Context Protocol API keys with explicit scope tiers and one-click revocation.
           </p>
@@ -872,6 +890,7 @@ export function McpAccessStudio({
       </Callout>
 
       {/* Scope Filter Pills & Project Selector */}
+      {!(embedded && tier === 'project') && (
       <div className="kb-mcp-filter-bar" data-testid="mcp-filter-bar">
         <div className="kb-mcp-pills-group" data-testid="mcp-pills-group">
           <button
@@ -940,6 +959,7 @@ export function McpAccessStudio({
           </div>
         )}
       </div>
+      )}
 
       {/* MCP Keys Table Section */}
       <section className="kb-mcp-studio-section" data-testid="mcp-keys-section">

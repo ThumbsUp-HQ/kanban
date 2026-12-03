@@ -394,6 +394,12 @@
   overflow: hidden;
 }
 
+.custom-fields-editor-layout--embedded {
+  border: 1px solid var(--border-subtle, #e5e7eb);
+  border-radius: var(--radius-lg, 8px);
+  background-color: var(--surface-card, var(--bg-surface, #ffffff));
+}
+
 .custom-fields-editor-sidebar {
   width: 260px;
   flex: 0 0 260px;

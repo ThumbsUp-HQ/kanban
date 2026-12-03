@@ -657,4 +657,46 @@ describe('AppShell', () => {
     fireEvent.keyDown(screen.getByTestId('topbar-project-combobox-input'), { key: 'Escape' });
     expect(screen.queryByTestId('topbar-project-switcher-menu')).toBeNull();
   });
+
+  it('KAN-601: handles /settings/workspace section, collapsed desktop Shift+W/Escape callbacks, and mobile Shift+W open', () => {
+    // 1. Collapsed desktop sidebar -> Shift+W calls onExpandSidebar, Escape calls onCollapseSidebar
+    vi.stubGlobal('innerWidth', 1440);
+    localStorage.setItem('kb.sidebar', 'collapsed');
+    const { unmount: uDesktop } = render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/settings/workspace/ai']}>
+            <AppShell />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const desktopAside = screen.getByRole('complementary', { name: 'Sidebar navigation' });
+    expect(desktopAside.className).toContain('kb-sidebar-collapsed');
+    fireEvent.keyDown(window, { key: 'W', shiftKey: true });
+    expect(desktopAside.className).not.toContain('kb-sidebar-collapsed');
+    fireEvent.keyDown(screen.getByTestId('sidebar-workspace-combobox-input'), { key: 'Escape' });
+    expect(desktopAside.className).toContain('kb-sidebar-collapsed');
+    uDesktop();
+
+    // 2. Mobile viewport -> Shift+W calls onRequestMobileOpen
+    vi.stubGlobal('innerWidth', 390);
+    localStorage.setItem('kb.sidebar', 'expanded');
+    const { unmount: uMobile } = render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/settings/workspace']}>
+            <AppShell />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const mobileAside = screen.getByRole('complementary', { name: 'Sidebar navigation' });
+    fireEvent.keyDown(window, { key: 'W', shiftKey: true });
+    expect(mobileAside.className).toContain('kb-sidebar-overlay');
+    uMobile();
+    vi.unstubAllGlobals();
+  });
 });
