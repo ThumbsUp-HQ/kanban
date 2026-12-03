@@ -4606,5 +4606,48 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       fireEvent.click(screen.getByTestId('project-gate-timeout-preset-10m'));
       fireEvent.click(screen.getByTestId('project-gate-timeout-clear-btn'));
     });
+
+    it('enforces hover specificity, instant tab underline, system-dark parity, and mobile 3-column group bar in CSS', async () => {
+      const fs = await import('node:fs');
+      const pathMod = await import('node:path');
+      const projCss = fs.readFileSync(
+        pathMod.resolve(__dirname, '../ProjectSettingsPage.css'),
+        'utf8',
+      );
+      const wsCss = fs.readFileSync(
+        pathMod.resolve(__dirname, '../WorkspaceSettingsPage.css'),
+        'utf8',
+      );
+      const wfCss = fs.readFileSync(
+        pathMod.resolve(__dirname, '../../workflows/workflows.css'),
+        'utf8',
+      );
+      const sbCss = fs.readFileSync(
+        pathMod.resolve(__dirname, '../../../app/Sidebar.css'),
+        'utf8',
+      );
+
+      // 1. Hover specificity & instant underline (no transition: all on .kb-settings-tab)
+      expect(projCss).toContain('transition: color 0.12s ease;');
+      expect(projCss).toContain('.kb-settings-tab:not(.kb-settings-tab-active):hover');
+      expect(projCss).toContain('.kb-settings-tab.kb-settings-tab-active');
+      expect(projCss).toContain('.kb-settings-group-btn:not(.kb-settings-group-btn-active):hover');
+      expect(projCss).toContain('.kb-settings-group-btn.kb-settings-group-btn-active');
+
+      // 2. Dark & System-Dark (prefers-color-scheme: dark) contrast parity
+      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-tab.kb-settings-tab-active');
+      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-group-btn.kb-settings-group-btn-active');
+      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-card');
+      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-btn-secondary');
+      expect(wsCss).toContain(':root:not([data-theme="light"]) .kb-preset-pill');
+      expect(wsCss).toContain(':root:not([data-theme="light"]) .kb-link-btn');
+      expect(wfCss).toContain(':root:not([data-theme="light"]) .workflow-btn-secondary');
+      expect(sbCss).toContain(':root:not([data-theme="light"]) .kb-sidebar-nav-item[aria-current="page"]');
+
+      // 3. Mobile 390x844 single-row 3-group grid & horizontal tab scroll
+      expect(projCss).toContain('padding: var(--space-3, 12px) var(--space-1, 4px);');
+      expect(projCss).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
+      expect(projCss).toContain('scroll-padding-inline: 12px;');
+    });
   });
 });

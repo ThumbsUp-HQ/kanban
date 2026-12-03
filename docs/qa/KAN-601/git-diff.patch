@@ -278,10 +278,45 @@ index 92df22d4..74c762f4 100644
    }
    if (pathname.includes('/settings/profile')) {
 diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
-index d6729ca5..621950be 100644
+index d6729ca5..88d827dd 100644
 --- a/kanban/web/src/app/Sidebar.css
 +++ b/kanban/web/src/app/Sidebar.css
-@@ -500,35 +500,24 @@
+@@ -420,17 +420,32 @@
+   transition: background 80ms ease, color 80ms ease;
+ }
+ 
+-.kb-sidebar-nav-item:hover {
++.kb-sidebar-nav-item:not([aria-current="page"]):hover {
+   background: var(--bg-hover, #f1f3f5);
+   color: var(--fg-primary, #111827);
+ }
+ 
+-.kb-sidebar-nav-item[aria-current="page"] {
++.kb-sidebar-nav-item[aria-current="page"],
++.kb-sidebar-nav-item.active {
+   background: var(--bg-hover, #f1f3f5);
+   color: var(--fg-primary, #111827);
+   font-weight: 600;
+ }
+ 
++[data-theme="dark"] .kb-sidebar-nav-item[aria-current="page"],
++[data-theme="dark"] .kb-sidebar-nav-item.active {
++  background: var(--bg-hover, #262b35);
++  color: var(--fg-primary, #f9fafb);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-sidebar-nav-item[aria-current="page"],
++  :root:not([data-theme="light"]) .kb-sidebar-nav-item.active {
++    background: var(--bg-hover, #262b35);
++    color: var(--fg-primary, #f9fafb);
++  }
++}
++
+ .kb-sidebar-access-btn {
+   font-family: inherit;
+ }
+@@ -500,35 +515,24 @@
  /* Pinned Bottom Footer */
  .kb-sidebar-footer {
    flex-shrink: 0;
@@ -326,7 +361,7 @@ index d6729ca5..621950be 100644
  }
  
  /* Scrim for Mobile Overlay */
-@@ -578,7 +567,7 @@
+@@ -578,7 +582,7 @@
    .kb-sidebar-project-link,
    .kb-sidebar-nav-item,
    .kb-project-expand-row,
@@ -1905,10 +1940,25 @@ index d221f8e6..e115b88d 100644
 +  });
  });
 diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
-index 37750445..ebc6fb0d 100644
+index 37750445..ba06408b 100644
 --- a/kanban/web/src/features/custom-fields/custom-fields.css
 +++ b/kanban/web/src/features/custom-fields/custom-fields.css
-@@ -394,6 +394,12 @@
+@@ -371,6 +371,14 @@
+   border-color: rgba(249, 115, 22, 0.35);
+ }
+ 
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .custom-field-severity--high {
++    background-color: rgba(194, 65, 12, 0.25);
++    color: #fdba74;
++    border-color: rgba(249, 115, 22, 0.35);
++  }
++}
++
+ .custom-field-severity--critical {
+   background-color: var(--bg-danger-subtle, var(--danger-bg, #ffe4e6));
+   color: var(--text-danger, var(--danger-fg, #881337));
+@@ -394,6 +402,12 @@
    overflow: hidden;
  }
  
@@ -1921,6 +1971,20 @@ index 37750445..ebc6fb0d 100644
  .custom-fields-editor-sidebar {
    width: 260px;
    flex: 0 0 260px;
+@@ -475,6 +489,13 @@
+   border-color: var(--border-accent-subtle, rgba(96, 165, 250, 0.4));
+ }
+ 
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .custom-fields-def-item--selected {
++    background-color: var(--bg-surface-selected, rgba(37, 99, 235, 0.25));
++    border-color: var(--border-accent-subtle, rgba(96, 165, 250, 0.4));
++  }
++}
++
+ .custom-fields-def-item__title {
+   font-size: 13px;
+   font-weight: 500;
 diff --git a/kanban/web/src/features/rbac/RbacPolicyBuilder.css b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
 index a4adf3aa..53f1e178 100644
 --- a/kanban/web/src/features/rbac/RbacPolicyBuilder.css
@@ -2081,7 +2145,7 @@ index 666b0a77..e2061c76 100644
        {/* MCP Keys Table Section */}
        <section className="kb-mcp-studio-section" data-testid="mcp-keys-section">
 diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
-index 3bff9366..2cd472ff 100644
+index 3bff9366..525529da 100644
 --- a/kanban/web/src/features/settings/ProjectSettingsPage.css
 +++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
 @@ -84,6 +84,74 @@
@@ -2112,11 +2176,11 @@ index 3bff9366..2cd472ff 100644
 +  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 +}
 +
-+.kb-settings-group-btn:hover {
++.kb-settings-group-btn:not(.kb-settings-group-btn-active):hover {
 +  color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
 +}
 +
-+.kb-settings-group-btn-active {
++.kb-settings-group-btn.kb-settings-group-btn-active {
 +  background: var(--surface-card, var(--kb-color-bg-surface, #ffffff));
 +  color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
 +  border-color: var(--kb-color-border-subtle, var(--border-color, #cbd5e1));
@@ -2128,7 +2192,7 @@ index 3bff9366..2cd472ff 100644
 +  border-color: var(--border-subtle, #2d333f);
 +}
 +
-+[data-theme="dark"] .kb-settings-group-btn-active {
++[data-theme="dark"] .kb-settings-group-btn.kb-settings-group-btn-active {
 +  background: var(--surface-card, #151820);
 +  color: #f8fafc;
 +  border-color: #3f4756;
@@ -2140,7 +2204,7 @@ index 3bff9366..2cd472ff 100644
 +    border-color: var(--border-subtle, #2d333f);
 +  }
 +
-+  :root:not([data-theme="light"]) .kb-settings-group-btn-active {
++  :root:not([data-theme="light"]) .kb-settings-group-btn.kb-settings-group-btn-active {
 +    background: var(--surface-card, #151820);
 +    color: #f8fafc;
 +    border-color: #3f4756;
@@ -2159,7 +2223,42 @@ index 3bff9366..2cd472ff 100644
  .kb-settings-tabs {
    display: flex;
    gap: 0.5rem;
-@@ -128,11 +196,77 @@
+@@ -104,35 +172,129 @@
+   text-decoration: none;
+   display: inline-flex;
+   align-items: center;
+-  transition: all 0.2s ease;
++  transition: color 0.12s ease;
+ }
+ 
+-.kb-settings-tab:hover {
++.kb-settings-tab:not(.kb-settings-tab-active):hover {
+   color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
+ }
+ 
+-.kb-settings-tab-active {
++.kb-settings-tab.kb-settings-tab-active {
+   color: var(--brand-primary, #2563eb);
+   border-bottom-color: var(--brand-primary, #2563eb);
+   font-weight: 600;
+ }
+ 
+-[data-theme="dark"] .kb-settings-tab-active {
++[data-theme="dark"] .kb-settings-tab.kb-settings-tab-active {
+   color: #60a5fa;
+   border-bottom-color: #60a5fa;
+ }
+ 
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-settings-tab.kb-settings-tab-active {
++    color: #60a5fa;
++    border-bottom-color: #60a5fa;
++  }
++}
++
+ .kb-settings-panel {
+   background: var(--kb-color-bg-surface, var(--bg-surface, #ffffff));
+   color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
    border-radius: 8px;
  }
  
@@ -2199,6 +2298,13 @@ index 3bff9366..2cd472ff 100644
 +  border-color: var(--border-subtle, #2d333f);
 +}
 +
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-settings-card {
++    background: var(--surface-card, #151820);
++    border-color: var(--border-subtle, #2d333f);
++  }
++}
++
 +.kb-general-identity-grid {
 +  display: grid;
 +  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
@@ -2220,24 +2326,109 @@ index 3bff9366..2cd472ff 100644
 +}
 +
 +@media (max-width: 767px) {
++  .kb-settings-container {
++    padding: var(--space-3, 12px) var(--space-1, 4px);
++    box-sizing: border-box;
++    width: 100%;
++    max-width: 100%;
++  }
++
++  .kb-settings-card {
++    padding: 1rem;
++  }
++
 +  .kb-general-identity-grid {
 +    grid-template-columns: 1fr;
 +  }
 +
 +  .kb-settings-group-bar {
-+    display: flex;
++    display: grid;
++    grid-template-columns: repeat(3, minmax(0, 1fr));
 +    width: 100%;
 +    box-sizing: border-box;
 +  }
 +
 +  .kb-settings-group-btn {
-+    flex: 1 1 auto;
++    justify-content: center;
++    padding: 0.45rem 0.5rem;
++    font-size: 0.8125rem;
 +    min-height: var(--tap-min, 44px);
 +    text-align: center;
 +  }
  }
  
  .kb-form-group {
+@@ -602,6 +764,7 @@
+     -webkit-overflow-scrolling: touch;
+     overscroll-behavior-x: contain;
+     scrollbar-width: thin;
++    scroll-padding-inline: 12px;
+     padding-bottom: var(--space-1, 4px);
+     margin-bottom: var(--space-4, 16px);
+     gap: var(--space-2, 8px);
+@@ -721,7 +884,7 @@
+ 
+ @media (max-width: 640px) {
+   .kb-settings-container {
+-    padding: 1.5rem 1rem;
++    padding: var(--space-3, 12px) var(--space-1, 4px);
+     box-sizing: border-box;
+     width: 100%;
+     max-width: 100%;
+@@ -1454,6 +1617,26 @@
+   color: #f9fafb !important;
+ }
+ 
++[data-theme="dark"] .kb-btn-secondary {
++  background-color: #1f232b;
++  color: #f8fafc;
++  border-color: #3f4756;
++}
++
++[data-theme="dark"] .kb-btn-secondary:hover:not(:disabled) {
++  background-color: #262b35;
++  border-color: #4b5563;
++}
++
++[data-theme="dark"] .kb-wip-pill {
++  background-color: #1f232b;
++  color: #e2e8f0;
++}
++
++[data-theme="dark"] .kb-group-item-active {
++  border-color: #60a5fa;
++}
++
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) .kb-input,
+   :root:not([data-theme="light"]) .kb-textarea,
+@@ -1512,6 +1695,26 @@
+     border-color: #3f4756 !important;
+     color: #f9fafb !important;
+   }
++
++  :root:not([data-theme="light"]) .kb-btn-secondary {
++    background-color: #1f232b;
++    color: #f8fafc;
++    border-color: #3f4756;
++  }
++
++  :root:not([data-theme="light"]) .kb-btn-secondary:hover:not(:disabled) {
++    background-color: #262b35;
++    border-color: #4b5563;
++  }
++
++  :root:not([data-theme="light"]) .kb-wip-pill {
++    background-color: #1f232b;
++    color: #e2e8f0;
++  }
++
++  :root:not([data-theme="light"]) .kb-group-item-active {
++    border-color: #60a5fa;
++  }
+ }
+ 
+ .kb-settings-icon-section {
 diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
 index cbd4aa42..3289116d 100644
 --- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
@@ -3072,10 +3263,58 @@ index cbd4aa42..3289116d 100644
                <AgentStudioPage projectId={project?.id} />
              </div>
 diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.css b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
-index 1673f3cc..fdb87c40 100644
+index 1673f3cc..3863e880 100644
 --- a/kanban/web/src/features/settings/WorkspaceSettingsPage.css
 +++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
-@@ -300,4 +300,99 @@
+@@ -296,8 +296,147 @@
+   color: #60a5fa;
+ }
+ 
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-readable-duration {
++    background: #1e293b;
++    color: #94a3b8;
++    border-color: #334155;
++  }
++
++  :root:not([data-theme="light"]) .kb-preset-pill {
++    background: #16181d;
++    color: #f1f5f9;
++    border-color: #334155;
++  }
++
++  :root:not([data-theme="light"]) .kb-preset-pill:hover {
++    background: #1f232b;
++    border-color: #60a5fa;
++  }
++
++  :root:not([data-theme="light"]) .kb-preset-pill-active {
++    background: #2563eb;
++    color: #ffffff;
++    border-color: #3b82f6;
++  }
++
++  :root:not([data-theme="light"]) .kb-webhook-restrictions-card {
++    background: #1e293b;
++    border-color: #334155;
++    color: #f1f5f9;
++  }
++
++  :root:not([data-theme="light"]) .kb-webhook-restrictions-card .kb-card-title {
++    color: #f1f5f9;
++  }
++
++  :root:not([data-theme="light"]) .kb-webhook-restrictions-card p,
++  :root:not([data-theme="light"]) .kb-webhook-restrictions-card .kb-help-text {
++    color: #cbd5e1;
++  }
++
++  :root:not([data-theme="light"]) .kb-link-btn {
++    color: #60a5fa;
++  }
++}
++
+ .kb-group-cycle-badge {
    margin-left: var(--space-2, 8px);
  }
  
@@ -3433,7 +3672,7 @@ index 7821dc8a..e1623a2b 100644
      u1();
  
 diff --git a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
-index 01ce5cf4..6f42888d 100644
+index 01ce5cf4..1a2aaa47 100644
 --- a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
 +++ b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
 @@ -7,10 +7,13 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
@@ -3812,7 +4051,7 @@ index 01ce5cf4..6f42888d 100644
  
        // Direct unit coverage for parseOptionalWipLimit & computeNextSortOrder edge cases
        expect(parseOptionalWipLimit('')).toBeNull();
-@@ -4390,4 +4461,150 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -4390,4 +4461,193 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
        expect(computeNextSortOrder([{ sort_order: Number.NaN }, { sort_order: -5 }, { sort_order: 20 }])).toBe(30);
      });
    });
@@ -3960,6 +4199,49 @@ index 01ce5cf4..6f42888d 100644
 +      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-5m'));
 +      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-10m'));
 +      fireEvent.click(screen.getByTestId('project-gate-timeout-clear-btn'));
++    });
++
++    it('enforces hover specificity, instant tab underline, system-dark parity, and mobile 3-column group bar in CSS', async () => {
++      const fs = await import('node:fs');
++      const pathMod = await import('node:path');
++      const projCss = fs.readFileSync(
++        pathMod.resolve(__dirname, '../ProjectSettingsPage.css'),
++        'utf8',
++      );
++      const wsCss = fs.readFileSync(
++        pathMod.resolve(__dirname, '../WorkspaceSettingsPage.css'),
++        'utf8',
++      );
++      const wfCss = fs.readFileSync(
++        pathMod.resolve(__dirname, '../../workflows/workflows.css'),
++        'utf8',
++      );
++      const sbCss = fs.readFileSync(
++        pathMod.resolve(__dirname, '../../../app/Sidebar.css'),
++        'utf8',
++      );
++
++      // 1. Hover specificity & instant underline (no transition: all on .kb-settings-tab)
++      expect(projCss).toContain('transition: color 0.12s ease;');
++      expect(projCss).toContain('.kb-settings-tab:not(.kb-settings-tab-active):hover');
++      expect(projCss).toContain('.kb-settings-tab.kb-settings-tab-active');
++      expect(projCss).toContain('.kb-settings-group-btn:not(.kb-settings-group-btn-active):hover');
++      expect(projCss).toContain('.kb-settings-group-btn.kb-settings-group-btn-active');
++
++      // 2. Dark & System-Dark (prefers-color-scheme: dark) contrast parity
++      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-tab.kb-settings-tab-active');
++      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-group-btn.kb-settings-group-btn-active');
++      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-card');
++      expect(projCss).toContain(':root:not([data-theme="light"]) .kb-btn-secondary');
++      expect(wsCss).toContain(':root:not([data-theme="light"]) .kb-preset-pill');
++      expect(wsCss).toContain(':root:not([data-theme="light"]) .kb-link-btn');
++      expect(wfCss).toContain(':root:not([data-theme="light"]) .workflow-btn-secondary');
++      expect(sbCss).toContain(':root:not([data-theme="light"]) .kb-sidebar-nav-item[aria-current="page"]');
++
++      // 3. Mobile 390x844 single-row 3-group grid & horizontal tab scroll
++      expect(projCss).toContain('padding: var(--space-3, 12px) var(--space-1, 4px);');
++      expect(projCss).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
++      expect(projCss).toContain('scroll-padding-inline: 12px;');
 +    });
 +  });
  });
@@ -4362,7 +4644,7 @@ index 3d3cc977..e22de695 100644
    });
  });
 diff --git a/kanban/web/src/features/workflows/workflows.css b/kanban/web/src/features/workflows/workflows.css
-index 5324595d..87e64f49 100644
+index 5324595d..f1773c4b 100644
 --- a/kanban/web/src/features/workflows/workflows.css
 +++ b/kanban/web/src/features/workflows/workflows.css
 @@ -16,6 +16,12 @@
@@ -4378,6 +4660,46 @@ index 5324595d..87e64f49 100644
  /* Header */
  .workflow-studio-header {
    display: flex;
+@@ -90,15 +96,37 @@
+ }
+ 
+ .workflow-btn-secondary {
+-  background-color: var(--bg-surface);
++  background-color: var(--bg-secondary, var(--bg-surface));
+   color: var(--fg-primary);
+   border-color: var(--border-strong);
+ }
+ 
+-.workflow-btn-secondary:hover {
++.workflow-btn-secondary:hover:not(:disabled) {
+   background-color: var(--bg-hover);
+ }
+ 
++[data-theme="dark"] .workflow-btn-secondary {
++  background-color: var(--bg-secondary, #1f232b);
++  color: var(--fg-primary, #f9fafb);
++  border-color: var(--border-strong, #4b5563);
++}
++
++[data-theme="dark"] .workflow-btn-secondary:hover:not(:disabled) {
++  background-color: var(--bg-hover, #262b35);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .workflow-btn-secondary {
++    background-color: var(--bg-secondary, #1f232b);
++    color: var(--fg-primary, #f9fafb);
++    border-color: var(--border-strong, #4b5563);
++  }
++
++  :root:not([data-theme="light"]) .workflow-btn-secondary:hover:not(:disabled) {
++    background-color: var(--bg-hover, #262b35);
++  }
++}
++
+ .workflow-btn-danger {
+   background-color: var(--danger-bg);
+   color: var(--danger-fg);
 diff --git a/kanban/workflows/builtins.py b/kanban/workflows/builtins.py
 index 06630e91..793053dd 100644
 --- a/kanban/workflows/builtins.py

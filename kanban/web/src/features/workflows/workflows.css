@@ -96,13 +96,35 @@
 }
 
 .workflow-btn-secondary {
-  background-color: var(--bg-surface);
+  background-color: var(--bg-secondary, var(--bg-surface));
   color: var(--fg-primary);
   border-color: var(--border-strong);
 }
 
-.workflow-btn-secondary:hover {
+.workflow-btn-secondary:hover:not(:disabled) {
   background-color: var(--bg-hover);
+}
+
+[data-theme="dark"] .workflow-btn-secondary {
+  background-color: var(--bg-secondary, #1f232b);
+  color: var(--fg-primary, #f9fafb);
+  border-color: var(--border-strong, #4b5563);
+}
+
+[data-theme="dark"] .workflow-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-hover, #262b35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .workflow-btn-secondary {
+    background-color: var(--bg-secondary, #1f232b);
+    color: var(--fg-primary, #f9fafb);
+    border-color: var(--border-strong, #4b5563);
+  }
+
+  :root:not([data-theme="light"]) .workflow-btn-secondary:hover:not(:disabled) {
+    background-color: var(--bg-hover, #262b35);
+  }
 }
 
 .workflow-btn-danger {
