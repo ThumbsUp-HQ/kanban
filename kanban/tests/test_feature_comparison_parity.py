@@ -167,7 +167,7 @@ def test_codebase_metrics_parity() -> None:
     sql_up_files = list((ROOT_DIR / "database" / "migrations" / "sql").glob("*.up.sql"))
     versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
     alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
-    assert len(sql_up_files) >= 95, f"Expected >=95 SQL up files, got {len(sql_up_files)}"
+    assert len(sql_up_files) >= 96, f"Expected >=96 SQL up files, got {len(sql_up_files)}"
     assert len(alembic_files) == len(sql_up_files), (
         f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
     )
@@ -183,15 +183,15 @@ def test_codebase_metrics_parity() -> None:
     )
     schemas_count = len(openapi.get("components", {}).get("schemas", {}))
 
-    assert paths_count == 307
-    assert ops_count == 412
+    assert paths_count == 309
+    assert ops_count == 414
     assert schemas_count == 411
 
     readme_text = README_PATH.read_text(encoding="utf-8")
     assert "97 SQLAlchemy 2.0 models" in readme_text
-    assert "95 Alembic single-head migrations" in readme_text
-    assert "307" in readme_text
-    assert "412" in readme_text
+    assert "96 Alembic single-head migrations" in readme_text
+    assert "309" in readme_text
+    assert "414" in readme_text
     assert "411" in readme_text
 
 
