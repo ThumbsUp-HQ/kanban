@@ -1325,10 +1325,10 @@ index 116cf976..808053ce 100644
      unmountWsAdmin();
  
 diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
-index 7c88678c..deaeb90b 100644
+index 7c88678c..22f62ed5 100644
 --- a/kanban/web/src/app/routes.test.tsx
 +++ b/kanban/web/src/app/routes.test.tsx
-@@ -21,12 +21,17 @@ import {
+@@ -21,12 +21,18 @@ import {
    DraftsWorkspaceRouteGuard,
    NotFoundView,
    ProjectMcpRedirect,
@@ -1339,6 +1339,7 @@ index 7c88678c..deaeb90b 100644
 +  AdminAgentsRedirect,
 +  WorkspaceAiRedirect,
    ProjectRouteContext,
++  ProjectRouteContainer,
    ProjectOverviewRoute,
    ProjectIssuesRoute,
    FullScreenIssueRoute,
@@ -1346,7 +1347,7 @@ index 7c88678c..deaeb90b 100644
  } from './routes';
  import { saveDraft } from '../features/drafts/draftsStore';
  import { ThemeProvider } from '../theme/ThemeProvider';
-@@ -75,8 +80,9 @@ describe('routes and AppShell integration', () => {
+@@ -75,8 +81,9 @@ describe('routes and AppShell integration', () => {
      expect(screen.getByRole('link', { name: /Cycles/ })).toBeDefined();
      expect(screen.getByRole('link', { name: /Modules/ })).toBeDefined();
      expect(screen.queryByRole('link', { name: /Views/ })).toBeNull();
@@ -1358,7 +1359,7 @@ index 7c88678c..deaeb90b 100644
  
      // Breadcrumb
      expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeDefined();
-@@ -1770,6 +1776,12 @@ describe('IssuesWorkspaceRoute', () => {
+@@ -1770,6 +1777,12 @@ describe('IssuesWorkspaceRoute', () => {
          expect(screen.queryByTestId('edit-cycle-modal')).toBeNull();
        });
  
@@ -1371,7 +1372,7 @@ index 7c88678c..deaeb90b 100644
        // Open and cancel complete cycle
        fireEvent.click(screen.getByTestId('complete-cycle-btn-c-cancel'));
        expect(screen.getByTestId('complete-cycle-modal')).toBeDefined();
-@@ -2054,13 +2066,61 @@ describe('IssuesWorkspaceRoute', () => {
+@@ -2054,13 +2067,61 @@ describe('IssuesWorkspaceRoute', () => {
        );
        u3();
  
@@ -1435,7 +1436,7 @@ index 7c88678c..deaeb90b 100644
  
        // 5. Workspace switcher event listener while WorkspaceHomeView is mounted
        const qcHome = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-@@ -2288,6 +2348,108 @@ describe('IssuesWorkspaceRoute', () => {
+@@ -2288,6 +2349,236 @@ describe('IssuesWorkspaceRoute', () => {
          expect(screen.getByTestId('project-overview-page')).toBeDefined();
        });
        uWsStickies();
@@ -1541,6 +1542,134 @@ index 7c88678c..deaeb90b 100644
 +      );
 +      expect(screen.getByTestId('not-found-path')).toBeDefined();
 +      uRes4();
++
++      // 13. KAN-601 per-file >=95% branch coverage: DevStoryRoute /__dev/entity, ProjectRouteContainer without projectKey,
++      // WorkspaceHomeView custom-role server admin & empty primaryKey guard, and Cycles/Modules non-Error fallback arms
++      const routerEntity = createAppRouter(['/__dev/entity']);
++      const { unmount: uEntity } = render(
++        <QueryClientProvider client={qcResolve}>
++          <ThemeProvider>
++            <RouterProvider router={routerEntity} />
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++      expect(screen.queryByTestId('not-found-view')).toBeNull();
++      uEntity();
++
++      const { unmount: uBareContainer } = render(
++        <QueryClientProvider client={qcResolve}>
++          <MemoryRouter initialEntries={['/']}>
++            <ProjectRouteContainer />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      expect(screen.getByTestId('not-found-view')).toBeDefined();
++      uBareContainer();
++
++      const qcHomeCustom = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      qcHomeCustom.setQueryData(qk.me(), {
++        workspace_role: 'CUSTOM_AUDITOR',
++        is_workspace_admin: false,
++        is_server_admin: true,
++      });
++      fetchSpy.mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
++        if (url.includes('/api/v1/projects')) {
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                items: [
++                  {
++                    identifier: '',
++                    name: 'Unkeyed Project',
++                    capabilities: ['VIEW'],
++                    is_project_admin: true,
++                  },
++                ],
++              }),
++              { status: 200, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(
++          new Response(JSON.stringify({ authenticated: true }), {
++            status: 200,
++            headers: { 'Content-Type': 'application/json' },
++          }),
++        );
++      });
++      const { unmount: uHomeCustom } = render(
++        <QueryClientProvider client={qcHomeCustom}>
++          <MemoryRouter initialEntries={['/']}>
++            <WorkspaceHomeView />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      const newIssueBtn = await screen.findByTestId('home-create-issue-btn');
++      fireEvent.click(newIssueBtn);
++      expect(screen.getByTestId('home-create-project-btn')).toBeDefined();
++      uHomeCustom();
++
++      // ProjectCyclesView empty edit submit & non-Error rejection branches
++      const qcCyclesBranches = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      vi.spyOn(client, 'apiFetch').mockImplementation((method, path) => {
++        const m = method.toUpperCase();
++        if (m === 'GET' && path.includes('/cycles')) {
++          return Promise.resolve([
++            { id: 'cyc-b1', name: 'Sprint B1', status: 'in_progress', start_date: null, end_date: null },
++          ]);
++        }
++        if (m === 'POST' && path.includes('/complete')) {
++          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++          return Promise.reject('non-error-complete-fail');
++        }
++        if (m === 'PATCH') {
++          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++          return Promise.reject('non-error-patch-fail');
++        }
++        if (m === 'DELETE') {
++          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++          return Promise.reject('non-error-delete-fail');
++        }
++        return Promise.resolve({});
++      });
++      const { unmount: uCyclesBranches } = render(
++        <QueryClientProvider client={qcCyclesBranches}>
++          <ProjectRouteContext.Provider
++            value={{
++              projectKey: 'KAN',
++              projectName: 'Kanban',
++              modulesEnabled: true,
++              projectLoaded: true,
++              capabilities: ['EDIT', 'ADMIN'],
++              isProjectAdmin: true,
++            }}
++          >
++            <MemoryRouter initialEntries={['/projects/KAN/cycles']}>
++              <ProjectCyclesView />
++            </MemoryRouter>
++          </ProjectRouteContext.Provider>
++        </QueryClientProvider>,
++      );
++      expect(await screen.findByText('Sprint B1')).toBeDefined();
++      fireEvent.click(screen.getByTestId('edit-cycle-btn-cyc-b1'));
++      const cycleEditInput = screen.getByTestId('edit-cycle-name-input');
++      const cycleEditForm = cycleEditInput.closest('form');
++      fireEvent.change(cycleEditInput, { target: { value: '   ' } });
++      if (cycleEditForm) fireEvent.submit(cycleEditForm);
++      fireEvent.change(cycleEditInput, { target: { value: 'Sprint B1 Edited' } });
++      if (cycleEditForm) fireEvent.submit(cycleEditForm);
++      expect(await screen.findByText('Failed to update cycle')).toBeDefined();
++      fireEvent.click(screen.getByTestId('cancel-edit-cycle-btn'));
++      fireEvent.click(screen.getByTestId('complete-cycle-btn-cyc-b1'));
++      const completeModalBtn = screen.getByTestId('confirm-complete-cycle-btn');
++      const completeForm = completeModalBtn.closest('form');
++      if (completeForm) fireEvent.submit(completeForm);
++      expect(await screen.findByText('Failed to complete cycle')).toBeDefined();
++      fireEvent.click(screen.getByTestId('cancel-complete-cycle-btn'));
++      fireEvent.click(screen.getByTestId('delete-cycle-btn-cyc-b1'));
++      expect(await screen.findByText('Failed to delete cycle')).toBeDefined();
++      uCyclesBranches();
      });
    });
  });
@@ -1940,7 +2069,7 @@ index d221f8e6..e115b88d 100644
 +  });
  });
 diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
-index 37750445..ba06408b 100644
+index 37750445..58e309db 100644
 --- a/kanban/web/src/features/custom-fields/custom-fields.css
 +++ b/kanban/web/src/features/custom-fields/custom-fields.css
 @@ -371,6 +371,14 @@
@@ -1985,6 +2114,23 @@ index 37750445..ba06408b 100644
  .custom-fields-def-item__title {
    font-size: 13px;
    font-weight: 500;
+@@ -1607,6 +1628,16 @@ pre.custom-field-test-logs,
+   margin-left: var(--space-1);
+ }
+ 
++[data-theme="dark"] .custom-field-callout-link {
++  color: #93c5fd;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .custom-field-callout-link {
++    color: #93c5fd;
++  }
++}
++
+ .custom-field-warning-banner {
+   display: flex;
+   align-items: flex-start;
 diff --git a/kanban/web/src/features/rbac/RbacPolicyBuilder.css b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
 index a4adf3aa..53f1e178 100644
 --- a/kanban/web/src/features/rbac/RbacPolicyBuilder.css
@@ -3672,10 +3818,10 @@ index 7821dc8a..e1623a2b 100644
      u1();
  
 diff --git a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
-index 01ce5cf4..1a2aaa47 100644
+index 01ce5cf4..914980a7 100644
 --- a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
 +++ b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
-@@ -7,10 +7,13 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
+@@ -7,14 +7,18 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
  import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
  import { MemoryRouter } from 'react-router';
  import {
@@ -3689,7 +3835,12 @@ index 01ce5cf4..1a2aaa47 100644
    type WorkflowStateItem,
  } from '../ProjectSettingsPage';
  import * as clientModule from '../../../api/client';
-@@ -84,33 +87,34 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+ import { ApiProblem } from '../../../api/problem';
++import { ensureSessionCsrfToken } from '../../auth/useSessionGuard';
+ 
+ let csrfToggle = false;
+ vi.mock('../../auth/useSessionGuard', () => ({
+@@ -84,33 +88,34 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      expect(await screen.findByTestId('project-settings-page')).toBeDefined();
      expect(screen.getByRole('heading', { level: 1 })).toBeDefined();
  
@@ -3741,7 +3892,7 @@ index 01ce5cf4..1a2aaa47 100644
      fireEvent.click(dangerTab);
      expect(screen.getByText('Move Project to Trash')).toBeDefined();
      expect(screen.getByTestId('request-delete-btn')).toBeDefined();
-@@ -120,6 +124,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -120,6 +125,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      expect(aiAgentsTab).toBeDefined();
      fireEvent.click(aiAgentsTab);
      expect(await screen.findByTestId('project-ai-agents-section')).toBeDefined();
@@ -3749,7 +3900,7 @@ index 01ce5cf4..1a2aaa47 100644
      expect(screen.getByTestId('ai-studio-page')).toBeDefined();
      expect(screen.getByTestId('agent-studio-page')).toBeDefined();
    });
-@@ -177,6 +182,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -177,6 +183,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      renderComponent('KAN');
  
      // Switch to members tab
@@ -3757,7 +3908,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -290,6 +296,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -290,6 +297,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3765,7 +3916,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -342,6 +349,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -342,6 +350,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      renderComponent('KAN');
  
      // Switch to Danger Zone
@@ -3773,7 +3924,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = await screen.findByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -493,6 +501,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -493,6 +502,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3781,7 +3932,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -550,6 +559,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -550,6 +560,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3789,7 +3940,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = await screen.findByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -633,6 +643,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -633,6 +644,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      });
  
      // Switch to Members tab
@@ -3797,7 +3948,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = screen.getByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -659,6 +670,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -659,6 +671,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      });
  
      // Switch to Danger tab and test string request error
@@ -3805,7 +3956,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = screen.getByTestId('tab-danger');
      fireEvent.click(dangerTab);
      const requestBtn = await screen.findByTestId('request-delete-btn');
-@@ -740,6 +752,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -740,6 +753,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
        </MemoryRouter>,
      );
  
@@ -3813,7 +3964,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -755,6 +768,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -755,6 +769,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      });
  
      // Switch to danger tab, request deletion, then execute with empty message rejection
@@ -3821,7 +3972,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = screen.getByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -798,6 +812,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -798,6 +813,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      renderComponent('KAN');
  
      // 1. Members tab -> inspect effective access
@@ -3829,7 +3980,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -806,6 +821,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -806,6 +822,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      expect(accessEventSpy).toHaveBeenCalled();
  
      // 2. Danger tab -> request delete error
@@ -3837,7 +3988,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = screen.getByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -857,6 +873,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -857,6 +874,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3845,7 +3996,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = await screen.findByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -1283,6 +1300,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -1283,6 +1301,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3853,7 +4004,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -1475,6 +1493,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -1475,6 +1494,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3861,7 +4012,7 @@ index 01ce5cf4..1a2aaa47 100644
      const trashTab = await screen.findByTestId('tab-trash');
      fireEvent.click(trashTab);
  
-@@ -1669,6 +1688,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -1669,6 +1689,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      });
  
      // 4. Trash restore error
@@ -3869,7 +4020,7 @@ index 01ce5cf4..1a2aaa47 100644
      const trashTab = screen.getByTestId('tab-trash');
      fireEvent.click(trashTab);
  
-@@ -1731,6 +1751,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -1731,6 +1752,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      renderComponent('KAN');
  
@@ -3877,7 +4028,7 @@ index 01ce5cf4..1a2aaa47 100644
      const trashTab = await screen.findByTestId('tab-trash');
      fireEvent.click(trashTab);
  
-@@ -1879,6 +1900,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -1879,6 +1901,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      expect(screen.getByText('No Color Label')).toBeDefined();
  
      // 5. Members Tab: empty submit guard, member with no id
@@ -3885,7 +4036,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = screen.getByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -1895,6 +1917,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -1895,6 +1918,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      fireEvent.mouseDown(dropdown);
  
      // 6. Trash Tab: empty trash state
@@ -3893,7 +4044,7 @@ index 01ce5cf4..1a2aaa47 100644
      const trashTab = screen.getByTestId('tab-trash');
      fireEvent.click(trashTab);
  
-@@ -2049,6 +2072,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2049,6 +2073,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      });
  
      // 4. Trash restore fallback error
@@ -3901,7 +4052,7 @@ index 01ce5cf4..1a2aaa47 100644
      const trashTab = screen.getByTestId('tab-trash');
      fireEvent.click(trashTab);
  
-@@ -2095,6 +2119,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2095,6 +2120,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      renderComponent('KAN');
      expect(await screen.findByTestId('project-settings-page')).toBeDefined();
  
@@ -3909,7 +4060,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = screen.getByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -2168,6 +2193,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2168,6 +2194,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      expect(await screen.findByTestId('project-settings-page')).toBeDefined();
  
      // 1. Members tab: check member with null role and search with null display_name
@@ -3917,7 +4068,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = screen.getByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -2184,6 +2210,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2184,6 +2211,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      expect(screen.getByTestId('principal-option-p-null-name')).toBeDefined();
  
      // 2. Trash tab: filter trashed item with null kind
@@ -3925,7 +4076,7 @@ index 01ce5cf4..1a2aaa47 100644
      const trashTab = screen.getByTestId('tab-trash');
      fireEvent.click(trashTab);
  
-@@ -2255,6 +2282,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2255,6 +2283,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      const { container } = renderComponent('KAN');
  
@@ -3933,7 +4084,7 @@ index 01ce5cf4..1a2aaa47 100644
      const membersTab = await screen.findByTestId('tab-members');
      fireEvent.click(membersTab);
  
-@@ -2374,6 +2402,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2374,6 +2403,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
  
      const { unmount } = renderComponent('KAN');
  
@@ -3941,7 +4092,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = await screen.findByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -2399,6 +2428,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -2399,6 +2429,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      mockProjectIsTrashed = true;
      renderComponent('KAN');
  
@@ -3949,7 +4100,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab2 = await screen.findByTestId('tab-danger');
      fireEvent.click(dangerTab2);
  
-@@ -3016,6 +3046,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -3016,6 +3047,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      renderComponent('KAN');
  
      // Test danger zone permanent purge guard when project is not trashed
@@ -3957,7 +4108,7 @@ index 01ce5cf4..1a2aaa47 100644
      const dangerTab = await screen.findByTestId('tab-danger');
      fireEvent.click(dangerTab);
  
-@@ -3031,6 +3062,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -3031,6 +3063,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
      ).toBeDefined();
  
      // Now test state delete modal error handling
@@ -3965,7 +4116,7 @@ index 01ce5cf4..1a2aaa47 100644
      const statesTab = screen.getByTestId('tab-states');
      fireEvent.click(statesTab);
  
-@@ -3639,9 +3671,11 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -3639,9 +3672,11 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
        expect(labelAdvSection.open).toBe(true);
        expect(screen.getByTestId('label-exclusive-group-input')).toBeDefined();
  
@@ -3978,7 +4129,7 @@ index 01ce5cf4..1a2aaa47 100644
      });
  
      it('renders normalized help hints and default values on project settings (KAN-394)', async () => {
-@@ -3754,6 +3788,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -3754,6 +3789,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
        });
  
        renderComponent('KAN');
@@ -3986,7 +4137,7 @@ index 01ce5cf4..1a2aaa47 100644
        fireEvent.click(await screen.findByTestId('tab-danger'));
        const deleteBtn = await screen.findByTestId('request-delete-btn');
        fireEvent.click(deleteBtn);
-@@ -3794,6 +3829,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -3794,6 +3830,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
        });
  
        renderComponent('KAN');
@@ -3994,7 +4145,7 @@ index 01ce5cf4..1a2aaa47 100644
        fireEvent.click(await screen.findByTestId('tab-danger'));
        const deleteBtn = await screen.findByTestId('request-delete-btn');
        fireEvent.click(deleteBtn);
-@@ -4195,6 +4231,41 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -4195,6 +4232,41 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
            expect(screen.getByText('Project icon reset to letters.')).toBeDefined();
          });
          expect(currentProj.icon_type).toBe('letters');
@@ -4036,7 +4187,7 @@ index 01ce5cf4..1a2aaa47 100644
        } finally {
          window.removeEventListener('kb:project-updated', eventHandler);
        }
-@@ -4375,10 +4446,10 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -4375,10 +4447,10 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
          wip_hard_limit: null,
        });
  
@@ -4051,7 +4202,7 @@ index 01ce5cf4..1a2aaa47 100644
  
        // Direct unit coverage for parseOptionalWipLimit & computeNextSortOrder edge cases
        expect(parseOptionalWipLimit('')).toBeNull();
-@@ -4390,4 +4461,193 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+@@ -4390,4 +4462,426 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
        expect(computeNextSortOrder([{ sort_order: Number.NaN }, { sort_order: -5 }, { sort_order: 20 }])).toBe(30);
      });
    });
@@ -4220,6 +4371,10 @@ index 01ce5cf4..1a2aaa47 100644
 +        pathMod.resolve(__dirname, '../../../app/Sidebar.css'),
 +        'utf8',
 +      );
++      const cfCss = fs.readFileSync(
++        pathMod.resolve(__dirname, '../../custom-fields/custom-fields.css'),
++        'utf8',
++      );
 +
 +      // 1. Hover specificity & instant underline (no transition: all on .kb-settings-tab)
 +      expect(projCss).toContain('transition: color 0.12s ease;');
@@ -4237,11 +4392,240 @@ index 01ce5cf4..1a2aaa47 100644
 +      expect(wsCss).toContain(':root:not([data-theme="light"]) .kb-link-btn');
 +      expect(wfCss).toContain(':root:not([data-theme="light"]) .workflow-btn-secondary');
 +      expect(sbCss).toContain(':root:not([data-theme="light"]) .kb-sidebar-nav-item[aria-current="page"]');
++      expect(cfCss).toContain('[data-theme="dark"] .custom-field-callout-link');
++      expect(cfCss).toContain(':root:not([data-theme="light"]) .custom-field-callout-link');
 +
 +      // 3. Mobile 390x844 single-row 3-group grid & horizontal tab scroll
 +      expect(projCss).toContain('padding: var(--space-3, 12px) var(--space-1, 4px);');
 +      expect(projCss).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
 +      expect(projCss).toContain('scroll-padding-inline: 12px;');
++    });
++
++    it('covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches', async () => {
++      // 1. Clear kb_csrf cookie and verify custom-fields tab writes kb_csrf cookie (line 420)
++      document.cookie = 'kb_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/';
++      document.cookie = '__Host-kb_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/';
++      vi.mocked(ensureSessionCsrfToken).mockResolvedValue('csrf-custom-fields-sync');
++
++      let nonAdminMode = true;
++      let rejectIconReset = false;
++      let reorderFailMode: 'detail' | 'title' | null = null;
++
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path) => {
++        await Promise.resolve();
++        const m = method.toUpperCase();
++        const url = path;
++
++        if (url.includes('/api/v1/auth/me')) {
++          return { id: 'u-1', aal_level: 1, is_server_admin: true, is_workspace_admin: true };
++        }
++        if (url.includes('/approved-wasm-modules') || url.includes('/custom-fields')) {
++          return [];
++        }
++        if (url.includes('/api/v1/projects/KAN/members') && m === 'GET') {
++          return [
++            {
++              id: 'mem-grp-1',
++              principal_id: 'grp-1',
++              principal_type: 'GROUP',
++              role: 'MEMBER',
++              display_name: 'SecOps Group',
++              handle: 'secops',
++              avatar_url: null,
++            },
++          ];
++        }
++        if (url.includes('/api/v1/projects/KAN/states') && m === 'GET') {
++          return [
++            { id: 'st-a', name: 'Backlog', group: 'backlog', color_hex: '#64748b', sort_order: 10, is_default: true },
++            { id: 'st-b', name: 'Active', group: 'started', color_hex: '#2563eb', sort_order: 20, is_default: false },
++          ];
++        }
++        if (url.includes('/api/v1/projects/KAN/states') && m === 'POST') {
++          return { id: 'st-zero', name: 'ZeroState', group: 'started', color_hex: '#2563eb', sort_order: 0, is_default: false };
++        }
++        if (url.includes('/api/v1/projects/KAN/states/') && m === 'PATCH') {
++          if (reorderFailMode === 'detail') {
++            throw new ApiProblem(409, {
++              title: 'Conflict',
++              code: 'CONFLICT',
++              detail: 'State reorder blocked by policy',
++            });
++          }
++          if (reorderFailMode === 'title') {
++            throw new ApiProblem(409, {
++              title: 'State reorder title error',
++              code: 'CONFLICT',
++            });
++          }
++          return { id: 'st-a', name: 'Backlog', group: 'backlog', color_hex: '#64748b', sort_order: 0, is_default: true };
++        }
++        if (url.includes('/api/v1/projects/KAN/priorities') && m === 'GET') {
++          return [
++            { id: 'pr-bare', slug: 'low', label: 'Low', emoji: null, color_hex: '', sort_order: 5, is_default: false },
++          ];
++        }
++        if (url.includes('/api/v1/projects/KAN/priorities') && m === 'POST') {
++          return { id: 'pr-zero', slug: 'p0', label: 'P0', emoji: null, color_hex: '#dc2626', sort_order: 0, is_default: false };
++        }
++        if (url.includes('/api/v1/projects/KAN/priorities/') && m === 'PATCH') {
++          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++          return Promise.reject({});
++        }
++        if (url.includes('/api/v1/projects/KAN/labels') && m === 'GET') {
++          return [{ id: 'lbl-1', name: 'security', color_hex: '#2563eb', exclusive_group: null }];
++        }
++        if (url.includes('/api/v1/projects/KAN/icon') && m === 'DELETE') {
++          if (rejectIconReset) {
++            throw new Error('Icon reset rejected');
++          }
++          return {
++            id: 'p-1',
++            identifier: 'KAN',
++            name: 'Kanban Platform',
++            icon_type: 'letters',
++            icon_emoji: null,
++            icon_url: null,
++            capabilities: ['PROJECT_ADMIN'],
++          };
++        }
++        if (url.includes('/api/v1/admin/destructive:request') && m === 'POST') {
++          return {
++            token_id: 'tok-docs',
++            confirm_phrase: 'DELETE KAN',
++            mode: 'trash',
++            expires_at: new Date(Date.now() + 60000).toISOString(),
++            blast_summary: {
++              issues_count: 3,
++              docs_count: 5,
++              stickies_count: 1,
++              modules_count: 2,
++            },
++          };
++        }
++        if (url.includes('/api/v1/projects/KAN') && m === 'PATCH') {
++          return {
++            id: 'p-1',
++            identifier: 'KAN',
++            name: 'Kanban Platform',
++            icon_type: 'emoji',
++            icon_emoji: '🚀',
++            icon_url: null,
++            capabilities: ['PROJECT_ADMIN'],
++          };
++        }
++        if (url.includes('/api/v1/projects/KAN') && m === 'GET') {
++          if (nonAdminMode) {
++            return {
++              id: 'p-1',
++              identifier: 'KAN',
++              name: 'Kanban Platform',
++              icon_type: 'image',
++              icon_url: '/api/v1/attachments/icon.png',
++              is_project_admin: false,
++              capabilities: ['VIEW'],
++            };
++          }
++          return {
++            id: 'p-1',
++            identifier: 'KAN',
++            name: 'Kanban Platform',
++            icon_type: 'image',
++            icon_url: '/api/v1/attachments/icon.png',
++            is_project_admin: false,
++            capabilities: ['PROJECT_ADMIN'],
++          };
++        }
++        return [];
++      });
++
++      // Render 1: Non-admin (canMutateProject() === false across all 3 arms) + custom-fields CSRF cookie write
++      const { unmount: uNonAdmin } = render(
++        <MemoryRouter initialEntries={['/projects/KAN/settings?tab=custom-fields']}>
++          <ProjectSettingsPage />
++        </MemoryRouter>,
++      );
++      expect(await screen.findByTestId('project-nonadmin-readonly-card')).toBeDefined();
++      await waitFor(() => {
++        expect(document.cookie).toContain('kb_csrf=csrf-custom-fields-sync');
++      });
++      uNonAdmin();
++      cleanup();
++
++      // Render 2: Standalone (no QueryClientProvider) with capabilities: ['PROJECT_ADMIN']
++      nonAdminMode = false;
++      rejectIconReset = true;
++      render(
++        <MemoryRouter initialEntries={['/projects/KAN/settings']}>
++          <ProjectSettingsPage />
++        </MemoryRouter>,
++      );
++      expect(await screen.findByDisplayValue('Kanban Platform')).toBeDefined();
++
++      // Icon reset throws non-AAL2 error (line 964) with CSRF header (line 951) -> surfaced in EntityIconPicker pictureError
++      fireEvent.click(screen.getByTestId('project-icon-picker-reset-letters-btn'));
++      expect(await screen.findByText('Icon reset rejected')).toBeDefined();
++
++      // Pick emoji & save general settings without outer QueryClientProvider (lines 802, 828)
++      fireEvent.click(screen.getByTestId('project-icon-picker-tab-emoji'));
++      fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
++      expect(await screen.findByText('Project icon updated successfully.')).toBeDefined();
++      fireEvent.click(screen.getByTestId('save-general-btn'));
++      expect(await screen.findByText('Project settings saved successfully.')).toBeDefined();
++
++      // States tab: create state with sortOrder '0' (line 478 & 992), edit state with sortOrder '0' (line 1177), and reorder ApiProblem errors (lines 1112-1114)
++      fireEvent.click(screen.getByTestId('tab-states'));
++      fireEvent.change(await screen.findByTestId('state-name-input'), { target: { value: 'ZeroState' } });
++      fireEvent.change(screen.getByTestId('state-sort-order-input'), { target: { value: '0' } });
++      fireEvent.click(screen.getByTestId('create-state-btn'));
++      expect(await screen.findByText('Workflow state "ZeroState" created.')).toBeDefined();
++
++      fireEvent.click(screen.getByTestId('edit-state-btn-st-a'));
++      fireEvent.change(screen.getByTestId('state-edit-order-st-a'), { target: { value: '0' } });
++      fireEvent.click(screen.getByTestId('save-state-btn-st-a'));
++      expect(await screen.findByText('Workflow state "Backlog" updated.')).toBeDefined();
++
++      reorderFailMode = 'detail';
++      fireEvent.click(screen.getByTestId('state-down-st-a'));
++      expect(await screen.findByText('State reorder blocked by policy')).toBeDefined();
++
++      reorderFailMode = 'title';
++      fireEvent.click(screen.getByTestId('state-down-st-a'));
++      expect(await screen.findByText('State reorder title error')).toBeDefined();
++      reorderFailMode = null;
++
++      // Priorities tab: clear emoji + sortOrder '0' create, and bare priority edit + empty-object error fallback
++      fireEvent.click(screen.getByTestId('tab-priorities'));
++      fireEvent.click(await screen.findByTestId('priority-emoji-picker-inline-reset'));
++      fireEvent.change(screen.getByTestId('priority-slug-input'), { target: { value: 'p0' } });
++      fireEvent.change(screen.getByTestId('priority-label-input'), { target: { value: 'P0' } });
++      fireEvent.change(screen.getByTestId('priority-sort-order-input'), { target: { value: '0' } });
++      fireEvent.click(screen.getByTestId('create-priority-btn'));
++      expect(await screen.findByText('Priority "P0" created.')).toBeDefined();
++
++      fireEvent.click(screen.getByTestId('edit-priority-btn-pr-bare'));
++      fireEvent.change(screen.getByTestId('priority-edit-label-pr-bare'), { target: { value: '' } });
++      fireEvent.change(screen.getByTestId('priority-edit-label-pr-bare'), { target: { value: 'Low Updated' } });
++      fireEvent.change(screen.getByTestId('priority-edit-sort-pr-bare'), { target: { value: '0' } });
++      fireEvent.click(screen.getByTestId('save-priority-btn-pr-bare'));
++      expect(await screen.findByText('Failed to update priority.')).toBeDefined();
++
++      // Labels tab: inline edit temporary blank name pill fallback
++      fireEvent.click(screen.getByTestId('tab-labels'));
++      fireEvent.click(await screen.findByTestId('edit-label-btn-lbl-1'));
++      fireEvent.change(screen.getByTestId('label-edit-name-lbl-1'), { target: { value: '' } });
++      fireEvent.click(screen.getByTestId('cancel-label-btn-lbl-1'));
++
++      // Members tab: GROUP member row (no UserAvatar)
++      fireEvent.click(screen.getByTestId('group-security'));
++      expect(await screen.findByText('SecOps Group')).toBeDefined();
++
++      // Danger Zone tab: numeric docs_count blast summary
++      fireEvent.click(screen.getByTestId('group-advanced'));
++      fireEvent.click(screen.getByTestId('tab-danger'));
++      fireEvent.click(await screen.findByTestId('request-delete-btn'));
++      const docsPill = await screen.findByTestId('blast-count-docs');
++      expect(docsPill.textContent).toContain('5');
 +    });
 +  });
  });
