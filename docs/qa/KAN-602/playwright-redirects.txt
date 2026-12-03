@@ -1,0 +1,12 @@
+WorkspaceSettings [tab=general] headerTop=100px tabsTop=221.09375px
+WorkspaceSettings [tab=features] headerDelta=0px tabsDelta=0px
+WorkspaceSettings [tab=access] headerDelta=0px tabsDelta=0px
+WorkspaceSettings [tab=roles] headerDelta=0px tabsDelta=0px
+ProjectSettings Features mobile 390x844 scrollWidth=390px
+Minimal Issues-only .kb-layout-switcher count=0
+WorkspaceHomeView minimal card href=/projects/KAN/issues
+Deep-link /projects/KAN/board redirected to /projects/KAN/issues with feature-disabled-notice
+Deep-link /wiki redirected to / with feature-disabled-notice
+consoleErrors=0
+pageErrors=0
+EXIT CODE: 0
