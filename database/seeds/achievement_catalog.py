@@ -381,9 +381,7 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Achieve {threshold} consecutive GATE_APPROVED or Grade-A READY passes without "
             "gate rejection."
         ),
-        tier1_description=(
-            "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
-        ),
+        tier1_description=("Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."),
         tiers=(
             ("clean_paws", "Clean Paws", 1),
             ("belly_up_bliss", "Belly-Up Bliss", 10),
