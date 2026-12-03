@@ -1897,3 +1897,86 @@ async def test_evaluator_worker_sweep_and_after_commit_dispatch(
             break
         await asyncio.sleep(0.02)
     await worker2.stop()
+
+
+@pytest.mark.asyncio
+async def test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection(
+    db_session: AsyncSession,
+) -> None:
+    """Verify KAN-599 thresholds (1..100) unlock at 1 and reset streak to 0 on reject."""
+    ws = await create_workspace(db_session, name="StreakOneWS")
+    human = await create_user(db_session, ws, handle="@streak1", display_name="Streak One")
+    proj = await create_project(db_session, ws, identifier="ST1", created_by_id=human)
+    todo_st = await _seed_workflow_state(
+        db_session, ws, proj, name="Todo", state_group="unstarted", sort_order=1
+    )
+    issue_id = await _seed_issue(db_session, ws, proj, todo_st, human, title="Gate Streak 1")
+
+    for tier, (slug, threshold, rarity) in enumerate(
+        (
+            ("clean_paws", 1, "common"),
+            ("belly_up_bliss", 10, "silver"),
+            ("teflon_coat", 25, "gold"),
+            ("untouchable_bully", 50, "epic"),
+            ("the_mythic_hundred", 100, "legendary"),
+        ),
+        start=1,
+    ):
+        await _seed_definition(
+            db_session,
+            slug=slug,
+            series_slug="belly_up_bliss_streak",
+            tier=tier,
+            metric_key="quality.zero_defect_streak",
+            threshold_value=threshold,
+            rarity=rarity,
+        )
+
+    await record_activity(
+        db_session,
+        workspace_id=ws,
+        object_id=issue_id,
+        actor_principal_id=human,
+        event_type=ActivityEventType.GATE_APPROVED,
+        payload={},
+    )
+
+    cnt = (
+        await db_session.execute(
+            select(UserMetricCounter).where(
+                UserMetricCounter.workspace_id == ws,
+                UserMetricCounter.principal_id == human,
+                UserMetricCounter.metric_key == "quality.zero_defect_streak",
+            )
+        )
+    ).scalar_one()
+    assert cnt.current_streak == 1
+    assert cnt.best_streak == 1
+
+    unlocked_slugs = set(
+        (
+            await db_session.execute(
+                select(AchievementDefinition.slug)
+                .join(
+                    UserAchievement,
+                    UserAchievement.achievement_id == AchievementDefinition.id,
+                )
+                .where(UserAchievement.principal_id == human)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert unlocked_slugs == {"clean_paws"}
+
+    await record_activity(
+        db_session,
+        workspace_id=ws,
+        object_id=issue_id,
+        actor_principal_id=human,
+        event_type=ActivityEventType.GATE_REJECTED,
+        payload={},
+    )
+    await db_session.refresh(cnt)
+    assert cnt.current_streak == 0
+    assert cnt.best_streak == 1

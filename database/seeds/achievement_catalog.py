@@ -310,10 +310,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         ),
         tiers=(
             ("good_boy_dispatch", "Good Boy Dispatch", 1),
-            ("automated_patrol", "Automated Patrol", 25),
-            ("superdog_dispatch", "Superdog Dispatch", 100),
-            ("forensic_bloodhound", "Forensic Bloodhound", 500),
-            ("zero_touch_overlord", "Zero-Touch Overlord", 1000),
+            ("automated_patrol", "Automated Patrol", 10),
+            ("superdog_dispatch", "Superdog Dispatch", 25),
+            ("forensic_bloodhound", "Forensic Bloodhound", 50),
+            ("zero_touch_overlord", "Zero-Touch Overlord", 100),
         ),
     ),
     _SeriesSpec(
@@ -332,9 +332,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         tiers=(
             ("onto_the_agility_mat", "Onto the Agility Mat", 1),
             ("through_the_tunnel", "Through the Tunnel", 10),
-            ("weave_pole_pro", "Weave Pole Pro", 50),
-            ("agility_champion", "Agility Champion", 250),
-            ("akc_grand_master_flow", "AKC Grand Master Flow", 1000),
+            ("weave_pole_pro", "Weave Pole Pro", 25),
+            ("agility_champion", "Agility Champion", 50),
+            ("akc_grand_master_flow", "AKC Grand Master Flow", 100),
         ),
     ),
     _SeriesSpec(
@@ -381,8 +381,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Achieve {threshold} consecutive GATE_APPROVED or Grade-A READY passes without "
             "gate rejection."
         ),
+        tier1_description=(
+            "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
+        ),
         tiers=(
-            ("clean_paws", "Clean Paws", 3),
+            ("clean_paws", "Clean Paws", 1),
             ("belly_up_bliss", "Belly-Up Bliss", 10),
             ("teflon_coat", "Teflon Coat", 25),
             ("untouchable_bully", "Untouchable Bully", 50),

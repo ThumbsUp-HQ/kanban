@@ -166,13 +166,13 @@ PROGRESSIVE_SERIES_METRICS: Final[dict[str, MetricRuleSpec]] = {
     ),
     "agent.delegated.transition_and_audit": MetricRuleSpec(
         metric_key="agent.delegated.transition_and_audit",
-        thresholds=(1, 25, 100, 500, 1000),
+        thresholds=(1, 10, 25, 50, 100),
         actor_channel="agent_delegated",
         is_progressive=True,
     ),
     "workflow.triggered.any": MetricRuleSpec(
         metric_key="workflow.triggered.any",
-        thresholds=(1, 10, 50, 250, 1000),
+        thresholds=(1, 10, 25, 50, 100),
         actor_channel="all",
         is_progressive=True,
     ),
@@ -190,7 +190,7 @@ PROGRESSIVE_SERIES_METRICS: Final[dict[str, MetricRuleSpec]] = {
     ),
     "quality.zero_defect_streak": MetricRuleSpec(
         metric_key="quality.zero_defect_streak",
-        thresholds=(3, 10, 25, 50, 100),
+        thresholds=(1, 10, 25, 50, 100),
         actor_channel="all",
         is_progressive=True,
         is_streak=True,

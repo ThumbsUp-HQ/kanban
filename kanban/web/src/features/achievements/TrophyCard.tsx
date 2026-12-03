@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, type JSX } from 'react';
+import React, { useId, useState, type JSX } from 'react';
 import { MeatloafCardFrame } from './MeatloafCardFrame';
 import type {
   AchievementRarity,
@@ -108,6 +108,7 @@ function SeriesTrophyCard({
     return lastUnlocked >= 0 ? lastUnlocked : 0;
   })();
 
+  const tooltipId = useId();
   const [selectedIndex, setSelectedIndex] = useState<number>(defaultIndex);
   const clampedIndex = Math.min(Math.max(selectedIndex, 0), Math.max(series.tiers.length - 1, 0));
   const activeTier = series.tiers[clampedIndex] ?? series.tiers[0];
@@ -147,7 +148,6 @@ function SeriesTrophyCard({
       : activeTier.tier > 1
         ? 'Previously earned: Complete earlier tiers first'
         : 'Previously earned: Starting tier';
-  const hoverTitle = `${currentEarnedText} | ${previousEarnedText}`;
 
   return (
     <article
@@ -166,7 +166,7 @@ function SeriesTrophyCard({
         <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
       ))}
 
-      <div className="kb-trophy-hover-zone" tabIndex={0} title={hoverTitle}>
+      <div className="kb-trophy-hover-zone" tabIndex={0} aria-describedby={tooltipId}>
         <div className="kb-trophy-card-top">
           <CardArtwork
             src={series.icon_asset_path}
@@ -189,6 +189,7 @@ function SeriesTrophyCard({
         </div>
 
         <div
+          id={tooltipId}
           className="kb-trophy-hover-tooltip"
           role="tooltip"
           data-testid="trophy-hover-tooltip"
@@ -292,6 +293,7 @@ function SingleMilestoneCard({
   onTogglePin,
   highlightedSlug,
 }: CommonTrophyCardProps & { milestone: SingleMilestoneItem }): JSX.Element {
+  const tooltipId = useId();
   const isPinned = pinnedIds.includes(milestone.achievement_id);
   const secretLocked = milestone.is_secret && !milestone.unlocked;
   const isHighlighted = highlightedSlug !== undefined && highlightedSlug === milestone.slug;
@@ -314,7 +316,7 @@ function SingleMilestoneCard({
         .filter(Boolean)
         .join(' ')}
     >
-      <div className="kb-trophy-hover-zone" tabIndex={0} title={currentEarnedText}>
+      <div className="kb-trophy-hover-zone" tabIndex={0} aria-describedby={tooltipId}>
         <div className="kb-trophy-card-top">
           <CardArtwork
             src={milestone.icon_asset_path}
@@ -337,6 +339,7 @@ function SingleMilestoneCard({
         </div>
 
         <div
+          id={tooltipId}
           className="kb-trophy-hover-tooltip"
           role="tooltip"
           data-testid="trophy-hover-tooltip"
