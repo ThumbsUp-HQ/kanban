@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { SafeMarkdownPreview } from '../../features/activity/SafeMarkdownPreview';
 import { DocMarkdownViewer, resolveSafeDocLinkHref } from '../../features/docs-center/DocMarkdownViewer';
+import { parseGfmAlertMarker } from './gfmAlerts';
 
 const ALERT_CASES = [
   { keyword: 'NOTE', variant: 'info', title: 'Note' },
@@ -121,5 +122,21 @@ describe('GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer', () => {
     expect(docRes.container.textContent).not.toContain('inline comment');
     expect(screen.queryByText(/hidden comment/)).toBeNull();
     docRes.unmount();
+  });
+
+  it('parses inline, newline, and bare GFM markers cleanly via parseGfmAlertMarker', () => {
+    expect(parseGfmAlertMarker('[!NOTE] Inline text')).toEqual({
+      spec: { variant: 'info', title: 'Note' },
+      rest: 'Inline text',
+    });
+    expect(parseGfmAlertMarker('[!WARNING]\r\nNext line')).toEqual({
+      spec: { variant: 'warning', title: 'Warning' },
+      rest: 'Next line',
+    });
+    expect(parseGfmAlertMarker('[!CAUTION]')).toEqual({
+      spec: { variant: 'danger', title: 'Caution' },
+      rest: '',
+    });
+    expect(parseGfmAlertMarker('Plain blockquote')).toBeNull();
   });
 });

@@ -41,5 +41,26 @@ describe('ExampleSnippet', () => {
       expect(writeText).toHaveBeenCalledWith('uv run pytest');
       expect(screen.getByText('Copied')).toBeDefined();
     });
+
+    await new Promise((r) => setTimeout(r, 1550));
+    await waitFor(() => {
+      expect(screen.getByText('Copy')).toBeDefined();
+    });
+  });
+
+  it('resets copied state cleanly when clipboard write rejects', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ExampleSnippet value="denied-cmd" copyable testId="snippet-deny" />);
+    fireEvent.click(screen.getByRole('button', { name: /Copy example denied-cmd/i }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('denied-cmd');
+      expect(screen.getByText('Copy')).toBeDefined();
+    });
   });
 });

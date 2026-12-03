@@ -54,4 +54,22 @@ describe('Callout', () => {
     expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
     expect(container.querySelectorAll('[style]')).toHaveLength(0);
   });
+
+  it('supports actions on both titled and collapsible callouts', () => {
+    const r1 = render(
+      <Callout title="With Actions" actions={<button type="button">HeaderAct</button>}>
+        Body
+      </Callout>,
+    );
+    expect(screen.getByRole('button', { name: 'HeaderAct' })).toBeDefined();
+    r1.unmount();
+
+    const r2 = render(
+      <Callout collapsible defaultOpen actions={<button type="button">CollapsibleAct</button>}>
+        Collapsible Body
+      </Callout>,
+    );
+    expect(screen.getByRole('button', { name: 'CollapsibleAct' })).toBeDefined();
+    r2.unmount();
+  });
 });

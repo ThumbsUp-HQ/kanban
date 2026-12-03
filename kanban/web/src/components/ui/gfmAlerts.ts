@@ -5,13 +5,13 @@ export interface GfmAlertSpec {
   title: string;
 }
 
-const GFM_ALERT_MAP: Record<string, GfmAlertSpec> = {
+const GFM_ALERT_MAP = {
   NOTE: { variant: 'info', title: 'Note' },
   TIP: { variant: 'tip', title: 'Tip' },
   IMPORTANT: { variant: 'important', title: 'Important' },
   WARNING: { variant: 'warning', title: 'Warning' },
   CAUTION: { variant: 'danger', title: 'Caution' },
-};
+} as const satisfies Record<string, GfmAlertSpec>;
 
 const INVISIBLE_UNICODE_REGEX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
@@ -31,11 +31,8 @@ export function parseGfmAlertMarker(raw: string): {
   if (!match) {
     return null;
   }
-  const keyword = (match[1] ?? '').toUpperCase();
+  const keyword = cleaned.slice(2, cleaned.indexOf(']')).toUpperCase() as keyof typeof GFM_ALERT_MAP;
   const spec = GFM_ALERT_MAP[keyword];
-  if (!spec) {
-    return null;
-  }
   const rest = (match[2] ?? match[3] ?? '').trimStart();
   return { spec, rest };
 }
