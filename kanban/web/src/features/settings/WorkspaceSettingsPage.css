@@ -296,6 +296,50 @@
   color: #60a5fa;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-readable-duration {
+    background: #1e293b;
+    color: #94a3b8;
+    border-color: #334155;
+  }
+
+  :root:not([data-theme="light"]) .kb-preset-pill {
+    background: #16181d;
+    color: #f1f5f9;
+    border-color: #334155;
+  }
+
+  :root:not([data-theme="light"]) .kb-preset-pill:hover {
+    background: #1f232b;
+    border-color: #60a5fa;
+  }
+
+  :root:not([data-theme="light"]) .kb-preset-pill-active {
+    background: #2563eb;
+    color: #ffffff;
+    border-color: #3b82f6;
+  }
+
+  :root:not([data-theme="light"]) .kb-webhook-restrictions-card {
+    background: #1e293b;
+    border-color: #334155;
+    color: #f1f5f9;
+  }
+
+  :root:not([data-theme="light"]) .kb-webhook-restrictions-card .kb-card-title {
+    color: #f1f5f9;
+  }
+
+  :root:not([data-theme="light"]) .kb-webhook-restrictions-card p,
+  :root:not([data-theme="light"]) .kb-webhook-restrictions-card .kb-help-text {
+    color: #cbd5e1;
+  }
+
+  :root:not([data-theme="light"]) .kb-link-btn {
+    color: #60a5fa;
+  }
+}
+
 .kb-group-cycle-badge {
   margin-left: var(--space-2, 8px);
 }

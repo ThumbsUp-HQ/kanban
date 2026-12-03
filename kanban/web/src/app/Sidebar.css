@@ -420,15 +420,30 @@
   transition: background 80ms ease, color 80ms ease;
 }
 
-.kb-sidebar-nav-item:hover {
+.kb-sidebar-nav-item:not([aria-current="page"]):hover {
   background: var(--bg-hover, #f1f3f5);
   color: var(--fg-primary, #111827);
 }
 
-.kb-sidebar-nav-item[aria-current="page"] {
+.kb-sidebar-nav-item[aria-current="page"],
+.kb-sidebar-nav-item.active {
   background: var(--bg-hover, #f1f3f5);
   color: var(--fg-primary, #111827);
   font-weight: 600;
+}
+
+[data-theme="dark"] .kb-sidebar-nav-item[aria-current="page"],
+[data-theme="dark"] .kb-sidebar-nav-item.active {
+  background: var(--bg-hover, #262b35);
+  color: var(--fg-primary, #f9fafb);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-sidebar-nav-item[aria-current="page"],
+  :root:not([data-theme="light"]) .kb-sidebar-nav-item.active {
+    background: var(--bg-hover, #262b35);
+    color: var(--fg-primary, #f9fafb);
+  }
 }
 
 .kb-sidebar-access-btn {

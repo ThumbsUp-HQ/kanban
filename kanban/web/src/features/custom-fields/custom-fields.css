@@ -371,6 +371,14 @@
   border-color: rgba(249, 115, 22, 0.35);
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .custom-field-severity--high {
+    background-color: rgba(194, 65, 12, 0.25);
+    color: #fdba74;
+    border-color: rgba(249, 115, 22, 0.35);
+  }
+}
+
 .custom-field-severity--critical {
   background-color: var(--bg-danger-subtle, var(--danger-bg, #ffe4e6));
   color: var(--text-danger, var(--danger-fg, #881337));
@@ -479,6 +487,13 @@
 [data-theme="dark"] .custom-fields-def-item--selected {
   background-color: var(--bg-surface-selected, rgba(37, 99, 235, 0.25));
   border-color: var(--border-accent-subtle, rgba(96, 165, 250, 0.4));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .custom-fields-def-item--selected {
+    background-color: var(--bg-surface-selected, rgba(37, 99, 235, 0.25));
+    border-color: var(--border-accent-subtle, rgba(96, 165, 250, 0.4));
+  }
 }
 
 .custom-fields-def-item__title {
