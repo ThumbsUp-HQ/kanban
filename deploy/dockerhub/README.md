@@ -2,7 +2,9 @@
 
 **The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
 
-Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 24-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey AAL2, and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
+Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 24-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
+
+> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that restricts network connections strictly to your own instance.
 
 - **Source Repository:** <https://github.com/ThumbsUp-HQ/kanban>
 - **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
@@ -16,8 +18,8 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
 
 ## Platform Overview
 
-- **Zero-Trust Security (Priority #0):** PostgreSQL 16 `FORCE RLS` (`NOBYPASSRLS`) enforces tenant isolation at the database row level, failing closed on missing context. Includes Multi-Card Authentication (`OIDC` PKCE `S256`, `OAuth2`, `LDAPS/StartTLS`, `WebAuthn` Passkeys, `TOTP`, Local Admin), mandatory `AAL2` on `/api/v1/admin/*`, SHA-256 hash-chained `activity_records`, and the `🛡️` Effective Access Inspector.
-- **Agent-First MCP & Clean-Room Gates (Priority #1):** Three isolated Streamable HTTP MCP surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) support Bearer API keys and OAuth 2.1 (`PKCE S256`) with compact LOD YAML (`summary`, `standard`, `full`). Non-blocking workflow transition gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) run Wasmtime validators or read-only agent checks (`OpenAI`, `Gemini`, `Ollama`, `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`).
+- **Zero-Trust Security (Priority #0):** PostgreSQL 16 `FORCE RLS` (`NOBYPASSRLS`) enforces tenant isolation at the database row level, failing closed on missing context. Includes Multi-Card Authentication (`OIDC` PKCE `S256`, `OAuth2`, `LDAPS/StartTLS`, `WebAuthn` Passkeys, `TOTP`, Local Admin), mandatory multi-factor step-up verification (`AAL2`) on `/api/v1/admin/*`, SHA-256 hash-chained `activity_records`, and the `🛡️` Effective Access Inspector.
+- **Agent-First MCP & Clean-Room Gates (Priority #1):** Three isolated Streamable HTTP MCP surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) support Bearer API keys and OAuth 2.1 (`PKCE S256`) with compact response detail-tier YAML (`summary`, `standard`, `full`). Non-blocking workflow transition gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) run Wasmtime validators or read-only agent checks (`OpenAI`, `Gemini`, `Ollama`, `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`).
 - **Breathable Workspace (Priority #2):** Five native views (`Board`, `List`, `Table`, `Calendar`, `Timeline`), 2D swimlanes, `17`-feature issue drawer with zero-remount fullscreen, 6-color Project Stickies with 1-click ACL-preserving Doc promotion (`💡📄`), and canonical UTF-8 Markdown with paste-jacking sanitization.
 
 ---

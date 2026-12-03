@@ -65,6 +65,8 @@ __all__ = [
 T = TypeVar("T", bound=BaseModel)
 
 DEFAULT_OLLAMA_NUM_CTX: Final[int] = 65_536
+_STREAM_COMPLETE_MAX_NUM_CTX: Final[int] = 4096
+_DEFAULT_STREAM_NUM_PREDICT: Final[int] = 256
 
 _MAX_LINE_BYTES: int = 64 * 1024  # 64 KiB
 _MAX_STREAM_BYTES: int = 8 * 1024 * 1024  # 8 MiB
@@ -852,37 +854,51 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         self._verify_model_allowed(req.model)
         url, headers, extensions = await self._resolve_target("/api/generate")
 
+        bounded_num_ctx = min(self._settings.num_ctx, _STREAM_COMPLETE_MAX_NUM_CTX)
+        raw_max_tokens: int | None = req.max_output_tokens
+        raw_num_predict = _DEFAULT_STREAM_NUM_PREDICT if raw_max_tokens is None else raw_max_tokens
+        bounded_num_predict = min(raw_num_predict, bounded_num_ctx)
+        options: dict[str, Any] = {
+            "num_ctx": bounded_num_ctx,
+            "num_predict": bounded_num_predict,
+        }
+        if req.temperature is not None:
+            options["temperature"] = req.temperature
+
         payload: dict[str, Any] = {
             "model": req.model,
             "prompt": req.prompt,
             "stream": True,
+            "think": False,
             "keep_alive": self._settings.keep_alive,
+            "options": options,
         }
         if req.suffix is not None:
             payload["suffix"] = req.suffix
-        options: dict[str, Any] = {}
-        if req.temperature is not None:
-            options["temperature"] = req.temperature
-        if req.max_output_tokens is not None:
-            options["num_predict"] = req.max_output_tokens
-        if options:
-            payload["options"] = options
 
         t0 = time.perf_counter()
         req_timeout = req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
 
         try:
-            async with self._client.stream(
-                "POST",
-                url,
-                json=payload,
-                headers=headers,
-                extensions=extensions,
-                timeout=req_timeout,
-            ) as response:
-                self._handle_error_response(response)
-                async for chunk in self._process_stream_lines(response, req.ttft_deadline_ms, t0):
-                    yield chunk
+            while True:
+                async with self._client.stream(
+                    "POST",
+                    url,
+                    json=payload,
+                    headers=headers,
+                    extensions=extensions,
+                    timeout=req_timeout,
+                ) as response:
+                    if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
+                        await response.aread()
+                        del payload["think"]
+                        continue
+                    self._handle_error_response(response)
+                    async for chunk in self._process_stream_lines(
+                        response, req.ttft_deadline_ms, t0
+                    ):
+                        yield chunk
+                    break
         except httpx.TimeoutException as err:
             msg = f"Ollama request timed out: {err}"
             raise ProviderTimeout(msg) from err

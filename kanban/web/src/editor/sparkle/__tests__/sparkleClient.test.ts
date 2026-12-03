@@ -8,9 +8,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  DEFAULT_SPARKLE_CLOUD_TIMEOUT_MS,
+  DEFAULT_SPARKLE_OLLAMA_TIMEOUT_MS,
+  DEFAULT_SPARKLE_TIMEOUT_MS,
   fetchSparkle,
   getCsrfToken,
   parseSseEvents,
+  resolveSparkleTimeoutMs,
   type SparkleClientOptions,
 } from '../sparkleClient';
 
@@ -331,5 +335,69 @@ describe('sparkleClient SSE streaming and fixtures', () => {
     expect(events.length).toBe(1);
     expect(events[0]?.event).toBe('completion');
     expect(events[0]?.data).toBe('{"text": "abc"}');
+  });
+
+  it('resolves provider-aware autocomplete timeout budgets with explicit override', () => {
+    expect(DEFAULT_SPARKLE_CLOUD_TIMEOUT_MS).toBe(1500);
+    expect(DEFAULT_SPARKLE_OLLAMA_TIMEOUT_MS).toBe(3000);
+    expect(DEFAULT_SPARKLE_TIMEOUT_MS).toBe(3000);
+
+    expect(resolveSparkleTimeoutMs()).toBe(3000);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'ollama' })).toBe(3000);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'local_private' })).toBe(3000);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'openai' })).toBe(1500);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'gemini' })).toBe(1500);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'cloud' })).toBe(1500);
+
+    expect(resolveSparkleTimeoutMs({ providerKind: 'ollama', timeoutMs: 120 })).toBe(120);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'openai', timeoutMs: 0 })).toBe(1500);
+    expect(resolveSparkleTimeoutMs({ providerKind: 'openai', timeoutMs: Number.NaN })).toBe(1500);
+  });
+
+  it('extracts optional completion_id from SSE completion events when non-empty', async () => {
+    const rawSse =
+      'event: completion\ndata: {"text":" with id","tokens":2,"completion_id":"cmp-abc-123"}\n\n' +
+      'event: done\ndata: {"status":"ok","ttft_ms":15,"total_ms":40}\n\n';
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(createMockReadableStream(rawSse), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    );
+
+    const result = await fetchSparkle({
+      ...baseOptions,
+      fetchFn: mockFetch,
+    });
+    expect(result.status).toBe('ok');
+    expect(result.text).toBe(' with id');
+    expect(result.completion_id).toBe('cmp-abc-123');
+  });
+
+  it('aborts cloud requests at 1500ms default timeout when providerKind is cloud', async () => {
+    vi.useFakeTimers();
+    try {
+      const mockFetch = vi.fn().mockImplementation((_url, init: RequestInit) => {
+        return new Promise((_, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            const reason: unknown = init.signal?.reason;
+            reject(reason instanceof Error ? reason : new Error('Aborted'));
+          });
+        });
+      });
+
+      const pending = fetchSparkle({
+        ...baseOptions,
+        providerKind: 'openai',
+        fetchFn: mockFetch,
+      });
+
+      const assertion = expect(pending).rejects.toThrow(/Sparkle client timeout exceeded/);
+      await vi.advanceTimersByTimeAsync(1499);
+      await vi.advanceTimersByTimeAsync(1);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

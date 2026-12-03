@@ -13,16 +13,18 @@ from database.models.base import Base
 from kanban.app import create_app
 
 ROOT_DIR: Final[Path] = Path(__file__).resolve().parents[2]
+WIKI_ROOT_DIR: Final[Path] = (
+    ROOT_DIR / "thumbs-up-kanban.wiki"
+    if (ROOT_DIR / "thumbs-up-kanban.wiki").is_dir()
+    else Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki")
+)
 DOCS_FC_PATH: Final[Path] = ROOT_DIR / "docs" / "FEATURE_COMPARISON.md"
-WIKI_FC_PATH: Final[Path] = Path(
-    "/home/adamoutler/kanban/thumbs-up-kanban.wiki/Feature-Comparison.md"
-)
+WIKI_FC_PATH: Final[Path] = WIKI_ROOT_DIR / "Feature-Comparison.md"
 README_PATH: Final[Path] = ROOT_DIR / "README.md"
+DOCKERHUB_README_PATH: Final[Path] = ROOT_DIR / "deploy" / "dockerhub" / "README.md"
 DOCS_DELTA_PATH: Final[Path] = ROOT_DIR / "docs" / "ARCHITECTURE_DELTA.md"
-WIKI_DELTA_PATH: Final[Path] = Path(
-    "/home/adamoutler/kanban/thumbs-up-kanban.wiki/Architecture-Delta-and-Missing-Features.md"
-)
-WIKI_HOME_PATH: Final[Path] = Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki/Home.md")
+WIKI_DELTA_PATH: Final[Path] = WIKI_ROOT_DIR / "Architecture-Delta-and-Missing-Features.md"
+WIKI_HOME_PATH: Final[Path] = WIKI_ROOT_DIR / "Home.md"
 WIKI_MANIFEST_PATH: Final[Path] = (
     ROOT_DIR / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
 )
@@ -78,7 +80,7 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
             current_section = line.split(".")[0].replace("## ", "").strip()
             section_counts[current_section] = 0
             continue
-        if line.startswith("## 6. "):
+        if line.startswith(("## Skeptic's FAQ", "## 6. ")):
             in_section = False
             break
         if in_section and line.startswith("|") and not line.startswith(("| Feature", "| ---")):
@@ -105,8 +107,11 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
     assert "Issue Tracker" in feature_names
     assert "Kanban Board" in feature_names
     assert "Synaptic Hybrid Vector Search" in feature_names
+    assert "Inline Editor AI Autocomplete" in feature_names
+    assert "Cursor Sparkle FIM" not in feature_names
     assert "Multi-Card OIDC & LDAPS" not in feature_names
     assert "Core Kanban & Issues" not in feature_names
+    assert "## Skeptic's FAQ & Methodology Notes" in content
 
     for feat_name, status in section_feature_rows:
         assert status == "✅", f"Feature '{feat_name}' has status '{status}', expected '✅'"
@@ -196,6 +201,18 @@ def test_wiki_manifest_synchronization() -> None:
     manifest_text = WIKI_MANIFEST_PATH.read_text(encoding="utf-8")
     assert "Feature Comparison Matrix" in manifest_text
     assert "Atomic Agent Lease & Fencing" in manifest_text
+    assert "Inline Editor AI Autocomplete" in manifest_text
+    assert "Skeptic's FAQ & Methodology Notes" in manifest_text
+
+
+def test_privacy_pledge_callout_present() -> None:
+    """Assert verbatim zero-telemetry Privacy & Data Collection callout in both READMEs."""
+    verbatim_pledge = "We request your permission to collect the following data: nothing."
+    for path in (README_PATH, DOCKERHUB_README_PATH):
+        assert path.exists(), f"Missing {path}"
+        text = path.read_text(encoding="utf-8")
+        assert verbatim_pledge in text, f"Missing verbatim privacy pledge in {path}"
+        assert "connect-src 'self' wss:" in text, f"Missing CSP connect-src explanation in {path}"
 
 
 def test_no_unicode_dashes() -> None:

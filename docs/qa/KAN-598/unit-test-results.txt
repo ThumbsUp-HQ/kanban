@@ -1,0 +1,95 @@
+=== PYTEST + COVERAGE (agent/providers/ollama.py & agent/sparkle/pipeline.py) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 47 items
+
+agent/tests/sparkle/test_latency_budget.py .                             [  2%]
+agent/tests/sparkle/test_ollama_and_timeouts.py ....                     [ 10%]
+agent/tests/sparkle/test_output_filter.py ..............                 [ 40%]
+agent/tests/sparkle/test_pipeline.py ...........                         [ 63%]
+agent/tests/sparkle/test_retrieval.py ......                             [ 76%]
+agent/tests/sparkle/test_router_endpoint.py ...........                  [100%]
+
+=============================== warnings summary ===============================
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 47 passed, 2 warnings in 21.43s ========================
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 136 items
+
+agent/tests/test_sparkle_pipeline.py ..................                  [ 13%]
+agent/tests/providers/test_ollama.py ................................... [ 38%]
+..........                                                               [ 46%]
+agent/tests/providers/test_ollama_think.py .....                         [ 50%]
+agent/tests/providers/test_ollama_schema_and_retry.py .................. [ 63%]
+....                                                                     [ 66%]
+agent/tests/providers/test_multimodal_and_num_ctx.py ............        [ 75%]
+agent/tests/providers/test_probe_tool_call.py ....                       [ 77%]
+agent/tests/cli/test_validate_tool_call.py ............                  [ 86%]
+tests/agent/test_ollama_chat_tools.py ..................                 [100%]
+
+============================= 136 passed in 8.16s ==============================
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 34 items
+
+kanban/tests/api/test_sparkle.py .......                                 [ 20%]
+kanban/tests/test_feature_comparison_parity.py ........                  [ 44%]
+kanban/tests/test_wiki_bundle_sync.py ........                           [ 67%]
+scripts/tests/test_sync_dockerhub_readme.py ...........                  [100%]
+
+============================= 34 passed in 16.08s ==============================
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+agent/providers/ollama.py     652     79    216     34    86%   118->132, 122->132, 153-154, 283-286, 293, 295-296, 298-299, 304-305, 308-309, 312-319, 321-322, 424->429, 457-458, 518-519, 620-622, 624-625, 628-629, 643-644, 646-647, 649-650, 683, 709, 746-747, 748->754, 760-764, 766-770, 773, 775->783, 779-780, 785-787, 789-790, 793, 795, 797, 801-802, 803->756, 806, 808->756, 823, 825-826, 828-829, 831-832, 834-838, 1016-1017, 1069-1070
+agent/sparkle/pipeline.py     266      8     92     10    95%   282->286, 358, 360, 362, 365-375, 402->412, 453->486, 516->518, 519-520, 540->542
+-----------------------------------------------------------------------
+TOTAL                         918     87    308     44    89%
+
+=== VITEST + COVERAGE (kanban/web/src/editor/sparkle/) ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/editor/sparkle/__tests__/contextMenuMatrix.test.ts (25 tests) 57ms
+ ✓ src/editor/sparkle/__tests__/sparkleMachine.test.ts (32 tests) 12ms
+ ✓ src/editor/sparkle/__tests__/SparkleCompletionPlugin.test.ts (9 tests) 151ms
+ ✓ src/editor/sparkle/__tests__/sparkleClient.test.ts (18 tests) 114ms
+ ✓ src/editor/sparkle/__tests__/sparkleCoverage.test.tsx (13 tests) 174ms
+ ✓ src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx (4 tests) 144ms
+ ✓ src/editor/sparkle/__tests__/contextMenuPlugin.test.ts (9 tests) 246ms
+
+ Test Files  7 passed (7)
+      Tests  110 passed (110)
+   Start at  21:48:34
+   Duration  1.85s (environment 78%, tests 10%, import 7%, worker 5%, transform 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.29 |    96.05 |     100 |     100 |                   
+ ...etionPlugin.ts |   98.92 |    94.33 |     100 |     100 | ...84,496,548,631 
+ ...rlayPortal.tsx |   98.33 |    91.66 |     100 |     100 | 54,69,117,132     
+ ...tMenuMatrix.ts |     100 |    96.77 |     100 |     100 | 145               
+ index.ts          |     100 |      100 |     100 |     100 |                   
+ sparkleClient.ts  |     100 |    97.87 |     100 |     100 | 164,179           
+ sparkleMachine.ts |     100 |      100 |     100 |     100 |                   
+-------------------|---------|----------|---------|---------|-------------------
