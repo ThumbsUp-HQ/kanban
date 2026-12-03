@@ -46,6 +46,10 @@ import { IssuesWorkspaceRoute, computeStateSummary } from '../../views/viewRegis
 import { NotFoundView, createAppRouter } from '../../../app/routes';
 import * as clientModule from '../../../api/client';
 import * as sessionGuardModule from '../../auth/useSessionGuard';
+import * as viewsApiModule from '../../views/viewsApi';
+import * as switcherApiModule from '../../../components/entity/switcherApi';
+import * as railApiModule from '../../drawer-rail/railApi';
+import * as docsApiModule from '../../docs/docsApi';
 import type { IssueDetail } from '../../drawer/slots';
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -1399,5 +1403,539 @@ describe('KAN-602 Configurable Workspace & Project Feature Toggles', () => {
       </QueryClientProvider>,
     );
     unmountVr2();
+  });
+
+  it('supports roving tabIndex arrow-key navigation in ProjectSettingsPage Features radiogroup, General <-> Features sync, and zero 404 background fetches on disabled routes', async () => {
+    vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
+      await Promise.resolve();
+      const m = method.toUpperCase();
+      if (path === '/api/v1/workspaces' && m === 'GET') {
+        return [
+          {
+            id: 'ws-1',
+            name: 'Engineering',
+            slug: 'engineering',
+            is_current: true,
+            features: DEFAULT_WORKSPACE_FEATURES,
+          },
+        ];
+      }
+      if (path.includes('/api/v1/projects/KAN') && m === 'GET' && !path.includes('/KAN/')) {
+        return {
+          id: 'proj-1',
+          workspace_id: 'ws-1',
+          identifier: 'KAN',
+          name: 'Kanban Core',
+          modules_enabled: true,
+          feature_overrides: {},
+          effective_features: DEFAULT_PROJECT_EFFECTIVE_FEATURES,
+          is_project_admin: true,
+          capabilities: ['VIEW', 'EDIT', 'ADMIN'],
+        };
+      }
+      if (path.includes('/api/v1/projects/KAN') && m === 'PATCH') {
+        const body = JSON.parse(String((options as { body?: string }).body)) as {
+          modules_enabled?: boolean;
+          feature_overrides?: Record<string, boolean | null>;
+        };
+        const cleanOverrides: Record<string, boolean> = {};
+        if (body.feature_overrides) {
+          for (const [k, v] of Object.entries(body.feature_overrides)) {
+            if (typeof v === 'boolean') cleanOverrides[k] = v;
+          }
+        } else if (typeof body.modules_enabled === 'boolean') {
+          cleanOverrides.modules = body.modules_enabled;
+        }
+        return {
+          id: 'proj-1',
+          workspace_id: 'ws-1',
+          identifier: 'KAN',
+          name: 'Kanban Core',
+          modules_enabled: body.modules_enabled ?? cleanOverrides.modules ?? true,
+          feature_overrides: cleanOverrides,
+          is_project_admin: true,
+          capabilities: ['VIEW', 'EDIT', 'ADMIN'],
+        };
+      }
+      return [];
+    });
+
+    const { unmount: unmountSettings } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/projects/KAN/settings?tab=features']}>
+          <ProjectSettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId('project-features-section')).toBeDefined();
+    const inheritRadio = screen.getByTestId('project-feature-board-inherit');
+    const enabledRadio = screen.getByTestId('project-feature-board-enabled');
+    const disabledRadio = screen.getByTestId('project-feature-board-disabled');
+    expect(inheritRadio.getAttribute('tabindex')).toBe('0');
+    expect(enabledRadio.getAttribute('tabindex')).toBe('-1');
+    expect(disabledRadio.getAttribute('tabindex')).toBe('-1');
+
+    // Non-arrow key early return
+    fireEvent.keyDown(inheritRadio, { key: 'Enter' });
+    expect(inheritRadio.getAttribute('aria-checked')).toBe('true');
+
+    // ArrowRight -> enabled, ArrowDown -> disabled, ArrowLeft -> enabled, ArrowUp -> inherit
+    fireEvent.keyDown(inheritRadio, { key: 'ArrowRight' });
+    await waitFor(() => {
+      expect(enabledRadio.getAttribute('aria-checked')).toBe('true');
+      expect(enabledRadio.getAttribute('tabindex')).toBe('0');
+      expect(document.activeElement).toBe(enabledRadio);
+    });
+
+    fireEvent.keyDown(enabledRadio, { key: 'ArrowDown' });
+    await waitFor(() => {
+      expect(disabledRadio.getAttribute('aria-checked')).toBe('true');
+      expect(document.activeElement).toBe(disabledRadio);
+    });
+
+    fireEvent.keyDown(disabledRadio, { key: 'ArrowLeft' });
+    await waitFor(() => {
+      expect(enabledRadio.getAttribute('aria-checked')).toBe('true');
+    });
+
+    fireEvent.keyDown(enabledRadio, { key: 'ArrowUp' });
+    await waitFor(() => {
+      expect(inheritRadio.getAttribute('aria-checked')).toBe('true');
+    });
+
+    // Switch to General tab -> Save General -> syncs updated.feature_overrides back to Features tab
+    fireEvent.click(screen.getByTestId('tab-general'));
+    expect(await screen.findByTestId('project-general-form')).toBeDefined();
+    fireEvent.click(screen.getByTestId('save-general-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('Project settings saved successfully.')).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId('tab-features'));
+    expect(await screen.findByTestId('project-features-section')).toBeDefined();
+    expect(
+      screen.getByTestId('project-feature-modules-enabled').getAttribute('aria-checked'),
+    ).toBe('true');
+    unmountSettings();
+
+    // Verify ZERO background 404 fetches to /views, /cycles, or /workspaces/docs/tree when features are disabled
+    const savedViewsSpy = vi.spyOn(viewsApiModule, 'fetchProjectSavedViews').mockResolvedValue([]);
+    const cyclesSpy = vi.spyOn(railApiModule, 'fetchProjectCycles').mockResolvedValue([]);
+    const wsDocsTreeSpy = vi.spyOn(docsApiModule, 'fetchWorkspaceDocsTree').mockResolvedValue([]);
+    const projDocsTreeSpy = vi.spyOn(docsApiModule, 'fetchDocsTree').mockResolvedValue([]);
+
+    const minimalQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          jsonRes([
+            {
+              id: 'ws-min',
+              name: 'Minimal WS',
+              slug: 'min',
+              is_current: true,
+              features: {
+                ...DEFAULT_WORKSPACE_FEATURES,
+                drafts: false,
+                workspace_stickies: false,
+                workspace_wiki: false,
+                board: false,
+                cycles: false,
+                modules: false,
+                saved_views: false,
+                project_docs: false,
+              },
+            },
+          ]),
+        );
+      }
+      if (url.includes('/api/v1/projects/KAN') && !url.includes('/issues')) {
+        return Promise.resolve(
+          jsonRes({
+            id: 'proj-min',
+            workspace_id: 'ws-min',
+            identifier: 'KAN',
+            name: 'Minimal Project',
+            modules_enabled: false,
+            feature_overrides: {},
+            effective_features: {
+              ...DEFAULT_PROJECT_EFFECTIVE_FEATURES,
+              board: false,
+              table: false,
+              calendar: false,
+              timeline: false,
+              cycles: false,
+              modules: false,
+              project_stickies: false,
+              project_docs: false,
+              analytics: false,
+              saved_views: false,
+            },
+            capabilities: ['VIEW', 'EDIT'],
+            is_project_admin: false,
+          }),
+        );
+      }
+      return Promise.resolve(jsonRes([]));
+    });
+
+    const boardRedirectRouter = createAppRouter(['/projects/KAN/board']);
+    const { unmount: unmountBoardRedir } = render(
+      <QueryClientProvider client={minimalQc}>
+        <ThemeProvider>
+          <RouterProvider router={boardRedirectRouter} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(boardRedirectRouter.state.location.pathname).toBe('/projects/KAN/issues');
+    });
+    expect(savedViewsSpy).not.toHaveBeenCalled();
+    expect(cyclesSpy).not.toHaveBeenCalled();
+    unmountBoardRedir();
+
+    const wikiRedirectRouter = createAppRouter(['/wiki']);
+    const { unmount: unmountWikiRedir } = render(
+      <QueryClientProvider client={minimalQc}>
+        <ThemeProvider>
+          <RouterProvider router={wikiRedirectRouter} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(wikiRedirectRouter.state.location.pathname).toBe('/');
+    });
+    expect(wsDocsTreeSpy).not.toHaveBeenCalled();
+    expect(projDocsTreeSpy).not.toHaveBeenCalled();
+    unmountWikiRedir();
+  });
+
+  it('covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches', async () => {
+    // 1. Breadcrumb: mouseDown while closed, onCreateProject callback, and remote switcher search when projectsHasMore=true
+    const onCreateProjectSpy = vi.fn();
+    const switcherSpy = vi.spyOn(switcherApiModule, 'fetchProjectsForSwitcher').mockResolvedValue({
+      items: [
+        {
+          id: 'p-ops',
+          key: 'OPS',
+          identifier: 'OPS',
+          name: 'Operations',
+          icon_type: 'emoji',
+          icon_emoji: '🚀',
+          icon_url: null,
+          effective_features: { board: false },
+        },
+      ],
+      hasMore: false,
+      totalCount: 1,
+    });
+
+    const { unmount: unmountBc } = render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <Breadcrumb
+          workspaceName="Engineering"
+          projectKey="KAN"
+          projectName="Kanban"
+          projectsHasMore={true}
+          canCreateProject={true}
+          onCreateProject={onCreateProjectSpy}
+          projects={[{ identifier: 'KAN', name: 'Kanban', effective_features: { board: true } }]}
+        />
+      </MemoryRouter>,
+    );
+
+    const switcherBtn = screen.getByTestId('topbar-project-switcher-btn');
+    // mouseDown while closed hits false arm of `if (combobox.isOpen)`
+    fireEvent.mouseDown(switcherBtn);
+    fireEvent.click(switcherBtn);
+
+    const comboboxInput = await screen.findByTestId('topbar-project-combobox-input');
+    fireEvent.change(comboboxInput, { target: { value: 'ops' } });
+    await waitFor(() => {
+      expect(switcherSpy).toHaveBeenCalledWith(expect.objectContaining({ q: 'ops' }));
+    });
+    expect(await screen.findByTestId('topbar-project-switcher-item-OPS')).toBeDefined();
+
+    // Click Create Project action in footer -> calls explicit onCreateProject prop
+    fireEvent.click(screen.getByTestId('topbar-project-switcher-create-btn'));
+    expect(onCreateProjectSpy).toHaveBeenCalledTimes(1);
+    unmountBc();
+
+    // 2. viewRegistry: BoardIssue gate_status fallbacks (pending_gate, reject verdict, approve verdict, missing state)
+    const boardQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    boardQc.setQueryData(['states', 'KAN'], [
+      { id: 's-todo', name: 'Todo', group: 'unstarted', is_default: true },
+      { id: 's-done', name: 'Done', group: 'completed', is_default: false },
+    ]);
+    const { unmount: unmountBoard } = render(
+      <QueryClientProvider client={boardQc}>
+        <ThemeProvider>
+          <ShellPanelsProvider>
+            <MemoryRouter initialEntries={['/projects/KAN/board']}>
+              <IssuesWorkspaceRoute
+                projectKey="KAN"
+                initialLayout="board"
+                queryClient={boardQc}
+                initialIssues={[
+                  {
+                    id: 'b1',
+                    key: 'KAN-10',
+                    summary: 'Pending Gate Item',
+                    state: 'Todo',
+                    priority: 'high',
+                    pending_gate: { invocation_id: 'inv-1' },
+                  } as unknown as viewsApiModule.IssueItem,
+                  {
+                    id: 'b2',
+                    key: 'KAN-11',
+                    summary: 'Rejected Verdict Item',
+                    state: 'Todo',
+                    priority: 'medium',
+                    latest_gate_verdict: { decision: 'reject' },
+                  } as unknown as viewsApiModule.IssueItem,
+                  {
+                    id: 'b3',
+                    key: 'KAN-12',
+                    summary: 'Approved Verdict Item',
+                    state: undefined as unknown as string,
+                    priority: undefined as unknown as string,
+                    latest_gate_verdict: { decision: 'approve' },
+                  } as unknown as viewsApiModule.IssueItem,
+                  {
+                    id: 'b4',
+                    key: 'KAN-13',
+                    summary: 'Explicit StateId Item',
+                    state_id: 's-todo',
+                    state: undefined as unknown as string,
+                    priority: undefined as unknown as string,
+                  } as unknown as viewsApiModule.IssueItem,
+                ]}
+              />
+            </MemoryRouter>
+          </ShellPanelsProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('board-column-gate-count-s-todo').textContent).toContain('1');
+    unmountBoard();
+
+    // 3. viewRegistry: Split-list resizer pointer capture/move/up/cancel/keydown + Saved Views URL hydration + Query mode
+    vi.spyOn(viewsApiModule, 'fetchProjectSavedViews').mockResolvedValue([
+      {
+        id: 'v-empty',
+        name: 'Empty Preset',
+        layout: 'list',
+        group_by: 'state',
+        sub_group_by: 'none',
+        filters: {},
+      },
+      {
+        id: 'v-full',
+        name: 'Full Preset',
+        layout: 'list',
+        group_by: 'priority',
+        sub_group_by: 'none',
+        filters: { state_ids: ['s-done'], search_query: 'KAN-20' },
+      },
+    ]);
+
+    window.history.pushState({}, '', '/projects/KAN/issues?view=v-empty&filter_state=invalid&peek=KAN-20');
+    const splitQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount: unmountSplit } = render(
+      <QueryClientProvider client={splitQc}>
+        <ThemeProvider>
+          <ShellPanelsProvider>
+            <MemoryRouter initialEntries={['/projects/KAN/issues?view=v-empty&filter_state=invalid&peek=KAN-20']}>
+              <IssuesWorkspaceRoute
+                projectKey="KAN"
+                initialLayout="list"
+                queryClient={splitQc}
+                initialIssues={[
+                  {
+                    id: 'i-20',
+                    key: 'KAN-20',
+                    summary: 'Split Pane Issue',
+                    state: { id: 's-ip', name: 'In Progress', group: 'started' },
+                    priority: { slug: 'high', label: 'High', emoji: '', sort_order: 1 },
+                    assignees: [],
+                    labels: [],
+                  },
+                  {
+                    id: 'i-21',
+                    key: 'KAN-21',
+                    summary: 'Completed Issue',
+                    state: { id: 's-done', name: 'Done', group: 'completed' },
+                    priority: { slug: 'low', label: 'Low', emoji: '', sort_order: 3 },
+                    assignees: [],
+                    labels: [],
+                  },
+                ]}
+              />
+            </MemoryRouter>
+          </ShellPanelsProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const resizer = await screen.findByTestId('split-list-resizer');
+    // Non-primary button & unmatched pointerId guards
+    fireEvent.pointerDown(resizer, { button: 1, pointerId: 10, clientX: 400 });
+    fireEvent.pointerMove(resizer, { pointerId: 999, clientX: 450 });
+    fireEvent.pointerUp(resizer, { pointerId: 999 });
+
+    // Primary drag with pointer capture true -> commit on pointerUp
+    const setCap = vi.fn();
+    const relCap = vi.fn();
+    Object.defineProperty(resizer, 'setPointerCapture', { value: setCap, configurable: true });
+    Object.defineProperty(resizer, 'hasPointerCapture', { value: () => true, configurable: true });
+    Object.defineProperty(resizer, 'releasePointerCapture', { value: relCap, configurable: true });
+
+    fireEvent.pointerDown(resizer, { button: 0, pointerId: 1, clientX: 400 });
+    fireEvent.pointerMove(resizer, { pointerId: 1, clientX: 430 });
+    fireEvent.pointerUp(resizer, { pointerId: 1 });
+    expect(setCap).toHaveBeenCalledWith(1);
+    expect(relCap).toHaveBeenCalledWith(1);
+
+    // Primary drag with hasPointerCapture false -> revert on pointerCancel
+    Object.defineProperty(resizer, 'hasPointerCapture', { value: () => false, configurable: true });
+    fireEvent.pointerDown(resizer, { button: 0, pointerId: 2, clientX: 430 });
+    fireEvent.pointerCancel(resizer, { pointerId: 2 });
+
+    // Resizer keyboard shortcuts: Home, End, ArrowRight+Shift, ArrowLeft, and unhandled Tab
+    fireEvent.keyDown(resizer, { key: 'Home' });
+    fireEvent.keyDown(resizer, { key: 'End' });
+    fireEvent.keyDown(resizer, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(resizer, { key: 'ArrowLeft' });
+    fireEvent.keyDown(resizer, { key: 'Tab' });
+
+    // Switch header mode to advanced-1line so saved views strip & query mode buttons are visible
+    fireEvent.click(screen.getByTestId('header-mode-advanced-1line-btn'));
+    const fullChip = await screen.findByTestId('saved-view-chip-v-full');
+    fireEvent.click(fullChip);
+    fireEvent.click(screen.getByTestId('saved-view-chip-v-empty'));
+    const savedSelect = screen.queryByTestId('navigator-saved-views-select');
+    if (savedSelect) {
+      fireEvent.change(savedSelect, { target: { value: '' } });
+    }
+
+    // Favorites filter with null and non-array localStorage payloads
+    localStorage.removeItem('kb_favorite_issues');
+    fireEvent.click(screen.getByTestId('filter-favorites-toggle'));
+    localStorage.setItem('kb_favorite_issues', JSON.stringify({ invalid: true }));
+    window.dispatchEvent(new Event('kb:favorites-changed'));
+    fireEvent.click(screen.getByTestId('filter-favorites-toggle'));
+    localStorage.removeItem('kb_favorite_issues');
+
+    // Search input -> Query mode -> explicit state predicate -> submit -> Reports modal -> back to 1col
+    const searchInput = screen.getByTestId('navigator-search-input');
+    fireEvent.change(searchInput, { target: { value: 'Completed Issue' } });
+    fireEvent.click(screen.getByTestId('mode-query-btn'));
+    // Clicking mode-query-btn again while already in query mode hits early return
+    fireEvent.click(screen.getByTestId('mode-query-btn'));
+    const queryInput = screen.getByTestId('navigator-query-input');
+    fireEvent.change(queryInput, { target: { value: 'status:done Completed' } });
+    fireEvent.click(screen.getByTestId('navigator-search-btn'));
+    fireEvent.click(screen.getByTestId('mode-basic-btn'));
+    fireEvent.click(screen.getByTestId('navigator-reports-export-btn'));
+    fireEvent.click(screen.getByTestId('header-mode-1col-btn'));
+    unmountSplit();
+
+    // URL ?view=v-full&filter_state=started hydration & ?view=missing
+    for (const qs of ['?view=v-full&filter_state=started', '?view=missing-view'] as const) {
+      window.history.pushState({}, '', `/projects/KAN/issues${qs}`);
+      const urlViewQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      urlViewQc.setQueryData(['states', 'KAN'], [
+        { id: 's-ip', name: 'In Progress', group: 'started' },
+      ]);
+      const { unmount: unmountUrlView } = render(
+        <QueryClientProvider client={urlViewQc}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={[`/projects/KAN/issues${qs}`]}>
+                <IssuesWorkspaceRoute
+                  projectKey="KAN"
+                  initialLayout="list"
+                  queryClient={urlViewQc}
+                  initialIssues={[]}
+                />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(viewsApiModule.fetchProjectSavedViews).toHaveBeenCalled();
+      });
+      unmountUrlView();
+    }
+
+    // Search exact hidden completed key where state.name is empty -> falls back to state.group
+    const namelessSplitQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount: unmountNameless } = render(
+      <QueryClientProvider client={namelessSplitQc}>
+        <ThemeProvider>
+          <ShellPanelsProvider>
+            <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+              <IssuesWorkspaceRoute
+                projectKey="KAN"
+                initialLayout="list"
+                queryClient={namelessSplitQc}
+                initialIssues={[
+                  {
+                    id: 'i-99',
+                    key: 'KAN-99',
+                    summary: 'Hidden Nameless State',
+                    state: { id: 's-done', name: undefined as unknown as string, group: 'completed' },
+                    priority: { slug: 'low', label: 'Low', emoji: '', sort_order: 3 },
+                    assignees: [],
+                    labels: [],
+                  },
+                ]}
+              />
+            </MemoryRouter>
+          </ShellPanelsProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByTestId('navigator-search-input'), { target: { value: 'KAN-99' } });
+    unmountNameless();
+
+    // 4. viewRegistry: Live-mode remote peek fetch (resolved valid key, resolved empty object, and rejected error)
+    vi.spyOn(viewsApiModule, 'fetchAllProjectIssues').mockResolvedValue({ items: [], total: 0 } as never);
+    vi.spyOn(viewsApiModule, 'fetchProjectStates').mockResolvedValue([]);
+    const getSpy = vi.spyOn(clientModule.apiClient, 'get');
+
+    for (const outcome of ['valid', 'empty', 'reject'] as const) {
+      const peekKey = outcome === 'valid' ? 'KAN-701' : outcome === 'empty' ? 'KAN-702' : 'KAN-703';
+      if (outcome === 'valid') {
+        getSpy.mockResolvedValueOnce({ id: 'id-701', key: 'KAN-701', summary: 'Remote Peek' });
+      } else if (outcome === 'empty') {
+        getSpy.mockResolvedValueOnce({});
+      } else {
+        getSpy.mockRejectedValueOnce(new Error('404 not found'));
+      }
+      window.history.pushState({}, '', `/projects/KAN/issues?peek=${peekKey}`);
+      const liveQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount: unmountLive } = render(
+        <QueryClientProvider client={liveQc}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={[`/projects/KAN/issues?peek=${peekKey}`]}>
+                <IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" queryClient={liveQc} />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith(
+          '/api/v1/issues/{issue_key}',
+          expect.objectContaining({ params: { issue_key: peekKey } }),
+        );
+      });
+      unmountLive();
+    }
+    window.history.pushState({}, '', '/');
   });
 });

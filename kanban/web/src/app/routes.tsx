@@ -848,6 +848,7 @@ function ProjectCyclesViewInner({
 }): JSX.Element {
   const key = projectKey;
   const queryClient = useQueryClient();
+  const routeCtx = useContext(ProjectRouteContext);
 
   const [newName, setNewName] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -909,6 +910,10 @@ function ProjectCyclesViewInner({
 
   const { data: cycles = [], isLoading } = useQuery<ProjectCycleItem[]>({
     queryKey: ['projects', key, 'cycles'],
+    enabled:
+      Boolean(key) &&
+      routeCtx.projectLoaded !== false &&
+      routeCtx.effectiveFeatures?.cycles !== false,
     queryFn: async () => {
       const res = await apiFetch('GET', '/api/v1/projects/{project_ref}/cycles' as never, {
         params: { project_ref: key },
@@ -2138,9 +2143,11 @@ export function ProjectDefaultLandingRoute(): JSX.Element {
 
 export function ProjectFeatureRouteGuard({
   feature,
+  pendingTestId,
   children,
 }: {
   feature: ProjectFeatureKey;
+  pendingTestId?: string | undefined;
   children: React.ReactNode;
 }): JSX.Element {
   const { projectKey, workspaceSlug } = useParams<{
@@ -2148,6 +2155,9 @@ export function ProjectFeatureRouteGuard({
     workspaceSlug?: string;
   }>();
   const ctx = useContext(ProjectRouteContext);
+  if (pendingTestId && ctx.projectLoaded === false) {
+    return <div data-testid={pendingTestId} className="kb-loading-state" />;
+  }
   const isDisabled =
     ctx.effectiveFeatures?.[feature] === false ||
     (feature === 'modules' && !ctx.modulesEnabled);
@@ -2176,7 +2186,7 @@ export function ProjectLayoutFeatureRoute({
   layout: ProjectLayoutFeatureKey;
 }): JSX.Element {
   return (
-    <ProjectFeatureRouteGuard feature={layout}>
+    <ProjectFeatureRouteGuard feature={layout} pendingTestId="route-placeholder">
       <ProjectIssuesRoute forcedLayout={layout} />
     </ProjectFeatureRouteGuard>
   );
@@ -2184,12 +2194,17 @@ export function ProjectLayoutFeatureRoute({
 
 export function WorkspaceFeatureRouteGuard({
   feature,
+  pendingTestId,
   children,
 }: {
   feature: WorkspaceScopedFeatureKey;
+  pendingTestId?: string | undefined;
   children: React.ReactNode;
 }): JSX.Element {
-  const { features } = useCurrentWorkspaceFeatures();
+  const { features, isLoaded } = useCurrentWorkspaceFeatures();
+  if (pendingTestId && !isLoaded) {
+    return <div data-testid={pendingTestId} className="kb-loading-state" />;
+  }
   if (!features[feature]) {
     return (
       <Navigate
@@ -2363,7 +2378,7 @@ const projectRouteChildren: RouteObject[] = [
   {
     path: 'analytics',
     element: (
-      <ProjectFeatureRouteGuard feature="analytics">
+      <ProjectFeatureRouteGuard feature="analytics" pendingTestId="flow-analytics-page">
         <FlowAnalyticsPage />
       </ProjectFeatureRouteGuard>
     ),
@@ -2379,7 +2394,7 @@ const projectRouteChildren: RouteObject[] = [
   {
     path: 'views',
     element: (
-      <ProjectFeatureRouteGuard feature="saved_views">
+      <ProjectFeatureRouteGuard feature="saved_views" pendingTestId="project-views-view">
         <ProjectSavedViewsView />
       </ProjectFeatureRouteGuard>
     ),
@@ -2387,7 +2402,7 @@ const projectRouteChildren: RouteObject[] = [
   {
     path: 'overview',
     element: (
-      <ProjectFeatureRouteGuard feature="project_stickies">
+      <ProjectFeatureRouteGuard feature="project_stickies" pendingTestId="project-overview-page">
         <ProjectOverviewRoute />
       </ProjectFeatureRouteGuard>
     ),
@@ -2395,7 +2410,7 @@ const projectRouteChildren: RouteObject[] = [
   {
     path: 'stickies',
     element: (
-      <ProjectFeatureRouteGuard feature="project_stickies">
+      <ProjectFeatureRouteGuard feature="project_stickies" pendingTestId="project-overview-page">
         <ProjectOverviewRoute />
       </ProjectFeatureRouteGuard>
     ),
@@ -2403,7 +2418,7 @@ const projectRouteChildren: RouteObject[] = [
   {
     path: 'docs',
     element: (
-      <ProjectFeatureRouteGuard feature="project_docs">
+      <ProjectFeatureRouteGuard feature="project_docs" pendingTestId="docs-workspace-view">
         <ProjectDocsRoute />
       </ProjectFeatureRouteGuard>
     ),
@@ -2411,7 +2426,7 @@ const projectRouteChildren: RouteObject[] = [
   {
     path: 'docs/:pageId',
     element: (
-      <ProjectFeatureRouteGuard feature="project_docs">
+      <ProjectFeatureRouteGuard feature="project_docs" pendingTestId="docs-workspace-view">
         <ProjectDocPageRoute />
       </ProjectFeatureRouteGuard>
     ),
@@ -2507,7 +2522,10 @@ export const appRoutes: RouteObject[] = [
           {
             path: 'stickies',
             element: (
-              <WorkspaceFeatureRouteGuard feature="workspace_stickies">
+              <WorkspaceFeatureRouteGuard
+                feature="workspace_stickies"
+                pendingTestId="workspace-stickies-page"
+              >
                 <WorkspaceStickiesView />
               </WorkspaceFeatureRouteGuard>
             ),
@@ -2515,7 +2533,10 @@ export const appRoutes: RouteObject[] = [
           {
             path: 'wiki',
             element: (
-              <WorkspaceFeatureRouteGuard feature="workspace_wiki">
+              <WorkspaceFeatureRouteGuard
+                feature="workspace_wiki"
+                pendingTestId="docs-workspace-view"
+              >
                 <WorkspaceWikiRoute />
               </WorkspaceFeatureRouteGuard>
             ),
@@ -2523,7 +2544,10 @@ export const appRoutes: RouteObject[] = [
           {
             path: 'wiki/:pageId',
             element: (
-              <WorkspaceFeatureRouteGuard feature="workspace_wiki">
+              <WorkspaceFeatureRouteGuard
+                feature="workspace_wiki"
+                pendingTestId="docs-workspace-view"
+              >
                 <WorkspaceWikiRoute />
               </WorkspaceFeatureRouteGuard>
             ),

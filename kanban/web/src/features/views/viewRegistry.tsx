@@ -11,6 +11,7 @@ import React, {
 import { useInRouterContext, useLocation, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
+import { useProjectRouteContext } from '../../app/ProjectRouteContext';
 import { apiClient } from '../../api/client';
 import { qk } from '../../api/queryKeys';
 import type { IssueDetail } from '../drawer/slots';
@@ -336,6 +337,8 @@ export function IssuesWorkspaceRoute({
     );
   });
 
+  const routeCtx = useProjectRouteContext();
+
   useEffect(() => {
     if (!projectKey) return;
     const updateFromCache = (): void => {
@@ -362,18 +365,26 @@ export function IssuesWorkspaceRoute({
     };
   }, [queryClient, projectKey]);
 
-  // KB-P3-AUDIT-08: In live mode or when project query is tracked, do NOT pass modulesEnabled=true
-  // until project query explicitly confirms project?.modules_enabled === true.
+  // KB-P3-AUDIT-08 & KAN-602: In live mode or when project query is tracked, do NOT fire
+  // modules/cycles/saved_views requests until project route context settles and confirms enablement.
   const hasProjectQuery = Boolean(
     projectMetadata !== null || queryClient.getQueryState(['project', projectKey])
   );
+  const effectiveProjectFeatures =
+    projectMetadata?.effective_features ??
+    (routeCtx.projectKey === projectKey && routeCtx.projectLoaded
+      ? routeCtx.effectiveFeatures
+      : undefined);
+  const isProjectFeatureReady = routeCtx.projectLoaded !== false;
   const modulesEnabled = propModulesEnabled === false
     ? false
     : hasProjectQuery
-      ? Boolean(projectMetadata?.effective_features?.modules ?? projectMetadata?.modules_enabled)
+      ? Boolean(effectiveProjectFeatures?.modules ?? projectMetadata?.modules_enabled)
       : (propModulesEnabled ?? (isLiveMode ? false : true));
-  const cyclesEnabled = projectMetadata?.effective_features?.cycles !== false;
-  const savedViewsEnabled = projectMetadata?.effective_features?.saved_views !== false;
+  const cyclesEnabled =
+    isProjectFeatureReady && effectiveProjectFeatures?.cycles !== false;
+  const savedViewsEnabled =
+    isProjectFeatureReady && effectiveProjectFeatures?.saved_views !== false;
 
   const effectiveCaps = capabilities ?? (isProjectAdmin === false ? ['VIEW', 'EDIT'] : ['EDIT', 'ADMIN']);
   const canEdit =
@@ -1889,7 +1900,7 @@ export function IssuesWorkspaceRoute({
                 onToggleFavoritesOnly={() => {
                   setFavoritesOnly((prev) => !prev);
                 }}
-                savedViews={savedViews}
+                savedViews={effectiveSavedViews}
                 activeViewId={activeViewId}
                 onSelectSavedView={handleSelectSavedView}
                 onExport={handleExport}

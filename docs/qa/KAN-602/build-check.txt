@@ -3,7 +3,7 @@
 All checks passed!
 
 === 2. mypy & lint-imports ===
-Success: no issues found in 1570 source files
+Success: no issues found in 1141 source files
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -39,7 +39,7 @@ OK: All 97 migrations valid. Single head: p6_34_configurable_feature_toggles
 > node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
 
 ✨ openapi-typescript 7.6.1
-🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web/src/api/schema.gen.ts [701.6ms]
+🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web/src/api/schema.gen.ts [747.4ms]
 
 === 6. Frontend typecheck, eslint (--max-warnings 0), and production Vite build ===
 
@@ -61,15 +61,15 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             0.50 kB │ gzip:   0.30 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-BbKVYkFo.css            814.90 kB │ gzip: 115.03 kB
-dist/assets/index-BIYYJuYn.js           3,495.48 kB │ gzip: 966.76 kB
+dist/assets/index-DKyxSoCs.css            819.15 kB │ gzip: 115.47 kB
+dist/assets/index-DrfDrRLb.js           3,496.70 kB │ gzip: 967.13 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.30s
+✓ built in 1.32s
 
 === 7. Zero Unicode em/en-dash check ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

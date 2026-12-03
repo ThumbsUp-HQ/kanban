@@ -864,6 +864,9 @@ export function ProjectSettingsPage(): JSX.Element {
         }
 
         setProject(updated);
+        if (updated.feature_overrides) {
+          updateFeatureOverridesState(normalizeProjectOverrides(updated.feature_overrides));
+        }
         if (queryClient) {
           queryClient.setQueryData(['project', projectKey], (prev: unknown) => {
             if (prev && typeof prev === 'object') {
@@ -960,6 +963,30 @@ export function ProjectSettingsPage(): JSX.Element {
     const next = applyProjectFeatureTriState(prev, key, nextState);
     updateFeatureOverridesState(next);
     void persistProjectFeatureOverrides(next, prev);
+  };
+
+  const handleProjectFeatureRadioKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    key: ProjectFeatureKey,
+    currentState: ProjectFeatureTriState,
+  ): void => {
+    const orderedStates: readonly ProjectFeatureTriState[] = ['inherit', 'enabled', 'disabled'];
+    let delta = 0;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      delta = 1;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      delta = 2;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    const nextIdx = (orderedStates.indexOf(currentState) + delta) % 3;
+    const nextState = orderedStates[nextIdx] ?? 'inherit';
+    handleSetProjectFeatureTriState(key, nextState);
+    const nextBtn = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+      `[data-testid="project-feature-${key}-${nextState}"]`,
+    );
+    nextBtn?.focus();
   };
 
   const handleSaveProjectFeatures = (e: SyntheticEvent): void => {
@@ -2407,10 +2434,14 @@ export function ProjectSettingsPage(): JSX.Element {
                                 type="button"
                                 role="radio"
                                 aria-checked={isActive}
+                                tabIndex={isActive ? 0 : -1}
                                 data-testid={`project-feature-${item.key}-${opt.state}`}
                                 className={`kb-feature-seg-btn ${isActive ? 'kb-feature-seg-btn-active' : ''}`}
                                 onClick={() => {
                                   handleSetProjectFeatureTriState(item.key, opt.state);
+                                }}
+                                onKeyDown={(e) => {
+                                  handleProjectFeatureRadioKeyDown(e, item.key, opt.state);
                                 }}
                               >
                                 {opt.label}
