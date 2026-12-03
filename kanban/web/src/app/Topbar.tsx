@@ -18,6 +18,8 @@ import { qk } from '../api/queryKeys';
 import { Breadcrumb, type BreadcrumbProjectItem } from './Breadcrumb';
 import { HeaderPills, type AccessManifestData } from './HeaderPills';
 import { LayoutSwitcher } from './LayoutSwitcher';
+import { useProjectRouteContext } from './ProjectRouteContext';
+import type { ProjectEffectiveFeatures } from '../features/feature-toggles/featureToggles';
 import { NotificationsBell } from '../features/notifications/NotificationsBell';
 import { useTheme, type Theme } from '../theme/ThemeProvider';
 import { type SystemStatus } from './useSystemStatus';
@@ -96,6 +98,7 @@ export interface TopbarProps {
   currentSection?: string | undefined;
   issueCount?: number | null | undefined;
   showLayoutSwitcher?: boolean | undefined;
+  effectiveFeatures?: Partial<ProjectEffectiveFeatures> | null | undefined;
   canCreateIssue?: boolean | undefined;
   onCreateIssue?: (() => void) | undefined;
   accessManifest?: AccessManifestData | null | undefined;
@@ -134,6 +137,7 @@ export function Topbar({
   currentSection = 'Work Items',
   issueCount,
   showLayoutSwitcher: showLayoutOverride,
+  effectiveFeatures: effectiveFeaturesProp,
   canCreateIssue: canCreateIssueProp,
   onCreateIssue,
   accessManifest,
@@ -144,12 +148,25 @@ export function Topbar({
   const loc = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const projectCtx = useProjectRouteContext();
   const locationPathname = loc.pathname;
 
+  const isLayoutAliasRoute =
+    /^(?:\/projects|\/w\/[^/]+\/p)\/[^/]+\/(?:board|table|calendar|timeline)\/?$/.test(
+      locationPathname,
+    );
   const isIssuesRoute =
     showLayoutOverride ??
-    (locationPathname.includes('/issues') &&
-      !/\/issues\/[A-Z0-9]+-[0-9]+/.exec(locationPathname));
+    (isLayoutAliasRoute ||
+      (locationPathname.includes('/issues') &&
+        !/\/issues\/[A-Z0-9]+-[0-9]+/.exec(locationPathname)));
+  const resolvedFeatures = effectiveFeaturesProp ?? projectCtx.effectiveFeatures;
+  const hasOptionalLayoutsEnabled = resolvedFeatures
+    ? resolvedFeatures.board !== false ||
+      resolvedFeatures.table !== false ||
+      resolvedFeatures.calendar !== false ||
+      resolvedFeatures.timeline !== false
+    : true;
   const modKeyLabel = getModKeyLabel();
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
@@ -333,6 +350,7 @@ export function Topbar({
           projectIconType={projectIconType}
           projectIconEmoji={projectIconEmoji}
           projectIconUrl={projectIconUrl}
+          projectBoardEnabled={resolvedFeatures?.board !== false}
           projects={projects}
           projectsHasMore={projectsHasMore}
           canCreateProject={canCreateProject}
@@ -343,10 +361,10 @@ export function Topbar({
         />
       </div>
 
-      {/* Left-adjacent: Layout Switcher Views */}
-      {isIssuesRoute && (
+      {/* Left-adjacent: Layout Switcher Views (hidden when only Issues remains enabled) */}
+      {isIssuesRoute && hasOptionalLayoutsEnabled && (
         <div className="kb-topbar-views">
-          <LayoutSwitcher />
+          <LayoutSwitcher effectiveFeatures={resolvedFeatures} />
         </div>
       )}
 

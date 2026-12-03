@@ -25,11 +25,14 @@ from mcp.context import (
     set_current_mcp_context,
 )
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import KanbanApiClient
 from mcp.registry import Surface
+from mcp.surfaces.admin.architect_project import architect_project
 from mcp.surfaces.admin.configure_workspace import (
     configure_workspace,
     create_configure_workspace_tool,
 )
+from mcp.surfaces.admin.manage_cycles_and_modules import manage_cycles_and_modules
 
 if TYPE_CHECKING:
     from mcp.tests.admin.conftest import AdminTestEnv
@@ -514,3 +517,133 @@ async def test_configure_workspace_tool_spec_and_direct_invocation() -> None:
         assert exc_info2.value.code == McpErrorCode.UPSTREAM_ERROR
     finally:
         reset_current_mcp_context(tok)
+
+
+@pytest.mark.asyncio
+async def test_mcp_configure_workspace_architect_project_and_disabled_errors(  # noqa: PLR0915
+    admin_env: AdminTestEnv,
+) -> None:
+    """Verify KAN-602 MCP tools propagate features, feature_overrides, and FEATURE_DISABLED."""
+    token = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.ADMIN,
+            client=admin_env.internal_client,
+            subject_token=admin_env.token_server_admin_full,
+            caller_scopes=frozenset({"admin:read", "admin:write"}),
+            session_id="kan602-mcp-session",
+        )
+    )
+    try:
+        with pytest.raises(KbMcpError) as bad_top_err:
+            await configure_workspace({"action": "get", "unexpected_param": True})
+        assert bad_top_err.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as bad_action_err:
+            await configure_workspace({"action": "destroy"})
+        assert bad_action_err.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as bad_type_err:
+            await configure_workspace({"action": "update", "settings": {"features": "bad"}})
+        assert bad_type_err.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as bad_issues_err:
+            await configure_workspace(
+                {"action": "update", "settings": {"features": {"issues": False}}}
+            )
+        assert bad_issues_err.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as bad_key_err:
+            await configure_workspace(
+                {"action": "update", "settings": {"features": {"not_a_feature": True}}}
+            )
+        assert bad_key_err.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as bad_bool_err:
+            await configure_workspace(
+                {"action": "update", "settings": {"features": {"drafts": "no"}}}
+            )
+        assert bad_bool_err.value.code == McpErrorCode.VALIDATION_FAILED
+
+        upd_yaml = await configure_workspace(
+            {
+                "action": "update",
+                "settings": {"features": {"cycles": False, "saved_views": False}},
+                "lod": "full",
+            }
+        )
+        upd_parsed = yaml.safe_load(upd_yaml)
+        assert upd_parsed["features"]["cycles"] is False
+        assert upd_parsed["features"]["saved_views"] is False
+        assert upd_parsed["features"]["issues"] is True
+
+        blueprint = {
+            "identifier": "MCPFT",
+            "name": "MCP Feature Toggles",
+            "modules_enabled": True,
+            "feature_overrides": {"saved_views": True},
+            "states": [
+                {"name": "Todo", "group": "started", "color": "#3B82F6"},
+                {"name": "Done", "group": "completed", "color": "#10B981"},
+                {"name": "Cancelled", "group": "cancelled", "color": "#EF4444"},
+            ],
+        }
+        plan_out = yaml.safe_load(
+            await architect_project({"action": "plan", "blueprint": blueprint, "lod": "full"})
+        )
+        await architect_project(
+            {
+                "action": "apply",
+                "blueprint": blueprint,
+                "plan_sha256": plan_out["plan_sha256"],
+            }
+        )
+        got_bp = yaml.safe_load(await architect_project({"action": "get", "project": "MCPFT"}))
+        assert got_bp["feature_overrides"]["saved_views"] is True
+
+        proj_api = cast(
+            "dict[str, Any]",
+            await admin_env.internal_client.request(
+                "GET",
+                "/api/v1/projects/MCPFT",
+                subject_token=admin_env.token_server_admin_full,
+            ),
+        )
+        eff_map = cast("dict[str, Any]", proj_api["effective_features"])
+        assert eff_map["saved_views"] is True
+        assert eff_map["cycles"] is False
+
+        # Update existing project feature_overrides via architect_project
+        blueprint_v2 = {
+            **blueprint,
+            "feature_overrides": {"saved_views": False, "calendar": False},
+        }
+        plan_v2 = yaml.safe_load(
+            await architect_project({"action": "plan", "blueprint": blueprint_v2, "lod": "full"})
+        )
+        assert "feature_overrides" in plan_v2["changes"]
+        await architect_project(
+            {
+                "action": "apply",
+                "blueprint": blueprint_v2,
+                "plan_sha256": plan_v2["plan_sha256"],
+            }
+        )
+
+        with pytest.raises(KbMcpError) as cyc_mcp_err:
+            await manage_cycles_and_modules(
+                {
+                    "action": "list_cycles",
+                    "project": "MCPFT",
+                }
+            )
+        assert cyc_mcp_err.value.code == McpErrorCode.FEATURE_DISABLED
+        assert cyc_mcp_err.value.fix_hint is not None
+        assert "configure_workspace" in cyc_mcp_err.value.fix_hint
+        assert "Cycles" in str(cyc_mcp_err.value)
+    finally:
+        reset_current_mcp_context(token)
+
+    with pytest.raises(ValueError, match="missing scheme"):
+        KanbanApiClient(mode="cli_remote", base_url="//localhost:8080")
+    with pytest.raises(ValueError, match="Unsupported base URL scheme"):
+        KanbanApiClient(mode="cli_remote", base_url="ftp://localhost:8080")

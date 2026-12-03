@@ -24,6 +24,7 @@ import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
 } from '../../hooks/useBackdropDismiss';
+import type { ProjectEffectiveFeatures } from '../feature-toggles/featureToggles';
 import './CreateProjectModal.css';
 
 export interface CreatedProject {
@@ -32,6 +33,8 @@ export interface CreatedProject {
   readonly name: string;
   readonly description_markdown?: string;
   readonly modules_enabled?: boolean;
+  readonly feature_overrides?: Record<string, boolean> | null;
+  readonly effective_features?: Partial<ProjectEffectiveFeatures> | null;
   readonly skip_loaded_sequence_numbers?: boolean;
   readonly is_project_admin?: boolean;
   readonly capabilities?: readonly string[];

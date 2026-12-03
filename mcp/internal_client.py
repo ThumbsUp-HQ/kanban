@@ -448,6 +448,14 @@ class KanbanApiClient:
             cli_example = cli_example or (
                 f'kanban-cli-agent transition_ticket --identifier="<key>" --to-state="{first_opt}"'
             )
+        elif mapped_code == McpErrorCode.FEATURE_DISABLED:
+            fix_hint = fix_hint or (
+                "This optional feature is disabled in workspace or project settings. "
+                "Re-enable it via configure_workspace or architect_project."
+            )
+            cli_example = cli_example or (
+                'kanban-cli-admin configure_workspace --action=get --lod="full"'
+            )
         elif mapped_code == McpErrorCode.CONFLICT_ETAG:
             current_etag = (
                 problem.get("current_etag") or problem.get("etag") or problem.get("fresh_etag")
@@ -563,6 +571,7 @@ class KanbanApiClient:
             "INSUFFICIENT_PERMISSION": McpErrorCode.INSUFFICIENT_PERMISSION,
             "INSUFFICIENT_CAPABILITY": McpErrorCode.INSUFFICIENT_PERMISSION,
             "MODULES_DISABLED": McpErrorCode.MODULES_DISABLED,
+            "FEATURE_DISABLED": McpErrorCode.FEATURE_DISABLED,
             "SECTION_NOT_FOUND": McpErrorCode.SECTION_NOT_FOUND,
             "TARGET_NOT_FOUND": McpErrorCode.NOT_FOUND,
             "SOURCE_NOT_FOUND": McpErrorCode.NOT_FOUND,
@@ -609,6 +618,7 @@ class KanbanApiClient:
             "insufficient-capability": McpErrorCode.INSUFFICIENT_PERMISSION,
             "insufficient-permission": McpErrorCode.INSUFFICIENT_PERMISSION,
             "modules-disabled": McpErrorCode.MODULES_DISABLED,
+            "feature-disabled": McpErrorCode.FEATURE_DISABLED,
             "section-not-found": McpErrorCode.SECTION_NOT_FOUND,
             "already-promoted": McpErrorCode.ALREADY_PROMOTED,
             "link-type-not-allowed": McpErrorCode.LINK_TYPE_NOT_ALLOWED,

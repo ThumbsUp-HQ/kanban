@@ -4,6 +4,10 @@
  * `GET /api/v1/workspaces`) with graceful fallback to `/api/v1/projects`.
  */
 
+import type {
+  ProjectEffectiveFeatures,
+  WorkspaceFeatures,
+} from '../../features/feature-toggles/featureToggles';
 import type { EntityIconType } from './EntityAvatar';
 
 export interface SwitcherProjectRecord {
@@ -16,6 +20,8 @@ export interface SwitcherProjectRecord {
   icon_emoji?: string | null | undefined;
   icon_url?: string | null | undefined;
   modules_enabled?: boolean | undefined;
+  feature_overrides?: Record<string, boolean> | null | undefined;
+  effective_features?: Partial<ProjectEffectiveFeatures> | null | undefined;
   is_project_admin?: boolean | undefined;
   capabilities?: string[] | undefined;
 }
@@ -35,6 +41,7 @@ export interface SwitcherWorkspaceRecord {
   icon_type?: EntityIconType | null | undefined;
   icon_emoji?: string | null | undefined;
   icon_url?: string | null | undefined;
+  features?: Partial<WorkspaceFeatures> | null | undefined;
 }
 
 interface RawProjectRecord {
@@ -47,6 +54,8 @@ interface RawProjectRecord {
   icon_emoji?: string | null;
   icon_url?: string | null;
   modules_enabled?: boolean;
+  feature_overrides?: Record<string, boolean> | null;
+  effective_features?: Partial<ProjectEffectiveFeatures> | null;
   is_project_admin?: boolean;
   capabilities?: string[];
 }
@@ -66,6 +75,8 @@ function normalizeProjectItems(rawItems: readonly RawProjectRecord[]): SwitcherP
         icon_emoji: item.icon_emoji,
         icon_url: item.icon_url,
         modules_enabled: item.modules_enabled ?? true,
+        feature_overrides: item.feature_overrides,
+        effective_features: item.effective_features,
         is_project_admin: item.is_project_admin,
         capabilities: item.capabilities,
       });

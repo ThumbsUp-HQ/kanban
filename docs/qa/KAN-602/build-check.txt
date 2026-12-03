@@ -1,0 +1,76 @@
+=== 1. ruff format --check & ruff check ===
+1167 files already formatted
+All checks passed!
+
+=== 2. mypy & lint-imports ===
+Success: no issues found in 1570 source files
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1303 files, 5084 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (61 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+
+=== 3. license_gate ===
+SUMMARY python=117 node=1 violations=0
+
+=== 4. check-migrations --static-only ===
+OK: All 97 migrations valid. Single head: p6_34_configurable_feature_toggles
+
+=== 5. OpenAPI schema parity (pnpm check:api) ===
+
+> @kanban/web@0.1.0 check:api /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web/src/api/schema.gen.ts [701.6ms]
+
+=== 6. Frontend typecheck, eslint (--max-warnings 0), and production Vite build ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web
+> tsc -b --noEmit
+
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web
+> eslint . --max-warnings 0
+
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 804 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-BbKVYkFo.css            814.90 kB │ gzip: 115.03 kB
+dist/assets/index-BIYYJuYn.js           3,495.48 kB │ gzip: 966.76 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.30s
+
+=== 7. Zero Unicode em/en-dash check ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-602-041f5498/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+ALL_BUILD_CHECKS_EXIT_0

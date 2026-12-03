@@ -37,6 +37,12 @@ import {
   type ActiveWorkspaceInfo,
 } from './useActiveWorkspace';
 import {
+  computeEffectiveProjectFeatures,
+  normalizeWorkspaceFeatures,
+  type ProjectEffectiveFeatures,
+  type WorkspaceFeatures,
+} from '../features/feature-toggles/featureToggles';
+import {
   ListTodo,
   Kanban,
   Table2,
@@ -59,6 +65,7 @@ export interface WorkspaceNavData {
   icon_type?: EntityIconType | null | undefined;
   icon_emoji?: string | null | undefined;
   icon_url?: string | null | undefined;
+  features?: Partial<WorkspaceFeatures> | null | undefined;
 }
 
 export interface ProjectNavData {
@@ -69,6 +76,8 @@ export interface ProjectNavData {
   icon_emoji?: string | null | undefined;
   icon_url?: string | null | undefined;
   modules_enabled?: boolean | undefined;
+  feature_overrides?: Record<string, boolean> | null | undefined;
+  effective_features?: Partial<ProjectEffectiveFeatures> | null | undefined;
   is_project_admin?: boolean | undefined;
   capabilities?: string[] | undefined;
 }
@@ -89,6 +98,8 @@ export interface SidebarProps {
   projectIconUrl?: string | null | undefined;
   activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
   modulesEnabled?: boolean | undefined;
+  workspaceFeatures?: Partial<WorkspaceFeatures> | null | undefined;
+  effectiveFeatures?: Partial<ProjectEffectiveFeatures> | null | undefined;
   projectIsAdmin?: boolean | undefined;
   projectCapabilities?: readonly string[] | undefined;
   activePath?: string | undefined;
@@ -173,6 +184,7 @@ export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceN
       ...base,
       is_current: prev.is_current === true || ws.is_current === true,
       role: base.role ?? other.role,
+      features: base.features ?? other.features,
     };
     if (idKey) byKey.set(idKey, hit);
     if (slugKey) byKey.set(slugKey, hit);
@@ -224,6 +236,8 @@ interface RawProjectItem {
   icon_emoji?: string | null;
   icon_url?: string | null;
   modules_enabled?: boolean;
+  feature_overrides?: Record<string, boolean> | null;
+  effective_features?: Partial<ProjectEffectiveFeatures> | null;
   is_project_admin?: boolean;
   capabilities?: string[];
 }
@@ -243,6 +257,8 @@ export function Sidebar({
   projectIconUrl,
   activeProjectWorkspace,
   modulesEnabled = true,
+  workspaceFeatures: workspaceFeaturesProp,
+  effectiveFeatures: effectiveFeaturesProp,
   projectIsAdmin,
   projectCapabilities,
   activePath: activePathProp,
@@ -453,8 +469,8 @@ export function Sidebar({
   );
 
   const activeWorkspace = useMemo<ActiveWorkspaceInfo>(() => {
+    const localCurrent = deduplicatedWorkspaces.find((w) => w.is_current) ?? deduplicatedWorkspaces[0];
     if (!queryClient) {
-      const localCurrent = deduplicatedWorkspaces.find((w) => w.is_current);
       if (localCurrent && localCurrent.name.trim().length > 0) {
         return {
           id: localCurrent.id,
@@ -463,11 +479,17 @@ export function Sidebar({
           iconType: normalizeIconType(localCurrent.icon_type),
           iconEmoji: localCurrent.icon_emoji ?? null,
           iconUrl: localCurrent.icon_url ?? null,
+          features: normalizeWorkspaceFeatures(localCurrent.features),
         };
       }
     }
     return hookWorkspace;
   }, [queryClient, deduplicatedWorkspaces, hookWorkspace]);
+
+  const wsFeatures = useMemo<WorkspaceFeatures>(
+    () => normalizeWorkspaceFeatures(workspaceFeaturesProp ?? activeWorkspace.features),
+    [workspaceFeaturesProp, activeWorkspace.features],
+  );
 
   useEffect(() => {
     let active = true;
@@ -752,7 +774,19 @@ export function Sidebar({
       if (isOpen && onClose) {
         onClose();
       }
-      const targetRoute = `/projects/${targetKey}/issues?layout=board`;
+      const targetProj = projectList.find((p) => p.key === targetKey);
+      const targetEffective = computeEffectiveProjectFeatures({
+        workspaceFeatures: wsFeatures,
+        featureOverrides: targetProj?.feature_overrides,
+        effectiveFeatures:
+          targetKey === projectKey && effectiveFeaturesProp
+            ? effectiveFeaturesProp
+            : targetProj?.effective_features,
+        modulesEnabled: targetProj?.modules_enabled,
+      });
+      const targetRoute = targetEffective.board
+        ? `/projects/${targetKey}/issues?layout=board`
+        : `/projects/${targetKey}/issues`;
       if (navigateFn) {
         navigateFn(targetRoute);
       /* v8 ignore start */
@@ -761,7 +795,16 @@ export function Sidebar({
       }
       /* v8 ignore stop */
     },
-    [focusProject, isOpen, onClose, navigateFn],
+    [
+      focusProject,
+      isOpen,
+      onClose,
+      projectList,
+      wsFeatures,
+      projectKey,
+      effectiveFeaturesProp,
+      navigateFn,
+    ],
   );
 
   const effectiveWorkspacesForCombobox = useMemo<readonly WorkspaceNavData[]>(() => {
@@ -1180,7 +1223,7 @@ export function Sidebar({
               <span>Home</span>
             </NavLink>
           </li>
-          {canViewDrafts && (
+          {canViewDrafts && wsFeatures.drafts && (
             <li>
               <NavLink
                 to="/drafts"
@@ -1206,35 +1249,39 @@ export function Sidebar({
               <span>Your work</span>
             </NavLink>
           </li>
-          <li>
-            <NavLink
-              to="/stickies"
-              className="kb-sidebar-nav-item"
-              aria-current={cleanCurrentPath === '/stickies' ? 'page' : undefined}
-            >
-              <span className="kb-sidebar-icon" aria-hidden="true">
-                🟨
-              </span>
-              <span>Stickies</span>
-            </NavLink>
-          </li>
-          <li>
-            <NavLink
-              to="/wiki"
-              className="kb-sidebar-nav-item"
-              data-testid="sidebar-workspace-wiki"
-              aria-current={
-                cleanCurrentPath === '/wiki' || cleanCurrentPath.startsWith('/wiki/')
-                  ? 'page'
-                  : undefined
-              }
-            >
-              <span className="kb-sidebar-icon" aria-hidden="true">
-                📚
-              </span>
-              <span>Wiki</span>
-            </NavLink>
-          </li>
+          {wsFeatures.workspace_stickies && (
+            <li>
+              <NavLink
+                to="/stickies"
+                className="kb-sidebar-nav-item"
+                aria-current={cleanCurrentPath === '/stickies' ? 'page' : undefined}
+              >
+                <span className="kb-sidebar-icon" aria-hidden="true">
+                  🟨
+                </span>
+                <span>Stickies</span>
+              </NavLink>
+            </li>
+          )}
+          {wsFeatures.workspace_wiki && (
+            <li>
+              <NavLink
+                to="/wiki"
+                className="kb-sidebar-nav-item"
+                data-testid="sidebar-workspace-wiki"
+                aria-current={
+                  cleanCurrentPath === '/wiki' || cleanCurrentPath.startsWith('/wiki/')
+                    ? 'page'
+                    : undefined
+                }
+              >
+                <span className="kb-sidebar-icon" aria-hidden="true">
+                  📚
+                </span>
+                <span>Wiki</span>
+              </NavLink>
+            </li>
+          )}
         </ul>
       </nav>
     </div>
@@ -1267,7 +1314,16 @@ export function Sidebar({
           </div>
         ) : (
           projectList.map((proj) => {
-            const projModulesEnabled = proj.modules_enabled ?? modulesEnabled;
+            const projEffective = computeEffectiveProjectFeatures({
+              workspaceFeatures: wsFeatures,
+              featureOverrides: proj.feature_overrides,
+              effectiveFeatures:
+                proj.key === projectKey && effectiveFeaturesProp
+                  ? effectiveFeaturesProp
+                  : proj.effective_features,
+              modulesEnabled: proj.modules_enabled ?? modulesEnabled,
+            });
+            const projModulesEnabled = projEffective.modules;
             const isProjExpanded =
               expandedProjects[proj.key] ??
               (focusedProjectKey ? proj.key === focusedProjectKey : true);
@@ -1324,7 +1380,7 @@ export function Sidebar({
                         <span>Work Items</span>
                       </NavLink>
 
-                      {/* Project Layout Views (KANBA-174) */}
+                      {/* Project Layout Views (KANBA-174, KAN-602 pruned by effective features) */}
                       <ul className="kb-project-views-list" aria-label="Project views">
                         <li>
                           <NavLink
@@ -1343,92 +1399,106 @@ export function Sidebar({
                             <span>📋 Issues</span>
                           </NavLink>
                         </li>
-                        <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/issues?layout=board`}
-                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                              currentLayout === 'board'
-                                ? 'kb-subnav-active'
-                                : ''
-                            }`}
-                            aria-label="Board view"
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              <Kanban size={14} />
-                            </span>
-                            <span>📊 Board</span>
-                          </NavLink>
-                        </li>
-                        <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/issues?layout=table`}
-                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                              currentLayout === 'table'
-                                ? 'kb-subnav-active'
-                                : ''
-                            }`}
-                            aria-label="Table view"
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              <Table2 size={14} />
-                            </span>
-                            <span>📑 Table</span>
-                          </NavLink>
-                        </li>
-                        <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/issues?layout=calendar`}
-                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                              currentLayout === 'calendar'
-                                ? 'kb-subnav-active'
-                                : ''
-                            }`}
-                            aria-label="Calendar view"
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              <CalendarDays size={14} />
-                            </span>
-                            <span>📅 Calendar</span>
-                          </NavLink>
-                        </li>
-                        <li>
-                          <NavLink
-                            to={`/projects/${proj.key}/issues?layout=timeline`}
-                            className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
-                              currentPath.startsWith(`/projects/${proj.key}/issues`) &&
-                              currentLayout === 'timeline'
-                                ? 'kb-subnav-active'
-                                : ''
-                            }`}
-                            aria-label="Timeline view"
-                          >
-                            <span className="kb-sidebar-icon" aria-hidden="true">
-                              <GanttChart size={14} />
-                            </span>
-                            <span>📈 Timeline</span>
-                          </NavLink>
-                        </li>
+                        {projEffective.board && (
+                          <li>
+                            <NavLink
+                              to={`/projects/${proj.key}/issues?layout=board`}
+                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                                (currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                                  currentLayout === 'board') ||
+                                cleanCurrentPath === `/projects/${proj.key}/board`
+                                  ? 'kb-subnav-active'
+                                  : ''
+                              }`}
+                              aria-label="Board view"
+                            >
+                              <span className="kb-sidebar-icon" aria-hidden="true">
+                                <Kanban size={14} />
+                              </span>
+                              <span>📊 Board</span>
+                            </NavLink>
+                          </li>
+                        )}
+                        {projEffective.table && (
+                          <li>
+                            <NavLink
+                              to={`/projects/${proj.key}/issues?layout=table`}
+                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                                (currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                                  currentLayout === 'table') ||
+                                cleanCurrentPath === `/projects/${proj.key}/table`
+                                  ? 'kb-subnav-active'
+                                  : ''
+                              }`}
+                              aria-label="Table view"
+                            >
+                              <span className="kb-sidebar-icon" aria-hidden="true">
+                                <Table2 size={14} />
+                              </span>
+                              <span>📑 Table</span>
+                            </NavLink>
+                          </li>
+                        )}
+                        {projEffective.calendar && (
+                          <li>
+                            <NavLink
+                              to={`/projects/${proj.key}/issues?layout=calendar`}
+                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                                (currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                                  currentLayout === 'calendar') ||
+                                cleanCurrentPath === `/projects/${proj.key}/calendar`
+                                  ? 'kb-subnav-active'
+                                  : ''
+                              }`}
+                              aria-label="Calendar view"
+                            >
+                              <span className="kb-sidebar-icon" aria-hidden="true">
+                                <CalendarDays size={14} />
+                              </span>
+                              <span>📅 Calendar</span>
+                            </NavLink>
+                          </li>
+                        )}
+                        {projEffective.timeline && (
+                          <li>
+                            <NavLink
+                              to={`/projects/${proj.key}/issues?layout=timeline`}
+                              className={`kb-sidebar-nav-item kb-sidebar-subnav-item ${
+                                (currentPath.startsWith(`/projects/${proj.key}/issues`) &&
+                                  currentLayout === 'timeline') ||
+                                cleanCurrentPath === `/projects/${proj.key}/timeline`
+                                  ? 'kb-subnav-active'
+                                  : ''
+                              }`}
+                              aria-label="Timeline view"
+                            >
+                              <span className="kb-sidebar-icon" aria-hidden="true">
+                                <GanttChart size={14} />
+                              </span>
+                              <span>📈 Timeline</span>
+                            </NavLink>
+                          </li>
+                        )}
                       </ul>
                     </li>
-                    <li>
-                      <NavLink
-                        to={`/projects/${proj.key}/cycles`}
-                        className="kb-sidebar-nav-item"
-                        aria-current={
-                          currentPath.startsWith(`/projects/${proj.key}/cycles`)
-                            ? 'page'
-                            : undefined
-                        }
-                      >
-                        <span className="kb-sidebar-icon" aria-hidden="true">
-                          🔄
-                        </span>
-                        <span>Cycles</span>
-                      </NavLink>
-                    </li>
+                    {projEffective.cycles && (
+                      <li>
+                        <NavLink
+                          to={`/projects/${proj.key}/cycles`}
+                          className="kb-sidebar-nav-item"
+                          aria-current={
+                            currentPath.startsWith(`/projects/${proj.key}/cycles`)
+                              ? 'page'
+                              : undefined
+                          }
+                        >
+                          <span className="kb-sidebar-icon" aria-hidden="true">
+                            🔄
+                          </span>
+                          <span>Cycles</span>
+                        </NavLink>
+                      </li>
+                    )}
 
                     {/* Modules: ABSENT from DOM when projModulesEnabled === false */}
                     {projModulesEnabled && (
@@ -1450,42 +1520,46 @@ export function Sidebar({
                       </li>
                     )}
 
-                    <li>
-                      <NavLink
-                        to={`/projects/${proj.key}/docs`}
-                        className="kb-sidebar-nav-item"
-                        data-testid={`sidebar-project-docs-${proj.key}`}
-                        title={`Project Docs: ${proj.name}`}
-                        aria-current={
-                          currentPath.startsWith(`/projects/${proj.key}/docs`)
-                            ? 'page'
-                            : undefined
-                        }
-                      >
-                        <span className="kb-sidebar-icon" aria-hidden="true">
-                          📄
-                        </span>
-                        <span>Docs</span>
-                      </NavLink>
-                    </li>
+                    {projEffective.project_docs && (
+                      <li>
+                        <NavLink
+                          to={`/projects/${proj.key}/docs`}
+                          className="kb-sidebar-nav-item"
+                          data-testid={`sidebar-project-docs-${proj.key}`}
+                          title={`Project Docs: ${proj.name}`}
+                          aria-current={
+                            currentPath.startsWith(`/projects/${proj.key}/docs`)
+                              ? 'page'
+                              : undefined
+                          }
+                        >
+                          <span className="kb-sidebar-icon" aria-hidden="true">
+                            📄
+                          </span>
+                          <span>Docs</span>
+                        </NavLink>
+                      </li>
+                    )}
 
-                    <li>
-                      <NavLink
-                        to={`/projects/${proj.key}/analytics`}
-                        className="kb-sidebar-nav-item"
-                        data-testid={`sidebar-analytics-${proj.key}`}
-                        aria-current={
-                          currentPath.startsWith(`/projects/${proj.key}/analytics`)
-                            ? 'page'
-                            : undefined
-                        }
-                      >
-                        <span className="kb-sidebar-icon" aria-hidden="true">
-                          📊
-                        </span>
-                        <span>Analytics</span>
-                      </NavLink>
-                    </li>
+                    {projEffective.analytics && (
+                      <li>
+                        <NavLink
+                          to={`/projects/${proj.key}/analytics`}
+                          className="kb-sidebar-nav-item"
+                          data-testid={`sidebar-analytics-${proj.key}`}
+                          aria-current={
+                            currentPath.startsWith(`/projects/${proj.key}/analytics`)
+                              ? 'page'
+                              : undefined
+                          }
+                        >
+                          <span className="kb-sidebar-icon" aria-hidden="true">
+                            📊
+                          </span>
+                          <span>Analytics</span>
+                        </NavLink>
+                      </li>
+                    )}
                     {(proj.is_project_admin === true ||
                       proj.capabilities?.includes('ADMIN') === true ||
                       proj.capabilities?.includes('PROJECT_ADMIN') === true ||
@@ -1745,7 +1819,19 @@ export function Sidebar({
               </div>
             ) : activeProject ? (
               <Link
-                to={`/projects/${activeProject.key}/issues?layout=board`}
+                to={
+                  computeEffectiveProjectFeatures({
+                    workspaceFeatures: wsFeatures,
+                    featureOverrides: activeProject.feature_overrides,
+                    effectiveFeatures:
+                      activeProject.key === projectKey && effectiveFeaturesProp
+                        ? effectiveFeaturesProp
+                        : activeProject.effective_features,
+                    modulesEnabled: activeProject.modules_enabled ?? modulesEnabled,
+                  }).board
+                    ? `/projects/${activeProject.key}/issues?layout=board`
+                    : `/projects/${activeProject.key}/issues`
+                }
                 className="kb-sidebar-project-link"
                 data-testid="sidebar-project-link"
                 title={activeProject.name}

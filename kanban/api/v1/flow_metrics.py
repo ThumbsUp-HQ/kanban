@@ -17,6 +17,7 @@ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.flow_metrics import ProjectFlowMetricsResponse
 from kanban.security.permissions import Capability, require_capability
+from kanban.services.features import require_project_feature
 from kanban.services.flow_metrics import compute_project_flow_metrics
 from kanban.services.projects import get_project_or_404
 
@@ -84,6 +85,7 @@ async def get_project_flow_metrics(  # noqa: PLR0913, PLR0917
     async with timing_floor(floor_ms=25.0):
         project = await get_project_or_404(session, caller, project_ref)
         await require_capability(session, caller, project.id, Capability.VIEW)
+        await require_project_feature(session, project, "analytics", label="Flow analytics")
 
         return await compute_project_flow_metrics(
             session=session,

@@ -41,6 +41,7 @@ from kanban.security.permissions import (
     require_capability,
 )
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.features import require_project_feature
 from kanban.services.projects import get_project_or_404
 from kanban.services.query_engine import execute_view_query
 from kanban.services.view_dsl import validate_group_axes
@@ -207,6 +208,10 @@ async def get_view_or_404(
     view = (await session.execute(stmt)).scalar_one_or_none()
     if view is None:
         not_found()
+    if view.project_id is not None:
+        project = await session.get(Project, view.project_id)
+        if project is not None:
+            await require_project_feature(session, project, "saved_views", label="Saved views")
     return view
 
 
@@ -228,6 +233,7 @@ async def create_view(
         await require_capability(session, caller, project.id, Capability.EDIT)
     else:
         await require_capability(session, caller, project.id, Capability.VIEW)
+    await require_project_feature(session, project, "saved_views", label="Saved views")
 
     gb = body.group_by or (GroupAxis.STATE if body.layout == ViewLayout.BOARD else GroupAxis.NONE)
     sgb = body.sub_group_by or GroupAxis.NONE
@@ -318,6 +324,7 @@ async def list_project_views(
     """List all saved views in a project visible to caller under RLS."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.VIEW)
+    await require_project_feature(session, project, "saved_views", label="Saved views")
 
     stmt = (
         select(View)
@@ -565,6 +572,13 @@ async def query_project_issues_adhoc(
     """Execute ad-hoc issue query over a project."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.VIEW)
+    if req.layout != ViewLayout.LIST:
+        await require_project_feature(
+            session,
+            project,
+            req.layout.value,
+            label=f"{req.layout.value.capitalize()} view",
+        )
 
     return await execute_view_query(
         session=session,

@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 
 from database.models import (
     Doc,
@@ -19,6 +19,7 @@ from database.models import (
     ObjectLink,
     ObjectRecord,
     Page,
+    Project,
     ResourceAclEntry,
     Sticky,
 )
@@ -42,6 +43,7 @@ from kanban.security.permissions import (
 from kanban.security.push_protection import PushProtectionMode, enforce_secret_push_protection
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.features import require_project_feature, require_workspace_feature
 from kanban.services.lexorank import midpoint_rank
 from kanban.services.projects import get_project_or_404
 from kanban.services.sticky_heuristic import evaluate_sticky_promotion
@@ -322,6 +324,31 @@ async def _build_sticky_response(
     return resp, etag
 
 
+async def ensure_sticky_feature_enabled(
+    session: AsyncSession,
+    sticky: Sticky,
+    *,
+    check_doc_target: bool = False,
+) -> None:
+    """Enforce workspace_stickies / project_stickies (and target wiki/docs on promotion)."""
+    if sticky.project_id is None:
+        await require_workspace_feature(
+            session, sticky.workspace_id, "workspace_stickies", label="Workspace stickies"
+        )
+        if check_doc_target:
+            await require_workspace_feature(
+                session, sticky.workspace_id, "workspace_wiki", label="Workspace wiki"
+            )
+        return
+    project = await session.get(Project, sticky.project_id)
+    if project is not None:
+        await require_project_feature(
+            session, project, "project_stickies", label="Project stickies"
+        )
+        if check_doc_target:
+            await require_project_feature(session, project, "project_docs", label="Project docs")
+
+
 async def create_sticky(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -331,6 +358,7 @@ async def create_sticky(
     """Create a new sticky note in the specified project."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.EDIT)
+    await require_project_feature(session, project, "project_stickies", label="Project stickies")
 
     clean_body, hostile_sticky = _clean_body_inspect(body.body_markdown)
     clean_body = (
@@ -424,6 +452,7 @@ async def list_project_stickies(
     """List stickies for a project ordered by sort_rank COLLATE 'C'."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.VIEW)
+    await require_project_feature(session, project, "project_stickies", label="Project stickies")
 
     stmt = (
         select(Sticky, ObjectRecord)
@@ -465,12 +494,20 @@ async def list_workspace_stickies(
             detail=f"Limit must be between {_MIN_PAGE_LIMIT} and {_MAX_PAGE_LIMIT}",
         )
 
+    await require_workspace_feature(
+        session, caller.workspace_id, "workspace_stickies", label="Workspace stickies"
+    )
+
     stmt = (
         select(Sticky, ObjectRecord)
         .join(ObjectRecord, ObjectRecord.id == Sticky.id)
         .where(
             Sticky.workspace_id == caller.workspace_id,
             ObjectRecord.deleted_at.is_(None),
+            or_(
+                Sticky.project_id.is_(None),
+                func.app_project_feature_enabled(Sticky.project_id, "project_stickies").is_(True),
+            ),
         )
     )
 
@@ -522,6 +559,7 @@ async def get_sticky(
         not_found()
     sticky, obj_rec = row
     await require_capability(session, caller, sticky.id, Capability.VIEW)
+    await ensure_sticky_feature_enabled(session, sticky)
     return await _build_sticky_response(session, caller, sticky, obj_rec)
 
 
@@ -548,6 +586,7 @@ async def update_sticky(
         not_found()
     sticky, obj_rec = row
     await require_capability(session, caller, sticky.id, Capability.EDIT)
+    await ensure_sticky_feature_enabled(session, sticky)
 
     fields_set = body.model_fields_set
 
@@ -650,6 +689,7 @@ async def delete_sticky(
         not_found()
     sticky, obj_rec = row
     await require_capability(session, caller, sticky.id, Capability.DELETE)
+    await ensure_sticky_feature_enabled(session, sticky)
 
     async with session.begin_nested():
         obj_rec.deleted_at = func.clock_timestamp()
@@ -688,6 +728,7 @@ async def snooze_sticky_promotion(
         not_found()
     sticky, obj_rec = row
     await require_capability(session, caller, sticky.id, Capability.EDIT)
+    await ensure_sticky_feature_enabled(session, sticky)
 
     if sticky.promoted_to_doc_id is not None:
         raise ProblemException(
@@ -990,6 +1031,7 @@ async def promote_sticky_to_doc(
         not_found()
     sticky, obj_rec = row
     await require_capability(session, caller, sticky.id, Capability.EDIT)
+    await ensure_sticky_feature_enabled(session, sticky, check_doc_target=True)
 
     if sticky.promoted_to_doc_id is not None:
         raise ProblemException(
@@ -1120,6 +1162,7 @@ async def unarchive_sticky_copy(
         not_found()
     sticky, obj_rec = row
     await require_capability(session, caller, sticky.id, Capability.EDIT)
+    await ensure_sticky_feature_enabled(session, sticky)
 
     if sticky.promoted_to_doc_id is None:
         raise ProblemException(

@@ -92,6 +92,27 @@ class WorkspaceSettings(Base):
         nullable=False,
         server_default='["ADMIN", "MEMBER"]',
     )
+    features_json: Mapped[dict[str, bool]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text(
+            """'{
+                "drafts": true,
+                "workspace_stickies": true,
+                "workspace_wiki": true,
+                "board": true,
+                "table": true,
+                "calendar": true,
+                "timeline": true,
+                "cycles": true,
+                "modules": true,
+                "project_stickies": true,
+                "project_docs": true,
+                "analytics": true,
+                "saved_views": true
+            }'::jsonb"""
+        ),
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -131,5 +152,10 @@ class WorkspaceSettings(Base):
         CheckConstraint(
             "session_absolute_timeout_min >= session_idle_timeout_min",
             name="workspace_settings_session_timeouts_order_check",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(features_json) = 'object' "
+            "AND (features_json ->> 'issues') IS DISTINCT FROM 'false'",
+            name="chk_workspace_settings_features_json",
         ),
     )

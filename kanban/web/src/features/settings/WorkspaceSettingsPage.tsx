@@ -31,7 +31,18 @@ import { AdvancedSection } from '../../ui/AdvancedSection';
 import { AiStudioPage } from '../admin-ai/AiStudioPage';
 import { AgentStudioPage } from '../admin-agents/AgentStudioPage';
 import { DefaultWorkflowHooksStudio } from '../workflows/DefaultWorkflowHooksStudio';
+import {
+  CORE_ISSUES_LOCKED_BADGE_TEXT,
+  DEFAULT_WORKSPACE_FEATURES,
+  NON_DESTRUCTIVE_TOGGLE_NOTE_TEXT,
+  WORKSPACE_FEATURE_GROUPS,
+  WORKSPACE_TOGGLEABLE_FEATURE_KEYS,
+  normalizeWorkspaceFeatures,
+  type WorkspaceFeatures,
+  type WorkspaceToggleableFeatureKey,
+} from '../feature-toggles/featureToggles';
 import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
+import '../feature-toggles/featureToggles.css';
 import './ProjectSettingsPage.css';
 import './WorkspaceSettingsPage.css';
 
@@ -51,6 +62,7 @@ interface WorkspaceSettingsData {
   issue_export_enabled?: boolean;
   issue_import_enabled?: boolean;
   issue_export_allowed_roles?: string[];
+  features?: Partial<WorkspaceFeatures> | null;
   icon_type?: EntityIconType;
   icon_emoji?: string | null;
   icon_url?: string | null;
@@ -87,6 +99,7 @@ export function formatHandle(handle?: string | null): string {
 
 export type WorkspaceTab =
   | 'general'
+  | 'features'
   | 'access'
   | 'members'
   | 'groups'
@@ -100,6 +113,7 @@ export function parseTabFromHash(hash?: string | null): WorkspaceTab | null {
   if (!hash) return null;
   const clean = hash.trim().replace(/^#+/, '');
   if (clean === 'tab-general' || clean === 'general') return 'general';
+  if (clean === 'tab-features' || clean === 'features') return 'features';
   if (clean === 'tab-access' || clean === 'access') return 'access';
   if (clean === 'tab-members' || clean === 'members') return 'members';
   if (clean === 'tab-groups' || clean === 'groups') return 'groups';
@@ -260,8 +274,17 @@ export function WorkspaceSettingsPage(): JSX.Element {
     previewUrl: null,
   });
   const iconValueRef = useRef<EntityIconPickerValue>(iconValue);
+  const [workspaceFeatures, setWorkspaceFeatures] = useState<WorkspaceFeatures>(
+    DEFAULT_WORKSPACE_FEATURES,
+  );
+  const workspaceFeaturesRef = useRef<WorkspaceFeatures>(DEFAULT_WORKSPACE_FEATURES);
   const [readOnlyWorkspace, setReadOnlyWorkspace] = useState<ReadOnlyWorkspaceSummary | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  const updateWorkspaceFeaturesState = (next: WorkspaceFeatures): void => {
+    workspaceFeaturesRef.current = next;
+    setWorkspaceFeatures(next);
+  };
 
   const updateIconValue = (next: EntityIconPickerValue): void => {
     iconValueRef.current = next;
@@ -420,6 +443,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
           if (Array.isArray(settingsRes.issue_export_allowed_roles)) {
             setIssueExportAllowedRoles(settingsRes.issue_export_allowed_roles);
           }
+          updateWorkspaceFeaturesState(normalizeWorkspaceFeatures(settingsRes.features));
           updateIconValue({
             iconType: settingsRes.icon_type ?? 'letters',
             iconEmoji: settingsRes.icon_emoji ?? null,
@@ -677,6 +701,61 @@ export function WorkspaceSettingsPage(): JSX.Element {
     void queryClient.invalidateQueries({ queryKey: ['system', 'status'] });
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
     window.dispatchEvent(new CustomEvent('kb:workspace-updated', { detail: updated }));
+  };
+
+  const persistWorkspaceFeatures = async (
+    nextFeatures: WorkspaceFeatures,
+    prevFeatures?: WorkspaceFeatures,
+  ): Promise<void> => {
+    setIsSaving(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+
+      const featuresPayload: Record<string, boolean> = {};
+      for (const key of WORKSPACE_TOGGLEABLE_FEATURE_KEYS) {
+        featuresPayload[key] = nextFeatures[key];
+      }
+
+      const updated = (await apiFetch('PATCH', '/api/v1/admin/workspace-settings' as never, {
+        headers,
+        body: JSON.stringify({ features: featuresPayload }),
+      })) as WorkspaceSettingsData;
+
+      setSettings((prev) => ({ ...(prev ?? {}), ...updated }));
+      if (updated.features) {
+        updateWorkspaceFeaturesState(normalizeWorkspaceFeatures(updated.features));
+      }
+      setSuccessMessage('Workspace features updated successfully.');
+      broadcastWorkspaceUpdated(updated);
+    } catch (err: unknown) {
+      if (prevFeatures) {
+        updateWorkspaceFeaturesState(prevFeatures);
+      }
+      if (isAal2StepUpCancelled(err)) return;
+      const errObj = err as { message?: string; detail?: string };
+      setErrorMessage(errObj.detail ?? errObj.message ?? 'Failed to update workspace features.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleToggleWorkspaceFeature = (key: WorkspaceToggleableFeatureKey): void => {
+    const prev = workspaceFeaturesRef.current;
+    const next: WorkspaceFeatures = {
+      ...prev,
+      [key]: !prev[key],
+    };
+    updateWorkspaceFeaturesState(next);
+    void persistWorkspaceFeatures(next, prev);
+  };
+
+  const handleSaveFeatures = (e: SyntheticEvent): void => {
+    e.preventDefault();
+    void persistWorkspaceFeatures(workspaceFeaturesRef.current);
   };
 
   const resolveWorkspaceRef = (): string =>
@@ -1116,6 +1195,18 @@ export function WorkspaceSettingsPage(): JSX.Element {
               onClick={() => { handleTabChange('general'); }}
             >
               General &amp; Policy
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-features"
+              tabIndex={activeTab === 'features' ? 0 : -1}
+              aria-selected={activeTab === 'features'}
+              data-testid="tab-features"
+              className={`kb-settings-tab ${activeTab === 'features' ? 'kb-settings-tab-active' : ''}`}
+              onClick={() => { handleTabChange('features'); }}
+            >
+              Features
             </button>
             <button
               type="button"
@@ -1762,6 +1853,95 @@ export function WorkspaceSettingsPage(): JSX.Element {
                   <p>Manage organization-level Model Context Protocol API tokens and client credentials.</p>
                 </div>
               </Link>
+            </div>
+          </form>
+        )}
+
+        {activeTab === 'features' && (
+          <form
+            onSubmit={handleSaveFeatures}
+            className="kb-features-settings-section"
+            data-testid="workspace-features-section"
+          >
+            <Callout variant="info" compact testId="workspace-features-note">
+              {NON_DESTRUCTIVE_TOGGLE_NOTE_TEXT}
+            </Callout>
+
+            <div className="kb-features-core-card" data-testid="workspace-feature-issues-card">
+              <div className="kb-features-core-meta">
+                <span className="kb-features-core-title">Work Items (Issues)</span>
+                <p className="kb-features-core-desc">
+                  Work items list view, issue creation, detail drawer, search, and comments remain permanently active.
+                </p>
+              </div>
+              <span
+                className="kb-features-locked-badge"
+                data-testid="workspace-feature-issues-locked"
+              >
+                🔒 {CORE_ISSUES_LOCKED_BADGE_TEXT}
+              </span>
+            </div>
+
+            {WORKSPACE_FEATURE_GROUPS.map((group) => (
+              <section
+                key={group.id}
+                className="kb-features-group-card"
+                data-testid={`workspace-feature-group-${group.id}`}
+                aria-labelledby={`ws-feature-group-heading-${group.id}`}
+              >
+                <div className="kb-features-group-header">
+                  <h3 id={`ws-feature-group-heading-${group.id}`} className="kb-features-group-title">
+                    {group.title}
+                  </h3>
+                  <p className="kb-features-group-subtitle">{group.subtitle}</p>
+                </div>
+                <div className="kb-features-rows">
+                  {group.items.map((item) => {
+                    const isChecked = workspaceFeatures[item.key];
+                    return (
+                      <div
+                        key={item.key}
+                        className="kb-feature-row"
+                        data-testid={`workspace-feature-row-${item.key}`}
+                      >
+                        <div className="kb-feature-row-info">
+                          <span
+                            id={`ws-feature-label-${item.key}`}
+                            className="kb-feature-row-label"
+                          >
+                            {item.label}
+                          </span>
+                          <p className="kb-feature-row-desc">{item.description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isChecked}
+                          aria-labelledby={`ws-feature-label-${item.key}`}
+                          data-testid={`workspace-feature-toggle-${item.key}`}
+                          className="kb-feature-switch-btn"
+                          onClick={() => {
+                            handleToggleWorkspaceFeature(item.key);
+                          }}
+                        >
+                          <span className="kb-feature-switch-thumb" aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+
+            <div className="kb-settings-form-actions">
+              <button
+                type="submit"
+                data-testid="save-workspace-features-btn"
+                className="kb-btn kb-btn-primary"
+                disabled={isSaving}
+              >
+                {isSaving ? 'Saving...' : 'Save Feature Settings'}
+              </button>
             </div>
           </form>
         )}

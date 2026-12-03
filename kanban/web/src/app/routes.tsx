@@ -85,6 +85,18 @@ import { fetchProjectStates } from '../features/views/viewsApi';
 import { fetchProjectModules } from '../features/drawer-rail/railApi';
 import { FlowAnalyticsPage } from '../features/analytics/FlowAnalyticsPage';
 import { CycleBurndownChart, type BurndownResponse } from '../features/analytics/charts/CycleBurndownChart';
+import {
+  PROJECT_VIEW_DISABLED_NOTICE,
+  WORKSPACE_VIEW_DISABLED_NOTICE,
+  computeEffectiveProjectFeatures,
+  getDefaultProjectRoute,
+  normalizeProjectOverrides,
+  useCurrentWorkspaceFeatures,
+  type ProjectEffectiveFeatures,
+  type ProjectFeatureKey,
+  type ProjectLayoutFeatureKey,
+  type WorkspaceScopedFeatureKey,
+} from '../features/feature-toggles/featureToggles';
 
 export { IssuesWorkspaceRoute, type IssuesWorkspaceRouteProps };
 
@@ -197,8 +209,15 @@ export function RoutePlaceholder({ route }: { route: string }): JSX.Element {
  * Validated Project Issues route with layout search parameter normalization
  * and persistent background rendering when `?peek=` drawer is open (KANBA-170, KANBA-164).
  */
-export function ProjectIssuesRoute(): JSX.Element {
-  const { projectKey: paramKey } = useParams<{ projectKey: string }>();
+export function ProjectIssuesRoute({
+  forcedLayout,
+}: {
+  forcedLayout?: ViewLayout | undefined;
+} = {}): JSX.Element {
+  const { projectKey: paramKey, workspaceSlug } = useParams<{
+    projectKey: string;
+    workspaceSlug?: string;
+  }>();
   const ctx = useContext(ProjectRouteContext);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -260,8 +279,30 @@ export function ProjectIssuesRoute(): JSX.Element {
   const normalizedLayout: ViewLayout = (
     rawLayout && VALID_LAYOUTS.has(rawLayout.toLowerCase())
       ? rawLayout.toLowerCase()
-      : 'list'
+      : (forcedLayout ?? 'list')
   ) as ViewLayout;
+
+  if (
+    (normalizedLayout === 'board' ||
+      normalizedLayout === 'table' ||
+      normalizedLayout === 'calendar' ||
+      normalizedLayout === 'timeline') &&
+    ctx.effectiveFeatures?.[normalizedLayout] === false
+  ) {
+    const next = new URLSearchParams(searchParams);
+    next.delete('layout');
+    const baseIssuesPath = workspaceSlug
+      ? `/w/${encodeURIComponent(workspaceSlug)}/p/${encodeURIComponent(resolvedProjectKey)}/issues`
+      : `/projects/${encodeURIComponent(resolvedProjectKey)}/issues`;
+    const qs = next.toString();
+    return (
+      <Navigate
+        to={qs ? `${baseIssuesPath}?${qs}` : baseIssuesPath}
+        replace
+        state={{ featureDisabledNotice: PROJECT_VIEW_DISABLED_NOTICE }}
+      />
+    );
+  }
 
   const isNoModules = searchParams.get('nomodules') === '1';
   const modulesEnabled = isNoModules ? false : ctx.modulesEnabled;
@@ -304,6 +345,7 @@ function WorkspaceHomeInner({
 }): JSX.Element {
   useSessionGuard();
   const navigate = useNavigate();
+  const { features: wsFeatures } = useCurrentWorkspaceFeatures();
   const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -331,18 +373,19 @@ function WorkspaceHomeInner({
     }
 
     void loadProjects();
-    const handleCreated = (): void => {
+    const handleReload = (): void => {
       void loadProjects();
     };
-    const handleSwitched = (): void => {
-      void loadProjects();
-    };
-    window.addEventListener('kb:project-created', handleCreated);
-    window.addEventListener('kb:workspace-switched', handleSwitched);
+    window.addEventListener('kb:project-created', handleReload);
+    window.addEventListener('kb:project-updated', handleReload);
+    window.addEventListener('kb:workspace-switched', handleReload);
+    window.addEventListener('kb:workspace-updated', handleReload);
     return () => {
       active = false;
-      window.removeEventListener('kb:project-created', handleCreated);
-      window.removeEventListener('kb:workspace-switched', handleSwitched);
+      window.removeEventListener('kb:project-created', handleReload);
+      window.removeEventListener('kb:project-updated', handleReload);
+      window.removeEventListener('kb:workspace-switched', handleReload);
+      window.removeEventListener('kb:workspace-updated', handleReload);
     };
   }, []);
 
@@ -423,93 +466,108 @@ function WorkspaceHomeInner({
           data-testid="workspace-projects-grid"
           className="kb-workspace-projects-grid"
         >
-          {displayProjects.map((proj) => (
-            <article
-              key={proj.identifier}
-              data-testid={`project-card-${proj.identifier}`}
-              className="kb-project-card"
-            >
-              <div>
-                <div className="kb-project-card-header">
-                  <div className="kb-project-card-identity">
-                    <EntityAvatar
-                      name={proj.name}
-                      identifier={proj.identifier}
-                      iconType={proj.icon_type}
-                      iconEmoji={proj.icon_emoji}
-                      iconUrl={proj.icon_url}
-                      size="md"
-                      testId={`project-card-avatar-${proj.identifier}`}
-                    />
-                    <h2 className="kb-project-card-title">
-                      <Link
-                        to={`/projects/${proj.identifier}/issues?layout=board`}
-                        className="kb-project-card-stretched-link"
-                      >
-                        {proj.name}
-                      </Link>
-                    </h2>
+          {displayProjects.map((proj) => {
+            const projEffective = computeEffectiveProjectFeatures({
+              workspaceFeatures: wsFeatures,
+              featureOverrides: proj.feature_overrides,
+              effectiveFeatures: proj.effective_features,
+              modulesEnabled: proj.modules_enabled,
+            });
+            const defaultRoute = getDefaultProjectRoute(proj.identifier, projEffective);
+            return (
+              <article
+                key={proj.identifier}
+                data-testid={`project-card-${proj.identifier}`}
+                className="kb-project-card"
+              >
+                <div>
+                  <div className="kb-project-card-header">
+                    <div className="kb-project-card-identity">
+                      <EntityAvatar
+                        name={proj.name}
+                        identifier={proj.identifier}
+                        iconType={proj.icon_type}
+                        iconEmoji={proj.icon_emoji}
+                        iconUrl={proj.icon_url}
+                        size="md"
+                        testId={`project-card-avatar-${proj.identifier}`}
+                      />
+                      <h2 className="kb-project-card-title">
+                        <Link
+                          to={defaultRoute}
+                          className="kb-project-card-stretched-link"
+                        >
+                          {proj.name}
+                        </Link>
+                      </h2>
+                    </div>
+                    <span className="kb-project-card-key">
+                      {proj.identifier}
+                    </span>
                   </div>
-                  <span className="kb-project-card-key">
-                    {proj.identifier}
-                  </span>
+                  <p className="kb-project-card-desc">
+                    {proj.description_markdown && proj.description_markdown.length > 0
+                      ? proj.description_markdown
+                      : 'Project workspace for issues, cycles, and docs.'}
+                  </p>
                 </div>
-                <p className="kb-project-card-desc">
-                  {proj.description_markdown && proj.description_markdown.length > 0
-                    ? proj.description_markdown
-                    : 'Project workspace for issues, cycles, and docs.'}
-                </p>
-              </div>
 
-              <div className="kb-project-card-links">
-                <Link
-                  to={`/projects/${proj.identifier}/issues`}
-                  className="kb-project-card-primary-link"
-                >
-                  Work Items →
-                </Link>
-                <Link
-                  to={`/projects/${proj.identifier}/issues?layout=board`}
-                  className="kb-project-card-secondary-link"
-                >
-                  Board
-                </Link>
-                <Link
-                  to={`/projects/${proj.identifier}/overview`}
-                  className="kb-project-card-secondary-link"
-                >
-                  Stickies
-                </Link>
-                <Link
-                  to={`/projects/${proj.identifier}/docs`}
-                  className="kb-project-card-secondary-link"
-                >
-                  Docs
-                </Link>
-                {(proj.is_project_admin === true ||
-                  proj.capabilities?.includes('ADMIN') === true ||
-                  proj.capabilities?.includes('PROJECT_ADMIN') === true ||
-                  (proj.is_project_admin === undefined &&
-                    (currentUser?.is_workspace_admin === true ||
-                      currentUser?.is_server_admin === true))) && (
-                  <>
+                <div className="kb-project-card-links">
+                  <Link
+                    to={`/projects/${proj.identifier}/issues`}
+                    className="kb-project-card-primary-link"
+                  >
+                    Work Items →
+                  </Link>
+                  {projEffective.board && (
                     <Link
-                      to={`/projects/${proj.identifier}/settings`}
+                      to={`/projects/${proj.identifier}/board`}
                       className="kb-project-card-secondary-link"
                     >
-                      Settings
+                      Board
                     </Link>
+                  )}
+                  {projEffective.project_stickies && (
                     <Link
-                      to={`/projects/${proj.identifier}/settings/custom-fields`}
+                      to={`/projects/${proj.identifier}/overview`}
                       className="kb-project-card-secondary-link"
                     >
-                      Custom Fields
+                      Stickies
                     </Link>
-                  </>
-                )}
-              </div>
-            </article>
-          ))}
+                  )}
+                  {projEffective.project_docs && (
+                    <Link
+                      to={`/projects/${proj.identifier}/docs`}
+                      className="kb-project-card-secondary-link"
+                    >
+                      Docs
+                    </Link>
+                  )}
+                  {(proj.is_project_admin === true ||
+                    proj.capabilities?.includes('ADMIN') === true ||
+                    proj.capabilities?.includes('PROJECT_ADMIN') === true ||
+                    (proj.is_project_admin === undefined &&
+                      (currentUser?.is_workspace_admin === true ||
+                        currentUser?.is_server_admin === true))) && (
+                    <>
+                      <Link
+                        to={`/projects/${proj.identifier}/settings`}
+                        className="kb-project-card-secondary-link"
+                      >
+                        Settings
+                      </Link>
+                      <Link
+                        to={`/projects/${proj.identifier}/settings/custom-fields`}
+                        className="kb-project-card-secondary-link"
+                      >
+                        Custom Fields
+                      </Link>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -1844,7 +1902,7 @@ export function IssueKeyRedirectRoute(): JSX.Element {
   }
 
   return (
-    <div data-testid="issue-key-resolving" style={{ padding: '2rem', textAlign: 'center' }}>
+    <div data-testid="issue-key-resolving" className="kb-loading-state">
       Resolving issue {issueKey}...
     </div>
   );
@@ -1941,6 +1999,7 @@ export function ProjectRouteContainer(): JSX.Element {
     projectKey?: string;
     issueKey?: string;
   }>();
+  const queryClient = useQueryClient();
 
   const isValidProject = Boolean(projectKey && PROJECT_KEY_REGEX.test(projectKey));
   const isValidIssue = issueKey === undefined || ISSUE_KEY_REGEX.test(issueKey);
@@ -1973,6 +2032,8 @@ export function ProjectRouteContainer(): JSX.Element {
         workspace_icon_emoji?: string | null;
         workspace_icon_url?: string | null;
         modules_enabled?: boolean;
+        feature_overrides?: Record<string, boolean> | null;
+        effective_features?: Partial<ProjectEffectiveFeatures> | null;
         access_manifest?: AccessManifestData;
         capabilities?: string[];
         is_project_admin?: boolean;
@@ -1993,7 +2054,25 @@ export function ProjectRouteContainer(): JSX.Element {
     return <NotFoundView />;
   }
 
-  const modulesEnabled = projectData?.modules_enabled ?? true;
+  const cachedWorkspaces = queryClient.getQueryData<
+    { id?: string; is_current?: boolean; features?: Partial<Record<string, unknown>> | null }[]
+  >(qk.workspaces());
+  const matchedCachedWs = Array.isArray(cachedWorkspaces)
+    ? ((projectData?.workspace_id
+        ? cachedWorkspaces.find((w) => w.id === projectData.workspace_id)
+        : undefined) ??
+      cachedWorkspaces.find((w) => w.is_current) ??
+      cachedWorkspaces[0])
+    : undefined;
+
+  const featureOverrides = normalizeProjectOverrides(projectData?.feature_overrides);
+  const effectiveFeatures = computeEffectiveProjectFeatures({
+    workspaceFeatures: matchedCachedWs?.features,
+    featureOverrides,
+    effectiveFeatures: projectData?.effective_features,
+    modulesEnabled: projectData?.modules_enabled,
+  });
+  const modulesEnabled = effectiveFeatures.modules;
   const projectName = projectData?.name ?? 'kanban';
   const resolvedKey = projectData?.identifier ?? projectKey ?? '';
   const capabilities = projectData?.capabilities ?? (projectData === null || projectData === undefined ? ['EDIT', 'ADMIN'] : []);
@@ -2008,6 +2087,8 @@ export function ProjectRouteContainer(): JSX.Element {
         projectKey: resolvedKey,
         projectName,
         modulesEnabled,
+        effectiveFeatures,
+        featureOverrides,
         projectLoaded: projectQuery.isFetched,
         capabilities,
         isProjectAdmin,
@@ -2033,10 +2114,92 @@ export function ProjectRouteContainer(): JSX.Element {
             : null
         }
         modulesEnabled={modulesEnabled}
+        effectiveFeatures={effectiveFeatures}
         accessManifest={projectData?.access_manifest}
       />
     </ProjectRouteContext.Provider>
   );
+}
+
+export function ProjectDefaultLandingRoute(): JSX.Element {
+  const { projectKey, workspaceSlug } = useParams<{
+    projectKey?: string;
+    workspaceSlug?: string;
+  }>();
+  const ctx = useContext(ProjectRouteContext);
+  if (ctx.projectLoaded === false) {
+    return <div data-testid="project-landing-loading" className="kb-loading-state" />;
+  }
+  const resolvedKey =
+    (ctx.projectKey.length > 0 ? ctx.projectKey : undefined) ?? projectKey ?? 'KAN';
+  const target = getDefaultProjectRoute(resolvedKey, ctx.effectiveFeatures, workspaceSlug);
+  return <Navigate to={target} replace />;
+}
+
+export function ProjectFeatureRouteGuard({
+  feature,
+  children,
+}: {
+  feature: ProjectFeatureKey;
+  children: React.ReactNode;
+}): JSX.Element {
+  const { projectKey, workspaceSlug } = useParams<{
+    projectKey?: string;
+    workspaceSlug?: string;
+  }>();
+  const ctx = useContext(ProjectRouteContext);
+  const isDisabled =
+    ctx.effectiveFeatures?.[feature] === false ||
+    (feature === 'modules' && !ctx.modulesEnabled);
+
+  if (isDisabled) {
+    const rawKey =
+      (ctx.projectKey.length > 0 ? ctx.projectKey : undefined) ?? projectKey ?? 'KAN';
+    const resolvedKey = encodeURIComponent(rawKey);
+    const fallback = workspaceSlug
+      ? `/w/${encodeURIComponent(workspaceSlug)}/p/${resolvedKey}/issues`
+      : `/projects/${resolvedKey}/issues`;
+    return (
+      <Navigate
+        to={fallback}
+        replace
+        state={{ featureDisabledNotice: PROJECT_VIEW_DISABLED_NOTICE }}
+      />
+    );
+  }
+  return <>{children}</>;
+}
+
+export function ProjectLayoutFeatureRoute({
+  layout,
+}: {
+  layout: ProjectLayoutFeatureKey;
+}): JSX.Element {
+  return (
+    <ProjectFeatureRouteGuard feature={layout}>
+      <ProjectIssuesRoute forcedLayout={layout} />
+    </ProjectFeatureRouteGuard>
+  );
+}
+
+export function WorkspaceFeatureRouteGuard({
+  feature,
+  children,
+}: {
+  feature: WorkspaceScopedFeatureKey;
+  children: React.ReactNode;
+}): JSX.Element {
+  const { features } = useCurrentWorkspaceFeatures();
+  if (!features[feature]) {
+    return (
+      <Navigate
+        to="/"
+        replace
+        state={{ featureDisabledNotice: WORKSPACE_VIEW_DISABLED_NOTICE }}
+      />
+    );
+  }
+  return <>{children}</>;
 }
 
 export function AdminRouteGuard({ children }: { children?: React.ReactNode } = {}): JSX.Element {
@@ -2162,6 +2325,10 @@ export function WorkspaceAiRedirect(): JSX.Element {
 
 const projectRouteChildren: RouteObject[] = [
   {
+    index: true,
+    element: <ProjectDefaultLandingRoute />,
+  },
+  {
     path: 'issues',
     element: <ProjectIssuesRoute />,
   },
@@ -2170,36 +2337,84 @@ const projectRouteChildren: RouteObject[] = [
     element: <ProjectIssueDetailRoute />,
   },
   {
+    path: 'board',
+    element: <ProjectLayoutFeatureRoute layout="board" />,
+  },
+  {
+    path: 'table',
+    element: <ProjectLayoutFeatureRoute layout="table" />,
+  },
+  {
+    path: 'calendar',
+    element: <ProjectLayoutFeatureRoute layout="calendar" />,
+  },
+  {
+    path: 'timeline',
+    element: <ProjectLayoutFeatureRoute layout="timeline" />,
+  },
+  {
     path: 'cycles',
-    element: <ProjectCyclesView />,
+    element: (
+      <ProjectFeatureRouteGuard feature="cycles">
+        <ProjectCyclesView />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'analytics',
-    element: <FlowAnalyticsPage />,
+    element: (
+      <ProjectFeatureRouteGuard feature="analytics">
+        <FlowAnalyticsPage />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'modules',
-    element: <ProjectModulesView />,
+    element: (
+      <ProjectFeatureRouteGuard feature="modules">
+        <ProjectModulesView />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'views',
-    element: <ProjectSavedViewsView />,
+    element: (
+      <ProjectFeatureRouteGuard feature="saved_views">
+        <ProjectSavedViewsView />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'overview',
-    element: <ProjectOverviewRoute />,
+    element: (
+      <ProjectFeatureRouteGuard feature="project_stickies">
+        <ProjectOverviewRoute />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'stickies',
-    element: <ProjectOverviewRoute />,
+    element: (
+      <ProjectFeatureRouteGuard feature="project_stickies">
+        <ProjectOverviewRoute />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'docs',
-    element: <ProjectDocsRoute />,
+    element: (
+      <ProjectFeatureRouteGuard feature="project_docs">
+        <ProjectDocsRoute />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'docs/:pageId',
-    element: <ProjectDocPageRoute />,
+    element: (
+      <ProjectFeatureRouteGuard feature="project_docs">
+        <ProjectDocPageRoute />
+      </ProjectFeatureRouteGuard>
+    ),
   },
   {
     path: 'settings/mcp',
@@ -2279,7 +2494,11 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: 'drafts',
-            element: <DraftsWorkspaceRouteGuard />,
+            element: (
+              <WorkspaceFeatureRouteGuard feature="drafts">
+                <DraftsWorkspaceRouteGuard />
+              </WorkspaceFeatureRouteGuard>
+            ),
           },
           {
             path: 'your-work',
@@ -2287,15 +2506,27 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: 'stickies',
-            element: <WorkspaceStickiesView />,
+            element: (
+              <WorkspaceFeatureRouteGuard feature="workspace_stickies">
+                <WorkspaceStickiesView />
+              </WorkspaceFeatureRouteGuard>
+            ),
           },
           {
             path: 'wiki',
-            element: <WorkspaceWikiRoute />,
+            element: (
+              <WorkspaceFeatureRouteGuard feature="workspace_wiki">
+                <WorkspaceWikiRoute />
+              </WorkspaceFeatureRouteGuard>
+            ),
           },
           {
             path: 'wiki/:pageId',
-            element: <WorkspaceWikiRoute />,
+            element: (
+              <WorkspaceFeatureRouteGuard feature="workspace_wiki">
+                <WorkspaceWikiRoute />
+              </WorkspaceFeatureRouteGuard>
+            ),
           },
           {
             path: 'workspace/docs',

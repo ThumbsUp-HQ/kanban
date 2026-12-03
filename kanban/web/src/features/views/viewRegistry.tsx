@@ -314,14 +314,40 @@ export function IssuesWorkspaceRoute({
 
   const isLiveMode = initialIssues === undefined;
 
-  const [projectMetadata, setProjectMetadata] = useState<{ modules_enabled?: boolean; name?: string } | null>(() => {
-    return queryClient.getQueryData<{ modules_enabled?: boolean; name?: string }>(['project', projectKey]) ?? null;
+  const [projectMetadata, setProjectMetadata] = useState<{
+    modules_enabled?: boolean;
+    effective_features?: {
+      cycles?: boolean;
+      modules?: boolean;
+      saved_views?: boolean;
+    } | null;
+    name?: string;
+  } | null>(() => {
+    return (
+      queryClient.getQueryData<{
+        modules_enabled?: boolean;
+        effective_features?: {
+          cycles?: boolean;
+          modules?: boolean;
+          saved_views?: boolean;
+        } | null;
+        name?: string;
+      }>(['project', projectKey]) ?? null
+    );
   });
 
   useEffect(() => {
     if (!projectKey) return;
     const updateFromCache = (): void => {
-      const data = queryClient.getQueryData<{ modules_enabled?: boolean; name?: string }>(['project', projectKey]);
+      const data = queryClient.getQueryData<{
+        modules_enabled?: boolean;
+        effective_features?: {
+          cycles?: boolean;
+          modules?: boolean;
+          saved_views?: boolean;
+        } | null;
+        name?: string;
+      }>(['project', projectKey]);
       setProjectMetadata(data ?? null);
     };
     updateFromCache();
@@ -344,8 +370,10 @@ export function IssuesWorkspaceRoute({
   const modulesEnabled = propModulesEnabled === false
     ? false
     : hasProjectQuery
-      ? Boolean(projectMetadata?.modules_enabled)
+      ? Boolean(projectMetadata?.effective_features?.modules ?? projectMetadata?.modules_enabled)
       : (propModulesEnabled ?? (isLiveMode ? false : true));
+  const cyclesEnabled = projectMetadata?.effective_features?.cycles !== false;
+  const savedViewsEnabled = projectMetadata?.effective_features?.saved_views !== false;
 
   const effectiveCaps = capabilities ?? (isProjectAdmin === false ? ['VIEW', 'EDIT'] : ['EDIT', 'ADMIN']);
   const canEdit =
@@ -621,8 +649,15 @@ export function IssuesWorkspaceRoute({
     [queryMode, searchQuery, stateFilterPref, projectStates],
   );
 
+  const effectiveSavedViews = useMemo(
+    () => (savedViewsEnabled ? savedViews : []),
+    [savedViews, savedViewsEnabled],
+  );
+
   useEffect(() => {
-    if (!projectKey) return;
+    if (!projectKey || !savedViewsEnabled) {
+      return;
+    }
     let active = true;
     void fetchProjectSavedViews(projectKey)
       .then((views) => {
@@ -656,7 +691,7 @@ export function IssuesWorkspaceRoute({
     return () => {
       active = false;
     };
-  }, [projectKey, projectStates]);
+  }, [projectKey, projectStates, savedViewsEnabled]);
 
   const handleSelectSavedView = useCallback(
     (viewId: string) => {
@@ -1703,6 +1738,8 @@ export function IssuesWorkspaceRoute({
             issues={issues}
             projectStates={projectStates}
             modulesEnabled={modulesEnabled}
+            cyclesEnabled={cyclesEnabled}
+            savedViewsEnabled={savedViewsEnabled}
             activeFilters={activeFilters}
             onFiltersChange={setActiveFilters}
             stateFilter={stateFilterPref}
@@ -1727,7 +1764,7 @@ export function IssuesWorkspaceRoute({
             onToggleFavoritesOnly={() => {
               setFavoritesOnly((prev) => !prev);
             }}
-            savedViews={savedViews}
+            savedViews={effectiveSavedViews}
             activeViewId={activeViewId}
             onSelectSavedView={handleSelectSavedView}
             onExport={handleExport}
@@ -1748,6 +1785,8 @@ export function IssuesWorkspaceRoute({
           subGroupBy={subGroupBy}
           onSubGroupByChange={setSubGroupBy}
           modulesEnabled={modulesEnabled}
+          cyclesEnabled={cyclesEnabled}
+          savedViewsEnabled={savedViewsEnabled}
           isFilterOpen={isFilterOpen}
           onToggleFilterOpen={setIsFilterOpen}
           issues={issues}
@@ -1759,7 +1798,7 @@ export function IssuesWorkspaceRoute({
           onSearchSubmit={() => {
             setActiveFilters((prev) => ({ ...prev }));
           }}
-          savedViews={savedViews}
+          savedViews={effectiveSavedViews}
           activeViewId={activeViewId}
           onSelectSavedView={handleSelectSavedView}
           projectStates={projectStates}
@@ -1824,6 +1863,8 @@ export function IssuesWorkspaceRoute({
                 issues={issues}
                 projectStates={projectStates}
                 modulesEnabled={modulesEnabled}
+                cyclesEnabled={cyclesEnabled}
+                savedViewsEnabled={savedViewsEnabled}
                 activeFilters={activeFilters}
                 onFiltersChange={setActiveFilters}
                 stateFilter={stateFilterPref}

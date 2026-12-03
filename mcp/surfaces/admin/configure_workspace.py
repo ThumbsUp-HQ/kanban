@@ -29,6 +29,26 @@ _ALLOWED_SETTING_KEYS: Final[frozenset[str]] = frozenset(
         "trash_retention_days",
         "mcp_key_max_ttl_days",
         "air_gap_mode",
+        "features",
+    }
+)
+
+_ALLOWED_FEATURE_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "issues",
+        "drafts",
+        "workspace_stickies",
+        "workspace_wiki",
+        "board",
+        "table",
+        "calendar",
+        "timeline",
+        "cycles",
+        "modules",
+        "project_stickies",
+        "project_docs",
+        "analytics",
+        "saved_views",
     }
 )
 
@@ -89,6 +109,10 @@ CONFIGURE_WORKSPACE_SCHEMA: Final[dict[str, Any]] = {
                     "type": "boolean",
                     "description": "Air-gap mode disabling outbound network egress (requires AAL2)",
                 },
+                "features": {
+                    "type": "object",
+                    "description": "Workspace feature toggles map (issues core is always true)",
+                },
             },
             "additionalProperties": False,
             "description": "Settings fields to update (required for action 'update')",
@@ -105,7 +129,7 @@ CONFIGURE_WORKSPACE_SCHEMA: Final[dict[str, Any]] = {
 }
 
 
-def _validate_settings_payload(settings: dict[str, Any]) -> None:  # noqa: C901, PLR0912
+def _validate_settings_payload(settings: dict[str, Any]) -> None:  # noqa: C901, PLR0912, PLR0915
     """Validate setting fields and check boundary ranges."""
     for key in settings:
         if key not in _ALLOWED_SETTING_KEYS:
@@ -187,6 +211,22 @@ def _validate_settings_payload(settings: dict[str, Any]) -> None:  # noqa: C901,
     if "air_gap_mode" in settings and not isinstance(settings["air_gap_mode"], bool):
         msg = "air_gap_mode must be a boolean"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+    if "features" in settings:
+        feats = settings["features"]
+        if not isinstance(feats, dict):
+            msg = "features must be an object mapping feature keys to booleans"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        for f_key, f_val in feats.items():
+            if f_key not in _ALLOWED_FEATURE_KEYS:
+                msg = f"Unknown feature key '{f_key}'"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+            if not isinstance(f_val, bool):
+                msg = f"Feature '{f_key}' must be a boolean"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+            if f_key == "issues" and f_val is False:
+                msg = "Core feature 'issues' is always enabled and cannot be disabled"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
 
 async def configure_workspace(arguments: dict[str, Any]) -> str:  # noqa: C901, PLR0912
@@ -275,6 +315,7 @@ async def configure_workspace(arguments: dict[str, Any]) -> str:  # noqa: C901, 
             "absolute_min": res.get("session_absolute_timeout_min", 720),
         },
         "mcp_key_max_ttl_days": res.get("mcp_key_max_ttl_days", 90),
+        "features": res.get("features", {}),
     }
     return dump_yaml(summary_data)
 

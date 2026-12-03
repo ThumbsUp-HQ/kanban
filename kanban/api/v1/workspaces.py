@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import uuid
@@ -27,6 +28,7 @@ from kanban.api.v1.admin.workspace_settings import (
     _get_or_create_settings,
     build_workspace_settings_response,
 )
+from kanban.api.v1.schemas.features import WorkspaceFeatures
 from kanban.attachments.storage import BlobStorageError
 from kanban.auth.mfa.policy import require_aal2, require_admin_aal2
 from kanban.auth.sessions.cookies import (
@@ -54,6 +56,11 @@ from kanban.services.entity_icons import (
     process_and_store_icon,
     read_icon_stream,
     resolve_icon_fields,
+)
+from kanban.services.features import (
+    apply_workspace_features_patch,
+    parse_workspace_features,
+    workspace_features_to_json,
 )
 from kanban.services.query_filter import build_ilike_substring_pattern
 
@@ -93,6 +100,7 @@ class WorkspaceResponse(BaseModel):
     icon_type: Literal["letters", "emoji", "image"] = "letters"
     icon_emoji: str | None = None
     icon_url: str | None = None
+    features: WorkspaceFeatures = Field(default_factory=WorkspaceFeatures)
 
 
 class CreateWorkspaceRequest(BaseModel):
@@ -178,6 +186,19 @@ def _dedupe_workspace_responses(items: list[WorkspaceResponse]) -> list[Workspac
     return sorted(best.values(), key=lambda w: (w.name, w.slug, str(w.id)))
 
 
+def _coerce_workspace_features(raw: object) -> WorkspaceFeatures:
+    """Coerce SQL JSONB dict or JSON string into ``WorkspaceFeatures``."""
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        return parse_workspace_features(parsed if isinstance(parsed, dict) else None)
+    if isinstance(raw, dict):
+        return parse_workspace_features(raw)
+    return WorkspaceFeatures()
+
+
 def _row_to_workspace_response(
     row: _WorkspaceRow,
     *,
@@ -201,6 +222,7 @@ def _row_to_workspace_response(
             icon_type,
             getattr(row, "icon_sha256", None),
         ),
+        features=_coerce_workspace_features(getattr(row, "features_json", None)),
     )
 
 
@@ -211,12 +233,14 @@ async def _fetch_current_workspace_row(
 ) -> _WorkspaceRow | None:
     """Fetch current workspace row when present and matching optional ``pattern``."""
     sql = (
-        "SELECT id, name, slug, icon_type, icon_emoji, icon_sha256 "
-        "FROM workspaces WHERE id = :ws_id"
+        "SELECT w.id, w.name, w.slug, w.icon_type, w.icon_emoji, w.icon_sha256, ws.features_json "
+        "FROM workspaces w "
+        "LEFT JOIN workspace_settings ws ON ws.workspace_id = w.id "
+        "WHERE w.id = :ws_id"
     )
     params: dict[str, object] = {"ws_id": workspace_id}
     if pattern is not None:
-        sql += " AND (name ILIKE :pat ESCAPE '\\' OR slug ILIKE :pat ESCAPE '\\')"
+        sql += " AND (w.name ILIKE :pat ESCAPE '\\' OR w.slug ILIKE :pat ESCAPE '\\')"
         params["pat"] = pattern
     return (await session.execute(text(sql), params)).first()
 
@@ -251,7 +275,7 @@ async def list_workspaces_endpoint(
         return [_row_to_workspace_response(row, is_current=True)] if row else []
 
     list_sql = (
-        "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256 "
+        "SELECT id, name, slug, role, icon_type, icon_emoji, icon_sha256, features_json "
         "FROM kb_auth_list_user_workspaces(:p_id)"
     )
     list_params: dict[str, object] = {"p_id": caller.principal_id}
@@ -663,6 +687,11 @@ async def update_workspace_endpoint(
             event_type=icon_event,
             payload={"icon_type": ws.icon_type, "icon_emoji": ws.icon_emoji},
         )
+    ws_features_raw = (
+        await session.execute(
+            select(WorkspaceSettings.features_json).where(WorkspaceSettings.workspace_id == ws.id)
+        )
+    ).scalar_one_or_none()
     await session.commit()
     return WorkspaceResponse(
         id=ws.id,
@@ -673,6 +702,7 @@ async def update_workspace_endpoint(
         icon_type=ws.icon_type,  # type: ignore[arg-type]
         icon_emoji=ws.icon_emoji,
         icon_url=build_entity_icon_url("workspaces", ws.id, ws.icon_type, ws.icon_sha256),
+        features=parse_workspace_features(ws_features_raw),
     )
 
 
@@ -778,15 +808,18 @@ async def unbind_workspace_role_endpoint(
 )
 async def get_workspace_settings_by_ref(
     workspace_ref: str,
-    _caller: Annotated[PrincipalContext, Depends(get_principal)],
+    caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> WorkspaceSettingsResponse:
-    """Retrieve workspace settings by slug or UUID."""
-    ws_res = await session.execute(
-        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-        {"ident": workspace_ref},
-    )
-    ws_id = ws_res.scalar_one_or_none()
+    """Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
+    if workspace_ref.strip().lower() == "current":
+        ws_id: uuid.UUID | None = caller.workspace_id
+    else:
+        ws_res = await session.execute(
+            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+            {"ident": workspace_ref},
+        )
+        ws_id = ws_res.scalar_one_or_none()
     if not ws_id:
         raise ProblemException(
             code="WORKSPACE_NOT_FOUND",
@@ -794,6 +827,18 @@ async def get_workspace_settings_by_ref(
             title="Workspace Not Found",
             detail=f"Workspace '{workspace_ref}' not found.",
         )
+
+    admin_check = await session.execute(
+        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+    )
+    if not bool(admin_check.scalar_one()):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=status.HTTP_403_FORBIDDEN,
+            title="Insufficient Capability",
+            detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+        )
+
     settings = await _get_or_create_settings(session, ws_id)
     ws_stmt = select(Workspace).where(Workspace.id == ws_id)
     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
@@ -805,18 +850,21 @@ async def get_workspace_settings_by_ref(
     response_model=WorkspaceSettingsResponse,
     summary="Update workspace settings by workspace slug or ID",
 )
-async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
+async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
     workspace_ref: str,
     body: WorkspaceSettingsUpdate,
     caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> WorkspaceSettingsResponse:
     """Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
-    ws_res = await session.execute(
-        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-        {"ident": workspace_ref},
-    )
-    ws_id = ws_res.scalar_one_or_none()
+    if workspace_ref.strip().lower() == "current":
+        ws_id: uuid.UUID | None = caller.workspace_id
+    else:
+        ws_res = await session.execute(
+            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+            {"ident": workspace_ref},
+        )
+        ws_id = ws_res.scalar_one_or_none()
     if not ws_id:
         raise ProblemException(
             code="WORKSPACE_NOT_FOUND",
@@ -878,6 +926,36 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912
         settings.air_gap_mode = body.air_gap_mode
     if body.default_skip_loaded_sequence_numbers is not None:
         settings.default_skip_loaded_sequence_numbers = body.default_skip_loaded_sequence_numbers
+    if body.report_export_enabled is not None:
+        settings.report_export_enabled = body.report_export_enabled
+    if body.report_export_allowed_roles is not None:
+        settings.report_export_allowed_roles = body.report_export_allowed_roles
+
+    features_diff: dict[str, bool] = {}
+    if body.features is not None:
+        current_features = workspace_features_to_json(
+            parse_workspace_features(settings.features_json)
+        )
+        next_features = apply_workspace_features_patch(current_features, body.features)
+        if next_features != current_features:
+            features_diff = {
+                k: next_features[k]
+                for k in next_features
+                if next_features[k] != current_features.get(k)
+            }
+            settings.features_json = next_features
+
+    await session.flush()
+    await session.refresh(settings)
+
+    if features_diff:
+        await record_activity(
+            session,
+            workspace_id=ws_id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.WORKSPACE_SETTINGS_CHANGED,
+            payload={"diff": {"features": features_diff}},
+        )
 
     if icon_changed and ws is not None:
         icon_event = (

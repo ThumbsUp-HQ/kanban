@@ -51,15 +51,35 @@ import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
 import { McpAccessStudio } from './McpAccessStudio';
 import { WorkflowStudioPage } from '../workflows/WorkflowStudioPage';
 import { CustomFieldDefinitionEditor } from '../custom-fields/CustomFieldDefinitionEditor';
+import {
+  CORE_ISSUES_LOCKED_BADGE_TEXT,
+  DEFAULT_WORKSPACE_FEATURES,
+  NON_DESTRUCTIVE_TOGGLE_NOTE_TEXT,
+  PROJECT_FEATURE_GROUPS,
+  PROJECT_FEATURE_KEYS,
+  applyProjectFeatureTriState,
+  getProjectFeatureTriState,
+  normalizeProjectOverrides,
+  normalizeWorkspaceFeatures,
+  type ProjectEffectiveFeatures,
+  type ProjectFeatureKey,
+  type ProjectFeatureOverrides,
+  type ProjectFeatureTriState,
+  type WorkspaceFeatures,
+} from '../feature-toggles/featureToggles';
 import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
+import '../feature-toggles/featureToggles.css';
 import './ProjectSettingsPage.css';
 
 export interface ProjectDetail {
   id: string;
+  workspace_id?: string | null;
   identifier: string;
   name: string;
   description_markdown?: string | null;
   modules_enabled?: boolean;
+  feature_overrides?: Record<string, boolean> | null;
+  effective_features?: Partial<ProjectEffectiveFeatures> | null;
   skip_loaded_sequence_numbers?: boolean;
   default_module_ids?: string[];
   auto_archive_days?: number | null;
@@ -216,6 +236,7 @@ export type SettingsGroup = 'standard' | 'security' | 'advanced';
 
 export type SettingsTab =
   | 'general'
+  | 'features'
   | 'states'
   | 'priorities'
   | 'labels'
@@ -254,6 +275,7 @@ export const PROJECT_SETTINGS_GROUPS: readonly [
     defaultTab: 'general',
     tabs: [
       { id: 'general', label: 'General', testId: 'tab-general' },
+      { id: 'features', label: 'Features', testId: 'tab-features' },
       { id: 'states', label: 'States & WIP', testId: 'tab-states' },
       { id: 'priorities', label: 'Priorities', testId: 'tab-priorities' },
       { id: 'labels', label: 'Labels', testId: 'tab-labels' },
@@ -289,6 +311,7 @@ export function resolveSettingsTab(raw?: string | null): SettingsTab {
   if (!raw) return 'general';
   const clean = raw.trim().toLowerCase();
   if (clean === 'general') return 'general';
+  if (clean === 'features' || clean === 'feature-toggles') return 'features';
   if (clean === 'states' || clean === 'states-wip') return 'states';
   if (clean === 'priorities') return 'priorities';
   if (clean === 'labels') return 'labels';
@@ -518,6 +541,17 @@ export function ProjectSettingsPage(): JSX.Element {
   // Trash Tab State
   const [trashKindFilter, setTrashKindFilter] = useState<string>('all');
 
+  // Features Tab State (KAN-602)
+  const [workspaceFeatures, setWorkspaceFeatures] = useState<WorkspaceFeatures>(
+    DEFAULT_WORKSPACE_FEATURES,
+  );
+  const [featureOverrides, setFeatureOverrides] = useState<ProjectFeatureOverrides>({});
+  const featureOverridesRef = useRef<ProjectFeatureOverrides>({});
+  const updateFeatureOverridesState = (next: ProjectFeatureOverrides): void => {
+    featureOverridesRef.current = next;
+    setFeatureOverrides(next);
+  };
+
   // Danger Zone State
   const [dangerStage, setDangerStage] = useState<'idle' | 'requested' | 'executing'>('idle');
   const [destructiveToken, setDestructiveToken] = useState<DestructiveRequestOut | null>(null);
@@ -540,6 +574,9 @@ export function ProjectSettingsPage(): JSX.Element {
           setName(projRes.name);
           setDescription(projRes.description_markdown ?? '');
           setModulesEnabled(projRes.modules_enabled ?? true);
+          updateFeatureOverridesState(
+            normalizeProjectOverrides(projRes.feature_overrides),
+          );
           setSkipLoadedSeq(projRes.skip_loaded_sequence_numbers ?? false);
           setDefaultModuleIds(projRes.default_module_ids ?? []);
           setAutoArchiveDays(
@@ -557,6 +594,34 @@ export function ProjectSettingsPage(): JSX.Element {
             iconEmoji: projRes.icon_emoji ?? null,
             previewUrl: projRes.icon_url ?? null,
           });
+        }
+
+        // Load workspace features so Standard -> Features displays exact Inherit (On/Off) defaults
+        try {
+          const wsRes: unknown = await apiFetch('GET', '/api/v1/workspaces' as never);
+          if (active) {
+            const rawList = Array.isArray(wsRes)
+              ? wsRes
+              : wsRes && typeof wsRes === 'object' && 'items' in wsRes && Array.isArray((wsRes as { items: unknown[] }).items)
+                ? (wsRes as { items: unknown[] }).items
+                : [];
+            const typedList = rawList as {
+              id?: string;
+              is_current?: boolean;
+              features?: Partial<Record<string, unknown>> | null;
+            }[];
+            const matchedWs =
+              (projRes.workspace_id
+                ? typedList.find((w) => w.id === projRes.workspace_id)
+                : undefined) ??
+              typedList.find((w) => w.is_current) ??
+              typedList[0];
+            if (matchedWs?.features) {
+              setWorkspaceFeatures(normalizeWorkspaceFeatures(matchedWs.features));
+            }
+          }
+        } catch {
+          // Ignore in offline/unmocked tests
         }
 
         // Load project members
@@ -838,6 +903,68 @@ export function ProjectSettingsPage(): JSX.Element {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('kb:project-updated', { detail: updated }));
     }
+  };
+
+  const persistProjectFeatureOverrides = async (
+    nextOverrides: ProjectFeatureOverrides,
+    prevOverrides?: ProjectFeatureOverrides,
+  ): Promise<void> => {
+    setIsSaving(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const csrf = await ensureSessionCsrfToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+
+      const patchMap: Record<string, boolean | null> = {};
+      for (const key of PROJECT_FEATURE_KEYS) {
+        patchMap[key] = typeof nextOverrides[key] === 'boolean' ? nextOverrides[key] : null;
+      }
+
+      const updated = (await apiFetch(
+        'PATCH',
+        `/api/v1/projects/${encodeURIComponent(projectKey)}` as never,
+        {
+          headers,
+          body: JSON.stringify({ feature_overrides: patchMap }),
+        },
+      )) as ProjectDetail;
+
+      setProject(updated);
+      if (typeof updated.modules_enabled === 'boolean') {
+        setModulesEnabled(updated.modules_enabled);
+      }
+      if (updated.feature_overrides) {
+        updateFeatureOverridesState(normalizeProjectOverrides(updated.feature_overrides));
+      }
+      broadcastProjectUpdated(updated);
+      setSuccessMessage('Project feature overrides saved successfully.');
+    } catch (err: unknown) {
+      if (prevOverrides) {
+        updateFeatureOverridesState(prevOverrides);
+      }
+      if (isAal2StepUpCancelled(err)) return;
+      const errObj = err as { message?: string; detail?: string };
+      setErrorMessage(errObj.detail ?? errObj.message ?? 'Failed to update project features.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSetProjectFeatureTriState = (
+    key: ProjectFeatureKey,
+    nextState: ProjectFeatureTriState,
+  ): void => {
+    const prev = featureOverridesRef.current;
+    const next = applyProjectFeatureTriState(prev, key, nextState);
+    updateFeatureOverridesState(next);
+    void persistProjectFeatureOverrides(next, prev);
+  };
+
+  const handleSaveProjectFeatures = (e: SyntheticEvent): void => {
+    e.preventDefault();
+    void persistProjectFeatureOverrides(featureOverridesRef.current);
   };
 
   const canMutateProject = (): boolean =>
@@ -2197,6 +2324,115 @@ export function ProjectSettingsPage(): JSX.Element {
                 disabled={isSaving}
               >
                 {isSaving ? 'Saving...' : 'Save Settings'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* 1b. Features Sub-Tab (Standard -> Features, KAN-602) */}
+        {activeTab === 'features' && (
+          <form
+            className="kb-features-settings-section"
+            data-testid="project-features-section"
+            onSubmit={handleSaveProjectFeatures}
+          >
+            <Callout variant="info" compact testId="project-features-note">
+              {NON_DESTRUCTIVE_TOGGLE_NOTE_TEXT}
+            </Callout>
+
+            <div className="kb-features-core-card" data-testid="project-feature-issues-card">
+              <div className="kb-features-core-meta">
+                <span className="kb-features-core-title">Work Items (Issues)</span>
+                <p className="kb-features-core-desc">
+                  Work items list view, issue creation, detail drawer, search, and comments remain permanently active.
+                </p>
+              </div>
+              <span
+                className="kb-features-locked-badge"
+                data-testid="project-feature-issues-locked"
+              >
+                🔒 {CORE_ISSUES_LOCKED_BADGE_TEXT}
+              </span>
+            </div>
+
+            {PROJECT_FEATURE_GROUPS.map((group) => (
+              <section
+                key={group.id}
+                className="kb-features-group-card"
+                data-testid={`project-feature-group-${group.id}`}
+                aria-labelledby={`proj-feature-group-heading-${group.id}`}
+              >
+                <div className="kb-features-group-header">
+                  <h3 id={`proj-feature-group-heading-${group.id}`} className="kb-features-group-title">
+                    {group.title}
+                  </h3>
+                  <p className="kb-features-group-subtitle">{group.subtitle}</p>
+                </div>
+                <div className="kb-features-rows">
+                  {group.items.map((item) => {
+                    const triState = getProjectFeatureTriState(featureOverrides, item.key);
+                    const wsDefaultOn = workspaceFeatures[item.key];
+                    const inheritLabel = wsDefaultOn ? 'Inherit (On)' : 'Inherit (Off)';
+                    const options: readonly { state: ProjectFeatureTriState; label: string }[] = [
+                      { state: 'inherit', label: inheritLabel },
+                      { state: 'enabled', label: 'Enabled' },
+                      { state: 'disabled', label: 'Disabled' },
+                    ];
+                    return (
+                      <div
+                        key={item.key}
+                        className="kb-feature-row"
+                        data-testid={`project-feature-row-${item.key}`}
+                      >
+                        <div className="kb-feature-row-info">
+                          <span
+                            id={`proj-feature-label-${item.key}`}
+                            className="kb-feature-row-label"
+                          >
+                            {item.label}
+                          </span>
+                          <p className="kb-feature-row-desc">{item.description}</p>
+                        </div>
+                        <div
+                          className="kb-feature-segmented"
+                          role="radiogroup"
+                          aria-labelledby={`proj-feature-label-${item.key}`}
+                          data-testid={`project-feature-segmented-${item.key}`}
+                        >
+                          {options.map((opt) => {
+                            const isActive = triState === opt.state;
+                            return (
+                              <button
+                                key={opt.state}
+                                type="button"
+                                role="radio"
+                                aria-checked={isActive}
+                                data-testid={`project-feature-${item.key}-${opt.state}`}
+                                className={`kb-feature-seg-btn ${isActive ? 'kb-feature-seg-btn-active' : ''}`}
+                                onClick={() => {
+                                  handleSetProjectFeatureTriState(item.key, opt.state);
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+
+            <div className="kb-settings-form-actions">
+              <button
+                type="submit"
+                data-testid="save-project-features-btn"
+                className="kb-btn kb-btn-primary"
+                disabled={isSaving}
+              >
+                {isSaving ? 'Saving...' : 'Save Feature Overrides'}
               </button>
             </div>
           </form>

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import delete, func, select, text
 
+from database.models.base import ObjectKind
 from database.models.issues import IssueModule
 from database.models.projects import Module, Project, ProjectModuleDefault
 from database.models.spine import ObjectRecord
@@ -23,6 +24,7 @@ from kanban.api.v1.schemas.modules import (
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.features import get_project_effective_features
 from kanban.services.issue_keys import resolve_issue_ref
 from kanban.services.projects import get_project_or_404
 
@@ -32,6 +34,18 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 MODULES_DISABLED_CODE: Final[str] = "MODULES_DISABLED"
+
+
+async def _require_modules_enabled(session: AsyncSession, project: Project) -> None:
+    """Verify project has modules feature effectively enabled (override ?? workspace)."""
+    effective = await get_project_effective_features(session, project)
+    if not effective.modules or not project.modules_enabled:
+        raise ProblemException(
+            code=MODULES_DISABLED_CODE,
+            status=404,
+            title="Not Found",
+            detail="Modules feature is disabled for this project",
+        )
 
 
 def require_modules_enabled(project: Project) -> None:
@@ -169,7 +183,7 @@ async def list_modules(
 ) -> list[ModuleResponse]:
     """List all modules for a project ordered by name."""
     project = await get_project_or_404(session, caller, project_ref)
-    require_modules_enabled(project)
+    await _require_modules_enabled(session, project)
     await require_capability(session, caller, project.id, Capability.VIEW)
 
     modules = (
@@ -200,7 +214,7 @@ async def create_module(
 ) -> ModuleResponse:
     """Create a new module within a project (project EDIT required)."""
     project = await get_project_or_404(session, caller, project_ref)
-    require_modules_enabled(project)
+    await _require_modules_enabled(session, project)
     await require_capability(session, caller, project.id, Capability.EDIT)
 
     # Check case-insensitive name uniqueness within project
@@ -274,12 +288,20 @@ async def get_module_or_404(
     module_id: uuid.UUID,
 ) -> tuple[Module, Project]:
     """Retrieve module and project, verifying project VIEW and modules_enabled flag."""
-    mod = await session.get(Module, module_id)
-    if mod is None:
+    obj_proj_id = (
+        await session.execute(
+            select(ObjectRecord.project_id).where(
+                ObjectRecord.id == module_id,
+                ObjectRecord.object_type == ObjectKind.MODULE,
+                ObjectRecord.workspace_id == caller.workspace_id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if obj_proj_id is None:
         not_found()
 
-    # Verify project is visible to caller under RLS
-    project = await session.get(Project, mod.project_id)
+    project = await session.get(Project, obj_proj_id)
     if project is None:  # pragma: no cover
         not_found()
 
@@ -288,7 +310,11 @@ async def get_module_or_404(
     except ProblemException:  # pragma: no cover
         not_found()
 
-    require_modules_enabled(project)
+    await _require_modules_enabled(session, project)
+
+    mod = await session.get(Module, module_id)
+    if mod is None:  # pragma: no cover
+        not_found()
     return mod, project
 
 
@@ -455,7 +481,7 @@ async def update_issue_modules(
     if project is None:  # pragma: no cover
         not_found()
 
-    require_modules_enabled(project)
+    await _require_modules_enabled(session, project)
     await require_capability(session, caller, issue.id, Capability.EDIT)
     await require_permissions(
         session,

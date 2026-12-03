@@ -17,6 +17,7 @@ from database.models.projects import Cycle, Module, Project, ProjectLabel, Workf
 from database.models.repo_binding import ProjectRepoBinding
 from database.models.spine import Workspace
 from kanban.api.problems import FieldError, ProblemException, not_found
+from kanban.services.features import get_project_effective_features
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -261,7 +262,11 @@ class ResolutionService:
 
         if kind == "cycle" and project_context is not None:
             return await self._resolve_cycle(
-                session, ref, is_uuid=is_uuid, uuid_val=uuid_val, project_id=project_context.id
+                session,
+                ref,
+                is_uuid=is_uuid,
+                uuid_val=uuid_val,
+                project_context=project_context,
             )
 
         if kind == "module" and project_context is not None:
@@ -532,12 +537,25 @@ class ResolutionService:
         *,
         is_uuid: bool,
         uuid_val: uuid.UUID | None,
-        project_id: uuid.UUID,
+        project_context: ResolvedRef,
     ) -> list[ResolvedRef]:
+        project = await session.get(Project, project_context.id)
+        if project is not None:
+            effective = await get_project_effective_features(session, project)
+            if not effective.cycles:
+                msg = f"Cycles are disabled for project '{project_context.key}'"
+                raise ProblemException(
+                    code="FEATURE_DISABLED",
+                    status=422,
+                    title="Feature Disabled",
+                    detail=msg,
+                    errors=[FieldError(path="cycle", message=msg)],
+                )
+
         if is_uuid and uuid_val is not None:
             stmt = select(Cycle).where(
                 Cycle.id == uuid_val,
-                Cycle.project_id == project_id,
+                Cycle.project_id == project_context.id,
             )
             cycle = (await session.execute(stmt)).scalar_one_or_none()
             if cycle is not None:
@@ -545,7 +563,7 @@ class ResolutionService:
             return []
 
         stmt_name = select(Cycle).where(
-            Cycle.project_id == project_id,
+            Cycle.project_id == project_context.id,
             func.lower(Cycle.name) == ref.lower(),
         )
         cycles = list((await session.execute(stmt_name)).scalars().all())
@@ -560,9 +578,12 @@ class ResolutionService:
         uuid_val: uuid.UUID | None,
         project_context: ResolvedRef,
     ) -> list[ResolvedRef]:
-        # Verify modules_enabled on project
-        stmt_proj = select(Project.modules_enabled).where(Project.id == project_context.id)
-        modules_enabled = (await session.execute(stmt_proj)).scalar_one_or_none()
+        # Verify modules feature is enabled on project (override ?? workspace)
+        project = await session.get(Project, project_context.id)
+        modules_enabled = False
+        if project is not None:
+            effective = await get_project_effective_features(session, project)
+            modules_enabled = effective.modules and project.modules_enabled
         if not modules_enabled:
             msg = f"Modules are disabled for project '{project_context.key}'"
             raise ProblemException(

@@ -14,9 +14,17 @@ import React, {
 } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
+import { qk } from '../api/queryKeys';
 import { useTheme } from '../theme/ThemeProvider';
 import { apiFetch } from '../api/client';
 import { ExampleSnippet } from '../components/ui/ExampleSnippet';
+import { useProjectRouteContext } from './ProjectRouteContext';
+import {
+  computeEffectiveProjectFeatures,
+  normalizeWorkspaceFeatures,
+  type ProjectEffectiveFeatures,
+  type WorkspaceFeatures,
+} from '../features/feature-toggles/featureToggles';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -50,8 +58,14 @@ export interface CommandPaletteProps {
   onClose: () => void;
   onToggleSidebar?: (() => void) | undefined;
   projectKey?: string | undefined;
+  workspaceFeatures?: Partial<WorkspaceFeatures> | null | undefined;
+  effectiveFeatures?: Partial<ProjectEffectiveFeatures> | null | undefined;
   cachedIssues?: readonly CachedIssue[] | undefined;
-  user?: { is_server_admin?: boolean; is_workspace_admin?: boolean } | null | undefined;
+  user?: {
+    is_server_admin?: boolean;
+    is_workspace_admin?: boolean;
+    workspace_role?: string | null;
+  } | null | undefined;
 }
 
 export const MAX_QUERY_LENGTH = 200;
@@ -94,6 +108,8 @@ export function CommandPalette({
   onClose,
   onToggleSidebar,
   projectKey = 'KAN',
+  workspaceFeatures: workspaceFeaturesProp,
+  effectiveFeatures: effectiveFeaturesProp,
   cachedIssues: cachedIssuesProp,
   user,
 }: CommandPaletteProps): JSX.Element | null {
@@ -106,6 +122,69 @@ export function CommandPalette({
   const navigate = useNavigate();
   const themeContext = useTheme();
   const queryClient = useQueryClient();
+  const projectCtx = useProjectRouteContext();
+
+  const wsFeatures = useMemo<WorkspaceFeatures>(() => {
+    const cachedWorkspaces = queryClient.getQueryData<
+      {
+        id?: string;
+        is_current?: boolean;
+        features?: Partial<Record<string, unknown>> | null;
+      }[]
+    >(qk.workspaces());
+    const activeWs = Array.isArray(cachedWorkspaces)
+      ? (cachedWorkspaces.find((w) => w.is_current) ?? cachedWorkspaces[0])
+      : undefined;
+    const base = normalizeWorkspaceFeatures(activeWs?.features);
+    return {
+      ...base,
+      ...(workspaceFeaturesProp ?? {}),
+      issues: true as const,
+    };
+  }, [queryClient, workspaceFeaturesProp]);
+
+  const projEffective = useMemo(() => {
+    const cachedProj = queryClient.getQueryData<{
+      modules_enabled?: boolean;
+      feature_overrides?: Record<string, boolean> | null;
+      effective_features?: Partial<ProjectEffectiveFeatures> | null;
+    }>(qk.project(projectKey));
+    const listProjects = queryClient.getQueryData<
+      {
+        identifier?: string;
+        key?: string;
+        modules_enabled?: boolean;
+        feature_overrides?: Record<string, boolean> | null;
+        effective_features?: Partial<ProjectEffectiveFeatures> | null;
+      }[]
+    >(qk.projects());
+    const matchedListProj = Array.isArray(listProjects)
+      ? listProjects.find((p) => (p.identifier ?? p.key) === projectKey)
+      : undefined;
+    const ctxEff = projectCtx.projectKey === projectKey ? projectCtx.effectiveFeatures : undefined;
+
+    return computeEffectiveProjectFeatures({
+      workspaceFeatures: wsFeatures,
+      featureOverrides: cachedProj?.feature_overrides ?? matchedListProj?.feature_overrides,
+      effectiveFeatures:
+        effectiveFeaturesProp ??
+        cachedProj?.effective_features ??
+        matchedListProj?.effective_features ??
+        ctxEff,
+      modulesEnabled:
+        cachedProj?.modules_enabled ??
+        matchedListProj?.modules_enabled ??
+        (projectCtx.projectKey === projectKey ? projectCtx.modulesEnabled : undefined),
+    });
+  }, [
+    queryClient,
+    projectKey,
+    projectCtx.projectKey,
+    projectCtx.effectiveFeatures,
+    projectCtx.modulesEnabled,
+    wsFeatures,
+    effectiveFeaturesProp,
+  ]);
 
   // Restore focus on close
   useEffect(() => {
@@ -185,8 +264,10 @@ export function CommandPalette({
     return results;
   }, [cachedIssuesProp, queryClient]);
 
-  // Built-in commands
+  // Built-in commands (pruned by workspace & project effective feature toggles, KAN-602)
   const baseCommands = useMemo<CommandOption[]>(() => {
+    const isViewer =
+      user?.workspace_role === 'VIEWER' || user?.workspace_role === 'WORKSPACE_GUEST';
     return [
       {
         id: 'nav-your-work',
@@ -197,6 +278,19 @@ export function CommandPalette({
           void navigate('/your-work');
         },
       },
+      ...(wsFeatures.drafts && !isViewer
+        ? [
+            {
+              id: 'nav-drafts',
+              title: 'Go to Drafts',
+              icon: '📝',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate('/drafts');
+              },
+            },
+          ]
+        : []),
       {
         id: 'nav-work-items',
         title: 'Go to Work Items',
@@ -206,78 +300,162 @@ export function CommandPalette({
           void navigate(`/projects/${projectKey}/issues`);
         },
       },
-      {
-        id: 'nav-views',
-        title: 'Go to Saved Views',
-        icon: '👓',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate(`/projects/${projectKey}/views`);
-        },
-      },
-      {
-        id: 'nav-board',
-        title: 'Go to Board',
-        icon: '⚡',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate(`/projects/${projectKey}/issues?layout=board`);
-        },
-      },
-      {
-        id: 'nav-cycles',
-        title: 'Go to Cycles',
-        icon: '🔄',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate(`/projects/${projectKey}/cycles`);
-        },
-      },
-      {
-        id: 'nav-modules',
-        title: 'Go to Modules',
-        icon: '📦',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate(`/projects/${projectKey}/modules`);
-        },
-      },
-      {
-        id: 'nav-overview',
-        title: 'Go to Project Overview',
-        icon: '📌',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate(`/projects/${projectKey}/overview`);
-        },
-      },
-      {
-        id: 'nav-docs',
-        title: 'Go to Docs',
-        icon: '📄',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate(`/projects/${projectKey}/docs`);
-        },
-      },
-      {
-        id: 'nav-stickies',
-        title: 'Go to Stickies',
-        icon: '🟨',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate('/stickies');
-        },
-      },
-      {
-        id: 'nav-workspace-wiki',
-        title: 'Go to Workspace Wiki',
-        icon: '📚',
-        category: 'navigation',
-        onSelect: () => {
-          void navigate('/wiki');
-        },
-      },
+      ...(projEffective.saved_views
+        ? [
+            {
+              id: 'nav-views',
+              title: 'Go to Saved Views',
+              icon: '👓',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/views`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.board
+        ? [
+            {
+              id: 'nav-board',
+              title: 'Go to Board',
+              icon: '📊',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/issues?layout=board`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.table
+        ? [
+            {
+              id: 'nav-table',
+              title: 'Switch to Table',
+              icon: '📑',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/issues?layout=table`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.calendar
+        ? [
+            {
+              id: 'nav-calendar',
+              title: 'Switch to Calendar',
+              icon: '📅',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/issues?layout=calendar`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.timeline
+        ? [
+            {
+              id: 'nav-timeline',
+              title: 'Switch to Timeline',
+              icon: '📈',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/issues?layout=timeline`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.cycles
+        ? [
+            {
+              id: 'nav-cycles',
+              title: 'Go to Cycles',
+              icon: '🔄',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/cycles`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.modules
+        ? [
+            {
+              id: 'nav-modules',
+              title: 'Go to Modules',
+              icon: '📦',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/modules`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.project_stickies
+        ? [
+            {
+              id: 'nav-overview',
+              title: 'Go to Project Overview',
+              icon: '📌',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/overview`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.project_docs
+        ? [
+            {
+              id: 'nav-docs',
+              title: 'Go to Docs',
+              icon: '📄',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/docs`);
+              },
+            },
+          ]
+        : []),
+      ...(projEffective.analytics
+        ? [
+            {
+              id: 'nav-analytics',
+              title: 'Go to Analytics',
+              icon: '📈',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate(`/projects/${projectKey}/analytics`);
+              },
+            },
+          ]
+        : []),
+      ...(wsFeatures.workspace_stickies
+        ? [
+            {
+              id: 'nav-stickies',
+              title: 'Go to Stickies',
+              icon: '🟨',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate('/stickies');
+              },
+            },
+          ]
+        : []),
+      ...(wsFeatures.workspace_wiki
+        ? [
+            {
+              id: 'nav-workspace-wiki',
+              title: 'Go to Workspace Wiki',
+              icon: '📚',
+              category: 'navigation' as const,
+              onSelect: () => {
+                void navigate('/wiki');
+              },
+            },
+          ]
+        : []),
       {
         id: 'nav-project-settings',
         title: 'Go to Project Settings',
@@ -328,6 +506,38 @@ export function CommandPalette({
           void navigate(`/projects/${projectKey}/issues?create=1`);
         },
       },
+      ...(!isViewer && (projEffective.project_stickies || wsFeatures.workspace_stickies)
+        ? [
+            {
+              id: 'act-new-sticky',
+              title: 'New Sticky',
+              icon: '🟨',
+              category: 'actions' as const,
+              onSelect: () => {
+                void navigate(
+                  projEffective.project_stickies
+                    ? `/projects/${projectKey}/overview`
+                    : '/stickies',
+                );
+              },
+            },
+          ]
+        : []),
+      ...(!isViewer && (projEffective.project_docs || wsFeatures.workspace_wiki)
+        ? [
+            {
+              id: 'act-new-doc',
+              title: 'New Doc',
+              icon: '📄',
+              category: 'actions' as const,
+              onSelect: () => {
+                void navigate(
+                  projEffective.project_docs ? `/projects/${projectKey}/docs` : '/wiki',
+                );
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-create-project',
         title: 'Create project',
@@ -435,7 +645,7 @@ export function CommandPalette({
         },
       },
     ];
-  }, [navigate, onToggleSidebar, projectKey, themeContext, user]);
+  }, [navigate, onToggleSidebar, projEffective, projectKey, themeContext, user, wsFeatures]);
 
   // Issue command options capped at MAX_ISSUE_RESULTS (20)
   const issueCommands = useMemo<CommandOption[]>(() => {

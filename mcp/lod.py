@@ -421,6 +421,8 @@ def project_project(raw: dict[str, Any], lod: Lod | str) -> dict[str, Any]:
         *summary_keys,
         "description",
         "modules_enabled",
+        "feature_overrides",
+        "effective_features",
         "lead",
         "created_at",
         "access",

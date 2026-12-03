@@ -51,6 +51,8 @@ import {
 } from './documentTitle';
 import type { TopbarUser } from './Topbar';
 import { useProjectRouteContext } from './ProjectRouteContext';
+import { FeatureDisabledBanner } from '../features/feature-toggles/FeatureDisabledBanner';
+import type { ProjectEffectiveFeatures } from '../features/feature-toggles/featureToggles';
 import './AppShell.css';
 
 registerShellPanel('standalone', StandaloneStatusPanel);
@@ -66,6 +68,7 @@ export interface AppShellProps {
   projectIconUrl?: string | null | undefined;
   activeProjectWorkspace?: ActiveProjectWorkspaceMeta | null | undefined;
   modulesEnabled?: boolean | undefined;
+  effectiveFeatures?: Partial<ProjectEffectiveFeatures> | null | undefined;
   showLayoutSwitcher?: boolean | undefined;
   canCreateIssue?: boolean | undefined;
   issueCount?: number | null | undefined;
@@ -154,10 +157,16 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
   if (pathname.includes('/activity')) {
     return 'Activity';
   }
+  if (pathname.includes('/analytics')) {
+    return 'Analytics';
+  }
   if (pathname.includes('/overview')) {
     return 'Overview';
   }
-  if (pathname.includes('/issues')) {
+  if (
+    pathname.includes('/issues') ||
+    /\/(?:board|table|calendar|timeline)\/?$/.test(pathname)
+  ) {
     return 'Work Items';
   }
   return fallback;
@@ -173,6 +182,7 @@ export function AppShell({
   projectIconUrl,
   activeProjectWorkspace,
   modulesEnabled = true,
+  effectiveFeatures,
   showLayoutSwitcher,
   canCreateIssue: canCreateIssueProp,
   issueCount,
@@ -523,6 +533,14 @@ export function AppShell({
           projectIconUrl={isInsideProject ? resolvedProjectIconUrl : undefined}
           activeProjectWorkspace={isInsideProject ? activeProjectWorkspace : undefined}
           modulesEnabled={modulesEnabled}
+          workspaceFeatures={activeWorkspace.features}
+          effectiveFeatures={
+            isInsideProject
+              ? (effectiveFeatures ??
+                (projectRouteCtx.projectKey ? projectRouteCtx.effectiveFeatures : undefined) ??
+                activeListedProject?.effective_features)
+              : undefined
+          }
           projectIsAdmin={
             isInsideProject && projectRouteCtx.projectKey
               ? projectRouteCtx.isProjectAdmin
@@ -557,6 +575,13 @@ export function AppShell({
           accessManifest={accessManifest}
           systemStatus={systemStatus}
           showLayoutSwitcher={showLayoutSwitcher}
+          effectiveFeatures={
+            isInsideProject
+              ? (effectiveFeatures ??
+                (projectRouteCtx.projectKey ? projectRouteCtx.effectiveFeatures : undefined) ??
+                activeListedProject?.effective_features)
+              : undefined
+          }
           canCreateIssue={resolvedCanCreateIssue}
           user={currentUser}
           hamburgerButtonRef={hamburgerButtonRef}
@@ -571,6 +596,7 @@ export function AppShell({
             inert={mobileSidebarOpen ? true : undefined}
             aria-hidden={mobileSidebarOpen ? 'true' : undefined}
           >
+            <FeatureDisabledBanner />
             {children ?? <Outlet />}
           </main>
 
@@ -595,7 +621,15 @@ export function AppShell({
           isOpen={paletteOpen}
           onClose={() => { setPaletteOpen(false); }}
           onToggleSidebar={handleToggleSidebar}
-          projectKey={projectKey}
+          projectKey={activeProjectKey}
+          workspaceFeatures={activeWorkspace.features}
+          effectiveFeatures={
+            isInsideProject
+              ? (effectiveFeatures ??
+                (projectRouteCtx.projectKey ? projectRouteCtx.effectiveFeatures : undefined) ??
+                activeListedProject?.effective_features)
+              : undefined
+          }
           cachedIssues={cachedIssues}
           user={currentUser}
         />

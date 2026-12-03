@@ -58,6 +58,12 @@ from kanban.services.entity_icons import (
     coerce_icon_type,
     resolve_icon_fields,
 )
+from kanban.services.features import (
+    apply_project_overrides_patch,
+    compute_effective_project_features,
+    get_workspace_features,
+    normalize_project_overrides,
+)
 from kanban.services.query_filter import build_ilike_substring_pattern
 from kanban.workflows.default_hooks import materialize_default_workflow_hooks
 
@@ -67,6 +73,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
+    from kanban.api.v1.schemas.features import WorkspaceFeatures
     from kanban.api.v1.schemas.projects import ProjectCreate, ProjectPatch
 
 MAX_DESCRIPTION_BYTES: Final[int] = 524288
@@ -158,12 +165,20 @@ async def serialize_project(
     project: Project,
     *,
     workspace: Workspace | None = None,
+    workspace_features: WorkspaceFeatures | None = None,
 ) -> ProjectResponse:
     """Assemble the canonical response including access manifest and caller capabilities."""
     if workspace is None:
         workspace = (
             await session.execute(select(Workspace).where(Workspace.id == project.workspace_id))
         ).scalar_one_or_none()
+    ws_features = workspace_features or await get_workspace_features(session, project.workspace_id)
+    overrides = normalize_project_overrides(getattr(project, "feature_overrides_json", None))
+    effective_features = compute_effective_project_features(
+        ws_features,
+        overrides,
+        legacy_modules_enabled=project.modules_enabled,
+    )
 
     manifest = await build_access_manifest(session, caller, project.id)
     caps = await evaluate_capabilities(session, caller, project.id)
@@ -212,7 +227,9 @@ async def serialize_project(
         identifier=project.identifier,
         name=project.name,
         description_markdown=project.description_markdown,
-        modules_enabled=project.modules_enabled,
+        modules_enabled=effective_features.modules,
+        feature_overrides=overrides,
+        effective_features=effective_features,
         skip_loaded_sequence_numbers=project.skip_loaded_sequence_numbers,
         default_module_ids=await _default_module_ids(session, project.id),
         auto_archive_days=project.auto_archive_days,
@@ -272,6 +289,20 @@ async def create_project(
         ws_skip = (await session.execute(ws_settings_stmt)).scalar_one_or_none()
         skip_seq = bool(ws_skip) if ws_skip is not None else False
 
+    ws_features = await get_workspace_features(session, caller.workspace_id)
+    overrides: dict[str, bool] = {}
+    if body.feature_overrides is not None:
+        overrides = apply_project_overrides_patch({}, body.feature_overrides)
+        if "modules" in overrides:
+            initial_modules_enabled = overrides["modules"]
+        elif "modules_enabled" in body.model_fields_set:
+            initial_modules_enabled = body.modules_enabled
+            overrides["modules"] = body.modules_enabled
+        else:
+            initial_modules_enabled = ws_features.modules
+    else:
+        initial_modules_enabled = body.modules_enabled
+
     project_id: uuid.UUID
     try:
         async with session.begin_nested():
@@ -297,7 +328,8 @@ async def create_project(
                     identifier=body.identifier,
                     name=body.name,
                     description_markdown=description,
-                    modules_enabled=body.modules_enabled,
+                    modules_enabled=initial_modules_enabled,
+                    feature_overrides_json=overrides,
                     skip_loaded_sequence_numbers=skip_seq,
                     auto_archive_days=body.auto_archive_days,
                     default_gate_timeout_ms=body.default_gate_timeout_ms,
@@ -336,7 +368,8 @@ async def create_project(
     project = await session.get(Project, project_id)
     if project is None:  # pragma: no cover  # Defensive: row was inserted above
         not_found()
-    return await serialize_project(session, caller, project)
+    await session.refresh(project)
+    return await serialize_project(session, caller, project, workspace_features=ws_features)
 
 
 async def list_projects(
@@ -353,9 +386,15 @@ async def list_projects(
     workspace = (
         await session.execute(select(Workspace).where(Workspace.id == caller.workspace_id))
     ).scalar_one_or_none()
+    ws_features = await get_workspace_features(session, caller.workspace_id)
     next_cursor = encode_cursor(page[-1].identifier) if len(rows) > limit else None
     return ProjectList(
-        items=[await serialize_project(session, caller, p, workspace=workspace) for p in page],
+        items=[
+            await serialize_project(
+                session, caller, p, workspace=workspace, workspace_features=ws_features
+            )
+            for p in page
+        ],
         next_cursor=next_cursor,
     )
 
@@ -391,6 +430,8 @@ async def autocomplete_projects(
             Project.workspace_id,
             Project.identifier,
             Project.name,
+            Project.modules_enabled,
+            Project.feature_overrides_json,
             Project.icon_type,
             Project.icon_emoji,
             Project.icon_sha256,
@@ -432,25 +473,36 @@ async def autocomplete_projects(
     if not rows:
         return ProjectAutocompleteResponse(items=[], has_more=False, total_count=0)
 
+    ws_features = await get_workspace_features(session, caller.workspace_id)
     total_count = int(rows[0].total_count)
-    items = [
-        ProjectAutocompleteItem(
-            id=row.id,
-            workspace_id=row.workspace_id,
-            identifier=row.identifier,
-            name=row.name,
-            icon_type=coerce_icon_type(row.icon_type),
-            icon_emoji=row.icon_emoji,
-            icon_url=build_entity_icon_url(
-                "projects",
-                row.id,
-                coerce_icon_type(row.icon_type),
-                row.icon_sha256,
-            ),
-            is_project_admin=bool(row.is_project_admin) and can_admin_scope,
+    items: list[ProjectAutocompleteItem] = []
+    for row in rows:
+        row_overrides = normalize_project_overrides(row.feature_overrides_json)
+        row_effective = compute_effective_project_features(
+            ws_features,
+            row_overrides,
+            legacy_modules_enabled=row.modules_enabled,
         )
-        for row in rows
-    ]
+        items.append(
+            ProjectAutocompleteItem(
+                id=row.id,
+                workspace_id=row.workspace_id,
+                identifier=row.identifier,
+                name=row.name,
+                icon_type=coerce_icon_type(row.icon_type),
+                icon_emoji=row.icon_emoji,
+                icon_url=build_entity_icon_url(
+                    "projects",
+                    row.id,
+                    coerce_icon_type(row.icon_type),
+                    row.icon_sha256,
+                ),
+                is_project_admin=bool(row.is_project_admin) and can_admin_scope,
+                modules_enabled=row_effective.modules,
+                feature_overrides=row_overrides,
+                effective_features=row_effective,
+            )
+        )
     return ProjectAutocompleteResponse(
         items=items,
         has_more=total_count > len(items),
@@ -469,7 +521,7 @@ async def _ensure_modules_can_disable(session: AsyncSession, project_id: uuid.UU
         raise _problem(code="MODULES_IN_USE", status=409, title="Modules In Use")
 
 
-async def update_project(  # noqa: C901
+async def update_project(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     caller: PrincipalContext,
     project_ref: str,
@@ -497,7 +549,27 @@ async def update_project(  # noqa: C901
             }
             project.description_markdown = new_desc
 
-    if (
+    ws_features = await get_workspace_features(session, project.workspace_id)
+    if "feature_overrides" in fields and body.feature_overrides is not None:
+        old_overrides = normalize_project_overrides(project.feature_overrides_json)
+        new_overrides = apply_project_overrides_patch(old_overrides, body.feature_overrides)
+        if (
+            "modules_enabled" in fields
+            and body.modules_enabled is not None
+            and "modules" not in body.feature_overrides.model_fields_set
+        ):
+            new_overrides["modules"] = body.modules_enabled
+        if new_overrides != old_overrides:
+            changes["feature_overrides"] = {"old": old_overrides, "new": new_overrides}
+            project.feature_overrides_json = new_overrides
+            new_eff = compute_effective_project_features(ws_features, new_overrides)
+            if new_eff.modules != project.modules_enabled:
+                changes["modules_enabled"] = {
+                    "old": project.modules_enabled,
+                    "new": new_eff.modules,
+                }
+                project.modules_enabled = new_eff.modules
+    elif (
         "modules_enabled" in fields
         and body.modules_enabled is not None
         and body.modules_enabled != project.modules_enabled
@@ -506,6 +578,9 @@ async def update_project(  # noqa: C901
             await _ensure_modules_can_disable(session, project.id)
         changes["modules_enabled"] = {"old": project.modules_enabled, "new": body.modules_enabled}
         project.modules_enabled = body.modules_enabled
+        old_overrides = normalize_project_overrides(project.feature_overrides_json)
+        next_overrides = {**old_overrides, "modules": body.modules_enabled}
+        project.feature_overrides_json = next_overrides
 
     if (
         "skip_loaded_sequence_numbers" in fields
@@ -553,6 +628,7 @@ async def update_project(  # noqa: C901
 
     if changes:
         await session.flush()
+        await session.refresh(project)
         await record_activity(
             session,
             workspace_id=caller.workspace_id,
@@ -575,7 +651,8 @@ async def update_project(  # noqa: C901
                 event_type=icon_event,
                 payload={"icon_type": project.icon_type, "icon_emoji": project.icon_emoji},
             )
-    return await serialize_project(session, caller, project)
+    await session.refresh(project)
+    return await serialize_project(session, caller, project, workspace_features=ws_features)
 
 
 async def replace_module_defaults(

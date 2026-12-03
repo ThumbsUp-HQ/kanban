@@ -19,7 +19,7 @@ from kanban.api.v1.schemas.cycles import (
 )
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType
-from kanban.services.cycles import _check_cycles_enabled
+from kanban.services.cycles import _ensure_cycles_enabled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -233,7 +233,7 @@ async def compute_burndown(
 
     project = await session.get(Project, cycle.project_id)
     if project is not None:
-        _check_cycles_enabled(project)
+        await _ensure_cycles_enabled(session, project)
 
     start, end = _resolve_burndown_window(cycle)
     today = dt.datetime.now(dt.UTC).date()
