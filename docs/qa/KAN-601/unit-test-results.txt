@@ -1,101 +1,4 @@
 === Backend Pytest & Branch Coverage (KAN-601) ===
-👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
-👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
-👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
-👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
-👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
-👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
-👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
-👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
-👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-601-65b2cac9
@@ -117,7 +20,7 @@ kanban/api/v1/workflow_hooks.py      77      0      2      0   100%
 kanban/workflows/builtins.py        104      6     24      0    95%   165-166, 190-191, 208-209
 -----------------------------------------------------------------------------
 TOTAL                               181      6     26      0    97%
-============================= 35 passed in 23.23s ==============================
+============================= 35 passed in 22.10s ==============================
 
 === Frontend Vitest & v8 Coverage (KAN-601) ===
 
@@ -201,18 +104,6 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/app/AppShell.test.tsx > AppShell > renders with all optional props passed explicitly
-An update to Sidebar inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
 stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > renders WorkspaceHomeView with direct array response, opens modal, creates project, and renders subviews
 An update to DraftsWorkspaceView inside a test was not wrapped in act(...).
 
@@ -227,6 +118,62 @@ This ensures that you're testing the behavior the user would see in the browser.
 
 stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
 An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/AppShell.test.tsx > AppShell > renders with all optional props passed explicitly
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -263,50 +210,6 @@ This ensures that you're testing the behavior the user would see in the browser.
 
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
 An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -472,6 +375,15 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
+ ✓ src/features/workflows/__tests__/AttachHookDialog.test.tsx (19 tests) 4804ms
+   ✓ AttachHookDialog (KB-P5-24) (19)
+     ✓ switches hook_kind between sync_validator, sync_mutator, and agent_interceptor showing/hiding selectors (Mandatory Test Case 3) 885ms
+     ✓ successfully creates an agent_interceptor hook with selected mutable fields 358ms
+     ✓ covers saving agent hook when agent has no timeout_ms and non-Error save rejection 306ms
+     ✓ auto-selects single agent and permits immediate submission without 422 (KAN-431) 318ms
+     ✓ auto-syncs agent state when agentDefinitions load asynchronously in single-agent workspace (KAN-431) 325ms
+     ✓ supports setting per-hook timeout override up to 600,000 ms with quick presets (KAN-437) 347ms
+     ✓ validates client-side [1000, 600000] range and increments activeOverridesCount on hook timeout (KAN-437) 440ms
 stderr | src/app/AppShell.test.tsx > AppShell > KAN-568: supports /w/:workspaceSlug/p/:projectKey and resolves active workspace identity without hardcoded kanban
 An update to Sidebar inside a test was not wrapped in act(...).
 
@@ -516,17 +428,6 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/workflows/__tests__/AttachHookDialog.test.tsx (19 tests) 5507ms
-   ✓ AttachHookDialog (KB-P5-24) (19)
-     ✓ switches hook_kind between sync_validator, sync_mutator, and agent_interceptor showing/hiding selectors (Mandatory Test Case 3) 973ms
-     ✓ validates required fields and prevents from_state === to_state 335ms
-     ✓ successfully creates an agent_interceptor hook with selected mutable fields 412ms
-     ✓ supports Select All and Clear All toggles for allowed_mutable_fields and displays kind subtext descriptions 390ms
-     ✓ covers saving agent hook when agent has no timeout_ms and non-Error save rejection 465ms
-     ✓ auto-selects single agent and permits immediate submission without 422 (KAN-431) 355ms
-     ✓ auto-syncs agent state when agentDefinitions load asynchronously in single-agent workspace (KAN-431) 335ms
-     ✓ supports setting per-hook timeout override up to 600,000 ms with quick presets (KAN-437) 529ms
-     ✓ validates client-side [1000, 600000] range and increments activeOverridesCount on hook timeout (KAN-437) 459ms
 stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
 An update to Sidebar inside a test was not wrapped in act(...).
 
@@ -561,13 +462,6 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx (5 tests) 3280ms
-   ✓ CustomFieldDefinitionEditor Editable Mode (KAN-577) (5)
-     ✓ toggles Field Mode to Editable Value, hides sandbox/script panels, configures all 7 types, and submits 1185ms
-     ✓ switches cleanly back from Editable Value to Scripted / Computed when creating a new field 371ms
-     ✓ KAN-601: supports embedded mode without back-link and exercises text, url, number, date, and multi_select structured metadata controls 630ms
-     ✓ loads pre-populated metadata across editable and badge formats and handles empty sort order 533ms
-     ✓ handles empty {} output_format_metadata fallbacks across all editable and badge formats 546ms
 stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
 An update to NotificationsBell inside a test was not wrapped in act(...).
 
@@ -580,18 +474,13 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView fallback branches > covers non-array data, issue key without hyphen, identifier project key, and non-matching assignees
-Encountered two children with the same key, `NOHYPHEN`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted - the behavior is unsupported and could change in a future version.
-
- ✓ src/app/AppShell.test.tsx (14 tests) 4758ms
-   ✓ AppShell (14)
-     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 757ms
-     ✓ toggles mobile sidebar via hamburger button and closes it 773ms
-     ✓ renders with all optional props passed explicitly 422ms
-     ✓ covers computeCurrentSection branches and kb:open-manage-access events 450ms
-     ✓ toggles sidebar collapse state via [ shortcut and header buttons 807ms
-     ✓ KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW 326ms
-     ✓ KAN-575: Shift+W opens Workspace switcher, Shift+P opens Project switcher, and Ctrl+W/Cmd+P do not trigger 347ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx (5 tests) 3219ms
+   ✓ CustomFieldDefinitionEditor Editable Mode (KAN-577) (5)
+     ✓ toggles Field Mode to Editable Value, hides sandbox/script panels, configures all 7 types, and submits 1123ms
+     ✓ switches cleanly back from Editable Value to Scripted / Computed when creating a new field 324ms
+     ✓ KAN-601: supports embedded mode without back-link and exercises text, url, number, date, and multi_select structured metadata controls 639ms
+     ✓ loads pre-populated metadata across editable and badge formats and handles empty sort order 477ms
+     ✓ handles empty {} output_format_metadata fallbacks across all editable and badge formats 647ms
 stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssuesWorkspaceRoute bulk action and field selection branches > executes batch update state for done and todo and updates priority
 An update to FilterDisplayBar inside a test was not wrapped in act(...).
 
@@ -604,21 +493,33 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/app/routesDeepCoverage.test.tsx (23 tests) 4004ms
+ ✓ src/app/routesDeepCoverage.test.tsx (23 tests) 3480ms
    ✓ routesDeepCoverage (23)
      ✓ ProjectCyclesView detailed branches (1)
-       ✓ covers status labels, date validation, create, edit, complete rollover, and delete 709ms
+       ✓ covers status labels, date validation, create, edit, complete rollover, and delete 588ms
      ✓ Placeholders and misc views (12)
-       ✓ covers DevStoryRoute for all developer story paths and fallback 1309ms
-stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 7. AuthStudioPage & 8. AuthCardEditorDrawer > covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab
-Each child in a list should have a unique "key" prop.
+       ✓ covers DevStoryRoute for all developer story paths and fallback 1217ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView fallback branches > covers non-array data, issue key without hyphen, identifier project key, and non-matching assignees
+Encountered two children with the same key, `NOHYPHEN`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted - the behavior is unsupported and could change in a future version.
 
-Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
-
+ ✓ src/app/AppShell.test.tsx (14 tests) 4486ms
+   ✓ AppShell (14)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 723ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 842ms
+     ✓ renders with all optional props passed explicitly 414ms
+     ✓ covers computeCurrentSection branches and kb:open-manage-access events 315ms
+     ✓ toggles sidebar collapse state via [ shortcut and header buttons 677ms
+     ✓ KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW 304ms
+     ✓ KAN-575: Shift+W opens Workspace switcher, Shift+P opens Project switcher, and Ctrl+W/Cmd+P do not trigger 307ms
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView cycle and date fallback branches > covers unlisted cycle ID fallback and non-editable date/cycle cells
 Each child in a list should have a unique "key" prop.
 
 Check the render method of `div`. It was passed a child from TableView. See https://react.dev/link/warning-keys for more information.
+
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 7. AuthStudioPage & 8. AuthCardEditorDrawer > covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab
+Each child in a list should have a unique "key" prop.
+
+Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
 
 stderr | src/app/Sidebar.test.tsx > Sidebar > renders project layout view links (List, Board, Table, Calendar, Timeline) with SVG icons (KANBA-174)
 An update to Sidebar inside a test was not wrapped in act(...).
@@ -634,20 +535,12 @@ This ensures that you're testing the behavior the user would see in the browser.
 
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 4854ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 4441ms
    ✓ Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KAN-362) (42)
      ✓ 1. AdminStudioSubnav Component Coverage & WCAG Attributes (15)
-       ✓ renders all 9 tabs with navigation aria-label and accessible markup in router 363ms
+       ✓ renders all 9 tabs with navigation aria-label and accessible markup in router 339ms
      ✓ 2. Topbar Avatar Menu Consolidation & Role Gating (21)
-       ✓ covers Home/End keys in menu and avatar error fallback 338ms
-       ✓ handles logout network error gracefully and still navigates to /login 440ms
- ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (19 tests) 5090ms
-   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (19)
-     ✓ renders In Review -> Done card with the 3 S14.4 hooks matching wireframe (Mandatory Test Case 1) 530ms
-     ✓ reorders hooks with keyboard Move up and toggles enabled state (Mandatory Test Case 2) 752ms
-     ✓ silently ignores Aal2StepUpCancelledError on hook detach (Mandatory Test Case 5) 429ms
-     ✓ rolls back optimistic order and shows alert on 422 REORDER_SET_MISMATCH (Mandatory Test Case 6) 425ms
-     ✓ handles edit hook, detach hook, and AAL2 cancellation without error banners 938ms
+       ✓ handles logout network error gracefully and still navigates to /login 335ms
 stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
 Each child in a list should have a unique "key" prop.
 
@@ -749,30 +642,38 @@ This ensures that you're testing the behavior the user would see in the browser.
 
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/app/browserQaCoverageBooster.test.tsx (12 tests) 6278ms
-   ✓ Browser QA Branch Coverage Booster (12)
-     ✓ suggestProjectIdentifier & CreateProjectModal branches (2)
-       ✓ covers validation errors, nested error detail, fallback status error, non-Error throw, Escape, and scrim click 532ms
-     ✓ useSessionGuard & ensureSessionCsrfToken branches (4)
-       ✓ covers CommandPalette focus restore, global Escape, and LayoutSwitcher fallback config 439ms
-     ✓ routes.tsx views & WorkspaceHomeView branches (5)
-       ✓ covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode 1810ms
-       ✓ covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory) 2219ms
-       ✓ covers AdminDiagnosticsStudio all panels, probes, WS lifecycle, config filters, and IssueSurface placeholderData cache lookup 984ms
- ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 6122ms
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (19 tests) 5045ms
+   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (19)
+     ✓ renders In Review -> Done card with the 3 S14.4 hooks matching wireframe (Mandatory Test Case 1) 540ms
+     ✓ reorders hooks with keyboard Move up and toggles enabled state (Mandatory Test Case 2) 823ms
+     ✓ silently ignores Aal2StepUpCancelledError on hook detach (Mandatory Test Case 5) 366ms
+     ✓ rolls back optimistic order and shows alert on 422 REORDER_SET_MISMATCH (Mandatory Test Case 6) 410ms
+     ✓ handles edit hook, detach hook, and AAL2 cancellation without error banners 1060ms
+     ✓ HookPipelineRow Metadata & Timeout (KAN-431) (5)
+       ✓ KAN-601: renders embedded mode with h2 heading, hides back-link, and dismisses sync alert 320ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 5164ms
    ✓ Wave 4 Branch Booster (46)
      ✓ IssueSurface normalization & root edge branches (2)
-       ✓ renders IssueSurfaceRoot in split mode 520ms
+       ✓ renders IssueSurfaceRoot in split mode 485ms
      ✓ AuthCardEditorDrawer branches (3)
-       ✓ handles Google JSON parse error when pasting invalid JSON 436ms
-       ✓ submits valid OIDC card creation payload 1049ms
-     ✓ IssuesWorkspaceRoute bulk action and field selection branches (1)
-       ✓ executes batch update state for done and todo and updates priority 307ms
+       ✓ handles Google JSON parse error when pasting invalid JSON 368ms
+       ✓ submits valid OIDC card creation payload 788ms
+       ✓ renders fallback handshake messages when check_summary is missing 357ms
      ✓ IssueSurface 428 precondition branch (1)
-       ✓ catches 428 Precondition Required conflict and renders 428 message 433ms
+       ✓ catches 428 Precondition Required conflict and renders 428 message 347ms
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders various project routes, auth routes, and dev story routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
+ ✓ src/app/browserQaCoverageBooster.test.tsx (12 tests) 5869ms
+   ✓ Browser QA Branch Coverage Booster (12)
+     ✓ suggestProjectIdentifier & CreateProjectModal branches (2)
+       ✓ covers validation errors, nested error detail, fallback status error, non-Error throw, Escape, and scrim click 470ms
+     ✓ useSessionGuard & ensureSessionCsrfToken branches (4)
+       ✓ covers CommandPalette focus restore, global Escape, and LayoutSwitcher fallback config 380ms
+     ✓ routes.tsx views & WorkspaceHomeView branches (5)
+       ✓ covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode 1780ms
+       ✓ covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory) 1891ms
+       ✓ covers AdminDiagnosticsStudio all panels, probes, WS lifecycle, config filters, and IssueSurface placeholderData cache lookup 1070ms
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TransitionRuleCard drop reorder and out-of-bounds branches > covers handleDropReorder valid drop, same id drop, and invalid id drop
 An update to TransitionRuleCard inside a test was not wrapped in act(...).
 
@@ -795,23 +696,22 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/a11y/formInputsA11y.test.tsx (16 tests) 6887ms
+ ✓ src/features/a11y/formInputsA11y.test.tsx (16 tests) 6499ms
    ✓ Accessible Names, Associated Form Labels, and Error Announcements (KAN-357) (16)
      ✓ Case 1: Programmatic Label Binding across Form Controls (6)
-       ✓ ProjectSettingsPage binds accessible labels across features, states, priorities, labels, and danger zone forms 700ms
-       ✓ WorkspaceSettingsPage binds accessible labels across export roles, new user, new group, group member, and trash search forms 321ms
-       ✓ McpAccessStudio binds accessible labels to mint key inputs, unlimited confirm, capability bits, and tool allow checkboxes 1044ms
-       ✓ CustomFieldDefinitionEditor binds accessible labels to slug, name, tier, format, metadata textarea, enabled switch, and test issue key 424ms
+       ✓ ProjectSettingsPage binds accessible labels across features, states, priorities, labels, and danger zone forms 690ms
+       ✓ WorkspaceSettingsPage binds accessible labels across export roles, new user, new group, group member, and trash search forms 376ms
+       ✓ McpAccessStudio binds accessible labels to mint key inputs, unlimited confirm, capability bits, and tool allow checkboxes 992ms
+       ✓ CustomFieldDefinitionEditor binds accessible labels to slug, name, tier, format, metadata textarea, enabled switch, and test issue key 428ms
      ✓ Case 2: Accessible Error Announcements and ARIA Validation State (5)
-       ✓ ProjectSettingsPage announces WIP limit error with role="alert" and flags soft/hard WIP inputs with aria-invalid="true" 307ms
-       ✓ AuthCardEditorDrawer announces field validation errors with role="alert" and binds aria-describedby and aria-invalid on invalid fields 651ms
-       ✓ McpAccessStudio announces CIDR syntax error and mint error with role="alert" and flags inputs with aria-invalid="true" 413ms
-       ✓ CustomFieldDefinitionEditor announces JSON metadata parse error and execution error with role="alert" and aria-invalid="true" 316ms
+       ✓ ProjectSettingsPage announces WIP limit error with role="alert" and flags soft/hard WIP inputs with aria-invalid="true" 316ms
+       ✓ AuthCardEditorDrawer announces field validation errors with role="alert" and binds aria-describedby and aria-invalid on invalid fields 585ms
+       ✓ McpAccessStudio announces CIDR syntax error and mint error with role="alert" and flags inputs with aria-invalid="true" 410ms
+       ✓ CustomFieldDefinitionEditor announces JSON metadata parse error and execution error with role="alert" and aria-invalid="true" 474ms
      ✓ Case 3: Interactive Dynamic Error Recovery and ARIA State Reset (5)
-       ✓ clears WIP limit error and removes aria-invalid on ProjectSettingsPage when soft WIP is corrected 356ms
-       ✓ clears validation error and removes aria-invalid in AuthCardEditorDrawer when user corrects required fields 658ms
-       ✓ clears CIDR error and removes aria-invalid in McpAccessStudio when valid CIDR is provided 409ms
-       ✓ clears format metadata JSON error and removes aria-invalid in CustomFieldDefinitionEditor when valid JSON is entered 464ms
+       ✓ clears validation error and removes aria-invalid in AuthCardEditorDrawer when user corrects required fields 487ms
+       ✓ clears CIDR error and removes aria-invalid in McpAccessStudio when valid CIDR is provided 441ms
+       ✓ clears format metadata JSON error and removes aria-invalid in CustomFieldDefinitionEditor when valid JSON is entered 361ms
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyPromotePreviewModal empty fields > covers preview response with undefined rendered_markdown and original_sha256
 An update to StickyPromotePreviewModal inside a test was not wrapped in act(...).
 
@@ -824,15 +724,26 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > IssuesWorkspaceRoute bulk action and keyboard shortcuts integration > covers keyboard navigation and bulk state/priority updates
-Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-140"]
-Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-141"]
-
 stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
 Each child in a list should have a unique "key" prop.
 
 Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
 
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > IssuesWorkspaceRoute bulk action and keyboard shortcuts integration > covers keyboard navigation and bulk state/priority updates
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-140"]
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-141"]
+
+ ✓ src/features/settings/__tests__/McpUnifiedStudio.test.tsx (29 tests) 7469ms
+   ✓ Unified MCP Studio (KAN-31) (16)
+     ✓ filters keys by scope pills and shows project selector when Project scope is active 421ms
+     ✓ switches between My Keys and Governance views and updates title 349ms
+     ✓ handles AAL2 cancellation on minting and retries without error banners 1494ms
+     ✓ handles MFA cancellation on minting without error banners 888ms
+     ✓ handles mint error reporting on generic failure 755ms
+     ✓ handles scope filter changes and clears scope on All pill 325ms
+     ✓ covers branch edges: custom project option, fallback project in mint, stale AAL2, and empty allowed_projects 980ms
+   ✓ WorkloadFederationSection (KAN-74) (13)
+     ✓ covers policy editing, disabled/empty-CIDR rendering, modal cancel/close, error banners, and AAL2 cancellation across mutations 451ms
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers PropertiesRail early return with empty or undefined projectKey
 An update to PropertiesRail inside a test was not wrapped in act(...).
 
@@ -845,17 +756,6 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/settings/__tests__/McpUnifiedStudio.test.tsx (29 tests) 7976ms
-   ✓ Unified MCP Studio (KAN-31) (16)
-     ✓ filters keys by scope pills and shows project selector when Project scope is active 385ms
-     ✓ switches between My Keys and Governance views and updates title 346ms
-     ✓ handles AAL2 cancellation on minting and retries without error banners 1514ms
-     ✓ handles MFA cancellation on minting without error banners 1234ms
-     ✓ handles mint error reporting on generic failure 768ms
-     ✓ handles scope filter changes and clears scope on All pill 321ms
-     ✓ covers branch edges: custom project option, fallback project in mint, stale AAL2, and empty allowed_projects 1047ms
-   ✓ WorkloadFederationSection (KAN-74) (13)
-     ✓ covers policy editing, disabled/empty-CIDR rendering, modal cancel/close, error banners, and AAL2 cancellation across mutations 438ms
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers IssuesWorkspaceRoute with viewer capabilities (canEdit false)
 Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-140"]
 
@@ -955,10 +855,18 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/workflows/__tests__/GitRepoBindingsSection.test.tsx (19 tests) 2317ms
-   ✓ GitRepoBindingsSection (19)
-     ✓ opens modal, validates slug and URL, and submits successfully 566ms
-     ✓ handles non-Error string rejection in refresh, delete, and create 323ms
+stderr | src/app/__tests__/MenuConsolidation_KAN363.test.tsx > Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) > Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation > disambiguates project-level docs from global docs in the project tree
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)
 TypeError: Cannot read properties of undefined (reading 'toLowerCase')
     at /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-601-65b2cac9/kanban/web/src/features/views/issueFilterCookie.ts:399:23
@@ -993,18 +901,6 @@ React Router caught the following error during render TypeError: Cannot read pro
 
 stderr | src/app/__tests__/MenuConsolidation_KAN364.test.tsx > Menu & Navigation Consolidation Suite - KAN-364 > 2. Modules link is conditionally hidden when modules are disabled on the project > renders Modules link when modulesEnabled is true
 An update to Sidebar inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectIssuesRoute using ProjectRouteContext fallback when projectKey param missing
-An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -1059,6 +955,10 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
+ ✓ src/features/workflows/__tests__/GitRepoBindingsSection.test.tsx (19 tests) 2544ms
+   ✓ GitRepoBindingsSection (19)
+     ✓ opens modal, validates slug and URL, and submits successfully 620ms
+     ✓ handles non-Error string rejection in refresh, delete, and create 341ms
 stderr | src/app/routes.test.tsx > routes and AppShell integration > preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
@@ -1086,8 +986,8 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/app/__tests__/MenuConsolidation_KAN363.test.tsx > Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) > Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation > disambiguates project-level docs from global docs in the project tree
-An update to Sidebar inside a test was not wrapped in act(...).
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectIssuesRoute using ProjectRouteContext fallback when projectKey param missing
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -1098,6 +998,25 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
+ ✓ src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx (48 tests) 11080ms
+   ✓ WorkspaceSettingsPage (KANBA-202) (48)
+     ✓ renders workspace settings page and updates workspace name and slug 928ms
+     ✓ covers fallback error on init and save, principal ID fallback, and empty user ID response 475ms
+     ✓ supports inline role selection and remove member actions (KANBA-210) 351ms
+     ✓ supports Groups tab, creating groups, listing members, adding nested groups and cycle rejection (KANBA-210) 496ms
+     ✓ covers group selection, member table rendering (nested group, bare user, agent), member removal, and member addition cyclic rejection 399ms
+     ✓ covers early return guards and error fallbacks for members, users, and groups 450ms
+     ✓ covers csrf token injection and empty input validations across members and groups 363ms
+     ✓ covers role update / member remove in members tab 305ms
+     ✓ KAN-14: covers role fallback branches, null display_name/handle member formatting, and group error branches 837ms
+     ✓ covers remaining defensive branches in WorkspaceSettingsPage (KAN-30) 312ms
+     ✓ Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (2)
+       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated 1155ms
+     ✓ KAN-601: Workspace Access Tab & Zero-Jump History ReplaceState (2)
+       ✓ renders Access tab summary & policy cards, navigates via governance buttons, and uses history.replaceState instead of location.hash 310ms
+ ✓ src/features/workflows/__tests__/DryRunDrawer.test.tsx (11 tests) 1717ms
+   ✓ DryRunDrawer (KB-P5-24) (11)
+     ✓ runs dry-run against sample ticket missing docs/qa/, rendering rejected validator and skipped_async agent hooks with copyable CLI command (Mandatory Test Case 4) 632ms
 stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji
 An update to Sidebar inside a test was not wrapped in act(...).
 
@@ -1130,18 +1049,8 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectCyclesView edit with inverted dates, valid update, complete without target, and delete
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders TableView when layout=table in search params
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -1152,47 +1061,6 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectCyclesView edit with inverted dates, valid update, complete without target, and delete
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx (48 tests) 12122ms
-   ✓ WorkspaceSettingsPage (KANBA-202) (48)
-     ✓ renders workspace settings page and updates workspace name and slug 1041ms
-     ✓ covers fallback error on init and save, principal ID fallback, and empty user ID response 435ms
-     ✓ supports Air-Gap mode, Display Name, and MCP Key Max TTL in general tab (KANBA-210) 313ms
-     ✓ supports inline role selection and remove member actions (KANBA-210) 366ms
-     ✓ supports Groups tab, creating groups, listing members, adding nested groups and cycle rejection (KANBA-210) 574ms
-     ✓ covers group selection, member table rendering (nested group, bare user, agent), member removal, and member addition cyclic rejection 395ms
-     ✓ covers early return guards and error fallbacks for members, users, and groups 443ms
-     ✓ covers csrf token injection and empty input validations across members and groups 323ms
-     ✓ KAN-14: covers role fallback branches, null display_name/handle member formatting, and group error branches 752ms
-     ✓ supports Trash & Retention tab navigation, retention policy update, and filterable table (KAN-30) 301ms
-     ✓ handles item restoration and 2-stage permanent purge in Workspace Trash Studio (KAN-30) 310ms
-     ✓ handles trash error states, empty search results, and purge cancellation (KAN-30) 554ms
-     ✓ covers remaining defensive branches in WorkspaceSettingsPage (KAN-30) 353ms
-     ✓ Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (2)
-       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated 1321ms
-     ✓ KAN-601: Workspace Access Tab & Zero-Jump History ReplaceState (2)
-       ✓ renders Access tab summary & policy cards, navigates via governance buttons, and uses history.replaceState instead of location.hash 358ms
 stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-573: omits sidebar-project-bar completely when no active project is selected on Workspace Home
 An update to Sidebar inside a test was not wrapped in act(...).
 
@@ -1215,73 +1083,100 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectModulesView edit with inverted dates, valid update, and delete
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectModulesView edit with inverted dates, valid update, and delete
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders TableView when layout=table in search params
-An update to FilterDisplayBar inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/workflows/__tests__/DryRunDrawer.test.tsx (11 tests) 1575ms
-   ✓ DryRunDrawer (KB-P5-24) (11)
-     ✓ runs dry-run against sample ticket missing docs/qa/, rendering rejected validator and skipped_async agent hooks with copyable CLI command (Mandatory Test Case 4) 622ms
-stderr | src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx > KAN-595 WORKSPACE_ADMIN Project Settings RBAC > Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny
-An update to Sidebar inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/app/__tests__/MenuConsolidation_KAN364.test.tsx (7 tests) 2804ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 2108ms
+   ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
+     ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
+       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 772ms
+     ✓ Test Case 2: Workspace Settings Deduplication and Sidebar Workspace Header Gear (2)
+       ✓ renders Workspace Settings in Sidebar footer for workspace admins and maintains Topbar avatar link 333ms
+     ✓ Test Case 3: AI Studio Server vs Workspace Consolidation, Redirect and About Integrity (4)
+       ✓ preserves clean About 👍kanban links across Topbar, Sidebar, and Personal Settings 566ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN364.test.tsx (7 tests) 2930ms
    ✓ Menu & Navigation Consolidation Suite - KAN-364 (7)
      ✓ 1. Sidebar project tree expands with clear, high-density hierarchy without vertical bloat (2)
-       ✓ renders project tree with high-density hierarchy and enables layout switching via Topbar without tree bloat 971ms
-       ✓ verifies AppShell reconciles showLayoutSwitcher to mount LayoutSwitcher on issues routes 369ms
+       ✓ renders project tree with high-density hierarchy and enables layout switching via Topbar without tree bloat 1110ms
+       ✓ verifies AppShell reconciles showLayoutSwitcher to mount LayoutSwitcher on issues routes 388ms
      ✓ 2. Modules link is conditionally hidden when modules are disabled on the project (2)
-       ✓ renders Modules link when modulesEnabled is true 345ms
+       ✓ renders Modules link when modulesEnabled is true 351ms
      ✓ 3. Project settings 3-group IA renders General, Workflows, and Custom Fields in-place (KAN-601) (3)
-       ✓ renders Custom Fields editor in-place under Advanced -> Custom Fields 378ms
- ✓ src/app/routesEdgeCoverage.test.tsx (21 tests) 2943ms
-   ✓ DevStoryRoute branches (12)
-     ✓ renders component for path /__dev/tokens 552ms
-   ✓ ProjectRouteContainer guard branches (4)
-     ✓ renders NotFoundView on 404 project response 302ms
-   ✓ ProjectCyclesView and ProjectModulesView status and date error branches (5)
-     ✓ renders all cycle status labels and handles date ordering validation error 399ms
+       ✓ renders Custom Fields editor in-place under Advanced -> Custom Fields 370ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx (9 tests) 1093ms
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectCyclesView edit with inverted dates, valid update, complete without target, and delete
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectCyclesView edit with inverted dates, valid update, complete without target, and delete
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/__tests__/MenuConsolidation_KAN365.test.tsx (7 tests) 1921ms
+   ✓ Menu & View Toolbar Consolidation Suite (KAN-365) (7)
+     ✓ Test Case 1: Unified View Toolbar Filter & State Popover Consistency Across Layouts (2)
+       ✓ renders StateFilterPopover in both IssueNavigatorBar (List) and FilterDisplayBar (Non-List) with state presets 323ms
+       ✓ propagates state and facet changes consistently across toolbars and renders active chips 519ms
+     ✓ Test Case 3: Export & Import Actions Parity and Display Popover Refinement (3)
+       ✓ provides export and import action buttons in both IssueNavigatorBar and FilterDisplayBar Display popover 384ms
+       ✓ verifies IssuesWorkspaceRoute wires FilterDisplayBar with unified search, saved view, and export props in board layout 332ms
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectModulesView edit with inverted dates, valid update, and delete
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectModulesView edit with inverted dates, valid update, and delete
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > exercises all inline field state and priority changes in TableView
 An update to TableView inside a test was not wrapped in act(...).
 
@@ -1324,207 +1219,228 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/app/__tests__/MenuConsolidation_KAN365.test.tsx (7 tests) 1927ms
-   ✓ Menu & View Toolbar Consolidation Suite (KAN-365) (7)
-     ✓ Test Case 1: Unified View Toolbar Filter & State Popover Consistency Across Layouts (2)
-       ✓ renders StateFilterPopover in both IssueNavigatorBar (List) and FilterDisplayBar (Non-List) with state presets 303ms
-       ✓ propagates state and facet changes consistently across toolbars and renders active chips 480ms
-     ✓ Test Case 3: Export & Import Actions Parity and Display Popover Refinement (3)
-       ✓ provides export and import action buttons in both IssueNavigatorBar and FilterDisplayBar Display popover 383ms
-       ✓ verifies IssuesWorkspaceRoute wires FilterDisplayBar with unified search, saved view, and export props in board layout 400ms
- ✓ src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx (15 tests) 2564ms
-   ✓ DefaultWorkflowHooksStudio & Inherited Hook Controls (KAN-438) (15)
-     ✓ opens create modal, enforces client-side timeout validation, and creates template 503ms
-     ✓ covers edit flows across agent_async, wasm_sync, and builtin templates plus Escape and error branches 870ms
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/workflows/__tests__/workflowCoverageBooster.test.tsx (30 tests) 11320ms
+ ✓ src/features/workflows/__tests__/workflowCoverageBooster.test.tsx (30 tests) 10587ms
    ✓ Workflow Studio Coverage Booster (30)
      ✓ HookPipelineRow variations (6)
-       ✓ renders different hook kinds and failure policies 679ms
-       ✓ exercises copy SHA timeout reset, repeat click, and unmount cleanup 2153ms
+       ✓ renders different hook kinds and failure policies 544ms
+       ✓ exercises copy SHA timeout reset, repeat click, and unmount cleanup 2133ms
      ✓ TransitionRuleCard edge cases (6)
-       ✓ handles keyboard move down and drop reorder 327ms
-       ✓ handles non-Error rejection and drop error catch in TransitionRuleCard 452ms
+       ✓ handles non-Error rejection and drop error catch in TransitionRuleCard 440ms
        ✓ handles keyboard move up and down with success and error rollbacks 487ms
      ✓ WorkflowStudioPage interactive actions (10)
-       ✓ opens and closes Add Transition Rule, Edit Hook, and Dry-Run drawer 1971ms
-       ✓ exercises onAddHook from card and non-AAL2 error handling in studio 1130ms
-       ✓ exercises enabling a disabled hook and AAL2 challenge on update with session expiration 508ms
-       ✓ renders general error alert when rules query fails and handles reorder AAL2 challenge 454ms
+       ✓ opens and closes Add Transition Rule, Edit Hook, and Dry-Run drawer 1828ms
+       ✓ exercises onAddHook from card and non-AAL2 error handling in studio 1313ms
+       ✓ exercises enabling a disabled hook and AAL2 challenge on update with session expiration 471ms
+       ✓ renders general error alert when rules query fails and handles reorder AAL2 challenge 341ms
      ✓ AttachHookDialog extra branches (4)
-       ✓ exercises mutator submission, mutable field toggle off, and select onChange handlers 666ms
-       ✓ handles empty to_state and non-Error save failure 470ms
- ✓ src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx (4 tests) 1092ms
-   ✓ KAN-595 WORKSPACE_ADMIN Project Settings RBAC (4)
-     ✓ Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny 482ms
-     ✓ Topbar shows Workspace Settings for WORKSPACE_ADMIN and hides for plain MEMBER 462ms
+       ✓ exercises mutator submission, mutable field toggle off, and select onChange handlers 490ms
+       ✓ handles empty to_state and non-Error save failure 370ms
+ ✓ src/app/routesEdgeCoverage.test.tsx (21 tests) 3137ms
+   ✓ DevStoryRoute branches (12)
+     ✓ renders component for path /__dev/tokens 483ms
+   ✓ ProjectRouteContainer guard branches (4)
+     ✓ renders NotFoundView on 404 project response 318ms
+   ✓ ProjectCyclesView and ProjectModulesView status and date error branches (5)
+     ✓ renders all cycle status labels and handles date ordering validation error 352ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.test.tsx (49 tests) 10811ms
+   ✓ CustomFieldDefinitionEditor (49)
+     ✓ renders editor layout, definitions list, and manifest SHA chip for admin 408ms
+     ✓ creates new custom field definition with validation 316ms
+     ✓ prompts literal tamper warning dialog when editing script on approved field (S13.2) 479ms
+     ✓ deletes custom field definition 377ms
+     ✓ resets form when clicking New Custom Field button 416ms
+     ✓ displays submit error when createCustomField fails 326ms
+     ✓ displays submit error when updateCustomField fails 321ms
+     ✓ normalizes bare formula expression on Test Execute and Save (KAN-32) 342ms
+     ✓ supports editing structured format metadata fields for text, number, and badge and toggling raw JSON (KAN-427) 419ms
+     ✓ renders FieldHelpHint components on all structured format inputs in AdvancedSection with explicit defaultValue and validValues (KAN-507) 406ms
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectCyclesView supports start and end dates and displays error banner on failure
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx > KAN-595 WORKSPACE_ADMIN Project Settings RBAC > Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx (15 tests) 2341ms
+   ✓ DefaultWorkflowHooksStudio & Inherited Hook Controls (KAN-438) (15)
+     ✓ opens create modal, enforces client-side timeout validation, and creates template 426ms
+     ✓ covers edit flows across agent_async, wasm_sync, and builtin templates plus Escape and error branches 809ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
 stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView error banners on create, edit, complete, delete failure
 An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
 
@@ -1559,73 +1475,51 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx (9 tests) 1247ms
- ✓ src/features/views/hubsCoverageBooster.test.tsx (69 tests) 11676ms
+ ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (57 tests) 11307ms
+   ✓ McpAccessStudio & McpConfigSnippetModal (KB-P4-16) (57)
+     ✓ renders scope tiers correctly across all 4 mount routes 596ms
+     ✓ mints key, opens snippet modal with plaintext, copies, and wipes secret on close (Test Case 3) 636ms
+     ✓ performs 2-step inline revocation and deauth (Test Case 4) 312ms
+     ✓ closes snippet modal on Escape key press and backdrop click 391ms
+     ✓ closes mint modal via cancel button and backdrop click, handles empty label and load error 476ms
+     ✓ supports unlimited key minting with friction checkbox and disables button until confirmed 333ms
+     ✓ renders visible role="alert" error banner inside mint modal when API fails 716ms
+     ✓ covers unlimited without confirm, unchecking disabled tools, and non-Error mint error fallback 380ms
+     ✓ covers minting under tier="global" and tier="project" 422ms
+     ✓ handles AAL2 cancellation on mint, load, and revoke operations 483ms
+     ✓ supports minting personal_user and project scoped keys with custom CIDRs 309ms
+     ✓ handles AAL2 cancellation on loadData, minting, and revoking without errors and reports generic errors 332ms
+     ✓ mints global key with invalid CIDR submit edge case 355ms
+     ✓ covers custom preset selection, project datalist fallback, and snippet modal projectKey branch 496ms
+     ✓ Simplified Mint Modal 4-Question Form (KAN-390) (10)
+       ✓ supports segmented role and scope selectors and workspace policy TTL clamping (KAN-417) 359ms
+       ✓ permits minting a key with capability_mask 0 without disabling submit button (KAN-417) 344ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx (69 tests) 11365ms
    ✓ Hubs Coverage Booster (KANBA-221) (69)
      ✓ YourWorkView edge branches (5)
-       ✓ handles projects fetch failure, notifications failure, and issue fetch failure 473ms
+       ✓ handles projects fetch failure, notifications failure, and issue fetch failure 470ms
      ✓ TableView inline editing & capability edge branches (3)
-       ✓ covers issue.capabilities containing VIEWER-only when project has ADMIN, and onOpenPeek clicks 356ms
-       ✓ covers inline state Cancelled/In Review, cycle clear, date clear, start_date and created_by sorting, and empty state 596ms
+       ✓ covers issue.capabilities containing VIEWER-only when project has ADMIN, and onOpenPeek clicks 335ms
+       ✓ covers inline state Cancelled/In Review, cycle clear, date clear, start_date and created_by sorting, and empty state 415ms
      ✓ IssuesWorkspaceRoute SaveViewModal integration (1)
-       ✓ opens and closes SaveViewModal from FilterDisplayBar onSaveView 939ms
-     ✓ CreateWorkspaceModal branch coverage (1)
-       ✓ handles nested detail object and non-Error exception 361ms
-     ✓ StickyCard edge branches (2)
-       ✓ covers color key down Arrow navigation and onUpdate error fallback 373ms
+       ✓ opens and closes SaveViewModal from FilterDisplayBar onSaveView 944ms
+     ✓ TransitionRuleCard edge branches (1)
+       ✓ handles boundary keyboard moves and non-Error reorder failure 302ms
      ✓ StickyCard blur and promote non-Error failure (1)
-       ✓ covers editor blur and onPromote throwing non-Error 454ms
+       ✓ covers editor blur and onPromote throwing non-Error 523ms
      ✓ IssuesWorkspaceRoute bulk action and keyboard shortcuts integration (1)
-       ✓ covers keyboard navigation and bulk state/priority updates 626ms
+       ✓ covers keyboard navigation and bulk state/priority updates 843ms
      ✓ Global Branch Booster Sweep (11)
-       ✓ covers CommandPalette selecting all static navigation commands 1258ms
-       ✓ exercises all inline field state and priority changes in TableView 1139ms
- ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.test.tsx (49 tests) 11685ms
-   ✓ CustomFieldDefinitionEditor (49)
-     ✓ renders editor layout, definitions list, and manifest SHA chip for admin 434ms
-     ✓ creates new custom field definition with validation 355ms
-     ✓ prompts literal tamper warning dialog when editing script on approved field (S13.2) 423ms
-     ✓ deletes custom field definition 374ms
-     ✓ resets form when clicking New Custom Field button 361ms
-     ✓ displays submit error when createCustomField fails 407ms
-     ✓ displays submit error when updateCustomField fails 300ms
-     ✓ triggers tamper confirmation when format metadata is modified on approved field 346ms
-     ✓ saves field with empty metadata string parsing to empty object 310ms
-     ✓ saves approved field without tamper dialog when neither script nor metadata changed 388ms
-     ✓ normalizes bare formula expression on Test Execute and Save (KAN-32) 319ms
-     ✓ supports editing structured format metadata fields for text, number, and badge and toggling raw JSON (KAN-427) 493ms
-     ✓ renders FieldHelpHint components on all structured format inputs in AdvancedSection with explicit defaultValue and validValues (KAN-507) 338ms
- ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 2346ms
-   ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
-     ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
-       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 842ms
-     ✓ Test Case 2: Workspace Settings Deduplication and Sidebar Workspace Header Gear (2)
-       ✓ renders Workspace Settings in Sidebar footer for workspace admins and maintains Topbar avatar link 351ms
-     ✓ Test Case 3: AI Studio Server vs Workspace Consolidation, Redirect and About Integrity (4)
-       ✓ preserves clean About 👍kanban links across Topbar, Sidebar, and Personal Settings 647ms
-stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectCyclesView supports start and end dates and displays error banner on failure
+       ✓ covers CommandPalette selecting all static navigation commands 1223ms
+       ✓ exercises all inline field state and priority changes in TableView 1247ms
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectModulesView displays error banner on failure and renders module description
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
- ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (57 tests) 11916ms
-   ✓ McpAccessStudio & McpConfigSnippetModal (KB-P4-16) (57)
-     ✓ renders scope tiers correctly across all 4 mount routes 494ms
-     ✓ mints key, opens snippet modal with plaintext, copies, and wipes secret on close (Test Case 3) 582ms
-     ✓ performs 2-step inline revocation and deauth (Test Case 4) 343ms
-     ✓ closes snippet modal on Escape key press and backdrop click 354ms
-     ✓ closes mint modal via cancel button and backdrop click, handles empty label and load error 439ms
-     ✓ supports unlimited key minting with friction checkbox and disables button until confirmed 345ms
-     ✓ renders visible role="alert" error banner inside mint modal when API fails 571ms
-     ✓ covers unlimited without confirm, unchecking disabled tools, and non-Error mint error fallback 474ms
-     ✓ covers minting under tier="global" and tier="project" 626ms
-     ✓ covers tier badge edge cases, viewer tool narrowing, and non-Error rejections 306ms
-     ✓ selects View Only preset, sends scopes: ["agent:read"], capability_mask: 1, allowed_cidrs: ["192.168.1.0/24"], and renders narrowing badges on key row (KAN-68 Action 1) 472ms
-     ✓ handles AAL2 cancellation on mint, load, and revoke operations 340ms
-     ✓ handles AAL2 cancellation on loadData, minting, and revoking without errors and reports generic errors 324ms
-     ✓ covers custom preset selection, project datalist fallback, and snippet modal projectKey branch 681ms
-     ✓ Simplified Mint Modal 4-Question Form (KAN-390) (10)
-       ✓ reveals Allowed Project picker and updates live summary when selecting single project for personal user and service bot 311ms
-       ✓ permits minting a key with capability_mask 0 without disabling submit button (KAN-417) 305ms
-stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option
+ ✓ src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx (4 tests) 1064ms
+   ✓ KAN-595 WORKSPACE_ADMIN Project Settings RBAC (4)
+     ✓ Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny 465ms
+     ✓ Topbar shows Workspace Settings for WORKSPACE_ADMIN and hides for plain MEMBER 483ms
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders ProjectViewsRedirect, ProjectSavedViewsView, and fallback views without query client
 An update to Sidebar inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
@@ -1637,8 +1531,17 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectModulesView displays error banner on failure and renders module description
-Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
 stderr | src/app/Sidebar.test.tsx > Sidebar workspace wiki link (KAN-578) > renders the Wiki link directly after Stickies pointing to /wiki
 An update to Sidebar inside a test was not wrapped in act(...).
@@ -1663,30 +1566,6 @@ act(() => {
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
 stderr | src/app/Sidebar.test.tsx > KAN-576 workspace creation gating and dedupe > hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin
-An update to Sidebar inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders ProjectViewsRedirect, ProjectSavedViewsView, and fallback views without query client
-An update to Sidebar inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > Sidebar omits version/about link from footer to declutter navigation (KAN-601)
 An update to Sidebar inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
@@ -1810,42 +1689,55 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 38ms
- ✓ src/features/custom-fields/__tests__/CustomFieldsStudio.test.tsx (2 tests) 81ms
-stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > PersonalSettingsPage renders muted footer link to /about
-Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["userPreferences"]
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 36ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldsStudio.test.tsx (2 tests) 59ms
+ ✓ src/features/workflows/__tests__/CleanRoomGateCopy.test.tsx (1 test) 205ms
+stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > Sidebar omits version/about link from footer to declutter navigation (KAN-601)
+An update to Sidebar inside a test was not wrapped in act(...).
 
- ✓ src/app/__tests__/MobileBrowserErgonomics.test.tsx (4 tests) 410ms
- ✓ src/features/workflows/__tests__/CleanRoomGateCopy.test.tsx (1 test) 192ms
- ✓ src/app/__tests__/AboutNavigation.test.tsx (5 tests) 908ms
-   ✓ About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) (5)
-     ✓ Topbar renders ℹ️ About 👍kanban menu item above final logout divider 500ms
- ✓ src/app/Sidebar.test.tsx (45 tests) 15854ms
-   ✓ Sidebar (40)
-     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 963ms
-     ✓ sets aria-current on active workspace and project subitem links 2439ms
-     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 792ms
-     ✓ covers CreateProjectModal onCreated callback duplicate and modules_enabled branches 341ms
-     ✓ fetches workspaces, toggles dropdown menu, switches workspace, and opens CreateWorkspaceModal 692ms
-     ✓ renders project layout view links (List, Board, Table, Calendar, Timeline) with SVG icons (KANBA-174) 321ms
-     ✓ highlights table, calendar, timeline subnav items and custom fields page 1033ms
-     ✓ handles project expand toggle and custom create project events 342ms
-     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 647ms
-     ✓ handles workspace created callback from CreateWorkspaceModal and switches workspace 347ms
-     ✓ covers remaining branch variations for coverage threshold (KAN-53) 946ms
-     ✓ KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji 685ms
-     ✓ KAN-575: Shift+W expands collapsed sidebar and re-collapses on Escape; Shift+P opens transient project switcher on Workspace Home / 357ms
-     ✓ KAN-575: covers Sidebar mobile hotkey open/escape, toggle close, blur, and remote workspace/project autocomplete 759ms
-     ✓ KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option 372ms
-   ✓ KAN-576 workspace creation gating and dedupe (4)
-     ✓ covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks 934ms
- ✓ src/App.test.tsx (10 tests) 1022ms
-   ✓ App component (10)
-     ✓ renders MediaStory, IssuesWorkspaceRoute, and DrawerStory on /__dev routes 416ms
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > Strict RBAC Route Guards (KANBA-209) > gates /admin/standalone behind SERVER_ADMIN and AAL2
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
+ ✓ src/app/__tests__/MobileBrowserErgonomics.test.tsx (4 tests) 443ms
+ ✓ src/app/Sidebar.test.tsx (45 tests) 14841ms
+   ✓ Sidebar (40)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 909ms
+     ✓ sets aria-current on active workspace and project subitem links 2095ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 727ms
+     ✓ covers CreateProjectModal onCreated callback duplicate and modules_enabled branches 365ms
+     ✓ fetches workspaces, toggles dropdown menu, switches workspace, and opens CreateWorkspaceModal 755ms
+     ✓ renders project layout view links (List, Board, Table, Calendar, Timeline) with SVG icons (KANBA-174) 384ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 901ms
+     ✓ handles project expand toggle and custom create project events 374ms
+     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 673ms
+     ✓ handles workspace created callback from CreateWorkspaceModal and switches workspace 336ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 705ms
+     ✓ KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji 637ms
+     ✓ KAN-575: Shift+W expands collapsed sidebar and re-collapses on Escape; Shift+P opens transient project switcher on Workspace Home / 380ms
+     ✓ KAN-575: covers Sidebar mobile hotkey open/escape, toggle close, blur, and remote workspace/project autocomplete 763ms
+     ✓ KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option 333ms
+   ✓ KAN-576 workspace creation gating and dedupe (4)
+     ✓ covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks 833ms
+stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > PersonalSettingsPage renders muted footer link to /about
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["userPreferences"]
+
+ ✓ src/App.test.tsx (10 tests) 1108ms
+   ✓ App component (10)
+     ✓ renders and getByTestId("app-root") contains heading text Kanban 318ms
+     ✓ renders MediaStory, IssuesWorkspaceRoute, and DrawerStory on /__dev routes 438ms
+ ✓ src/app/__tests__/AboutNavigation.test.tsx (5 tests) 715ms
+   ✓ About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) (5)
+     ✓ Topbar renders ℹ️ About 👍kanban menu item above final logout divider 425ms
 stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
 An update to WorkloadFederationSection inside a test was not wrapped in act(...).
 
@@ -1900,10 +1792,8 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 558ms
- ✓ src/features/admin/__tests__/AdminMobileLayout.test.tsx (12 tests) 483ms
 Not implemented: navigation to another Document
- ✓ src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx (9 tests) 425ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 507ms
 stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 10. Sidebar > covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap
 An update to Sidebar inside a test was not wrapped in act(...).
 
@@ -1960,92 +1850,8 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
-An update to EntityIconPicker inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to EntityIconPicker inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectSettingsPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
-An update to MermaidBlockView inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to MermaidBlockView inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to MermaidBlockView inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
-An update to MermaidBlockView inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to MermaidBlockView inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
+ ✓ src/features/admin/__tests__/AdminMobileLayout.test.tsx (12 tests) 435ms
+ ✓ src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx (9 tests) 384ms
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 No routes matched location "/projects/PRJ/settings?scope=custom&project=OVERRIDE&tab=mcp" 
 No routes matched location "/projects/PRJ/settings?tab=mcp" 
@@ -2081,6 +1887,18 @@ act(() => {
 /* assert on the output */
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 An update to MermaidBlockView inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
@@ -2092,27 +1910,79 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (53 tests) 15396ms
-   ✓ ProjectSettingsPage (KANBA-202) (53)
-     ✓ renders project settings page tabs and switches between them 745ms
-     ✓ handles 2-stage project deletion with blast radius confirmation and cancellation 355ms
-     ✓ covers access inspector event dispatch, { items } members response, and fallback error messages 331ms
-     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 880ms
-     ✓ manages priorities: list, add, delete, and error handling 446ms
-     ✓ manages labels: list, add with exclusive group, delete, and error handling 508ms
-     ✓ manages project trash & retention: list, filter by kind, 1-click restore, and fallback endpoint 407ms
-     ✓ handles error states on workflow states, priorities, labels, and trash restore 1490ms
-     ✓ covers all remaining corner cases, null fallbacks, and boundary conditions 730ms
-     ✓ covers fallback error messages when error object has no message property 876ms
-     ✓ supports inline row edit for workflow states and labels (KAN-29 Problem 1) 851ms
-     ✓ performs pre-delete reverse audit and passes migration options (KAN-29 Problems 2, 3, 4) 352ms
-     ✓ supports inline row editing of workflow states: start, edit fields, cancel, save, error, soft>hard validation 596ms
-     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 876ms
-     ✓ supports inline priority editing, saving, and cache invalidation (KAN-43 Problem 1) 386ms
-     ✓ Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (3)
-       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated 364ms
-stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
-Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MermaidBlockView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectSettingsPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
@@ -2132,26 +2002,52 @@ Attempted to synchronously unmount a root while React was already rendering. Rea
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
- ✓ src/app/routes.test.tsx (42 tests) 15855ms
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
+
+ ✓ src/app/routes.test.tsx (42 tests) 14846ms
    ✓ routes and AppShell integration (15)
-     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 1777ms
-     ✓ normalizes ?layout=<script> to list via navigate replace 587ms
-     ✓ focuses #main when skip link is clicked 556ms
-     ✓ opens CommandPalette with Ctrl/Cmd+K even from a focused input 356ms
-     ✓ renders various project routes, auth routes, and dev story routes 3242ms
-     ✓ fetches project metadata and applies modules_enabled 1323ms
-     ✓ handles project metadata fetch failure gracefully falling back to defaults 347ms
-     ✓ renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal 542ms
-     ✓ renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566) 519ms
-     ✓ preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1 428ms
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 1672ms
+     ✓ normalizes ?layout=<script> to list via navigate replace 560ms
+     ✓ focuses #main when skip link is clicked 439ms
+     ✓ opens CommandPalette with Ctrl/Cmd+K even from a focused input 318ms
+     ✓ renders various project routes, auth routes, and dev story routes 2853ms
+     ✓ fetches project metadata and applies modules_enabled 1265ms
+     ✓ handles project metadata fetch failure gracefully falling back to defaults 322ms
+     ✓ renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal 522ms
+     ✓ renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566) 574ms
+     ✓ preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1 439ms
    ✓ IssuesWorkspaceRoute (27)
-     ✓ ProjectCyclesView creates new cycle and calls POST /api/v1/projects/{projectKey}/cycles 300ms
-     ✓ ProjectCyclesView supports start and end dates and displays error banner on failure 712ms
-     ✓ ProjectModulesView displays error banner on failure and renders module description 564ms
+     ✓ ProjectCyclesView supports start and end dates and displays error banner on failure 571ms
+     ✓ ProjectModulesView displays error banner on failure and renders module description 623ms
+     ✓ renders FullScreenIssueRoute and sets document.title 314ms
      ✓ ProjectCyclesView and ProjectModulesView lifecycle actions (KANBA-211) (3)
-       ✓ covers route guards loading and error states and modal cancel buttons 329ms
+       ✓ covers route guards loading and error states and modal cancel buttons 308ms
      ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
-       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 1109ms
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 1171ms
+ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (54 tests) 14865ms
+   ✓ ProjectSettingsPage (KANBA-202) (54)
+     ✓ renders project settings page tabs and switches between them 858ms
+     ✓ allows adding and removing project members with role selection 329ms
+     ✓ covers access inspector event dispatch, { items } members response, and fallback error messages 354ms
+     ✓ covers init failure fallback, empty principal add-member guard, items response, and execute delete fallback 302ms
+     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 709ms
+     ✓ manages priorities: list, add, delete, and error handling 370ms
+     ✓ manages labels: list, add with exclusive group, delete, and error handling 334ms
+     ✓ manages project trash & retention: list, filter by kind, 1-click restore, and fallback endpoint 403ms
+     ✓ handles error states on workflow states, priorities, labels, and trash restore 897ms
+     ✓ covers all remaining corner cases, null fallbacks, and boundary conditions 436ms
+     ✓ covers fallback error messages when error object has no message property 847ms
+     ✓ supports inline row edit for workflow states and labels (KAN-29 Problem 1) 851ms
+     ✓ performs pre-delete reverse audit and passes migration options (KAN-29 Problems 2, 3, 4) 349ms
+     ✓ supports inline row editing of workflow states: start, edit fields, cancel, save, error, soft>hard validation 665ms
+     ✓ supports inline row editing of labels: start, edit fields, cancel, save, error handling, and empty guard 327ms
+     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 1020ms
+     ✓ supports inline priority editing, saving, and cache invalidation (KAN-43 Problem 1) 449ms
+     ✓ Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (3)
+       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated 301ms
+     ✓ KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios (4)
+       ✓ covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches 540ms
 Not implemented: navigation to another Document
 stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi > covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow
 Error: Route crashed
@@ -2308,51 +2204,50 @@ React Router caught the following error during render Error: Route crashed
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 19750ms
+ ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 18434ms
    ✓ Phase 5 Branch Coverage Booster (27)
      ✓ 4. CreateWorkspaceModal (2)
-       ✓ covers modal open/close, validation, error shapes, and successful creation 1009ms
+       ✓ covers modal open/close, validation, error shapes, and successful creation 885ms
      ✓ 5. routes.tsx views & helpers (2)
-       ✓ renders static route views and DevStoryRoute branches 1010ms
+       ✓ renders static route views and DevStoryRoute branches 999ms
+       ✓ renders WorkspaceHomeView, DraftsWorkspaceView, YourWorkView, Cycles, Modules, Views, StandaloneStatusRoute 330ms
      ✓ 6. ListView (1)
-       ✓ covers empty state, filter popover, search/state/priority/groupBy, keyboard nav, and load more 624ms
+       ✓ covers empty state, filter popover, search/state/priority/groupBy, keyboard nav, and load more 673ms
      ✓ 7. AuthStudioPage & 8. AuthCardEditorDrawer (3)
-       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 6037ms
-       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 4925ms
-     ✓ 9. IssueSurface (1)
-       ✓ covers normalizeIssueDetail branches and split/full/drawer modes 309ms
+       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 5230ms
+       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 4789ms
      ✓ 10. Sidebar (1)
-       ✓ covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap 348ms
+       ✓ covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap 333ms
      ✓ 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi (9)
-       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1184ms
-       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 639ms
-       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 432ms
-       ✓ covers AuthStudioPage error branches and empty users list 502ms
-       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1512ms
+       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1112ms
+       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 637ms
+       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 407ms
+       ✓ covers AuthStudioPage error branches and empty users list 465ms
+       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1416ms
 
  Test Files  37 passed (37)
-      Tests  807 passed (807)
-   Start at  23:36:49
-   Duration  25.97s (tests 60%, environment 18%, import 15%, transform 6%, worker 1%)
+      Tests  808 passed (808)
+   Start at  00:39:02
+   Duration  24.01s (tests 60%, environment 19%, import 15%, transform 6%, worker 1%)
 
-    Isolate  37 workers spawned · ~2.07s startup each (spawn + environment, per file)
-             at least ~1.96s faster with isolate: false - reuses workers across files instead of one per file
+    Isolate  37 workers spawned · ~1.95s startup each (spawn + environment, per file)
+             at least ~1.85s faster with isolate: false - reuses workers across files instead of one per file
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   99.01 |    95.26 |   98.94 |   99.65 |                   
- app               |   98.98 |    95.19 |   99.08 |   99.83 |                   
+All files          |   99.14 |    96.26 |   98.94 |   99.71 |                   
+ app               |   99.14 |    95.85 |   99.08 |   99.83 |                   
   AppShell.tsx     |   98.52 |    96.52 |     100 |   99.49 | 272               
   Sidebar.tsx      |   99.22 |    95.12 |   97.63 |   99.79 | 1885              
-  routes.tsx       |   98.92 |    94.71 |     100 |     100 | ...1949-1951,1998 
+  routes.tsx       |   99.28 |     96.3 |     100 |     100 | ...1875,1951,1998 
  .../custom-fields |   99.19 |    97.59 |    99.1 |   99.71 |                   
   ...ionEditor.tsx |   99.19 |    97.56 |   99.09 |   99.71 | 408               
   ...ldsStudio.tsx |     100 |      100 |     100 |     100 |                   
- features/settings |   98.91 |    94.79 |   98.68 |   99.49 |                   
+ features/settings |   99.06 |    96.28 |   98.68 |    99.6 |                   
   ...essStudio.tsx |    98.4 |    96.04 |   98.91 |   99.24 | 417-418,571       
-  ...tingsPage.tsx |    99.1 |    93.74 |     100 |   99.63 | 420,863,964       
+  ...tingsPage.tsx |   99.43 |    97.31 |     100 |   99.87 | 863               
   ...tingsPage.tsx |   98.99 |    95.16 |   96.52 |   99.45 | 700,810,1200      
  ...ures/workflows |     100 |    96.94 |     100 |     100 |                   
   ...tudioPage.tsx |     100 |    96.94 |     100 |     100 | 315-318,455,557   

@@ -28,6 +28,7 @@ import {
   AdminAgentsRedirect,
   WorkspaceAiRedirect,
   ProjectRouteContext,
+  ProjectRouteContainer,
   ProjectOverviewRoute,
   ProjectIssuesRoute,
   FullScreenIssueRoute,
@@ -2450,6 +2451,134 @@ describe('IssuesWorkspaceRoute', () => {
       );
       expect(screen.getByTestId('not-found-path')).toBeDefined();
       uRes4();
+
+      // 13. KAN-601 per-file >=95% branch coverage: DevStoryRoute /__dev/entity, ProjectRouteContainer without projectKey,
+      // WorkspaceHomeView custom-role server admin & empty primaryKey guard, and Cycles/Modules non-Error fallback arms
+      const routerEntity = createAppRouter(['/__dev/entity']);
+      const { unmount: uEntity } = render(
+        <QueryClientProvider client={qcResolve}>
+          <ThemeProvider>
+            <RouterProvider router={routerEntity} />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+      expect(screen.queryByTestId('not-found-view')).toBeNull();
+      uEntity();
+
+      const { unmount: uBareContainer } = render(
+        <QueryClientProvider client={qcResolve}>
+          <MemoryRouter initialEntries={['/']}>
+            <ProjectRouteContainer />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(screen.getByTestId('not-found-view')).toBeDefined();
+      uBareContainer();
+
+      const qcHomeCustom = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qcHomeCustom.setQueryData(qk.me(), {
+        workspace_role: 'CUSTOM_AUDITOR',
+        is_workspace_admin: false,
+        is_server_admin: true,
+      });
+      fetchSpy.mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/v1/projects')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    identifier: '',
+                    name: 'Unkeyed Project',
+                    capabilities: ['VIEW'],
+                    is_project_admin: true,
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ authenticated: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      });
+      const { unmount: uHomeCustom } = render(
+        <QueryClientProvider client={qcHomeCustom}>
+          <MemoryRouter initialEntries={['/']}>
+            <WorkspaceHomeView />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const newIssueBtn = await screen.findByTestId('home-create-issue-btn');
+      fireEvent.click(newIssueBtn);
+      expect(screen.getByTestId('home-create-project-btn')).toBeDefined();
+      uHomeCustom();
+
+      // ProjectCyclesView empty edit submit & non-Error rejection branches
+      const qcCyclesBranches = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      vi.spyOn(client, 'apiFetch').mockImplementation((method, path) => {
+        const m = method.toUpperCase();
+        if (m === 'GET' && path.includes('/cycles')) {
+          return Promise.resolve([
+            { id: 'cyc-b1', name: 'Sprint B1', status: 'in_progress', start_date: null, end_date: null },
+          ]);
+        }
+        if (m === 'POST' && path.includes('/complete')) {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return Promise.reject('non-error-complete-fail');
+        }
+        if (m === 'PATCH') {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return Promise.reject('non-error-patch-fail');
+        }
+        if (m === 'DELETE') {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return Promise.reject('non-error-delete-fail');
+        }
+        return Promise.resolve({});
+      });
+      const { unmount: uCyclesBranches } = render(
+        <QueryClientProvider client={qcCyclesBranches}>
+          <ProjectRouteContext.Provider
+            value={{
+              projectKey: 'KAN',
+              projectName: 'Kanban',
+              modulesEnabled: true,
+              projectLoaded: true,
+              capabilities: ['EDIT', 'ADMIN'],
+              isProjectAdmin: true,
+            }}
+          >
+            <MemoryRouter initialEntries={['/projects/KAN/cycles']}>
+              <ProjectCyclesView />
+            </MemoryRouter>
+          </ProjectRouteContext.Provider>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText('Sprint B1')).toBeDefined();
+      fireEvent.click(screen.getByTestId('edit-cycle-btn-cyc-b1'));
+      const cycleEditInput = screen.getByTestId('edit-cycle-name-input');
+      const cycleEditForm = cycleEditInput.closest('form');
+      fireEvent.change(cycleEditInput, { target: { value: '   ' } });
+      if (cycleEditForm) fireEvent.submit(cycleEditForm);
+      fireEvent.change(cycleEditInput, { target: { value: 'Sprint B1 Edited' } });
+      if (cycleEditForm) fireEvent.submit(cycleEditForm);
+      expect(await screen.findByText('Failed to update cycle')).toBeDefined();
+      fireEvent.click(screen.getByTestId('cancel-edit-cycle-btn'));
+      fireEvent.click(screen.getByTestId('complete-cycle-btn-cyc-b1'));
+      const completeModalBtn = screen.getByTestId('confirm-complete-cycle-btn');
+      const completeForm = completeModalBtn.closest('form');
+      if (completeForm) fireEvent.submit(completeForm);
+      expect(await screen.findByText('Failed to complete cycle')).toBeDefined();
+      fireEvent.click(screen.getByTestId('cancel-complete-cycle-btn'));
+      fireEvent.click(screen.getByTestId('delete-cycle-btn-cyc-b1'));
+      expect(await screen.findByText('Failed to delete cycle')).toBeDefined();
+      uCyclesBranches();
     });
   });
 });

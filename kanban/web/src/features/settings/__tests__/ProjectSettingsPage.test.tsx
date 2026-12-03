@@ -18,6 +18,7 @@ import {
 } from '../ProjectSettingsPage';
 import * as clientModule from '../../../api/client';
 import { ApiProblem } from '../../../api/problem';
+import { ensureSessionCsrfToken } from '../../auth/useSessionGuard';
 
 let csrfToggle = false;
 vi.mock('../../auth/useSessionGuard', () => ({
@@ -4626,6 +4627,10 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
         pathMod.resolve(__dirname, '../../../app/Sidebar.css'),
         'utf8',
       );
+      const cfCss = fs.readFileSync(
+        pathMod.resolve(__dirname, '../../custom-fields/custom-fields.css'),
+        'utf8',
+      );
 
       // 1. Hover specificity & instant underline (no transition: all on .kb-settings-tab)
       expect(projCss).toContain('transition: color 0.12s ease;');
@@ -4643,11 +4648,240 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       expect(wsCss).toContain(':root:not([data-theme="light"]) .kb-link-btn');
       expect(wfCss).toContain(':root:not([data-theme="light"]) .workflow-btn-secondary');
       expect(sbCss).toContain(':root:not([data-theme="light"]) .kb-sidebar-nav-item[aria-current="page"]');
+      expect(cfCss).toContain('[data-theme="dark"] .custom-field-callout-link');
+      expect(cfCss).toContain(':root:not([data-theme="light"]) .custom-field-callout-link');
 
       // 3. Mobile 390x844 single-row 3-group grid & horizontal tab scroll
       expect(projCss).toContain('padding: var(--space-3, 12px) var(--space-1, 4px);');
       expect(projCss).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
       expect(projCss).toContain('scroll-padding-inline: 12px;');
+    });
+
+    it('covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches', async () => {
+      // 1. Clear kb_csrf cookie and verify custom-fields tab writes kb_csrf cookie (line 420)
+      document.cookie = 'kb_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/';
+      document.cookie = '__Host-kb_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/';
+      vi.mocked(ensureSessionCsrfToken).mockResolvedValue('csrf-custom-fields-sync');
+
+      let nonAdminMode = true;
+      let rejectIconReset = false;
+      let reorderFailMode: 'detail' | 'title' | null = null;
+
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path) => {
+        await Promise.resolve();
+        const m = method.toUpperCase();
+        const url = path;
+
+        if (url.includes('/api/v1/auth/me')) {
+          return { id: 'u-1', aal_level: 1, is_server_admin: true, is_workspace_admin: true };
+        }
+        if (url.includes('/approved-wasm-modules') || url.includes('/custom-fields')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/members') && m === 'GET') {
+          return [
+            {
+              id: 'mem-grp-1',
+              principal_id: 'grp-1',
+              principal_type: 'GROUP',
+              role: 'MEMBER',
+              display_name: 'SecOps Group',
+              handle: 'secops',
+              avatar_url: null,
+            },
+          ];
+        }
+        if (url.includes('/api/v1/projects/KAN/states') && m === 'GET') {
+          return [
+            { id: 'st-a', name: 'Backlog', group: 'backlog', color_hex: '#64748b', sort_order: 10, is_default: true },
+            { id: 'st-b', name: 'Active', group: 'started', color_hex: '#2563eb', sort_order: 20, is_default: false },
+          ];
+        }
+        if (url.includes('/api/v1/projects/KAN/states') && m === 'POST') {
+          return { id: 'st-zero', name: 'ZeroState', group: 'started', color_hex: '#2563eb', sort_order: 0, is_default: false };
+        }
+        if (url.includes('/api/v1/projects/KAN/states/') && m === 'PATCH') {
+          if (reorderFailMode === 'detail') {
+            throw new ApiProblem(409, {
+              title: 'Conflict',
+              code: 'CONFLICT',
+              detail: 'State reorder blocked by policy',
+            });
+          }
+          if (reorderFailMode === 'title') {
+            throw new ApiProblem(409, {
+              title: 'State reorder title error',
+              code: 'CONFLICT',
+            });
+          }
+          return { id: 'st-a', name: 'Backlog', group: 'backlog', color_hex: '#64748b', sort_order: 0, is_default: true };
+        }
+        if (url.includes('/api/v1/projects/KAN/priorities') && m === 'GET') {
+          return [
+            { id: 'pr-bare', slug: 'low', label: 'Low', emoji: null, color_hex: '', sort_order: 5, is_default: false },
+          ];
+        }
+        if (url.includes('/api/v1/projects/KAN/priorities') && m === 'POST') {
+          return { id: 'pr-zero', slug: 'p0', label: 'P0', emoji: null, color_hex: '#dc2626', sort_order: 0, is_default: false };
+        }
+        if (url.includes('/api/v1/projects/KAN/priorities/') && m === 'PATCH') {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return Promise.reject({});
+        }
+        if (url.includes('/api/v1/projects/KAN/labels') && m === 'GET') {
+          return [{ id: 'lbl-1', name: 'security', color_hex: '#2563eb', exclusive_group: null }];
+        }
+        if (url.includes('/api/v1/projects/KAN/icon') && m === 'DELETE') {
+          if (rejectIconReset) {
+            throw new Error('Icon reset rejected');
+          }
+          return {
+            id: 'p-1',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            icon_type: 'letters',
+            icon_emoji: null,
+            icon_url: null,
+            capabilities: ['PROJECT_ADMIN'],
+          };
+        }
+        if (url.includes('/api/v1/admin/destructive:request') && m === 'POST') {
+          return {
+            token_id: 'tok-docs',
+            confirm_phrase: 'DELETE KAN',
+            mode: 'trash',
+            expires_at: new Date(Date.now() + 60000).toISOString(),
+            blast_summary: {
+              issues_count: 3,
+              docs_count: 5,
+              stickies_count: 1,
+              modules_count: 2,
+            },
+          };
+        }
+        if (url.includes('/api/v1/projects/KAN') && m === 'PATCH') {
+          return {
+            id: 'p-1',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            icon_type: 'emoji',
+            icon_emoji: '🚀',
+            icon_url: null,
+            capabilities: ['PROJECT_ADMIN'],
+          };
+        }
+        if (url.includes('/api/v1/projects/KAN') && m === 'GET') {
+          if (nonAdminMode) {
+            return {
+              id: 'p-1',
+              identifier: 'KAN',
+              name: 'Kanban Platform',
+              icon_type: 'image',
+              icon_url: '/api/v1/attachments/icon.png',
+              is_project_admin: false,
+              capabilities: ['VIEW'],
+            };
+          }
+          return {
+            id: 'p-1',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            icon_type: 'image',
+            icon_url: '/api/v1/attachments/icon.png',
+            is_project_admin: false,
+            capabilities: ['PROJECT_ADMIN'],
+          };
+        }
+        return [];
+      });
+
+      // Render 1: Non-admin (canMutateProject() === false across all 3 arms) + custom-fields CSRF cookie write
+      const { unmount: uNonAdmin } = render(
+        <MemoryRouter initialEntries={['/projects/KAN/settings?tab=custom-fields']}>
+          <ProjectSettingsPage />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByTestId('project-nonadmin-readonly-card')).toBeDefined();
+      await waitFor(() => {
+        expect(document.cookie).toContain('kb_csrf=csrf-custom-fields-sync');
+      });
+      uNonAdmin();
+      cleanup();
+
+      // Render 2: Standalone (no QueryClientProvider) with capabilities: ['PROJECT_ADMIN']
+      nonAdminMode = false;
+      rejectIconReset = true;
+      render(
+        <MemoryRouter initialEntries={['/projects/KAN/settings']}>
+          <ProjectSettingsPage />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByDisplayValue('Kanban Platform')).toBeDefined();
+
+      // Icon reset throws non-AAL2 error (line 964) with CSRF header (line 951) -> surfaced in EntityIconPicker pictureError
+      fireEvent.click(screen.getByTestId('project-icon-picker-reset-letters-btn'));
+      expect(await screen.findByText('Icon reset rejected')).toBeDefined();
+
+      // Pick emoji & save general settings without outer QueryClientProvider (lines 802, 828)
+      fireEvent.click(screen.getByTestId('project-icon-picker-tab-emoji'));
+      fireEvent.click(screen.getByTestId('project-icon-picker-emoji-option-rocket'));
+      expect(await screen.findByText('Project icon updated successfully.')).toBeDefined();
+      fireEvent.click(screen.getByTestId('save-general-btn'));
+      expect(await screen.findByText('Project settings saved successfully.')).toBeDefined();
+
+      // States tab: create state with sortOrder '0' (line 478 & 992), edit state with sortOrder '0' (line 1177), and reorder ApiProblem errors (lines 1112-1114)
+      fireEvent.click(screen.getByTestId('tab-states'));
+      fireEvent.change(await screen.findByTestId('state-name-input'), { target: { value: 'ZeroState' } });
+      fireEvent.change(screen.getByTestId('state-sort-order-input'), { target: { value: '0' } });
+      fireEvent.click(screen.getByTestId('create-state-btn'));
+      expect(await screen.findByText('Workflow state "ZeroState" created.')).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('edit-state-btn-st-a'));
+      fireEvent.change(screen.getByTestId('state-edit-order-st-a'), { target: { value: '0' } });
+      fireEvent.click(screen.getByTestId('save-state-btn-st-a'));
+      expect(await screen.findByText('Workflow state "Backlog" updated.')).toBeDefined();
+
+      reorderFailMode = 'detail';
+      fireEvent.click(screen.getByTestId('state-down-st-a'));
+      expect(await screen.findByText('State reorder blocked by policy')).toBeDefined();
+
+      reorderFailMode = 'title';
+      fireEvent.click(screen.getByTestId('state-down-st-a'));
+      expect(await screen.findByText('State reorder title error')).toBeDefined();
+      reorderFailMode = null;
+
+      // Priorities tab: clear emoji + sortOrder '0' create, and bare priority edit + empty-object error fallback
+      fireEvent.click(screen.getByTestId('tab-priorities'));
+      fireEvent.click(await screen.findByTestId('priority-emoji-picker-inline-reset'));
+      fireEvent.change(screen.getByTestId('priority-slug-input'), { target: { value: 'p0' } });
+      fireEvent.change(screen.getByTestId('priority-label-input'), { target: { value: 'P0' } });
+      fireEvent.change(screen.getByTestId('priority-sort-order-input'), { target: { value: '0' } });
+      fireEvent.click(screen.getByTestId('create-priority-btn'));
+      expect(await screen.findByText('Priority "P0" created.')).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('edit-priority-btn-pr-bare'));
+      fireEvent.change(screen.getByTestId('priority-edit-label-pr-bare'), { target: { value: '' } });
+      fireEvent.change(screen.getByTestId('priority-edit-label-pr-bare'), { target: { value: 'Low Updated' } });
+      fireEvent.change(screen.getByTestId('priority-edit-sort-pr-bare'), { target: { value: '0' } });
+      fireEvent.click(screen.getByTestId('save-priority-btn-pr-bare'));
+      expect(await screen.findByText('Failed to update priority.')).toBeDefined();
+
+      // Labels tab: inline edit temporary blank name pill fallback
+      fireEvent.click(screen.getByTestId('tab-labels'));
+      fireEvent.click(await screen.findByTestId('edit-label-btn-lbl-1'));
+      fireEvent.change(screen.getByTestId('label-edit-name-lbl-1'), { target: { value: '' } });
+      fireEvent.click(screen.getByTestId('cancel-label-btn-lbl-1'));
+
+      // Members tab: GROUP member row (no UserAvatar)
+      fireEvent.click(screen.getByTestId('group-security'));
+      expect(await screen.findByText('SecOps Group')).toBeDefined();
+
+      // Danger Zone tab: numeric docs_count blast summary
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      fireEvent.click(screen.getByTestId('tab-danger'));
+      fireEvent.click(await screen.findByTestId('request-delete-btn'));
+      const docsPill = await screen.findByTestId('blast-count-docs');
+      expect(docsPill.textContent).toContain('5');
     });
   });
 });

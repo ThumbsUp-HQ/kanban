@@ -1628,6 +1628,16 @@ pre.custom-field-test-logs,
   margin-left: var(--space-1);
 }
 
+[data-theme="dark"] .custom-field-callout-link {
+  color: #93c5fd;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .custom-field-callout-link {
+    color: #93c5fd;
+  }
+}
+
 .custom-field-warning-banner {
   display: flex;
   align-items: flex-start;
