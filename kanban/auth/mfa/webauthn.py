@@ -666,14 +666,13 @@ class WebauthnService:
 
         return json.loads(options_to_json(options))  # type: ignore[no-any-return]
 
-    async def verify_login(
+    async def consume_login_challenge(
         self,
         session: AsyncSession,
         *,
         credential_payload: dict[str, Any],
-        on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
-    ) -> tuple[WebauthnCredentialRecord, uuid.UUID]:
-        """Verify 1st-factor discoverable Passkey assertion requiring UV=true and active user."""
+    ) -> bytes:
+        """Atomically consume the single-use 1st-factor login challenge."""
         resp_dict = credential_payload.get("response")
         challenge_bytes = _extract_client_data(resp_dict, "webauthn.get")
 
@@ -689,6 +688,25 @@ class WebauthnService:
                 title="MFA Invalid",
                 detail="WebAuthn verification failed.",
             )
+        return challenge_bytes
+
+    async def verify_login(
+        self,
+        session: AsyncSession,
+        *,
+        credential_payload: dict[str, Any],
+        consumed_challenge_bytes: bytes | None = None,
+        on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
+    ) -> tuple[WebauthnCredentialRecord, uuid.UUID]:
+        """Verify 1st-factor discoverable Passkey assertion requiring UV=true and active user."""
+        challenge_bytes = (
+            consumed_challenge_bytes
+            if consumed_challenge_bytes is not None
+            else await self.consume_login_challenge(
+                session,
+                credential_payload=credential_payload,
+            )
+        )
 
         record, _, resolved_workspace_id = await self._verify_credential_assertion(
             session,

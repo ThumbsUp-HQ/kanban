@@ -223,7 +223,7 @@ export async function submitLocalAdminLogin(credentials: {
 }
 
 export async function getWebauthnLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
-  const result = (await apiFetch('POST', '/api/v1/auth/webauthn/login/options' as never, {
+  const result = (await apiFetch('POST', '/api/v1/auth/webauthn/login/options', {
     body: {},
   })) as
     | { options: PublicKeyCredentialRequestOptionsJSON }
@@ -247,7 +247,7 @@ export async function verifyWebauthnLogin(body: {
   csrf_token: string;
   credential_id?: string;
 }> {
-  const result = await apiFetch('POST', '/api/v1/auth/webauthn/login/verify' as never, { body });
+  const result = await apiFetch('POST', '/api/v1/auth/webauthn/login/verify', { body });
   return result as {
     verified: boolean;
     authenticated: boolean;
