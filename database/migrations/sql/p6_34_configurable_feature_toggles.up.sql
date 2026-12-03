@@ -138,6 +138,11 @@ AS $$
     );
 $$;
 
+ALTER FUNCTION app_workspace_feature_enabled(UUID, TEXT) OWNER TO kanban_migrator;
+ALTER FUNCTION app_project_feature_enabled(UUID, TEXT) OWNER TO kanban_migrator;
+ALTER FUNCTION app_project_modules_enabled(UUID) OWNER TO kanban_migrator;
+ALTER FUNCTION app_issue_modules_enabled(UUID) OWNER TO kanban_migrator;
+
 REVOKE ALL ON FUNCTION app_workspace_feature_enabled(UUID, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_project_feature_enabled(UUID, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_project_modules_enabled(UUID) FROM PUBLIC;
@@ -201,6 +206,7 @@ BEGIN
 END;
 $$;
 
+ALTER FUNCTION projects_sync_modules_feature_biu() OWNER TO kanban_migrator;
 REVOKE ALL ON FUNCTION projects_sync_modules_feature_biu() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION projects_sync_modules_feature_biu() TO kanban_app, kanban_migrator;
 
@@ -229,6 +235,7 @@ BEGIN
 END;
 $$;
 
+ALTER FUNCTION workspace_settings_sync_modules_au() OWNER TO kanban_migrator;
 REVOKE ALL ON FUNCTION workspace_settings_sync_modules_au() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION workspace_settings_sync_modules_au() TO kanban_app, kanban_migrator;
 
