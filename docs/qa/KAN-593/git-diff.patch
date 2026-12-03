@@ -1,0 +1,2172 @@
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index 7cd4d61c..7fba043a 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
+ from sqlalchemy import or_, select, text
+ 
+ from agent.gates.worker import GateWorker, HarnessRegistry
++from database.models.activity import ActivityRecord
+ from database.models.agent_definition import AgentDefinition
+ from database.models.ai import AIProviderConfig
+ from database.models.issues import Issue, IssueComment
+@@ -37,6 +38,7 @@ if TYPE_CHECKING:
+ logger = logging.getLogger(__name__)
+ 
+ __all__ = [
++    "GateRunner",
+     "GateWorkerRunner",
+     "start_gate_worker",
+ ]
+@@ -130,6 +132,68 @@ async def _load_repo_context(session: Any, project_id: uuid.UUID) -> RepoContext
+     return _RepoContext(head_commit=resolved.head_commit, mirror_path=resolved.mirror_path)
+ 
+ 
++def _coerce_uuid(val: object) -> uuid.UUID | None:
++    """Convert a UUID or non-empty UUID string to uuid.UUID, else None."""
++    if val is None:
++        return None
++    if isinstance(val, uuid.UUID):
++        return val
++    text_val = str(val).strip()
++    if not text_val:
++        return None
++    return uuid.UUID(text_val)
++
++
++async def _load_latest_verification_proof(
++    session: Any,  # noqa: ANN401
++    issue_id: uuid.UUID,
++) -> dict[str, Any] | None:
++    """Load the latest WORK_COMPLETED verification_proof payload for an issue, if any."""
++    try:
++        res = await session.execute(
++            select(ActivityRecord)
++            .where(
++                ActivityRecord.object_id == issue_id,
++                ActivityRecord.event_type == "WORK_COMPLETED",
++            )
++            .order_by(ActivityRecord.recorded_at.desc())
++            .limit(1)
++        )
++        row = res.scalar_one_or_none()
++    except Exception as exc:  # noqa: BLE001
++        logger.debug("Could not load WORK_COMPLETED proof for issue %s: %s", issue_id, exc)
++        return None
++
++    if row is None or (
++        not isinstance(row, ActivityRecord) and getattr(row, "event_type", None) != "WORK_COMPLETED"
++    ):
++        return None
++
++    payload: object
++    if getattr(row, "encryption_ver", 0) == 1:
++        try:
++            from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
++            from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
++
++            key_row = (
++                await session.execute(
++                    select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
++                )
++            ).scalar_one_or_none()
++            payload = unwrap_activity_payload(row, key_row)
++        except Exception as exc:  # noqa: BLE001
++            logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
++            return None
++    else:
++        payload = getattr(row, "payload", None)
++
++    if isinstance(payload, dict) and any(
++        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
++    ):
++        return dict(payload)
++    return None
++
++
+ class GateWorkerRunner:
+     """Consumes pending transition gate invocations and coordinates asynchronous decisions."""
+ 
+@@ -200,18 +264,9 @@ class GateWorkerRunner:
+ 
+         return ws_id, admin_pid
+ 
+-    async def record_decision(
+-        self, execution_id: object, hook_id: object, decision: object
+-    ) -> None:
+-        """Forward validated decision to GateCoordinator within an authorized RLS session."""
+-        if self.session_factory is None:
+-            return
+-
+-        exec_uuid = (
+-            execution_id
+-            if isinstance(execution_id, uuid.UUID)
+-            else (uuid.UUID(str(execution_id)) if execution_id else None)
+-        )
++    def _build_admin_ctx(self, execution_id: object) -> RLSContext:
++        """Build an AAL2 admin RLSContext bound to the execution workspace and principal."""
++        exec_uuid = _coerce_uuid(execution_id)
+         ctx_info = self._execution_contexts.get(exec_uuid, {}) if exec_uuid else {}
+         ws_id = ctx_info.get("workspace_id") or self.workspace_id or uuid.UUID(int=0)
+         p_id = (
+@@ -220,13 +275,21 @@ class GateWorkerRunner:
+             or ctx_info.get("agent_principal_id")
+             or uuid.UUID(int=0)
+         )
+-
+-        admin_ctx = RLSContext(
++        return RLSContext(
+             principal_id=p_id,
+             workspace_id=ws_id,
+             token_scopes=("admin",),
+             aal_level=2,
+         )
++
++    async def record_decision(
++        self, execution_id: object, hook_id: object, decision: object
++    ) -> None:
++        """Forward validated decision to GateCoordinator within an authorized RLS session."""
++        if self.session_factory is None:
++            return
++
++        admin_ctx = self._build_admin_ctx(execution_id)
+         async with self.session_factory.session(admin_ctx) as session:
+             await GateCoordinator.record_decision(
+                 session=session,
+@@ -249,26 +312,7 @@ class GateWorkerRunner:
+         if self.session_factory is None:
+             return
+ 
+-        exec_uuid = (
+-            execution_id
+-            if isinstance(execution_id, uuid.UUID)
+-            else (uuid.UUID(str(execution_id)) if execution_id else None)
+-        )
+-        ctx_info = self._execution_contexts.get(exec_uuid, {}) if exec_uuid else {}
+-        ws_id = ctx_info.get("workspace_id") or self.workspace_id or uuid.UUID(int=0)
+-        p_id = (
+-            ctx_info.get("admin_principal_id")
+-            or self.admin_principal_id
+-            or ctx_info.get("agent_principal_id")
+-            or uuid.UUID(int=0)
+-        )
+-
+-        admin_ctx = RLSContext(
+-            principal_id=p_id,
+-            workspace_id=ws_id,
+-            token_scopes=("admin",),
+-            aal_level=2,
+-        )
++        admin_ctx = self._build_admin_ctx(execution_id)
+         async with self.session_factory.session(admin_ctx) as session:
+             await GateCoordinator.record_failure(
+                 session=session,
+@@ -280,6 +324,29 @@ class GateWorkerRunner:
+             )
+             await session.commit()
+ 
++    async def record_transcript(
++        self,
++        execution_id: object,
++        hook_id: object,
++        transcript_data: dict[str, Any],
++    ) -> None:
++        """Forward scrubbed gate transcript to GateCoordinator within an authorized RLS session."""
++        if self.session_factory is None:
++            return
++        exec_uuid = _coerce_uuid(execution_id)
++        if exec_uuid is None:
++            return
++        hook_uuid = _coerce_uuid(hook_id)
++        admin_ctx = self._build_admin_ctx(execution_id)
++        async with self.session_factory.session(admin_ctx) as session:
++            await GateCoordinator.record_transcript(
++                session=session,
++                execution_id=exec_uuid,
++                hook_id=hook_uuid,
++                transcript_fields=transcript_data,
++            )
++            await session.commit()
++
+     async def _load_entities(  # noqa: C901, PLR0912, PLR0915
+         self, event: object
+     ) -> tuple[object, object, object, RepoContext | None, object]:
+@@ -363,11 +430,16 @@ class GateWorkerRunner:
+                 await session.get(WorkflowState, execution.to_state_id) if execution else None
+             )
+ 
+-            exec_dict = {
++            raw_to_name = getattr(to_state, "name", None) if to_state else None
++            to_state_name = raw_to_name if isinstance(raw_to_name, str) else "Done"
++            raw_to_group = getattr(to_state, "state_group", None) if to_state else None
++            to_state_group = raw_to_group if isinstance(raw_to_group, str) else None
++            exec_dict: dict[str, Any] = {
+                 "id": str(execution.id) if execution else execution_id_str,
+                 "project_key": project.identifier if project else "KAN",
+                 "from_state": from_state.name if from_state else "Unknown",
+-                "to_state": to_state.name if to_state else "Done",
++                "to_state": to_state_name,
++                "to_state_group": to_state_group,
+                 "actor": str(execution.invoking_principal_id) if execution else "@system",
+                 "allowed_mutable_fields": (
+                     hook.allowed_mutable_fields if hook else ("labels", "priority")
+@@ -407,7 +479,23 @@ class GateWorkerRunner:
+                 "provider_kind": agent_def.provider_kind if agent_def else None,
+                 "system_instructions_md": (agent_def.system_instructions_md if agent_def else ""),
+                 "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
++                "to_state": to_state_name,
++                "to_state_group": to_state_group,
+             }
++            is_done_target = (
++                to_state_group == "completed" or to_state_name.strip().lower() == "done"
++            )
++            if is_done_target:
++                proof_payload = (
++                    await _load_latest_verification_proof(session, issue.id)
++                    if issue is not None
++                    else None
++                )
++                if proof_payload is None and isinstance(payload.get("verification_proof"), dict):
++                    proof_payload = dict(payload["verification_proof"])
++                if proof_payload is not None:
++                    exec_dict["verification_proof"] = proof_payload
++                    agent_dict["verification_proof"] = proof_payload
+             if repo_ctx is not None:
+                 from kanban.repos.mirror import resolve_mirror_base_dir  # noqa: PLC0415
+ 
+@@ -885,3 +973,6 @@ async def start_gate_worker(
+     )
+     task = asyncio.create_task(runner.run(stop_event))
+     return task, stop_event
++
++
++GateRunner = GateWorkerRunner
+diff --git a/agent/gates/worker.py b/agent/gates/worker.py
+index ed0d2df6..ae8a20c3 100644
+--- a/agent/gates/worker.py
++++ b/agent/gates/worker.py
+@@ -5,7 +5,9 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import dataclasses
+ import inspect
++import time
+ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+ 
+ from agent.context.transition_context import (
+@@ -16,7 +18,7 @@ from agent.context.transition_context import (
+ from agent.context.verdict import VerdictParseError, parse_verdict_output
+ from agent.providers.errors import ProviderTimeout
+ from kanban.security.scrubber import scrub_text
+-from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
++from kanban.workflows.gate_types import GateDecision, resolve_effective_gate_timeout_ms
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+@@ -66,6 +68,35 @@ def _accepts_detail(func: Callable[..., object]) -> bool:
+     )
+ 
+ 
++def _attach_verification_proof(
++    agent_def: object,
++    execution: object,
++    issue: object,
++    payload: dict[str, Any],
++) -> object:
++    """Forward verification_proof onto dict agent_def when carried by execution/issue/payload."""
++    if not isinstance(agent_def, dict) or "verification_proof" in agent_def:
++        return agent_def
++    for source in (execution, issue, payload):
++        vp = (
++            source.get("verification_proof")
++            if isinstance(source, dict)
++            else getattr(source, "verification_proof", None)
++        )
++        if isinstance(vp, dict):
++            return {**agent_def, "verification_proof": vp}
++    return agent_def
++
++
++def _with_effective_latency(decision: GateDecision, ctx: object, fallback_ms: int) -> GateDecision:
++    """Populate non-zero latency_ms on GateDecision dataclasses when unset."""
++    if decision.latency_ms <= 0:
++        tc_dur = getattr(getattr(ctx, "transcript_collector", None), "duration_ms", None)
++        eff_lat = tc_dur if isinstance(tc_dur, int) and tc_dur > 0 else fallback_ms
++        return dataclasses.replace(decision, latency_ms=eff_lat)
++    return decision
++
++
+ class HarnessRegistry:
+     """Registry of pluggable execution harnesses keyed by harness_kind."""
+ 
+@@ -325,6 +356,8 @@ class GateWorker:
+                 hook_timeout_ms=None, project_default_timeout_ms=None, agent_timeout_ms=None
+             )
+ 
++        effective_agent_def = _attach_verification_proof(agent_def, execution, issue, payload)
++
+         ctx: RenderedContext | None = None
+         try:
+             try:
+@@ -332,9 +365,10 @@ class GateWorker:
+             except Exception as exc:  # noqa: BLE001
+                 await self._record_failure(execution_id, hook_id, "CONTEXT_BUILD_FAILED", exc)
+                 return
++            t_run_start = time.perf_counter()
+             try:
+                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
+-                    raw_output = await harness.run(ctx, agent_def)
++                    raw_output = await harness.run(ctx, effective_agent_def)
+             except (TimeoutError, ProviderTimeout):
+                 await self._persist_ctx_transcript(
+                     execution_id,
+@@ -358,19 +392,22 @@ class GateWorker:
+                 await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
+                 return
+ 
++            elapsed_run_ms = max(1, round((time.perf_counter() - t_run_start) * 1000.0))
+             try:
+                 result = parse_verdict_output(raw_output, ctx)
++                decision = _with_effective_latency(result.decision, ctx, elapsed_run_ms)
++                outcome_label = (
++                    "approved" if getattr(decision, "decision", None) == "approve" else "rejected"
++                )
+                 await self._persist_ctx_transcript(
+                     execution_id,
+                     hook_id,
+                     ctx,
+-                    "approved" if result.decision.decision == "approve" else "rejected",
++                    outcome_label,
+                     is_partial=False,
+                     force_outcome=True,
+                 )
+-                await self._invoke_coordinator(
+-                    "record_decision", execution_id, hook_id, result.decision
+-                )
++                await self._invoke_coordinator("record_decision", execution_id, hook_id, decision)
+             except VerdictParseError as exc:
+                 await self._persist_ctx_transcript(
+                     execution_id,
+diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
+index 0044b213..3a0e3f81 100644
+--- a/agent/harnesses/in_app_sdk.py
++++ b/agent/harnesses/in_app_sdk.py
+@@ -12,6 +12,7 @@ import time
+ from typing import TYPE_CHECKING, Any, Final, Literal, cast
+ from uuid import UUID
+ 
++import yaml
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from agent.providers.base import (
+@@ -23,12 +24,17 @@ from agent.providers.base import (
+     ToolCallingProvider,
+     ToolDefinition,
+ )
++from agent.providers.errors import ProviderTimeout
+ from agent.testing.fixtures import FixtureLLMProvider
+ from agent.tools.mcp_read_tools import (
+     ALLOWED_MCP_READ_TOOLS,
+     EphemeralMcpReadToolkit,
+ )
+-from agent.tools.repo_path_guard import RepoToolPolicyError, normalize_repo_relpath
++from agent.tools.repo_path_guard import (
++    RepoToolPolicyError,
++    is_secret_repo_path,
++    normalize_repo_relpath,
++)
+ from agent.tools.repo_tools import BareGitRepoToolkit
+ from agent.tools.schemas import (
+     MCP_READ_TOOL_DEFINITIONS,
+@@ -42,10 +48,12 @@ if TYPE_CHECKING:
+ 
+     from agent.budget import BudgetEnforcer, Reservation
+     from agent.context.transition_context import RenderedContext
++    from kanban.issues.proof import CommittedProofVerificationResult
+ 
+ __all__ = [
+     "DEFAULT_ESTIMATE_TOKENS",
+     "DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS",
++    "FINAL_VERDICT_RESERVE_MS",
+     "HARDENED_GATE_PREAMBLE",
+     "MAX_IMAGES_PER_RUN",
+     "MAX_IMAGES_PER_TURN",
+@@ -57,6 +65,7 @@ __all__ = [
+     "StrictVerdictSchema",
+     "ToolCallTrace",
+     "TransitionVerdictPayload",
++    "compute_final_verdict_reserve_ms",
+     "load_reality_checker_guidance",
+ ]
+ 
+@@ -69,6 +78,11 @@ MAX_IMAGES_PER_TURN: Final[int] = 4
+ MAX_TOTAL_IMAGE_BYTES: Final[int] = 6 * 1024 * 1024
+ DEFAULT_ESTIMATE_TOKENS: Final[int] = 1024
+ DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS: Final[int] = 8192
++FINAL_VERDICT_RESERVE_MS: Final[int] = 90_000
++_RESERVE_SCALE_BASE_CUTOFF_MS: Final[int] = 300_000
++_MAX_TTFT_DEADLINE_MS: Final[int] = 600_000
++_MAX_RAW_PROOF_BLOB_BYTES: Final[int] = 1_048_576
++_LINE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+ \| (.*)$")
+ CODE_TOOL_LOOP_LIMIT_EXCEEDED: Final[str] = "TOOL_LOOP_LIMIT_EXCEEDED"
+ CODE_TOOL_NOT_PERMITTED: Final[str] = "TOOL_NOT_PERMITTED"
+ FATAL_POLICY_CODES: Final[frozenset[str]] = frozenset(
+@@ -240,6 +254,183 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
+         raise RepoToolPolicyError(CODE_TOOL_LOOP_LIMIT_EXCEEDED, msg)
+ 
+ 
++def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
++    """Return deadline reserve ms for FINAL VERDICT TURN (>=90_000ms at >=300_000ms)."""
++    if cutoff_ms <= 0:
++        return 0
++    if cutoff_ms >= _RESERVE_SCALE_BASE_CUTOFF_MS:
++        return FINAL_VERDICT_RESERVE_MS
++    return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
++
++
++def _strip_line_prefixes(text: str) -> str:
++    """Strip repo_read_file line-number prefixes when every non-empty line carries one."""
++    lines = text.splitlines()
++    non_empty = [line for line in lines if line]
++    if not non_empty:
++        return text
++    if all(_LINE_PREFIX_RE.match(line) for line in non_empty):
++        stripped: list[str] = []
++        for line in lines:
++            if not line:
++                stripped.append("")
++            else:
++                m = _LINE_PREFIX_RE.match(line)
++                stripped.append(m.group(1) if m is not None else line)
++        return "\n".join(stripped)
++    return text
++
++
++def _extract_transition_proof_context(
++    ctx: RenderedContext,
++    agent_def: object,
++    user_message: str,
++) -> tuple[bool, str | None, dict[str, Any] | None]:
++    """Extract (is_done_transition, issue_key, verification_proof) from context and agent_def."""
++    doc: object = None
++    try:
++        doc = yaml.safe_load(user_message)
++    except yaml.YAMLError:
++        doc = None
++
++    transition = doc.get("transition") if isinstance(doc, dict) else None
++    yaml_to_state = transition.get("to_state") if isinstance(transition, dict) else None
++    yaml_issue_key = transition.get("issue") if isinstance(transition, dict) else None
++    yaml_proof = doc.get("verification_proof") if isinstance(doc, dict) else None
++
++    agent_dict = agent_def if isinstance(agent_def, dict) else {}
++    agent_to_state = getattr(agent_def, "to_state", None) or agent_dict.get("to_state")
++    agent_to_group = getattr(agent_def, "to_state_group", None) or agent_dict.get("to_state_group")
++    eff_to_state = str(agent_to_state or yaml_to_state or "").strip()
++    is_done = (
++        str(agent_to_group or "").strip().lower() == "completed" or eff_to_state.lower() == "done"
++    )
++
++    raw_proof = (
++        getattr(agent_def, "verification_proof", None)
++        or agent_dict.get("verification_proof")
++        or getattr(ctx, "verification_proof", None)
++        or yaml_proof
++    )
++    proof_dict: dict[str, Any] | None = None
++    if isinstance(raw_proof, dict):
++        proof_dict = raw_proof
++    elif raw_proof is not None and hasattr(raw_proof, "model_dump"):
++        dumped = raw_proof.model_dump()
++        if isinstance(dumped, dict):
++            proof_dict = dumped
++
++    issue_key = str(yaml_issue_key).strip() if yaml_issue_key else None
++    return is_done, issue_key or None, proof_dict
++
++
++def _parse_blob_paths_from_tree(tree_out: str) -> set[str]:
++    """Extract regular blob relative paths from git ls-tree output."""
++    blobs: set[str] = set()
++    for line in tree_out.splitlines():
++        if "\t" not in line:
++            continue
++        meta, fpath = line.split("\t", 1)
++        parts = meta.split()
++        if (
++            len(parts) >= 2  # noqa: PLR2004
++            and parts[0] in ("100644", "100755")
++            and parts[1] == "blob"
++        ):
++            blobs.add(fpath.strip())
++    return blobs
++
++
++async def _collect_qa_dir_blobs(repo_toolkit: BareGitRepoToolkit, qa_dir: object) -> set[str]:
++    """List non-truncated regular blobs under qa_dir in a single repo_tree call."""
++    if not isinstance(qa_dir, str) or not qa_dir.strip():
++        return set()
++    try:
++        norm_qa_dir = normalize_repo_relpath(qa_dir.strip())
++        if not norm_qa_dir or is_secret_repo_path(norm_qa_dir):
++            return set()
++        tree_out = await repo_toolkit.repo_tree(path=norm_qa_dir, max_depth=6)
++    except (RepoToolPolicyError, ValueError):
++        return set()
++    if "[TRUNCATED" in tree_out:
++        return set()
++    return _parse_blob_paths_from_tree(tree_out)
++
++
++async def _repo_blob_exists(
++    repo_toolkit: BareGitRepoToolkit,
++    relpath: str,
++    cached_blobs: set[str],
++) -> bool:
++    """Return True iff relpath is a regular committed file blob at head_commit."""
++    try:
++        norm = normalize_repo_relpath(relpath)
++    except RepoToolPolicyError:
++        return False
++    if not norm or is_secret_repo_path(norm):
++        return False
++    if norm in cached_blobs:
++        return True
++    out = await repo_toolkit.repo_tree(path=norm, max_depth=1)
++    return norm in _parse_blob_paths_from_tree(out)
++
++
++async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -> str:
++    """Read raw UTF-8 text of a committed blob at head_commit (supports duck-typed mocks)."""
++    norm = normalize_repo_relpath(relpath)
++    if not norm or is_secret_repo_path(norm):
++        msg = f"Invalid or restricted proof report path: {relpath}"
++        raise ValueError(msg)
++    exec_git = getattr(repo_toolkit, "_exec_git", None)
++    head_commit = getattr(repo_toolkit, "head_commit", None)
++    if callable(exec_git) and isinstance(head_commit, str):
++        rc_ls, out_ls, _err_ls = await exec_git(
++            "ls-tree", "--end-of-options", head_commit, "--", norm
++        )
++        entry = out_ls.decode("utf-8", errors="replace").strip()
++        if rc_ls != 0 or not entry:
++            msg = f"Report '{norm}' not found at {head_commit}"
++            raise ValueError(msg)
++        meta = entry.split("\t", 1)[0].split()
++        if len(meta) < 2 or meta[0] not in ("100644", "100755") or meta[1] != "blob":  # noqa: PLR2004
++            msg = f"Report '{norm}' is not a regular file blob"
++            raise ValueError(msg)
++        blob_ref = f"{head_commit}:{norm}"
++        rc_cat, out_cat, _err_cat = await exec_git("cat-file", "-p", "--end-of-options", blob_ref)
++        if rc_cat != 0:
++            msg = f"Failed to read report '{norm}' at {head_commit}"
++            raise ValueError(msg)
++        if len(out_cat) > _MAX_RAW_PROOF_BLOB_BYTES:
++            msg = f"Report '{norm}' exceeds maximum size ({_MAX_RAW_PROOF_BLOB_BYTES} bytes)"
++            raise ValueError(msg)
++        if b"\0" in out_cat:
++            msg = f"Report '{norm}' is binary"
++            raise ValueError(msg)
++        return bytes(out_cat).decode("utf-8", errors="replace")
++
++    raw_text = await repo_toolkit.repo_read_file(path=norm, start_line=1, end_line=400)
++    return _strip_line_prefixes(str(raw_text))
++
++
++async def _verify_repo_proof(
++    repo_toolkit: BareGitRepoToolkit,
++    proof: dict[str, Any],
++    *,
++    expected_ticket_key: str | None,
++) -> CommittedProofVerificationResult:
++    """Verify verification_proof artifact paths and report_path content at head_commit."""
++    from kanban.issues.proof import verify_committed_verification_proof  # noqa: PLC0415
++
++    cached_blobs = await _collect_qa_dir_blobs(repo_toolkit, proof.get("qa_dir"))
++    return await verify_committed_verification_proof(
++        proof,
++        expected_ticket_key=expected_ticket_key,
++        head_commit=getattr(repo_toolkit, "head_commit", None),
++        path_exists=lambda p: _repo_blob_exists(repo_toolkit, p, cached_blobs),
++        read_text=lambda p: _read_repo_blob_text(repo_toolkit, p),
++    )
++
++
+ class InAppSdkHarness:
+     """In-app SDK transition harness executing bounded tool loops for transition gates."""
+ 
+@@ -407,6 +598,7 @@ class InAppSdkHarness:
+         repo_toolkit: BareGitRepoToolkit | None,
+         mcp_toolkit: EphemeralMcpReadToolkit,
+         num_ctx: int | None = None,
++        started_at_s: float | None = None,
+     ) -> tuple[StrictVerdictSchema, str, int, int]:
+         """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
+         metadata: dict[str, Any] = {"agent_slug": agent_slug, "transition_to": "Done"}
+@@ -414,6 +606,10 @@ class InAppSdkHarness:
+             ChatMessage(role="system", content=system_prompt),
+             ChatMessage(role="user", content=user_message),
+         ]
++        t_loop_start = started_at_s if started_at_s is not None else time.perf_counter()
++        reserve_ms = compute_final_verdict_reserve_ms(cutoff_ms)
++        tool_loop_cutoff_ms = max(0, cutoff_ms - reserve_ms)
++        deadline_reserve_hit = False
+         p_tok = c_tok = 0
+         cumulative = 0
+         seen_image_paths: set[str] = set()
+@@ -426,18 +622,30 @@ class InAppSdkHarness:
+             collector.record_message("system", system_prompt, turn_index=0)
+             collector.record_message("user", user_message, turn_index=0)
+         for _turn in range(self.max_turns):
+-            resp = await provider.chat_turn(
+-                ChatTurnRequest(
+-                    model=model_name,
+-                    messages=tuple(messages),
+-                    tools=tools,
+-                    max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+-                    num_ctx=num_ctx,
+-                    ttft_deadline_ms=cutoff_ms,
+-                    metadata=metadata,
+-                    think=False,
++            elapsed_ms = (time.perf_counter() - t_loop_start) * 1000.0
++            if elapsed_ms >= tool_loop_cutoff_ms:
++                deadline_reserve_hit = True
++                break
++            turn_ttft_ms = max(1, min(_MAX_TTFT_DEADLINE_MS, int(tool_loop_cutoff_ms - elapsed_ms)))
++            try:
++                resp = await provider.chat_turn(
++                    ChatTurnRequest(
++                        model=model_name,
++                        messages=tuple(messages),
++                        tools=tools,
++                        max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
++                        num_ctx=num_ctx,
++                        ttft_deadline_ms=turn_ttft_ms,
++                        metadata=metadata,
++                        think=False,
++                    )
+                 )
+-            )
++            except ProviderTimeout:
++                elapsed_after_ms = (time.perf_counter() - t_loop_start) * 1000.0
++                if tool_loop_cutoff_ms <= elapsed_after_ms < cutoff_ms:
++                    deadline_reserve_hit = True
++                    break
++                raise
+             p_tok += resp.prompt_tokens
+             c_tok += resp.completion_tokens
+             if collector is not None:
+@@ -575,7 +783,18 @@ class InAppSdkHarness:
+                 )
+             if budget_hit:
+                 break
+-        if not finished:
++        if deadline_reserve_hit:
++            messages.append(
++                ChatMessage(
++                    role="user",
++                    content=(
++                        "Deadline reserve reached before final verdict cutoff. You MUST now "
++                        "emit your final structured verdict (including a Grade: F reject rationale "
++                        "if verification is incomplete) based on evidence gathered so far."
++                    ),
++                )
++            )
++        elif not finished:
+             # Graceful degradation: budget exhausted -> force the final verdict turn.
+             messages.append(
+                 ChatMessage(
+@@ -597,6 +816,8 @@ class InAppSdkHarness:
+                 ),
+             )
+         )
++        final_elapsed_ms = (time.perf_counter() - t_loop_start) * 1000.0
++        final_ttft_ms = max(1, min(_MAX_TTFT_DEADLINE_MS, int(cutoff_ms - final_elapsed_ms)))
+         final = await provider.chat_turn(
+             ChatTurnRequest(
+                 model=model_name,
+@@ -606,7 +827,7 @@ class InAppSdkHarness:
+                 max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+                 num_ctx=num_ctx,
+                 think=False,
+-                ttft_deadline_ms=cutoff_ms,
++                ttft_deadline_ms=final_ttft_ms,
+                 metadata=metadata,
+             )
+         )
+@@ -735,6 +956,89 @@ class InAppSdkHarness:
+             system_prompt = f"{preamble}\n{system_instructions}".strip()
+             user_message = ctx.yaml_bytes.decode("utf-8")
+ 
++            # Pre-loop committed artifact and report_path verification on Done transitions
++            if repo_toolkit is not None:
++                is_done_transition, issue_key, proof_payload = _extract_transition_proof_context(
++                    ctx, agent_def, user_message
++                )
++                if is_done_transition and proof_payload is not None:
++                    preloop_t0 = time.perf_counter()
++                    proof_res = await _verify_repo_proof(
++                        repo_toolkit,
++                        proof_payload,
++                        expected_ticket_key=issue_key,
++                    )
++                    preloop_ms = (time.perf_counter() - preloop_t0) * 1000.0
++                    if not proof_res.valid:
++                        if reservation is not None and budget_enforcer is not None:
++                            await budget_enforcer.settle(reservation, 0, session=self.session)
++                            reservation = None
++                        preloop_trace = ToolCallTrace(
++                            tool_name="pre_loop_proof_verify",
++                            args_redacted={
++                                "head_commit": repo_toolkit.head_commit,
++                                "paths": list(proof_res.checked_paths),
++                            },
++                            duration_ms=preloop_ms,
++                            status="error",
++                            output_bytes=len(proof_res.summary_markdown.encode("utf-8")),
++                        )
++                        self.last_tool_traces.append(preloop_trace)
++                        fail_dict: dict[str, Any] = {
++                            "schema": "kb-transition-verdict/v1",
++                            "decision": "reject",
++                            "grade": "F",
++                            "reason_markdown": proof_res.summary_markdown,
++                            "cited_files": list(proof_res.checked_paths),
++                            "field_updates": {},
++                            "add_labels": ["qa-needs-work"],
++                            "add_links": [],
++                            "nonce": ctx.verdict_nonce,
++                        }
++                        fail_bytes = json.dumps(fail_dict).encode("utf-8")
++                        total_lat = (time.perf_counter() - t_start) * 1000.0
++                        if ctx.transcript_collector is not None:
++                            ctx.transcript_collector.record_message(
++                                "system", system_prompt, turn_index=0
++                            )
++                            ctx.transcript_collector.record_message(
++                                "user", user_message, turn_index=0
++                            )
++                            ctx.transcript_collector.record_tool_call(
++                                call_id="preloop-proof-verify",
++                                turn_index=0,
++                                tool_name="pre_loop_proof_verify",
++                                args=preloop_trace.args_redacted,
++                                output_preview=proof_res.summary_markdown,
++                                output_bytes=preloop_trace.output_bytes,
++                                duration_ms=preloop_ms,
++                                status="error",
++                            )
++                            ctx.transcript_collector.record_message(
++                                "assistant", fail_bytes.decode("utf-8"), turn_index=1
++                            )
++                            ctx.transcript_collector.harness_kind = "in_app_sdk"
++                            ctx.transcript_collector.model_id = model_name
++                            ctx.transcript_collector.provider_kind = str(
++                                getattr(agent_def, "provider_kind", None)
++                                or agent_dict.get("provider_kind")
++                                or "sdk"
++                            )
++                            ctx.transcript_collector.set_outcome(
++                                "rejected",
++                                is_partial=False,
++                                duration_ms=max(1, round(total_lat)),
++                            )
++                        self.last_report = HarnessRunReport(
++                            decision="reject",
++                            tool_traces=tuple(self.last_tool_traces),
++                            total_latency_ms=total_lat,
++                            prompt_tokens=0,
++                            completion_tokens=0,
++                        )
++                        return fail_bytes
++                    user_message = f"{user_message}\n\n{proof_res.summary_markdown}"
++
+             # Check if cassette replay provides a tool_script
+             if isinstance(provider, FixtureLLMProvider):
+                 cas = provider._find_matching_cassette(  # noqa: SLF001
+@@ -830,6 +1134,7 @@ class InAppSdkHarness:
+                         repo_toolkit=repo_toolkit,
+                         mcp_toolkit=mcp_toolkit,
+                         num_ctx=num_ctx,
++                        started_at_s=t_start,
+                     )
+             else:
+                 req = StructuredRequest(
+@@ -889,7 +1194,7 @@ class InAppSdkHarness:
+                 ctx.transcript_collector.set_outcome(
+                     "approved" if raw_dict.get("decision") == "approve" else "rejected",
+                     is_partial=False,
+-                    duration_ms=round(total_lat),
++                    duration_ms=max(1, round(total_lat)),
+                 )
+             self.last_report = HarnessRunReport(
+                 decision=str(raw_dict.get("decision", "reject")),
+diff --git a/agent/tests/gates/test_gate_runner.py b/agent/tests/gates/test_gate_runner.py
+index c18d5b4c..26855545 100644
+--- a/agent/tests/gates/test_gate_runner.py
++++ b/agent/tests/gates/test_gate_runner.py
+@@ -914,3 +914,458 @@ async def test_gate_worker_runner_additional_branches() -> None:  # noqa: PLR091
+     runner_active = GateWorkerRunner(session_factory=sf_active)  # type: ignore[arg-type]
+     runner_active.worker.handle_dispatch = AsyncMock(side_effect=RuntimeError("dispatch boom"))  # type: ignore[method-assign]
+     assert await runner_active.poll_once() == 0
++
++
++@pytest.mark.asyncio
++async def test_gate_runner_record_transcript_and_alias() -> None:
++    """GateRunner alias and record_transcript delegate to GateCoordinator inside admin session."""
++    from agent.gates.runner import GateRunner  # noqa: PLC0415
++
++    assert GateRunner is GateWorkerRunner
++
++    # 1. No session factory -> no-op
++    runner_no_sf = GateRunner(session_factory=None)
++    await runner_no_sf.record_transcript(uuid.uuid4(), uuid.uuid4(), {"turn_count": 1})
++
++    # 2. Empty execution_id -> no-op
++    mock_session = AsyncMock()
++    runner = GateRunner(
++        session_factory=MockSessionFactory(mock_session),  # type: ignore[arg-type]
++        workspace_id=uuid.uuid4(),
++        admin_principal_id=uuid.uuid4(),
++    )
++    await runner.record_transcript("", uuid.uuid4(), {"turn_count": 1})
++    mock_session.commit.assert_not_awaited()
++
++    # 3. Valid UUIDs -> delegates to GateCoordinator.record_transcript and commits
++    exec_id = uuid.uuid4()
++    hook_id = uuid.uuid4()
++    transcript_payload = {"tool_call_count": 3, "duration_ms": 42}
++    with patch("agent.gates.runner.GateCoordinator") as mock_coord_cls:
++        mock_coord_cls.record_transcript = AsyncMock()
++        await runner.record_transcript(str(exec_id), str(hook_id), transcript_payload)
++        mock_coord_cls.record_transcript.assert_awaited_once_with(
++            session=mock_session,
++            execution_id=exec_id,
++            hook_id=hook_id,
++            transcript_fields=transcript_payload,
++        )
++        mock_session.commit.assert_awaited_once()
++
++
++def _seed_bare_service_repo(tmp_path: Any) -> tuple[Any, str]:  # noqa: ANN401
++    """Create a bare git repo containing src/service.py and return (bare_path, head_sha)."""
++    import subprocess  # noqa: PLC0415
++    from pathlib import Path  # noqa: PLC0415
++
++    work = Path(tmp_path) / "work"
++    work.mkdir()
++
++    def _git(*args: str) -> str:
++        return subprocess.run(
++            ["git", *args],
++            cwd=work,
++            check=True,
++            capture_output=True,
++            text=True,
++        ).stdout.strip()
++
++    _git("init")
++    _git("config", "user.name", "Tester")
++    _git("config", "user.email", "tester@example.com")
++    _git("config", "commit.gpgsign", "false")
++    (work / "src").mkdir()
++    (work / "src" / "service.py").write_text("def ok(): return True\n", encoding="utf-8")
++    _git("add", ".")
++    _git("commit", "-m", "init")
++    head_sha = _git("rev-parse", "HEAD")
++    bare = Path(tmp_path) / "repo.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)],
++        check=True,
++        capture_output=True,
++    )
++    return bare, head_sha
++
++
++def _build_two_tool_provider() -> object:
++    """Build a ToolCallingProvider executing two repo tools before FINAL VERDICT TURN."""
++    import json  # noqa: PLC0415
++
++    from agent.providers.base import (  # noqa: PLC0415
++        ChatMessage,
++        ChatToolCall,
++        ChatTurnRequest,
++        ChatTurnResponse,
++    )
++
++    class _ToolLoopProvider:
++        def __init__(self) -> None:
++            self.calls = 0
++
++        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++            self.calls += 1
++            if req.response_model is not None:
++                raw = json.dumps(
++                    {
++                        "decision": "approve",
++                        "reason_markdown": "Verified service.py via repo tools.",
++                        "grade": "A",
++                        "cited_files": ["src/service.py"],
++                    }
++                )
++                return ChatTurnResponse(
++                    message=ChatMessage(role="assistant", content=raw),
++                    raw_content=raw,
++                    done_reason="stop",
++                    ttft_ms=2.0,
++                    total_latency_ms=5.0,
++                    prompt_tokens=30,
++                    completion_tokens=15,
++                )
++            if self.calls == 1:
++                return ChatTurnResponse(
++                    message=ChatMessage(
++                        role="assistant",
++                        content="",
++                        tool_calls=(
++                            ChatToolCall(id="tc-1", name="repo_tree", arguments={"path": "src"}),
++                            ChatToolCall(
++                                id="tc-2",
++                                name="repo_read_file",
++                                arguments={"path": "src/service.py"},
++                            ),
++                        ),
++                    ),
++                    raw_content="",
++                    done_reason="tool_calls",
++                    ttft_ms=2.0,
++                    total_latency_ms=4.0,
++                    prompt_tokens=20,
++                    completion_tokens=10,
++                )
++            return ChatTurnResponse(
++                message=ChatMessage(role="assistant", content="All checks verified."),
++                raw_content="All checks verified.",
++                done_reason="stop",
++                ttft_ms=1.0,
++                total_latency_ms=2.0,
++                prompt_tokens=10,
++                completion_tokens=5,
++            )
++
++    return _ToolLoopProvider()
++
++
++@pytest.mark.asyncio
++async def test_gate_runner_persists_workflow_gate_transcript_after_in_app_sdk_loop(
++    tmp_path: Any,  # noqa: ANN401
++) -> None:
++    """Case 1: GateRunner persists WorkflowGateTranscript with tool_call_count and latency > 0."""
++    from agent.context.transition_context import RepoContext  # noqa: PLC0415
++    from agent.gates.runner import GateRunner  # noqa: PLC0415
++    from agent.harnesses.in_app_sdk import InAppSdkHarness  # noqa: PLC0415
++    from database.models.workflow import WorkflowGateTranscript  # noqa: PLC0415
++
++    bare, head_sha = _seed_bare_service_repo(tmp_path)
++    ws_id, proj_id, issue_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
++    exec_id, hook_id, inv_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
++
++    mock_exec = MagicMock(id=exec_id, workspace_id=ws_id, project_id=proj_id, issue_id=issue_id)
++    mock_hook = MagicMock(id=hook_id, name="reality-checker", hook_kind="agent_interceptor")
++    mock_inv = MagicMock(id=inv_id)
++
++    added_rows: list[object] = []
++    mock_session = AsyncMock()
++    entity_lookup = {
++        WorkflowTransitionExecution: mock_exec,
++        WorkflowTransitionHook: mock_hook,
++    }
++    mock_session.get.side_effect = lambda cls, _k: entity_lookup.get(cls)
++    inv_res = MagicMock()
++    inv_res.scalar_one_or_none.side_effect = [mock_inv, None]
++    mock_session.execute.return_value = inv_res
++    mock_session.add = added_rows.append
++
++    registry = HarnessRegistry(auto_register_defaults=False)
++    registry.register("in_app_sdk", InAppSdkHarness(provider=_build_two_tool_provider()))  # type: ignore[arg-type]
++
++    runner = GateRunner(
++        session_factory=MockSessionFactory(mock_session),  # type: ignore[arg-type]
++        harness_registry=registry,
++        workspace_id=ws_id,
++        admin_principal_id=uuid.uuid4(),
++    )
++    recorded_decisions: list[object] = []
++
++    async def _capture_decision(_exec: object, _hook: object, decision: object) -> None:
++        recorded_decisions.append(decision)
++
++    async def _entity_loader(_evt: object) -> tuple[object, object, object, object, object]:
++        return (
++            {
++                "id": str(exec_id),
++                "project_key": "KAN",
++                "from_state": "In Review",
++                "to_state": "Done",
++                "actor": "@reviewer",
++                "allowed_mutable_fields": ("labels",),
++            },
++            {"key": "KAN-593", "summary": "Transcript persistence", "description_markdown": "Ok"},
++            {
++                "slug": "reality-checker",
++                "harness_kind": "in_app_sdk",
++                "timeout_ms": 30_000,
++                "repo_access_mode": "read-only",
++            },
++            RepoContext(head_commit=head_sha, mirror_path=bare),
++            None,
++        )
++
++    runner.worker._entity_loader = _entity_loader  # noqa: SLF001
++    with patch.object(runner, "record_decision", side_effect=_capture_decision):
++        await runner.worker.handle_dispatch(
++            {"execution_id": str(exec_id), "hook_id": str(hook_id), "harness_kind": "in_app_sdk"}
++        )
++
++    transcripts = [r for r in added_rows if isinstance(r, WorkflowGateTranscript)]
++    assert len(transcripts) == 1
++    tr = transcripts[0]
++    assert tr.execution_id == exec_id
++    assert tr.invocation_id == inv_id
++    assert tr.hook_id == hook_id
++    assert tr.tool_call_count == 2
++    assert tr.duration_ms is not None
++    assert tr.duration_ms > 0
++    assert tr.outcome_status == "approved"
++    assert tr.is_partial is False
++    assert len(tr.tool_calls_json) == 2
++    assert len(recorded_decisions) == 1
++    assert getattr(recorded_decisions[0], "latency_ms", 0) > 0
++    mock_session.commit.assert_awaited_once()
++
++
++@pytest.mark.asyncio
++async def test_load_entities_loads_work_completed_verification_proof() -> None:
++    """_load_entities loads WORK_COMPLETED verification_proof on Done transitions."""
++    from database.models.activity import ActivityRecord  # noqa: PLC0415
++
++    exec_id, hook_id, agent_def_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
++    issue_id, proj_id = uuid.uuid4(), uuid.uuid4()
++    proof_payload = {
++        "qa_dir": "docs/qa/KAN-593",
++        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
++        "reality_checker": {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
++        },
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
++    }
++    mock_act = MagicMock(spec=ActivityRecord)
++    mock_act.event_type = "WORK_COMPLETED"
++    mock_act.encryption_ver = 0
++    mock_act.payload = proof_payload
++
++    entity_map: dict[object, object] = {
++        WorkflowTransitionExecution: MagicMock(
++            id=exec_id,
++            issue_id=issue_id,
++            project_id=proj_id,
++            from_state_id=uuid.uuid4(),
++            to_state_id=uuid.uuid4(),
++            invoking_principal_id=uuid.uuid4(),
++        ),
++        WorkflowTransitionHook: MagicMock(
++            agent_definition_id=agent_def_id,
++            allowed_mutable_fields=("labels",),
++        ),
++        AgentDefinition: MagicMock(
++            slug="rc",
++            harness_kind="in_app_sdk",
++            timeout_ms=60_000,
++            repo_access_mode="none",
++            cli_binary_allowlist_id=None,
++            model_id=None,
++            provider_kind=None,
++            system_instructions_md="",
++            mcp_allowed_tools=[],
++        ),
++        Issue: MagicMock(
++            id=issue_id,
++            sequence_id=593,
++            summary="Proof check",
++            description_markdown="Desc",
++        ),
++        Project: MagicMock(identifier="KAN"),
++        WorkflowState: MagicMock(name="Done", state_group="completed"),
++    }
++    comments_res = MagicMock()
++    comments_res.scalars.return_value.all.return_value = []
++    act_res = MagicMock()
++    act_res.scalar_one_or_none.return_value = mock_act
++
++    mock_session = AsyncMock()
++    mock_session.get.side_effect = lambda cls, _k: entity_map.get(cls)
++    mock_session.execute.side_effect = [comments_res, act_res]
++
++    runner = GateWorkerRunner(
++        session_factory=MockSessionFactory(mock_session),  # type: ignore[arg-type]
++    )
++    exec_dict, _iss, agent_dict, _rc, _mcp = await runner._load_entities(  # noqa: SLF001
++        {"execution_id": str(exec_id), "hook_id": str(hook_id)}
++    )
++    assert isinstance(exec_dict, dict)
++    assert isinstance(agent_dict, dict)
++    assert exec_dict["verification_proof"] == proof_payload
++    assert agent_dict["verification_proof"] == proof_payload
++    assert agent_dict["to_state_group"] == "completed"
++
++
++@pytest.mark.asyncio
++async def test_load_latest_verification_proof_edge_branches() -> None:
++    """Cover _load_latest_verification_proof encryption, error, and fallback paths."""
++    from database.models.activity import ActivityRecord  # noqa: PLC0415
++
++    uid = uuid.uuid4()
++    bad_sess = AsyncMock()
++    bad_sess.execute.side_effect = RuntimeError("db down")
++    from agent.gates.runner import _coerce_uuid, _load_latest_verification_proof  # noqa: PLC0415
++
++    assert _coerce_uuid(None) is None
++    assert _coerce_uuid("  ") is None
++    assert _coerce_uuid(uid) == uid
++    assert await _load_latest_verification_proof(bad_sess, uid) is None
++
++    non_proof_row = MagicMock(spec=ActivityRecord)
++    non_proof_row.event_type = "WORK_COMPLETED"
++    non_proof_row.encryption_ver = 0
++    non_proof_row.payload = {"unrelated": True}
++    res_non = MagicMock()
++    res_non.scalar_one_or_none.return_value = non_proof_row
++    sess_non = AsyncMock()
++    sess_non.execute.return_value = res_non
++    assert await _load_latest_verification_proof(sess_non, uid) is None
++
++    enc_row = MagicMock(spec=ActivityRecord)
++    enc_row.id = uuid.uuid4()
++    enc_row.event_type = "WORK_COMPLETED"
++    enc_row.encryption_ver = 1
++    res_enc = MagicMock()
++    res_enc.scalar_one_or_none.side_effect = [enc_row, MagicMock()]
++    sess_enc = AsyncMock()
++    sess_enc.execute.return_value = res_enc
++    with patch(
++        "kanban.services.crypto_shred.unwrap_activity_payload",
++        return_value={"qa_dir": "docs/qa/KAN-1"},
++    ):
++        assert await _load_latest_verification_proof(sess_enc, uid) == {"qa_dir": "docs/qa/KAN-1"}
++
++    res_enc.scalar_one_or_none.side_effect = [enc_row, MagicMock()]
++    with patch(
++        "kanban.services.crypto_shred.unwrap_activity_payload",
++        side_effect=ValueError("bad key"),
++    ):
++        assert await _load_latest_verification_proof(sess_enc, uid) is None
++
++
++@pytest.mark.asyncio
++async def test_worker_helpers_and_payload_proof_fallback() -> None:
++    """Cover GateWorker helper edge branches and payload verification_proof fallback."""
++    from dataclasses import replace  # noqa: PLC0415
++
++    from agent.gates.worker import (  # noqa: PLC0415
++        _accepts_detail,
++        _attach_verification_proof,
++        _with_effective_latency,
++    )
++    from kanban.workflows.gate_types import GateDecision  # noqa: PLC0415
++
++    assert _accepts_detail(123) is False  # type: ignore[arg-type]
++    assert _attach_verification_proof("obj", {}, {}, {}) == "obj"
++    assert _attach_verification_proof({}, {"verification_proof": {"a": 1}}, {}, {}) == {
++        "verification_proof": {"a": 1}
++    }
++    assert _attach_verification_proof({}, {}, {}, {}) == {}
++
++    dec_nonzero = GateDecision(decision="approve", reason_markdown="ok", latency_ms=25)
++    assert _with_effective_latency(dec_nonzero, None, 10).latency_ms == 25
++    dec_zero = replace(dec_nonzero, latency_ms=0)
++    assert _with_effective_latency(dec_zero, None, 12).latency_ms == 12
++
++    w = GateWorker(registry=HarnessRegistry(auto_register_defaults=False), coordinator=None)
++    await w._persist_ctx_transcript("e", "h", object(), "approved", is_partial=False)  # noqa: SLF001
++
++    exec_id = uuid.uuid4()
++    mock_exec = MagicMock(
++        id=exec_id,
++        issue_id=None,
++        project_id=uuid.uuid4(),
++        from_state_id=uuid.uuid4(),
++        to_state_id=uuid.uuid4(),
++        invoking_principal_id=uuid.uuid4(),
++    )
++    mock_to = MagicMock()
++    mock_to.name = "Done"
++    mock_to.state_group = "completed"
++    sess_fb = AsyncMock()
++    sess_fb.get.side_effect = lambda cls, _k: (
++        mock_exec
++        if cls is WorkflowTransitionExecution
++        else (mock_to if cls is WorkflowState else None)
++    )
++    runner_fb = GateWorkerRunner(session_factory=MockSessionFactory(sess_fb))  # type: ignore[arg-type]
++    fb_proof = {"qa_dir": "docs/qa/KAN-593"}
++    ed, _id, ad, _rc, _mcp = await runner_fb._load_entities(  # noqa: SLF001
++        {"execution_id": str(exec_id), "verification_proof": fb_proof}
++    )
++    assert isinstance(ed, dict)
++    assert isinstance(ad, dict)
++    assert ed["verification_proof"] == fb_proof
++    assert ad["verification_proof"] == fb_proof
++
++    # Cover remaining GateWorker branches: legacy_append=False, invalid timeout, ImportErrors
++    failures_recorded: list[tuple[object, ...]] = []
++
++    class _SyncDetailCoord:
++        def record_failure(
++            self, ex_id: object, hk_id: object, code: str, *, detail: str | None = None
++        ) -> None:
++            failures_recorded.append((ex_id, hk_id, code, detail))
++
++    w_detail = GateWorker(
++        registry=HarnessRegistry(auto_register_defaults=False),
++        coordinator=_SyncDetailCoord(),
++    )
++    await w_detail._record_failure(  # noqa: SLF001
++        "ex-1", "hk-1", "ERR_CODE", RuntimeError("boom"), legacy_append=False
++    )
++    assert failures_recorded[-1] == ("ex-1", "hk-1", "ERR_CODE", "boom")
++
++    class _BadTimeoutHarness:
++        async def run(self, _ctx: object, _ag: object) -> bytes:
++            return b"not-json"
++
++    reg_bad_to = HarnessRegistry(auto_register_defaults=False)
++    reg_bad_to.register("cli_pipe", _BadTimeoutHarness())
++    w_bad_to = GateWorker(registry=reg_bad_to, coordinator=_SyncDetailCoord())
++    await w_bad_to.handle_dispatch(
++        {
++            "execution_id": "",
++            "hook_id": "hk-2",
++            "execution": {"id": "exec-from-obj"},
++            "agent_def": {"slug": "s", "harness_kind": "cli_pipe", "timeout_ms": "not-an-int"},
++        }
++    )
++    assert len(failures_recorded) == 2
++    latest_failure: tuple[object, ...] = failures_recorded[1]
++    assert latest_failure[0] == "exec-from-obj"
++    assert latest_failure[2] == "VERDICT_MALFORMED"
++
++    with patch.dict(
++        "sys.modules",
++        {"agent.runners.cli_pipe": None, "agent.harnesses.remote_runner": None},
++    ):
++        reg_missing = HarnessRegistry(register_defaults=True)
++        assert reg_missing.get("cli_pipe") is None
++        assert reg_missing.get("remote_runner") is None
+diff --git a/agent/tests/harnesses/test_in_app_sdk_loop.py b/agent/tests/harnesses/test_in_app_sdk_loop.py
+new file mode 100644
+index 00000000..2c003244
+--- /dev/null
++++ b/agent/tests/harnesses/test_in_app_sdk_loop.py
+@@ -0,0 +1,743 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: ANN401, ARG002, SLF001
++"""Tests for pre-loop proof git verification and final-verdict deadline reserve (KAN-593)."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++import time
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++from agent.budget import Reservation
++from agent.context.transition_context import (
++    RepoContext,
++    build_transition_context,
++)
++from agent.context.verdict import parse_verdict_output
++from agent.harnesses import in_app_sdk
++from agent.harnesses.in_app_sdk import (
++    FINAL_VERDICT_RESERVE_MS,
++    InAppSdkHarness,
++    compute_final_verdict_reserve_ms,
++)
++from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ChatTurnResponse,
++)
++from agent.providers.errors import ProviderTimeout
++from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
++from agent.tools.repo_tools import BareGitRepoToolkit
++from agent.tools.schemas import REPO_TOOL_DEFINITIONS
++
++
++def _valid_report_markdown() -> str:
++    return (
++        "# Integration Agent Reality-Based Report\n\n"
++        "## Reality Check Validation\n"
++        "- Validated against committed repository tree.\n\n"
++        "## Complete System Evidence\n"
++        "- All unit and lint artifacts committed.\n\n"
++        "## Integration Testing Results\n"
++        "- 100% pass rate with zero failures.\n\n"
++        "## Comprehensive Issue Assessment\n"
++        "- Security invariants verified.\n\n"
++        "## Realistic Quality Certification\n"
++        "- Verdict: READY\n"
++        "- Grade: A\n\n"
++        "## Deployment Readiness Assessment\n"
++        "- Status: READY for merge.\n"
++    )
++
++
++def _create_bare_repo(
++    tmp_path: Path,
++    files: dict[str, bytes | str],
++) -> tuple[Path, str]:
++    work = tmp_path / "work"
++    work.mkdir(parents=True, exist_ok=True)
++
++    def _git(*args: str) -> str:
++        return subprocess.run(
++            ["git", *args],
++            cwd=work,
++            check=True,
++            capture_output=True,
++            text=True,
++        ).stdout.strip()
++
++    _git("init")
++    _git("config", "user.name", "Tester")
++    _git("config", "user.email", "tester@example.com")
++    _git("config", "commit.gpgsign", "false")
++
++    for rel, content in files.items():
++        target = work / rel
++        target.parent.mkdir(parents=True, exist_ok=True)
++        if isinstance(content, bytes):
++            target.write_bytes(content)
++        else:
++            target.write_text(content, encoding="utf-8")
++
++    _git("add", ".")
++    _git("commit", "-m", "seed repo")
++    head_sha = _git("rev-parse", "HEAD")
++    bare = tmp_path / "repo.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)],
++        check=True,
++        capture_output=True,
++    )
++    return bare, head_sha
++
++
++class _SpyBudgetEnforcer:
++    def __init__(self) -> None:
++        self.reserved: list[Reservation] = []
++        self.settled: list[tuple[Reservation, int]] = []
++        self.released: list[Reservation] = []
++
++    async def reserve(
++        self,
++        ws: uuid.UUID,
++        proj: uuid.UUID | None,
++        cfg: uuid.UUID,
++        estimate_tokens: int,
++        session: Any = None,
++    ) -> Reservation:
++        res = Reservation(
++            id=uuid.uuid4(),
++            workspace_id=ws,
++            project_id=proj,
++            provider_config_id=cfg,
++            estimate_tokens=estimate_tokens,
++            reserved_ledger_ids=(uuid.uuid4(),),
++        )
++        self.reserved.append(res)
++        return res
++
++    async def settle(self, res: Reservation, actual_tokens: int, session: Any = None) -> None:
++        self.settled.append((res, actual_tokens))
++
++    async def release(self, res: Reservation, session: Any = None) -> None:
++        self.released.append(res)
++
++
++class _RecordingToolProvider:
++    def __init__(
++        self,
++        *,
++        on_chat_turn: Any = None,
++        tool_turns: int = 1,
++        verdict: dict[str, Any] | None = None,
++    ) -> None:
++        self.requests: list[ChatTurnRequest] = []
++        self.on_chat_turn = on_chat_turn
++        self.tool_turns = tool_turns
++        self.verdict = verdict or {
++            "decision": "approve",
++            "reason_markdown": "Verified committed proof.",
++            "grade": "A",
++            "cited_files": ["docs/qa/KAN-593/reality-checker-report.md"],
++        }
++
++    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++        self.requests.append(req)
++        turn_idx = len(self.requests) - 1
++        if self.on_chat_turn is not None:
++            await self.on_chat_turn(req, turn_idx)
++        if req.response_model is not None:
++            raw = json.dumps(self.verdict)
++            return ChatTurnResponse(
++                message=ChatMessage(role="assistant", content=raw),
++                raw_content=raw,
++                done_reason="stop",
++                ttft_ms=1.0,
++                total_latency_ms=2.0,
++                prompt_tokens=20,
++                completion_tokens=10,
++            )
++        if turn_idx < self.tool_turns:
++            return ChatTurnResponse(
++                message=ChatMessage(
++                    role="assistant",
++                    content="",
++                    tool_calls=(
++                        ChatToolCall(
++                            id=f"call-{turn_idx}",
++                            name="repo_tree",
++                            arguments={"path": "docs/qa/KAN-593"},
++                        ),
++                    ),
++                ),
++                raw_content="",
++                done_reason="tool_calls",
++                ttft_ms=1.0,
++                total_latency_ms=2.0,
++                prompt_tokens=15,
++                completion_tokens=5,
++            )
++        return ChatTurnResponse(
++            message=ChatMessage(role="assistant", content="ready for verdict"),
++            raw_content="ready for verdict",
++            done_reason="stop",
++            ttft_ms=1.0,
++            total_latency_ms=2.0,
++            prompt_tokens=10,
++            completion_tokens=5,
++        )
++
++
++@pytest.mark.asyncio
++async def test_preloop_forged_artifacts_fail_fast_without_tool_turns(tmp_path: Path) -> None:
++    """Mandatory Case 2a: 9 forged artifact paths reject deterministically in <60s with 0 turns."""
++    bare_path, head_sha = _create_bare_repo(
++        tmp_path,
++        {
++            "src/app.py": "print('ok')\n",
++            "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),
++        },
++    )
++    forged_artifacts = [f"docs/qa/KAN-593/forged-{idx}.txt" for idx in range(1, 10)]
++    proof = {
++        "qa_dir": "docs/qa/KAN-593",
++        "artifacts": forged_artifacts,
++        "reality_checker": {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
++        },
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/999",
++    }
++
++    provider = _RecordingToolProvider(tool_turns=5)
++    budget = _SpyBudgetEnforcer()
++    harness = InAppSdkHarness(
++        provider=provider,
++        budget_enforcer=budget,  # type: ignore[arg-type]
++    )
++
++    execution = {
++        "id": str(uuid.uuid4()),
++        "project_key": "KAN",
++        "from_state": "In Review",
++        "to_state": "Done",
++        "actor": "@agent",
++        "allowed_mutable_fields": ("labels",),
++    }
++    issue = {"key": "KAN-593", "summary": "Forged artifacts check", "description_markdown": "Test"}
++    agent_def = {
++        "slug": "reality-checker",
++        "repo_access_mode": "read-only",
++        "timeout_ms": 600_000,
++        "verification_proof": proof,
++    }
++    repo_ctx = RepoContext(head_commit=head_sha, mirror_path=bare_path)
++    ctx = build_transition_context(execution, issue, agent_def, repo_ctx)
++
++    t0 = time.perf_counter()
++    raw_output = await harness.run(ctx, agent_def)
++    elapsed_s = time.perf_counter() - t0
++
++    assert elapsed_s < 30.0
++    assert len(provider.requests) == 0  # Failed fast before any LLM tool turn!
++    result = parse_verdict_output(raw_output, ctx)
++    assert result.decision.decision == "reject"
++    assert result.decision.grade == "F"
++    for missing in forged_artifacts:
++        assert missing in result.decision.reason_markdown
++
++    assert len(budget.reserved) == 1
++    assert budget.settled == [(budget.reserved[0], 0)]
++    assert ctx.transcript_collector is not None
++    assert ctx.transcript_collector.outcome_status == "rejected"
++    assert len(ctx.transcript_collector.tool_calls) == 1
++    assert ctx.transcript_collector.tool_calls[0]["tool_name"] == "pre_loop_proof_verify"
++    assert ctx.transcript_collector.tool_calls[0]["status"] == "error"
++
++
++@pytest.mark.asyncio
++async def test_preloop_corrupt_report_template_rejects_fast(tmp_path: Path) -> None:
++    """Mandatory Case 2b: Non-report markdown in committed report_path is rejected pre-loop."""
++    bare_path, head_sha = _create_bare_repo(
++        tmp_path,
++        {
++            "docs/qa/KAN-593/unit-test-results.txt": "10 passed\n",
++            "docs/qa/KAN-593/reality-checker-report.md": "# Draft Notes\nTODO fill report\n",
++        },
++    )
++    proof = {
++        "qa_dir": "docs/qa/KAN-593",
++        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
++        "reality_checker": {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
++        },
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/999",
++    }
++
++    provider = _RecordingToolProvider(tool_turns=5)
++    harness = InAppSdkHarness(provider=provider)
++    ctx = build_transition_context(
++        {"id": "exec-corrupt", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-593", "summary": "Corrupt report", "description_markdown": "Desc"},
++        {"slug": "reality-checker", "repo_access_mode": "read-only"},
++        RepoContext(head_commit=head_sha, mirror_path=bare_path),
++    )
++
++    raw_output = await harness.run(
++        ctx,
++        {
++            "slug": "reality-checker",
++            "repo_access_mode": "read-only",
++            "verification_proof": proof,
++        },
++    )
++    assert len(provider.requests) == 0
++    result = parse_verdict_output(raw_output, ctx)
++    assert result.decision.decision == "reject"
++    assert result.decision.grade == "F"
++    assert "failed validation" in result.decision.reason_markdown
++
++
++@pytest.mark.asyncio
++async def test_preloop_valid_committed_proof_passes_into_tool_loop(tmp_path: Path) -> None:
++    """Valid committed artifacts and READY report pass pre-loop and inject verification note."""
++    bare_path, head_sha = _create_bare_repo(
++        tmp_path,
++        {
++            "docs/qa/KAN-593/unit-test-results.txt": "10 passed\n",
++            "docs/qa/KAN-593/screenshots/board.png": b"\x89PNG\r\n\x1a\n",
++            "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),
++        },
++    )
++    proof = {
++        "qa_dir": "docs/qa/KAN-593",
++        "artifacts": [
++            "docs/qa/KAN-593/unit-test-results.txt",
++            "docs/qa/KAN-593/screenshots/board.png",
++        ],
++        "reality_checker": {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
++        },
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/999",
++    }
++
++    provider = _RecordingToolProvider(tool_turns=1)
++    harness = InAppSdkHarness(provider=provider)
++    ctx = build_transition_context(
++        {"id": "exec-valid", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-593", "summary": "Valid proof", "description_markdown": "Desc"},
++        {"slug": "reality-checker", "repo_access_mode": "read-only"},
++        RepoContext(head_commit=head_sha, mirror_path=bare_path),
++    )
++
++    raw_output = await harness.run(
++        ctx,
++        {
++            "slug": "reality-checker",
++            "repo_access_mode": "read-only",
++            "verification_proof": proof,
++        },
++    )
++    assert len(provider.requests) >= 2
++    assert "PRE-LOOP PROOF VERIFICATION PASSED" in provider.requests[0].messages[1].content
++    result = parse_verdict_output(raw_output, ctx)
++    assert result.decision.decision == "approve"
++
++
++@pytest.mark.asyncio
++async def test_preloop_invalid_schema_mismatched_key_and_duck_toolkit(tmp_path: Path) -> None:
++    """Pre-loop handles invalid schemas, ticket key mismatches, and duck-typed toolkits."""
++    bare_path, head_sha = _create_bare_repo(
++        tmp_path,
++        {
++            "docs/qa/KAN-593/unit-test-results.txt": "ok\n",
++            "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),
++        },
++    )
++    # 1. Invalid proof schema (empty artifacts)
++    provider1 = _RecordingToolProvider()
++    h1 = InAppSdkHarness(provider=provider1)
++    ctx1 = build_transition_context(
++        {"id": "e1", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-593", "summary": "Bad schema"},
++        {"slug": "rc", "repo_access_mode": "read-only"},
++        RepoContext(head_commit=head_sha, mirror_path=bare_path),
++    )
++    out1 = await h1.run(ctx1, {"verification_proof": {"artifacts": []}})
++    assert parse_verdict_output(out1, ctx1).decision.decision == "reject"
++    assert len(provider1.requests) == 0
++
++    # 2. Mismatched ticket key & non-READY reality_checker block
++    provider2 = _RecordingToolProvider()
++    h2 = InAppSdkHarness(provider=provider2)
++    ctx2 = build_transition_context(
++        {"id": "e2", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-999", "summary": "Mismatch"},
++        {"slug": "rc", "repo_access_mode": "read-only"},
++        RepoContext(head_commit=head_sha, mirror_path=bare_path),
++    )
++    bad_proof = {
++        "qa_dir": "docs/qa/KAN-593",
++        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
++        "reality_checker": {
++            "verdict": "NEEDS_WORK",
++            "grade": "C",
++            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
++        },
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
++    }
++    out2 = await h2.run(ctx2, {"verification_proof": bad_proof})
++    res2 = parse_verdict_output(out2, ctx2)
++    assert res2.decision.decision == "reject"
++    assert "does not match expected ticket key" in res2.decision.reason_markdown
++    assert "NEEDS_WORK" in res2.decision.reason_markdown
++
++    # 3. Duck-typed toolkit using repo_read_file with line prefixes
++    class _DuckToolkit:
++        head_commit = "b" * 40
++
++        async def repo_tree(self, path: str = "", max_depth: int = 3) -> str:
++            if path == "docs/qa/KAN-593" and max_depth == 6:
++                return "[TRUNCATED]"
++            if path in {
++                "docs/qa/KAN-593/unit-test-results.txt",
++                "docs/qa/KAN-593/reality-checker-report.md",
++            }:
++                return f"100644 blob {'b' * 40}\t{path}"
++            return ""
++
++        async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
++            del start_line, end_line
++            lines = _valid_report_markdown().splitlines()
++            return "\n".join(f"{idx:4d} | {ln}" for idx, ln in enumerate(lines, start=1))
++
++    duck_proof = {
++        "qa_dir": "docs/qa/KAN-593",
++        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
++        "reality_checker": {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
++        },
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
++    }
++    duck_res = await in_app_sdk._verify_repo_proof(
++        _DuckToolkit(),  # type: ignore[arg-type]
++        duck_proof,
++        expected_ticket_key="KAN-593",
++    )
++    assert duck_res.valid is True
++
++
++def test_compute_final_verdict_reserve_ms_scaling() -> None:
++    """FINAL_VERDICT_RESERVE_MS >= 90_000ms at >= 300_000ms and scales proportionally below."""
++    assert FINAL_VERDICT_RESERVE_MS >= 90_000
++    assert compute_final_verdict_reserve_ms(300_000) == FINAL_VERDICT_RESERVE_MS
++    assert compute_final_verdict_reserve_ms(600_000) == FINAL_VERDICT_RESERVE_MS
++    assert compute_final_verdict_reserve_ms(30_000) == 9_000
++    assert compute_final_verdict_reserve_ms(1_000) == 300
++    assert compute_final_verdict_reserve_ms(0) == 0
++
++
++@pytest.mark.asyncio
++async def test_deadline_reserve_exits_tool_loop_for_final_verdict_turn(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 3: Entering cutoff_ms - FINAL_VERDICT_RESERVE_MS exits loop into FINAL VERDICT TURN."""
++    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/main.py": "x = 1\n"})
++    fake_clock = [1000.0]
++
++    def _fake_perf_counter() -> float:
++        return fake_clock[0]
++
++    monkeypatch.setattr(time, "perf_counter", _fake_perf_counter)
++
++    async def _advance_clock(req: ChatTurnRequest, turn_idx: int) -> None:
++        if req.response_model is None and turn_idx == 0:
++            # Advance elapsed time right to cutoff_ms - FINAL_VERDICT_RESERVE_MS (210s of 300s)
++            fake_clock[0] += (300_000 - FINAL_VERDICT_RESERVE_MS) / 1000.0
++
++    provider = _RecordingToolProvider(
++        on_chat_turn=_advance_clock,
++        tool_turns=7,
++        verdict={
++            "decision": "reject",
++            "reason_markdown": "Grade: F - Deadline reserve reached before full proof read.",
++            "grade": "F",
++            "cited_files": ["src/main.py"],
++        },
++    )
++    harness = InAppSdkHarness(provider=provider, max_turns=7)
++    ctx = build_transition_context(
++        {"id": "exec-reserve", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-593", "summary": "Deadline reserve", "description_markdown": "Desc"},
++        {"slug": "reality-checker", "repo_access_mode": "read-only", "timeout_ms": 300_000},
++        RepoContext(head_commit=head_sha, mirror_path=bare_path),
++    )
++
++    repo_toolkit = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
++    mcp_toolkit = EphemeralMcpReadToolkit(None, None)
++
++    parsed, raw_json, _p, _c = await harness._run_tool_loop(
++        provider,
++        ctx,
++        model_name="test-model",
++        system_prompt="Check",
++        user_message=ctx.yaml_bytes.decode("utf-8"),
++        agent_slug="reality-checker",
++        cutoff_ms=300_000,
++        tools=REPO_TOOL_DEFINITIONS,
++        repo_toolkit=repo_toolkit,
++        mcp_toolkit=mcp_toolkit,
++    )
++
++    # Exactly 1 tool turn + 1 FINAL VERDICT TURN (never reached turn 1..6!)
++    assert len(provider.requests) == 2
++    assert provider.requests[0].tools == REPO_TOOL_DEFINITIONS
++    final_req = provider.requests[1]
++    assert final_req.tools == ()
++    assert final_req.response_model is not None
++    assert final_req.ttft_deadline_ms == FINAL_VERDICT_RESERVE_MS
++    assert any("Deadline reserve reached" in m.content for m in final_req.messages)
++    assert "FINAL VERDICT TURN" in final_req.messages[-1].content
++    assert parsed.decision == "reject"
++    assert parsed.grade == "F"
++    assert json.loads(raw_json)["decision"] == "reject"
++
++
++@pytest.mark.asyncio
++async def test_deadline_reserve_handles_provider_timeout_inside_and_before_reserve(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """ProviderTimeout inside reserve falls back to FINAL VERDICT TURN; earlier timeout raises."""
++    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/main.py": "x = 1\n"})
++    fake_clock = [0.0]
++    monkeypatch.setattr(time, "perf_counter", lambda: fake_clock[0])
++
++    class _TimeoutAtReserveProvider:
++        def __init__(self, *, enter_reserve: bool) -> None:
++            self.enter_reserve = enter_reserve
++            self.calls = 0
++
++        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
++            self.calls += 1
++            if req.response_model is not None:
++                raw = json.dumps(
++                    {
++                        "decision": "reject",
++                        "reason_markdown": "Grade: F - fallback verdict after tool TTFT.",
++                        "grade": "F",
++                    }
++                )
++                return ChatTurnResponse(
++                    message=ChatMessage(role="assistant", content=raw),
++                    raw_content=raw,
++                    done_reason="stop",
++                    ttft_ms=1.0,
++                    total_latency_ms=2.0,
++                    prompt_tokens=10,
++                    completion_tokens=5,
++                )
++            if self.enter_reserve:
++                fake_clock[0] = 220.0  # Inside [210s, 300s) reserve window
++            else:
++                fake_clock[0] = 10.0  # Well before reserve window
++            msg = "Simulated tool-turn timeout"
++            raise ProviderTimeout(msg)
++
++    repo_toolkit = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
++    mcp_toolkit = EphemeralMcpReadToolkit(None, None)
++    ctx = build_transition_context(
++        {"id": "exec-pt", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-593", "summary": "ProviderTimeout reserve", "description_markdown": "Desc"},
++        {"slug": "reality-checker", "repo_access_mode": "read-only"},
++        RepoContext(head_commit=head_sha, mirror_path=bare_path),
++    )
++
++    # 1. Inside reserve window -> degrades gracefully into FINAL VERDICT TURN
++    harness_ok = InAppSdkHarness(max_turns=5)
++    parsed, _raw, _p, _c = await harness_ok._run_tool_loop(
++        _TimeoutAtReserveProvider(enter_reserve=True),
++        ctx,
++        model_name="test-model",
++        system_prompt="Check",
++        user_message=ctx.yaml_bytes.decode("utf-8"),
++        agent_slug="reality-checker",
++        cutoff_ms=300_000,
++        tools=REPO_TOOL_DEFINITIONS,
++        repo_toolkit=repo_toolkit,
++        mcp_toolkit=mcp_toolkit,
++    )
++    assert parsed.decision == "reject"
++    assert parsed.grade == "F"
++
++    # 2. Before reserve window -> fails closed with ProviderTimeout
++    fake_clock[0] = 0.0
++    with pytest.raises(ProviderTimeout):
++        await harness_ok._run_tool_loop(
++            _TimeoutAtReserveProvider(enter_reserve=False),
++            ctx,
++            model_name="test-model",
++            system_prompt="Check",
++            user_message=ctx.yaml_bytes.decode("utf-8"),
++            agent_slug="reality-checker",
++            cutoff_ms=300_000,
++            tools=REPO_TOOL_DEFINITIONS,
++            repo_toolkit=repo_toolkit,
++            mcp_toolkit=mcp_toolkit,
++        )
++
++    # 3. Already past reserve window at loop entry -> 0 tool turns, straight to FINAL VERDICT TURN
++    fake_clock[0] = 250.0
++    prov_zero = _RecordingToolProvider(tool_turns=3)
++    parsed_z, _raw_z, _pz, _cz = await harness_ok._run_tool_loop(
++        prov_zero,
++        ctx,
++        model_name="test-model",
++        system_prompt="Check",
++        user_message=ctx.yaml_bytes.decode("utf-8"),
++        agent_slug="reality-checker",
++        cutoff_ms=300_000,
++        tools=REPO_TOOL_DEFINITIONS,
++        repo_toolkit=repo_toolkit,
++        mcp_toolkit=mcp_toolkit,
++        started_at_s=0.0,
++    )
++    assert len(prov_zero.requests) == 1
++    assert prov_zero.requests[0].tools == ()
++    assert parsed_z.decision == "approve"
++
++
++@pytest.mark.asyncio
++async def test_preloop_helpers_and_proof_edge_branches(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Cover pre-loop proof helper and repo blob edge branches."""
++    from types import SimpleNamespace  # noqa: PLC0415
++
++    from kanban.issues.proof import (  # noqa: PLC0415
++        RealityCheckerProof,
++        VerificationProof,
++        validate_ci_run_url_live,
++        verify_committed_verification_proof,
++    )
++    from kanban.workflows import attestation_gate  # noqa: PLC0415
++
++    # 1. _strip_line_prefixes edge cases
++    assert in_app_sdk._strip_line_prefixes("") == ""
++    assert in_app_sdk._strip_line_prefixes("plain text\nno numbers") == "plain text\nno numbers"
++    assert in_app_sdk._strip_line_prefixes("   1 | line1\n\n   2 | line2") == "line1\n\nline2"
++
++    # 2. _extract_transition_proof_context invalid YAML and BaseModel proof
++    ctx = build_transition_context(
++        {"id": "e", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
++        {"key": "KAN-593", "summary": "S"},
++        {"slug": "rc"},
++    )
++    proof_model = VerificationProof(
++        qa_dir="docs/qa/KAN-593",
++        artifacts=["docs/qa/KAN-593/unit-test-results.txt"],
++        reality_checker=RealityCheckerProof(
++            verdict="READY",
++            grade="A",
++            report_path="docs/qa/KAN-593/reality-checker-report.md",
++        ),
++        ci_run_url="https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
++    )
++    is_done, ikey, pdict = in_app_sdk._extract_transition_proof_context(
++        ctx, {"verification_proof": proof_model, "to_state": "Done"}, ": [invalid: yaml"
++    )
++    assert is_done is True
++    assert ikey is None
++    assert pdict is not None
++    assert pdict["qa_dir"] == "docs/qa/KAN-593"
++
++    # 3. _collect_qa_dir_blobs / _repo_blob_exists / _read_repo_blob_text edge cases
++    bare_path, head_sha = _create_bare_repo(
++        tmp_path,
++        {
++            "docs/qa/KAN-593/binary-report.md": b"bad\x00binary",
++            "docs/qa/KAN-593/big-report.md": "x" * (in_app_sdk._MAX_RAW_PROOF_BLOB_BYTES + 10),
++        },
++    )
++    tk = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
++    assert await in_app_sdk._collect_qa_dir_blobs(tk, "") == set()
++    assert await in_app_sdk._collect_qa_dir_blobs(tk, ".git/secret") == set()
++    assert await in_app_sdk._collect_qa_dir_blobs(tk, "../escape") == set()
++    assert await in_app_sdk._repo_blob_exists(tk, "../escape", set()) is False
++    assert await in_app_sdk._repo_blob_exists(tk, ".env", set()) is False
++    assert await in_app_sdk._repo_blob_exists(tk, "docs/qa/KAN-593/missing.txt", set()) is False
++
++    with pytest.raises(ValueError, match="restricted"):
++        await in_app_sdk._read_repo_blob_text(tk, ".env")
++    with pytest.raises(ValueError, match="not found"):
++        await in_app_sdk._read_repo_blob_text(tk, "docs/qa/KAN-593/nope.md")
++    with pytest.raises(ValueError, match="binary"):
++        await in_app_sdk._read_repo_blob_text(tk, "docs/qa/KAN-593/binary-report.md")
++    with pytest.raises(ValueError, match="exceeds maximum size"):
++        await in_app_sdk._read_repo_blob_text(tk, "docs/qa/KAN-593/big-report.md")
++
++    # 4. verify_committed_verification_proof handles path_exists exception cleanly
++    async def _boom_exists(_path: str) -> bool:
++        msg = "git error"
++        raise RuntimeError(msg)
++
++    async def _never_read(_path: str) -> str:
++        return ""
++
++    res_err = await verify_committed_verification_proof(
++        proof_model,
++        expected_ticket_key="KAN-593",
++        head_commit=head_sha,
++        path_exists=_boom_exists,
++        read_text=_never_read,
++    )
++    assert res_err.valid is False
++    assert any("Error checking committed path" in f for f in res_err.invalid_findings)
++
++    # 5. expected_ticket_key=None branch + validate_ci_run_url_live branches
++    res_no_key = await verify_committed_verification_proof(
++        proof_model,
++        expected_ticket_key=None,
++        head_commit=head_sha,
++        path_exists=_boom_exists,
++        read_text=_never_read,
++    )
++    assert res_no_key.valid is False
++
++    async def _ok_ci(*_a: object, **_k: object) -> SimpleNamespace:
++        return SimpleNamespace(verified=True, error_detail=None)
++
++    monkeypatch.setattr(attestation_gate, "verify_live_ci_check_run", _ok_ci)
++    assert (
++        await validate_ci_run_url_live(
++            "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1", head_sha
++        )
++        == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1"
++    )
++
++    async def _fail_ci(*_a: object, **_k: object) -> SimpleNamespace:
++        return SimpleNamespace(verified=False, error_detail="check failed")
++
++    monkeypatch.setattr(attestation_gate, "verify_live_ci_check_run", _fail_ci)
++    with pytest.raises(ValueError, match="Live CI check-run verification failed"):
++        await validate_ci_run_url_live(
++            "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1", head_sha
++        )
+diff --git a/kanban/issues/proof.py b/kanban/issues/proof.py
+index 92f20846..10cf6b54 100644
+--- a/kanban/issues/proof.py
++++ b/kanban/issues/proof.py
+@@ -7,23 +7,31 @@ from __future__ import annotations
+ import re
+ import unicodedata
+ import urllib.parse
+-from typing import Annotated, Final, Literal
++from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
+ 
+-from pydantic import BaseModel, ConfigDict, Field, field_validator
++from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
+ 
+ __all__ = [
+     "ARTIFACT_PATH_REGEX",
+     "CI_RUN_URL_REGEX",
++    "PASSING_PROOF_GRADES",
+     "QA_DIR_REGEX",
+     "REPORT_PATH_REGEX",
++    "CommittedProofVerificationResult",
+     "RealityCheckerProof",
+     "VerificationProof",
+     "validate_ci_run_url",
+     "validate_ci_run_url_live",
+     "validate_proof_ticket_key",
+     "validate_reality_checker_report",
++    "verify_committed_verification_proof",
+ ]
+ 
++PASSING_PROOF_GRADES: Final[frozenset[str]] = frozenset({"A", "A-", "A+"})
++
+ QA_DIR_REGEX: Final[str] = r"\Adocs/qa/([A-Z][A-Z0-9]{1,9}-[0-9]{1,18})/?\Z"
+ ARTIFACT_PATH_REGEX: Final[str] = (
+     r"\Adocs/qa/([A-Z][A-Z0-9]{1,9}-[0-9]{1,18})/([A-Za-z0-9._/-]{1,200})\Z"
+@@ -362,3 +370,117 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+             "in realistic quality certification or deployment readiness assessment"
+         )
+         raise ValueError(msg)
++
++
++class CommittedProofVerificationResult(BaseModel):
++    """Structured outcome of pre-loop git-tree verification for a VerificationProof packet."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    valid: bool
++    checked_paths: list[str] = Field(default_factory=list)
++    missing_paths: list[str] = Field(default_factory=list)
++    invalid_findings: list[str] = Field(default_factory=list)
++    report_error: str | None = None
++    summary_markdown: str
++
++
++async def verify_committed_verification_proof(  # noqa: C901
++    raw_proof: VerificationProof | dict[str, Any],
++    *,
++    expected_ticket_key: str | None = None,
++    head_commit: str | None = None,
++    path_exists: Callable[[str], Awaitable[bool]],
++    read_text: Callable[[str], Awaitable[str]],
++) -> CommittedProofVerificationResult:
++    """Verify verification_proof paths exist at head_commit and validate committed report_path."""
++    commit_label = head_commit[:12] if head_commit else "HEAD"
++    try:
++        proof = (
++            raw_proof
++            if isinstance(raw_proof, VerificationProof)
++            else VerificationProof.model_validate(raw_proof)
++        )
++    except (ValidationError, ValueError) as exc:
++        err_msg = f"Invalid verification_proof schema: {exc}"
++        return CommittedProofVerificationResult(
++            valid=False,
++            invalid_findings=[err_msg],
++            report_error=str(exc),
++            summary_markdown=(
++                f"PRE-LOOP PROOF VERIFICATION FAILED at {commit_label}:\n"
++                f"- {err_msg}\n"
++                "Grade: F - verification_proof packet failed schema validation."
++            ),
++        )
++
++    findings: list[str] = []
++    if expected_ticket_key:
++        try:
++            validate_proof_ticket_key(proof, expected_ticket_key)
++        except ValueError as exc:
++            findings.append(str(exc))
++
++    if (
++        proof.reality_checker.verdict != "READY"
++        or proof.reality_checker.grade not in PASSING_PROOF_GRADES
++    ):
++        findings.append(
++            "reality_checker verdict/grade must be READY with grade A, A-, or A+ "
++            f"(got {proof.reality_checker.verdict} / {proof.reality_checker.grade})"
++        )
++
++    report_path = proof.reality_checker.report_path
++    unique_paths: list[str] = list(dict.fromkeys([report_path, *proof.artifacts]))
++
++    checked_paths: list[str] = []
++    missing_paths: list[str] = []
++    for relpath in unique_paths:
++        checked_paths.append(relpath)
++        try:
++            exists = await path_exists(relpath)
++        except Exception as exc:  # noqa: BLE001
++            exists = False
++            findings.append(f"Error checking committed path '{relpath}' at {commit_label}: {exc}")
++        if not exists:
++            missing_paths.append(relpath)
++            findings.append(f"Missing committed proof artifact at {commit_label}: {relpath}")
++
++    report_error: str | None = None
++    if report_path not in missing_paths:
++        try:
++            report_markdown = await read_text(report_path)
++            validate_reality_checker_report(report_markdown, require_ready=True)
++        except Exception as exc:  # noqa: BLE001
++            report_error = str(exc)
++            findings.append(
++                f"Committed reality-checker report '{report_path}' failed validation: {exc}"
++            )
++
++    if not missing_paths and not findings and report_error is None:
++        return CommittedProofVerificationResult(
++            valid=True,
++            checked_paths=checked_paths,
++            missing_paths=[],
++            invalid_findings=[],
++            report_error=None,
++            summary_markdown=(
++                f"PRE-LOOP PROOF VERIFICATION PASSED at {commit_label}: "
++                f"verified {len(checked_paths)} committed paths including {report_path}."
++            ),
++        )
++
++    bullet_lines = "\n".join(f"- {item}" for item in findings)
++    summary = (
++        f"PRE-LOOP PROOF VERIFICATION FAILED at {commit_label}:\n"
++        f"{bullet_lines}\n"
++        "Grade: F - submitted verification_proof references missing or invalid repo artifacts."
++    )
++    return CommittedProofVerificationResult(
++        valid=False,
++        checked_paths=checked_paths,
++        missing_paths=missing_paths,
++        invalid_findings=findings,
++        report_error=report_error,
++        summary_markdown=summary,
++    )

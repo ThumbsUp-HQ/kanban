@@ -914,3 +914,458 @@ async def test_gate_worker_runner_additional_branches() -> None:  # noqa: PLR091
     runner_active = GateWorkerRunner(session_factory=sf_active)  # type: ignore[arg-type]
     runner_active.worker.handle_dispatch = AsyncMock(side_effect=RuntimeError("dispatch boom"))  # type: ignore[method-assign]
     assert await runner_active.poll_once() == 0
+
+
+@pytest.mark.asyncio
+async def test_gate_runner_record_transcript_and_alias() -> None:
+    """GateRunner alias and record_transcript delegate to GateCoordinator inside admin session."""
+    from agent.gates.runner import GateRunner  # noqa: PLC0415
+
+    assert GateRunner is GateWorkerRunner
+
+    # 1. No session factory -> no-op
+    runner_no_sf = GateRunner(session_factory=None)
+    await runner_no_sf.record_transcript(uuid.uuid4(), uuid.uuid4(), {"turn_count": 1})
+
+    # 2. Empty execution_id -> no-op
+    mock_session = AsyncMock()
+    runner = GateRunner(
+        session_factory=MockSessionFactory(mock_session),  # type: ignore[arg-type]
+        workspace_id=uuid.uuid4(),
+        admin_principal_id=uuid.uuid4(),
+    )
+    await runner.record_transcript("", uuid.uuid4(), {"turn_count": 1})
+    mock_session.commit.assert_not_awaited()
+
+    # 3. Valid UUIDs -> delegates to GateCoordinator.record_transcript and commits
+    exec_id = uuid.uuid4()
+    hook_id = uuid.uuid4()
+    transcript_payload = {"tool_call_count": 3, "duration_ms": 42}
+    with patch("agent.gates.runner.GateCoordinator") as mock_coord_cls:
+        mock_coord_cls.record_transcript = AsyncMock()
+        await runner.record_transcript(str(exec_id), str(hook_id), transcript_payload)
+        mock_coord_cls.record_transcript.assert_awaited_once_with(
+            session=mock_session,
+            execution_id=exec_id,
+            hook_id=hook_id,
+            transcript_fields=transcript_payload,
+        )
+        mock_session.commit.assert_awaited_once()
+
+
+def _seed_bare_service_repo(tmp_path: Any) -> tuple[Any, str]:  # noqa: ANN401
+    """Create a bare git repo containing src/service.py and return (bare_path, head_sha)."""
+    import subprocess  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    work = Path(tmp_path) / "work"
+    work.mkdir()
+
+    def _git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=work,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    _git("init")
+    _git("config", "user.name", "Tester")
+    _git("config", "user.email", "tester@example.com")
+    _git("config", "commit.gpgsign", "false")
+    (work / "src").mkdir()
+    (work / "src" / "service.py").write_text("def ok(): return True\n", encoding="utf-8")
+    _git("add", ".")
+    _git("commit", "-m", "init")
+    head_sha = _git("rev-parse", "HEAD")
+    bare = Path(tmp_path) / "repo.git"
+    subprocess.run(
+        ["git", "clone", "--bare", str(work), str(bare)],
+        check=True,
+        capture_output=True,
+    )
+    return bare, head_sha
+
+
+def _build_two_tool_provider() -> object:
+    """Build a ToolCallingProvider executing two repo tools before FINAL VERDICT TURN."""
+    import json  # noqa: PLC0415
+
+    from agent.providers.base import (  # noqa: PLC0415
+        ChatMessage,
+        ChatToolCall,
+        ChatTurnRequest,
+        ChatTurnResponse,
+    )
+
+    class _ToolLoopProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            self.calls += 1
+            if req.response_model is not None:
+                raw = json.dumps(
+                    {
+                        "decision": "approve",
+                        "reason_markdown": "Verified service.py via repo tools.",
+                        "grade": "A",
+                        "cited_files": ["src/service.py"],
+                    }
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=raw),
+                    raw_content=raw,
+                    done_reason="stop",
+                    ttft_ms=2.0,
+                    total_latency_ms=5.0,
+                    prompt_tokens=30,
+                    completion_tokens=15,
+                )
+            if self.calls == 1:
+                return ChatTurnResponse(
+                    message=ChatMessage(
+                        role="assistant",
+                        content="",
+                        tool_calls=(
+                            ChatToolCall(id="tc-1", name="repo_tree", arguments={"path": "src"}),
+                            ChatToolCall(
+                                id="tc-2",
+                                name="repo_read_file",
+                                arguments={"path": "src/service.py"},
+                            ),
+                        ),
+                    ),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=2.0,
+                    total_latency_ms=4.0,
+                    prompt_tokens=20,
+                    completion_tokens=10,
+                )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="All checks verified."),
+                raw_content="All checks verified.",
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    return _ToolLoopProvider()
+
+
+@pytest.mark.asyncio
+async def test_gate_runner_persists_workflow_gate_transcript_after_in_app_sdk_loop(
+    tmp_path: Any,  # noqa: ANN401
+) -> None:
+    """Case 1: GateRunner persists WorkflowGateTranscript with tool_call_count and latency > 0."""
+    from agent.context.transition_context import RepoContext  # noqa: PLC0415
+    from agent.gates.runner import GateRunner  # noqa: PLC0415
+    from agent.harnesses.in_app_sdk import InAppSdkHarness  # noqa: PLC0415
+    from database.models.workflow import WorkflowGateTranscript  # noqa: PLC0415
+
+    bare, head_sha = _seed_bare_service_repo(tmp_path)
+    ws_id, proj_id, issue_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    exec_id, hook_id, inv_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    mock_exec = MagicMock(id=exec_id, workspace_id=ws_id, project_id=proj_id, issue_id=issue_id)
+    mock_hook = MagicMock(id=hook_id, name="reality-checker", hook_kind="agent_interceptor")
+    mock_inv = MagicMock(id=inv_id)
+
+    added_rows: list[object] = []
+    mock_session = AsyncMock()
+    entity_lookup = {
+        WorkflowTransitionExecution: mock_exec,
+        WorkflowTransitionHook: mock_hook,
+    }
+    mock_session.get.side_effect = lambda cls, _k: entity_lookup.get(cls)
+    inv_res = MagicMock()
+    inv_res.scalar_one_or_none.side_effect = [mock_inv, None]
+    mock_session.execute.return_value = inv_res
+    mock_session.add = added_rows.append
+
+    registry = HarnessRegistry(auto_register_defaults=False)
+    registry.register("in_app_sdk", InAppSdkHarness(provider=_build_two_tool_provider()))  # type: ignore[arg-type]
+
+    runner = GateRunner(
+        session_factory=MockSessionFactory(mock_session),  # type: ignore[arg-type]
+        harness_registry=registry,
+        workspace_id=ws_id,
+        admin_principal_id=uuid.uuid4(),
+    )
+    recorded_decisions: list[object] = []
+
+    async def _capture_decision(_exec: object, _hook: object, decision: object) -> None:
+        recorded_decisions.append(decision)
+
+    async def _entity_loader(_evt: object) -> tuple[object, object, object, object, object]:
+        return (
+            {
+                "id": str(exec_id),
+                "project_key": "KAN",
+                "from_state": "In Review",
+                "to_state": "Done",
+                "actor": "@reviewer",
+                "allowed_mutable_fields": ("labels",),
+            },
+            {"key": "KAN-593", "summary": "Transcript persistence", "description_markdown": "Ok"},
+            {
+                "slug": "reality-checker",
+                "harness_kind": "in_app_sdk",
+                "timeout_ms": 30_000,
+                "repo_access_mode": "read-only",
+            },
+            RepoContext(head_commit=head_sha, mirror_path=bare),
+            None,
+        )
+
+    runner.worker._entity_loader = _entity_loader  # noqa: SLF001
+    with patch.object(runner, "record_decision", side_effect=_capture_decision):
+        await runner.worker.handle_dispatch(
+            {"execution_id": str(exec_id), "hook_id": str(hook_id), "harness_kind": "in_app_sdk"}
+        )
+
+    transcripts = [r for r in added_rows if isinstance(r, WorkflowGateTranscript)]
+    assert len(transcripts) == 1
+    tr = transcripts[0]
+    assert tr.execution_id == exec_id
+    assert tr.invocation_id == inv_id
+    assert tr.hook_id == hook_id
+    assert tr.tool_call_count == 2
+    assert tr.duration_ms is not None
+    assert tr.duration_ms > 0
+    assert tr.outcome_status == "approved"
+    assert tr.is_partial is False
+    assert len(tr.tool_calls_json) == 2
+    assert len(recorded_decisions) == 1
+    assert getattr(recorded_decisions[0], "latency_ms", 0) > 0
+    mock_session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_load_entities_loads_work_completed_verification_proof() -> None:
+    """_load_entities loads WORK_COMPLETED verification_proof on Done transitions."""
+    from database.models.activity import ActivityRecord  # noqa: PLC0415
+
+    exec_id, hook_id, agent_def_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    issue_id, proj_id = uuid.uuid4(), uuid.uuid4()
+    proof_payload = {
+        "qa_dir": "docs/qa/KAN-593",
+        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
+        "reality_checker": {
+            "verdict": "READY",
+            "grade": "A",
+            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
+        },
+        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
+    }
+    mock_act = MagicMock(spec=ActivityRecord)
+    mock_act.event_type = "WORK_COMPLETED"
+    mock_act.encryption_ver = 0
+    mock_act.payload = proof_payload
+
+    entity_map: dict[object, object] = {
+        WorkflowTransitionExecution: MagicMock(
+            id=exec_id,
+            issue_id=issue_id,
+            project_id=proj_id,
+            from_state_id=uuid.uuid4(),
+            to_state_id=uuid.uuid4(),
+            invoking_principal_id=uuid.uuid4(),
+        ),
+        WorkflowTransitionHook: MagicMock(
+            agent_definition_id=agent_def_id,
+            allowed_mutable_fields=("labels",),
+        ),
+        AgentDefinition: MagicMock(
+            slug="rc",
+            harness_kind="in_app_sdk",
+            timeout_ms=60_000,
+            repo_access_mode="none",
+            cli_binary_allowlist_id=None,
+            model_id=None,
+            provider_kind=None,
+            system_instructions_md="",
+            mcp_allowed_tools=[],
+        ),
+        Issue: MagicMock(
+            id=issue_id,
+            sequence_id=593,
+            summary="Proof check",
+            description_markdown="Desc",
+        ),
+        Project: MagicMock(identifier="KAN"),
+        WorkflowState: MagicMock(name="Done", state_group="completed"),
+    }
+    comments_res = MagicMock()
+    comments_res.scalars.return_value.all.return_value = []
+    act_res = MagicMock()
+    act_res.scalar_one_or_none.return_value = mock_act
+
+    mock_session = AsyncMock()
+    mock_session.get.side_effect = lambda cls, _k: entity_map.get(cls)
+    mock_session.execute.side_effect = [comments_res, act_res]
+
+    runner = GateWorkerRunner(
+        session_factory=MockSessionFactory(mock_session),  # type: ignore[arg-type]
+    )
+    exec_dict, _iss, agent_dict, _rc, _mcp = await runner._load_entities(  # noqa: SLF001
+        {"execution_id": str(exec_id), "hook_id": str(hook_id)}
+    )
+    assert isinstance(exec_dict, dict)
+    assert isinstance(agent_dict, dict)
+    assert exec_dict["verification_proof"] == proof_payload
+    assert agent_dict["verification_proof"] == proof_payload
+    assert agent_dict["to_state_group"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_load_latest_verification_proof_edge_branches() -> None:
+    """Cover _load_latest_verification_proof encryption, error, and fallback paths."""
+    from database.models.activity import ActivityRecord  # noqa: PLC0415
+
+    uid = uuid.uuid4()
+    bad_sess = AsyncMock()
+    bad_sess.execute.side_effect = RuntimeError("db down")
+    from agent.gates.runner import _coerce_uuid, _load_latest_verification_proof  # noqa: PLC0415
+
+    assert _coerce_uuid(None) is None
+    assert _coerce_uuid("  ") is None
+    assert _coerce_uuid(uid) == uid
+    assert await _load_latest_verification_proof(bad_sess, uid) is None
+
+    non_proof_row = MagicMock(spec=ActivityRecord)
+    non_proof_row.event_type = "WORK_COMPLETED"
+    non_proof_row.encryption_ver = 0
+    non_proof_row.payload = {"unrelated": True}
+    res_non = MagicMock()
+    res_non.scalar_one_or_none.return_value = non_proof_row
+    sess_non = AsyncMock()
+    sess_non.execute.return_value = res_non
+    assert await _load_latest_verification_proof(sess_non, uid) is None
+
+    enc_row = MagicMock(spec=ActivityRecord)
+    enc_row.id = uuid.uuid4()
+    enc_row.event_type = "WORK_COMPLETED"
+    enc_row.encryption_ver = 1
+    res_enc = MagicMock()
+    res_enc.scalar_one_or_none.side_effect = [enc_row, MagicMock()]
+    sess_enc = AsyncMock()
+    sess_enc.execute.return_value = res_enc
+    with patch(
+        "kanban.services.crypto_shred.unwrap_activity_payload",
+        return_value={"qa_dir": "docs/qa/KAN-1"},
+    ):
+        assert await _load_latest_verification_proof(sess_enc, uid) == {"qa_dir": "docs/qa/KAN-1"}
+
+    res_enc.scalar_one_or_none.side_effect = [enc_row, MagicMock()]
+    with patch(
+        "kanban.services.crypto_shred.unwrap_activity_payload",
+        side_effect=ValueError("bad key"),
+    ):
+        assert await _load_latest_verification_proof(sess_enc, uid) is None
+
+
+@pytest.mark.asyncio
+async def test_worker_helpers_and_payload_proof_fallback() -> None:
+    """Cover GateWorker helper edge branches and payload verification_proof fallback."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    from agent.gates.worker import (  # noqa: PLC0415
+        _accepts_detail,
+        _attach_verification_proof,
+        _with_effective_latency,
+    )
+    from kanban.workflows.gate_types import GateDecision  # noqa: PLC0415
+
+    assert _accepts_detail(123) is False  # type: ignore[arg-type]
+    assert _attach_verification_proof("obj", {}, {}, {}) == "obj"
+    assert _attach_verification_proof({}, {"verification_proof": {"a": 1}}, {}, {}) == {
+        "verification_proof": {"a": 1}
+    }
+    assert _attach_verification_proof({}, {}, {}, {}) == {}
+
+    dec_nonzero = GateDecision(decision="approve", reason_markdown="ok", latency_ms=25)
+    assert _with_effective_latency(dec_nonzero, None, 10).latency_ms == 25
+    dec_zero = replace(dec_nonzero, latency_ms=0)
+    assert _with_effective_latency(dec_zero, None, 12).latency_ms == 12
+
+    w = GateWorker(registry=HarnessRegistry(auto_register_defaults=False), coordinator=None)
+    await w._persist_ctx_transcript("e", "h", object(), "approved", is_partial=False)  # noqa: SLF001
+
+    exec_id = uuid.uuid4()
+    mock_exec = MagicMock(
+        id=exec_id,
+        issue_id=None,
+        project_id=uuid.uuid4(),
+        from_state_id=uuid.uuid4(),
+        to_state_id=uuid.uuid4(),
+        invoking_principal_id=uuid.uuid4(),
+    )
+    mock_to = MagicMock()
+    mock_to.name = "Done"
+    mock_to.state_group = "completed"
+    sess_fb = AsyncMock()
+    sess_fb.get.side_effect = lambda cls, _k: (
+        mock_exec
+        if cls is WorkflowTransitionExecution
+        else (mock_to if cls is WorkflowState else None)
+    )
+    runner_fb = GateWorkerRunner(session_factory=MockSessionFactory(sess_fb))  # type: ignore[arg-type]
+    fb_proof = {"qa_dir": "docs/qa/KAN-593"}
+    ed, _id, ad, _rc, _mcp = await runner_fb._load_entities(  # noqa: SLF001
+        {"execution_id": str(exec_id), "verification_proof": fb_proof}
+    )
+    assert isinstance(ed, dict)
+    assert isinstance(ad, dict)
+    assert ed["verification_proof"] == fb_proof
+    assert ad["verification_proof"] == fb_proof
+
+    # Cover remaining GateWorker branches: legacy_append=False, invalid timeout, ImportErrors
+    failures_recorded: list[tuple[object, ...]] = []
+
+    class _SyncDetailCoord:
+        def record_failure(
+            self, ex_id: object, hk_id: object, code: str, *, detail: str | None = None
+        ) -> None:
+            failures_recorded.append((ex_id, hk_id, code, detail))
+
+    w_detail = GateWorker(
+        registry=HarnessRegistry(auto_register_defaults=False),
+        coordinator=_SyncDetailCoord(),
+    )
+    await w_detail._record_failure(  # noqa: SLF001
+        "ex-1", "hk-1", "ERR_CODE", RuntimeError("boom"), legacy_append=False
+    )
+    assert failures_recorded[-1] == ("ex-1", "hk-1", "ERR_CODE", "boom")
+
+    class _BadTimeoutHarness:
+        async def run(self, _ctx: object, _ag: object) -> bytes:
+            return b"not-json"
+
+    reg_bad_to = HarnessRegistry(auto_register_defaults=False)
+    reg_bad_to.register("cli_pipe", _BadTimeoutHarness())
+    w_bad_to = GateWorker(registry=reg_bad_to, coordinator=_SyncDetailCoord())
+    await w_bad_to.handle_dispatch(
+        {
+            "execution_id": "",
+            "hook_id": "hk-2",
+            "execution": {"id": "exec-from-obj"},
+            "agent_def": {"slug": "s", "harness_kind": "cli_pipe", "timeout_ms": "not-an-int"},
+        }
+    )
+    assert len(failures_recorded) == 2
+    latest_failure: tuple[object, ...] = failures_recorded[1]
+    assert latest_failure[0] == "exec-from-obj"
+    assert latest_failure[2] == "VERDICT_MALFORMED"
+
+    with patch.dict(
+        "sys.modules",
+        {"agent.runners.cli_pipe": None, "agent.harnesses.remote_runner": None},
+    ):
+        reg_missing = HarnessRegistry(register_defaults=True)
+        assert reg_missing.get("cli_pipe") is None
+        assert reg_missing.get("remote_runner") is None

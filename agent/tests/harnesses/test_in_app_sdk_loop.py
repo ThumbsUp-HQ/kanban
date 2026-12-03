@@ -1,0 +1,743 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+# ruff: noqa: ANN401, ARG002, SLF001
+"""Tests for pre-loop proof git verification and final-verdict deadline reserve (KAN-593)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+import uuid
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+from agent.budget import Reservation
+from agent.context.transition_context import (
+    RepoContext,
+    build_transition_context,
+)
+from agent.context.verdict import parse_verdict_output
+from agent.harnesses import in_app_sdk
+from agent.harnesses.in_app_sdk import (
+    FINAL_VERDICT_RESERVE_MS,
+    InAppSdkHarness,
+    compute_final_verdict_reserve_ms,
+)
+from agent.providers.base import (
+    ChatMessage,
+    ChatToolCall,
+    ChatTurnRequest,
+    ChatTurnResponse,
+)
+from agent.providers.errors import ProviderTimeout
+from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
+from agent.tools.repo_tools import BareGitRepoToolkit
+from agent.tools.schemas import REPO_TOOL_DEFINITIONS
+
+
+def _valid_report_markdown() -> str:
+    return (
+        "# Integration Agent Reality-Based Report\n\n"
+        "## Reality Check Validation\n"
+        "- Validated against committed repository tree.\n\n"
+        "## Complete System Evidence\n"
+        "- All unit and lint artifacts committed.\n\n"
+        "## Integration Testing Results\n"
+        "- 100% pass rate with zero failures.\n\n"
+        "## Comprehensive Issue Assessment\n"
+        "- Security invariants verified.\n\n"
+        "## Realistic Quality Certification\n"
+        "- Verdict: READY\n"
+        "- Grade: A\n\n"
+        "## Deployment Readiness Assessment\n"
+        "- Status: READY for merge.\n"
+    )
+
+
+def _create_bare_repo(
+    tmp_path: Path,
+    files: dict[str, bytes | str],
+) -> tuple[Path, str]:
+    work = tmp_path / "work"
+    work.mkdir(parents=True, exist_ok=True)
+
+    def _git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=work,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    _git("init")
+    _git("config", "user.name", "Tester")
+    _git("config", "user.email", "tester@example.com")
+    _git("config", "commit.gpgsign", "false")
+
+    for rel, content in files.items():
+        target = work / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
+
+    _git("add", ".")
+    _git("commit", "-m", "seed repo")
+    head_sha = _git("rev-parse", "HEAD")
+    bare = tmp_path / "repo.git"
+    subprocess.run(
+        ["git", "clone", "--bare", str(work), str(bare)],
+        check=True,
+        capture_output=True,
+    )
+    return bare, head_sha
+
+
+class _SpyBudgetEnforcer:
+    def __init__(self) -> None:
+        self.reserved: list[Reservation] = []
+        self.settled: list[tuple[Reservation, int]] = []
+        self.released: list[Reservation] = []
+
+    async def reserve(
+        self,
+        ws: uuid.UUID,
+        proj: uuid.UUID | None,
+        cfg: uuid.UUID,
+        estimate_tokens: int,
+        session: Any = None,
+    ) -> Reservation:
+        res = Reservation(
+            id=uuid.uuid4(),
+            workspace_id=ws,
+            project_id=proj,
+            provider_config_id=cfg,
+            estimate_tokens=estimate_tokens,
+            reserved_ledger_ids=(uuid.uuid4(),),
+        )
+        self.reserved.append(res)
+        return res
+
+    async def settle(self, res: Reservation, actual_tokens: int, session: Any = None) -> None:
+        self.settled.append((res, actual_tokens))
+
+    async def release(self, res: Reservation, session: Any = None) -> None:
+        self.released.append(res)
+
+
+class _RecordingToolProvider:
+    def __init__(
+        self,
+        *,
+        on_chat_turn: Any = None,
+        tool_turns: int = 1,
+        verdict: dict[str, Any] | None = None,
+    ) -> None:
+        self.requests: list[ChatTurnRequest] = []
+        self.on_chat_turn = on_chat_turn
+        self.tool_turns = tool_turns
+        self.verdict = verdict or {
+            "decision": "approve",
+            "reason_markdown": "Verified committed proof.",
+            "grade": "A",
+            "cited_files": ["docs/qa/KAN-593/reality-checker-report.md"],
+        }
+
+    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+        self.requests.append(req)
+        turn_idx = len(self.requests) - 1
+        if self.on_chat_turn is not None:
+            await self.on_chat_turn(req, turn_idx)
+        if req.response_model is not None:
+            raw = json.dumps(self.verdict)
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=raw),
+                raw_content=raw,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=20,
+                completion_tokens=10,
+            )
+        if turn_idx < self.tool_turns:
+            return ChatTurnResponse(
+                message=ChatMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=(
+                        ChatToolCall(
+                            id=f"call-{turn_idx}",
+                            name="repo_tree",
+                            arguments={"path": "docs/qa/KAN-593"},
+                        ),
+                    ),
+                ),
+                raw_content="",
+                done_reason="tool_calls",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=15,
+                completion_tokens=5,
+            )
+        return ChatTurnResponse(
+            message=ChatMessage(role="assistant", content="ready for verdict"),
+            raw_content="ready for verdict",
+            done_reason="stop",
+            ttft_ms=1.0,
+            total_latency_ms=2.0,
+            prompt_tokens=10,
+            completion_tokens=5,
+        )
+
+
+@pytest.mark.asyncio
+async def test_preloop_forged_artifacts_fail_fast_without_tool_turns(tmp_path: Path) -> None:
+    """Mandatory Case 2a: 9 forged artifact paths reject deterministically in <60s with 0 turns."""
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "src/app.py": "print('ok')\n",
+            "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),
+        },
+    )
+    forged_artifacts = [f"docs/qa/KAN-593/forged-{idx}.txt" for idx in range(1, 10)]
+    proof = {
+        "qa_dir": "docs/qa/KAN-593",
+        "artifacts": forged_artifacts,
+        "reality_checker": {
+            "verdict": "READY",
+            "grade": "A",
+            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
+        },
+        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/999",
+    }
+
+    provider = _RecordingToolProvider(tool_turns=5)
+    budget = _SpyBudgetEnforcer()
+    harness = InAppSdkHarness(
+        provider=provider,
+        budget_enforcer=budget,  # type: ignore[arg-type]
+    )
+
+    execution = {
+        "id": str(uuid.uuid4()),
+        "project_key": "KAN",
+        "from_state": "In Review",
+        "to_state": "Done",
+        "actor": "@agent",
+        "allowed_mutable_fields": ("labels",),
+    }
+    issue = {"key": "KAN-593", "summary": "Forged artifacts check", "description_markdown": "Test"}
+    agent_def = {
+        "slug": "reality-checker",
+        "repo_access_mode": "read-only",
+        "timeout_ms": 600_000,
+        "verification_proof": proof,
+    }
+    repo_ctx = RepoContext(head_commit=head_sha, mirror_path=bare_path)
+    ctx = build_transition_context(execution, issue, agent_def, repo_ctx)
+
+    t0 = time.perf_counter()
+    raw_output = await harness.run(ctx, agent_def)
+    elapsed_s = time.perf_counter() - t0
+
+    assert elapsed_s < 30.0
+    assert len(provider.requests) == 0  # Failed fast before any LLM tool turn!
+    result = parse_verdict_output(raw_output, ctx)
+    assert result.decision.decision == "reject"
+    assert result.decision.grade == "F"
+    for missing in forged_artifacts:
+        assert missing in result.decision.reason_markdown
+
+    assert len(budget.reserved) == 1
+    assert budget.settled == [(budget.reserved[0], 0)]
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.outcome_status == "rejected"
+    assert len(ctx.transcript_collector.tool_calls) == 1
+    assert ctx.transcript_collector.tool_calls[0]["tool_name"] == "pre_loop_proof_verify"
+    assert ctx.transcript_collector.tool_calls[0]["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_preloop_corrupt_report_template_rejects_fast(tmp_path: Path) -> None:
+    """Mandatory Case 2b: Non-report markdown in committed report_path is rejected pre-loop."""
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "docs/qa/KAN-593/unit-test-results.txt": "10 passed\n",
+            "docs/qa/KAN-593/reality-checker-report.md": "# Draft Notes\nTODO fill report\n",
+        },
+    )
+    proof = {
+        "qa_dir": "docs/qa/KAN-593",
+        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
+        "reality_checker": {
+            "verdict": "READY",
+            "grade": "A",
+            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
+        },
+        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/999",
+    }
+
+    provider = _RecordingToolProvider(tool_turns=5)
+    harness = InAppSdkHarness(provider=provider)
+    ctx = build_transition_context(
+        {"id": "exec-corrupt", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-593", "summary": "Corrupt report", "description_markdown": "Desc"},
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    raw_output = await harness.run(
+        ctx,
+        {
+            "slug": "reality-checker",
+            "repo_access_mode": "read-only",
+            "verification_proof": proof,
+        },
+    )
+    assert len(provider.requests) == 0
+    result = parse_verdict_output(raw_output, ctx)
+    assert result.decision.decision == "reject"
+    assert result.decision.grade == "F"
+    assert "failed validation" in result.decision.reason_markdown
+
+
+@pytest.mark.asyncio
+async def test_preloop_valid_committed_proof_passes_into_tool_loop(tmp_path: Path) -> None:
+    """Valid committed artifacts and READY report pass pre-loop and inject verification note."""
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "docs/qa/KAN-593/unit-test-results.txt": "10 passed\n",
+            "docs/qa/KAN-593/screenshots/board.png": b"\x89PNG\r\n\x1a\n",
+            "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),
+        },
+    )
+    proof = {
+        "qa_dir": "docs/qa/KAN-593",
+        "artifacts": [
+            "docs/qa/KAN-593/unit-test-results.txt",
+            "docs/qa/KAN-593/screenshots/board.png",
+        ],
+        "reality_checker": {
+            "verdict": "READY",
+            "grade": "A",
+            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
+        },
+        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/999",
+    }
+
+    provider = _RecordingToolProvider(tool_turns=1)
+    harness = InAppSdkHarness(provider=provider)
+    ctx = build_transition_context(
+        {"id": "exec-valid", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-593", "summary": "Valid proof", "description_markdown": "Desc"},
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    raw_output = await harness.run(
+        ctx,
+        {
+            "slug": "reality-checker",
+            "repo_access_mode": "read-only",
+            "verification_proof": proof,
+        },
+    )
+    assert len(provider.requests) >= 2
+    assert "PRE-LOOP PROOF VERIFICATION PASSED" in provider.requests[0].messages[1].content
+    result = parse_verdict_output(raw_output, ctx)
+    assert result.decision.decision == "approve"
+
+
+@pytest.mark.asyncio
+async def test_preloop_invalid_schema_mismatched_key_and_duck_toolkit(tmp_path: Path) -> None:
+    """Pre-loop handles invalid schemas, ticket key mismatches, and duck-typed toolkits."""
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "docs/qa/KAN-593/unit-test-results.txt": "ok\n",
+            "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),
+        },
+    )
+    # 1. Invalid proof schema (empty artifacts)
+    provider1 = _RecordingToolProvider()
+    h1 = InAppSdkHarness(provider=provider1)
+    ctx1 = build_transition_context(
+        {"id": "e1", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-593", "summary": "Bad schema"},
+        {"slug": "rc", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+    out1 = await h1.run(ctx1, {"verification_proof": {"artifacts": []}})
+    assert parse_verdict_output(out1, ctx1).decision.decision == "reject"
+    assert len(provider1.requests) == 0
+
+    # 2. Mismatched ticket key & non-READY reality_checker block
+    provider2 = _RecordingToolProvider()
+    h2 = InAppSdkHarness(provider=provider2)
+    ctx2 = build_transition_context(
+        {"id": "e2", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-999", "summary": "Mismatch"},
+        {"slug": "rc", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+    bad_proof = {
+        "qa_dir": "docs/qa/KAN-593",
+        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
+        "reality_checker": {
+            "verdict": "NEEDS_WORK",
+            "grade": "C",
+            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
+        },
+        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
+    }
+    out2 = await h2.run(ctx2, {"verification_proof": bad_proof})
+    res2 = parse_verdict_output(out2, ctx2)
+    assert res2.decision.decision == "reject"
+    assert "does not match expected ticket key" in res2.decision.reason_markdown
+    assert "NEEDS_WORK" in res2.decision.reason_markdown
+
+    # 3. Duck-typed toolkit using repo_read_file with line prefixes
+    class _DuckToolkit:
+        head_commit = "b" * 40
+
+        async def repo_tree(self, path: str = "", max_depth: int = 3) -> str:
+            if path == "docs/qa/KAN-593" and max_depth == 6:
+                return "[TRUNCATED]"
+            if path in {
+                "docs/qa/KAN-593/unit-test-results.txt",
+                "docs/qa/KAN-593/reality-checker-report.md",
+            }:
+                return f"100644 blob {'b' * 40}\t{path}"
+            return ""
+
+        async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
+            del start_line, end_line
+            lines = _valid_report_markdown().splitlines()
+            return "\n".join(f"{idx:4d} | {ln}" for idx, ln in enumerate(lines, start=1))
+
+    duck_proof = {
+        "qa_dir": "docs/qa/KAN-593",
+        "artifacts": ["docs/qa/KAN-593/unit-test-results.txt"],
+        "reality_checker": {
+            "verdict": "READY",
+            "grade": "A",
+            "report_path": "docs/qa/KAN-593/reality-checker-report.md",
+        },
+        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
+    }
+    duck_res = await in_app_sdk._verify_repo_proof(
+        _DuckToolkit(),  # type: ignore[arg-type]
+        duck_proof,
+        expected_ticket_key="KAN-593",
+    )
+    assert duck_res.valid is True
+
+
+def test_compute_final_verdict_reserve_ms_scaling() -> None:
+    """FINAL_VERDICT_RESERVE_MS >= 90_000ms at >= 300_000ms and scales proportionally below."""
+    assert FINAL_VERDICT_RESERVE_MS >= 90_000
+    assert compute_final_verdict_reserve_ms(300_000) == FINAL_VERDICT_RESERVE_MS
+    assert compute_final_verdict_reserve_ms(600_000) == FINAL_VERDICT_RESERVE_MS
+    assert compute_final_verdict_reserve_ms(30_000) == 9_000
+    assert compute_final_verdict_reserve_ms(1_000) == 300
+    assert compute_final_verdict_reserve_ms(0) == 0
+
+
+@pytest.mark.asyncio
+async def test_deadline_reserve_exits_tool_loop_for_final_verdict_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case 3: Entering cutoff_ms - FINAL_VERDICT_RESERVE_MS exits loop into FINAL VERDICT TURN."""
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/main.py": "x = 1\n"})
+    fake_clock = [1000.0]
+
+    def _fake_perf_counter() -> float:
+        return fake_clock[0]
+
+    monkeypatch.setattr(time, "perf_counter", _fake_perf_counter)
+
+    async def _advance_clock(req: ChatTurnRequest, turn_idx: int) -> None:
+        if req.response_model is None and turn_idx == 0:
+            # Advance elapsed time right to cutoff_ms - FINAL_VERDICT_RESERVE_MS (210s of 300s)
+            fake_clock[0] += (300_000 - FINAL_VERDICT_RESERVE_MS) / 1000.0
+
+    provider = _RecordingToolProvider(
+        on_chat_turn=_advance_clock,
+        tool_turns=7,
+        verdict={
+            "decision": "reject",
+            "reason_markdown": "Grade: F - Deadline reserve reached before full proof read.",
+            "grade": "F",
+            "cited_files": ["src/main.py"],
+        },
+    )
+    harness = InAppSdkHarness(provider=provider, max_turns=7)
+    ctx = build_transition_context(
+        {"id": "exec-reserve", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-593", "summary": "Deadline reserve", "description_markdown": "Desc"},
+        {"slug": "reality-checker", "repo_access_mode": "read-only", "timeout_ms": 300_000},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    repo_toolkit = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
+    mcp_toolkit = EphemeralMcpReadToolkit(None, None)
+
+    parsed, raw_json, _p, _c = await harness._run_tool_loop(
+        provider,
+        ctx,
+        model_name="test-model",
+        system_prompt="Check",
+        user_message=ctx.yaml_bytes.decode("utf-8"),
+        agent_slug="reality-checker",
+        cutoff_ms=300_000,
+        tools=REPO_TOOL_DEFINITIONS,
+        repo_toolkit=repo_toolkit,
+        mcp_toolkit=mcp_toolkit,
+    )
+
+    # Exactly 1 tool turn + 1 FINAL VERDICT TURN (never reached turn 1..6!)
+    assert len(provider.requests) == 2
+    assert provider.requests[0].tools == REPO_TOOL_DEFINITIONS
+    final_req = provider.requests[1]
+    assert final_req.tools == ()
+    assert final_req.response_model is not None
+    assert final_req.ttft_deadline_ms == FINAL_VERDICT_RESERVE_MS
+    assert any("Deadline reserve reached" in m.content for m in final_req.messages)
+    assert "FINAL VERDICT TURN" in final_req.messages[-1].content
+    assert parsed.decision == "reject"
+    assert parsed.grade == "F"
+    assert json.loads(raw_json)["decision"] == "reject"
+
+
+@pytest.mark.asyncio
+async def test_deadline_reserve_handles_provider_timeout_inside_and_before_reserve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ProviderTimeout inside reserve falls back to FINAL VERDICT TURN; earlier timeout raises."""
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/main.py": "x = 1\n"})
+    fake_clock = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: fake_clock[0])
+
+    class _TimeoutAtReserveProvider:
+        def __init__(self, *, enter_reserve: bool) -> None:
+            self.enter_reserve = enter_reserve
+            self.calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            self.calls += 1
+            if req.response_model is not None:
+                raw = json.dumps(
+                    {
+                        "decision": "reject",
+                        "reason_markdown": "Grade: F - fallback verdict after tool TTFT.",
+                        "grade": "F",
+                    }
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=raw),
+                    raw_content=raw,
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            if self.enter_reserve:
+                fake_clock[0] = 220.0  # Inside [210s, 300s) reserve window
+            else:
+                fake_clock[0] = 10.0  # Well before reserve window
+            msg = "Simulated tool-turn timeout"
+            raise ProviderTimeout(msg)
+
+    repo_toolkit = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
+    mcp_toolkit = EphemeralMcpReadToolkit(None, None)
+    ctx = build_transition_context(
+        {"id": "exec-pt", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-593", "summary": "ProviderTimeout reserve", "description_markdown": "Desc"},
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    # 1. Inside reserve window -> degrades gracefully into FINAL VERDICT TURN
+    harness_ok = InAppSdkHarness(max_turns=5)
+    parsed, _raw, _p, _c = await harness_ok._run_tool_loop(
+        _TimeoutAtReserveProvider(enter_reserve=True),
+        ctx,
+        model_name="test-model",
+        system_prompt="Check",
+        user_message=ctx.yaml_bytes.decode("utf-8"),
+        agent_slug="reality-checker",
+        cutoff_ms=300_000,
+        tools=REPO_TOOL_DEFINITIONS,
+        repo_toolkit=repo_toolkit,
+        mcp_toolkit=mcp_toolkit,
+    )
+    assert parsed.decision == "reject"
+    assert parsed.grade == "F"
+
+    # 2. Before reserve window -> fails closed with ProviderTimeout
+    fake_clock[0] = 0.0
+    with pytest.raises(ProviderTimeout):
+        await harness_ok._run_tool_loop(
+            _TimeoutAtReserveProvider(enter_reserve=False),
+            ctx,
+            model_name="test-model",
+            system_prompt="Check",
+            user_message=ctx.yaml_bytes.decode("utf-8"),
+            agent_slug="reality-checker",
+            cutoff_ms=300_000,
+            tools=REPO_TOOL_DEFINITIONS,
+            repo_toolkit=repo_toolkit,
+            mcp_toolkit=mcp_toolkit,
+        )
+
+    # 3. Already past reserve window at loop entry -> 0 tool turns, straight to FINAL VERDICT TURN
+    fake_clock[0] = 250.0
+    prov_zero = _RecordingToolProvider(tool_turns=3)
+    parsed_z, _raw_z, _pz, _cz = await harness_ok._run_tool_loop(
+        prov_zero,
+        ctx,
+        model_name="test-model",
+        system_prompt="Check",
+        user_message=ctx.yaml_bytes.decode("utf-8"),
+        agent_slug="reality-checker",
+        cutoff_ms=300_000,
+        tools=REPO_TOOL_DEFINITIONS,
+        repo_toolkit=repo_toolkit,
+        mcp_toolkit=mcp_toolkit,
+        started_at_s=0.0,
+    )
+    assert len(prov_zero.requests) == 1
+    assert prov_zero.requests[0].tools == ()
+    assert parsed_z.decision == "approve"
+
+
+@pytest.mark.asyncio
+async def test_preloop_helpers_and_proof_edge_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover pre-loop proof helper and repo blob edge branches."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from kanban.issues.proof import (  # noqa: PLC0415
+        RealityCheckerProof,
+        VerificationProof,
+        validate_ci_run_url_live,
+        verify_committed_verification_proof,
+    )
+    from kanban.workflows import attestation_gate  # noqa: PLC0415
+
+    # 1. _strip_line_prefixes edge cases
+    assert in_app_sdk._strip_line_prefixes("") == ""
+    assert in_app_sdk._strip_line_prefixes("plain text\nno numbers") == "plain text\nno numbers"
+    assert in_app_sdk._strip_line_prefixes("   1 | line1\n\n   2 | line2") == "line1\n\nline2"
+
+    # 2. _extract_transition_proof_context invalid YAML and BaseModel proof
+    ctx = build_transition_context(
+        {"id": "e", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
+        {"key": "KAN-593", "summary": "S"},
+        {"slug": "rc"},
+    )
+    proof_model = VerificationProof(
+        qa_dir="docs/qa/KAN-593",
+        artifacts=["docs/qa/KAN-593/unit-test-results.txt"],
+        reality_checker=RealityCheckerProof(
+            verdict="READY",
+            grade="A",
+            report_path="docs/qa/KAN-593/reality-checker-report.md",
+        ),
+        ci_run_url="https://github.com/ThumbsUp-HQ/kanban/actions/runs/1",
+    )
+    is_done, ikey, pdict = in_app_sdk._extract_transition_proof_context(
+        ctx, {"verification_proof": proof_model, "to_state": "Done"}, ": [invalid: yaml"
+    )
+    assert is_done is True
+    assert ikey is None
+    assert pdict is not None
+    assert pdict["qa_dir"] == "docs/qa/KAN-593"
+
+    # 3. _collect_qa_dir_blobs / _repo_blob_exists / _read_repo_blob_text edge cases
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "docs/qa/KAN-593/binary-report.md": b"bad\x00binary",
+            "docs/qa/KAN-593/big-report.md": "x" * (in_app_sdk._MAX_RAW_PROOF_BLOB_BYTES + 10),
+        },
+    )
+    tk = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
+    assert await in_app_sdk._collect_qa_dir_blobs(tk, "") == set()
+    assert await in_app_sdk._collect_qa_dir_blobs(tk, ".git/secret") == set()
+    assert await in_app_sdk._collect_qa_dir_blobs(tk, "../escape") == set()
+    assert await in_app_sdk._repo_blob_exists(tk, "../escape", set()) is False
+    assert await in_app_sdk._repo_blob_exists(tk, ".env", set()) is False
+    assert await in_app_sdk._repo_blob_exists(tk, "docs/qa/KAN-593/missing.txt", set()) is False
+
+    with pytest.raises(ValueError, match="restricted"):
+        await in_app_sdk._read_repo_blob_text(tk, ".env")
+    with pytest.raises(ValueError, match="not found"):
+        await in_app_sdk._read_repo_blob_text(tk, "docs/qa/KAN-593/nope.md")
+    with pytest.raises(ValueError, match="binary"):
+        await in_app_sdk._read_repo_blob_text(tk, "docs/qa/KAN-593/binary-report.md")
+    with pytest.raises(ValueError, match="exceeds maximum size"):
+        await in_app_sdk._read_repo_blob_text(tk, "docs/qa/KAN-593/big-report.md")
+
+    # 4. verify_committed_verification_proof handles path_exists exception cleanly
+    async def _boom_exists(_path: str) -> bool:
+        msg = "git error"
+        raise RuntimeError(msg)
+
+    async def _never_read(_path: str) -> str:
+        return ""
+
+    res_err = await verify_committed_verification_proof(
+        proof_model,
+        expected_ticket_key="KAN-593",
+        head_commit=head_sha,
+        path_exists=_boom_exists,
+        read_text=_never_read,
+    )
+    assert res_err.valid is False
+    assert any("Error checking committed path" in f for f in res_err.invalid_findings)
+
+    # 5. expected_ticket_key=None branch + validate_ci_run_url_live branches
+    res_no_key = await verify_committed_verification_proof(
+        proof_model,
+        expected_ticket_key=None,
+        head_commit=head_sha,
+        path_exists=_boom_exists,
+        read_text=_never_read,
+    )
+    assert res_no_key.valid is False
+
+    async def _ok_ci(*_a: object, **_k: object) -> SimpleNamespace:
+        return SimpleNamespace(verified=True, error_detail=None)
+
+    monkeypatch.setattr(attestation_gate, "verify_live_ci_check_run", _ok_ci)
+    assert (
+        await validate_ci_run_url_live(
+            "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1", head_sha
+        )
+        == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1"
+    )
+
+    async def _fail_ci(*_a: object, **_k: object) -> SimpleNamespace:
+        return SimpleNamespace(verified=False, error_detail="check failed")
+
+    monkeypatch.setattr(attestation_gate, "verify_live_ci_check_run", _fail_ci)
+    with pytest.raises(ValueError, match="Live CI check-run verification failed"):
+        await validate_ci_run_url_live(
+            "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1", head_sha
+        )
