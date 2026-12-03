@@ -1,13 +1,16 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RealtimeStatus, announce, type RealtimeState } from './RealtimeStatus.tsx';
 
 describe('RealtimeStatus', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    window.sessionStorage.clear();
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
   });
 
   it('renders no chip while open and for connecting', () => {
@@ -32,6 +35,53 @@ describe('RealtimeStatus', () => {
     expect(chip?.getAttribute('role')).toBe('status');
     expect(chip?.getAttribute('aria-live')).toBe('polite');
     expect(chip?.textContent).toBe(text);
+  });
+
+  it('dismisses sse-fallback chip via accessible close button and persists in sessionStorage (KAN-600)', () => {
+    const { rerender, unmount } = render(<RealtimeStatus state="sse-fallback" />);
+
+    const dismissBtn = screen.getByRole('button', {
+      name: 'Dismiss fallback channel notice',
+    });
+    expect(dismissBtn).toBeDefined();
+    expect(screen.getByText('Live updates via fallback channel')).toBeDefined();
+
+    fireEvent.click(dismissBtn);
+
+    expect(document.querySelector('.realtime-status-chip')).toBeNull();
+    expect(window.sessionStorage.getItem('kb_dismiss_sse_fallback_notice')).toBe('1');
+
+    // Reconnecting and Offline chips MUST still surface even after sse-fallback is dismissed
+    rerender(<RealtimeStatus state="reconnecting" />);
+    expect(document.querySelector('.realtime-status-chip')?.textContent).toBe('Reconnecting...');
+
+    rerender(<RealtimeStatus state="closed" />);
+    expect(document.querySelector('.realtime-status-chip')?.textContent).toBe(
+      'Offline - changes will sync when reconnected',
+    );
+
+    // Persists across remount within the same session
+    unmount();
+    render(<RealtimeStatus state="sse-fallback" />);
+    expect(document.querySelector('.realtime-status-chip')).toBeNull();
+  });
+
+  it('handles restricted sessionStorage gracefully', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+
+    render(<RealtimeStatus state="sse-fallback" />);
+    const dismissBtn = screen.getByRole('button', {
+      name: 'Dismiss fallback channel notice',
+    });
+    expect(() => {
+      fireEvent.click(dismissBtn);
+    }).not.toThrow();
+    expect(document.querySelector('.realtime-status-chip')).toBeNull();
   });
 
   it('counts elapsed seconds while reconnecting and resets afterwards', () => {

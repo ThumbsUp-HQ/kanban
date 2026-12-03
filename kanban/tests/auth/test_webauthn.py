@@ -1986,3 +1986,380 @@ async def test_auth_webauthn_service_direct_edge_cases(
             {"id": non_admin_cred_id2},
         )
         assert count2.scalar_one() == 0
+
+
+# --- KAN-600: Discoverable 1st-Factor Passkey Login ---
+
+
+@pytest.mark.asyncio
+async def test_kan600_discoverable_passkey_login_positive_and_aal2(
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+    webauthn_settings: Settings,
+) -> None:
+    """Positive: unauthenticated 1st-factor Passkey login creates full AAL2 session."""
+    factory = RLSSessionFactory(pg_worker_db)
+    rate_limiter = PgRateLimiter(pg_worker_db)
+    ws_id, p_id, _ = await _setup_test_admin(
+        factory, key_material, username="pk_login_user", password="Password123!"
+    )
+    app, _ = _create_app(factory, key_material, rate_limiter, webauthn_settings)
+    transport = httpx.ASGITransport(app=app)
+    auth = SoftAuthenticator()
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Enroll a passkey via existing authenticated flow
+        pre_token, _ = await _get_pre_session_csrf(client)
+        login_res = await client.post(
+            "/api/v1/auth/local/login",
+            headers={CSRF_HEADER_NAME: pre_token},
+            json={"username": "pk_login_user", "password": "Password123!"},
+        )
+        _sync_cookies(client, login_res)
+        csrf = login_res.json()["csrf_token"]
+
+        reg_opts = (
+            await client.post(
+                "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
+            )
+        ).json()
+        assert reg_opts["rp"]["name"] == "👍kanban"
+        assert reg_opts["rp"]["id"] == RP_ID
+        reg_cred = auth.create_credential(reg_opts, origin=ORIGIN, uv=True, up=True)
+        reg_res = await client.post(
+            "/api/v1/auth/webauthn/register/verify",
+            headers={CSRF_HEADER_NAME: csrf},
+            json={"credential": reg_cred, "nickname": "Discoverable Key"},
+        )
+        assert reg_res.status_code == 200
+
+        # Logout to clear session completely -> unauthenticated client
+        _sync_cookies(client, reg_res)
+        logout_res = await client.post(
+            "/api/v1/auth/logout",
+            headers={CSRF_HEADER_NAME: reg_res.json()["csrf_token"]},
+        )
+        assert logout_res.status_code == 200
+        _sync_cookies(client, logout_res)
+        unauth_csrf = logout_res.headers["X-CSRF-Token"]
+
+        # 1. Request unauthenticated discoverable login options
+        opts_res = await client.post(
+            "/api/v1/auth/webauthn/login/options",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+        )
+        assert opts_res.status_code == 200
+        login_opts = opts_res.json()
+        assert login_opts["allowCredentials"] == []
+        assert login_opts["userVerification"] == "required"
+        assert login_opts["rpId"] == RP_ID
+
+        # 2. Assert with UV=True
+        assertion = auth.get_assertion(login_opts, origin=ORIGIN, uv=True, up=True, sign_count=1)
+        verify_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": assertion, "remember_me": True},
+        )
+        assert verify_res.status_code == 200
+        data = verify_res.json()
+        assert data["verified"] is True
+        assert data["authenticated"] is True
+        assert data["status"] == "authenticated"
+        assert data["aal_level"] == 2
+        assert data["mfa_pending"] is False
+        assert "X-KB-AAL2-Expires-At" in verify_res.headers
+
+        # 3. Verify GET /api/v1/auth/session reports full AAL2 active session
+        _sync_cookies(client, verify_res)
+        sess_res = await client.get("/api/v1/auth/session")
+        assert sess_res.status_code == 200
+        sess_data = sess_res.json()
+        assert sess_data["authenticated"] is True
+        assert sess_data["aal_level"] == 2
+        assert sess_data["aal2_active"] is True
+        assert sess_data["mfa_pending"] is False
+        assert sess_data["principal_id"] == str(p_id)
+
+        # 4. Replay of the exact same assertion fails (single-use challenge consumed)
+        replay_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: data["csrf_token"]},
+            json={"credential": assertion, "remember_me": False},
+        )
+        assert replay_res.status_code == 401
+        assert replay_res.json()["code"] == "MFA_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_kan600_discoverable_passkey_login_security_and_lockout(
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+    webauthn_settings: Settings,
+) -> None:
+    """Security: UV=False, expired challenge, clone, disabled principal, and rate limits."""
+    factory = RLSSessionFactory(pg_worker_db)
+    rate_limiter = PgRateLimiter(pg_worker_db)
+    ws_id, p_id, _ = await _setup_test_admin(
+        factory, key_material, username="pk_sec_user", password="Password123!"
+    )
+    app, _ = _create_app(factory, key_material, rate_limiter, webauthn_settings)
+    transport = httpx.ASGITransport(app=app)
+    auth = SoftAuthenticator()
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Enroll passkey with sign_count=5
+        pre_token, _ = await _get_pre_session_csrf(client)
+        login_res = await client.post(
+            "/api/v1/auth/local/login",
+            headers={CSRF_HEADER_NAME: pre_token},
+            json={"username": "pk_sec_user", "password": "Password123!"},
+        )
+        _sync_cookies(client, login_res)
+        csrf = login_res.json()["csrf_token"]
+        reg_opts = (
+            await client.post(
+                "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
+            )
+        ).json()
+        reg_cred = auth.create_credential(reg_opts, origin=ORIGIN, uv=True, up=True, sign_count=5)
+        reg_res = await client.post(
+            "/api/v1/auth/webauthn/register/verify",
+            headers={CSRF_HEADER_NAME: csrf},
+            json={"credential": reg_cred, "nickname": "Sec Key"},
+        )
+        assert reg_res.status_code == 200
+        _sync_cookies(client, reg_res)
+        logout_res = await client.post(
+            "/api/v1/auth/logout",
+            headers={CSRF_HEADER_NAME: reg_res.json()["csrf_token"]},
+        )
+        _sync_cookies(client, logout_res)
+        unauth_csrf = logout_res.headers["X-CSRF-Token"]
+
+        # 1. UV=False rejected (require_user_verification=True)
+        opts_1 = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+        no_uv_assert = auth.get_assertion(opts_1, origin=ORIGIN, uv=False, up=True, sign_count=6)
+        no_uv_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": no_uv_assert},
+        )
+        assert no_uv_res.status_code == 401
+        assert no_uv_res.json()["code"] == "MFA_INVALID"
+
+        # 2. Expired login challenge rejected
+        opts_2 = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+        async with factory.session(
+            RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=2)
+        ) as db_session:
+            await db_session.execute(
+                text(
+                    "UPDATE webauthn_challenges "
+                    "SET expires_at = clock_timestamp() - interval '10 seconds' "
+                    "WHERE session_id IS NULL AND purpose = 'login' AND consumed_at IS NULL"
+                )
+            )
+        exp_assert = auth.get_assertion(opts_2, origin=ORIGIN, uv=True, up=True, sign_count=7)
+        exp_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": exp_assert},
+        )
+        assert exp_res.status_code == 401
+        assert exp_res.json()["code"] == "MFA_INVALID"
+
+        # 3. Invalid remember_me type rejected with 422
+        bad_rem = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": exp_assert, "remember_me": "yes"},
+        )
+        assert bad_rem.status_code == 422
+
+        # 4. Disabled principal rejected with 403 ACCOUNT_DISABLED (after signature verify!)
+        async with factory.session(
+            RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=2)
+        ) as db_session:
+            await db_session.execute(
+                text("UPDATE principals SET status = 'DISABLED' WHERE id = :p_id"),
+                {"p_id": p_id},
+            )
+        opts_3 = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+        disabled_assert = auth.get_assertion(opts_3, origin=ORIGIN, uv=True, up=True, sign_count=8)
+        disabled_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": disabled_assert},
+        )
+        assert disabled_res.status_code == 403
+        assert disabled_res.json()["code"] == "ACCOUNT_DISABLED"
+
+        # Re-enable principal
+        async with factory.session(
+            RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=2)
+        ) as db_session:
+            await db_session.execute(
+                text("UPDATE principals SET status = 'ACTIVE' WHERE id = :p_id"),
+                {"p_id": p_id},
+            )
+
+        # 5. Clone detection (sign_count=4 <= stored 5) flags suspect_clone_at and returns 401
+        opts_4 = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+        clone_assert = auth.get_assertion(opts_4, origin=ORIGIN, uv=True, up=True, sign_count=4)
+        clone_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": clone_assert},
+        )
+        assert clone_res.status_code == 401
+        assert clone_res.json()["code"] == "MFA_INVALID"
+
+        # Subsequent attempt with advancing counter still fails because credential is flagged clone
+        opts_5 = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+        post_clone_assert = auth.get_assertion(
+            opts_5, origin=ORIGIN, uv=True, up=True, sign_count=99
+        )
+        post_clone_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": post_clone_assert},
+        )
+        assert post_clone_res.status_code == 401
+        assert post_clone_res.json()["code"] == "MFA_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_kan600_discoverable_passkey_login_rate_limits_and_edge_cases(
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+    webauthn_settings: Settings,
+) -> None:
+    """Edge: IP & account rate limits, non-ASCII rp_id guard, and missing app.state deps."""
+    from kanban.api.v1.auth_webauthn import login_options as route_login_options
+    from kanban.api.v1.auth_webauthn import login_verify as route_login_verify
+    from kanban.security.ratelimit import AUTH_LOGIN_ACCOUNT, AUTH_LOGIN_IP
+
+    with pytest.raises(ValueError, match="strict ASCII FQDN"):
+        WebauthnService(rp_id="👍kanban.example", expected_origin=ORIGIN)
+
+    factory = RLSSessionFactory(pg_worker_db)
+    rate_limiter = PgRateLimiter(pg_worker_db)
+    ws_id, p_id, _ = await _setup_test_admin(
+        factory, key_material, username="pk_rl_user", password="Password123!"
+    )
+    app, _ = _create_app(factory, key_material, rate_limiter, webauthn_settings)
+    transport = httpx.ASGITransport(app=app)
+    auth = SoftAuthenticator()
+
+    # Guard tests for missing session_factory / session_service
+    dummy_app = FastAPI()
+    req_no_factory = Request(
+        {"type": "http", "app": dummy_app, "headers": [], "client": ("127.0.0.1", 1234)}
+    )
+    with pytest.raises(RuntimeError, match="Session factory is not configured"):
+        await route_login_options(req_no_factory)
+    with pytest.raises(RuntimeError, match="Session factory is not configured"):
+        await route_login_verify(req_no_factory)
+    dummy_app.state.session_factory = factory
+    with pytest.raises(RuntimeError, match="Session service is not configured"):
+        await route_login_verify(req_no_factory)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Enroll passkey
+        pre_token, _ = await _get_pre_session_csrf(client)
+        login_res = await client.post(
+            "/api/v1/auth/local/login",
+            headers={CSRF_HEADER_NAME: pre_token},
+            json={"username": "pk_rl_user", "password": "Password123!"},
+        )
+        _sync_cookies(client, login_res)
+        csrf = login_res.json()["csrf_token"]
+        reg_opts = (
+            await client.post(
+                "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
+            )
+        ).json()
+        reg_cred = auth.create_credential(reg_opts, origin=ORIGIN, uv=True, up=True)
+        reg_res = await client.post(
+            "/api/v1/auth/webauthn/register/verify",
+            headers={CSRF_HEADER_NAME: csrf},
+            json={"credential": reg_cred},
+        )
+        _sync_cookies(client, reg_res)
+        logout_res = await client.post(
+            "/api/v1/auth/logout",
+            headers={CSRF_HEADER_NAME: reg_res.json()["csrf_token"]},
+        )
+        _sync_cookies(client, logout_res)
+        unauth_csrf = logout_res.headers["X-CSRF-Token"]
+
+        # Exhaust AUTH_LOGIN_ACCOUNT for this principal
+        opts = (
+            await client.post(
+                "/api/v1/auth/webauthn/login/options",
+                headers={CSRF_HEADER_NAME: unauth_csrf},
+            )
+        ).json()
+        acct_key = make_key(
+            AUTH_LOGIN_ACCOUNT, str(p_id), session_hmac_key=key_material.session_hmac_key
+        )
+        for _ in range(AUTH_LOGIN_ACCOUNT.limit):
+            await rate_limiter.hit(AUTH_LOGIN_ACCOUNT, acct_key)
+
+        assertion = auth.get_assertion(opts, origin=ORIGIN, uv=True, up=True, sign_count=1)
+        rl_acct_res = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": assertion},
+        )
+        assert rl_acct_res.status_code == 429
+        assert rl_acct_res.json()["code"] == "RATE_LIMITED"
+        assert "Retry-After" in rl_acct_res.headers
+
+        # Exhaust AUTH_LOGIN_IP
+        ip_key = make_key(
+            AUTH_LOGIN_IP, "127.0.0.1", session_hmac_key=key_material.session_hmac_key
+        )
+        for _ in range(AUTH_LOGIN_IP.limit):
+            await rate_limiter.hit(AUTH_LOGIN_IP, ip_key)
+
+        rl_ip_opts = await client.post(
+            "/api/v1/auth/webauthn/login/options",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+        )
+        assert rl_ip_opts.status_code == 429
+        assert rl_ip_opts.json()["code"] == "RATE_LIMITED"
+
+        rl_ip_verify = await client.post(
+            "/api/v1/auth/webauthn/login/verify",
+            headers={CSRF_HEADER_NAME: unauth_csrf},
+            json={"credential": assertion},
+        )
+        assert rl_ip_verify.status_code == 429
+        assert rl_ip_verify.json()["code"] == "RATE_LIMITED"

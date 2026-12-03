@@ -600,6 +600,27 @@
   opacity: 0.85;
 }
 
+.auth-passkey-section {
+  margin-bottom: var(--space-4, 16px);
+}
+
+.auth-passkey-button {
+  border-color: var(--accent-primary, #2563eb);
+}
+
+.auth-passkey-button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.auth-passkey-divider {
+  margin: var(--space-4, 16px) 0 0 0;
+}
+
+.auth-passkey-section + .auth-section {
+  margin-top: var(--space-4, 16px);
+}
+
 @media (max-width: 767px), (pointer: coarse) {
   .auth-input {
     font-size: 16px;

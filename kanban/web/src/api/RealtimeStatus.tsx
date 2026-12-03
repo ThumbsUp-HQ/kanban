@@ -9,6 +9,29 @@ import './RealtimeStatus.css';
 
 export type RealtimeState = 'connecting' | 'open' | 'reconnecting' | 'sse-fallback' | 'closed';
 
+const DISMISS_SSE_FALLBACK_KEY = 'kb_dismiss_sse_fallback_notice';
+
+function isSseFallbackDismissed(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.sessionStorage.getItem(DISMISS_SSE_FALLBACK_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function persistSseFallbackDismissed(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined') {
+      window.sessionStorage.setItem(DISMISS_SSE_FALLBACK_KEY, '1');
+    }
+  } catch {
+    // Ignore restricted sessionStorage errors
+  }
+}
+
 type AnnounceListener = (message: string) => void;
 const announceListeners = new Set<AnnounceListener>();
 
@@ -45,15 +68,13 @@ function ReconnectingChip() {
   );
 }
 
-const STATIC_TEXT: Partial<Record<RealtimeState, string>> = {
-  'sse-fallback': 'Live updates via fallback channel',
-  closed: 'Offline - changes will sync when reconnected',
-};
-
 export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
   const liveState = useRealtimeLiveState();
   const state = propState ?? liveState;
   const [announcement, setAnnouncement] = useState('');
+  const [fallbackDismissed, setFallbackDismissed] = useState<boolean>(() =>
+    isSseFallbackDismissed(),
+  );
 
   useEffect(() => {
     const listener: AnnounceListener = (message) => {
@@ -65,7 +86,10 @@ export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
     };
   }, []);
 
-  const staticText = STATIC_TEXT[state];
+  const handleDismissFallback = (): void => {
+    persistSseFallbackDismissed();
+    setFallbackDismissed(true);
+  };
 
   return (
     <>
@@ -73,9 +97,30 @@ export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
         {announcement}
       </div>
       {state === 'reconnecting' && <ReconnectingChip />}
-      {staticText !== undefined && (
+      {state === 'sse-fallback' && !fallbackDismissed && (
         <div className="realtime-status-chip" {...CHIP_ATTRS} data-state={state}>
-          {staticText}
+          <span>Live updates via fallback channel</span>
+          <button
+            type="button"
+            className="realtime-status-dismiss"
+            aria-label="Dismiss fallback channel notice"
+            data-testid="dismiss-sse-fallback-btn"
+            onClick={handleDismissFallback}
+          >
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path
+                d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+      )}
+      {state === 'closed' && (
+        <div className="realtime-status-chip" {...CHIP_ATTRS} data-state={state}>
+          Offline - changes will sync when reconnected
         </div>
       )}
     </>

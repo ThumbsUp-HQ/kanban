@@ -1,4 +1,4 @@
-import React, { useState, type JSX } from 'react';
+import React, { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import type { MfaMethod, FormattedError } from './authApi';
 import {
   getWebauthnAssertionOptions,
@@ -11,6 +11,9 @@ import {
   base64urlToBuffer,
   serializeAssertionCredential,
   isWebAuthnSupported,
+  isPasskeyPreferred,
+  setPasskeyPreferred,
+  isWebAuthnCancelError,
 } from './webauthn';
 import './auth.css';
 
@@ -64,9 +67,12 @@ export function SecondFactorStep({
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const verifyingRef = useRef(false);
+  const autoPasskeyAttemptedRef = useRef(false);
 
-  const handleAssertion = async () => {
-    if (isVerifying) return;
+  const handleAssertion = useCallback(async () => {
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
     setIsVerifying(true);
 
     try {
@@ -102,8 +108,12 @@ export function SecondFactorStep({
         credential: serialized,
       });
 
+      setPasskeyPreferred();
       onSuccess();
     } catch (err: unknown) {
+      if (isWebAuthnCancelError(err)) {
+        return;
+      }
       const formatted = formatAuthError(err);
       if (formatted.code === 'CHALLENGE_EXPIRED') {
         onSessionExpired();
@@ -114,9 +124,23 @@ export function SecondFactorStep({
         });
       }
     } finally {
+      verifyingRef.current = false;
       setIsVerifying(false);
     }
-  };
+  }, [challengeId, onError, onSessionExpired, onSuccess]);
+
+  useEffect(() => {
+    if (
+      autoPasskeyAttemptedRef.current ||
+      selectedMethod !== 'webauthn' ||
+      !supportsWebAuthn ||
+      !isPasskeyPreferred()
+    ) {
+      return;
+    }
+    autoPasskeyAttemptedRef.current = true;
+    void handleAssertion();
+  }, [selectedMethod, supportsWebAuthn, handleAssertion]);
 
   const submitTotp = async (codeStr: string) => {
     if (isVerifying) return;

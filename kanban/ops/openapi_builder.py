@@ -52,6 +52,7 @@ PUBLIC_PREFIXES: tuple[str, ...] = (
     "/api/v1/auth/ldap/",
     "/api/v1/auth/oidc/",
     "/api/v1/auth/webauthn/authenticate/",
+    "/api/v1/auth/webauthn/login/",
 )
 
 

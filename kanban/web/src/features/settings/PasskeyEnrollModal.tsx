@@ -8,6 +8,7 @@ import { ApiProblem } from '../../api/problem';
 import {
   prepareCreationOptions,
   serializeRegistrationCredential,
+  setPasskeyPreferred,
 } from '../auth/webauthn';
 import {
   fetchWebauthnRegistrationOptions,
@@ -91,6 +92,7 @@ export function PasskeyEnrollModal({
         nickname: nickname.trim(),
         credential: serialized,
       });
+      setPasskeyPreferred();
 
       void queryClient.invalidateQueries({ queryKey: ['myPasskeys'] });
       void queryClient.invalidateQueries({ queryKey: ['myMfaStatus'] });

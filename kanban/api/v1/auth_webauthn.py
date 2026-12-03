@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-import uuid  # noqa: TC003  # Required at runtime by FastAPI path parameter reflection
+import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
@@ -19,15 +19,18 @@ from webauthn.helpers import bytes_to_base64url
 from database.session import RLSContext
 from kanban.api.deps import PrincipalContext, get_principal  # Required at runtime
 from kanban.api.problems import ProblemException
+from kanban.api.request_id import format_log_actor, set_log_user
 from kanban.api.v1.auth_mfa import _get_auth_pepper
 from kanban.auth.mfa.policy import require_aal2
 from kanban.auth.mfa.recovery import RecoveryCodeService
 from kanban.auth.mfa.webauthn import WebauthnCloneDetectedError, WebauthnService
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
+    extract_session_cookie,
 )
-from kanban.security.ratelimit import AUTH_MFA_VERIFY
-from kanban.security.ratelimit.base import make_key
+from kanban.security.client_ip import resolve_client_ip
+from kanban.security.ratelimit import AUTH_LOGIN_ACCOUNT, AUTH_LOGIN_IP, AUTH_MFA_VERIFY
+from kanban.security.ratelimit.base import RateLimitPolicy, make_key
 from kanban.security.ratelimit.decorator import build_rate_limiter
 from kanban.settings import Settings
 
@@ -36,6 +39,7 @@ if TYPE_CHECKING:
 
     from database.session import RLSSessionFactory
     from kanban.auth.sessions.service import IssuedSession, SessionService
+    from kanban.security.keys import KeyMaterial
     from kanban.security.ratelimit.base import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -109,6 +113,41 @@ def _get_rate_limiter(request: Request) -> RateLimiter:
     built = build_rate_limiter(engine=engine)
     request.app.state.rate_limiter = built
     return built
+
+
+def _get_session_hmac_key(request: Request) -> bytes:
+    """Resolve session HMAC key from session_service or key_material."""
+    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+    if session_service is not None:
+        return session_service.session_hmac_key
+    key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+    if key_material is not None:
+        return key_material.session_hmac_key
+    return b"\x00" * 32
+
+
+async def _enforce_rate_limit(
+    request: Request,
+    policy: RateLimitPolicy,
+    identifier: str,
+) -> bytes:
+    """Hit sliding-window rate limiter and raise 429 ProblemException if exceeded."""
+    limiter = _get_rate_limiter(request)
+    limit_key = make_key(
+        policy,
+        identifier,
+        session_hmac_key=_get_session_hmac_key(request),
+    )
+    decision = await limiter.hit(policy, limit_key)
+    if not decision.allowed:
+        raise ProblemException(
+            code="RATE_LIMITED",
+            status=429,
+            title="Rate Limit Exceeded",
+            detail=f"Rate limit exceeded for policy '{policy.name}'",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+    return limit_key
 
 
 def _build_elevated_response(
@@ -221,6 +260,14 @@ async def _parse_credential_payload(
     request: Request,
 ) -> tuple[str | None, dict[str, Any]]:
     """Parse and validate incoming verify request JSON body."""
+    nickname, credential_payload, _ = await _parse_credential_body(request)
+    return nickname, credential_payload
+
+
+async def _parse_credential_body(
+    request: Request,
+) -> tuple[str | None, dict[str, Any], bool]:
+    """Parse and validate incoming verify request JSON body including remember_me."""
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
@@ -250,6 +297,15 @@ async def _parse_credential_payload(
             detail="Credential nickname must not exceed 64 characters.",
         )
 
+    raw_remember = body.get("remember_me", True)
+    if not isinstance(raw_remember, bool):
+        raise ProblemException(
+            code="VALIDATION_ERROR",
+            status=422,
+            title="Validation Error",
+            detail="remember_me must be a boolean.",
+        )
+
     credential_payload = body.get("credential", body)
     if not isinstance(credential_payload, dict):
         raise ProblemException(
@@ -259,7 +315,7 @@ async def _parse_credential_payload(
             detail="Credential payload must be a JSON object.",
         )
 
-    return nickname, credential_payload
+    return nickname, credential_payload, raw_remember
 
 
 # --- Registration Options ---
@@ -586,6 +642,119 @@ async def authenticate_verify(
 
 
 authenticate_verify.allow_mfa_pending = True  # type: ignore[attr-defined]
+
+
+# --- Discoverable 1st-Factor Passkey Login ---
+
+
+@router.post("/login/options")
+async def login_options(request: Request) -> JSONResponse:
+    """Generate unauthenticated discoverable Passkey authentication options."""
+    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        msg = "Session factory is not configured on app.state.session_factory"
+        raise RuntimeError(msg)
+
+    client_ip = resolve_client_ip(request.scope)
+    await _enforce_rate_limit(request, AUTH_LOGIN_IP, client_ip)
+
+    service = _get_webauthn_service(request)
+    anon_ctx = RLSContext(
+        principal_id=uuid.UUID(int=0),
+        workspace_id=uuid.UUID(int=0),
+        token_scopes=("auth",),
+        aal_level=1,
+    )
+
+    async with session_factory.session(anon_ctx) as session:
+        options = await service.login_options(session)
+
+    return JSONResponse(content=options)
+
+
+@router.post("/login/verify")
+async def login_verify(request: Request) -> JSONResponse:
+    """Verify unauthenticated discoverable Passkey assertion and establish full AAL2 session."""
+    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        msg = "Session factory is not configured on app.state.session_factory"
+        raise RuntimeError(msg)
+
+    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+    if session_service is None:
+        msg = "Session service is not configured on app.state.session_service"
+        raise RuntimeError(msg)
+
+    client_ip = resolve_client_ip(request.scope)
+    await _enforce_rate_limit(request, AUTH_LOGIN_IP, client_ip)
+
+    _, credential_payload, remember_me = await _parse_credential_body(request)
+    service = _get_webauthn_service(request)
+    existing_cookie = extract_session_cookie(request.headers.get("cookie"))
+    limiter = _get_rate_limiter(request)
+
+    account_limit_key: bytes | None = None
+
+    async def _check_account_limit(principal_id: uuid.UUID) -> None:
+        nonlocal account_limit_key
+        account_limit_key = await _enforce_rate_limit(
+            request, AUTH_LOGIN_ACCOUNT, str(principal_id)
+        )
+
+    anon_ctx = RLSContext(
+        principal_id=uuid.UUID(int=0),
+        workspace_id=uuid.UUID(int=0),
+        token_scopes=("auth",),
+        aal_level=1,
+    )
+
+    clone_detected = False
+    cred_id_str: str | None = None
+    issued: IssuedSession | None = None
+
+    async with session_factory.session(anon_ctx) as session:
+        try:
+            cred_record, workspace_id = await service.verify_login(
+                session,
+                credential_payload=credential_payload,
+                on_principal_resolved=_check_account_limit,
+            )
+            cred_id_str = str(cred_record.id)
+            if account_limit_key is not None:
+                await limiter.reset(AUTH_LOGIN_ACCOUNT, account_limit_key)
+            issued = await session_service.create_after_login(
+                session,
+                principal_id=cred_record.principal_id,
+                workspace_id=workspace_id,
+                auth_card_id=None,
+                aal_level=AAL2_ELEVATED_LEVEL,
+                mfa_pending=False,
+                existing_cookie=existing_cookie,
+                remember_me=remember_me,
+            )
+            set_log_user(format_log_actor(cred_record.principal_id, mfa_pending=False))
+        except WebauthnCloneDetectedError:
+            clone_detected = True
+
+    if clone_detected:
+        raise ProblemException(
+            code="MFA_INVALID",
+            status=401,
+            title="MFA Invalid",
+            detail="WebAuthn verification failed.",
+        )
+
+    return _build_elevated_response(
+        issued,
+        issued.session_id if issued is not None else None,
+        extra_data={
+            "authenticated": True,
+            "status": "authenticated",
+            "mfa_pending": False,
+            **({"credential_id": cred_id_str} if cred_id_str else {}),
+        },
+        request=request,
+    )
 
 
 # --- Credential Management ---

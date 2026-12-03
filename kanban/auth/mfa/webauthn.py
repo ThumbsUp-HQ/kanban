@@ -35,11 +35,14 @@ from kanban.api.problems import ProblemException
 from kanban.services.activity import ActivityEventType, record_activity
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 MAX_NICKNAME_LENGTH: Final[int] = 64
+LOGIN_CHALLENGE_TTL_SECONDS: Final[int] = 180
 
 
 class WebauthnCloneDetectedError(Exception):
@@ -185,6 +188,9 @@ class WebauthnService:
     ) -> None:
         """Initialize WebAuthn service with RP identifier, name, and origin."""
         self.rp_id = rp_id.strip().lower()
+        if not self.rp_id or not self.rp_id.isascii():
+            msg = "WebAuthn rp_id must be a non-empty strict ASCII FQDN"
+            raise ValueError(msg)
         self.rp_name = rp_name
         self.expected_origin = expected_origin.rstrip("/")
 
@@ -424,6 +430,285 @@ class WebauthnService:
 
         return json.loads(options_to_json(options))  # type: ignore[no-any-return]
 
+    async def _record_clone_regression(  # noqa: PLR0913
+        self,
+        session: AsyncSession,
+        *,
+        cred_id_bytes: bytes,
+        cred_uuid: object,
+        principal_id: uuid.UUID,
+        new_sign_count: int,
+        stored_sign_count: int,
+        workspace_id: uuid.UUID | None,
+        resolve_principal_ws: bool,
+    ) -> None:
+        """Mark credential as suspect clone, record activity, and raise."""
+        logger.info(
+            "WebAuthn signature counter regression detected: new=%d <= stored=%d",
+            new_sign_count,
+            stored_sign_count,
+        )
+        await session.execute(
+            text("SELECT kb_auth.webauthn_mark_clone(:cred_id)"),
+            {"cred_id": cred_id_bytes},
+        )
+        audit_ws_id = workspace_id
+        if audit_ws_id is None and resolve_principal_ws:
+            p_info_res = await session.execute(
+                text("SELECT workspace_id FROM kb_auth.passkey_login_principal_info(:p_id)"),
+                {"p_id": principal_id},
+            )
+            p_info = p_info_res.mappings().first()
+            if p_info is not None:
+                audit_ws_id = p_info["workspace_id"]
+        if audit_ws_id is not None:
+            try:
+                await record_activity(
+                    session,
+                    workspace_id=audit_ws_id,
+                    actor_principal_id=principal_id,
+                    event_type=ActivityEventType.WEBAUTHN_SIGN_COUNT_REGRESSION,
+                    payload={
+                        "credential_id": str(cred_uuid),
+                        "new_sign_count": new_sign_count,
+                        "stored_sign_count": stored_sign_count,
+                    },
+                )
+            except Exception:
+                logger.debug(
+                    "Failed to record WEBAUTHN_SIGN_COUNT_REGRESSION activity",
+                    exc_info=True,
+                )
+        raise WebauthnCloneDetectedError
+
+    async def _resolve_active_principal_workspace(
+        self,
+        session: AsyncSession,
+        principal_id: uuid.UUID,
+    ) -> uuid.UUID:
+        """Verify principal exists, is a human USER, and has ACTIVE status."""
+        p_res = await session.execute(
+            text("SELECT * FROM kb_auth.passkey_login_principal_info(:p_id)"),
+            {"p_id": principal_id},
+        )
+        p_row = p_res.mappings().first()
+        if p_row is None:
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+        if p_row["principal_type"] != "USER" or p_row["status"] != "ACTIVE":
+            logger.warning(
+                "Discoverable Passkey login rejected: inactive or non-user principal %s",
+                principal_id,
+            )
+            raise ProblemException(
+                code="ACCOUNT_DISABLED",
+                status=403,
+                title="Account Disabled",
+                detail="Account is disabled",
+            )
+        return uuid.UUID(str(p_row["workspace_id"]))
+
+    async def _verify_credential_assertion(  # noqa: PLR0913
+        self,
+        session: AsyncSession,
+        *,
+        challenge_bytes: bytes,
+        credential_payload: dict[str, Any],
+        expected_principal_id: uuid.UUID | None,
+        require_user_verification: bool,
+        workspace_id: uuid.UUID | None,
+        check_principal_active: bool = False,
+        on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
+    ) -> tuple[WebauthnCredentialRecord, int, uuid.UUID | None]:
+        """Verify WebAuthn assertion against stored credential, sign count, and principal."""
+        cred_id_bytes = _resolve_credential_id(credential_payload)
+
+        cred_res = await session.execute(
+            text("SELECT * FROM kb_auth.webauthn_credential_get(:cred_id)"),
+            {"cred_id": cred_id_bytes},
+        )
+        cred_row = cred_res.mappings().first()
+        if cred_row is None or (
+            expected_principal_id is not None and cred_row["principal_id"] != expected_principal_id
+        ):
+            logger.info("WebAuthn credential not found or principal mismatch")
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+
+        if cred_row["suspect_clone_at"] is not None:
+            logger.info("WebAuthn credential is flagged as suspect clone")
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+
+        principal_id: uuid.UUID = cred_row["principal_id"]
+        if on_principal_resolved is not None:
+            await on_principal_resolved(principal_id)
+
+        stored_sign_count = int(cred_row["sign_count"])
+
+        try:
+            verified = verify_authentication_response(
+                credential=credential_payload,
+                expected_challenge=challenge_bytes,
+                expected_rp_id=self.rp_id,
+                expected_origin=self.expected_origin,
+                credential_public_key=cred_row["public_key"],
+                credential_current_sign_count=0,
+                require_user_verification=require_user_verification,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.info(
+                "WebAuthn verify_authentication_response failed: %s",
+                type(exc).__name__,
+            )
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            ) from None
+
+        if require_user_verification and not getattr(verified, "user_verified", False):
+            logger.info("WebAuthn assertion missing required user verification flag")
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+
+        new_sign_count = verified.new_sign_count
+        if (new_sign_count != 0 or stored_sign_count != 0) and new_sign_count <= stored_sign_count:
+            await self._record_clone_regression(
+                session,
+                cred_id_bytes=cred_id_bytes,
+                cred_uuid=cred_row["id"],
+                principal_id=principal_id,
+                new_sign_count=new_sign_count,
+                stored_sign_count=stored_sign_count,
+                workspace_id=workspace_id,
+                resolve_principal_ws=check_principal_active,
+            )
+
+        effective_workspace_id = (
+            await self._resolve_active_principal_workspace(session, principal_id)
+            if check_principal_active
+            else workspace_id
+        )
+
+        # Update monotonic sign counter
+        await session.execute(
+            text("SELECT kb_auth.webauthn_update_sign_count(:cred_id, :new_sign_count)"),
+            {
+                "cred_id": cred_id_bytes,
+                "new_sign_count": new_sign_count,
+            },
+        )
+
+        if effective_workspace_id is not None:
+            try:
+                await record_activity(
+                    session,
+                    workspace_id=effective_workspace_id,
+                    actor_principal_id=principal_id,
+                    event_type=ActivityEventType.WEBAUTHN_VERIFIED,
+                    payload={"credential_id": str(cred_row["id"])},
+                )
+            except Exception:
+                logger.debug("Failed to record WEBAUTHN_VERIFIED activity", exc_info=True)
+
+        record = WebauthnCredentialRecord(
+            id=cred_row["id"],
+            principal_id=principal_id,
+            credential_id=cred_row["credential_id"],
+            public_key=cred_row["public_key"],
+            sign_count=new_sign_count,
+            aaguid=cred_row["aaguid"],
+            transports=list(cred_row["transports"] or []),
+            nickname=cred_row["nickname"],
+            suspect_clone_at=cred_row["suspect_clone_at"],
+            created_at=cred_row["created_at"],
+            last_used_at=datetime.now(tz=UTC),
+        )
+        return record, new_sign_count, effective_workspace_id
+
+    async def login_options(self, session: AsyncSession) -> dict[str, Any]:
+        """Generate discoverable 1st-factor authentication options with short-TTL challenge."""
+        challenge_bytes = secrets.token_bytes(32)
+
+        await session.execute(
+            text("SELECT kb_auth.passkey_login_challenge_create(:challenge, :ttl_seconds)"),
+            {
+                "challenge": challenge_bytes,
+                "ttl_seconds": LOGIN_CHALLENGE_TTL_SECONDS,
+            },
+        )
+
+        options = generate_authentication_options(
+            rp_id=self.rp_id,
+            challenge=challenge_bytes,
+            timeout=LOGIN_CHALLENGE_TTL_SECONDS * 1000,
+            allow_credentials=[],
+            user_verification=UserVerificationRequirement.REQUIRED,
+        )
+
+        return json.loads(options_to_json(options))  # type: ignore[no-any-return]
+
+    async def verify_login(
+        self,
+        session: AsyncSession,
+        *,
+        credential_payload: dict[str, Any],
+        on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
+    ) -> tuple[WebauthnCredentialRecord, uuid.UUID]:
+        """Verify 1st-factor discoverable Passkey assertion requiring UV=true and active user."""
+        resp_dict = credential_payload.get("response")
+        challenge_bytes = _extract_client_data(resp_dict, "webauthn.get")
+
+        consume_res = await session.execute(
+            text("SELECT kb_auth.passkey_login_challenge_consume(:challenge)"),
+            {"challenge": challenge_bytes},
+        )
+        if not consume_res.scalar_one():
+            logger.info("WebAuthn login challenge not found, expired, or already consumed")
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+
+        record, _, resolved_workspace_id = await self._verify_credential_assertion(
+            session,
+            challenge_bytes=challenge_bytes,
+            credential_payload=credential_payload,
+            expected_principal_id=None,
+            require_user_verification=True,
+            workspace_id=None,
+            check_principal_active=True,
+            on_principal_resolved=on_principal_resolved,
+        )
+        if resolved_workspace_id is None:  # pragma: no cover - guarded by check_principal_active
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+        return record, resolved_workspace_id
+
     async def verify_authentication(
         self,
         session: AsyncSession,
@@ -458,121 +743,14 @@ class WebauthnService:
                 detail="WebAuthn verification failed.",
             )
 
-        cred_id_bytes = _resolve_credential_id(credential_payload)
-
-        cred_res = await session.execute(
-            text("SELECT * FROM kb_auth.webauthn_credential_get(:cred_id)"),
-            {"cred_id": cred_id_bytes},
-        )
-        cred_row = cred_res.mappings().first()
-        if cred_row is None or cred_row["principal_id"] != principal_id:
-            logger.info("WebAuthn credential not found or principal mismatch")
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="MFA Invalid",
-                detail="WebAuthn verification failed.",
-            )
-
-        if cred_row["suspect_clone_at"] is not None:
-            logger.info("WebAuthn credential is flagged as suspect clone")
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="MFA Invalid",
-                detail="WebAuthn verification failed.",
-            )
-
-        stored_sign_count = int(cred_row["sign_count"])
-
-        try:
-            verified = verify_authentication_response(
-                credential=credential_payload,
-                expected_challenge=challenge_bytes,
-                expected_rp_id=self.rp_id,
-                expected_origin=self.expected_origin,
-                credential_public_key=cred_row["public_key"],
-                credential_current_sign_count=0,
-                require_user_verification=False,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.info(
-                "WebAuthn verify_authentication_response failed: %s",
-                type(exc).__name__,
-            )
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="MFA Invalid",
-                detail="WebAuthn verification failed.",
-            ) from None
-
-        new_sign_count = verified.new_sign_count
-
-        # Clone detection: if (new_sign_count != 0 or stored != 0) and new_sign_count <= stored
-        if (new_sign_count != 0 or stored_sign_count != 0) and new_sign_count <= stored_sign_count:
-            logger.info(
-                "WebAuthn signature counter regression detected: new=%d <= stored=%d",
-                new_sign_count,
-                stored_sign_count,
-            )
-            await session.execute(
-                text("SELECT kb_auth.webauthn_mark_clone(:cred_id)"),
-                {"cred_id": cred_id_bytes},
-            )
-            if workspace_id is not None:
-                try:
-                    await record_activity(
-                        session,
-                        workspace_id=workspace_id,
-                        actor_principal_id=principal_id,
-                        event_type=ActivityEventType.WEBAUTHN_SIGN_COUNT_REGRESSION,
-                        payload={
-                            "credential_id": str(cred_row["id"]),
-                            "new_sign_count": new_sign_count,
-                            "stored_sign_count": stored_sign_count,
-                        },
-                    )
-                except Exception:
-                    logger.debug(
-                        "Failed to record WEBAUTHN_SIGN_COUNT_REGRESSION activity",
-                        exc_info=True,
-                    )
-            raise WebauthnCloneDetectedError
-
-        # Update monotonic sign counter
-        await session.execute(
-            text("SELECT kb_auth.webauthn_update_sign_count(:cred_id, :new_sign_count)"),
-            {
-                "cred_id": cred_id_bytes,
-                "new_sign_count": new_sign_count,
-            },
-        )
-
-        if workspace_id is not None:
-            try:
-                await record_activity(
-                    session,
-                    workspace_id=workspace_id,
-                    actor_principal_id=principal_id,
-                    event_type=ActivityEventType.WEBAUTHN_VERIFIED,
-                    payload={"credential_id": str(cred_row["id"])},
-                )
-            except Exception:
-                logger.debug("Failed to record WEBAUTHN_VERIFIED activity", exc_info=True)
-
-        record = WebauthnCredentialRecord(
-            id=cred_row["id"],
-            principal_id=cred_row["principal_id"],
-            credential_id=cred_row["credential_id"],
-            public_key=cred_row["public_key"],
-            sign_count=new_sign_count,
-            aaguid=cred_row["aaguid"],
-            transports=list(cred_row["transports"] or []),
-            nickname=cred_row["nickname"],
-            suspect_clone_at=cred_row["suspect_clone_at"],
-            created_at=cred_row["created_at"],
-            last_used_at=datetime.now(tz=UTC),
+        record, new_sign_count, _ = await self._verify_credential_assertion(
+            session,
+            challenge_bytes=challenge_bytes,
+            credential_payload=credential_payload,
+            expected_principal_id=principal_id,
+            require_user_verification=False,
+            workspace_id=workspace_id,
+            check_principal_active=False,
         )
         return record, new_sign_count
 

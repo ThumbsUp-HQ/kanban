@@ -45,6 +45,7 @@ describe('LoginPage (KB-P3-35)', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it('renders 3 top buttons in API order, Primary badge only on first, and Local Admin only in disclosure (Mandatory Test Case 1)', async () => {
@@ -822,5 +823,219 @@ describe('LoginPage (KB-P3-35)', () => {
     expect(pressTab(localPanel)).toBe(localPwd);
     const afterLocalPwd = pressTab(localPanel);
     expect(afterLocalPwd?.textContent.trim()).toBe('Show');
+  });
+
+  describe('Discoverable Passkey 1st-factor login & auto-trigger (KAN-600)', () => {
+    const setupWebAuthnGlobals = (getImpl: ReturnType<typeof vi.fn>) => {
+      Object.defineProperty(window, 'isSecureContext', {
+        writable: true,
+        configurable: true,
+        value: true,
+      });
+      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
+      Object.defineProperty(navigator, 'credentials', {
+        writable: true,
+        configurable: true,
+        value: { create: vi.fn(), get: getImpl },
+      });
+    };
+
+    const mockAssertionCred = {
+      id: 'cred-1st-factor',
+      rawId: new Uint8Array([1, 2, 3]).buffer,
+      type: 'public-key',
+      response: {
+        clientDataJSON: new Uint8Array([4, 5]).buffer,
+        authenticatorData: new Uint8Array([6, 7]).buffer,
+        signature: new Uint8Array([8, 9]).buffer,
+        userHandle: null,
+      },
+    } as unknown as PublicKeyCredential;
+
+    it('renders Sign in with Passkey and allows manual 1st-factor login setting kb_passkey_preferred', async () => {
+      const getSpy = vi.fn().mockResolvedValue(mockAssertionCred);
+      setupWebAuthnGlobals(getSpy);
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+      const optsSpy = vi.spyOn(authApi, 'getWebauthnLoginOptions').mockResolvedValue({
+        challenge: 'Y2hhbGxlbmdl',
+        rpId: 'localhost',
+        allowCredentials: [],
+        userVerification: 'required',
+      });
+      const verifySpy = vi.spyOn(authApi, 'verifyWebauthnLogin').mockResolvedValue({
+        verified: true,
+        authenticated: true,
+        status: 'authenticated',
+        aal_level: 2,
+        mfa_pending: false,
+        session_id: 'sess-pk-1',
+        csrf_token: 'csrf-pk-1',
+      });
+
+      const onNavigate = vi.fn();
+      render(<LoginPage initialNext="/projects/KAN/issues" onNavigate={onNavigate} />);
+
+      const passkeyBtn = await screen.findByTestId('passkey-signin-btn');
+      expect(passkeyBtn.textContent).toContain('Sign in with Passkey');
+      // Not preferred yet -> Use another sign-in method link not shown and no auto-trigger
+      expect(screen.queryByTestId('passkey-use-another-btn')).toBeNull();
+      expect(optsSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(passkeyBtn);
+
+      await waitFor(() => {
+        expect(optsSpy).toHaveBeenCalledTimes(1);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+        expect(verifySpy).toHaveBeenCalledTimes(1);
+        expect(window.localStorage.getItem('kb_passkey_preferred')).toBe('1');
+        expect(onNavigate).toHaveBeenCalledWith('/projects/KAN/issues');
+      });
+    });
+
+    it('auto-triggers Passkey ceremony once on mount when kb_passkey_preferred is 1', async () => {
+      window.localStorage.setItem('kb_passkey_preferred', '1');
+      const getSpy = vi.fn().mockResolvedValue(mockAssertionCred);
+      setupWebAuthnGlobals(getSpy);
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+      const optsSpy = vi.spyOn(authApi, 'getWebauthnLoginOptions').mockResolvedValue({
+        challenge: 'Y2hhbGxlbmdl',
+        rpId: 'localhost',
+        allowCredentials: [],
+        userVerification: 'required',
+      });
+      const verifySpy = vi.spyOn(authApi, 'verifyWebauthnLogin').mockResolvedValue({
+        verified: true,
+        authenticated: true,
+        status: 'authenticated',
+        aal_level: 2,
+        mfa_pending: false,
+        session_id: 'sess-pk-auto',
+        csrf_token: 'csrf-pk-auto',
+      });
+
+      const onNavigate = vi.fn();
+      render(<LoginPage initialNext="/" onNavigate={onNavigate} />);
+
+      await waitFor(() => {
+        expect(optsSpy).toHaveBeenCalledTimes(1);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+        expect(verifySpy).toHaveBeenCalledTimes(1);
+        expect(onNavigate).toHaveBeenCalledWith('/');
+      });
+    });
+
+    it.each(['NotAllowedError', 'AbortError'])(
+      'exits silently to login cards with zero error banner and zero retry on %s',
+      async (errName) => {
+        window.localStorage.setItem('kb_passkey_preferred', '1');
+        const getSpy = vi.fn().mockRejectedValue(new DOMException('Cancelled', errName));
+        setupWebAuthnGlobals(getSpy);
+        vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+        vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+        const optsSpy = vi.spyOn(authApi, 'getWebauthnLoginOptions').mockResolvedValue({
+          challenge: 'Y2hhbGxlbmdl',
+          rpId: 'localhost',
+          allowCredentials: [],
+          userVerification: 'required',
+        });
+
+        render(<LoginPage />);
+
+        await waitFor(() => {
+          expect(getSpy).toHaveBeenCalledTimes(1);
+          expect(screen.getByTestId('passkey-signin-btn')).toBeDefined();
+        });
+        expect(optsSpy).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.getByText('Okta SSO')).toBeDefined();
+        expect(screen.getByTestId('passkey-use-another-btn')).toBeDefined();
+      },
+    );
+
+    it.each(['?logged_out=1', '?no_auto_passkey=1'])(
+      'skips auto-trigger when %s query parameter is present',
+      async (query) => {
+        const origLocation = window.location;
+        Object.defineProperty(window, 'location', {
+          writable: true,
+          configurable: true,
+          value: { assign: vi.fn(), search: query, pathname: '/login' },
+        });
+        window.localStorage.setItem('kb_passkey_preferred', '1');
+        const getSpy = vi.fn().mockResolvedValue(mockAssertionCred);
+        setupWebAuthnGlobals(getSpy);
+        vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+        vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+        const optsSpy = vi.spyOn(authApi, 'getWebauthnLoginOptions').mockResolvedValue({
+          challenge: 'Y2hhbGxlbmdl',
+          rpId: 'localhost',
+          allowCredentials: [],
+          userVerification: 'required',
+        });
+
+        render(<LoginPage />);
+
+        await waitFor(() => {
+          expect(screen.getByTestId('passkey-signin-btn')).toBeDefined();
+        });
+        expect(optsSpy).not.toHaveBeenCalled();
+        expect(getSpy).not.toHaveBeenCalled();
+
+        // Clicking Use another sign-in method clears kb_passkey_preferred
+        fireEvent.click(screen.getByTestId('passkey-use-another-btn'));
+        expect(window.localStorage.getItem('kb_passkey_preferred')).toBeNull();
+        expect(screen.queryByTestId('passkey-use-another-btn')).toBeNull();
+
+        Object.defineProperty(window, 'location', {
+          writable: true,
+          configurable: true,
+          value: origLocation,
+        });
+      },
+    );
+
+    it('shows error banner on manual Passkey failure (null credential, MFA_INVALID, RATE_LIMITED)', async () => {
+      const getSpy = vi.fn().mockResolvedValue(null);
+      setupWebAuthnGlobals(getSpy);
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+      vi.spyOn(authApi, 'getWebauthnLoginOptions').mockResolvedValue({
+        challenge: 'Y2hhbGxlbmdl',
+        rpId: 'localhost',
+        allowCredentials: [],
+        userVerification: 'required',
+      });
+
+      render(<LoginPage />);
+      const passkeyBtn = await screen.findByTestId('passkey-signin-btn');
+
+      // 1. Null credential -> WEBAUTHN_FAILED banner
+      fireEvent.click(passkeyBtn);
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Passkey verification failed');
+      });
+
+      // 2. ApiProblem MFA_INVALID
+      getSpy.mockResolvedValueOnce(mockAssertionCred);
+      vi.spyOn(authApi, 'verifyWebauthnLogin').mockRejectedValueOnce(
+        new ApiProblem(401, { code: 'MFA_INVALID' }),
+      );
+      fireEvent.click(passkeyBtn);
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Passkey verification failed');
+      });
+
+      // 3. ApiProblem RATE_LIMITED
+      getSpy.mockResolvedValueOnce(mockAssertionCred);
+      vi.spyOn(authApi, 'verifyWebauthnLogin').mockRejectedValueOnce(
+        new ApiProblem(429, { code: 'RATE_LIMITED', retry_after: 30 }),
+      );
+      fireEvent.click(passkeyBtn);
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Too many attempts. Try again in 30 seconds.');
+      });
+    });
   });
 });

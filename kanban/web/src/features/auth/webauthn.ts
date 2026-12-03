@@ -208,3 +208,55 @@ export function isWebAuthnSupported(): boolean {
     typeof navigator.credentials.get === 'function'
   );
 }
+
+export const PASSKEY_PREFERRED_STORAGE_KEY = 'kb_passkey_preferred';
+
+/**
+ * Returns true if this browser has previously enrolled or signed in with a Passkey.
+ */
+export function isPasskeyPreferred(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(PASSKEY_PREFERRED_STORAGE_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Persists browser Passkey preference so future sign-ins can auto-prompt once.
+ */
+export function setPasskeyPreferred(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      window.localStorage.setItem(PASSKEY_PREFERRED_STORAGE_KEY, '1');
+    }
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+/**
+ * Clears browser Passkey auto-prompt preference when user chooses another sign-in method.
+ */
+export function clearPasskeyPreferred(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      window.localStorage.removeItem(PASSKEY_PREFERRED_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+/**
+ * Returns true when WebAuthn ceremony was cancelled or aborted by the user/OS prompt.
+ */
+export function isWebAuthnCancelError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null && 'name' in err) {
+    return err.name === 'NotAllowedError' || err.name === 'AbortError';
+  }
+  return false;
+}
