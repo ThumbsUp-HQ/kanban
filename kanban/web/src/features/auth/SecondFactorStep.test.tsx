@@ -9,6 +9,7 @@ import { ApiProblem } from '../../api/problem';
 describe('SecondFactorStep (KB-P3-35)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
     Object.defineProperty(window, 'isSecureContext', {
       value: true,
       configurable: true,
@@ -225,6 +226,7 @@ describe('SecondFactorStep (KB-P3-35)', () => {
     await waitFor(() => {
       expect(mockGetOptions).toHaveBeenCalledWith({ challenge_id: 'chall-passkey' });
       expect(mockVerifyAssertion).toHaveBeenCalledTimes(1);
+      expect(window.localStorage.getItem('kb_passkey_preferred')).toBe('1');
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
   });
@@ -865,5 +867,108 @@ describe('SecondFactorStep (KB-P3-35)', () => {
       }
       expect(tabRecovery?.getAttribute('aria-selected')).toBe('true');
     });
+  });
+
+  describe('Passkey auto-trigger & cancel ergonomics (KAN-600)', () => {
+    it('auto-triggers Passkey once on mount when kb_passkey_preferred is 1 and succeeds', async () => {
+      window.localStorage.setItem('kb_passkey_preferred', '1');
+      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
+
+      const mockGetOptions = vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
+        options: {
+          challenge: 'dGVzdC1jaGFsbGVuZ2U',
+          rpId: 'localhost',
+          userVerification: 'required',
+        },
+      });
+      const mockVerify = vi.spyOn(authApi, 'verifyWebauthnAssertion').mockResolvedValue({
+        status: 'authenticated',
+      });
+      const mockCred = {
+        id: 'cred-auto',
+        rawId: new Uint8Array([1, 2]).buffer,
+        type: 'public-key',
+        response: {
+          clientDataJSON: new Uint8Array([3, 4]).buffer,
+          authenticatorData: new Uint8Array([5, 6]).buffer,
+          signature: new Uint8Array([7, 8]).buffer,
+          userHandle: null,
+        },
+      } as unknown as PublicKeyCredential;
+      const getSpy = vi.fn().mockResolvedValue(mockCred);
+      Object.defineProperty(navigator, 'credentials', {
+        writable: true,
+        configurable: true,
+        value: { create: vi.fn(), get: getSpy },
+      });
+
+      const onSuccess = vi.fn();
+      const onError = vi.fn();
+
+      render(
+        <SecondFactorStep
+          challengeId="chall-auto"
+          methods={['webauthn', 'totp']}
+          onSuccess={onSuccess}
+          onError={onError}
+          onSessionExpired={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockGetOptions).toHaveBeenCalledTimes(1);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+        expect(mockVerify).toHaveBeenCalledTimes(1);
+        expect(onSuccess).toHaveBeenCalledTimes(1);
+      });
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it.each(['NotAllowedError', 'AbortError'])(
+      'exits silently without error or retry loop when %s is thrown',
+      async (errName) => {
+        window.localStorage.setItem('kb_passkey_preferred', '1');
+        (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
+
+        const mockGetOptions = vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
+          options: {
+            challenge: 'dGVzdC1jaGFsbGVuZ2U',
+            rpId: 'localhost',
+            userVerification: 'required',
+          },
+        });
+        const getSpy = vi
+          .fn()
+          .mockRejectedValue(new DOMException('User cancelled', errName));
+        Object.defineProperty(navigator, 'credentials', {
+          writable: true,
+          configurable: true,
+          value: { create: vi.fn(), get: getSpy },
+        });
+
+        const onError = vi.fn();
+        const onSuccess = vi.fn();
+
+        render(
+          <SecondFactorStep
+            challengeId="chall-cancel-ergonomics"
+            methods={['webauthn', 'totp']}
+            onSuccess={onSuccess}
+            onError={onError}
+            onSessionExpired={vi.fn()}
+          />,
+        );
+
+        await waitFor(() => {
+          expect(getSpy).toHaveBeenCalledTimes(1);
+          expect(screen.getByRole('button', { name: /Use passkey/i })).toBeDefined();
+        });
+        expect(mockGetOptions).toHaveBeenCalledTimes(1);
+        expect(onError).not.toHaveBeenCalled();
+        expect(onSuccess).not.toHaveBeenCalled();
+        // Manual TOTP fallback remains accessible
+        expect(screen.getByTestId('use-totp-fallback-btn')).toBeDefined();
+      },
+    );
   });
 });

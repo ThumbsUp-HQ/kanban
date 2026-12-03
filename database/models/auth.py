@@ -348,8 +348,8 @@ class WebauthnChallenge(Base):
     __tablename__ = "webauthn_challenges"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("uuidv7()"))
-    session_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=True
     )
     purpose: Mapped[str] = mapped_column(Text, nullable=False)
     challenge: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)

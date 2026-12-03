@@ -300,6 +300,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
       expect(verifyCall?.credential.id).toBe('cred-mock-id');
       expect(onSuccess).toHaveBeenCalledWith('Passkey registered successfully.');
       expect(onClose).toHaveBeenCalled();
+      expect(window.localStorage.getItem('kb_passkey_preferred')).toBe('1');
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['myPasskeys'] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['myMfaStatus'] });
     });

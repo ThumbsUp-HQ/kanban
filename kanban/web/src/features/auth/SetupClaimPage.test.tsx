@@ -316,6 +316,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Step 3 of 3')).toBeDefined();
+      expect(window.localStorage.getItem('kb_passkey_preferred')).toBe('1');
     });
 
     // Test Copy All

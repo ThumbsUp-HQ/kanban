@@ -15,6 +15,7 @@ import {
   base64urlToBuffer,
   serializeRegistrationCredential,
   isWebAuthnSupported,
+  setPasskeyPreferred,
 } from './webauthn';
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
@@ -296,6 +297,7 @@ export function SetupClaimPage({
         enrollment_id: enrollmentId,
         credential: serialized,
       });
+      setPasskeyPreferred();
 
       setRecoveryCodes(res.recovery_codes);
       setCurrentStep(3);

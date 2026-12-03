@@ -1,8 +1,10 @@
-import React, { useEffect, useState, useRef, type JSX } from 'react';
+import React, { useCallback, useEffect, useState, useRef, type JSX } from 'react';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import {
   fetchAuthCards,
   fetchSessionInfo,
+  getWebauthnLoginOptions,
+  verifyWebauthnLogin,
   resolveSafeNext,
   formatAuthError,
   type AuthCard,
@@ -10,7 +12,17 @@ import {
   type FormattedError,
   type MfaMethod,
 } from './authApi';
+import {
+  clearPasskeyPreferred,
+  isPasskeyPreferred,
+  isWebAuthnCancelError,
+  isWebAuthnSupported,
+  prepareRequestOptions,
+  serializeAssertionCredential,
+  setPasskeyPreferred,
+} from './webauthn';
 import { apiFetch } from '../../api/client';
+import { ApiProblem } from '../../api/problem';
 import { AuthCardButton } from './AuthCardButton';
 import { LdapLoginForm } from './LdapLoginForm';
 import { LocalAdminDisclosure } from './LocalAdminDisclosure';
@@ -32,8 +44,14 @@ export function LoginPage({
   useDocumentTitle(formatDocumentTitle(['Login']));
   const [cards, setCards] = useState<AuthCard[]>(initialCards ?? []);
   const [loading, setLoading] = useState(!initialCards);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [expandedLdapSlug, setExpandedLdapSlug] = useState<string | null>(null);
   const [rememberMe, setRememberMe] = useState(true);
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
+  const [passkeyPreferred, setPasskeyPreferredState] = useState<boolean>(() => isPasskeyPreferred());
+  const supportsWebAuthn = isWebAuthnSupported();
+  const passkeyLoadingRef = useRef(false);
+  const autoPasskeyAttemptedRef = useRef(false);
 
   // MFA second-factor state
   const [mfaChallenge, setMfaChallenge] = useState<{
@@ -62,10 +80,17 @@ export function LoginPage({
 
   const alertRef = useRef<HTMLDivElement | null>(null);
 
-  // Resolve safe next parameter
+  // Resolve safe next parameter and passkey auto-prompt query flags
   const searchParams = new URLSearchParams(window.location.search);
   const rawNext = initialNext ?? searchParams.get('next') ?? '/';
   const safeNext = resolveSafeNext(rawNext);
+  const hasUrlError = Boolean(
+    (searchParams.get('error') ?? searchParams.get('error_description'))?.trim(),
+  );
+  const skipAutoPasskey =
+    searchParams.get('logged_out') === '1' ||
+    searchParams.get('no_auto_passkey') === '1' ||
+    hasUrlError;
 
   useEffect(() => {
     const isMounted = { current: true };
@@ -80,6 +105,10 @@ export function LoginPage({
         }
       } catch {
         // Session bootstrap error non-fatal; continue to card fetching
+      } finally {
+        if (isMounted.current) {
+          setSessionChecked(true);
+        }
       }
 
       if (initialCards) return;
@@ -111,13 +140,96 @@ export function LoginPage({
     }
   }, [error]);
 
-  const handleAuthSuccess = () => {
+  const handleAuthSuccess = useCallback(() => {
     if (onNavigate) {
       onNavigate(safeNext);
     } else {
       window.location.assign(safeNext);
     }
+  }, [onNavigate, safeNext]);
+
+  const handlePasskeyLogin = useCallback(async () => {
+    if (passkeyLoadingRef.current) return;
+    passkeyLoadingRef.current = true;
+    setPasskeyLoading(true);
+    setError(null);
+
+    try {
+      const options = await getWebauthnLoginOptions();
+      const requestOptions = prepareRequestOptions(options);
+      const credential = (await navigator.credentials.get({
+        publicKey: requestOptions,
+      })) as PublicKeyCredential | null;
+
+      if (!credential) {
+        throw new Error('WEBAUTHN_FAILED');
+      }
+
+      const serialized = serializeAssertionCredential(credential);
+      await verifyWebauthnLogin({
+        credential: serialized,
+        remember_me: rememberMe,
+      });
+
+      setPasskeyPreferred();
+      setPasskeyPreferredState(true);
+      handleAuthSuccess();
+    } catch (err: unknown) {
+      if (isWebAuthnCancelError(err)) {
+        return;
+      }
+      if (err instanceof ApiProblem) {
+        if (err.code === 'MFA_INVALID' || err.code === 'WEBAUTHN_FAILED') {
+          setError({
+            message: 'Passkey verification failed. Try again or use another sign-in method.',
+            code: err.code,
+          });
+        } else {
+          setError(formatAuthError(err));
+        }
+      } else {
+        setError({
+          message: 'Passkey verification failed. Try again or use another sign-in method.',
+          code: 'WEBAUTHN_FAILED',
+        });
+      }
+    } finally {
+      passkeyLoadingRef.current = false;
+      setPasskeyLoading(false);
+    }
+  }, [handleAuthSuccess, rememberMe]);
+
+  const handleUseAnotherMethod = () => {
+    clearPasskeyPreferred();
+    setPasskeyPreferredState(false);
+    setError(null);
   };
+
+  useEffect(() => {
+    if (
+      !sessionChecked ||
+      loading ||
+      mfaChallenge !== null ||
+      cards.length === 0 ||
+      !supportsWebAuthn ||
+      !passkeyPreferred ||
+      skipAutoPasskey ||
+      autoPasskeyAttemptedRef.current
+    ) {
+      return;
+    }
+    autoPasskeyAttemptedRef.current = true;
+    void handlePasskeyLogin();
+  }, [
+    sessionChecked,
+    loading,
+    mfaChallenge,
+    cards.length,
+    supportsWebAuthn,
+    passkeyPreferred,
+    skipAutoPasskey,
+    handlePasskeyLogin,
+  ]);
 
   const handleLoginResponse = (response: AuthLoginResponse) => {
     setError(null);
@@ -271,6 +383,53 @@ export function LoginPage({
                 content="Keeps your session active across browser restarts for up to 30 days (7 days idle). Uncheck on public or shared computers."
               />
             </div>
+
+            {supportsWebAuthn ? (
+              <div className="auth-section auth-passkey-section">
+                <button
+                  type="button"
+                  className="auth-card-button auth-passkey-button"
+                  data-testid="passkey-signin-btn"
+                  disabled={passkeyLoading}
+                  aria-busy={passkeyLoading}
+                  onClick={() => {
+                    void handlePasskeyLogin();
+                  }}
+                >
+                  <span className="auth-card-main-content">
+                    <span className="auth-card-icon" aria-hidden="true">
+                      🔑
+                    </span>
+                    <span className="auth-card-text-wrap">
+                      <span className="auth-card-display-name">
+                        {passkeyLoading ? 'Awaiting Passkey...' : 'Sign in with Passkey'}
+                      </span>
+                      <span className="auth-card-subtext">
+                        Instant sign-in with your device Passkey or security key
+                      </span>
+                    </span>
+                  </span>
+                </button>
+                {passkeyPreferred ? (
+                  <div className="auth-fallback-action">
+                    <button
+                      type="button"
+                      className="auth-fallback-btn"
+                      data-testid="passkey-use-another-btn"
+                      disabled={passkeyLoading}
+                      onClick={handleUseAnotherMethod}
+                    >
+                      Use another sign-in method
+                    </button>
+                  </div>
+                ) : null}
+                {topCards.length > 0 || hasLocalAdmin ? (
+                  <div className="auth-divider auth-passkey-divider">
+                    <span>or sign in with</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {topCards.length > 0 ? (
               <div className="auth-section">

@@ -4,6 +4,8 @@ import {
   fetchAuthCards,
   submitLdapLogin,
   submitLocalAdminLogin,
+  getWebauthnLoginOptions,
+  verifyWebauthnLogin,
   getWebauthnAssertionOptions,
   verifyWebauthnAssertion,
   verifyTotp,
@@ -309,5 +311,44 @@ describe('authApi wrappers and formatters (KB-P3-35)', () => {
     vi.spyOn(client, 'apiFetch').mockResolvedValueOnce({ challenge: 'raw-reg-ch' });
     const rawRegOpts = await getWebauthnRegistrationOptions({ enrollment_id: 'enr-raw' });
     expect(rawRegOpts.options.challenge).toBe('raw-reg-ch');
+  });
+
+  it('calls discoverable 1st-factor login options & verify endpoints and maps MFA_INVALID (KAN-600)', async () => {
+    const fetchSpy = vi.spyOn(client, 'apiFetch').mockResolvedValueOnce({
+      challenge: 'login-ch',
+      allowCredentials: [],
+      userVerification: 'required',
+    });
+
+    const directOpts = await getWebauthnLoginOptions();
+    expect(fetchSpy).toHaveBeenCalledWith('POST', '/api/v1/auth/webauthn/login/options', {
+      body: {},
+    });
+    expect(directOpts.challenge).toBe('login-ch');
+
+    fetchSpy.mockResolvedValueOnce({
+      options: { challenge: 'wrapped-ch', allowCredentials: [], userVerification: 'required' },
+    });
+    const wrappedOpts = await getWebauthnLoginOptions();
+    expect(wrappedOpts.challenge).toBe('wrapped-ch');
+
+    fetchSpy.mockResolvedValueOnce({
+      verified: true,
+      authenticated: true,
+      status: 'authenticated',
+      aal_level: 2,
+      mfa_pending: false,
+      session_id: 'sess-1',
+      csrf_token: 'csrf-1',
+    });
+    const verifyRes = await verifyWebauthnLogin({ credential: { id: 'c1' }, remember_me: true });
+    expect(fetchSpy).toHaveBeenCalledWith('POST', '/api/v1/auth/webauthn/login/verify', {
+      body: { credential: { id: 'c1' }, remember_me: true },
+    });
+    expect(verifyRes.aal_level).toBe(2);
+
+    expect(formatAuthError(new ApiProblem(401, { code: 'MFA_INVALID' })).message).toBe(
+      'Passkey verification failed. Try again or use an authenticator code.',
+    );
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   bufferToBase64url,
   base64urlToBuffer,
@@ -7,6 +7,11 @@ import {
   isWebAuthnSupported,
   prepareCreationOptions,
   prepareRequestOptions,
+  PASSKEY_PREFERRED_STORAGE_KEY,
+  isPasskeyPreferred,
+  setPasskeyPreferred,
+  clearPasskeyPreferred,
+  isWebAuthnCancelError,
 } from './webauthn';
 
 describe('webauthn base64url codecs & serializers (KB-P3-35)', () => {
@@ -276,5 +281,49 @@ describe('webauthn base64url codecs & serializers (KB-P3-35)', () => {
     expect(minimalRequest.userVerification).toBe('preferred');
     expect(minimalRequest.rpId).toBeUndefined();
     expect(minimalRequest.allowCredentials).toBeUndefined();
+  });
+
+  describe('passkey preference storage & cancel error detection (KAN-600)', () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+      vi.restoreAllMocks();
+    });
+
+    it('sets, reads, and clears kb_passkey_preferred in localStorage', () => {
+      expect(isPasskeyPreferred()).toBe(false);
+      setPasskeyPreferred();
+      expect(window.localStorage.getItem(PASSKEY_PREFERRED_STORAGE_KEY)).toBe('1');
+      expect(isPasskeyPreferred()).toBe(true);
+      clearPasskeyPreferred();
+      expect(window.localStorage.getItem(PASSKEY_PREFERRED_STORAGE_KEY)).toBeNull();
+      expect(isPasskeyPreferred()).toBe(false);
+    });
+
+    it('handles restricted localStorage exceptions safely', () => {
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      expect(isPasskeyPreferred()).toBe(false);
+      expect(() => {
+        setPasskeyPreferred();
+        clearPasskeyPreferred();
+      }).not.toThrow();
+    });
+
+    it('detects NotAllowedError and AbortError across DOMException and Error objects', () => {
+      expect(isWebAuthnCancelError(new DOMException('Cancelled', 'NotAllowedError'))).toBe(true);
+      expect(isWebAuthnCancelError(new DOMException('Aborted', 'AbortError'))).toBe(true);
+      const customErr = Object.assign(new Error('nope'), { name: 'NotAllowedError' });
+      expect(isWebAuthnCancelError(customErr)).toBe(true);
+      expect(isWebAuthnCancelError(new Error('Network error'))).toBe(false);
+      expect(isWebAuthnCancelError(null)).toBe(false);
+      expect(isWebAuthnCancelError('NotAllowedError')).toBe(false);
+    });
   });
 });

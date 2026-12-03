@@ -142,7 +142,7 @@ export function formatAuthError(error: unknown): FormattedError {
         retryAfterSeconds: retryAfter,
       };
     }
-    if (code === 'WEBAUTHN_FAILED') {
+    if (code === 'WEBAUTHN_FAILED' || code === 'MFA_INVALID') {
       return {
         message: 'Passkey verification failed. Try again or use an authenticator code.',
         code,
@@ -220,6 +220,44 @@ export async function submitLocalAdminLogin(credentials: {
     };
   }
   return { status: 'authenticated' };
+}
+
+export async function getWebauthnLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  const result = (await apiFetch('POST', '/api/v1/auth/webauthn/login/options' as never, {
+    body: {},
+  })) as
+    | { options: PublicKeyCredentialRequestOptionsJSON }
+    | PublicKeyCredentialRequestOptionsJSON;
+  if ('options' in result) {
+    return result.options;
+  }
+  return result;
+}
+
+export async function verifyWebauthnLogin(body: {
+  credential: unknown;
+  remember_me?: boolean;
+}): Promise<{
+  verified: boolean;
+  authenticated: boolean;
+  status: 'authenticated';
+  aal_level: number;
+  mfa_pending: boolean;
+  session_id: string;
+  csrf_token: string;
+  credential_id?: string;
+}> {
+  const result = await apiFetch('POST', '/api/v1/auth/webauthn/login/verify' as never, { body });
+  return result as {
+    verified: boolean;
+    authenticated: boolean;
+    status: 'authenticated';
+    aal_level: number;
+    mfa_pending: boolean;
+    session_id: string;
+    csrf_token: string;
+    credential_id?: string;
+  };
 }
 
 export async function getWebauthnAssertionOptions(body: {
