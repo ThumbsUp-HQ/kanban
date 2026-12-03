@@ -98,7 +98,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
         "agent_delegated",
         "agentic",
         "/assets/meatloaf/07-superdog-gate-dispatch.webp",
-        (1, 25, 100, 500, 1000),
+        (1, 10, 25, 50, 100),
     ),
     (
         "agility-champion-flow",
@@ -106,7 +106,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
         "all",
         "workflow",
         "/assets/meatloaf/08-agility-champion-flow.webp",
-        (1, 10, 50, 250, 1000),
+        (1, 10, 25, 50, 100),
     ),
     (
         "sparkle-magnet-assist",
@@ -130,7 +130,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
         "all",
         "quality",
         "/assets/meatloaf/11-belly-up-bliss-streak.webp",
-        (3, 10, 25, 50, 100),
+        (1, 10, 25, 50, 100),
     ),
     (
         "graph-weaver-linker",

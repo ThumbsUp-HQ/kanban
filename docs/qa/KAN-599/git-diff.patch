@@ -1,0 +1,1062 @@
+diff --git a/database/seeds/achievement_catalog.py b/database/seeds/achievement_catalog.py
+index cc6dac18..e3975181 100644
+--- a/database/seeds/achievement_catalog.py
++++ b/database/seeds/achievement_catalog.py
+@@ -310,10 +310,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         ),
+         tiers=(
+             ("good_boy_dispatch", "Good Boy Dispatch", 1),
+-            ("automated_patrol", "Automated Patrol", 25),
+-            ("superdog_dispatch", "Superdog Dispatch", 100),
+-            ("forensic_bloodhound", "Forensic Bloodhound", 500),
+-            ("zero_touch_overlord", "Zero-Touch Overlord", 1000),
++            ("automated_patrol", "Automated Patrol", 10),
++            ("superdog_dispatch", "Superdog Dispatch", 25),
++            ("forensic_bloodhound", "Forensic Bloodhound", 50),
++            ("zero_touch_overlord", "Zero-Touch Overlord", 100),
+         ),
+     ),
+     _SeriesSpec(
+@@ -332,9 +332,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         tiers=(
+             ("onto_the_agility_mat", "Onto the Agility Mat", 1),
+             ("through_the_tunnel", "Through the Tunnel", 10),
+-            ("weave_pole_pro", "Weave Pole Pro", 50),
+-            ("agility_champion", "Agility Champion", 250),
+-            ("akc_grand_master_flow", "AKC Grand Master Flow", 1000),
++            ("weave_pole_pro", "Weave Pole Pro", 25),
++            ("agility_champion", "Agility Champion", 50),
++            ("akc_grand_master_flow", "AKC Grand Master Flow", 100),
+         ),
+     ),
+     _SeriesSpec(
+@@ -381,8 +381,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+             "Achieve {threshold} consecutive GATE_APPROVED or Grade-A READY passes without "
+             "gate rejection."
+         ),
++        tier1_description=(
++            "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
++        ),
+         tiers=(
+-            ("clean_paws", "Clean Paws", 3),
++            ("clean_paws", "Clean Paws", 1),
+             ("belly_up_bliss", "Belly-Up Bliss", 10),
+             ("teflon_coat", "Teflon Coat", 25),
+             ("untouchable_bully", "Untouchable Bully", 50),
+diff --git a/kanban/achievements/rules.py b/kanban/achievements/rules.py
+index 6e60f8a4..c987e1f8 100644
+--- a/kanban/achievements/rules.py
++++ b/kanban/achievements/rules.py
+@@ -166,13 +166,13 @@ PROGRESSIVE_SERIES_METRICS: Final[dict[str, MetricRuleSpec]] = {
+     ),
+     "agent.delegated.transition_and_audit": MetricRuleSpec(
+         metric_key="agent.delegated.transition_and_audit",
+-        thresholds=(1, 25, 100, 500, 1000),
++        thresholds=(1, 10, 25, 50, 100),
+         actor_channel="agent_delegated",
+         is_progressive=True,
+     ),
+     "workflow.triggered.any": MetricRuleSpec(
+         metric_key="workflow.triggered.any",
+-        thresholds=(1, 10, 50, 250, 1000),
++        thresholds=(1, 10, 25, 50, 100),
+         actor_channel="all",
+         is_progressive=True,
+     ),
+@@ -190,7 +190,7 @@ PROGRESSIVE_SERIES_METRICS: Final[dict[str, MetricRuleSpec]] = {
+     ),
+     "quality.zero_defect_streak": MetricRuleSpec(
+         metric_key="quality.zero_defect_streak",
+-        thresholds=(3, 10, 25, 50, 100),
++        thresholds=(1, 10, 25, 50, 100),
+         actor_channel="all",
+         is_progressive=True,
+         is_streak=True,
+diff --git a/kanban/tests/achievements/test_achievement_catalog_assets.py b/kanban/tests/achievements/test_achievement_catalog_assets.py
+index f0ce3a8d..ff807630 100644
+--- a/kanban/tests/achievements/test_achievement_catalog_assets.py
++++ b/kanban/tests/achievements/test_achievement_catalog_assets.py
+@@ -27,6 +27,7 @@ from database.seeds.achievement_catalog import (
+     seed_achievement_definitions,
+ )
+ from kanban import app as app_mod
++from kanban.achievements.rules import PROGRESSIVE_SERIES_METRICS
+ from kanban.cli import db as cli_db
+ from scripts import verify_meatloaf_assets as verifier
+ 
+@@ -121,6 +122,41 @@ def test_catalog_counts_and_uniqueness() -> None:
+     ]
+ 
+ 
++def test_catalog_and_rules_thresholds_100_pct_in_sync() -> None:
++    """Verify all 12 progressive series thresholds match rules.py and cap gate streaks at 100."""
++    by_series: dict[str, list[AchievementSeed]] = {}
++    for entry in ACHIEVEMENT_CATALOG:
++        if entry.series_slug is not None:
++            by_series.setdefault(entry.series_slug, []).append(entry)
++
++    assert len(by_series) == len(PROGRESSIVE_SERIES_METRICS) == 12
++    for series_slug, items in by_series.items():
++        ordered = sorted(items, key=lambda item: item.tier or 0)
++        metric_key = ordered[0].metric_key
++        assert metric_key in PROGRESSIVE_SERIES_METRICS, f"Missing rule for {metric_key}"
++        catalog_thresholds = tuple(item.threshold_value for item in ordered)
++        rule_thresholds = PROGRESSIVE_SERIES_METRICS[metric_key].thresholds
++        assert catalog_thresholds == rule_thresholds, (
++            f"Threshold mismatch for {series_slug} ({metric_key}): "
++            f"{catalog_thresholds} != {rule_thresholds}"
++        )
++
++    expected_capped = (1, 10, 25, 50, 100)
++    for target_slug in (
++        "belly_up_bliss_streak",
++        "superdog_gate_dispatch",
++        "agility_champion_flow",
++    ):
++        ordered = sorted(by_series[target_slug], key=lambda item: item.tier or 0)
++        assert tuple(item.threshold_value for item in ordered) == expected_capped
++
++    clean_paws = next(e for e in ACHIEVEMENT_CATALOG if e.slug == "clean_paws")
++    assert clean_paws.threshold_value == 1
++    assert clean_paws.description == (
++        "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
++    )
++
++
+ def test_catalog_parity_with_external_manifest_when_available() -> None:
+     """Verify metric keys, card WebP filenames, and titles align with curated MANIFEST.json."""
+     manifest_path = Path("/home/adamoutler/meatloaf-kanban-achievements/MANIFEST.json")
+diff --git a/kanban/tests/achievements/test_achievements_api.py b/kanban/tests/achievements/test_achievements_api.py
+index d39fe000..46025bea 100644
+--- a/kanban/tests/achievements/test_achievements_api.py
++++ b/kanban/tests/achievements/test_achievements_api.py
+@@ -98,7 +98,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
+         "agent_delegated",
+         "agentic",
+         "/assets/meatloaf/07-superdog-gate-dispatch.webp",
+-        (1, 25, 100, 500, 1000),
++        (1, 10, 25, 50, 100),
+     ),
+     (
+         "agility-champion-flow",
+@@ -106,7 +106,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
+         "all",
+         "workflow",
+         "/assets/meatloaf/08-agility-champion-flow.webp",
+-        (1, 10, 50, 250, 1000),
++        (1, 10, 25, 50, 100),
+     ),
+     (
+         "sparkle-magnet-assist",
+@@ -130,7 +130,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
+         "all",
+         "quality",
+         "/assets/meatloaf/11-belly-up-bliss-streak.webp",
+-        (3, 10, 25, 50, 100),
++        (1, 10, 25, 50, 100),
+     ),
+     (
+         "graph-weaver-linker",
+diff --git a/kanban/tests/achievements/test_metric_evaluator.py b/kanban/tests/achievements/test_metric_evaluator.py
+index 26d0afab..86b18833 100644
+--- a/kanban/tests/achievements/test_metric_evaluator.py
++++ b/kanban/tests/achievements/test_metric_evaluator.py
+@@ -1897,3 +1897,86 @@ async def test_evaluator_worker_sweep_and_after_commit_dispatch(
+             break
+         await asyncio.sleep(0.02)
+     await worker2.stop()
++
++
++@pytest.mark.asyncio
++async def test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection(
++    db_session: AsyncSession,
++) -> None:
++    """Verify KAN-599 thresholds (1..100) unlock at 1 and reset streak to 0 on reject."""
++    ws = await create_workspace(db_session, name="StreakOneWS")
++    human = await create_user(db_session, ws, handle="@streak1", display_name="Streak One")
++    proj = await create_project(db_session, ws, identifier="ST1", created_by_id=human)
++    todo_st = await _seed_workflow_state(
++        db_session, ws, proj, name="Todo", state_group="unstarted", sort_order=1
++    )
++    issue_id = await _seed_issue(db_session, ws, proj, todo_st, human, title="Gate Streak 1")
++
++    for tier, (slug, threshold, rarity) in enumerate(
++        (
++            ("clean_paws", 1, "common"),
++            ("belly_up_bliss", 10, "silver"),
++            ("teflon_coat", 25, "gold"),
++            ("untouchable_bully", 50, "epic"),
++            ("the_mythic_hundred", 100, "legendary"),
++        ),
++        start=1,
++    ):
++        await _seed_definition(
++            db_session,
++            slug=slug,
++            series_slug="belly_up_bliss_streak",
++            tier=tier,
++            metric_key="quality.zero_defect_streak",
++            threshold_value=threshold,
++            rarity=rarity,
++        )
++
++    await record_activity(
++        db_session,
++        workspace_id=ws,
++        object_id=issue_id,
++        actor_principal_id=human,
++        event_type=ActivityEventType.GATE_APPROVED,
++        payload={},
++    )
++
++    cnt = (
++        await db_session.execute(
++            select(UserMetricCounter).where(
++                UserMetricCounter.workspace_id == ws,
++                UserMetricCounter.principal_id == human,
++                UserMetricCounter.metric_key == "quality.zero_defect_streak",
++            )
++        )
++    ).scalar_one()
++    assert cnt.current_streak == 1
++    assert cnt.best_streak == 1
++
++    unlocked_slugs = set(
++        (
++            await db_session.execute(
++                select(AchievementDefinition.slug)
++                .join(
++                    UserAchievement,
++                    UserAchievement.achievement_id == AchievementDefinition.id,
++                )
++                .where(UserAchievement.principal_id == human)
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert unlocked_slugs == {"clean_paws"}
++
++    await record_activity(
++        db_session,
++        workspace_id=ws,
++        object_id=issue_id,
++        actor_principal_id=human,
++        event_type=ActivityEventType.GATE_REJECTED,
++        payload={},
++    )
++    await db_session.refresh(cnt)
++    assert cnt.current_streak == 0
++    assert cnt.best_streak == 1
+diff --git a/kanban/web/src/features/achievements/TrophyCard.tsx b/kanban/web/src/features/achievements/TrophyCard.tsx
+index d1812e2f..ad7678e0 100644
+--- a/kanban/web/src/features/achievements/TrophyCard.tsx
++++ b/kanban/web/src/features/achievements/TrophyCard.tsx
+@@ -1,7 +1,7 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { useState, type JSX } from 'react';
++import React, { useId, useState, type JSX } from 'react';
+ import { MeatloafCardFrame } from './MeatloafCardFrame';
+ import type {
+   AchievementRarity,
+@@ -108,6 +108,7 @@ function SeriesTrophyCard({
+     return lastUnlocked >= 0 ? lastUnlocked : 0;
+   })();
+ 
++  const tooltipId = useId();
+   const [selectedIndex, setSelectedIndex] = useState<number>(defaultIndex);
+   const clampedIndex = Math.min(Math.max(selectedIndex, 0), Math.max(series.tiers.length - 1, 0));
+   const activeTier = series.tiers[clampedIndex] ?? series.tiers[0];
+@@ -147,7 +148,6 @@ function SeriesTrophyCard({
+       : activeTier.tier > 1
+         ? 'Previously earned: Complete earlier tiers first'
+         : 'Previously earned: Starting tier';
+-  const hoverTitle = `${currentEarnedText} | ${previousEarnedText}`;
+ 
+   return (
+     <article
+@@ -166,7 +166,7 @@ function SeriesTrophyCard({
+         <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
+       ))}
+ 
+-      <div className="kb-trophy-hover-zone" tabIndex={0} title={hoverTitle}>
++      <div className="kb-trophy-hover-zone" tabIndex={0} aria-describedby={tooltipId}>
+         <div className="kb-trophy-card-top">
+           <CardArtwork
+             src={series.icon_asset_path}
+@@ -189,6 +189,7 @@ function SeriesTrophyCard({
+         </div>
+ 
+         <div
++          id={tooltipId}
+           className="kb-trophy-hover-tooltip"
+           role="tooltip"
+           data-testid="trophy-hover-tooltip"
+@@ -292,6 +293,7 @@ function SingleMilestoneCard({
+   onTogglePin,
+   highlightedSlug,
+ }: CommonTrophyCardProps & { milestone: SingleMilestoneItem }): JSX.Element {
++  const tooltipId = useId();
+   const isPinned = pinnedIds.includes(milestone.achievement_id);
+   const secretLocked = milestone.is_secret && !milestone.unlocked;
+   const isHighlighted = highlightedSlug !== undefined && highlightedSlug === milestone.slug;
+@@ -314,7 +316,7 @@ function SingleMilestoneCard({
+         .filter(Boolean)
+         .join(' ')}
+     >
+-      <div className="kb-trophy-hover-zone" tabIndex={0} title={currentEarnedText}>
++      <div className="kb-trophy-hover-zone" tabIndex={0} aria-describedby={tooltipId}>
+         <div className="kb-trophy-card-top">
+           <CardArtwork
+             src={milestone.icon_asset_path}
+@@ -337,6 +339,7 @@ function SingleMilestoneCard({
+         </div>
+ 
+         <div
++          id={tooltipId}
+           className="kb-trophy-hover-tooltip"
+           role="tooltip"
+           data-testid="trophy-hover-tooltip"
+diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
+index e9a21b62..6858c95b 100644
+--- a/kanban/web/src/features/achievements/TrophyYard.css
++++ b/kanban/web/src/features/achievements/TrophyYard.css
+@@ -45,6 +45,7 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--section-gap, 32px);
++  overflow: visible;
+ }
+ 
+ /* Meatloaf Trainer Card Hero */
+@@ -408,6 +409,7 @@
+   display: flex;
+   flex-direction: column;
+   gap: 16px;
++  overflow: visible;
+ }
+ 
+ .kb-trophy-section-header {
+@@ -434,11 +436,14 @@
+   display: grid;
+   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+   gap: 18px;
++  overflow: visible;
+ }
+ 
+ /* Trophy Card */
+ .kb-trophy-card {
+   position: relative;
++  z-index: 1;
++  overflow: visible;
+   background-color: var(--bg-surface);
+   border: 2px solid var(--border-subtle);
+   border-radius: var(--radius-lg, 12px);
+@@ -449,6 +454,11 @@
+   transition: border-color 0.18s ease, box-shadow 0.18s ease;
+ }
+ 
++.kb-trophy-card:has(.kb-trophy-hover-zone:hover),
++.kb-trophy-card:has(.kb-trophy-hover-zone:focus-visible) {
++  z-index: 40;
++}
++
+ .kb-trophy-card--rarity-common {
+   border-color: #e09f3e;
+ }
+@@ -481,17 +491,25 @@
+   box-shadow: 0 0 0 3px var(--focus-ring);
+ }
+ 
+-/* Hover & Focus-Within Cumulative Tier Tooltip */
++/* Hover & Focus-Visible Cumulative Tier Tooltip */
+ .kb-trophy-hover-zone {
+   position: relative;
+   outline: none;
++  overflow: visible;
++}
++
++.kb-trophy-hover-zone:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 4px;
++  border-radius: var(--radius-md, 8px);
+ }
+ 
+ .kb-trophy-hover-tooltip {
+   position: absolute;
+   left: 0;
+   right: 0;
+-  top: calc(100% + 6px);
++  bottom: calc(100% + 8px);
++  top: auto;
+   z-index: 30;
+   padding: 10px 12px;
+   border-radius: var(--radius-md, 8px);
+@@ -507,12 +525,12 @@
+   opacity: 0;
+   visibility: hidden;
+   pointer-events: none;
+-  transform: translateY(-4px);
++  transform: translateY(4px);
+   transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+ }
+ 
+-.kb-trophy-card:hover .kb-trophy-hover-tooltip,
+-.kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip,
++.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip {
+   opacity: 1;
+   visibility: visible;
+   transform: translateY(0);
+@@ -859,6 +877,29 @@
+   gap: 12px;
+ }
+ 
++.kb-trophy-empty-avatar {
++  width: 72px;
++  height: 72px;
++  border-radius: 16px;
++  object-fit: cover;
++  border: 2px solid #e09f3e;
++}
++
++.kb-trophy-empty-title {
++  margin: 0;
++  font-size: 1.05rem;
++  font-weight: 700;
++  color: var(--fg-primary);
++}
++
++.kb-trophy-empty-copy {
++  margin: 0;
++  max-width: 460px;
++  font-size: 0.88rem;
++  line-height: 1.5;
++  color: var(--fg-secondary);
++}
++
+ @media (prefers-reduced-motion: reduce) {
+   .kb-meatloaf-boop-btn,
+   .kb-trophy-card,
+@@ -871,8 +912,8 @@
+ 
+   .kb-meatloaf-boop-btn:hover,
+   .kb-meatloaf-boop-btn:active,
+-  .kb-trophy-card:hover .kb-trophy-hover-tooltip,
+-  .kb-trophy-card:focus-within .kb-trophy-hover-tooltip {
++  .kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip,
++  .kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip {
+     transform: none;
+   }
+ }
+diff --git a/kanban/web/src/features/achievements/TrophyYardPanel.tsx b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+index daf7caa9..17e9f4ee 100644
+--- a/kanban/web/src/features/achievements/TrophyYardPanel.tsx
++++ b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+@@ -20,7 +20,7 @@ export interface TrophyYardPanelProps {
+   highlightedSlug?: string | undefined;
+ }
+ 
+-type StatusFilter = 'all' | 'in_progress' | 'unlocked' | 'locked';
++type StatusFilter = 'all' | 'in_progress' | 'completed';
+ 
+ const MAX_PINNED_SLOTS = 3;
+ const BOOP_SHORT_TARGET = 5;
+@@ -43,8 +43,7 @@ const STATUS_FILTER_OPTIONS: readonly {
+ }[] = [
+   { value: 'all', label: 'All' },
+   { value: 'in_progress', label: 'In Progress' },
+-  { value: 'unlocked', label: 'Unlocked' },
+-  { value: 'locked', label: 'Locked' },
++  { value: 'completed', label: 'Completed' },
+ ];
+ 
+ interface ResolvedPinnedBadge {
+@@ -92,19 +91,22 @@ function resolvePinnedBadge(
+   return null;
+ }
+ 
++function isSeriesUnlocked(series: SeriesProgressItem): boolean {
++  return series.highest_unlocked_tier > 0 || series.tiers.some((tier) => tier.unlocked);
++}
++
++function isMilestoneUnlocked(milestone: SingleMilestoneItem): boolean {
++  return milestone.unlocked;
++}
++
+ function matchesSeriesStatus(series: SeriesProgressItem, status: StatusFilter): boolean {
+   if (status === 'all') return true;
+-  if (status === 'unlocked') return series.highest_unlocked_tier > 0;
+-  if (status === 'locked') return series.highest_unlocked_tier === 0 && series.current_value === 0;
+-  // in_progress: has started or partially unlocked without completing all tiers
+-  return series.next_threshold !== null && (series.current_value > 0 || series.highest_unlocked_tier > 0);
++  if (status === 'in_progress') return series.next_threshold !== null;
++  return series.next_threshold === null;
+ }
+ 
+-function matchesSingleStatus(milestone: SingleMilestoneItem, status: StatusFilter): boolean {
+-  if (status === 'all') return true;
+-  if (status === 'unlocked') return milestone.unlocked;
+-  if (status === 'locked') return !milestone.unlocked;
+-  return !milestone.unlocked;
++function matchesSingleStatus(_milestone: SingleMilestoneItem, status: StatusFilter): boolean {
++  return status !== 'in_progress';
+ }
+ 
+ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.Element {
+@@ -167,35 +169,44 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+     };
+   }, [focusMuteUntilMs]);
+ 
+-  const categories = useMemo(() => {
++  const unlockedSeries = useMemo(() => {
+     if (!data) return [];
++    return data.series_progress.filter(isSeriesUnlocked);
++  }, [data]);
++
++  const unlockedMilestones = useMemo(() => {
++    if (!data) return [];
++    return data.single_milestones.filter(isMilestoneUnlocked);
++  }, [data]);
++
++  const hasUnlockedBadges = unlockedSeries.length > 0 || unlockedMilestones.length > 0;
++
++  const categories = useMemo(() => {
+     const seen = new Set<string>();
+-    for (const series of data.series_progress) {
++    for (const series of unlockedSeries) {
+       if (series.category) seen.add(series.category);
+     }
+-    for (const milestone of data.single_milestones) {
++    for (const milestone of unlockedMilestones) {
+       if (milestone.category) seen.add(milestone.category);
+     }
+     return Array.from(seen).sort();
+-  }, [data]);
++  }, [unlockedSeries, unlockedMilestones]);
+ 
+   const filteredSeries = useMemo(() => {
+-    if (!data) return [];
+-    return data.series_progress.filter((series) => {
++    return unlockedSeries.filter((series) => {
+       if (!matchesSeriesStatus(series, statusFilter)) return false;
+       if (categoryFilter !== 'all' && series.category !== categoryFilter) return false;
+       return true;
+     });
+-  }, [data, statusFilter, categoryFilter]);
++  }, [unlockedSeries, statusFilter, categoryFilter]);
+ 
+   const filteredMilestones = useMemo(() => {
+-    if (!data) return [];
+-    return data.single_milestones.filter((milestone) => {
++    return unlockedMilestones.filter((milestone) => {
+       if (!matchesSingleStatus(milestone, statusFilter)) return false;
+       if (categoryFilter !== 'all' && milestone.category !== categoryFilter) return false;
+       return true;
+     });
+-  }, [data, statusFilter, categoryFilter]);
++  }, [unlockedMilestones, statusFilter, categoryFilter]);
+ 
+   const handleBoop = async (): Promise<void> => {
+     const now = Date.now();
+@@ -453,126 +464,153 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+         </div>
+       </div>
+ 
+-      {/* Filter Chips */}
+-      <div className="kb-trophy-filters" data-testid="trophy-filters">
+-        <div className="kb-filter-row" role="group" aria-label="Status filters">
+-          {STATUS_FILTER_OPTIONS.map((opt) => (
+-            <button
+-              key={opt.value}
+-              type="button"
+-              data-testid={`filter-status-${opt.value}`}
+-              aria-pressed={statusFilter === opt.value}
+-              className={`kb-filter-chip ${statusFilter === opt.value ? 'kb-filter-chip--active' : ''}`}
+-              onClick={() => {
+-                setStatusFilter(opt.value);
+-              }}
+-            >
+-              {opt.label}
+-            </button>
+-          ))}
+-        </div>
++      {hasUnlockedBadges ? (
++        <>
++          {/* Filter Chips */}
++          <div className="kb-trophy-filters" data-testid="trophy-filters">
++            <div className="kb-filter-row" role="group" aria-label="Status filters">
++              {STATUS_FILTER_OPTIONS.map((opt) => (
++                <button
++                  key={opt.value}
++                  type="button"
++                  data-testid={`filter-status-${opt.value}`}
++                  aria-pressed={statusFilter === opt.value}
++                  className={`kb-filter-chip ${statusFilter === opt.value ? 'kb-filter-chip--active' : ''}`}
++                  onClick={() => {
++                    setStatusFilter(opt.value);
++                  }}
++                >
++                  {opt.label}
++                </button>
++              ))}
++            </div>
+ 
+-        {categories.length > 0 && (
+-          <div className="kb-filter-row" role="group" aria-label="Category filters">
+-            <button
+-              type="button"
+-              data-testid="filter-category-all"
+-              aria-pressed={categoryFilter === 'all'}
+-              className={`kb-filter-chip ${categoryFilter === 'all' ? 'kb-filter-chip--active' : ''}`}
+-              onClick={() => {
+-                setCategoryFilter('all');
+-              }}
+-            >
+-              All Categories
+-            </button>
+-            {categories.map((cat) => (
++            {categories.length > 0 && (
++              <div className="kb-filter-row" role="group" aria-label="Category filters">
++                <button
++                  type="button"
++                  data-testid="filter-category-all"
++                  aria-pressed={categoryFilter === 'all'}
++                  className={`kb-filter-chip ${categoryFilter === 'all' ? 'kb-filter-chip--active' : ''}`}
++                  onClick={() => {
++                    setCategoryFilter('all');
++                  }}
++                >
++                  All Categories
++                </button>
++                {categories.map((cat) => (
++                  <button
++                    key={cat}
++                    type="button"
++                    data-testid={`filter-category-${cat}`}
++                    aria-pressed={categoryFilter === cat}
++                    className={`kb-filter-chip ${categoryFilter === cat ? 'kb-filter-chip--active' : ''}`}
++                    onClick={() => {
++                      setCategoryFilter(cat);
++                    }}
++                  >
++                    {formatCategoryLabel(cat)}
++                  </button>
++                ))}
++              </div>
++            )}
++          </div>
++
++          {filteredSeries.length === 0 && filteredMilestones.length === 0 ? (
++            <div className="kb-trophy-empty-state" data-testid="trophy-empty-filter">
++              <img
++                src="/assets/meatloaf/01-first-kanban-thrill.webp"
++                alt="Meatloaf waiting for matching badges"
++                className="kb-trophy-empty-avatar"
++                draggable={false}
++              />
++              <h3 className="kb-trophy-empty-title">No unlocked badges match these filters</h3>
++              <p className="kb-trophy-empty-copy">
++                Try another category or reset your filters to view your unlocked Meatloaf trophies.
++              </p>
+               <button
+-                key={cat}
+                 type="button"
+-                data-testid={`filter-category-${cat}`}
+-                aria-pressed={categoryFilter === cat}
+-                className={`kb-filter-chip ${categoryFilter === cat ? 'kb-filter-chip--active' : ''}`}
++                className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
+                 onClick={() => {
+-                  setCategoryFilter(cat);
++                  setStatusFilter('all');
++                  setCategoryFilter('all');
+                 }}
+               >
+-                {formatCategoryLabel(cat)}
++                Reset Filters
+               </button>
+-            ))}
+-          </div>
+-        )}
+-      </div>
+-
+-      {filteredSeries.length === 0 && filteredMilestones.length === 0 ? (
+-        <div className="kb-trophy-empty-state" data-testid="trophy-empty-filter">
+-          <p>No Meatloaf badges match the selected filters.</p>
+-          <button
+-            type="button"
+-            className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
+-            onClick={() => {
+-              setStatusFilter('all');
+-              setCategoryFilter('all');
+-            }}
+-          >
+-            Reset Filters
+-          </button>
+-        </div>
+-      ) : (
+-        <>
+-          {filteredSeries.length > 0 && (
+-            <div className="kb-trophy-section" data-testid="series-progress-section">
+-              <div className="kb-trophy-section-header">
+-                <h3 className="kb-trophy-section-title">Living 5-Tier Series</h3>
+-                <span className="kb-trophy-section-count">
+-                  {String(filteredSeries.length)} series
+-                </span>
+-              </div>
+-              <div className="kb-trophy-grid">
+-                {filteredSeries.map((series) => (
+-                  <TrophyCard
+-                    key={series.series_slug}
+-                    kind="series"
+-                    series={series}
+-                    pinnedIds={summary.pinned_achievement_ids}
+-                    maxPinsReached={maxPinsReached}
+-                    isPinUpdating={prefsMutation.isPending}
+-                    onTogglePin={(achievementId) => {
+-                      handleTogglePin(achievementId, summary.pinned_achievement_ids);
+-                    }}
+-                    highlightedSlug={highlightedSlug}
+-                  />
+-                ))}
+-              </div>
+-            </div>
+-          )}
+-
+-          {filteredMilestones.length > 0 && (
+-            <div className="kb-trophy-section" data-testid="single-milestones-section">
+-              <div className="kb-trophy-section-header">
+-                <h3 className="kb-trophy-section-title">Single-Shot & Secret Milestones</h3>
+-                <span className="kb-trophy-section-count">
+-                  {String(filteredMilestones.length)} milestones
+-                </span>
+-              </div>
+-              <div className="kb-trophy-grid">
+-                {filteredMilestones.map((milestone) => (
+-                  <TrophyCard
+-                    key={milestone.achievement_id}
+-                    kind="single"
+-                    milestone={milestone}
+-                    pinnedIds={summary.pinned_achievement_ids}
+-                    maxPinsReached={maxPinsReached}
+-                    isPinUpdating={prefsMutation.isPending}
+-                    onTogglePin={(achievementId) => {
+-                      handleTogglePin(achievementId, summary.pinned_achievement_ids);
+-                    }}
+-                    highlightedSlug={highlightedSlug}
+-                  />
+-                ))}
+-              </div>
+             </div>
++          ) : (
++            <>
++              {filteredSeries.length > 0 && (
++                <div className="kb-trophy-section" data-testid="series-progress-section">
++                  <div className="kb-trophy-section-header">
++                    <h3 className="kb-trophy-section-title">Living 5-Tier Series</h3>
++                    <span className="kb-trophy-section-count">
++                      {String(filteredSeries.length)} series
++                    </span>
++                  </div>
++                  <div className="kb-trophy-grid">
++                    {filteredSeries.map((series) => (
++                      <TrophyCard
++                        key={series.series_slug}
++                        kind="series"
++                        series={series}
++                        pinnedIds={summary.pinned_achievement_ids}
++                        maxPinsReached={maxPinsReached}
++                        isPinUpdating={prefsMutation.isPending}
++                        onTogglePin={(achievementId) => {
++                          handleTogglePin(achievementId, summary.pinned_achievement_ids);
++                        }}
++                        highlightedSlug={highlightedSlug}
++                      />
++                    ))}
++                  </div>
++                </div>
++              )}
++
++              {filteredMilestones.length > 0 && (
++                <div className="kb-trophy-section" data-testid="single-milestones-section">
++                  <div className="kb-trophy-section-header">
++                    <h3 className="kb-trophy-section-title">Single-Shot & Secret Milestones</h3>
++                    <span className="kb-trophy-section-count">
++                      {String(filteredMilestones.length)} milestones
++                    </span>
++                  </div>
++                  <div className="kb-trophy-grid">
++                    {filteredMilestones.map((milestone) => (
++                      <TrophyCard
++                        key={milestone.achievement_id}
++                        kind="single"
++                        milestone={milestone}
++                        pinnedIds={summary.pinned_achievement_ids}
++                        maxPinsReached={maxPinsReached}
++                        isPinUpdating={prefsMutation.isPending}
++                        onTogglePin={(achievementId) => {
++                          handleTogglePin(achievementId, summary.pinned_achievement_ids);
++                        }}
++                        highlightedSlug={highlightedSlug}
++                      />
++                    ))}
++                  </div>
++                </div>
++              )}
++            </>
+           )}
+         </>
++      ) : (
++        <div className="kb-trophy-empty-state" data-testid="trophy-empty-unlocked">
++          <img
++            src="/assets/meatloaf/01-first-kanban-thrill.webp"
++            alt="Meatloaf waiting to celebrate your first badge"
++            className="kb-trophy-empty-avatar"
++            draggable={false}
++          />
++          <h3 className="kb-trophy-empty-title">No Meatloaf badges unlocked yet</h3>
++          <p className="kb-trophy-empty-copy">
++            Earned Meatloaf badges appear here automatically as you use 👍kanban: move cards, ship
++            issues, pass quality gates, or boop Meatloaf above to unlock your first badge.
++          </p>
++        </div>
+       )}
+     </section>
+   );
+diff --git a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+index 419a62d9..56bb2a20 100644
+--- a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
++++ b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+@@ -2,6 +2,8 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import React from 'react';
++import fs from 'node:fs';
++import path from 'node:path';
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+@@ -10,6 +12,7 @@ import * as achApi from '../achievementsApi';
+ import * as personalApi from '../../settings/personalSettingsApi';
+ import * as authApi from '../../auth/authApi';
+ import * as clientModule from '../../../api/client';
++import { TrophyCard } from '../TrophyCard';
+ import { TrophyYardPanel } from '../TrophyYardPanel';
+ import { PersonalSettingsPage } from '../../settings/PersonalSettingsPage';
+ import {
+@@ -102,7 +105,7 @@ const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
+   current_streak: 0,
+   best_streak: 0,
+   highest_unlocked_tier: 0,
+-  next_threshold: 3,
++  next_threshold: 1,
+   progress_pct: 0,
+   tiers: [
+     {
+@@ -110,9 +113,9 @@ const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
+       slug: 'belly-up-bliss-streak-t1',
+       tier: 1,
+       title: 'Clean Paws',
+-      description: '3 clean gates in a row',
++      description: '1 clean gate pass',
+       rarity: 'common',
+-      threshold_value: 3,
++      threshold_value: 1,
+       unlocked: false,
+       unlocked_at: null,
+     },
+@@ -325,8 +328,11 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     expect(sniffCard.className).toContain('kb-trophy-card--rarity-gold');
+     expect(sniffCard.textContent).toContain('Context Hound');
+ 
++    const sniffHoverZone = sniffCard.querySelector('.kb-trophy-hover-zone');
++    expect(sniffHoverZone?.getAttribute('title')).toBeNull();
+     const sniffTooltip = sniffCard.querySelector('[data-testid="trophy-hover-tooltip"]');
+     expect(sniffTooltip).not.toBeNull();
++    expect(sniffHoverZone?.getAttribute('aria-describedby')).toBe(sniffTooltip?.getAttribute('id'));
+     expect(sniffTooltip?.textContent).toContain('Tier 3 (Context Hound) goal: Read 100 items');
+     expect(sniffTooltip?.textContent).toContain(
+       'Previously earned: T1 Sniff Test (Read 1 item); T2 Ears Perk Up (Read 50 items)',
+@@ -343,16 +349,19 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     expect(progressEl?.getAttribute('value')).toBe('75');
+     expect(container.querySelectorAll('[style]').length).toBe(0);
+ 
+-    // Locked secret milestone displays masked title, description, and masked hover tooltip
+-    const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
+-    expect(secretCard.className).toContain('kb-trophy-card--rarity-common');
+-    expect(secretCard.textContent).toContain('???');
+-    expect(secretCard.textContent).toContain(
+-      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
+-    );
+-    const secretTooltip = secretCard.querySelector('[data-testid="trophy-hover-tooltip"]');
+-    expect(secretTooltip?.textContent).toBe(
+-      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++    // Unearned series and locked milestones are hidden from TrophyYardPanel (KAN-599)
++    expect(screen.queryByTestId('series-card-belly-up-bliss-streak')).toBeNull();
++    expect(screen.queryByTestId('milestone-card-meatloaf-nose-boop')).toBeNull();
++    expect(screen.queryByTestId('filter-category-quality')).toBeNull();
++    expect(screen.queryByTestId('filter-category-secret')).toBeNull();
++
++    // Unlocked single milestone has no native title on hover zone and links aria-describedby
++    const unlockedSingle = screen.getByTestId('milestone-card-first-kanban-thrill');
++    const singleHoverZone = unlockedSingle.querySelector('.kb-trophy-hover-zone');
++    const singleTooltip = unlockedSingle.querySelector('[data-testid="trophy-hover-tooltip"]');
++    expect(singleHoverZone?.getAttribute('title')).toBeNull();
++    expect(singleHoverZone?.getAttribute('aria-describedby')).toBe(
++      singleTooltip?.getAttribute('id'),
+     );
+ 
+     // Epic and legendary colored card borders rendered on unlocked trophies
+@@ -536,11 +545,29 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+           current_value: 0,
+           current_streak: 0,
+           best_streak: 0,
+-          highest_unlocked_tier: 0,
++          highest_unlocked_tier: 1,
+           next_threshold: 1,
+           progress_pct: 0,
+           tiers: [],
+         },
++        {
++          ...SERIES_STREAK_LOCKED,
++          series_slug: 'tier-array-unlocked-only',
++          highest_unlocked_tier: 0,
++          tiers: [
++            {
++              achievement_id: 'tier-streak-only-1',
++              slug: 'belly-up-bliss-streak-only-t1',
++              tier: 1,
++              title: 'Clean Paws',
++              description: '1 clean gate pass',
++              rarity: 'common',
++              threshold_value: 1,
++              unlocked: true,
++              unlocked_at: '2026-12-01T10:00:00Z',
++            },
++          ],
++        },
+       ],
+       single_milestones: [
+         {
+@@ -564,6 +591,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+ 
+     expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Empty Showcase Slot');
+     expect(screen.getByTestId('series-card-empty-series')).toBeDefined();
++    expect(screen.getByTestId('series-card-tier-array-unlocked-only')).toBeDefined();
+     expect(screen.getByTestId('milestone-card-first-kanban-thrill').textContent).toContain(
+       'Unlocked custom-date-text',
+     );
+@@ -573,7 +601,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
+   });
+ 
+-  it('filters by status and category chips and handles reset + error retry', async () => {
++  it('filters unlocked badges by status and category chips and handles reset + error retry', async () => {
+     const fetchSpy = vi
+       .spyOn(achApi, 'fetchMyAchievements')
+       .mockRejectedValueOnce('raw non-error rejection')
+@@ -598,25 +626,94 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     });
+     expect(fetchSpy).toHaveBeenCalledTimes(2);
+ 
+-    // Filter status = unlocked -> hides locked series & secret locked card
+-    fireEvent.click(screen.getByTestId('filter-status-unlocked'));
++    // Unearned badges are always excluded from TrophyYardPanel
+     expect(screen.queryByTestId('series-card-belly-up-bliss-streak')).toBeNull();
+     expect(screen.queryByTestId('milestone-card-meatloaf-nose-boop')).toBeNull();
+-    expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
+ 
+-    // Filter status = in_progress
++    // Filter status = completed -> hides climbing series (sniff-test-reader), shows maxed series & milestones
++    fireEvent.click(screen.getByTestId('filter-status-completed'));
++    expect(screen.queryByTestId('series-card-sniff-test-reader')).toBeNull();
++    expect(screen.getByTestId('series-card-puppy-wrangler-commander')).toBeDefined();
++    expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
++
++    // Filter status = in_progress -> shows climbing unlocked series only
+     fireEvent.click(screen.getByTestId('filter-status-in_progress'));
+     expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
+     expect(screen.queryByTestId('series-card-puppy-wrangler-commander')).toBeNull();
++    expect(screen.queryByTestId('milestone-card-first-kanban-thrill')).toBeNull();
+ 
+-    // Filter status = locked + category = reading -> empty state + reset
+-    fireEvent.click(screen.getByTestId('filter-status-locked'));
+-    fireEvent.click(screen.getByTestId('filter-category-reading'));
++    // Filter status = in_progress + category = onboarding -> empty state + reset
++    fireEvent.click(screen.getByTestId('filter-category-onboarding'));
+     expect(screen.getByTestId('trophy-empty-filter')).toBeDefined();
+ 
+     fireEvent.click(screen.getByRole('button', { name: 'Reset Filters' }));
+     expect(screen.getByTestId('series-card-sniff-test-reader')).toBeDefined();
+-    expect(screen.getByTestId('milestone-card-meatloaf-nose-boop')).toBeDefined();
++    expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
++  });
++
++  it('renders friendly Meatloaf empty state when zero badges are unlocked', async () => {
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
++      ...makeResponse({ total_unlocked: 0, pinned_achievement_ids: [] }),
++      series_progress: [SERIES_STREAK_LOCKED],
++      single_milestones: [SINGLE_SECRET_LOCKED],
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('trophy-empty-unlocked')).toBeDefined();
++    });
++    expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain(
++      'No Meatloaf badges unlocked yet',
++    );
++    expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain('👍kanban');
++    expect(screen.queryByTestId('trophy-filters')).toBeNull();
++  });
++
++  it('renders standalone locked TrophyCard variants cleanly and keeps hover tooltip positioned above', () => {
++    const onTogglePin = vi.fn();
++    render(
++      <>
++        <TrophyCard
++          kind="series"
++          series={SERIES_STREAK_LOCKED}
++          pinnedIds={[]}
++          maxPinsReached={false}
++          isPinUpdating={false}
++          onTogglePin={onTogglePin}
++        />
++        <TrophyCard
++          kind="single"
++          milestone={SINGLE_SECRET_LOCKED}
++          pinnedIds={[]}
++          maxPinsReached={false}
++          isPinUpdating={false}
++          onTogglePin={onTogglePin}
++        />
++      </>,
++    );
++
++    const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
++    expect(secretCard.textContent).toContain('???');
++    expect(secretCard.querySelector('[data-testid="trophy-hover-tooltip"]')?.textContent).toBe(
++      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++    );
++
++    const lockedSeries = screen.getByTestId('series-card-belly-up-bliss-streak');
++    expect(lockedSeries.querySelector('.kb-trophy-hover-zone')?.getAttribute('title')).toBeNull();
++
++    const cssPath = path.resolve(__dirname, '..', 'TrophyYard.css');
++    const css = fs.readFileSync(cssPath, 'utf-8');
++    expect(css).toContain('bottom: calc(100% + 8px);');
++    expect(css).toContain('top: auto;');
++    expect(css).toContain('.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip');
++    expect(css).toContain('.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip');
++    expect(css).not.toContain('.kb-trophy-card:hover .kb-trophy-hover-tooltip');
++    expect(css).not.toContain('.kb-trophy-card:focus-within .kb-trophy-hover-tooltip');
+   });
+ 
+   it('integrates Profile & Security and Trophy Yard tabs in PersonalSettingsPage via ?tab=achievements#slug', async () => {

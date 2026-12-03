@@ -27,6 +27,7 @@ from database.seeds.achievement_catalog import (
     seed_achievement_definitions,
 )
 from kanban import app as app_mod
+from kanban.achievements.rules import PROGRESSIVE_SERIES_METRICS
 from kanban.cli import db as cli_db
 from scripts import verify_meatloaf_assets as verifier
 
@@ -119,6 +120,41 @@ def test_catalog_counts_and_uniqueness() -> None:
         {"count": 5, "seconds": 10},
         {"count": 20, "seconds": 60},
     ]
+
+
+def test_catalog_and_rules_thresholds_100_pct_in_sync() -> None:
+    """Verify all 12 progressive series thresholds match rules.py and cap gate streaks at 100."""
+    by_series: dict[str, list[AchievementSeed]] = {}
+    for entry in ACHIEVEMENT_CATALOG:
+        if entry.series_slug is not None:
+            by_series.setdefault(entry.series_slug, []).append(entry)
+
+    assert len(by_series) == len(PROGRESSIVE_SERIES_METRICS) == 12
+    for series_slug, items in by_series.items():
+        ordered = sorted(items, key=lambda item: item.tier or 0)
+        metric_key = ordered[0].metric_key
+        assert metric_key in PROGRESSIVE_SERIES_METRICS, f"Missing rule for {metric_key}"
+        catalog_thresholds = tuple(item.threshold_value for item in ordered)
+        rule_thresholds = PROGRESSIVE_SERIES_METRICS[metric_key].thresholds
+        assert catalog_thresholds == rule_thresholds, (
+            f"Threshold mismatch for {series_slug} ({metric_key}): "
+            f"{catalog_thresholds} != {rule_thresholds}"
+        )
+
+    expected_capped = (1, 10, 25, 50, 100)
+    for target_slug in (
+        "belly_up_bliss_streak",
+        "superdog_gate_dispatch",
+        "agility_champion_flow",
+    ):
+        ordered = sorted(by_series[target_slug], key=lambda item: item.tier or 0)
+        assert tuple(item.threshold_value for item in ordered) == expected_capped
+
+    clean_paws = next(e for e in ACHIEVEMENT_CATALOG if e.slug == "clean_paws")
+    assert clean_paws.threshold_value == 1
+    assert clean_paws.description == (
+        "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
+    )
 
 
 def test_catalog_parity_with_external_manifest_when_available() -> None:
