@@ -456,7 +456,7 @@
 
 .kb-trophy-card:has(.kb-trophy-hover-zone:hover),
 .kb-trophy-card:has(.kb-trophy-hover-zone:focus-visible) {
-  z-index: 40;
+  z-index: 50;
 }
 
 .kb-trophy-card--rarity-common {
@@ -510,23 +510,29 @@
   right: 0;
   bottom: calc(100% + 8px);
   top: auto;
-  z-index: 30;
+  z-index: 60;
   padding: 10px 12px;
   border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--border-strong);
-  background-color: var(--bg-surface-raised, var(--bg-surface));
-  color: var(--fg-primary);
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+  border: 1px solid var(--border-overlay, var(--border-strong, #cbd5e1));
+  background-color: var(--surface-overlay, #ffffff);
+  color: var(--fg-primary, #111827);
+  box-shadow: var(--shadow-overlay, 0 12px 28px rgba(15, 23, 42, 0.24));
   font-size: 0.78rem;
   line-height: 1.45;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  opacity: 0;
+  opacity: 1;
   visibility: hidden;
   pointer-events: none;
   transform: translateY(4px);
-  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  transition: transform 0.12s ease;
+}
+
+[data-theme='dark'] .kb-trophy-hover-tooltip {
+  background-color: var(--surface-overlay, #1e232e);
+  border-color: var(--border-overlay, var(--border-strong, #374151));
+  color: var(--fg-primary, #f9fafb);
 }
 
 .kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip,

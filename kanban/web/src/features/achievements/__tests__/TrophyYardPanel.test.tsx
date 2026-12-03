@@ -710,6 +710,8 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     const css = fs.readFileSync(cssPath, 'utf-8');
     expect(css).toContain('bottom: calc(100% + 8px);');
     expect(css).toContain('top: auto;');
+    expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');
+    expect(css).toContain("[data-theme='dark'] .kb-trophy-hover-tooltip");
     expect(css).toContain('.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip');
     expect(css).toContain('.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip');
     expect(css).not.toContain('.kb-trophy-card:hover .kb-trophy-hover-tooltip');
