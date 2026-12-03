@@ -32,6 +32,7 @@ import { ColorPresetPicker, ColoredPill } from './ColorPresetPicker';
 import { DeleteAuditModal } from './DeleteAuditModal';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { Callout } from '../../components/ui/Callout';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
 import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
@@ -3494,13 +3495,10 @@ export function ProjectSettingsPage(): JSX.Element {
         {/* 8. Danger Zone Tab */}
         {activeTab === 'danger' && (
           <div className="kb-danger-zone" data-testid="danger-section">
-            <div className="kb-danger-header">
-              <h3>Move Project to Trash</h3>
-              <p>
-                Deleting this project moves all associated work items, cycles, modules, and docs to
-                trash according to retention policies.
-              </p>
-            </div>
+            <Callout variant="danger" title="Move Project to Trash" testId="danger-header-callout">
+              Deleting this project moves all associated work items, cycles, modules, and docs to
+              trash according to retention policies.
+            </Callout>
 
             {dangerError && (
               <div className="kb-settings-alert kb-settings-alert-error" role="alert">

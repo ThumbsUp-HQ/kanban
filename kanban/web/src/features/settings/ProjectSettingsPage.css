@@ -366,7 +366,7 @@
 .kb-table th {
   font-weight: 600;
   color: var(--kb-color-text-secondary, var(--text-secondary, #64748b));
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+  background: var(--surface-well);
 }
 
 .kb-table td {
@@ -465,7 +465,7 @@
 }
 
 .kb-blast-radius-box {
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+  background: var(--surface-well);
   padding: 0.75rem;
   border-radius: 4px;
   margin-bottom: 1rem;
@@ -569,7 +569,7 @@
 }
 
 .kb-add-group-form {
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+  background: var(--surface-well);
   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
   border-radius: 6px;
   padding: 1rem;
@@ -791,11 +791,11 @@
 }
 
 .kb-group-item:hover {
-  background: var(--bg-surface-raised, #f1f5f9);
+  background: var(--bg-hover, var(--surface-well));
 }
 
 .kb-group-item-active {
-  background: var(--bg-surface-raised, #e2e8f0);
+  background: var(--surface-well);
   border-color: var(--brand-primary, #2563eb);
 }
 
@@ -828,7 +828,7 @@
 }
 
 .kb-add-group-member-box {
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+  background: var(--surface-well);
   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
   border-radius: 6px;
   padding: 0.85rem;
@@ -885,7 +885,7 @@
 }
 
 .kb-principal-item:hover, .kb-principal-item:focus {
-  background: var(--bg-surface-raised, #f8fafc);
+  background: var(--bg-hover, var(--surface-well));
 }
 
 .kb-principal-name {
@@ -903,7 +903,7 @@
   padding: 0.75rem;
   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
   border-radius: 6px;
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+  background: var(--surface-well);
 }
 
 .kb-modules-checklist {
@@ -1059,7 +1059,7 @@
   gap: 0.875rem;
   padding: 0.875rem;
   border-radius: var(--radius-md, 8px);
-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+  background: var(--surface-well);
   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
   text-align: left;
 }
@@ -1157,7 +1157,7 @@
 }
 
 .kb-trash-filter-btn:hover {
-  background: var(--bg-surface-raised, #f8fafc);
+  background: var(--bg-hover, var(--surface-well));
   color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
 }
 
@@ -1347,7 +1347,7 @@
 }
 
 .kb-priority-emoji-btn {
-  background: var(--kb-color-bg-surface-raised, #f1f5f9);
+  background: var(--surface-well);
   border: 1px solid var(--kb-color-border-subtle, #cbd5e1);
   border-radius: 4px;
   padding: 0.2rem 0.35rem;

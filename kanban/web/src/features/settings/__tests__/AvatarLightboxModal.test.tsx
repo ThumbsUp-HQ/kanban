@@ -54,7 +54,7 @@ describe('AvatarLightboxModal', () => {
     expect(screen.getByText('Alice Developer Picture')).toBeDefined();
 
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-lightbox-zoom-value').textContent).toBe('1.0x');
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(false);
     });
 
     // Zoom in
@@ -85,7 +85,7 @@ describe('AvatarLightboxModal', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-lightbox-viewport')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(false);
     });
 
     const viewport = screen.getByTestId('avatar-lightbox-viewport');
@@ -220,7 +220,7 @@ describe('AvatarLightboxModal', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('avatar-lightbox-viewport')).toBeDefined();
+      expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(false);
     });
 
     const viewport = screen.getByTestId('avatar-lightbox-viewport');

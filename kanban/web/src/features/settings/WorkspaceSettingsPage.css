@@ -180,7 +180,7 @@
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--kb-color-text-secondary, var(--fg-secondary, #64748b));
-  background: var(--kb-color-bg-surface-raised, var(--bg-surface-raised, #f1f5f9));
+  background: var(--surface-well);
   padding: 4px 10px;
   border-radius: var(--radius-sm, 4px);
   border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e2e8f0));
@@ -206,7 +206,7 @@
 }
 
 .kb-preset-pill:hover {
-  background: var(--kb-color-bg-surface-raised, var(--bg-surface-raised, #f8fafc));
+  background: var(--bg-hover, var(--surface-well));
   border-color: var(--accent-primary, #2563eb);
 }
 
@@ -217,11 +217,6 @@
 }
 
 .kb-webhook-restrictions-card {
-  padding: var(--space-4, 16px);
-  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e2e8f0));
-  border-radius: var(--radius-md, 8px);
-  background: var(--kb-color-bg-surface-raised, var(--bg-surface-raised, #f8fafc));
-  color: var(--kb-color-text-primary, var(--fg-primary, #0f172a));
   margin-top: var(--space-3, 12px);
 }
 

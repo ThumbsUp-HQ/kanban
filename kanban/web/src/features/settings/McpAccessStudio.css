@@ -592,7 +592,7 @@
   overflow: hidden;
   border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #30363d));
   margin-bottom: 20px;
-  background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #161b22));
+  background-color: var(--surface-well);
 }
 
 .kb-mcp-view-btn {
@@ -618,7 +618,7 @@
 
 .kb-mcp-explainer-card {
   margin-bottom: 20px;
-  background-color: var(--bg-surface-raised, rgba(56, 139, 253, 0.05));
+  background-color: var(--surface-well);
   border: 1px solid var(--kb-color-border-subtle, rgba(56, 139, 253, 0.2));
   border-radius: 8px;
   padding: 12px 16px;
@@ -686,9 +686,9 @@
   height: var(--prop-row-h);
   padding: 0 14px;
   min-height: 36px;
-  background-color: var(--kb-color-bg-surface-raised, #21262d);
-  border: 1px solid var(--kb-color-border-subtle, #30363d);
-  color: var(--kb-color-text-primary, #f0f6fc);
+  background-color: var(--surface-well);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-primary);
   border-radius: 6px;
   font-weight: 500;
   font-size: 0.8125rem;

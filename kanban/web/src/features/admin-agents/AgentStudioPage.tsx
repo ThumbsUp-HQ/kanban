@@ -13,6 +13,7 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
 import { isAal2StepUpCancelled } from '../../api/client';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
+import { Callout } from '../../components/ui/Callout';
 import './agentStudio.css';
 
 export interface AgentStudioPageProps {
@@ -133,6 +134,15 @@ export function AgentStudioPage({
           </button>
         </div>
       </div>
+
+      <Callout
+        variant="info"
+        compact
+        title="Zero-Trust Agent Governance"
+        testId="agent-studio-governance-callout"
+      >
+        Registered agents run under least-privilege project or workspace tokens. CLI Pipe and Remote mTLS Runners enforce read-only or explicitly scoped sandboxes.
+      </Callout>
 
       {error && (
         <div className="kb-form-hint kb-agent-studio-error" role="alert" data-testid="agent-studio-error">

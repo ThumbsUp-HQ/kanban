@@ -24,6 +24,7 @@ import {
 import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { Callout } from '../../components/ui/Callout';
 import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
 import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
 import { AdvancedSection } from '../../ui/AdvancedSection';
@@ -1665,13 +1666,13 @@ export function WorkspaceSettingsPage(): JSX.Element {
                 </div>
               </div>
 
-              <div className="kb-settings-info-card kb-webhook-restrictions-card" data-testid="workspace-webhook-restrictions">
-                <div className="kb-card-header-with-badge">
-                  <span className="kb-security-icon">🔒</span>
-                  <div className="kb-form-label-row">
-                    <span className="kb-label kb-card-title">
-                      Webhook &amp; Egress Restrictions
-                    </span>
+              <Callout
+                variant="important"
+                testId="workspace-webhook-restrictions"
+                className="kb-webhook-restrictions-card"
+                title={
+                  <span className="kb-form-label-row">
+                    <span>Webhook &amp; Egress Restrictions</span>
                     <FieldHelpHint
                       title="Webhook Restrictions"
                       summary="Restrict outbound webhook notifications to pinned endpoints and signed payloads."
@@ -1679,8 +1680,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
                       docHref="/docs/zero-trust-security-and-access-visibility"
                       testId="ws-webhook-help"
                     />
-                  </div>
-                </div>
+                  </span>
+                }
+              >
                 <p className="kb-field-desc">
                   Outbound webhook deliveries require HMAC SHA-256 payload signing and strict endpoint pinning. Outbound internet egress is restricted under zero-trust governance.
                 </p>
@@ -1693,7 +1695,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     📖 Read Zero-Trust Security &amp; Access Visibility Guide
                   </Link>
                 </div>
-              </div>
+              </Callout>
             </AdvancedSection>
 
             <button
