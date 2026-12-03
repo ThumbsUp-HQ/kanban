@@ -712,10 +712,18 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     expect(css).toContain('top: auto;');
     expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');
     expect(css).toContain("[data-theme='dark'] .kb-trophy-hover-tooltip");
+    expect(css).toContain(":root:not([data-theme='light']) .kb-trophy-hover-tooltip");
+    expect(css).toContain('@media (max-width: 767px), (pointer: coarse)');
+    expect(css).toContain('min-height: var(--tap-min, 44px);');
     expect(css).toContain('.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip');
     expect(css).toContain('.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip');
     expect(css).not.toContain('.kb-trophy-card:hover .kb-trophy-hover-tooltip');
     expect(css).not.toContain('.kb-trophy-card:focus-within .kb-trophy-hover-tooltip');
+
+    const settingsCssPath = path.resolve(__dirname, '..', '..', 'settings', 'PersonalSettingsPage.css');
+    const settingsCss = fs.readFileSync(settingsCssPath, 'utf-8');
+    expect(settingsCss).toContain('@media (max-width: 767px)');
+    expect(settingsCss).toContain('padding: 16px;');
   });
 
   it('integrates Profile & Security and Trophy Yard tabs in PersonalSettingsPage via ?tab=achievements#slug', async () => {

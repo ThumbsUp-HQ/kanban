@@ -18,15 +18,15 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             0.50 kB │ gzip:   0.31 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-C-pE4U8c.css            800.98 kB │ gzip: 113.05 kB
-dist/assets/index-zz0nTPUK.js           3,463.59 kB │ gzip: 957.48 kB
+dist/assets/index-noG2U_NI.css            801.68 kB │ gzip: 113.13 kB
+dist/assets/index-CTKuT_2b.js           3,463.59 kB │ gzip: 957.48 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.34s
+✓ built in 1.83s
 
 === Backend Ruff, Mypy, Meatloaf Assets, Check No Dashes ===
 All checks passed!
