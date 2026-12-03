@@ -7,7 +7,7 @@ description: System-level standard for authoring and refining tightly scoped Kan
 
 ## Overview
 
-This skill defines the mandatory structure and scoping rules for creating and updating Kanban tickets across **Claude Code**, **OpenAI Codex**, and **Gemini CLI / Antigravity**. Every ticket must be **atomic**, **tightly scoped**, **unit-tested**, and **forensically auditable** by the `reality-checker` sub-agent running on a fast, lightweight model (e.g., Gemini Flash, Claude Haiku, or GPT-4o-mini / Codex fast tier) **without requiring `reality-checker` to run commands, execute tests, or visit live websites**.
+This skill defines the mandatory structure and scoping rules for creating and updating Kanban tickets across **Claude Code**, **OpenAI Codex**, and **Gemini CLI / Antigravity**. Every ticket must be **atomic**, **tightly scoped**, **unit-tested**, and **forensically auditable** by the `reality-checker` sub-agent running on a fast, lightweight model (e.g., **Gemini 4 Hydrogen** (`gemini-4-hydrogen-*`) by default, **Gemini 4 Carbon** (`gemini-4-carbon-*`) for non-Hydrogen roles because Carbon's introductory rate is cheaper than Neon, Claude Haiku, or Codex fast tier; where Antigravity's `invoke_subagent` `Model` enum only accepts `inherit|flash_lite|flash|pro`, use `Model="inherit"` on Hydrogen/Carbon or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen) **without requiring `reality-checker` to run commands, execute tests, or visit live websites**.
 
 Use this skill together with [`kanban-agent-manager`](../kanban-agent-manager/SKILL.md).
 
@@ -17,7 +17,7 @@ Use this skill together with [`kanban-agent-manager`](../kanban-agent-manager/SK
 
 0. **Deduplicate & Consult Specialists Before Creating Tickets**:
    - **Search First (`search_tickets`)**: Always search `Backlog`, `Todo`, and `In Progress` before creating a new ticket. If an existing ticket already covers the target area or upcoming feature, **update that ticket in-place (`update_ticket`)** instead of creating a duplicate.
-   - **Consult Domain Specialists in Parallel**: Consult relevant specialists (UX/Frontend, Backend, Security) on fast models before finalizing ticket specifications.
+   - **Consult Domain Specialists in Parallel**: Consult relevant specialists (UX/Frontend, Backend, Security) on Gemini 4 Hydrogen (or Gemini 4 Carbon for non-Hydrogen roles; using `Model="inherit"` on Carbon/Hydrogen or `Model="flash"` only as the legacy `invoke_subagent` enum alias if mapped to Hydrogen) before finalizing ticket specifications.
    - **Do Not Auto-Start Implementation**: When asked to create or update tickets, stop once the tickets are created/updated and wait for explicit instruction to begin implementation.
 1. **Single-Ticket Boundary (No Cross-Ticket Bleed)**:
    - A ticket's **Definition of Done** and **Verification Proof** must only test artifacts, files, and behaviors that exist after completing *that specific ticket* (and its explicit prerequisites).
