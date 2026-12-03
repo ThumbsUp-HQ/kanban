@@ -1,0 +1,103 @@
+setup/claim: 200 {'status': 'enrollment_required', 'principal_id': '01a23954-cbda-730b-a2d6-9da3cd8ad09f', 'enrollment_id': 'ed2d33ac-5ef7-40e8-aedb-63bce6cedce1', 'csrf_token': 'aCrC5q4gwX7Njg1vWFIxWg._dpKOH1SdwVmXrExJUxd5bAGixjOKBteK42n9vOBIkA'}
+totp/confirm: 2
+Created issue: KAN-1
+Captured settings-mcp-callouts-wells-light.png
+Captured settings-mcp-callouts-wells-dark.png
+Captured studios-workspace-auth-mobile-390x844.png
+Captured studios-workflows-agents-light.png
+Captured open-popovers-fieldhelp-emojihint-light.png
+Captured open-menus-commandpalette-topbar-dark.png
+Captured gfm-alerts-issue-and-docs-light.png
+Captured gfm-alerts-dark-and-tokenstory.png
+Captured open-topbar-grouped-menu-dark.png
+Captured open-emojihint-popover-light.png
+=== TOKEN REPORT ===
+[
+  {
+    "label": "mcp-light",
+    "theme": "light",
+    "surfaceCanvas": "#f4f6f9",
+    "surfaceCard": "#fff",
+    "surfaceWell": "#f1f5f9",
+    "surfaceOverlay": "#fff"
+  },
+  {
+    "label": "mcp-dark",
+    "theme": "dark",
+    "surfaceCanvas": "#0d0f13",
+    "surfaceCard": "#151820",
+    "surfaceWell": "#0f1218",
+    "surfaceOverlay": "#1e232e"
+  },
+  {
+    "label": "auth-mobile",
+    "theme": "light",
+    "surfaceCanvas": "#f4f6f9",
+    "surfaceCard": "#fff",
+    "surfaceWell": "#f1f5f9",
+    "surfaceOverlay": "#fff"
+  },
+  {
+    "label": "agents-light",
+    "theme": "light",
+    "surfaceCanvas": "#f4f6f9",
+    "surfaceCard": "#fff",
+    "surfaceWell": "#f1f5f9",
+    "surfaceOverlay": "#fff"
+  },
+  {
+    "label": "popovers-light",
+    "theme": "light",
+    "surfaceCanvas": "#f4f6f9",
+    "surfaceCard": "#fff",
+    "surfaceWell": "#f1f5f9",
+    "surfaceOverlay": "#fff"
+  },
+  {
+    "label": "menus-dark",
+    "theme": "dark",
+    "surfaceCanvas": "#0d0f13",
+    "surfaceCard": "#151820",
+    "surfaceWell": "#0f1218",
+    "surfaceOverlay": "#1e232e"
+  },
+  {
+    "label": "gfm-issue-light",
+    "theme": "light",
+    "surfaceCanvas": "#f4f6f9",
+    "surfaceCard": "#fff",
+    "surfaceWell": "#f1f5f9",
+    "surfaceOverlay": "#fff"
+  },
+  {
+    "label": "tokenstory-dark",
+    "theme": "dark",
+    "surfaceCanvas": "#0d0f13",
+    "surfaceCard": "#151820",
+    "surfaceWell": "#0f1218",
+    "surfaceOverlay": "#1e232e"
+  },
+  {
+    "label": "topbar-menu-dark",
+    "theme": "dark",
+    "surfaceCanvas": "#0d0f13",
+    "surfaceCard": "#151820",
+    "surfaceWell": "#0f1218",
+    "surfaceOverlay": "#1e232e"
+  },
+  {
+    "label": "emojihint-light",
+    "theme": "light",
+    "surfaceCanvas": "#f4f6f9",
+    "surfaceCard": "#fff",
+    "surfaceWell": "#f1f5f9",
+    "surfaceOverlay": "#fff"
+  }
+]
+=== AUDIT ERRORS ===
+{
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cspViolations": []
+}
+

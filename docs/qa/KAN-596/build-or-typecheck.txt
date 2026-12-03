@@ -1,0 +1,36 @@
+=== npm run lint ===
+
+> @kanban/web@0.1.0 lint
+> eslint . --max-warnings 0
+
+=== npm run typecheck ===
+
+> @kanban/web@0.1.0 typecheck
+> tsc -b --noEmit
+
+=== npm run build ===
+
+> @kanban/web@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 802 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-E7oTt5wB.css            800.12 kB │ gzip: 112.87 kB
+dist/assets/index-BEOvjxFS.js           3,462.58 kB │ gzip: 957.24 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.29s
+=== uv run ruff check . ===
+All checks passed!
+=== python3 scripts/check_no_dashes.py --all ===
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+ALL_STATIC_GATES_EXIT_0

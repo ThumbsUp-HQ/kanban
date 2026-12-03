@@ -1,0 +1,4432 @@
+diff --git a/docs/DESIGN_LANGUAGE.md b/docs/DESIGN_LANGUAGE.md
+new file mode 100644
+index 00000000..e94dbfa6
+--- /dev/null
++++ b/docs/DESIGN_LANGUAGE.md
+@@ -0,0 +1,53 @@
++# 👍kanban Design Language System
++
++This document defines the canonical UI design language for 👍kanban (`kanban/web/`). Every component, studio, popover, menu, and Markdown surface MUST follow these rules.
++
++## 1. 4-Tier Surface Hierarchy (`src/styles/theme.css`)
++
++All surfaces use semantic tokens declared in `:root`, `[data-theme="dark"]`, and `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ... } }`:
++
++| Tier | Token | Light | Dark | Purpose |
++| :--- | :--- | :--- | :--- | :--- |
++| Tier 0 | `--surface-canvas` | `#f4f6f9` | `#0d0f13` | Application shell canvas and page backdrop |
++| Tier 1 | `--surface-card` | `#ffffff` | `#151820` | Primary cards, panels, dialogs, and editors |
++| Tier 2 | `--surface-well` | `#f1f5f9` | `#0f1218` | Recessed inset wells inside cards (code, examples, radiogroups, table headers) |
++| Tier 3 | `--surface-overlay` | `#ffffff` | `#1e232e` | Floating menus, popovers, command palette, and switcher dropdowns |
++
++Tier 3 overlays always pair with `--border-overlay` and `--shadow-overlay` for crisp separation in both Light and Dark themes.
++
++## 2. Canonical Typography Tokens (`src/styles/tokens.css`)
++
++- `--type-page-title` (`1.5rem`, weight `700`, line-height `1.25`)
++- `--type-section-title` (`1.125rem`, weight `600`, line-height `1.35`)
++- `--type-overline` (`0.75rem`, weight `700`, tracking `0.06em`, uppercase)
++- `--type-field-label` (`0.875rem`, weight `600`)
++- `--type-helper` (`0.75rem`, line-height `1.45`)
++- `--type-code-chip` (`0.75rem`, `--font-mono`)
++
++## 3. Guidance Primitives: `<Callout>` vs `<FieldHelpHint>` vs `<AdvancedSection>`
++
++- **`<Callout>` (`components/ui/Callout.tsx`):** Persistent inline guidance, policy notes, air-gap notices, and GFM alerts. Supports 5 semantic variants (`info`, `tip`, `important`, `warning`, `danger`), optional `collapsible` `<details>`/`<summary>`, `compact`, and `actions`.
++  - **Security Invariant:** `<Callout>` MUST render with `role="note"` and NEVER `role="alert"` (so `GlobalErrorAlertEnhancer` only attaches 2FA step-up prompts to real transient error alerts).
++- **`<FieldHelpHint>` (`components/help/FieldHelpHint.tsx`):** On-demand `?` field popover on `--surface-overlay`. Renders `string[]` valid values as a bulleted `<ul>` list, `Record<string, string>` / object items as a `<dl>`, `example` via `<ExampleSnippet>`, and validates `docHref` against safe relative (`/`, excluding `//` and `/\`) or `https://` URLs.
++- **`<AdvancedSection>`:** Collapsible disclosure for low-frequency technical parameters.
++- **`<ExampleSnippet>` (`components/ui/ExampleSnippet.tsx`):** Monospace example chip or block on `--surface-well` with optional `inline` mode and `copyable` button (`44px` coarse-pointer hit area).
++
++## 4. Menus, Popovers & GFM Alerts
++
++- **Menus & Popovers:** `CommandPalette`, `Topbar` avatar menu, `InPlaceSwitcherDropdown`, `FieldHelpHint`, and `EmojiHint` render on `--surface-overlay` with `--border-overlay` and `--shadow-overlay`, grouped section headers (`--type-overline`), `44px` coarse-pointer touch targets (`--tap-min`), and `<kbd>` shortcut chips.
++- **GFM Alerts (`SafeMarkdownPreview.tsx` & `DocMarkdownViewer.tsx`):** Blockquotes starting with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, or `[!CAUTION]` render as `<Callout>` (`info`, `tip`, `important`, `warning`, `danger`). Invisible Unicode characters are stripped before marker matching, link syntax such as `[!NOTE](javascript:...)` is rejected, code fences (including 4-backtick nested fences and `~~~` tilde fences) never leak alerts, and HTML comments are stripped.
++
++## 5. Strict CSP (`style-src 'self'`) & WCAG 2.2 AA Contrast
++
++- **Zero Inline Styles:** JSX `style={{...}}` attributes are forbidden. All layout, spacing, and swatch colors live in CSS classes and design tokens.
++- **WCAG 2.2 AA Contrast Table (`>= 4.5:1`):**
++
++| Token / Variant | Light FG / BG | Dark FG / BG |
++| :--- | :--- | :--- |
++| `--fg-muted` / `--surface-well` | `#525866` on `#f1f5f9` (>= 6.3:1) | `#94a3b8` on `#0f1218` (>= 6.8:1) |
++| `--badge-fg` / `--surface-card` | `#1d4ed8` on `#ffffff` (>= 5.18:1) | `#93c5fd` on `#151820` (>= 8.5:1) |
++| `info` Callout | `#1e3a8a` on `#eff6ff` (>= 9.5:1) | `#dbeafe` on `rgba(59,130,246,0.14)` (>= 10:1) |
++| `tip` Callout | `#064e3b` on `#ecfdf5` (>= 9.2:1) | `#d1fae5` on `rgba(16,185,129,0.14)` (>= 10:1) |
++| `important` Callout | `#4c1d95` on `#f5f3ff` (>= 9.4:1) | `#ede9fe` on `rgba(139,92,246,0.15)` (>= 10:1) |
++| `warning` Callout | `#78350f` on `#fffbeb` (>= 8.3:1) | `#fef3c7` on `rgba(245,158,11,0.14)` (>= 11:1) |
++| `danger` Callout | `#881337` on `#fff1f2` (>= 8.9:1) | `#ffe4e6` on `rgba(244,63,94,0.14)` (>= 10:1) |
+diff --git a/kanban/GEMINI.md b/kanban/GEMINI.md
+index 0d4b7ffb..59e4aad0 100644
+--- a/kanban/GEMINI.md
++++ b/kanban/GEMINI.md
+@@ -6,6 +6,7 @@ Core web application, static asset server, and API service layer for the Kanban
+ - Configuration management (`kanban.settings.Settings`) with `KB_` environment prefix and unified cascading storage path resolution (`kanban.storage_contracts`, `STOR-01`..`STOR-08`) under `KB_DATA_DIR=/var/lib/kanban/data/{attachments,git-mirrors,backups,imports,secrets}` accepting singular/plural legacy aliases (`KANBAN_ATTACHMENT_DIR`, `KANBAN_ATTACHMENTS_DIR`, `KB_ATTACHMENT_DIR`, `KANBAN_REPO_MIRROR_DIR`, `KANBAN_GIT_MIRRORS_DIR`, `KB_BACKUP_DIR`, `KANBAN_IMPORTS_DIR`, `KANBAN_KEYRING_FILE`, `KB_KEYRING_PATH`) with zero `/tmp` production defaults.
+ - Startup ephemeral storage detector (`kanban.ops.storage_audit.audit_storage_persistence`, `run_startup_storage_audit`) auditing stateful storage contracts against `/tmp`, `tmpfs`, `overlay`, and anonymous Docker volumes during `lifespan` startup (`EPHEMERAL_STORAGE_WARNING [<CONTRACT_ID>]`) and surfacing `ephemeral_storage_warnings` exclusively to `SERVER_ADMIN` principals on `GET /api/v1/system/status`.
+ - Persisted URI & cryptographic derivation contracts (`URI-01`..`URI-04`, `CRYP-01`..`CRYP-04` in `kanban.storage_contracts`): canonical `attachment://att_<uuid>` emission (with backward-compatible resolution of legacy `attachment://<uuid>` and `/api/v1/attachments/<uuid>`), content-addressed `sha256/aa/bb/<64hex>` blobs, `?v=<sha12>` entity icon/avatar routes, stable WebAuthn `rp_id`, and frozen HKDF-SHA256 `purpose` + AES-256-GCM `AAD` KAT vectors across `MASTER_KEK`, `KB_AUTH_PEPPER`, and `SESSION_HMAC_KEY`.
++- Static SPA and UI design system: follows the canonical 4-tier surface hierarchy, typography tokens, `<Callout>` / `<ExampleSnippet>` primitives, and strict CSP zero-inline-style rules documented in [`docs/DESIGN_LANGUAGE.md`](../docs/DESIGN_LANGUAGE.md).
+ - Hardened static file delivery (`kanban.web_static.PrecompressedSPAStaticApp`) with Brotli/Gzip content negotiation, SPA fallback, 50 MiB file limits, 64 KiB streaming, path traversal prevention, and strong ETags.
+ - Security headers middleware (`kanban.security.headers.SecurityHeadersMiddleware`) enforcing Section 5.4 Content-Security-Policy, anti-framing, nosniff, permissions policy, and standalone cleartext host protection.
+ - Outbound secret scrubber (`kanban.security.scrubber`) preventing sensitive credential egress.
+diff --git a/kanban/web/src/app/CommandPalette.css b/kanban/web/src/app/CommandPalette.css
+index eff8956b..e73bc68f 100644
+--- a/kanban/web/src/app/CommandPalette.css
++++ b/kanban/web/src/app/CommandPalette.css
+@@ -11,10 +11,10 @@
+ }
+ 
+ .kb-palette-dialog {
+-  background: var(--bg-surface-raised, #24272f);
+-  border: 1px solid var(--border-subtle, #333842);
++  background: var(--surface-overlay);
++  border: 1px solid var(--border-overlay);
+   border-radius: var(--radius-lg, 10px);
+-  box-shadow: var(--shadow-xl, 0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.6));
++  box-shadow: var(--shadow-overlay);
+   width: min(640px, calc(100vw - 48px));
+   max-height: calc(100dvh - 32px);
+   max-height: min(540px, calc(100dvh - 32px));
+@@ -186,6 +186,19 @@
+   color: var(--fg-muted, #94a3b8);
+ }
+ 
++.kb-palette-category-header {
++  position: sticky;
++  top: 0;
++  z-index: 1;
++  background: var(--surface-overlay);
++  padding: 6px 12px 4px;
++  font-size: var(--type-overline, 0.75rem);
++  font-weight: var(--type-overline-weight, 700);
++  letter-spacing: var(--type-overline-tracking, 0.06em);
++  text-transform: uppercase;
++  color: var(--fg-muted);
++}
++
+ .kb-palette-empty {
+   padding: var(--space-4, 16px);
+   text-align: center;
+@@ -205,6 +218,12 @@
+   flex-shrink: 0;
+ }
+ 
++.kb-palette-footer-example {
++  margin-right: auto;
++  display: inline-flex;
++  align-items: center;
++}
++
+ .kb-palette-footer-item {
+   display: inline-flex;
+   align-items: center;
+diff --git a/kanban/web/src/app/CommandPalette.tsx b/kanban/web/src/app/CommandPalette.tsx
+index 577c1d5b..19e9d4ea 100644
+--- a/kanban/web/src/app/CommandPalette.tsx
++++ b/kanban/web/src/app/CommandPalette.tsx
+@@ -16,6 +16,7 @@ import { useNavigate } from 'react-router';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { useTheme } from '../theme/ThemeProvider';
+ import { apiFetch } from '../api/client';
++import { ExampleSnippet } from '../components/ui/ExampleSnippet';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -722,34 +723,57 @@ export function CommandPalette({
+           ) : (
+             filteredOptions.map((opt, i) => {
+               const isSelected = i === selectedIndex;
++              const prevCategory = i > 0 ? filteredOptions[i - 1]?.category : undefined;
++              const showCategoryHeader = opt.category !== prevCategory;
++              const CATEGORY_LABELS: Record<string, string> = {
++                issues: 'Issues',
++                stickies: 'Stickies',
++                docs: 'Docs',
++                pages: 'Pages',
++                navigation: 'Navigation',
++                theme: 'Theme',
++                actions: 'Actions',
++              };
++              const categoryLabel = CATEGORY_LABELS[opt.category] ?? opt.category;
++
+               return (
+-                <li
+-                  key={opt.id}
+-                  id={`kb-palette-opt-${opt.id}`}
+-                  role="option"
+-                  aria-selected={isSelected}
+-                  className="kb-palette-option"
+-                  onClick={() => { executeOption(opt); }}
+-                >
+-                  <span className="kb-palette-option-icon" aria-hidden="true">
+-                    {opt.icon}
+-                  </span>
+-                  <div className="kb-palette-option-content">
+-                    <div className="kb-palette-option-header">
+-                      <span className="kb-palette-option-title">
+-                        {opt.title}
+-                      </span>
+-                      {opt.matchReason && (
+-                        <span
+-                          className="kb-palette-badge"
+-                          data-testid={`match-reason-${opt.id}`}
+-                        >
+-                          {opt.matchReason}
++                <React.Fragment key={opt.id}>
++                  {showCategoryHeader && (
++                    <li role="presentation" className="kb-palette-category-header">
++                      {categoryLabel}
++                    </li>
++                  )}
++                  <li
++                    id={`kb-palette-opt-${opt.id}`}
++                    role="option"
++                    aria-selected={isSelected}
++                    aria-label={opt.title}
++                    className="kb-palette-option"
++                    onClick={() => { executeOption(opt); }}
++                  >
++                    <span className="kb-palette-option-icon" aria-hidden="true">
++                      {opt.icon}
++                    </span>
++                    <div className="kb-palette-option-content">
++                      <div className="kb-palette-option-header">
++                        <span className="kb-palette-option-title">
++                          {opt.title}
+                         </span>
++                        {opt.matchReason && (
++                          <span
++                            className="kb-palette-badge"
++                            data-testid={`match-reason-${opt.id}`}
++                          >
++                            {opt.matchReason}
++                          </span>
++                        )}
++                      </div>
++                      {opt.meta && (
++                        <span className="kb-palette-option-meta">{opt.meta}</span>
+                       )}
+                     </div>
+-                  </div>
+-                </li>
++                  </li>
++                </React.Fragment>
+               );
+             })
+           )}
+@@ -760,6 +784,9 @@ export function CommandPalette({
+           data-testid="palette-footer-legend"
+           aria-label="Keyboard shortcuts legend"
+         >
++          <span className="kb-palette-footer-example">
++            <ExampleSnippet inline label="Try:" value="KAN-42" />
++          </span>
+           <span className="kb-palette-footer-item">
+             <kbd className="kb-palette-kbd">↑</kbd>
+             <kbd className="kb-palette-kbd">↓</kbd>
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 433f2f5f..e513e488 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -1756,6 +1756,7 @@ export function Sidebar({
+               ariaLabel="Switch workspace"
+               testId="sidebar-workspace-dropdown"
+               showMoreTestId="sidebar-workspace-dropdown-show-more-option"
++              shortcutHint="Shift+W"
+               options={workspaceCombobox.options}
+               activeIndex={workspaceCombobox.activeIndex}
+               shouldScroll={workspaceCombobox.shouldScroll}
+@@ -1889,6 +1890,7 @@ export function Sidebar({
+                 ariaLabel="Switch project"
+                 testId="sidebar-project-dropdown"
+                 showMoreTestId="sidebar-project-dropdown-show-more-option"
++                shortcutHint="Shift+P"
+                 options={projectCombobox.options}
+                 activeIndex={projectCombobox.activeIndex}
+                 shouldScroll={projectCombobox.shouldScroll}
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 29f4110a..b4378b49 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -251,10 +251,10 @@
+   position: absolute;
+   top: calc(100% + 8px);
+   right: 0;
+-  background: var(--bg-surface-raised, #24272f);
+-  border: 1px solid var(--border-subtle, #333842);
++  background: var(--surface-overlay);
++  border: 1px solid var(--border-overlay);
+   border-radius: var(--radius-md, 6px);
+-  box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.5));
++  box-shadow: var(--shadow-overlay);
+   min-width: 220px;
+   max-height: calc(100dvh - var(--topbar-h, 52px) - 16px);
+   overflow-y: auto;
+@@ -318,11 +318,22 @@
+   text-overflow: ellipsis;
+ }
+ 
+-.kb-avatar-menu-divider {
++.kb-avatar-menu-divider,
++.kb-menu-divider {
+   border-top: 1px solid var(--border-subtle, #333842);
+   margin: 6px 0;
+ }
+ 
++.kb-menu-item {
++  min-height: 34px;
++}
++
++@media (pointer: coarse) {
++  .kb-menu-item {
++    min-height: var(--tap-min, 44px);
++  }
++}
++
+ .kb-avatar-menu-list {
+   display: flex;
+   flex-direction: column;
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index fa995ab9..b823a9ab 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -503,16 +503,16 @@ export function Topbar({
+                 })}
+               </div>
+ 
+-              <div className="kb-avatar-menu-divider" />
++              <div className="kb-menu-divider" />
+ 
+-              <div className="kb-theme-menu-title">Settings & Admin</div>
++              <div className="kb-theme-menu-title">Account</div>
+               <div className="kb-avatar-menu-list">
+                 {/* Personal Settings Studio (KANBA-187) */}
+                 <Link
+                   to="/settings/profile"
+                   role="menuitem"
+                   data-testid="topbar-personal-settings-link"
+-                  className="kb-theme-radio kb-avatar-menu-link"
++                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                   onClick={() => {
+                     setAvatarMenuOpen(false);
+                   }}
+@@ -536,7 +536,7 @@ export function Topbar({
+                   to="/settings/mcp"
+                   role="menuitem"
+                   data-testid="topbar-mcp-studio-link"
+-                  className="kb-theme-radio kb-avatar-menu-link"
++                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                   onClick={() => {
+                     setAvatarMenuOpen(false);
+                   }}
+@@ -548,33 +548,37 @@ export function Topbar({
+                     MCP Keys & OAuth Apps
+                   </span>
+                 </Link>
++              </div>
+ 
+-                {isWorkspaceAdmin && (
+-                  <Link
+-                    to="/workspaces/settings"
+-                    role="menuitem"
+-                    data-testid="topbar-workspace-settings-link"
+-                    className="kb-theme-radio kb-avatar-menu-link"
+-                    onClick={() => {
+-                      setAvatarMenuOpen(false);
+-                    }}
+-                  >
+-                    <span>
+-                      <span aria-hidden="true" className="kb-avatar-menu-icon">
+-                        🏢
+-                      </span>
+-                      Workspace Settings
+-                    </span>
+-                  </Link>
+-                )}
++              {(isWorkspaceAdmin || isServerAdmin) && (
++                <>
++                  <div className="kb-menu-divider" />
++                  <div className="kb-theme-menu-title">Workspace</div>
++                  <div className="kb-avatar-menu-list">
++                    {isWorkspaceAdmin && (
++                      <Link
++                        to="/workspaces/settings"
++                        role="menuitem"
++                        data-testid="topbar-workspace-settings-link"
++                        className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
++                        onClick={() => {
++                          setAvatarMenuOpen(false);
++                        }}
++                      >
++                        <span>
++                          <span aria-hidden="true" className="kb-avatar-menu-icon">
++                            🏢
++                          </span>
++                          Workspace Settings
++                        </span>
++                      </Link>
++                    )}
+ 
+-                {(isWorkspaceAdmin || isServerAdmin) && (
+-                  <>
+                     <Link
+                       to="/admin/diagnostics"
+                       role="menuitem"
+                       data-testid="topbar-link-auditor-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -591,7 +595,7 @@ export function Topbar({
+                       to="/workspaces/settings/ai"
+                       role="menuitem"
+                       data-testid="topbar-admin-ai-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -608,7 +612,7 @@ export function Topbar({
+                       to="/workspaces/settings/agents"
+                       role="menuitem"
+                       data-testid="topbar-admin-agents-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -620,16 +624,20 @@ export function Topbar({
+                         Autonomous Agents
+                       </span>
+                     </Link>
+-                  </>
+-                )}
++                  </div>
++                </>
++              )}
+ 
+-                {isServerAdmin && (
+-                  <>
++              {isServerAdmin && (
++                <>
++                  <div className="kb-menu-divider" />
++                  <div className="kb-theme-menu-title">Server Studios</div>
++                  <div className="kb-avatar-menu-list">
+                     <Link
+                       to="/admin/auth"
+                       role="menuitem"
+                       data-testid="topbar-admin-auth-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -646,7 +654,7 @@ export function Topbar({
+                       to="/admin/workflows"
+                       role="menuitem"
+                       data-testid="topbar-admin-workflows-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -663,7 +671,7 @@ export function Topbar({
+                       to="/admin/agent-runners"
+                       role="menuitem"
+                       data-testid="topbar-admin-runners-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -680,7 +688,7 @@ export function Topbar({
+                       to="/admin/oauth"
+                       role="menuitem"
+                       data-testid="topbar-admin-oauth-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -697,7 +705,7 @@ export function Topbar({
+                       to="/admin/imports"
+                       role="menuitem"
+                       data-testid="topbar-admin-imports-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -715,7 +723,7 @@ export function Topbar({
+                       to="/admin/standalone"
+                       role="menuitem"
+                       data-testid="topbar-admin-standalone-link"
+-                      className="kb-theme-radio kb-avatar-menu-link"
++                      className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
+                       onClick={() => {
+                         setAvatarMenuOpen(false);
+                       }}
+@@ -727,51 +735,55 @@ export function Topbar({
+                         System Storage, Backups & Deployment
+                       </span>
+                     </Link>
+-                  </>
+-                )}
+-              </div>
++                  </div>
++                </>
++              )}
+ 
+-              <Link
+-                to="/docs"
+-                role="menuitem"
+-                data-testid="topbar-avatar-docs-link"
+-                className="kb-theme-radio kb-avatar-menu-link"
+-                onClick={() => {
+-                  setAvatarMenuOpen(false);
+-                }}
+-              >
+-                <span>
+-                  <span aria-hidden="true" className="kb-avatar-menu-icon">
+-                    📖
++              <div className="kb-menu-divider" />
++              <div className="kb-theme-menu-title">Help & Docs</div>
++              <div className="kb-avatar-menu-list">
++                <Link
++                  to="/docs"
++                  role="menuitem"
++                  data-testid="topbar-avatar-docs-link"
++                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
++                  onClick={() => {
++                    setAvatarMenuOpen(false);
++                  }}
++                >
++                  <span>
++                    <span aria-hidden="true" className="kb-avatar-menu-icon">
++                      📖
++                    </span>
++                    Documentation Center
+                   </span>
+-                  Documentation Center
+-                </span>
+-              </Link>
++                </Link>
+ 
+-              <Link
+-                to="/about"
+-                role="menuitem"
+-                data-testid="topbar-about-link"
+-                className="kb-theme-radio kb-avatar-menu-link"
+-                onClick={() => {
+-                  setAvatarMenuOpen(false);
+-                }}
+-              >
+-                <span>
+-                  <span aria-hidden="true" className="kb-avatar-menu-icon">
+-                    ℹ️
++                <Link
++                  to="/about"
++                  role="menuitem"
++                  data-testid="topbar-about-link"
++                  className="kb-theme-radio kb-avatar-menu-link kb-menu-item"
++                  onClick={() => {
++                    setAvatarMenuOpen(false);
++                  }}
++                >
++                  <span>
++                    <span aria-hidden="true" className="kb-avatar-menu-icon">
++                      ℹ️
++                    </span>
++                    About 👍kanban
+                   </span>
+-                  About 👍kanban
+-                </span>
+-              </Link>
++                </Link>
++              </div>
+ 
+-              <div className="kb-avatar-menu-divider" />
++              <div className="kb-menu-divider" />
+ 
+               <button
+                 type="button"
+                 role="menuitem"
+                 data-testid="logout-button"
+-                className="kb-theme-radio kb-avatar-logout"
++                className="kb-theme-radio kb-avatar-logout kb-menu-item"
+                 onClick={() => {
+                   void handleLogout();
+                 }}
+diff --git a/kanban/web/src/components/emoji/EmojiHint.css b/kanban/web/src/components/emoji/EmojiHint.css
+index 95314f4e..8e261b02 100644
+--- a/kanban/web/src/components/emoji/EmojiHint.css
++++ b/kanban/web/src/components/emoji/EmojiHint.css
+@@ -72,10 +72,10 @@
+   font-size: var(--text-body, 0.9375rem);
+   line-height: var(--leading-prose, 1.73);
+   color: var(--fg-primary);
+-  background-color: var(--bg-surface-raised, #ffffff);
+-  border: 1px solid var(--border-subtle, #e5e7eb);
++  background-color: var(--surface-overlay);
++  border: 1px solid var(--border-overlay);
+   border-radius: var(--radius-lg, 10px);
+-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
++  box-shadow: var(--shadow-overlay);
+   z-index: 10050;
+   user-select: text;
+   -webkit-user-select: text;
+@@ -85,6 +85,37 @@
+   overflow-wrap: break-word;
+ }
+ 
++.emoji-hint-header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++  padding-bottom: 6px;
++  margin-bottom: 6px;
++  border-bottom: 1px solid var(--border-subtle);
++}
++
++.emoji-hint-domain {
++  font-size: var(--type-overline, 0.75rem);
++  font-weight: var(--type-overline-weight, 700);
++  letter-spacing: var(--type-overline-tracking, 0.06em);
++  text-transform: uppercase;
++  color: var(--fg-muted);
++}
++
++.emoji-hint-kbd {
++  display: inline-flex;
++  align-items: center;
++  padding: 1px 5px;
++  font-family: var(--font-mono);
++  font-size: 0.6875rem;
++  color: var(--fg-secondary);
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-sm, 4px);
++  line-height: 1.3;
++}
++
+ /* Interactive dialog variant */
+ .emoji-hint-popup--interactive {
+   display: flex;
+diff --git a/kanban/web/src/components/emoji/EmojiHint.test.tsx b/kanban/web/src/components/emoji/EmojiHint.test.tsx
+index 4c51eb38..ed59609b 100644
+--- a/kanban/web/src/components/emoji/EmojiHint.test.tsx
++++ b/kanban/web/src/components/emoji/EmojiHint.test.tsx
+@@ -795,4 +795,19 @@ describe('EmojiHint Component', () => {
+     expect(contentFn).toHaveBeenCalled();
+     expect(screen.getByText('Function Content')).toBeDefined();
+   });
++
++  it('KAN-596: renders domain overline header and Esc <kbd> chip inside popup', () => {
++    render(<EmojiHint kind="access" testId="domain-kbd-hint" />);
++
++    const trigger = screen.getByTestId('domain-kbd-hint');
++    act(() => {
++      fireEvent.focus(trigger);
++    });
++
++    const popup = screen.getByTestId('domain-kbd-hint-popup');
++    const domainEl = popup.querySelector('.emoji-hint-domain');
++    const kbdEl = popup.querySelector('kbd.emoji-hint-kbd');
++    expect(domainEl?.textContent).toBe('Access Transparency (#1)');
++    expect(kbdEl?.textContent).toBe('Esc');
++  });
+ });
+diff --git a/kanban/web/src/components/emoji/EmojiHint.tsx b/kanban/web/src/components/emoji/EmojiHint.tsx
+index 900ffe7a..add5b26f 100644
+--- a/kanban/web/src/components/emoji/EmojiHint.tsx
++++ b/kanban/web/src/components/emoji/EmojiHint.tsx
+@@ -313,6 +313,10 @@ export function EmojiHint({
+             onBlur={handlePopupBlur}
+             onKeyDown={handlePopupKeyDown}
+           >
++            <div className="emoji-hint-header">
++              <span className="emoji-hint-domain">{safeEntry.domain}</span>
++              <kbd className="emoji-hint-kbd">Esc</kbd>
++            </div>
+             <div className="emoji-hint-popup-content">{resolvedContent}</div>
+             {effectiveAction && (
+               <button
+diff --git a/kanban/web/src/components/entity/InPlaceEntitySwitcher.css b/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
+index af3eed2d..f5e46a67 100644
+--- a/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
++++ b/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
+@@ -82,10 +82,10 @@
+   left: var(--space-2);
+   right: var(--space-2);
+   max-height: var(--kb-switcher-max-h, calc(100dvh - 120px));
+-  background: var(--bg-surface-raised);
+-  border: 1px solid var(--border-subtle);
++  background: var(--surface-overlay);
++  border: 1px solid var(--border-overlay);
+   border-radius: var(--radius-md);
+-  box-shadow: var(--shadow-lg);
++  box-shadow: var(--shadow-overlay);
+   padding: var(--space-1);
+   z-index: 400;
+   box-sizing: border-box;
+@@ -232,6 +232,31 @@
+   box-decoration-break: clone;
+ }
+ 
++.kb-switcher-footer {
++  display: flex;
++  align-items: center;
++  justify-content: flex-end;
++  gap: 6px;
++  padding: 6px 10px 4px;
++  margin-top: 4px;
++  border-top: 1px solid var(--border-subtle);
++  font-size: var(--type-helper, 0.75rem);
++  color: var(--fg-muted);
++}
++
++.kb-switcher-kbd {
++  display: inline-flex;
++  align-items: center;
++  padding: 1px 6px;
++  font-family: var(--font-mono);
++  font-size: 0.6875rem;
++  font-weight: 600;
++  color: var(--fg-secondary);
++  background: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-sm);
++}
++
+ @media (max-width: 767px), (pointer: coarse) {
+   .kb-switcher-option {
+     min-height: var(--tap-min);
+diff --git a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+index 5d96e8a6..9aec9520 100644
+--- a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
++++ b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+@@ -28,6 +28,7 @@ export interface InPlaceSwitcherDropdownProps<T extends InPlaceComboboxItem> {
+   isFilterDirty: boolean;
+   emptyMessage?: string | undefined;
+   showMoreTestId?: string | undefined;
++  shortcutHint?: string | undefined;
+   getItemTestId: (item: T) => string;
+   onHoverIndex: (index: number) => void;
+   onSelectItem: (item: T) => void;
+@@ -71,6 +72,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+   isFilterDirty,
+   emptyMessage = 'No matching items',
+   showMoreTestId,
++  shortcutHint,
+   getItemTestId,
+   onHoverIndex,
+   onSelectItem,
+@@ -244,6 +246,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+           </div>
+         );
+       })}
++      {shortcutHint && (
++        <div role="presentation" className="kb-switcher-footer">
++          <span>Shortcut:</span>
++          <kbd className="kb-switcher-kbd">{shortcutHint}</kbd>
++        </div>
++      )}
+       </div>
+       <div role="status" aria-live="polite" className="kb-switcher-sr-only">
+         {itemOptions.length === 0 ? emptyMessage : ''}
+diff --git a/kanban/web/src/components/help/FieldHelpHint.css b/kanban/web/src/components/help/FieldHelpHint.css
+index 8d3798db..081dd3a6 100644
+--- a/kanban/web/src/components/help/FieldHelpHint.css
++++ b/kanban/web/src/components/help/FieldHelpHint.css
+@@ -81,10 +81,10 @@
+   font-size: var(--text-sm);
+   line-height: var(--leading-prose);
+   color: var(--fg-primary);
+-  background-color: var(--bg-surface-raised);
+-  border: 1px solid var(--border-subtle);
++  background-color: var(--surface-overlay);
++  border: 1px solid var(--border-overlay);
+   border-radius: var(--radius-lg);
+-  box-shadow: var(--shadow-lg);
++  box-shadow: var(--shadow-overlay);
+   z-index: 10070;
+   user-select: text;
+   -webkit-user-select: text;
+@@ -127,9 +127,25 @@
+   margin-bottom: var(--space-1);
+ }
+ 
+-/* Valid values definition list */
++/* Valid values definition list and bulleted string list */
+ .field-help-hint-values {
+   margin-top: var(--space-1);
++  padding-top: var(--space-2);
++  border-top: 1px solid var(--border-subtle);
++}
++
++.field-help-hint-ul {
++  margin: 0;
++  padding-left: 1.125rem;
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  font-size: var(--text-xs);
++  color: var(--fg-secondary);
++}
++
++.field-help-hint-ul li {
++  line-height: 1.4;
+ }
+ 
+ .field-help-hint-dl {
+@@ -157,6 +173,8 @@
+ .field-help-hint-example,
+ .field-help-hint-default {
+   margin-top: var(--space-1);
++  padding-top: var(--space-2);
++  border-top: 1px solid var(--border-subtle);
+ }
+ 
+ .field-help-hint-code {
+@@ -177,12 +195,13 @@
+   display: flex;
+   align-items: flex-start;
+   gap: var(--space-1);
+-  padding: var(--space-1) var(--space-2);
+-  background-color: var(--state-started-bg);
+-  border: 1px solid var(--state-started-border);
++  padding: var(--space-2);
++  background-color: var(--callout-warning-bg);
++  border: 1px solid var(--callout-warning-border);
++  border-left: 3px solid var(--callout-warning-accent);
+   border-radius: var(--radius-sm);
+   font-size: var(--text-xs);
+-  color: var(--fg-primary);
++  color: var(--callout-warning-fg);
+ }
+ 
+ .field-help-hint-caution-icon {
+diff --git a/kanban/web/src/components/help/FieldHelpHint.test.tsx b/kanban/web/src/components/help/FieldHelpHint.test.tsx
+index 1c28569c..6d900c91 100644
+--- a/kanban/web/src/components/help/FieldHelpHint.test.tsx
++++ b/kanban/web/src/components/help/FieldHelpHint.test.tsx
+@@ -1026,4 +1026,48 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
+     expect(cssContent).not.toContain("[data-theme='dark']");
+     expect(cssContent).not.toContain('@media (prefers-color-scheme: dark)');
+   });
++
++  it('KAN-596: renders string[] validValues as bulleted <ul>, example via ExampleSnippet, and rejects unsafe docHref', () => {
++    const ctrl = createHintController();
++    render(
++      <FieldHelpHint
++        controller={ctrl}
++        title="Allowed Scopes"
++        summary="Select a token scope."
++        validValues={['read', 'write', 'admin']}
++        example="scope:read"
++        docHref="javascript:alert(1)"
++        testId="kan596-help"
++      />,
++    );
++
++    const trigger = screen.getByTestId('kan596-help');
++    fireEvent.click(trigger);
++
++    const popover = screen.getByTestId('kan596-help-popover');
++    const ul = popover.querySelector('ul.field-help-hint-ul');
++    expect(ul).not.toBeNull();
++    expect(ul?.querySelectorAll('li')).toHaveLength(3);
++    expect(popover.querySelector('dl')).toBeNull();
++    expect(popover.querySelector('.kb-example-snippet')).not.toBeNull();
++    expect(screen.queryByTestId('kan596-help-doc-link')).toBeNull();
++  });
++
++  it('KAN-596: rejects protocol-relative // and /\\ docHref values', () => {
++    for (const unsafeHref of ['//evil.com/docs', '/\\evil.com/docs']) {
++      const ctrl = createHintController();
++      const { unmount } = render(
++        <FieldHelpHint
++          controller={ctrl}
++          title="Unsafe Link"
++          summary="Checks docHref allowlist."
++          docHref={unsafeHref}
++          testId="unsafe-doc-help"
++        />,
++      );
++      fireEvent.click(screen.getByTestId('unsafe-doc-help'));
++      expect(screen.queryByTestId('unsafe-doc-help-doc-link')).toBeNull();
++      unmount();
++    }
++  });
+ });
+diff --git a/kanban/web/src/components/help/FieldHelpHint.tsx b/kanban/web/src/components/help/FieldHelpHint.tsx
+index dcadbdd7..f4d763ad 100644
+--- a/kanban/web/src/components/help/FieldHelpHint.tsx
++++ b/kanban/web/src/components/help/FieldHelpHint.tsx
+@@ -13,8 +13,18 @@ import { defaultHintController, type HintController } from '../emoji/hintTiming'
+ import { HintPortal } from '../emoji/HintPortal';
+ import { positionHint } from '../emoji/positionHint';
+ import { useOptionalShellPanels } from '../../app/shellPanels';
++import { ExampleSnippet } from '../ui/ExampleSnippet';
+ import './FieldHelpHint.css';
+ 
++function isSafeDocHref(href: string | undefined): href is string {
++  if (!href) return false;
++  const trimmed = href.trim();
++  if (trimmed.startsWith('/')) {
++    return !trimmed.startsWith('//') && !trimmed.startsWith('/\\');
++  }
++  return trimmed.startsWith('https://');
++}
++
+ export interface FieldHelpValueItem {
+   label: string;
+   description: string;
+@@ -388,6 +398,11 @@ export function FieldHelpHint({
+     }
+   };
+ 
++  const isStringList =
++    Array.isArray(validValues) && validValues.every((v) => typeof v === 'string');
++
++  const safeDocHref = isSafeDocHref(docHref) ? docHref.trim() : undefined;
++
+   // Normalize validValues into array
+   const normalizedValues: FieldHelpValueItem[] = React.useMemo(() => {
+     if (!validValues) return [];
+@@ -403,14 +418,14 @@ export function FieldHelpHint({
+   }, [validValues]);
+ 
+   const handleDocLinkClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
+-    if (shellPanels && docHref) {
++    if (shellPanels && safeDocHref) {
+       e.preventDefault();
+       suppressNextFocusRef.current = true;
+       triggerRef.current?.setAttribute('data-kb-suppress-focus', 'true');
+       triggerRef.current?.focus();
+       suppressNextFocusRef.current = true;
+       ctrl.close(popupId);
+-      shellPanels.openPanel('help', { href: docHref, title });
++      shellPanels.openPanel('help', { href: safeDocHref, title });
+     }
+   };
+ 
+@@ -484,21 +499,29 @@ export function FieldHelpHint({
+             {normalizedValues.length > 0 && (
+               <div className="field-help-hint-values">
+                 <span className="field-help-hint-subhead">Valid Values:</span>
+-                <dl className="field-help-hint-dl">
+-                  {normalizedValues.map((v, i) => (
+-                    <React.Fragment key={v.label || String(i)}>
+-                      <dt className="field-help-hint-dt">{v.label}</dt>
+-                      <dd className="field-help-hint-dd">{v.description}</dd>
+-                    </React.Fragment>
+-                  ))}
+-                </dl>
++                {isStringList ? (
++                  <ul className="field-help-hint-ul">
++                    {normalizedValues.map((v, i) => (
++                      <li key={v.label || String(i)}>{v.label}</li>
++                    ))}
++                  </ul>
++                ) : (
++                  <dl className="field-help-hint-dl">
++                    {normalizedValues.map((v, i) => (
++                      <React.Fragment key={v.label || String(i)}>
++                        <dt className="field-help-hint-dt">{v.label}</dt>
++                        <dd className="field-help-hint-dd">{v.description}</dd>
++                      </React.Fragment>
++                    ))}
++                  </dl>
++                )}
+               </div>
+             )}
+ 
+             {example && (
+               <div className="field-help-hint-example">
+                 <span className="field-help-hint-subhead">Example:</span>
+-                <code className="field-help-hint-code">{example}</code>
++                <ExampleSnippet value={example} />
+               </div>
+             )}
+ 
+@@ -511,18 +534,20 @@ export function FieldHelpHint({
+               </div>
+             )}
+ 
+-            <div className="field-help-hint-footer">
+-              <a
+-                className="field-help-hint-link"
+-                href={docHref}
+-                target="_blank"
+-                rel="noopener noreferrer"
+-                data-testid={testId ? `${testId}-doc-link` : 'field-help-doc-link'}
+-                onClick={handleDocLinkClick}
+-              >
+-                More info -&gt;
+-              </a>
+-            </div>
++            {safeDocHref && (
++              <div className="field-help-hint-footer">
++                <a
++                  className="field-help-hint-link"
++                  href={safeDocHref}
++                  target="_blank"
++                  rel="noopener noreferrer"
++                  data-testid={testId ? `${testId}-doc-link` : 'field-help-doc-link'}
++                  onClick={handleDocLinkClick}
++                >
++                  More info -&gt;
++                </a>
++              </div>
++            )}
+           </div>
+         </HintPortal>
+       )}
+diff --git a/kanban/web/src/components/ui/Callout.css b/kanban/web/src/components/ui/Callout.css
+new file mode 100644
+index 00000000..1072cc56
+--- /dev/null
++++ b/kanban/web/src/components/ui/Callout.css
+@@ -0,0 +1,193 @@
++.kb-callout {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2, 8px);
++  padding: var(--space-3, 12px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 6px);
++  border: 1px solid var(--callout-info-border);
++  border-left: 4px solid var(--callout-info-accent);
++  background-color: var(--callout-info-bg);
++  color: var(--callout-info-fg);
++  font-size: 0.875rem;
++  line-height: 1.5;
++  box-sizing: border-box;
++}
++
++.kb-callout--compact {
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  gap: var(--space-1, 4px);
++  font-size: 0.8125rem;
++}
++
++.kb-callout--info {
++  background-color: var(--callout-info-bg);
++  border-color: var(--callout-info-border);
++  border-left-color: var(--callout-info-accent);
++  color: var(--callout-info-fg);
++}
++
++.kb-callout--tip {
++  background-color: var(--callout-tip-bg);
++  border-color: var(--callout-tip-border);
++  border-left-color: var(--callout-tip-accent);
++  color: var(--callout-tip-fg);
++}
++
++.kb-callout--important {
++  background-color: var(--callout-important-bg);
++  border-color: var(--callout-important-border);
++  border-left-color: var(--callout-important-accent);
++  color: var(--callout-important-fg);
++}
++
++.kb-callout--warning {
++  background-color: var(--callout-warning-bg);
++  border-color: var(--callout-warning-border);
++  border-left-color: var(--callout-warning-accent);
++  color: var(--callout-warning-fg);
++}
++
++.kb-callout--danger {
++  background-color: var(--callout-danger-bg);
++  border-color: var(--callout-danger-border);
++  border-left-color: var(--callout-danger-accent);
++  color: var(--callout-danger-fg);
++}
++
++.kb-callout__header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++}
++
++.kb-callout__title-row {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  min-width: 0;
++}
++
++.kb-callout__icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 24px;
++  height: 24px;
++  border-radius: var(--radius-full, 9999px);
++  flex-shrink: 0;
++  background-color: var(--callout-info-icon-bg);
++  color: var(--callout-info-accent);
++}
++
++.kb-callout--info .kb-callout__icon {
++  background-color: var(--callout-info-icon-bg);
++  color: var(--callout-info-accent);
++}
++
++.kb-callout--tip .kb-callout__icon {
++  background-color: var(--callout-tip-icon-bg);
++  color: var(--callout-tip-accent);
++}
++
++.kb-callout--important .kb-callout__icon {
++  background-color: var(--callout-important-icon-bg);
++  color: var(--callout-important-accent);
++}
++
++.kb-callout--warning .kb-callout__icon {
++  background-color: var(--callout-warning-icon-bg);
++  color: var(--callout-warning-accent);
++}
++
++.kb-callout--danger .kb-callout__icon {
++  background-color: var(--callout-danger-icon-bg);
++  color: var(--callout-danger-accent);
++}
++
++.kb-callout__title {
++  font-weight: 600;
++  font-size: var(--type-field-label, 0.875rem);
++  color: inherit;
++}
++
++.kb-callout__actions {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  flex-shrink: 0;
++}
++
++.kb-callout__body {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2, 8px);
++  color: inherit;
++}
++
++.kb-callout__body p {
++  margin: 0;
++}
++
++.kb-callout__body--with-icon {
++  display: flex;
++  flex-direction: row;
++  align-items: flex-start;
++  gap: var(--space-3, 12px);
++}
++
++.kb-callout__body-content {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2, 8px);
++  min-width: 0;
++  flex: 1;
++}
++
++.kb-callout__body-content p {
++  margin: 0;
++}
++
++.kb-callout__details {
++  width: 100%;
++}
++
++.kb-callout__summary {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++  cursor: pointer;
++  list-style: none;
++  font-weight: 600;
++}
++
++.kb-callout__summary::-webkit-details-marker {
++  display: none;
++}
++
++.kb-callout__summary:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++  border-radius: var(--radius-sm, 4px);
++}
++
++.kb-callout__chevron {
++  font-size: 0.75rem;
++  opacity: 0.8;
++  transition: transform 0.15s ease;
++}
++
++.kb-callout__details[open] .kb-callout__chevron {
++  transform: rotate(180deg);
++}
++
++.kb-callout__details[open] .kb-callout__body {
++  margin-top: var(--space-2, 8px);
++}
++
++@media (pointer: coarse) {
++  .kb-callout__summary {
++    min-height: var(--tap-min, 44px);
++  }
++}
+diff --git a/kanban/web/src/components/ui/Callout.test.tsx b/kanban/web/src/components/ui/Callout.test.tsx
+new file mode 100644
+index 00000000..58ce8c5d
+--- /dev/null
++++ b/kanban/web/src/components/ui/Callout.test.tsx
+@@ -0,0 +1,75 @@
++import { describe, it, expect } from 'vitest';
++import { render, screen } from '@testing-library/react';
++import { Callout, type CalloutVariant } from './Callout';
++
++describe('Callout', () => {
++  const variants: CalloutVariant[] = ['info', 'tip', 'important', 'warning', 'danger'];
++
++  it.each(variants)('renders %s variant with role="note", zero role="alert", and zero inline styles', (variant) => {
++    const { container } = render(
++      <Callout variant={variant} title={`Title ${variant}`} testId={`callout-${variant}`}>
++        Body for {variant}
++      </Callout>,
++    );
++
++    const el = screen.getByTestId(`callout-${variant}`);
++    expect(el.getAttribute('role')).toBe('note');
++    expect(el.getAttribute('data-callout-variant')).toBe(variant);
++    expect(screen.getByText(`Title ${variant}`)).toBeDefined();
++    expect(screen.getByText(`Body for ${variant}`)).toBeDefined();
++    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('renders body-only callout without title and supports compact + actions', () => {
++    const { container } = render(
++      <Callout
++        variant="tip"
++        compact
++        actions={<button type="button">Action</button>}
++        testId="callout-compact"
++      >
++        Compact tip body
++      </Callout>,
++    );
++
++    const el = screen.getByTestId('callout-compact');
++    expect(el.className).toContain('kb-callout--compact');
++    expect(screen.getByText('Compact tip body')).toBeDefined();
++    expect(screen.getByRole('button', { name: 'Action' })).toBeDefined();
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('supports collapsible details/summary with defaultOpen and default title fallback', () => {
++    const { container } = render(
++      <Callout variant="warning" collapsible defaultOpen={false} testId="callout-collapsible">
++        Hidden until expanded
++      </Callout>,
++    );
++
++    const details = container.querySelector('details');
++    expect(details).not.toBeNull();
++    expect(details?.hasAttribute('open')).toBe(false);
++    expect(screen.getByText('Warning')).toBeDefined();
++    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('supports actions on both titled and collapsible callouts', () => {
++    const r1 = render(
++      <Callout title="With Actions" actions={<button type="button">HeaderAct</button>}>
++        Body
++      </Callout>,
++    );
++    expect(screen.getByRole('button', { name: 'HeaderAct' })).toBeDefined();
++    r1.unmount();
++
++    const r2 = render(
++      <Callout collapsible defaultOpen actions={<button type="button">CollapsibleAct</button>}>
++        Collapsible Body
++      </Callout>,
++    );
++    expect(screen.getByRole('button', { name: 'CollapsibleAct' })).toBeDefined();
++    r2.unmount();
++  });
++});
+diff --git a/kanban/web/src/components/ui/Callout.tsx b/kanban/web/src/components/ui/Callout.tsx
+new file mode 100644
+index 00000000..ef343f85
+--- /dev/null
++++ b/kanban/web/src/components/ui/Callout.tsx
+@@ -0,0 +1,179 @@
++import type { ReactNode } from 'react';
++import './Callout.css';
++
++export type CalloutVariant = 'tip' | 'info' | 'important' | 'warning' | 'danger';
++
++export interface CalloutProps {
++  variant?: CalloutVariant;
++  title?: ReactNode;
++  collapsible?: boolean;
++  defaultOpen?: boolean;
++  compact?: boolean;
++  actions?: ReactNode;
++  children: ReactNode;
++  className?: string;
++  testId?: string;
++}
++
++const DEFAULT_TITLES: Record<CalloutVariant, string> = {
++  info: 'Note',
++  tip: 'Tip',
++  important: 'Important',
++  warning: 'Warning',
++  danger: 'Caution',
++};
++
++function VariantIcon({ variant }: { variant: CalloutVariant }) {
++  switch (variant) {
++    case 'tip':
++      return (
++        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
++          <path
++            d="M8 1.5a4.5 4.5 0 0 0-2.5 8.24V11.5a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1V9.74A4.5 4.5 0 0 0 8 1.5Zm-1.5 12.5h3"
++            stroke="currentColor"
++            strokeWidth="1.5"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++          />
++        </svg>
++      );
++    case 'important':
++      return (
++        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
++          <path
++            d="M8 2.25 9.65 5.6l3.7.54-2.68 2.6.63 3.68L8 10.68l-3.3 1.74.63-3.68-2.68-2.6 3.7-.54L8 2.25Z"
++            stroke="currentColor"
++            strokeWidth="1.4"
++            strokeLinejoin="round"
++          />
++        </svg>
++      );
++    case 'warning':
++      return (
++        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
++          <path
++            d="M8 2.25 14 13H2L8 2.25ZM8 6.5v3m0 2h.01"
++            stroke="currentColor"
++            strokeWidth="1.5"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++          />
++        </svg>
++      );
++    case 'danger':
++      return (
++        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
++          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
++          <path
++            d="M8 5v3.5m0 2.5h.01"
++            stroke="currentColor"
++            strokeWidth="1.5"
++            strokeLinecap="round"
++          />
++        </svg>
++      );
++    case 'info':
++    default:
++      return (
++        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
++          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
++          <path
++            d="M8 7.25v3.5m0-5.5h.01"
++            stroke="currentColor"
++            strokeWidth="1.5"
++            strokeLinecap="round"
++          />
++        </svg>
++      );
++  }
++}
++
++export function Callout({
++  variant = 'info',
++  title,
++  collapsible = false,
++  defaultOpen = true,
++  compact = false,
++  actions,
++  children,
++  className = '',
++  testId,
++}: CalloutProps) {
++  const classes = [
++    'kb-callout',
++    `kb-callout--${variant}`,
++    compact ? 'kb-callout--compact' : '',
++    className,
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  if (collapsible) {
++    const resolvedTitle = title ?? DEFAULT_TITLES[variant];
++    return (
++      <aside
++        role="note"
++        className={classes}
++        data-callout-variant={variant}
++        data-testid={testId}
++      >
++        <details className="kb-callout__details" open={defaultOpen}>
++          <summary className="kb-callout__summary">
++            <span className="kb-callout__title-row">
++              <span className="kb-callout__icon">
++                <VariantIcon variant={variant} />
++              </span>
++              <span className="kb-callout__title">{resolvedTitle}</span>
++            </span>
++            <span className="kb-callout__actions">
++              {actions}
++              <span className="kb-callout__chevron" aria-hidden="true">
++                ▼
++              </span>
++            </span>
++          </summary>
++          <div className="kb-callout__body">{children}</div>
++        </details>
++      </aside>
++    );
++  }
++
++  if (title !== undefined && title !== null) {
++    return (
++      <aside
++        role="note"
++        className={classes}
++        data-callout-variant={variant}
++        data-testid={testId}
++      >
++        <div className="kb-callout__header">
++          <div className="kb-callout__title-row">
++            <span className="kb-callout__icon">
++              <VariantIcon variant={variant} />
++            </span>
++            <span className="kb-callout__title">{title}</span>
++          </div>
++          {actions ? <div className="kb-callout__actions">{actions}</div> : null}
++        </div>
++        <div className="kb-callout__body">{children}</div>
++      </aside>
++    );
++  }
++
++  return (
++    <aside
++      role="note"
++      className={classes}
++      data-callout-variant={variant}
++      data-testid={testId}
++    >
++      <div className="kb-callout__body kb-callout__body--with-icon">
++        <span className="kb-callout__icon">
++          <VariantIcon variant={variant} />
++        </span>
++        <div className="kb-callout__body-content">{children}</div>
++        {actions ? <div className="kb-callout__actions">{actions}</div> : null}
++      </div>
++    </aside>
++  );
++}
+diff --git a/kanban/web/src/components/ui/ExampleSnippet.css b/kanban/web/src/components/ui/ExampleSnippet.css
+new file mode 100644
+index 00000000..3a542d4a
+--- /dev/null
++++ b/kanban/web/src/components/ui/ExampleSnippet.css
+@@ -0,0 +1,76 @@
++.kb-example-snippet {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++  padding: 6px 10px;
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-sm, 4px);
++  color: var(--fg-primary);
++  font-family: var(--font-mono);
++  font-size: var(--type-code-chip, 0.75rem);
++  line-height: 1.4;
++  box-sizing: border-box;
++}
++
++.kb-example-snippet--inline {
++  display: inline-flex;
++  padding: 2px 6px;
++  vertical-align: middle;
++}
++
++.kb-example-snippet__content {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  min-width: 0;
++  flex-wrap: wrap;
++}
++
++.kb-example-snippet__label {
++  font-family: var(--font-sans);
++  font-size: var(--type-helper, 0.75rem);
++  font-weight: 600;
++  color: var(--fg-secondary);
++}
++
++.kb-example-snippet__code {
++  font-family: var(--font-mono);
++  font-size: var(--type-code-chip, 0.75rem);
++  color: var(--fg-primary);
++  word-break: break-word;
++}
++
++.kb-example-snippet__copy {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 2px 8px;
++  border-radius: var(--radius-sm, 4px);
++  border: 1px solid var(--border-subtle);
++  background-color: var(--surface-card);
++  color: var(--fg-secondary);
++  font-family: var(--font-sans);
++  font-size: 0.75rem;
++  font-weight: 500;
++  cursor: pointer;
++  flex-shrink: 0;
++}
++
++.kb-example-snippet__copy:hover {
++  color: var(--fg-primary);
++  border-color: var(--border-strong);
++}
++
++.kb-example-snippet__copy:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++@media (pointer: coarse) {
++  .kb-example-snippet__copy {
++    min-width: var(--tap-min, 44px);
++    min-height: var(--tap-min, 44px);
++  }
++}
+diff --git a/kanban/web/src/components/ui/ExampleSnippet.test.tsx b/kanban/web/src/components/ui/ExampleSnippet.test.tsx
+new file mode 100644
+index 00000000..8c98ccfb
+--- /dev/null
++++ b/kanban/web/src/components/ui/ExampleSnippet.test.tsx
+@@ -0,0 +1,66 @@
++import { describe, it, expect, vi } from 'vitest';
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { ExampleSnippet } from './ExampleSnippet';
++
++describe('ExampleSnippet', () => {
++  it('renders label and value with zero inline styles', () => {
++    const { container } = render(
++      <ExampleSnippet label="Try:" value="KAN-596" testId="snippet-block" />,
++    );
++
++    const el = screen.getByTestId('snippet-block');
++    expect(el.tagName).toBe('DIV');
++    expect(screen.getByText('Try:')).toBeDefined();
++    expect(screen.getByText('KAN-596')).toBeDefined();
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('renders inline span when inline=true', () => {
++    const { container } = render(
++      <ExampleSnippet inline value="status:open" testId="snippet-inline" />,
++    );
++
++    const el = screen.getByTestId('snippet-inline');
++    expect(el.tagName).toBe('SPAN');
++    expect(el.className).toContain('kb-example-snippet--inline');
++    expect(container.querySelectorAll('[style]')).toHaveLength(0);
++  });
++
++  it('copies value to clipboard and shows Copied feedback when copyable=true', async () => {
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    Object.defineProperty(navigator, 'clipboard', {
++      value: { writeText },
++      configurable: true,
++    });
++
++    render(<ExampleSnippet value="uv run pytest" copyable testId="snippet-copy" />);
++    const btn = screen.getByRole('button', { name: /Copy example uv run pytest/i });
++    fireEvent.click(btn);
++
++    await waitFor(() => {
++      expect(writeText).toHaveBeenCalledWith('uv run pytest');
++      expect(screen.getByText('Copied')).toBeDefined();
++    });
++
++    await new Promise((r) => setTimeout(r, 1550));
++    await waitFor(() => {
++      expect(screen.getByText('Copy')).toBeDefined();
++    });
++  });
++
++  it('resets copied state cleanly when clipboard write rejects', async () => {
++    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard denied'));
++    Object.defineProperty(navigator, 'clipboard', {
++      value: { writeText },
++      configurable: true,
++    });
++
++    render(<ExampleSnippet value="denied-cmd" copyable testId="snippet-deny" />);
++    fireEvent.click(screen.getByRole('button', { name: /Copy example denied-cmd/i }));
++
++    await waitFor(() => {
++      expect(writeText).toHaveBeenCalledWith('denied-cmd');
++      expect(screen.getByText('Copy')).toBeDefined();
++    });
++  });
++});
+diff --git a/kanban/web/src/components/ui/ExampleSnippet.tsx b/kanban/web/src/components/ui/ExampleSnippet.tsx
+new file mode 100644
+index 00000000..6d64a5a5
+--- /dev/null
++++ b/kanban/web/src/components/ui/ExampleSnippet.tsx
+@@ -0,0 +1,65 @@
++import { useState } from 'react';
++import './ExampleSnippet.css';
++
++export interface ExampleSnippetProps {
++  label?: string;
++  value: string;
++  inline?: boolean;
++  copyable?: boolean;
++  className?: string;
++  testId?: string;
++}
++
++export function ExampleSnippet({
++  label,
++  value,
++  inline = false,
++  copyable = false,
++  className = '',
++  testId,
++}: ExampleSnippetProps) {
++  const [copied, setCopied] = useState(false);
++
++  const handleCopy = async (): Promise<void> => {
++    try {
++      if (typeof navigator !== 'undefined' && typeof navigator.clipboard.writeText === 'function') {
++        await navigator.clipboard.writeText(value);
++      }
++      setCopied(true);
++      window.setTimeout(() => {
++        setCopied(false);
++      }, 1500);
++    } catch {
++      setCopied(false);
++    }
++  };
++
++  const classes = [
++    'kb-example-snippet',
++    inline ? 'kb-example-snippet--inline' : '',
++    className,
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  const Wrapper = inline ? 'span' : 'div';
++
++  return (
++    <Wrapper className={classes} data-testid={testId}>
++      <span className="kb-example-snippet__content">
++        {label ? <span className="kb-example-snippet__label">{label}</span> : null}
++        <code className="kb-example-snippet__code">{value}</code>
++      </span>
++      {copyable ? (
++        <button
++          type="button"
++          className="kb-example-snippet__copy"
++          onClick={() => void handleCopy()}
++          aria-label={copied ? 'Copied example' : `Copy example ${value}`}
++        >
++          {copied ? 'Copied' : 'Copy'}
++        </button>
++      ) : null}
++    </Wrapper>
++  );
++}
+diff --git a/kanban/web/src/components/ui/gfmAlerts.test.tsx b/kanban/web/src/components/ui/gfmAlerts.test.tsx
+new file mode 100644
+index 00000000..ff476894
+--- /dev/null
++++ b/kanban/web/src/components/ui/gfmAlerts.test.tsx
+@@ -0,0 +1,142 @@
++import { describe, it, expect } from 'vitest';
++import { render, screen } from '@testing-library/react';
++import { SafeMarkdownPreview } from '../../features/activity/SafeMarkdownPreview';
++import { DocMarkdownViewer, resolveSafeDocLinkHref } from '../../features/docs-center/DocMarkdownViewer';
++import { parseGfmAlertMarker } from './gfmAlerts';
++
++const ALERT_CASES = [
++  { keyword: 'NOTE', variant: 'info', title: 'Note' },
++  { keyword: 'TIP', variant: 'tip', title: 'Tip' },
++  { keyword: 'IMPORTANT', variant: 'important', title: 'Important' },
++  { keyword: 'WARNING', variant: 'warning', title: 'Warning' },
++  { keyword: 'CAUTION', variant: 'danger', title: 'Caution' },
++] as const;
++
++describe('GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer', () => {
++  it.each(ALERT_CASES)(
++    'renders > [!$keyword] as Callout variant="$variant" in both SafeMarkdownPreview and DocMarkdownViewer',
++    ({ keyword, variant, title }) => {
++      const md = `> [!${keyword}]\n> First paragraph for ${keyword}.\n>\n> Second paragraph for ${keyword}.`;
++
++      const safeRes = render(<SafeMarkdownPreview markdown={md} />);
++      const safeCallout = safeRes.container.querySelector(`[data-callout-variant="${variant}"]`);
++      expect(safeCallout).not.toBeNull();
++      expect(safeCallout?.getAttribute('role')).toBe('note');
++      expect(safeRes.container.textContent).toContain(title);
++      expect(safeRes.container.textContent).toContain(`First paragraph for ${keyword}.`);
++      expect(safeRes.container.textContent).toContain(`Second paragraph for ${keyword}.`);
++      expect(safeRes.container.querySelectorAll('[role="alert"]')).toHaveLength(0);
++      expect(safeRes.container.querySelectorAll('[style]')).toHaveLength(0);
++      safeRes.unmount();
++
++      const docRes = render(<DocMarkdownViewer content={md} />);
++      const docCallout = docRes.container.querySelector(`[data-callout-variant="${variant}"]`);
++      expect(docCallout).not.toBeNull();
++      expect(docCallout?.getAttribute('role')).toBe('note');
++      expect(docRes.container.textContent).toContain(title);
++      expect(docRes.container.textContent).toContain(`First paragraph for ${keyword}.`);
++      expect(docRes.container.textContent).toContain(`Second paragraph for ${keyword}.`);
++      expect(docRes.container.querySelectorAll('[role="alert"]')).toHaveLength(0);
++      expect(docRes.container.querySelectorAll('[style]')).toHaveLength(0);
++      docRes.unmount();
++    },
++  );
++
++  it('rejects XSS, dangerous URIs, and [!NOTE](javascript:alert(1)) link spoofing', () => {
++    const hostileMd = [
++      '> [!NOTE](javascript:alert(1))',
++      '> <script>alert(1)</script><img src=x onerror="alert(1)"><svg onload="alert(1)">',
++      '> [bad1](javascript:alert(1)) [bad2](vbscript:msgbox(1)) [bad3](data:text/html,<script>)',
++      '> [bad4](//evil.com/phish) [bad5](/\\evil.com/phish)',
++    ].join('\n');
++
++    const safeRes = render(<SafeMarkdownPreview markdown={hostileMd} suppressRawHtml />);
++    expect(safeRes.container.querySelector('[data-callout-variant]')).toBeNull();
++    expect(safeRes.container.querySelector('script')).toBeNull();
++    expect(safeRes.container.querySelector('img[onerror]')).toBeNull();
++    expect(safeRes.container.querySelector('svg[onload]')).toBeNull();
++    const safeLinks = Array.from(safeRes.container.querySelectorAll('a'));
++    for (const a of safeLinks) {
++      const href = a.getAttribute('href') ?? '';
++      expect(href).not.toMatch(/^(?:javascript|vbscript|data):/i);
++    }
++    safeRes.unmount();
++
++    const docRes = render(<DocMarkdownViewer content={hostileMd} />);
++    expect(docRes.container.querySelector('[data-callout-variant]')).toBeNull();
++    expect(docRes.container.querySelector('script')).toBeNull();
++    expect(docRes.container.querySelector('img[onerror]')).toBeNull();
++    expect(docRes.container.querySelector('svg[onload]')).toBeNull();
++    expect(resolveSafeDocLinkHref('//evil.com')).toBeNull();
++    expect(resolveSafeDocLinkHref('/\\evil.com')).toBeNull();
++    expect(resolveSafeDocLinkHref('javascript:alert(1)')).toBeNull();
++    docRes.unmount();
++  });
++
++  it('never leaks GFM alerts from 3-backtick, nested 4-backtick, or ~~~ tilde code fences', () => {
++    const fencedMd = [
++      '```markdown',
++      '> [!NOTE]',
++      '> Inside 3-backtick fence',
++      '```',
++      '',
++      '````markdown',
++      '```',
++      '> [!WARNING]',
++      '> Inside nested 4-backtick fence',
++      '```',
++      '````',
++      '',
++      '~~~markdown',
++      '> [!CAUTION]',
++      '> Inside tilde fence',
++      '~~~',
++    ].join('\n');
++
++    const safeRes = render(<SafeMarkdownPreview markdown={fencedMd} />);
++    expect(safeRes.container.querySelector('[data-callout-variant]')).toBeNull();
++    safeRes.unmount();
++
++    const docRes = render(<DocMarkdownViewer content={fencedMd} />);
++    expect(docRes.container.querySelector('[data-callout-variant]')).toBeNull();
++    expect(docRes.container.textContent).toContain('Inside nested 4-backtick fence');
++    docRes.unmount();
++  });
++
++  it('strips HTML comments and invisible Unicode around GFM alert markers', () => {
++    const md = [
++      '<!-- hidden comment -->',
++      '> \u200B\u202E[!TIP]',
++      '> Clean tip body <!-- inline comment -->',
++    ].join('\n');
++
++    const safeRes = render(<SafeMarkdownPreview markdown={md} />);
++    expect(safeRes.container.querySelector('[data-callout-variant="tip"]')).not.toBeNull();
++    expect(safeRes.container.textContent).not.toContain('hidden comment');
++    expect(safeRes.container.textContent).not.toContain('inline comment');
++    safeRes.unmount();
++
++    const docRes = render(<DocMarkdownViewer content={md} />);
++    expect(docRes.container.querySelector('[data-callout-variant="tip"]')).not.toBeNull();
++    expect(docRes.container.textContent).not.toContain('hidden comment');
++    expect(docRes.container.textContent).not.toContain('inline comment');
++    expect(screen.queryByText(/hidden comment/)).toBeNull();
++    docRes.unmount();
++  });
++
++  it('parses inline, newline, and bare GFM markers cleanly via parseGfmAlertMarker', () => {
++    expect(parseGfmAlertMarker('[!NOTE] Inline text')).toEqual({
++      spec: { variant: 'info', title: 'Note' },
++      rest: 'Inline text',
++    });
++    expect(parseGfmAlertMarker('[!WARNING]\r\nNext line')).toEqual({
++      spec: { variant: 'warning', title: 'Warning' },
++      rest: 'Next line',
++    });
++    expect(parseGfmAlertMarker('[!CAUTION]')).toEqual({
++      spec: { variant: 'danger', title: 'Caution' },
++      rest: '',
++    });
++    expect(parseGfmAlertMarker('Plain blockquote')).toBeNull();
++  });
++});
+diff --git a/kanban/web/src/components/ui/gfmAlerts.ts b/kanban/web/src/components/ui/gfmAlerts.ts
+new file mode 100644
+index 00000000..08244ba0
+--- /dev/null
++++ b/kanban/web/src/components/ui/gfmAlerts.ts
+@@ -0,0 +1,38 @@
++import type { CalloutVariant } from './Callout';
++
++export interface GfmAlertSpec {
++  variant: CalloutVariant;
++  title: string;
++}
++
++const GFM_ALERT_MAP = {
++  NOTE: { variant: 'info', title: 'Note' },
++  TIP: { variant: 'tip', title: 'Tip' },
++  IMPORTANT: { variant: 'important', title: 'Important' },
++  WARNING: { variant: 'warning', title: 'Warning' },
++  CAUTION: { variant: 'danger', title: 'Caution' },
++} as const satisfies Record<string, GfmAlertSpec>;
++
++const INVISIBLE_UNICODE_REGEX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
++
++/**
++ * Parses a literal GFM alert marker (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`)
++ * at the start of a text string after stripping invisible Unicode characters.
++ * Requires whitespace or end-of-string after `]` so link syntax like `[!NOTE](javascript:...)` is rejected.
++ */
++export function parseGfmAlertMarker(raw: string): {
++  spec: GfmAlertSpec;
++  rest: string;
++} | null {
++  const cleaned = raw.replace(INVISIBLE_UNICODE_REGEX, '').trimStart();
++  const match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([\s\S]*)|(?:\r?\n([\s\S]*))|$)/i.exec(
++    cleaned,
++  );
++  if (!match) {
++    return null;
++  }
++  const keyword = cleaned.slice(2, cleaned.indexOf(']')).toUpperCase() as keyof typeof GFM_ALERT_MAP;
++  const spec = GFM_ALERT_MAP[keyword];
++  const rest = (match[2] ?? match[3] ?? '').trimStart();
++  return { spec, rest };
++}
+diff --git a/kanban/web/src/dev/TokenStory.css b/kanban/web/src/dev/TokenStory.css
+index bad21f60..50be917b 100644
+--- a/kanban/web/src/dev/TokenStory.css
++++ b/kanban/web/src/dev/TokenStory.css
+@@ -29,7 +29,7 @@
+ .theme-radiogroup {
+   display: flex;
+   gap: var(--space-2);
+-  background-color: var(--bg-surface-raised);
++  background-color: var(--surface-well);
+   padding: var(--space-1);
+   border-radius: var(--radius-md);
+   border: 1px solid var(--border-subtle);
+@@ -129,7 +129,7 @@
+ }
+ 
+ .token-table th {
+-  background-color: var(--bg-surface-raised);
++  background-color: var(--surface-well);
+   font-weight: 600;
+   color: var(--fg-secondary);
+   font-size: 0.875rem;
+@@ -167,7 +167,7 @@
+ .ruler-lane {
+   width: var(--board-col-w);
+   flex-shrink: 0;
+-  background-color: var(--bg-surface-raised);
++  background-color: var(--surface-well);
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-md);
+   padding: var(--space-4);
+@@ -248,8 +248,157 @@
+   font-variant-numeric: tabular-nums;
+   font-size: var(--text-body);
+   padding: var(--space-1) var(--space-2);
+-  background-color: var(--bg-surface-raised);
++  background-color: var(--surface-well);
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-sm);
+   display: inline-block;
+ }
++
++/* KAN-596 Zero-inline-style utilities & Design Language Showcase */
++.token-story-card-title {
++  font-weight: 600;
++  margin-bottom: 8px;
++}
++
++.token-story-lane-title {
++  font-weight: 600;
++}
++
++.token-story-lane-desc {
++  font-size: 0.875rem;
++}
++
++.token-story-rows-wrap {
++  margin-top: 20px;
++}
++
++.token-story-subhead-sm {
++  margin-top: 12px;
++  margin-bottom: 8px;
++}
++
++.token-story-subhead-md {
++  margin-top: 16px;
++  margin-bottom: 8px;
++}
++
++.sticky-swatch-name {
++  font-weight: 600;
++  color: var(--fg-primary);
++}
++
++.sticky-swatch-var {
++  font-size: 0.625rem;
++  color: var(--fg-secondary);
++}
++
++.swatch-label-meta {
++  color: var(--fg-secondary);
++  font-size: 0.75rem;
++}
++
++.sticky-swatch-item[data-swatch="--sticky-amber"] { background-color: var(--sticky-amber); }
++.sticky-swatch-item[data-swatch="--sticky-mint"] { background-color: var(--sticky-mint); }
++.sticky-swatch-item[data-swatch="--sticky-sky"] { background-color: var(--sticky-sky); }
++.sticky-swatch-item[data-swatch="--sticky-lavender"] { background-color: var(--sticky-lavender); }
++.sticky-swatch-item[data-swatch="--sticky-coral"] { background-color: var(--sticky-coral); }
++.sticky-swatch-item[data-swatch="--sticky-slate"] { background-color: var(--sticky-slate); }
++
++.swatch-preview[data-swatch="--fg-primary"] { background-color: var(--fg-primary); }
++.swatch-preview[data-swatch="--fg-secondary"] { background-color: var(--fg-secondary); }
++.swatch-preview[data-swatch="--fg-muted"] { background-color: var(--fg-muted); }
++.swatch-preview[data-swatch="--accent-primary"] { background-color: var(--accent-primary); }
++.swatch-preview[data-swatch="--accent-primary-fg"] { background-color: var(--accent-primary-fg); }
++.swatch-preview[data-swatch="--bg-canvas"] { background-color: var(--bg-canvas); }
++.swatch-preview[data-swatch="--bg-surface"] { background-color: var(--bg-surface); }
++.swatch-preview[data-swatch="--bg-surface-raised"] { background-color: var(--bg-surface-raised); }
++.swatch-preview[data-swatch="--bg-hover"] { background-color: var(--bg-hover); }
++.swatch-preview[data-swatch="--border-subtle"] { background-color: var(--border-subtle); }
++.swatch-preview[data-swatch="--border-strong"] { background-color: var(--border-strong); }
++.swatch-preview[data-swatch="--focus-ring"] { background-color: var(--focus-ring); }
++.swatch-preview[data-swatch="--warn-bg"] { background-color: var(--warn-bg); }
++.swatch-preview[data-swatch="--warn-fg"] { background-color: var(--warn-fg); }
++.swatch-preview[data-swatch="--danger-bg"] { background-color: var(--danger-bg); }
++.swatch-preview[data-swatch="--danger-fg"] { background-color: var(--danger-fg); }
++.swatch-preview[data-swatch="--ok-fg"] { background-color: var(--ok-fg); }
++
++.surface-tiers-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
++  gap: var(--space-3);
++  margin-top: var(--space-2);
++}
++
++.surface-tier-card {
++  padding: var(--space-4);
++  border-radius: var(--radius-md);
++  border: 1px solid var(--border-subtle);
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-1);
++}
++
++.surface-tier-card--canvas { background-color: var(--surface-canvas); }
++.surface-tier-card--card { background-color: var(--surface-card); }
++.surface-tier-card--well { background-color: var(--surface-well); }
++.surface-tier-card--overlay {
++  background-color: var(--surface-overlay);
++  border-color: var(--border-overlay);
++  box-shadow: var(--shadow-overlay);
++}
++
++.callouts-showcase-stack {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3);
++  margin-top: var(--space-2);
++}
++
++.typography-scale-stack {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2);
++  margin-top: var(--space-3);
++}
++
++.type-sample-page-title {
++  font-size: var(--type-page-title);
++  font-weight: var(--type-page-title-weight);
++  line-height: var(--type-page-title-lh);
++}
++
++.type-sample-section-title {
++  font-size: var(--type-section-title);
++  font-weight: var(--type-section-title-weight);
++  line-height: var(--type-section-title-lh);
++}
++
++.type-sample-overline {
++  font-size: var(--type-overline);
++  font-weight: var(--type-overline-weight);
++  letter-spacing: var(--type-overline-tracking);
++  text-transform: uppercase;
++  color: var(--fg-muted);
++}
++
++.type-sample-field-label {
++  font-size: var(--type-field-label);
++  font-weight: var(--type-field-label-weight);
++}
++
++.type-sample-helper {
++  font-size: var(--type-helper);
++  line-height: var(--type-helper-lh);
++  color: var(--fg-secondary);
++}
++
++.type-sample-code-chip {
++  font-family: var(--font-mono);
++  font-size: var(--type-code-chip);
++  background-color: var(--surface-well);
++  padding: 2px 6px;
++  border-radius: var(--radius-sm);
++  border: 1px solid var(--border-subtle);
++  width: fit-content;
++}
++
+diff --git a/kanban/web/src/dev/TokenStory.tsx b/kanban/web/src/dev/TokenStory.tsx
+index e570f82d..e0c97539 100644
+--- a/kanban/web/src/dev/TokenStory.tsx
++++ b/kanban/web/src/dev/TokenStory.tsx
+@@ -1,5 +1,7 @@
+ import React, { useRef } from 'react';
+ import { useTheme, type Theme } from '../theme/ThemeProvider';
++import { Callout } from '../components/ui/Callout';
++import { ExampleSnippet } from '../components/ui/ExampleSnippet';
+ import './TokenStory.css';
+ 
+ export const S61_TOKENS = [
+@@ -171,7 +173,7 @@ export function TokenStory(): React.JSX.Element {
+ 
+         {/* Sample Card */}
+         <div className="ruler-sample-card" data-testid="ruler-sample-card">
+-          <div style={{ fontWeight: 600, marginBottom: '8px' }}>Sample Card (--card-pad)</div>
++          <div className="token-story-card-title">Sample Card (--card-pad)</div>
+           <div>Padding: 16px vertical, 18px horizontal</div>
+         </div>
+ 
+@@ -184,17 +186,17 @@ export function TokenStory(): React.JSX.Element {
+         {/* Lanes with Gutter */}
+         <div className="ruler-lane-container" data-testid="ruler-lane-container">
+           <div className="ruler-lane" data-testid="ruler-lane-1">
+-            <div style={{ fontWeight: 600 }}>Lane 1 (--board-col-w: 324px)</div>
+-            <p style={{ fontSize: '0.875rem' }}>Gutter to Lane 2 is --board-col-gap: 20px.</p>
++            <div className="token-story-lane-title">Lane 1 (--board-col-w: 324px)</div>
++            <p className="token-story-lane-desc">Gutter to Lane 2 is --board-col-gap: 20px.</p>
+           </div>
+           <div className="ruler-lane" data-testid="ruler-lane-2">
+-            <div style={{ fontWeight: 600 }}>Lane 2 (--board-col-w: 324px)</div>
+-            <p style={{ fontSize: '0.875rem' }}>Spacious column width ensures breathable cards.</p>
++            <div className="token-story-lane-title">Lane 2 (--board-col-w: 324px)</div>
++            <p className="token-story-lane-desc">Spacious column width ensures breathable cards.</p>
+           </div>
+         </div>
+ 
+         {/* List Row & Property Row */}
+-        <div style={{ marginTop: '20px' }}>
++        <div className="token-story-rows-wrap">
+           <div className="ruler-list-row" data-testid="ruler-list-row">
+             List Row Height (--list-row-h: 46px)
+           </div>
+@@ -208,23 +210,23 @@ export function TokenStory(): React.JSX.Element {
+       <section className="token-section" data-testid="color-swatches">
+         <h2>3. Semantic Palette & Contrast Ratios</h2>
+ 
+-        <h3 style={{ marginTop: '12px', marginBottom: '8px' }}>6 Sticky Palette Colors (S8.1)</h3>
++        <h3 className="token-story-subhead-sm">6 Sticky Palette Colors (S8.1)</h3>
+         <div className="sticky-swatches-container" data-testid="sticky-swatches-container">
+           {STICKY_COLORS.map((sticky) => (
+             <div
+               key={sticky.varName}
+               className="sticky-swatch-item"
+-              style={{ backgroundColor: `var(${sticky.varName})` }}
++              data-swatch={sticky.varName}
+             >
+-              <div style={{ fontWeight: 600, color: 'var(--fg-primary)' }}>{sticky.name}</div>
+-              <code style={{ fontSize: '0.625rem', color: 'var(--fg-secondary)' }}>
++              <div className="sticky-swatch-name">{sticky.name}</div>
++              <code className="sticky-swatch-var">
+                 {sticky.varName}
+               </code>
+             </div>
+           ))}
+         </div>
+ 
+-        <h3 style={{ marginTop: '16px', marginBottom: '8px' }}>Semantic Theme Colors</h3>
++        <h3 className="token-story-subhead-md">Semantic Theme Colors</h3>
+         <div className="swatches-grid" data-testid="semantic-swatches-container">
+           {SEMANTIC_COLORS.map((col) => (
+             <div
+@@ -234,13 +236,13 @@ export function TokenStory(): React.JSX.Element {
+             >
+               <div
+                 className="swatch-preview"
+-                style={{ backgroundColor: `var(${col.varName})` }}
++                data-swatch={col.varName}
+               />
+               <div className="swatch-info">
+                 <div>
+                   <code>{col.varName}</code>
+                 </div>
+-                <div style={{ color: 'var(--fg-secondary)', fontSize: '0.75rem' }}>
++                <div className="swatch-label-meta">
+                   {col.label} {col.ratioDesc && `(${col.ratioDesc})`}
+                 </div>
+               </div>
+@@ -257,6 +259,75 @@ export function TokenStory(): React.JSX.Element {
+           Body text defaults to 15px with a 26px line height, providing editorial breathing room
+           while issue keys like <span className="typography-mono-key" data-testid="typography-mono-key">KAN-142</span> use JetBrains Mono tabular numerals.
+         </p>
++
++        <div className="typography-scale-stack" data-testid="typography-scale-tokens">
++          <div className="type-sample-page-title">Page Title (--type-page-title)</div>
++          <div className="type-sample-section-title">Section Title (--type-section-title)</div>
++          <div className="type-sample-overline">Overline Header (--type-overline)</div>
++          <div className="type-sample-field-label">Field Label (--type-field-label)</div>
++          <div className="type-sample-helper">Helper text (--type-helper)</div>
++          <code className="type-sample-code-chip">Code chip (--type-code-chip)</code>
++        </div>
++      </section>
++
++      {/* (f) 4-Tier Surface Hierarchy */}
++      <section className="token-section" data-testid="surface-tiers-showcase">
++        <h2>5. 4-Tier Surface Hierarchy</h2>
++        <div className="surface-tiers-grid">
++          <div className="surface-tier-card surface-tier-card--canvas">
++            <strong>Tier 0: Canvas</strong>
++            <code>--surface-canvas</code>
++          </div>
++          <div className="surface-tier-card surface-tier-card--card">
++            <strong>Tier 1: Card</strong>
++            <code>--surface-card</code>
++          </div>
++          <div className="surface-tier-card surface-tier-card--well">
++            <strong>Tier 2: Well</strong>
++            <code>--surface-well</code>
++          </div>
++          <div className="surface-tier-card surface-tier-card--overlay">
++            <strong>Tier 3: Overlay</strong>
++            <code>--surface-overlay</code>
++          </div>
++        </div>
++      </section>
++
++      {/* (g) Semantic Callouts & ExampleSnippets */}
++      <section className="token-section" data-testid="callouts-showcase">
++        <h2>6. Semantic Callouts & Example Snippets</h2>
++        <div className="callouts-showcase-stack">
++          <Callout variant="info" title="Note (info)" testId="showcase-callout-info">
++            Informational guidance on --callout-info-bg.
++          </Callout>
++          <Callout variant="tip" title="Tip (tip)" testId="showcase-callout-tip">
++            Helpful shortcut or best practice on --callout-tip-bg.
++          </Callout>
++          <Callout variant="important" title="Important (important)" testId="showcase-callout-important">
++            Key architectural requirement on --callout-important-bg.
++          </Callout>
++          <Callout variant="warning" title="Warning (warning)" testId="showcase-callout-warning">
++            Non-blocking caution on --callout-warning-bg.
++          </Callout>
++          <Callout
++            variant="danger"
++            title="Caution (danger, collapsible)"
++            collapsible
++            defaultOpen={true}
++            testId="showcase-callout-danger"
++          >
++            Destructive or security-critical warning on --callout-danger-bg.
++          </Callout>
++          <ExampleSnippet
++            label="CLI Example:"
++            value="uv run kanban-ctl db check-migrations"
++            copyable
++            testId="showcase-example-snippet"
++          />
++          <div>
++            Inline example: <ExampleSnippet inline label="Try:" value="KAN-596" />
++          </div>
++        </div>
+       </section>
+     </div>
+   );
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+index 3b3a37aa..cce31b3f 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+@@ -13,6 +13,8 @@ import { createSafeSvgBlobUrl } from '../../editor/media/safeSvg';
+ import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
+ import { resolveMediaUrl } from '../../editor/media/mediaUrlResolver';
+ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
++import { Callout } from '../../components/ui/Callout';
++import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
+ 
+ export type CommentBodyRenderer = (markdown: string) => ReactNode;
+ 
+@@ -499,7 +501,11 @@ function renderDetailsBlock(
+   );
+ }
+ 
+-function renderSingleHtmlDetails(rawHtml: string, keyPrefix: string): JSX.Element | null {
++function renderSingleHtmlDetails(
++  rawHtml: string,
++  keyPrefix: string,
++  ctx: RenderContext,
++): JSX.Element | null {
+   const match = /^<details([^>]*)>([\s\S]*)<\/details>$/i.exec(rawHtml.trim());
+   if (!match) return null;
+   const attrs = match[1] ?? '';
+@@ -519,7 +525,12 @@ function renderSingleHtmlDetails(rawHtml: string, keyPrefix: string): JSX.Elemen
+       <summary className="safe-md__summary">{summaryText}</summary>
+       {trimmedBody && (
+         <div className="safe-md__details-body">
+-          <SafeMarkdownPreview markdown={trimmedBody} className="safe-md__details-inner" />
++          <SafeMarkdownPreview
++            markdown={trimmedBody}
++            className="safe-md__details-inner"
++            disableMedia={ctx.disableMedia}
++            suppressRawHtml={ctx.suppressRawHtml}
++          />
+         </div>
+       )}
+     </details>
+@@ -592,13 +603,46 @@ export function renderBlockNodes(
+         break;
+       }
+ 
+-      case 'blockquote':
++      case 'blockquote': {
++        const bqChildren = node.children ?? [];
++        const firstChildBlock = bqChildren[0];
++        const firstInline =
++          firstChildBlock?.type === 'paragraph' ? firstChildBlock.children?.[0] : undefined;
++        const alertMatch =
++          firstInline?.type === 'text'
++            ? parseGfmAlertMarker(firstInline.value ?? '')
++            : null;
++
++        if (alertMatch && firstChildBlock) {
++          const restInlines = firstChildBlock.children?.slice(1) ?? [];
++          const nextFirstParagraphChildren: MdastNode[] = alertMatch.rest
++            ? [{ type: 'text', value: alertMatch.rest }, ...restInlines]
++            : restInlines;
++          const bodyNodes: MdastNode[] =
++            nextFirstParagraphChildren.length > 0
++              ? [{ ...firstChildBlock, children: nextFirstParagraphChildren }, ...bqChildren.slice(1)]
++              : bqChildren.slice(1);
++
++          blocks.push(
++            <Callout
++              key={prefix}
++              variant={alertMatch.spec.variant}
++              title={alertMatch.spec.title}
++              className="safe-md__callout"
++            >
++              {renderBlockNodes(bodyNodes, ctx, prefix)}
++            </Callout>,
++          );
++          break;
++        }
++
+         blocks.push(
+           <blockquote key={prefix} className="safe-md__blockquote">
+-            {renderBlockNodes(node.children ?? [], ctx, prefix)}
++            {renderBlockNodes(bqChildren, ctx, prefix)}
+           </blockquote>,
+         );
+         break;
++      }
+ 
+       case 'list':
+         blocks.push(renderListNode(node, ctx, prefix));
+@@ -659,7 +703,7 @@ export function renderBlockNodes(
+           blocks.push(<hr key={`hr-${String(idx)}`} className="safe-md__hr" />);
+           break;
+         }
+-        const singleDetails = renderSingleHtmlDetails(raw, `details-${String(idx)}`);
++        const singleDetails = renderSingleHtmlDetails(raw, `details-${String(idx)}`, ctx);
+         if (singleDetails) {
+           blocks.push(singleDetails);
+           break;
+diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
+index 9c8bbc6a..95b8b6e2 100644
+--- a/kanban/web/src/features/activity/activity.css
++++ b/kanban/web/src/features/activity/activity.css
+@@ -955,7 +955,7 @@
+   margin: 8px 0;
+   padding: 6px 12px;
+   border-left: 3px solid var(--accent-primary);
+-  background: var(--bg-surface-raised);
++  background: var(--surface-well);
+   border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
+   color: var(--fg-secondary);
+ }
+diff --git a/kanban/web/src/features/admin-agents/AgentStudioPage.tsx b/kanban/web/src/features/admin-agents/AgentStudioPage.tsx
+index 9202a431..c89c80b7 100644
+--- a/kanban/web/src/features/admin-agents/AgentStudioPage.tsx
++++ b/kanban/web/src/features/admin-agents/AgentStudioPage.tsx
+@@ -13,6 +13,7 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
+ import { isAal2StepUpCancelled } from '../../api/client';
+ import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
++import { Callout } from '../../components/ui/Callout';
+ import './agentStudio.css';
+ 
+ export interface AgentStudioPageProps {
+@@ -134,6 +135,15 @@ export function AgentStudioPage({
+         </div>
+       </div>
+ 
++      <Callout
++        variant="info"
++        compact
++        title="Zero-Trust Agent Governance"
++        testId="agent-studio-governance-callout"
++      >
++        Registered agents run under least-privilege project or workspace tokens. CLI Pipe and Remote mTLS Runners enforce read-only or explicitly scoped sandboxes.
++      </Callout>
++
+       {error && (
+         <div className="kb-form-hint kb-agent-studio-error" role="alert" data-testid="agent-studio-error">
+           <span>{error}</span>
+diff --git a/kanban/web/src/features/admin-agents/agentStudio.css b/kanban/web/src/features/admin-agents/agentStudio.css
+index 24800237..422d8307 100644
+--- a/kanban/web/src/features/admin-agents/agentStudio.css
++++ b/kanban/web/src/features/admin-agents/agentStudio.css
+@@ -121,8 +121,8 @@
+ }
+ 
+ [data-theme='dark'] .kb-agent-card {
+-  background-color: #1f2937;
+-  border-color: #374151;
++  background-color: var(--surface-card);
++  border-color: var(--border-subtle);
+ }
+ 
+ /* Dark Mode Secondary Buttons (WCAG 2.2 AA Contrast >= 4.5:1) */
+@@ -506,8 +506,8 @@
+ 
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme='light']) .kb-agent-card {
+-    background-color: #1f2937;
+-    border-color: #374151;
++    background-color: var(--surface-card);
++    border-color: var(--border-subtle);
+   }
+ 
+   :root:not([data-theme='light']) .kb-btn-secondary {
+@@ -550,8 +550,8 @@
+   }
+ 
+   :root:not([data-theme='light']) .kb-validation-summary-card {
+-    background-color: #1f2937;
+-    border-color: #374151;
++    background-color: var(--surface-card);
++    border-color: var(--border-subtle);
+   }
+ 
+   :root:not([data-theme='light']) .kb-verdict-badge--success {
+diff --git a/kanban/web/src/features/admin-ai/AiStudioPage.tsx b/kanban/web/src/features/admin-ai/AiStudioPage.tsx
+index dca1f24e..83a42fb1 100644
+--- a/kanban/web/src/features/admin-ai/AiStudioPage.tsx
++++ b/kanban/web/src/features/admin-ai/AiStudioPage.tsx
+@@ -2,6 +2,7 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import React, { useState, useEffect, useCallback, useRef, type JSX } from 'react';
++import { Callout } from '../../components/ui/Callout';
+ import {
+   fetchAiProviders,
+   disableAiProvider,
+@@ -325,15 +326,14 @@ export function AiStudioPage({
+       </div>
+ 
+       {airGapMode && (
+-        <div className="kb-air-gap-banner" data-testid="air-gap-active-banner">
+-          <span className="kb-air-gap-banner-icon" aria-hidden="true">
+-            🛡️
+-          </span>
+-          <div className="kb-air-gap-banner-content">
+-            <strong>Enterprise Air-Gap Mode Active</strong>
+-            Cloud AI providers (OpenAI, Gemini) are blocked by enterprise security policy. Only local zero-egress runtimes (Ollama) are authorized for completions.
+-          </div>
+-        </div>
++        <Callout
++          variant="warning"
++          compact
++          title="Enterprise Air-Gap Mode Active"
++          testId="air-gap-active-banner"
++        >
++          Cloud AI providers (OpenAI, Gemini) are blocked by enterprise security policy. Only local zero-egress runtimes (Ollama) are authorized for completions.
++        </Callout>
+       )}
+ 
+       {error && (
+diff --git a/kanban/web/src/features/admin-auth/AuthStudioPage.tsx b/kanban/web/src/features/admin-auth/AuthStudioPage.tsx
+index 3d4716a6..3a31bd03 100644
+--- a/kanban/web/src/features/admin-auth/AuthStudioPage.tsx
++++ b/kanban/web/src/features/admin-auth/AuthStudioPage.tsx
+@@ -4,6 +4,7 @@ import { QueryClientContext } from '@tanstack/react-query';
+ import { apiFetch } from '../../api/client';
+ import { ApiProblem, isMfaEnrollmentRequiredCode } from '../../api/problem';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { Callout } from '../../components/ui/Callout';
+ import { UserAvatar } from '../../components/user/UserAvatar';
+ import { AuthCardRow } from './AuthCardRow';
+ import { AuthCardEditorDrawer } from './AuthCardEditorDrawer';
+@@ -1082,8 +1083,7 @@ export function AuthStudioPage(): JSX.Element {
+             <div className="auth-modal-header">
+               <h2
+                 id="break-glass-modal-title"
+-                className="auth-modal-title"
+-                style={{ color: 'var(--text-danger, #dc2626)' }}
++                className="auth-modal-title auth-modal-title--danger"
+               >
+                 ⚠️ Break-Glass Anti-Lockout Warning
+               </h2>
+@@ -1097,26 +1097,19 @@ export function AuthStudioPage(): JSX.Element {
+               </button>
+             </div>
+             <div className="auth-modal-body">
+-              <p style={{ marginBottom: 12 }}>
++              <p className="auth-modal-paragraph">
+                 <strong>Warning:</strong> You are attempting to {breakGlassTarget.action === 'disable' ? 'disable' : 'delete'}{' '}
+                 <strong>{breakGlassTarget.card.display_name}</strong>.
+               </p>
+-              <p style={{ marginBottom: 12 }}>
++              <p className="auth-modal-paragraph">
+                 This is the sole remaining active authentication card capable of authenticating a Server Administrator. At least one local administrator account or alternative active authentication card must remain configured to prevent lockout.
+               </p>
+-              <div
+-                style={{
+-                  background: 'var(--bg-surface-raised, #f8fafc)',
+-                  border: '1px solid var(--border-subtle, #e2e8f0)',
+-                  borderRadius: 6,
+-                  padding: '10px 14px',
+-                  marginBottom: 16,
+-                }}
++              <Callout
++                variant="warning"
++                title="Three-Layer Anti-Lockout Safeguards"
++                className="auth-break-glass-safeguards"
+               >
+-                <p style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>
+-                  Three-Layer Anti-Lockout Safeguards:
+-                </p>
+-                <ol style={{ fontSize: '0.8rem', paddingLeft: 18, margin: 0, lineHeight: 1.5 }}>
++                <ol className="auth-break-glass-safeguards__list">
+                   <li>
+                     <strong>Local Admin Card Invariant:</strong> Local Administrator card cannot be disabled without an active alternative provider with a verified login handshake within the past 15 minutes.
+                   </li>
+@@ -1127,9 +1120,9 @@ export function AuthStudioPage(): JSX.Element {
+                     <strong>Active Session Step-Up (AAL2):</strong> Elevated administrative operations enforce session keepalive and biometric/password re-auth.
+                   </li>
+                 </ol>
+-              </div>
++              </Callout>
+             </div>
+-            <div className="auth-modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
++            <div className="auth-modal-footer auth-modal-footer--end">
+               <button
+                 type="button"
+                 className="auth-btn-secondary"
+diff --git a/kanban/web/src/features/admin-auth/adminAuth.css b/kanban/web/src/features/admin-auth/adminAuth.css
+index b6634c79..e4447b1f 100644
+--- a/kanban/web/src/features/admin-auth/adminAuth.css
++++ b/kanban/web/src/features/admin-auth/adminAuth.css
+@@ -1292,3 +1292,29 @@
+   border-color: var(--bg-danger-hover, #b91c1c);
+ }
+ 
++.auth-modal-title--danger {
++  color: var(--text-danger);
++}
++
++.auth-modal-paragraph {
++  margin-bottom: 12px;
++}
++
++.auth-break-glass-safeguards {
++  margin-bottom: 16px;
++}
++
++.auth-break-glass-safeguards__list {
++  font-size: 0.8rem;
++  padding-left: 18px;
++  margin: 0;
++  line-height: 1.5;
++}
++
++.auth-modal-footer--end {
++  display: flex;
++  justify-content: flex-end;
++  gap: 10px;
++}
++
++
+diff --git a/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx b/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx
+index fa17a66b..8b0b3cbb 100644
+--- a/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx
++++ b/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx
+@@ -13,6 +13,8 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
+ import { AdvancedSection } from '../../ui/AdvancedSection';
++import { Callout } from '../../components/ui/Callout';
++import { ExampleSnippet } from '../../components/ui/ExampleSnippet';
+ import './runnerStudio.css';
+ 
+ export function RunnerStudioPage(): JSX.Element {
+@@ -106,22 +108,31 @@ export function RunnerStudioPage(): JSX.Element {
+         </div>
+       </div>
+ 
+-      <div
++      <Callout
++        variant="info"
++        title={
++          <span className="kb-runner-guidance-title">
++            🔄 Certificate Rotation &amp; Runner Lifecycle Guidance
++          </span>
++        }
++        testId="runner-rotation-guidance"
+         className="kb-runner-rotation-guidance"
+-        data-testid="runner-rotation-guidance"
+       >
+-        <h3 className="kb-runner-guidance-title">
+-          🔄 Certificate Rotation & Runner Lifecycle Guidance
+-        </h3>
+         <p>
+           Remote runner mTLS client certificates are cryptographically bound to the daemon instance and cannot be modified in place. To rotate expired or compromised certificates:
+         </p>
+         <ol>
+           <li>Revoke the target runner using 1-Click Revoke (AAL2 verification required).</li>
+           <li>Mint a fresh single-use enrollment token for the designated runner pool.</li>
+-          <li>Re-enroll the runner daemon with fresh keypairs: <code>echo &quot;&lt;token&gt;&quot; | uv run kanban-agent-runner enroll --server-url {typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com'} --token-stdin --pool &lt;pool&gt;</code></li>
++          <li>
++            Re-enroll the runner daemon with fresh keypairs:
++            <ExampleSnippet
++              copyable
++              value={`echo "<token>" | uv run kanban-agent-runner enroll --server-url ${typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com'} --token-stdin --pool <pool>`}
++            />
++          </li>
+         </ol>
+-      </div>
++      </Callout>
+ 
+       <div className="kb-runner-filters" data-testid="runner-status-filters">
+         <button
+diff --git a/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx b/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+index d91ba22c..1a4c0482 100644
+--- a/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
++++ b/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ import { useSystemStatus } from '../../app/useSystemStatus';
+ import { NotFoundView } from '../../app/routes';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
++import { Callout } from '../../components/ui/Callout';
+ import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
+ import { FlavorDecisionMatrix } from './FlavorDecisionMatrix';
+ import { PresetGallery } from './PresetGallery';
+@@ -1016,15 +1017,12 @@ export function CustomFieldDefinitionEditor({
+ 
+         {/* Inline Guidance Callout for Standalone Mode (Scripted Mode Only) */}
+         {fieldKind === 'scripted' && !isTierBAvailable && (
+-          <div
+-            className="custom-field-standalone-callout"
+-            role="status"
+-            data-testid="standalone-guidance-callout"
++          <Callout
++            variant="info"
++            compact
++            testId="standalone-guidance-callout"
+           >
+-            <span className="custom-field-standalone-callout-icon" aria-hidden="true">
+-              💡
+-            </span>
+-            <div className="custom-field-standalone-callout-text">
++            <div>
+               <strong>Standalone Mode Active:</strong> Scalar (&lt;1ms), Formula (&lt;5ms), and WebAssembly (&lt;25ms) work out of the box in Standalone mode.{' '}
+               <a
+                 href="/docs/Guide-Custom-Fields"
+@@ -1041,23 +1039,20 @@ export function CustomFieldDefinitionEditor({
+                 Promote to Multi-Container &rarr;
+               </a>
+             </div>
+-          </div>
++          </Callout>
+         )}
+ 
+         {/* Warning Banner for Pre-Existing nsjail Field from Backup */}
+         {fieldKind === 'scripted' && selectedField?.tier === 'nsjail' && !isTierBAvailable && (
+-          <div
+-            className="custom-field-warning-banner"
+-            role="alert"
+-            data-testid="preexisting-nsjail-warning-banner"
++          <Callout
++            variant="warning"
++            compact
++            testId="preexisting-nsjail-warning-banner"
+           >
+-            <span className="custom-field-warning-banner-icon" aria-hidden="true">
+-              ⚠️
+-            </span>
+-            <div className="custom-field-warning-banner-text">
++            <div>
+               <strong>Pre-Existing nsjail Field (Imported from Backup):</strong> Execution sandbox is unavailable in Standalone mode. You can inspect and edit configuration, but execution requires promoting to multi-container compose.
+             </div>
+-          </div>
++          </Callout>
+         )}
+ 
+         {/* Starter Presets & 4-Flavor Decision Matrix (when creating new scripted definition) */}
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+index 4c87bbd0..ff4c1e18 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+@@ -110,7 +110,7 @@
+ 
+ .kb-doc-blockquote {
+   border-left: 3px solid var(--accent-primary);
+-  background: var(--bg-hover);
++  background: var(--surface-well);
+   margin: 1rem 0;
+   padding: 0.75rem 1rem;
+   border-radius: 4px;
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+index 13abec9d..ea995ac3 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+@@ -3,6 +3,8 @@
+ 
+ import React, { type JSX, type ReactNode } from 'react';
+ import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
++import { Callout } from '../../components/ui/Callout';
++import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
+ import {
+   CHAPTER_BY_SLUG,
+   resolveChapterSlug,
+@@ -20,6 +22,9 @@ export interface DocMarkdownViewerProps {
+ 
+ export function resolveSafeDocLinkHref(url: string): string | null {
+   const trimmed = url.trim();
++  if (trimmed.includes('\\') || trimmed.startsWith('/\\')) {
++    return null;
++  }
+   const lower = trimmed.toLowerCase();
+   if (
+     lower.startsWith('https://') ||
+@@ -317,10 +322,13 @@ export function DocMarkdownViewer({
+   const blocks: ReactNode[] = [];
+   const normalized = content
+     .replace(/\r\n/g, '\n')
+-    .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '');
++    .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
++    .replace(/<!--[\s\S]*?-->/g, '');
+   const lines = normalized.split('\n');
+ 
+   let inCodeBlock = false;
++  let fenceChar: '`' | '~' | null = null;
++  let fenceLen = 0;
+   let codeLang = '';
+   let codeLines: string[] = [];
+   let inDetails = false;
+@@ -372,11 +380,59 @@ export function DocMarkdownViewer({
+ 
+   const flushBlockquote = (): void => {
+     if (blockquoteLines.length === 0) return;
+-    const bqText = blockquoteLines.join(' ').trim();
++    const rawLines = [...blockquoteLines];
+     blockquoteLines = [];
++
++    const firstNonEmptyIdx = rawLines.findIndex((l) => l.trim().length > 0);
++    const firstLine = firstNonEmptyIdx >= 0 ? (rawLines[firstNonEmptyIdx] ?? '') : '';
++    const alertMatch = parseGfmAlertMarker(firstLine);
++
++    const buildParagraphs = (linesToRender: string[], keySeed: string): ReactNode[] => {
++      const paragraphs: string[] = [];
++      let current: string[] = [];
++      for (const l of linesToRender) {
++        if (l.trim() === '') {
++          if (current.length > 0) {
++            paragraphs.push(current.join(' ').trim());
++            current = [];
++          }
++        } else {
++          current.push(l.trim());
++        }
++      }
++      if (current.length > 0) {
++        paragraphs.push(current.join(' ').trim());
++      }
++      return paragraphs.map((p, idx) => (
++        <p key={`${keySeed}-p-${String(idx)}`}>
++          {renderInlineMarkdown(p, `${keySeed}-p-${String(idx)}`, onNavigateSection, onNavigateDoc)}
++        </p>
++      ));
++    };
++
++    if (alertMatch && firstNonEmptyIdx >= 0) {
++      const bodyLines = [...rawLines.slice(firstNonEmptyIdx + 1)];
++      if (alertMatch.rest) {
++        bodyLines.unshift(alertMatch.rest);
++      }
++      const keySeed = `callout-${String(blockIdx++)}`;
++      blocks.push(
++        <Callout
++          key={keySeed}
++          variant={alertMatch.spec.variant}
++          title={alertMatch.spec.title}
++          className="kb-doc-callout"
++        >
++          {buildParagraphs(bodyLines, keySeed)}
++        </Callout>,
++      );
++      return;
++    }
++
++    const keySeed = `bq-${String(blockIdx++)}`;
+     blocks.push(
+-      <blockquote key={`bq-${String(blockIdx++)}`} className="kb-doc-blockquote">
+-        {renderInlineMarkdown(bqText, `bq-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
++      <blockquote key={keySeed} className="kb-doc-blockquote">
++        {buildParagraphs(rawLines, keySeed)}
+       </blockquote>,
+     );
+   };
+@@ -507,9 +563,15 @@ export function DocMarkdownViewer({
+       continue;
+     }
+ 
+-    // Code block toggle
+-    if (trimmed.startsWith('```')) {
+-      if (inCodeBlock) {
++    // Code block toggle (CommonMark-compliant backtick/tilde fence length tracking)
++    if (inCodeBlock) {
++      const closeMatch = /^(`{3,}|~{3,})\s*$/.exec(trimmed);
++      if (
++        closeMatch?.[1] &&
++        fenceChar !== null &&
++        closeMatch[1].startsWith(fenceChar) &&
++        closeMatch[1].length >= fenceLen
++      ) {
+         if (codeLang === 'mermaid') {
+           blocks.push(
+             <MermaidBlockView
+@@ -530,20 +592,30 @@ export function DocMarkdownViewer({
+           );
+         }
+         inCodeBlock = false;
++        fenceChar = null;
++        fenceLen = 0;
+         codeLang = '';
+         codeLines = [];
+-      } else {
+-        flushAll();
+-        inCodeBlock = true;
+-        codeLang = trimmed.slice(3).trim().toLowerCase();
+-        codeLines = [];
++        continue;
+       }
++      codeLines.push(line);
+       continue;
+     }
+ 
+-    if (inCodeBlock) {
+-      codeLines.push(line);
+-      continue;
++    const openFenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
++    if (openFenceMatch?.[1]) {
++      const marker = openFenceMatch[1];
++      const info = (openFenceMatch[2] ?? '').trim();
++      const isValidBacktickFence = !marker.startsWith('`') || !info.includes('`');
++      if (isValidBacktickFence) {
++        flushAll();
++        inCodeBlock = true;
++        fenceChar = marker.startsWith('~') ? '~' : '`';
++        fenceLen = marker.length;
++        codeLang = info.toLowerCase();
++        codeLines = [];
++        continue;
++      }
+     }
+ 
+     // Markdown Table line
+diff --git a/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx b/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx
+index 6bd910c5..03a71e09 100644
+--- a/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx
++++ b/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx
+@@ -785,8 +785,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       const themeCssPath = path.resolve(__dirname, '../../../styles/theme.css');
+       const themeCss = fs.readFileSync(themeCssPath, 'utf8');
+ 
+-      // Light theme: --badge-fg: #2563eb; Dark theme: --badge-fg: #93c5fd;
+-      expect(themeCss).toContain('--badge-fg: #2563eb;');
++      // Light theme: --badge-fg: #1d4ed8; Dark theme: --badge-fg: #93c5fd;
++      expect(themeCss).toContain('--badge-fg: #1d4ed8;');
+       expect(themeCss).toContain('--badge-fg: #93c5fd;');
+ 
+       // Luminance & contrast check:
+diff --git a/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx b/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
+index 95e2f189..608fcf45 100644
+--- a/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
++++ b/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
+@@ -2,6 +2,7 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import React, { useState, useContext, useMemo, type JSX } from 'react';
++import { Callout } from '../../components/ui/Callout';
+ import {
+   useQuery,
+   useMutation,
+@@ -220,15 +221,15 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
+         </div>
+ 
+         {scope === 'global_allowed' && (
+-          <div
+-            className="kb-agent-onboarding-warning-banner"
+-            role="alert"
+-            data-testid="onboarding-scope-warning"
++          <Callout
++            variant="warning"
++            compact
++            testId="onboarding-scope-warning"
+           >
+-            ⚠️ <strong>Warning:</strong> Global installation permits modifying system-wide dot-directories
++            <strong>Warning:</strong> Global installation permits modifying system-wide dot-directories
+             (~/.claude, ~/.codex, ~/.gemini, ~/.agents). Restricting configuration strictly to the local
+             project folder (.agents/skills/ and AGENTS.md) is recommended to prevent workstation-level drift.
+-          </div>
++          </Callout>
+         )}
+ 
+         <div className="kb-agent-onboarding-field kb-agent-onboarding-field-full">
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.css b/kanban/web/src/features/settings/McpAccessStudio.css
+index 3db81f2e..61e7d7fc 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.css
++++ b/kanban/web/src/features/settings/McpAccessStudio.css
+@@ -215,11 +215,11 @@
+ .kb-mcp-key-hint {
+   font-family: var(--font-mono);
+   font-size: 0.8125rem;
+-  color: var(--accent-primary, #79c0ff);
+-  background-color: var(--bg-surface-raised, #0d1117);
++  color: var(--accent-primary);
++  background-color: var(--surface-well);
+   padding: 4px 8px;
+   border-radius: 4px;
+-  border: 1px solid var(--border-subtle, #30363d);
++  border: 1px solid var(--border-subtle);
+ }
+ 
+ .kb-mcp-tier-badge {
+@@ -261,7 +261,7 @@
+ }
+ 
+ .kb-mcp-status-revoked {
+-  color: #8b949e;
++  color: var(--fg-muted);
+   text-decoration: line-through;
+ }
+ 
+@@ -369,9 +369,9 @@
+ }
+ 
+ .kb-mcp-mint-error {
+-  background-color: rgba(248, 81, 73, 0.15);
+-  border: 1px solid rgba(248, 81, 73, 0.4);
+-  color: #f85149;
++  background-color: var(--callout-danger-bg);
++  border: 1px solid var(--callout-danger-border);
++  color: var(--callout-danger-fg);
+   border-radius: 6px;
+   padding: 10px 14px;
+   font-size: 0.8125rem;
+@@ -418,14 +418,14 @@
+ 
+ .kb-mcp-form-select optgroup {
+   font-weight: 600;
+-  color: var(--kb-color-text-secondary, var(--fg-secondary, #8b949e));
+-  background-color: var(--bg-surface-raised, #161b22);
++  color: var(--fg-secondary);
++  background-color: var(--surface-well);
+ }
+ 
+ .kb-mcp-form-select option {
+   font-weight: normal;
+-  color: var(--kb-color-text-primary, var(--fg-primary, #f0f6fc));
+-  background-color: var(--bg-surface, #0d1117);
++  color: var(--fg-primary);
++  background-color: var(--surface-card);
+ }
+ 
+ .kb-mcp-question-num {
+@@ -452,12 +452,12 @@
+ 
+ .kb-mcp-key-summary {
+   padding: 8px 12px;
+-  background-color: var(--bg-surface-raised, #161b22);
+-  border: 1px solid var(--border-subtle, #30363d);
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
+   border-radius: 6px;
+   font-size: 0.8125rem;
+   line-height: 1.4;
+-  color: var(--kb-color-text-primary, var(--fg-primary, #f0f6fc));
++  color: var(--fg-primary);
+ }
+ 
+ .kb-mcp-form-actions {
+@@ -486,7 +486,7 @@
+ 
+ .kb-mcp-warning-text {
+   font-size: 0.8125rem;
+-  color: #e3b341;
++  color: var(--callout-warning-fg);
+   margin: 0;
+   line-height: 1.4;
+ }
+@@ -507,8 +507,8 @@
+   gap: 8px;
+   max-height: 160px;
+   overflow-y: auto;
+-  background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #0d1117));
+-  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #30363d));
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
+   border-radius: 6px;
+   padding: 10px 12px;
+ }
+@@ -528,7 +528,7 @@
+ }
+ 
+ .kb-mcp-unlimited-pill {
+-  color: #e3b341;
++  color: var(--callout-warning-fg);
+   font-weight: 500;
+ }
+ 
+@@ -545,10 +545,10 @@
+ .kb-mcp-pills-group {
+   display: inline-flex;
+   gap: 6px;
+-  background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #161b22));
++  background-color: var(--surface-well);
+   padding: 4px;
+   border-radius: 8px;
+-  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #30363d));
++  border: 1px solid var(--border-subtle);
+ }
+ 
+ .kb-mcp-filter-pill {
+@@ -592,7 +592,7 @@
+   overflow: hidden;
+   border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #30363d));
+   margin-bottom: 20px;
+-  background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #161b22));
++  background-color: var(--surface-well);
+ }
+ 
+ .kb-mcp-view-btn {
+@@ -618,7 +618,7 @@
+ 
+ .kb-mcp-explainer-card {
+   margin-bottom: 20px;
+-  background-color: var(--bg-surface-raised, rgba(56, 139, 253, 0.05));
++  background-color: var(--surface-well);
+   border: 1px solid var(--kb-color-border-subtle, rgba(56, 139, 253, 0.2));
+   border-radius: 8px;
+   padding: 12px 16px;
+@@ -686,9 +686,9 @@
+   height: var(--prop-row-h);
+   padding: 0 14px;
+   min-height: 36px;
+-  background-color: var(--kb-color-bg-surface-raised, #21262d);
+-  border: 1px solid var(--kb-color-border-subtle, #30363d);
+-  color: var(--kb-color-text-primary, #f0f6fc);
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  color: var(--fg-primary);
+   border-radius: 6px;
+   font-weight: 500;
+   font-size: 0.8125rem;
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.tsx b/kanban/web/src/features/settings/McpAccessStudio.tsx
+index 5e747dc1..666b0a77 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.tsx
++++ b/kanban/web/src/features/settings/McpAccessStudio.tsx
+@@ -5,6 +5,7 @@ import React, { useState, useEffect, useCallback, useContext, useRef, type JSX }
+ import { useParams, useSearchParams, Link } from 'react-router';
+ import { useQuery, QueryClient, QueryClientContext } from '@tanstack/react-query';
+ import { qk } from '../../api/queryKeys';
++import { Callout } from '../../components/ui/Callout';
+ import {
+   fetchConnectedApps,
+   revokeConnectedApp,
+@@ -843,25 +844,32 @@ export function McpAccessStudio({
+       </div>
+ 
+       {/* Recommended Agent Skills & Onboarding Callout */}
+-      <div className="kb-mcp-llms-callout" data-testid="mcp-llms-txt-callout">
++      <Callout
++        variant="info"
++        compact
++        testId="mcp-llms-txt-callout"
++        className="kb-mcp-llms-callout"
++        actions={
++          <button
++            type="button"
++            className="kb-mcp-copy-prompt-btn"
++            data-testid="mcp-copy-llms-prompt-btn"
++            onClick={() => {
++              const origin = typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com';
++              void copyToClipboard(buildAgentOnboardingPrompt({ origin }));
++            }}
++          >
++            Copy Agent Skill Prompt
++          </button>
++        }
++      >
+         <div className="kb-mcp-llms-callout-text">
+           <span aria-hidden="true">🤖</span>{' '}
+           <strong>Agent Onboarding &amp; Recommended Skills:</strong> Point your agent to{' '}
+           <a href="/llms.txt" target="_blank" rel="noopener noreferrer">/llms.txt</a>{' '}
+           to learn 👍kanban's ticket authoring rules, 3-surface MCP architecture, and start the 4-axis configuration interview.
+         </div>
+-        <button
+-          type="button"
+-          className="kb-mcp-copy-prompt-btn"
+-          data-testid="mcp-copy-llms-prompt-btn"
+-          onClick={() => {
+-            const origin = typeof window !== 'undefined' ? window.location.origin : 'https://kanban.example.com';
+-            void copyToClipboard(buildAgentOnboardingPrompt({ origin }));
+-          }}
+-        >
+-          Copy Agent Skill Prompt
+-        </button>
+-      </div>
++      </Callout>
+ 
+       {/* Scope Filter Pills & Project Selector */}
+       <div className="kb-mcp-filter-bar" data-testid="mcp-filter-bar">
+diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.tsx b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
+index 6723fd3c..9a27cdee 100644
+--- a/kanban/web/src/features/settings/PersonalSettingsPage.tsx
++++ b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
+@@ -4,6 +4,7 @@
+ import React, { useState, useRef, useEffect, useCallback, useMemo, type JSX, type SyntheticEvent } from 'react';
+ import { Link, useLocation, useSearchParams } from 'react-router';
+ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
++import { Callout } from '../../components/ui/Callout';
+ import {
+   fetchMyProfile,
+   updateMyProfile,
+@@ -1083,30 +1084,32 @@ export function PersonalSettingsPage(): JSX.Element {
+         </div>
+ 
+         {!isSecure && (
+-          <div
+-            className="kb-personal-settings-alert kb-personal-settings-alert-warning"
+-            role="status"
+-            data-testid="webauthn-insecure-context-notice"
++          <Callout
++            variant="warning"
++            compact
++            testId="webauthn-insecure-context-notice"
+           >
+             Browser WebAuthn requires HTTPS or localhost to register and use passkeys or security keys.
+-          </div>
++          </Callout>
+         )}
+ 
+         {passkeyVerifiedBanner && (
+-          <div
+-            className="kb-personal-settings-alert kb-personal-settings-alert-success"
+-            role="status"
+-            data-testid="passkey-verified-banner"
++          <Callout
++            variant="tip"
++            compact
++            testId="passkey-verified-banner"
++            actions={
++              <button
++                type="button"
++                className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
++                onClick={() => { setPasskeyVerifiedBanner(null); }}
++              >
++                Dismiss
++              </button>
++            }
+           >
+             <span>{passkeyVerifiedBanner}</span>
+-            <button
+-              type="button"
+-              className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
+-              onClick={() => { setPasskeyVerifiedBanner(null); }}
+-            >
+-              Dismiss
+-            </button>
+-          </div>
++          </Callout>
+         )}
+ 
+         {passkeys && passkeys.length > 0 ? (
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
+index c06340b8..3bff9366 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.css
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
+@@ -245,10 +245,10 @@
+ 
+ .kb-add-member-form {
+   padding: 1rem;
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+-  border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
++  background: var(--surface-well);
++  border: 1px solid var(--border-subtle);
+   border-radius: 6px;
+-  color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
++  color: var(--fg-primary);
+ }
+ 
+ .kb-add-member-form h3 {
+@@ -366,7 +366,7 @@
+ .kb-table th {
+   font-weight: 600;
+   color: var(--kb-color-text-secondary, var(--text-secondary, #64748b));
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
++  background: var(--surface-well);
+ }
+ 
+ .kb-table td {
+@@ -465,7 +465,7 @@
+ }
+ 
+ .kb-blast-radius-box {
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
++  background: var(--surface-well);
+   padding: 0.75rem;
+   border-radius: 4px;
+   margin-bottom: 1rem;
+@@ -569,7 +569,7 @@
+ }
+ 
+ .kb-add-group-form {
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
++  background: var(--surface-well);
+   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
+   border-radius: 6px;
+   padding: 1rem;
+@@ -791,11 +791,11 @@
+ }
+ 
+ .kb-group-item:hover {
+-  background: var(--bg-surface-raised, #f1f5f9);
++  background: var(--bg-hover, var(--surface-well));
+ }
+ 
+ .kb-group-item-active {
+-  background: var(--bg-surface-raised, #e2e8f0);
++  background: var(--surface-well);
+   border-color: var(--brand-primary, #2563eb);
+ }
+ 
+@@ -828,7 +828,7 @@
+ }
+ 
+ .kb-add-group-member-box {
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
++  background: var(--surface-well);
+   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
+   border-radius: 6px;
+   padding: 0.85rem;
+@@ -885,7 +885,7 @@
+ }
+ 
+ .kb-principal-item:hover, .kb-principal-item:focus {
+-  background: var(--bg-surface-raised, #f8fafc);
++  background: var(--bg-hover, var(--surface-well));
+ }
+ 
+ .kb-principal-name {
+@@ -903,7 +903,7 @@
+   padding: 0.75rem;
+   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
+   border-radius: 6px;
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
++  background: var(--surface-well);
+ }
+ 
+ .kb-modules-checklist {
+@@ -1059,7 +1059,7 @@
+   gap: 0.875rem;
+   padding: 0.875rem;
+   border-radius: var(--radius-md, 8px);
+-  background: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
++  background: var(--surface-well);
+   border: 1px solid var(--kb-color-border-subtle, var(--border-color, #e2e8f0));
+   text-align: left;
+ }
+@@ -1157,7 +1157,7 @@
+ }
+ 
+ .kb-trash-filter-btn:hover {
+-  background: var(--bg-surface-raised, #f8fafc);
++  background: var(--bg-hover, var(--surface-well));
+   color: var(--kb-color-text-primary, var(--text-primary, #0f172a));
+ }
+ 
+@@ -1347,7 +1347,7 @@
+ }
+ 
+ .kb-priority-emoji-btn {
+-  background: var(--kb-color-bg-surface-raised, #f1f5f9);
++  background: var(--surface-well);
+   border: 1px solid var(--kb-color-border-subtle, #cbd5e1);
+   border-radius: 4px;
+   padding: 0.2rem 0.35rem;
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index 577511cd..cbd4aa42 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -32,6 +32,7 @@ import { ColorPresetPicker, ColoredPill } from './ColorPresetPicker';
+ import { DeleteAuditModal } from './DeleteAuditModal';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { Callout } from '../../components/ui/Callout';
+ import { AdvancedSection } from '../../ui/AdvancedSection';
+ import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
+ import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
+@@ -3494,13 +3495,10 @@ export function ProjectSettingsPage(): JSX.Element {
+         {/* 8. Danger Zone Tab */}
+         {activeTab === 'danger' && (
+           <div className="kb-danger-zone" data-testid="danger-section">
+-            <div className="kb-danger-header">
+-              <h3>Move Project to Trash</h3>
+-              <p>
+-                Deleting this project moves all associated work items, cycles, modules, and docs to
+-                trash according to retention policies.
+-              </p>
+-            </div>
++            <Callout variant="danger" title="Move Project to Trash" testId="danger-header-callout">
++              Deleting this project moves all associated work items, cycles, modules, and docs to
++              trash according to retention policies.
++            </Callout>
+ 
+             {dangerError && (
+               <div className="kb-settings-alert kb-settings-alert-error" role="alert">
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.css b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
+index a140d202..1673f3cc 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.css
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
+@@ -180,7 +180,7 @@
+   font-size: 0.875rem;
+   font-weight: 500;
+   color: var(--kb-color-text-secondary, var(--fg-secondary, #64748b));
+-  background: var(--kb-color-bg-surface-raised, var(--bg-surface-raised, #f1f5f9));
++  background: var(--surface-well);
+   padding: 4px 10px;
+   border-radius: var(--radius-sm, 4px);
+   border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e2e8f0));
+@@ -206,7 +206,7 @@
+ }
+ 
+ .kb-preset-pill:hover {
+-  background: var(--kb-color-bg-surface-raised, var(--bg-surface-raised, #f8fafc));
++  background: var(--bg-hover, var(--surface-well));
+   border-color: var(--accent-primary, #2563eb);
+ }
+ 
+@@ -217,11 +217,6 @@
+ }
+ 
+ .kb-webhook-restrictions-card {
+-  padding: var(--space-4, 16px);
+-  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e2e8f0));
+-  border-radius: var(--radius-md, 8px);
+-  background: var(--kb-color-bg-surface-raised, var(--bg-surface-raised, #f8fafc));
+-  color: var(--kb-color-text-primary, var(--fg-primary, #0f172a));
+   margin-top: var(--space-3, 12px);
+ }
+ 
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+index 9b3ac8a3..946177b0 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+@@ -24,6 +24,7 @@ import {
+ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { Callout } from '../../components/ui/Callout';
+ import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
+ import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
+ import { AdvancedSection } from '../../ui/AdvancedSection';
+@@ -1665,13 +1666,13 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                 </div>
+               </div>
+ 
+-              <div className="kb-settings-info-card kb-webhook-restrictions-card" data-testid="workspace-webhook-restrictions">
+-                <div className="kb-card-header-with-badge">
+-                  <span className="kb-security-icon">🔒</span>
+-                  <div className="kb-form-label-row">
+-                    <span className="kb-label kb-card-title">
+-                      Webhook &amp; Egress Restrictions
+-                    </span>
++              <Callout
++                variant="important"
++                testId="workspace-webhook-restrictions"
++                className="kb-webhook-restrictions-card"
++                title={
++                  <span className="kb-form-label-row">
++                    <span>Webhook &amp; Egress Restrictions</span>
+                     <FieldHelpHint
+                       title="Webhook Restrictions"
+                       summary="Restrict outbound webhook notifications to pinned endpoints and signed payloads."
+@@ -1679,8 +1680,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                       docHref="/docs/zero-trust-security-and-access-visibility"
+                       testId="ws-webhook-help"
+                     />
+-                  </div>
+-                </div>
++                  </span>
++                }
++              >
+                 <p className="kb-field-desc">
+                   Outbound webhook deliveries require HMAC SHA-256 payload signing and strict endpoint pinning. Outbound internet egress is restricted under zero-trust governance.
+                 </p>
+@@ -1693,7 +1695,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                     📖 Read Zero-Trust Security &amp; Access Visibility Guide
+                   </Link>
+                 </div>
+-              </div>
++              </Callout>
+             </AdvancedSection>
+ 
+             <button
+diff --git a/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx b/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx
+index a3083bd4..87ff738a 100644
+--- a/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/AvatarLightboxModal.test.tsx
+@@ -54,7 +54,7 @@ describe('AvatarLightboxModal', () => {
+     expect(screen.getByText('Alice Developer Picture')).toBeDefined();
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-lightbox-zoom-value').textContent).toBe('1.0x');
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(false);
+     });
+ 
+     // Zoom in
+@@ -85,7 +85,7 @@ describe('AvatarLightboxModal', () => {
+     );
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-lightbox-viewport')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(false);
+     });
+ 
+     const viewport = screen.getByTestId('avatar-lightbox-viewport');
+@@ -220,7 +220,7 @@ describe('AvatarLightboxModal', () => {
+     );
+ 
+     await waitFor(() => {
+-      expect(screen.getByTestId('avatar-lightbox-viewport')).toBeDefined();
++      expect(screen.getByTestId<HTMLButtonElement>('avatar-lightbox-zoom-in').disabled).toBe(false);
+     });
+ 
+     const viewport = screen.getByTestId('avatar-lightbox-viewport');
+diff --git a/kanban/web/src/features/standalone/StandaloneStatusPanel.css b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
+index a01825b2..b8784851 100644
+--- a/kanban/web/src/features/standalone/StandaloneStatusPanel.css
++++ b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
+@@ -781,4 +781,18 @@
+   margin: 0;
+ }
+ 
++.standalone-panel__advanced-wrap {
++  margin-top: 16px;
++}
++
++.standalone-panel__advanced-list {
++  padding: 8px 0;
++  font-size: 0.825rem;
++  color: var(--fg-secondary);
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++
+ 
+diff --git a/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx b/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
+index 06569aaa..39d4130f 100644
+--- a/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
++++ b/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
+@@ -700,22 +700,22 @@ export function StandaloneStatusPanel({
+               </div>
+             </div>
+ 
+-            <div style={{ marginTop: '16px' }}>
++            <div className="standalone-panel__advanced-wrap">
+               <AdvancedSection
+                 title="Advanced Technical Details"
+                 summary="Storage mount parameters, PostgreSQL 16 engine socket dials, and runtime sandbox constraints"
+                 testId="standalone-advanced-technical-details"
+               >
+-                <div style={{ padding: '8px 0', fontSize: '0.825rem', color: 'var(--kb-color-text-secondary)' }}>
+-                  <div style={{ marginBottom: '6px' }}>
++                <div className="standalone-panel__advanced-list">
++                  <div>
+                     <strong>Database Storage Engine:</strong>{' '}
+                     <code>PostgreSQL 16 (Unix Domain Socket /var/run/postgresql)</code>
+                   </div>
+-                  <div style={{ marginBottom: '6px' }}>
++                  <div>
+                     <strong>Row-Level Security:</strong>{' '}
+                     <code>FORCE ROW LEVEL SECURITY (Active on all tenant tables)</code>
+                   </div>
+-                  <div style={{ marginBottom: '6px' }}>
++                  <div>
+                     <strong>Storage Volume Mount:</strong>{' '}
+                     <code>Mount: {status?.data_mount_point ?? '/var/lib/kanban/data'} | FSType: {status?.data_mount_fstype ?? 'overlayfs'}</code>
+                   </div>
+diff --git a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+index a4cc59bf..75e5ec2f 100644
+--- a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
++++ b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
++import { Callout } from '../../components/ui/Callout';
+ import { isAal2StepUpCancelled } from '../../api/client';
+ import {
+   isTopLevelOverlayOpen,
+@@ -334,36 +335,29 @@ export function DefaultWorkflowHooksStudio({
+     <div
+       className="workflow-studio default-workflow-hooks-studio"
+       data-testid="default-workflow-hooks-studio"
+-      style={{ padding: '1.5rem', maxWidth: '1200px', margin: '0 auto' }}
+     >
+       {isSystem && showSubnav && <AdminStudioSubnav activeTab="workflows" />}
+ 
+       {/* Header */}
+-      <header
+-        className="workflow-studio-header"
+-        style={{
+-          display: 'flex',
+-          justifyContent: 'space-between',
+-          alignItems: 'flex-start',
+-          marginBottom: '1.5rem',
+-          flexWrap: 'wrap',
+-          gap: '1rem',
+-        }}
+-      >
++      <header className="workflow-studio-header default-hooks-header">
+         <div>
+-          <h1 className="workflow-studio-title" style={{ fontSize: '1.5rem', margin: '0 0 0.5rem 0' }}>
++          <h1 className="workflow-studio-title default-hooks-title">
+             <span>⚡ {isSystem ? 'System-Wide Default Workflow Hooks' : 'Workspace Default Workflow Hooks'}</span>
+           </h1>
+-          <p style={{ margin: 0, color: 'var(--fg-secondary)', fontSize: '0.875rem' }}>
++          <p className="default-hooks-subtitle">
+             {isSystem
+               ? 'Define system-wide default workflow hook templates inherited automatically by all new projects across workspaces. Removable at the project level.'
+               : 'Define workspace-level workflow hook templates inherited by newly created projects in this workspace, overriding system-wide templates.'}
+           </p>
+-          <p className="workflow-project-timeout-description" data-testid="default-studio-gate-explainer">
++          <Callout
++            variant="info"
++            compact
++            testId="default-studio-gate-explainer"
++          >
+             A transition agent hook acts as an automatic clean-room approval gate (Transition, then Clean-Room Agent, then completion): it records its review comment on the ticket and returns pass or fail to the calling agent. Terminal transitions without a gate complete without review.
+-          </p>
++          </Callout>
+         </div>
+-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
++        <div className="default-hooks-header-actions">
+           <StudioDocLink
+             href="/docs/scripted-workflows-and-transition-helpers"
+             title="Default Workflow Hooks Documentation"
+@@ -382,7 +376,7 @@ export function DefaultWorkflowHooksStudio({
+ 
+       {/* Error Banner (shown on page when dialog is closed) */}
+       {!dialogOpen && (errorMessage !== null || error !== null) && (
+-        <div className="workflow-alert workflow-alert-danger" role="alert" style={{ marginBottom: '1.5rem' }}>
++        <div className="workflow-alert workflow-alert-danger default-hooks-alert" role="alert">
+           <span>{errorMessage ?? (error instanceof Error ? error.message : 'An error occurred')}</span>
+           {errorMessage && <ErrorHelpHint error={errorMessage} />}
+         </div>
+@@ -390,7 +384,7 @@ export function DefaultWorkflowHooksStudio({
+ 
+       {/* Loading State */}
+       {isLoading && (
+-        <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--fg-secondary)' }}>
++        <div className="default-hooks-loading">
+           Loading default workflow hook templates...
+         </div>
+       )}
+@@ -398,18 +392,12 @@ export function DefaultWorkflowHooksStudio({
+       {/* Empty State */}
+       {!isLoading && !error && templates.length === 0 && (
+         <div
++          className="default-hooks-empty"
+           data-testid="empty-templates-notice"
+-          style={{
+-            padding: '3rem',
+-            textAlign: 'center',
+-            background: 'var(--bg-surface)',
+-            border: '1px dashed var(--border-subtle)',
+-            borderRadius: '8px',
+-          }}
+         >
+-          <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>⚡</div>
+-          <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1.125rem' }}>No Default Workflow Hook Templates</h3>
+-          <p style={{ margin: '0 0 1rem 0', color: 'var(--fg-secondary)', fontSize: '0.875rem' }}>
++          <div className="default-hooks-empty__icon">⚡</div>
++          <h3 className="default-hooks-empty__title">No Default Workflow Hook Templates</h3>
++          <p className="default-hooks-empty__desc">
+             {isSystem
+               ? 'No system default hook templates defined yet. New projects will be created without inherited transition gates.'
+               : 'No workspace default hook templates defined yet. New projects will inherit system defaults if configured.'}
+@@ -426,14 +414,7 @@ export function DefaultWorkflowHooksStudio({
+ 
+       {/* Templates List */}
+       {!isLoading && templates.length > 0 && (
+-        <div
+-          className="default-hooks-list"
+-          style={{
+-            display: 'flex',
+-            flexDirection: 'column',
+-            gap: '0.75rem',
+-          }}
+-        >
++        <div className="default-hooks-list">
+           {templates.map((tpl) => {
+             const fromText = tpl.from_state_name ?? '* Any State';
+             const toText = tpl.to_state_name;
+@@ -442,74 +423,51 @@ export function DefaultWorkflowHooksStudio({
+             return (
+               <article
+                 key={tpl.id}
+-                className={`hook-pipeline-row ${!tpl.is_enabled ? 'is-disabled' : ''}`}
++                className={`hook-pipeline-row default-hook-row ${!tpl.is_enabled ? 'is-disabled' : ''}`}
+                 data-testid={`template-row-${tpl.id}`}
+-                style={{
+-                  display: 'flex',
+-                  alignItems: 'center',
+-                  justifyContent: 'space-between',
+-                  padding: '1rem',
+-                  background: 'var(--bg-surface)',
+-                  border: '1px solid var(--border-subtle)',
+-                  borderRadius: '8px',
+-                  gap: '1rem',
+-                  flexWrap: 'wrap',
+-                }}
+               >
+-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', flex: 1 }}>
++                <div className="default-hook-row__main">
+                   {/* Scope Badge */}
+                   <span
+-                    className={`workflow-studio-title-badge ${
++                    className={`workflow-studio-title-badge default-hook-scope-badge ${
+                       tpl.scope_kind === 'system'
+                         ? 'template-scope-badge-system'
+                         : 'template-scope-badge-workspace'
+                     }`}
+-                    style={{
+-                      textTransform: 'uppercase',
+-                      fontSize: '0.7rem',
+-                      fontWeight: 600,
+-                    }}
+                   >
+                     {tpl.scope_kind}
+                   </span>
+ 
+                   {/* Hook Kind Badge */}
+                   <span
+-                    className={`hook-type-badge ${isAgent ? 'hook-type-agent' : 'hook-type-sync'}`}
+-                    style={{ fontSize: '0.75rem' }}
++                    className={`hook-type-badge default-hook-type-badge ${isAgent ? 'hook-type-agent' : 'hook-type-sync'}`}
+                   >
+                     {isAgent ? '🤖 [Agent Gate]' : '⚡ [Sync Validator]'}
+                   </span>
+ 
+                   {/* Template Name */}
+                   <strong
+-                    className="hook-name"
++                    className="hook-name default-hook-name"
+                     data-testid={`template-name-${tpl.id}`}
+-                    style={{ fontSize: '1rem' }}
+                   >
+                     {tpl.name}
+                   </strong>
+ 
+                   {/* Transition Rule Badge */}
+                   <span
+-                    className="workflow-state-badge"
++                    className="workflow-state-badge default-hook-transition"
+                     data-testid={`template-transition-${tpl.id}`}
+-                    style={{ fontSize: '0.8rem', padding: '2px 8px' }}
+                   >
+                     <span>{fromText}</span>
+-                    <span style={{ margin: '0 4px' }}>&rarr;</span>
+-                    <span style={{ fontWeight: 600 }}>{toText}</span>
++                    <span className="default-hook-transition-arrow">&rarr;</span>
++                    <span className="default-hook-transition-to">{toText}</span>
+                   </span>
+ 
+                   {/* Agent Slug */}
+                   {tpl.agent_slug && (
+                     <span
++                      className="default-hook-mono-meta"
+                       data-testid={`template-agent-slug-${tpl.id}`}
+-                      style={{
+-                        fontFamily: 'var(--font-mono, monospace)',
+-                        fontSize: '0.8rem',
+-                        color: 'var(--fg-secondary)',
+-                      }}
+                     >
+                       @{tpl.agent_slug.replace(/^@+/, '')}
+                     </span>
+@@ -518,12 +476,8 @@ export function DefaultWorkflowHooksStudio({
+                   {/* WASM Module SHA */}
+                   {tpl.wasm_module_sha256 && (
+                     <span
++                      className="default-hook-mono-meta"
+                       data-testid={`template-wasm-sha-${tpl.id}`}
+-                      style={{
+-                        fontFamily: 'var(--font-mono, monospace)',
+-                        fontSize: '0.8rem',
+-                        color: 'var(--fg-secondary)',
+-                      }}
+                       title={tpl.wasm_module_sha256}
+                     >
+                       SHA: {tpl.wasm_module_sha256.slice(0, 8)}...
+@@ -532,7 +486,7 @@ export function DefaultWorkflowHooksStudio({
+ 
+                   {/* Timeout */}
+                   {tpl.timeout_ms && (
+-                    <span className="hook-metric-pill" style={{ fontSize: '0.75rem' }}>
++                    <span className="hook-metric-pill default-hook-metric">
+                       {tpl.timeout_ms / 1000}s
+                     </span>
+                   )}
+@@ -548,7 +502,7 @@ export function DefaultWorkflowHooksStudio({
+                 </div>
+ 
+                 {/* Right Actions */}
+-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
++                <div className="default-hook-row__actions">
+                   {/* Status Toggle */}
+                   <label
+                     className="hook-toggle-switch"
+@@ -621,9 +575,8 @@ export function DefaultWorkflowHooksStudio({
+               <div className="workflow-dialog-body">
+                 {errorMessage && (
+                   <div
+-                    className="workflow-alert workflow-alert-danger"
++                    className="workflow-alert workflow-alert-danger default-hooks-dialog-alert"
+                     role="alert"
+-                    style={{ marginBottom: '0.5rem' }}
+                   >
+                     <span>{errorMessage}</span>
+                     <ErrorHelpHint error={errorMessage} />
+@@ -634,7 +587,7 @@ export function DefaultWorkflowHooksStudio({
+                 <div>
+                   <label
+                     htmlFor="template-name-input"
+-                    style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                    className="default-hook-form-label"
+                   >
+                     Template Name *
+                   </label>
+@@ -642,8 +595,7 @@ export function DefaultWorkflowHooksStudio({
+                     id="template-name-input"
+                     data-testid="template-name-input"
+                     type="text"
+-                    className="workflow-form-control"
+-                    style={{ width: '100%' }}
++                    className="workflow-form-control default-hook-form-control"
+                     placeholder="e.g. reality-checker-gate"
+                     value={formName}
+                     onChange={(e) => { setFormName(e.target.value); }}
+@@ -657,7 +609,7 @@ export function DefaultWorkflowHooksStudio({
+                   <div>
+                     <label
+                       htmlFor="template-from-state-input"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       From State (Optional)
+                     </label>
+@@ -665,21 +617,20 @@ export function DefaultWorkflowHooksStudio({
+                       id="template-from-state-input"
+                       data-testid="template-from-state-input"
+                       type="text"
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       placeholder="* Any State"
+                       value={formFromState}
+                       onChange={(e) => { setFormFromState(e.target.value); }}
+                       maxLength={80}
+                     />
+-                    <small style={{ color: 'var(--fg-secondary)', fontSize: '0.75rem' }}>
++                    <small className="default-hook-form-hint">
+                       Leave blank or * for Any State wildcard
+                     </small>
+                   </div>
+                   <div>
+                     <label
+                       htmlFor="template-to-state-input"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       To State *
+                     </label>
+@@ -687,8 +638,7 @@ export function DefaultWorkflowHooksStudio({
+                       id="template-to-state-input"
+                       data-testid="template-to-state-input"
+                       type="text"
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       placeholder="e.g. Done"
+                       value={formToState}
+                       onChange={(e) => { setFormToState(e.target.value); }}
+@@ -703,15 +653,14 @@ export function DefaultWorkflowHooksStudio({
+                   <div>
+                     <label
+                       htmlFor="template-hook-kind-select"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       Hook Kind *
+                     </label>
+                     <select
+                       id="template-hook-kind-select"
+                       data-testid="template-hook-kind-select"
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       value={formHookKind}
+                       onChange={(e) => {
+                         const newKind = e.target.value;
+@@ -733,7 +682,7 @@ export function DefaultWorkflowHooksStudio({
+                     <div>
+                       <label
+                         htmlFor="template-agent-slug-input"
+-                        style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                        className="default-hook-form-label"
+                       >
+                         Agent Slug *
+                       </label>
+@@ -741,8 +690,7 @@ export function DefaultWorkflowHooksStudio({
+                         id="template-agent-slug-input"
+                         data-testid="template-agent-slug-input"
+                         type="text"
+-                        className="workflow-form-control"
+-                        style={{ width: '100%' }}
++                        className="workflow-form-control default-hook-form-control"
+                         placeholder="@reality-checker"
+                         value={formAgentSlug}
+                         onChange={(e) => { setFormAgentSlug(e.target.value); }}
+@@ -756,7 +704,7 @@ export function DefaultWorkflowHooksStudio({
+                     <div>
+                       <label
+                         htmlFor="template-wasm-sha-input"
+-                        style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                        className="default-hook-form-label"
+                       >
+                         Wasm Module SHA-256 *
+                       </label>
+@@ -764,8 +712,7 @@ export function DefaultWorkflowHooksStudio({
+                         id="template-wasm-sha-input"
+                         data-testid="template-wasm-sha-input"
+                         type="text"
+-                        className="workflow-form-control"
+-                        style={{ width: '100%' }}
++                        className="workflow-form-control default-hook-form-control"
+                         placeholder="64-character hex SHA-256"
+                         value={formWasmSha256}
+                         onChange={(e) => { setFormWasmSha256(e.target.value); }}
+@@ -778,15 +725,14 @@ export function DefaultWorkflowHooksStudio({
+                     <div>
+                       <label
+                         htmlFor="template-builtin-select"
+-                        style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                        className="default-hook-form-label"
+                       >
+                         Builtin Guard *
+                       </label>
+                       <select
+                         id="template-builtin-select"
+                         data-testid="template-builtin-select"
+-                        className="workflow-form-control"
+-                        style={{ width: '100%' }}
++                        className="workflow-form-control default-hook-form-control"
+                         value={formWasmSha256}
+                         onChange={(e) => { setFormWasmSha256(e.target.value); }}
+                       >
+@@ -805,7 +751,7 @@ export function DefaultWorkflowHooksStudio({
+                   <div>
+                     <label
+                       htmlFor="template-timeout-input"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       Timeout (ms)
+                     </label>
+@@ -816,8 +762,7 @@ export function DefaultWorkflowHooksStudio({
+                       min={1000}
+                       max={600000}
+                       step={1000}
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       placeholder="60000"
+                       value={formTimeoutMs}
+                       onChange={(e) => { setFormTimeoutMs(e.target.value === '' ? '' : Number(e.target.value)); }}
+@@ -826,15 +771,14 @@ export function DefaultWorkflowHooksStudio({
+                   <div>
+                     <label
+                       htmlFor="template-policy-select"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       Failure Policy *
+                     </label>
+                     <select
+                       id="template-policy-select"
+                       data-testid="template-policy-select"
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       value={formFailurePolicy}
+                       onChange={(e) => { setFormFailurePolicy(e.target.value as 'fail_closed' | 'fail_open_warn'); }}
+                     >
+@@ -849,7 +793,7 @@ export function DefaultWorkflowHooksStudio({
+                   <div>
+                     <label
+                       htmlFor="template-sort-rank-input"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       Sort Rank
+                     </label>
+@@ -858,8 +802,7 @@ export function DefaultWorkflowHooksStudio({
+                       data-testid="template-sort-rank-input"
+                       type="number"
+                       min={0}
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       value={formSortRank}
+                       onChange={(e) => { setFormSortRank(Number(e.target.value)); }}
+                     />
+@@ -867,7 +810,7 @@ export function DefaultWorkflowHooksStudio({
+                   <div>
+                     <label
+                       htmlFor="template-rework-input"
+-                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}
++                      className="default-hook-form-label"
+                     >
+                       Max Rework Attempts
+                     </label>
+@@ -877,8 +820,7 @@ export function DefaultWorkflowHooksStudio({
+                       type="number"
+                       min={1}
+                       max={20}
+-                      className="workflow-form-control"
+-                      style={{ width: '100%' }}
++                      className="workflow-form-control default-hook-form-control"
+                       value={formMaxRework}
+                       onChange={(e) => { setFormMaxRework(Number(e.target.value)); }}
+                     />
+diff --git a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+index b9b3e1a7..4a6f8372 100644
+--- a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
++++ b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+@@ -5,6 +5,7 @@ import React, { useState, useMemo, type JSX } from 'react';
+ import { Link, useParams, useSearchParams } from 'react-router';
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../../api/queryKeys';
++import { Callout } from '../../components/ui/Callout';
+ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+ import { NotFoundView } from '../../app/routes';
+ import { useAuth } from '../auth/AuthContext';
+@@ -406,9 +407,9 @@ export function WorkflowStudioPage({
+                 {projectDefaultTimeout !== null ? `${String(projectDefaultTimeout)} ms` : 'Agent Default'}
+               </span>
+             </h2>
+-            <p className="workflow-project-timeout-description" data-testid="studio-gate-explainer">
++            <Callout variant="info" compact testId="studio-gate-explainer">
+               An attached transition agent acts as an automatic clean-room approval gate (Transition, then Clean-Room Agent, then completion). It records its review comment on the ticket and returns pass or fail to the calling agent. A terminal transition with no gate enabled simply completes without review.
+-            </p>
++            </Callout>
+             <p className="workflow-project-timeout-description">
+               Inherited timeout for all workflow interceptor gates in this project unless overridden by a hook. Max 10 minutes (600,000 ms).
+             </p>
+diff --git a/kanban/web/src/features/workflows/workflows.css b/kanban/web/src/features/workflows/workflows.css
+index b4346f49..5324595d 100644
+--- a/kanban/web/src/features/workflows/workflows.css
++++ b/kanban/web/src/features/workflows/workflows.css
+@@ -1346,3 +1346,161 @@
+   letter-spacing: 0.1em;
+ }
+ 
++/* DefaultWorkflowHooksStudio (KAN-596: Zero inline styles) */
++.default-workflow-hooks-studio {
++  padding: 1.5rem;
++  max-width: 1200px;
++  margin: 0 auto;
++}
++
++.default-hooks-header {
++  display: flex;
++  justify-content: space-between;
++  align-items: flex-start;
++  margin-bottom: 1.5rem;
++  flex-wrap: wrap;
++  gap: 1rem;
++}
++
++.default-hooks-title {
++  font-size: var(--type-page-title, 1.5rem);
++  margin: 0 0 0.5rem 0;
++}
++
++.default-hooks-subtitle {
++  margin: 0 0 0.75rem 0;
++  color: var(--fg-secondary);
++  font-size: 0.875rem;
++}
++
++.default-hooks-header-actions {
++  display: flex;
++  gap: 0.75rem;
++  align-items: center;
++  flex-wrap: wrap;
++}
++
++.default-hooks-alert {
++  margin-bottom: 1.5rem;
++}
++
++.default-hooks-dialog-alert {
++  margin-bottom: 0.5rem;
++}
++
++.default-hooks-loading {
++  padding: 2rem;
++  text-align: center;
++  color: var(--fg-secondary);
++}
++
++.default-hooks-empty {
++  padding: 3rem;
++  text-align: center;
++  background: var(--surface-card);
++  border: 1px dashed var(--border-subtle);
++  border-radius: 8px;
++}
++
++.default-hooks-empty__icon {
++  font-size: 2rem;
++  margin-bottom: 0.5rem;
++}
++
++.default-hooks-empty__title {
++  margin: 0 0 0.5rem 0;
++  font-size: var(--type-section-title, 1.125rem);
++}
++
++.default-hooks-empty__desc {
++  margin: 0 0 1rem 0;
++  color: var(--fg-secondary);
++  font-size: 0.875rem;
++}
++
++.default-hooks-list {
++  display: flex;
++  flex-direction: column;
++  gap: 0.75rem;
++}
++
++.default-hook-row {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  padding: 1rem;
++  background: var(--surface-card);
++  border: 1px solid var(--border-subtle);
++  border-radius: 8px;
++  gap: 1rem;
++  flex-wrap: wrap;
++}
++
++.default-hook-row__main {
++  display: flex;
++  align-items: center;
++  gap: 0.75rem;
++  flex-wrap: wrap;
++  flex: 1;
++}
++
++.default-hook-row__actions {
++  display: flex;
++  align-items: center;
++  gap: 0.75rem;
++}
++
++.default-hook-scope-badge {
++  text-transform: uppercase;
++  font-size: 0.7rem;
++  font-weight: 600;
++}
++
++.default-hook-type-badge {
++  font-size: 0.75rem;
++}
++
++.default-hook-name {
++  font-size: 1rem;
++}
++
++.default-hook-transition {
++  font-size: 0.8rem;
++  padding: 2px 8px;
++}
++
++.default-hook-transition-arrow {
++  margin: 0 4px;
++}
++
++.default-hook-transition-to {
++  font-weight: 600;
++}
++
++.default-hook-mono-meta {
++  font-family: var(--font-mono, monospace);
++  font-size: 0.8rem;
++  color: var(--fg-secondary);
++}
++
++.default-hook-metric {
++  font-size: 0.75rem;
++}
++
++.default-hook-form-label {
++  display: block;
++  font-size: 0.85rem;
++  font-weight: 500;
++  margin-bottom: 0.25rem;
++}
++
++.default-hook-form-control {
++  width: 100%;
++}
++
++.default-hook-form-hint {
++  color: var(--fg-secondary);
++  font-size: 0.75rem;
++}
++
++
+diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+index 32288827..7b43c5c6 100644
+--- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
++++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+@@ -245,6 +245,12 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+       'features/settings/WorkspaceSettingsPage.tsx',
+       'features/settings/ProjectSettingsPage.tsx',
+       'components/emoji/SingleEmojiPicker.tsx',
++      'components/ui/Callout.tsx',
++      'components/ui/ExampleSnippet.tsx',
++      'dev/TokenStory.tsx',
++      'features/admin-auth/AuthStudioPage.tsx',
++      'features/workflows/DefaultWorkflowHooksStudio.tsx',
++      'features/standalone/StandaloneStatusPanel.tsx',
+     ]) {
+       const tsx = fs.readFileSync(path.join(SRC_DIR, relTsx), 'utf8');
+       expect(tsx, `${relTsx} must not contain CSP-violating inline style={{}}`).not.toContain(
+diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
+index 30eed1fb..e6b7dce3 100644
+--- a/kanban/web/src/styles/theme.css
++++ b/kanban/web/src/styles/theme.css
+@@ -1,8 +1,16 @@
+ :root {
++  /* 4-Tier Surface Hierarchy (KAN-596) */
++  --surface-canvas: #f4f6f9;
++  --surface-card: #ffffff;
++  --surface-well: #f1f5f9;
++  --surface-overlay: #ffffff;
++  --border-overlay: rgba(15, 23, 42, 0.14);
++  --shadow-overlay: 0 12px 32px -4px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
++
+   /* Light Theme Semantic Palette (Default) */
+-  --bg-canvas: #f7f8fa;
+-  --bg-surface: #ffffff;
+-  --bg-surface-raised: #ffffff;
++  --bg-canvas: var(--surface-canvas);
++  --bg-surface: var(--surface-card);
++  --bg-surface-raised: var(--surface-overlay);
+   --bg-hover: #f1f3f5;
+   --fg-primary: #111827;
+   --fg-secondary: #4b5563;
+@@ -46,14 +54,41 @@
+   --ok-bg: #047857;
+   --ok-hover: #065f46;
+   --brand-purple: #7c3aed;
+-  --bg-card: #ffffff;
++  --bg-card: var(--surface-card);
+   --bg-card-subtle: rgba(248, 250, 252, 0.6);
+   --border-color-focus: #3b82f6;
+-  --text-muted: #64748b;
++  --text-muted: var(--fg-muted);
+   --badge-bg: rgba(59, 130, 246, 0.12);
+-  --badge-fg: #2563eb;
++  --badge-fg: #1d4ed8;
+   --badge-border: rgba(59, 130, 246, 0.3);
+ 
++  /* Semantic Callout Tokens (Light, WCAG 2.2 AA >= 4.5:1) */
++  --callout-info-bg: #eff6ff;
++  --callout-info-border: #bfdbfe;
++  --callout-info-accent: #1d4ed8;
++  --callout-info-fg: #1e3a8a;
++  --callout-info-icon-bg: #dbeafe;
++  --callout-tip-bg: #ecfdf5;
++  --callout-tip-border: #a7f3d0;
++  --callout-tip-accent: #047857;
++  --callout-tip-fg: #064e3b;
++  --callout-tip-icon-bg: #d1fae5;
++  --callout-important-bg: #f5f3ff;
++  --callout-important-border: #ddd6fe;
++  --callout-important-accent: #6d28d9;
++  --callout-important-fg: #4c1d95;
++  --callout-important-icon-bg: #ede9fe;
++  --callout-warning-bg: #fffbeb;
++  --callout-warning-border: #fde68a;
++  --callout-warning-accent: #92400e;
++  --callout-warning-fg: #78350f;
++  --callout-warning-icon-bg: #fef3c7;
++  --callout-danger-bg: #fff1f2;
++  --callout-danger-border: #fecdd3;
++  --callout-danger-accent: #be123c;
++  --callout-danger-fg: #881337;
++  --callout-danger-icon-bg: #ffe4e6;
++
+   /* Role, Principal Type, Exclusive Group & RBAC Banner Semantic Tokens (KAN-582) */
+   --role-admin-bg: #ede9fe;
+   --role-admin-fg: #5b21b6;
+@@ -84,9 +119,9 @@
+   --default-pill-border: #fde68a;
+ 
+   /* Canonical KB Theme Tokens (KANBA-213) */
+-  --kb-color-bg-canvas: #f7f8fa;
+-  --kb-color-bg-surface: #ffffff;
+-  --kb-color-bg-surface-raised: #ffffff;
++  --kb-color-bg-canvas: var(--surface-canvas);
++  --kb-color-bg-surface: var(--surface-card);
++  --kb-color-bg-surface-raised: var(--surface-overlay);
+   --kb-color-text-primary: #111827;
+   --kb-color-text-secondary: #4b5563;
+   --kb-color-border-subtle: #e5e7eb;
+@@ -113,10 +148,18 @@
+ }
+ 
+ [data-theme="dark"] {
++  /* 4-Tier Surface Hierarchy (Dark, KAN-596) */
++  --surface-canvas: #0d0f13;
++  --surface-card: #151820;
++  --surface-well: #0f1218;
++  --surface-overlay: #1e232e;
++  --border-overlay: #333b4d;
++  --shadow-overlay: 0 16px 40px -4px rgba(0, 0, 0, 0.65), 0 4px 14px -2px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
++
+   /* Dark Theme Semantic Palette */
+-  --bg-canvas: #0f1115;
+-  --bg-surface: #16181d;
+-  --bg-surface-raised: #1f232b;
++  --bg-canvas: var(--surface-canvas);
++  --bg-surface: var(--surface-card);
++  --bg-surface-raised: var(--surface-overlay);
+   --bg-hover: #262b35;
+   --fg-primary: #f9fafb;
+   --fg-secondary: #9ca3af;
+@@ -163,14 +206,41 @@
+   --ok-bg: #047857;
+   --ok-hover: #065f46;
+   --brand-purple: #8b5cf6;
+-  --bg-card: #0f172a;
++  --bg-card: var(--surface-card);
+   --bg-card-subtle: rgba(15, 23, 42, 0.5);
+   --border-color-focus: #3b82f6;
+-  --text-muted: #94a3b8;
++  --text-muted: var(--fg-muted);
+   --badge-bg: rgba(96, 165, 250, 0.16);
+   --badge-fg: #93c5fd;
+   --badge-border: rgba(96, 165, 250, 0.35);
+ 
++  /* Semantic Callout Tokens (Dark, WCAG 2.2 AA >= 4.5:1) */
++  --callout-info-bg: rgba(59, 130, 246, 0.14);
++  --callout-info-border: rgba(96, 165, 250, 0.35);
++  --callout-info-accent: #60a5fa;
++  --callout-info-fg: #dbeafe;
++  --callout-info-icon-bg: rgba(59, 130, 246, 0.22);
++  --callout-tip-bg: rgba(16, 185, 129, 0.14);
++  --callout-tip-border: rgba(52, 211, 153, 0.35);
++  --callout-tip-accent: #34d399;
++  --callout-tip-fg: #d1fae5;
++  --callout-tip-icon-bg: rgba(16, 185, 129, 0.22);
++  --callout-important-bg: rgba(139, 92, 246, 0.15);
++  --callout-important-border: rgba(167, 139, 250, 0.38);
++  --callout-important-accent: #c4b5fd;
++  --callout-important-fg: #ede9fe;
++  --callout-important-icon-bg: rgba(139, 92, 246, 0.24);
++  --callout-warning-bg: rgba(245, 158, 11, 0.14);
++  --callout-warning-border: rgba(251, 191, 36, 0.38);
++  --callout-warning-accent: #fbbf24;
++  --callout-warning-fg: #fef3c7;
++  --callout-warning-icon-bg: rgba(245, 158, 11, 0.22);
++  --callout-danger-bg: rgba(244, 63, 94, 0.14);
++  --callout-danger-border: rgba(251, 113, 133, 0.38);
++  --callout-danger-accent: #fda4af;
++  --callout-danger-fg: #ffe4e6;
++  --callout-danger-icon-bg: rgba(244, 63, 94, 0.22);
++
+   /* Role, Principal Type, Exclusive Group & RBAC Banner Semantic Tokens (Dark Mode, KAN-582) */
+   --role-admin-bg: rgba(139, 92, 246, 0.22);
+   --role-admin-fg: #ddd6fe;
+@@ -201,9 +271,9 @@
+   --default-pill-border: rgba(251, 191, 36, 0.45);
+ 
+   /* Canonical KB Theme Tokens (Dark Mode, KANBA-213) */
+-  --kb-color-bg-canvas: #0f1115;
+-  --kb-color-bg-surface: #16181d;
+-  --kb-color-bg-surface-raised: #1f232b;
++  --kb-color-bg-canvas: var(--surface-canvas);
++  --kb-color-bg-surface: var(--surface-card);
++  --kb-color-bg-surface-raised: var(--surface-overlay);
+   --kb-color-text-primary: #f9fafb;
+   --kb-color-text-secondary: #9ca3af;
+   --kb-color-border-subtle: #2d333f;
+@@ -231,10 +301,18 @@
+ 
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
++    /* 4-Tier Surface Hierarchy (System Dark, KAN-596) */
++    --surface-canvas: #0d0f13;
++    --surface-card: #151820;
++    --surface-well: #0f1218;
++    --surface-overlay: #1e232e;
++    --border-overlay: #333b4d;
++    --shadow-overlay: 0 16px 40px -4px rgba(0, 0, 0, 0.65), 0 4px 14px -2px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
++
+     /* Dark Theme Semantic Palette for System Preference */
+-    --bg-canvas: #0f1115;
+-    --bg-surface: #16181d;
+-    --bg-surface-raised: #1f232b;
++    --bg-canvas: var(--surface-canvas);
++    --bg-surface: var(--surface-card);
++    --bg-surface-raised: var(--surface-overlay);
+     --bg-hover: #262b35;
+     --fg-primary: #f9fafb;
+     --fg-secondary: #9ca3af;
+@@ -278,8 +356,8 @@
+     --border-color: #374151;
+     --text-primary: #f9fafb;
+     --text-secondary: #d1d5db;
+-    --text-muted: #94a3b8;
+-    --bg-card: #0f172a;
++    --text-muted: var(--fg-muted);
++    --bg-card: var(--surface-card);
+     --bg-card-subtle: rgba(15, 23, 42, 0.5);
+     --bg-danger-subtle: #4c0519;
+     --text-danger: #fecdd3;
+@@ -299,6 +377,33 @@
+     --badge-fg: #93c5fd;
+     --badge-border: rgba(96, 165, 250, 0.35);
+ 
++    /* Semantic Callout Tokens (System Dark, WCAG 2.2 AA >= 4.5:1) */
++    --callout-info-bg: rgba(59, 130, 246, 0.14);
++    --callout-info-border: rgba(96, 165, 250, 0.35);
++    --callout-info-accent: #60a5fa;
++    --callout-info-fg: #dbeafe;
++    --callout-info-icon-bg: rgba(59, 130, 246, 0.22);
++    --callout-tip-bg: rgba(16, 185, 129, 0.14);
++    --callout-tip-border: rgba(52, 211, 153, 0.35);
++    --callout-tip-accent: #34d399;
++    --callout-tip-fg: #d1fae5;
++    --callout-tip-icon-bg: rgba(16, 185, 129, 0.22);
++    --callout-important-bg: rgba(139, 92, 246, 0.15);
++    --callout-important-border: rgba(167, 139, 250, 0.38);
++    --callout-important-accent: #c4b5fd;
++    --callout-important-fg: #ede9fe;
++    --callout-important-icon-bg: rgba(139, 92, 246, 0.24);
++    --callout-warning-bg: rgba(245, 158, 11, 0.14);
++    --callout-warning-border: rgba(251, 191, 36, 0.38);
++    --callout-warning-accent: #fbbf24;
++    --callout-warning-fg: #fef3c7;
++    --callout-warning-icon-bg: rgba(245, 158, 11, 0.22);
++    --callout-danger-bg: rgba(244, 63, 94, 0.14);
++    --callout-danger-border: rgba(251, 113, 133, 0.38);
++    --callout-danger-accent: #fda4af;
++    --callout-danger-fg: #ffe4e6;
++    --callout-danger-icon-bg: rgba(244, 63, 94, 0.22);
++
+     /* Role, Principal Type, Exclusive Group & RBAC Banner Semantic Tokens (System Dark, KAN-582) */
+     --role-admin-bg: rgba(139, 92, 246, 0.22);
+     --role-admin-fg: #ddd6fe;
+@@ -329,9 +434,9 @@
+     --default-pill-border: rgba(251, 191, 36, 0.45);
+ 
+     /* Canonical KB Theme Tokens (System Dark Preference, KANBA-213) */
+-    --kb-color-bg-canvas: #0f1115;
+-    --kb-color-bg-surface: #16181d;
+-    --kb-color-bg-surface-raised: #1f232b;
++    --kb-color-bg-canvas: var(--surface-canvas);
++    --kb-color-bg-surface: var(--surface-card);
++    --kb-color-bg-surface-raised: var(--surface-overlay);
+     --kb-color-text-primary: #f9fafb;
+     --kb-color-text-secondary: #9ca3af;
+     --kb-color-border-subtle: #2d333f;
+diff --git a/kanban/web/src/styles/theme.test.ts b/kanban/web/src/styles/theme.test.ts
+index f056c129..018004a3 100644
+--- a/kanban/web/src/styles/theme.test.ts
++++ b/kanban/web/src/styles/theme.test.ts
+@@ -41,9 +41,19 @@ function parseCssCustomProperties(block: string): Record<string, string> {
+   return props;
+ }
+ 
++function resolvePropValue(props: Record<string, string>, key: string, depth = 0): string | undefined {
++  const raw = props[key];
++  if (!raw || depth > 4) return raw;
++  const varMatch = /^var\((--[a-z0-9-]+)\)$/.exec(raw.trim());
++  if (varMatch?.[1]) {
++    return resolvePropValue(props, varMatch[1], depth + 1);
++  }
++  return raw;
++}
++
+ function getPairRatio(props: Record<string, string>, fgKey: string, bgKey: string): number {
+-  const fg = props[fgKey];
+-  const bg = props[bgKey];
++  const fg = resolvePropValue(props, fgKey);
++  const bg = resolvePropValue(props, bgKey);
+   if (!fg || !bg) {
+     throw new Error(`Missing property for ${fgKey} or ${bgKey}`);
+   }
+@@ -64,10 +74,14 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
+   const darkProps = parseCssCustomProperties(darkMatch?.[1] ?? '');
+ 
+   it('contains hex literals only for color properties in both themes', () => {
+-    for (const [, val] of Object.entries(lightProps)) {
++    for (const key of Object.keys(lightProps)) {
++      if (key.startsWith('--shadow-')) continue;
++      const val = resolvePropValue(lightProps, key) ?? '';
+       expect(val).toMatch(/^(#[0-9a-fA-F]{6}|rgba?\([^)]+\))$/);
+     }
+-    for (const [, val] of Object.entries(darkProps)) {
++    for (const key of Object.keys(darkProps)) {
++      if (key.startsWith('--shadow-')) continue;
++      const val = resolvePropValue(darkProps, key) ?? '';
+       expect(val).toMatch(/^(#[0-9a-fA-F]{6}|rgba?\([^)]+\))$/);
+     }
+   });
+diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
+index 350823ca..d6939fae 100644
+--- a/kanban/web/src/styles/tokens.css
++++ b/kanban/web/src/styles/tokens.css
+@@ -54,4 +54,20 @@
+   --kb-list-split-w: 340px;
+   --kb-switcher-max-h: calc(100dvh - 120px);
+   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
++
++  /* Canonical Typography Hierarchy (KAN-596) */
++  --type-page-title: 1.5rem;
++  --type-page-title-weight: 700;
++  --type-page-title-lh: 1.25;
++  --type-section-title: 1.125rem;
++  --type-section-title-weight: 600;
++  --type-section-title-lh: 1.35;
++  --type-overline: 0.75rem;
++  --type-overline-weight: 700;
++  --type-overline-tracking: 0.06em;
++  --type-field-label: 0.875rem;
++  --type-field-label-weight: 600;
++  --type-helper: 0.75rem;
++  --type-helper-lh: 1.45;
++  --type-code-chip: 0.75rem;
+ }
