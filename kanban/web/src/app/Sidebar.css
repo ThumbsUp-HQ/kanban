@@ -500,35 +500,24 @@
 /* Pinned Bottom Footer */
 .kb-sidebar-footer {
   flex-shrink: 0;
-  padding: var(--space-3, 12px) var(--space-4, 16px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
   display: flex;
-  justify-content: space-between;
   align-items: center;
   border-top: 1px solid var(--border-subtle, #e5e7eb);
   background: var(--bg-surface, #ffffff);
   box-sizing: border-box;
 }
 
-.kb-sidebar-about-link {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2, 8px);
-  color: var(--fg-muted, #525866);
-  text-decoration: none;
-  font-size: var(--text-xs, 0.75rem);
-  padding: var(--space-1, 4px) var(--space-2, 8px);
-  border-radius: var(--radius-sm, 4px);
-  transition: color 0.15s ease, background 0.15s ease;
+.kb-sidebar-footer-settings-link {
+  width: 100%;
+  min-width: 0;
 }
 
-.kb-sidebar-about-link:hover {
-  color: var(--fg-primary, #111827);
-  background: var(--bg-hover, #f1f3f5);
-}
-
-.kb-sidebar-about-version {
-  font-family: var(--font-mono);
-  font-weight: 500;
+.kb-sidebar-footer-settings-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Scrim for Mobile Overlay */
@@ -578,7 +567,7 @@
   .kb-sidebar-project-link,
   .kb-sidebar-nav-item,
   .kb-project-expand-row,
-  .kb-sidebar-about-link,
+  .kb-sidebar-footer-settings-link,
   .kb-workspace-dropdown-item,
   .kb-workspace-dropdown-create-btn,
   .kb-project-dropdown-item,

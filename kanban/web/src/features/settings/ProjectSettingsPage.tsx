@@ -13,9 +13,18 @@
  * 8. Danger Zone: 2-stage Project deletion with blast radius computation, sending mode: 'trash' and SERVER_ADMIN-only permanent purge.
  */
 
-import React, { useContext, useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+import React, {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { QueryClientContext } from '@tanstack/react-query';
+import { QueryClient, QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 import { ApiProblem } from '../../api/problem';
 import { qk } from '../../api/queryKeys';
@@ -39,6 +48,9 @@ import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
 import { AiStudioPage } from '../admin-ai/AiStudioPage';
 import { AgentStudioPage } from '../admin-agents/AgentStudioPage';
 import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
+import { McpAccessStudio } from './McpAccessStudio';
+import { WorkflowStudioPage } from '../workflows/WorkflowStudioPage';
+import { CustomFieldDefinitionEditor } from '../custom-fields/CustomFieldDefinitionEditor';
 import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
 import './ProjectSettingsPage.css';
 
@@ -200,22 +212,130 @@ export interface DestructiveRequestOut {
   expires_in_sec: number;
 }
 
-type SettingsTab =
+export type SettingsGroup = 'standard' | 'security' | 'advanced';
+
+export type SettingsTab =
   | 'general'
   | 'states'
   | 'priorities'
   | 'labels'
   | 'members'
   | 'roles'
-  | 'integrations'
+  | 'mcp'
+  | 'workflows'
+  | 'custom-fields'
   | 'ai-agents'
   | 'trash'
   | 'danger';
+
+export interface SettingsTabMeta {
+  readonly id: SettingsTab;
+  readonly label: string;
+  readonly testId: string;
+}
+
+export interface SettingsGroupMeta {
+  readonly id: SettingsGroup;
+  readonly label: string;
+  readonly testId: string;
+  readonly defaultTab: SettingsTab;
+  readonly tabs: readonly SettingsTabMeta[];
+}
+
+export const PROJECT_SETTINGS_GROUPS: readonly [
+  SettingsGroupMeta,
+  SettingsGroupMeta,
+  SettingsGroupMeta,
+] = [
+  {
+    id: 'standard',
+    label: 'Standard',
+    testId: 'group-standard',
+    defaultTab: 'general',
+    tabs: [
+      { id: 'general', label: 'General', testId: 'tab-general' },
+      { id: 'states', label: 'States & WIP', testId: 'tab-states' },
+      { id: 'priorities', label: 'Priorities', testId: 'tab-priorities' },
+      { id: 'labels', label: 'Labels', testId: 'tab-labels' },
+    ],
+  },
+  {
+    id: 'security',
+    label: 'Security',
+    testId: 'group-security',
+    defaultTab: 'members',
+    tabs: [
+      { id: 'members', label: 'Members & Access', testId: 'tab-members' },
+      { id: 'roles', label: 'Roles & Permissions', testId: 'tab-roles' },
+      { id: 'mcp', label: 'MCP Keys', testId: 'tab-mcp' },
+    ],
+  },
+  {
+    id: 'advanced',
+    label: 'Advanced',
+    testId: 'group-advanced',
+    defaultTab: 'workflows',
+    tabs: [
+      { id: 'workflows', label: 'Workflow Automation', testId: 'tab-workflows' },
+      { id: 'custom-fields', label: 'Custom Fields', testId: 'tab-custom-fields' },
+      { id: 'ai-agents', label: 'AI & Agents', testId: 'tab-ai-agents' },
+      { id: 'trash', label: 'Trash & Retention', testId: 'tab-trash' },
+      { id: 'danger', label: 'Danger Zone', testId: 'tab-danger' },
+    ],
+  },
+] as const;
+
+export function resolveSettingsTab(raw?: string | null): SettingsTab {
+  if (!raw) return 'general';
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'general') return 'general';
+  if (clean === 'states' || clean === 'states-wip') return 'states';
+  if (clean === 'priorities') return 'priorities';
+  if (clean === 'labels') return 'labels';
+  if (clean === 'members' || clean === 'members-access') return 'members';
+  if (clean === 'roles' || clean === 'roles-permissions') return 'roles';
+  if (clean === 'mcp' || clean === 'mcp-keys') return 'mcp';
+  if (clean === 'workflows' || clean === 'workflow-automation' || clean === 'integrations') {
+    return 'workflows';
+  }
+  if (clean === 'custom-fields') return 'custom-fields';
+  if (clean === 'ai-agents' || clean === 'ai' || clean === 'agents') return 'ai-agents';
+  if (clean === 'trash' || clean === 'trash-retention') return 'trash';
+  if (clean === 'danger' || clean === 'danger-zone') return 'danger';
+  return 'general';
+}
+
+export function getGroupForTab(tab: SettingsTab): SettingsGroup {
+  if (tab === 'members' || tab === 'roles' || tab === 'mcp') {
+    return 'security';
+  }
+  if (
+    tab === 'workflows' ||
+    tab === 'custom-fields' ||
+    tab === 'ai-agents' ||
+    tab === 'trash' ||
+    tab === 'danger'
+  ) {
+    return 'advanced';
+  }
+  return 'standard';
+}
 
 export function ProjectSettingsPage(): JSX.Element {
   const { projectKey = 'KAN' } = useParams<{ projectKey: string }>();
   const navigate = useNavigate();
   const queryClient = useContext(QueryClientContext);
+  const fallbackQueryClient = useMemo(
+    () => (queryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })),
+    [queryClient],
+  );
+
+  const renderWithQueryClient = (node: ReactNode): JSX.Element => {
+    if (!queryClient && fallbackQueryClient) {
+      return <QueryClientProvider client={fallbackQueryClient}>{node}</QueryClientProvider>;
+    }
+    return <>{node}</>;
+  };
 
   let searchParams: URLSearchParams | null = null;
   let setSearchParams: ((params: URLSearchParams, opts?: { replace?: boolean }) => void) | null = null;
@@ -228,15 +348,25 @@ export function ProjectSettingsPage(): JSX.Element {
   }
 
   const rawTab = searchParams?.get('tab');
-  const initialTab: SettingsTab =
-    rawTab &&
-    ['general', 'states', 'priorities', 'labels', 'members', 'roles', 'integrations', 'ai-agents', 'trash', 'danger'].includes(
-      rawTab,
-    )
-      ? (rawTab as SettingsTab)
-      : 'general';
+  const initialTab: SettingsTab = resolveSettingsTab(rawTab);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const prevRawTabRef = useRef<string | null | undefined>(rawTab);
+
+  useEffect(() => {
+    if (rawTab !== prevRawTabRef.current) {
+      prevRawTabRef.current = rawTab;
+      setActiveTab(resolveSettingsTab(rawTab));
+    }
+  }, [rawTab]);
+
+  const activeGroup: SettingsGroup = getGroupForTab(activeTab);
+  const activeGroupMeta: SettingsGroupMeta =
+    activeGroup === 'security'
+      ? PROJECT_SETTINGS_GROUPS[1]
+      : activeGroup === 'advanced'
+        ? PROJECT_SETTINGS_GROUPS[2]
+        : PROJECT_SETTINGS_GROUPS[0];
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [states, setStates] = useState<WorkflowStateItem[]>([]);
@@ -259,20 +389,39 @@ export function ProjectSettingsPage(): JSX.Element {
     }
   }, [errorMessage]);
 
-  const handleTabSwitch = (tab: SettingsTab) => {
+  const handleTabSwitch = (tab: SettingsTab): void => {
     setErrorMessage(null);
     setSuccessMessage(null);
     setActiveTab(tab);
     if (searchParams && setSearchParams) {
       const next = new URLSearchParams(searchParams);
-      if (tab === 'general') {
-        next.delete('tab');
-      } else {
-        next.set('tab', tab);
-      }
+      next.set('tab', tab);
+      prevRawTabRef.current = tab;
       setSearchParams(next, { replace: true });
     }
   };
+
+  const handleGroupSwitch = (group: SettingsGroup): void => {
+    const groupDef: SettingsGroupMeta =
+      group === 'security'
+        ? PROJECT_SETTINGS_GROUPS[1]
+        : group === 'advanced'
+          ? PROJECT_SETTINGS_GROUPS[2]
+          : PROJECT_SETTINGS_GROUPS[0];
+    if (activeGroup !== group) {
+      handleTabSwitch(groupDef.defaultTab);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'custom-fields') {
+      void Promise.resolve(ensureSessionCsrfToken()).then((token) => {
+        if (token && typeof document !== 'undefined' && !/(?:^|;\s*)(?:__Host-)?kb_csrf=/.test(document.cookie)) {
+          document.cookie = `kb_csrf=${encodeURIComponent(token)}; Path=/; SameSite=Lax`;
+        }
+      });
+    }
+  }, [activeTab]);
 
   // General Tab State
   const [name, setName] = useState<string>('');
@@ -1694,142 +1843,62 @@ export function ProjectSettingsPage(): JSX.Element {
         />
       </header>
 
+      {/* Tier 1: 3-Group Category Switcher (Standard | Security | Advanced) */}
+      <nav
+        className="kb-settings-group-bar"
+        role="tablist"
+        aria-label="Project Settings Categories"
+        data-testid="project-settings-groups"
+        onKeyDown={handleRovingTablistKeyDown}
+      >
+        {PROJECT_SETTINGS_GROUPS.map((group) => {
+          const isGroupActive = activeGroup === group.id;
+          return (
+            <button
+              key={group.id}
+              type="button"
+              role="tab"
+              tabIndex={isGroupActive ? 0 : -1}
+              aria-selected={isGroupActive}
+              data-testid={group.testId}
+              className={`kb-settings-group-btn ${isGroupActive ? 'kb-settings-group-btn-active' : ''}`}
+              onClick={() => {
+                handleGroupSwitch(group.id);
+              }}
+            >
+              {group.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Tier 2: Underline Sub-Tabs for Active Category */}
       <nav
         className="kb-settings-tabs"
         role="tablist"
         aria-label="Project Settings Tabs"
+        data-testid="project-settings-subtabs"
         onKeyDown={handleRovingTablistKeyDown}
       >
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'general' ? 0 : -1}
-          aria-selected={activeTab === 'general'}
-          data-testid="tab-general"
-          className={`kb-settings-tab ${activeTab === 'general' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('general'); }}
-        >
-          General
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'states' ? 0 : -1}
-          aria-selected={activeTab === 'states'}
-          data-testid="tab-states"
-          className={`kb-settings-tab ${activeTab === 'states' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('states'); }}
-        >
-          Workflow States
-        </button>
-        <Link
-          to={`/projects/${projectKey}/settings/workflows`}
-          role="tab"
-          tabIndex={-1}
-          aria-selected={false}
-          data-testid="tab-workflows"
-          className="kb-settings-tab"
-        >
-          Workflows
-        </Link>
-        <Link
-          to={`/projects/${projectKey}/settings/custom-fields`}
-          role="tab"
-          tabIndex={-1}
-          aria-selected={false}
-          data-testid="tab-custom-fields"
-          className="kb-settings-tab"
-        >
-          Custom Fields
-        </Link>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'priorities' ? 0 : -1}
-          aria-selected={activeTab === 'priorities'}
-          data-testid="tab-priorities"
-          className={`kb-settings-tab ${activeTab === 'priorities' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('priorities'); }}
-        >
-          Priorities
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'labels' ? 0 : -1}
-          aria-selected={activeTab === 'labels'}
-          data-testid="tab-labels"
-          className={`kb-settings-tab ${activeTab === 'labels' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('labels'); }}
-        >
-          Labels
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'members' ? 0 : -1}
-          aria-selected={activeTab === 'members'}
-          data-testid="tab-members"
-          className={`kb-settings-tab ${activeTab === 'members' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('members'); }}
-        >
-          Members & Access
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'roles' ? 0 : -1}
-          aria-selected={activeTab === 'roles'}
-          data-testid="tab-roles"
-          className={`kb-settings-tab ${activeTab === 'roles' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('roles'); }}
-        >
-          Roles &amp; Permissions
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'integrations' ? 0 : -1}
-          aria-selected={activeTab === 'integrations'}
-          data-testid="tab-integrations"
-          className={`kb-settings-tab ${activeTab === 'integrations' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('integrations'); }}
-        >
-          Automation & Integrations
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'ai-agents' ? 0 : -1}
-          aria-selected={activeTab === 'ai-agents'}
-          data-testid="tab-ai-agents"
-          className={`kb-settings-tab ${activeTab === 'ai-agents' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('ai-agents'); }}
-        >
-          AI &amp; Agents
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'trash' ? 0 : -1}
-          aria-selected={activeTab === 'trash'}
-          data-testid="tab-trash"
-          className={`kb-settings-tab ${activeTab === 'trash' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('trash'); }}
-        >
-          Trash & Retention
-        </button>
-        <button
-          type="button"
-          role="tab"
-          tabIndex={activeTab === 'danger' ? 0 : -1}
-          aria-selected={activeTab === 'danger'}
-          data-testid="tab-danger"
-          className={`kb-settings-tab ${activeTab === 'danger' ? 'kb-settings-tab-active' : ''}`}
-          onClick={() => { handleTabSwitch('danger'); }}
-        >
-          Danger Zone
-        </button>
+        {activeGroupMeta.tabs.map((tab) => {
+          const isTabActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              tabIndex={isTabActive ? 0 : -1}
+              aria-selected={isTabActive}
+              data-testid={tab.testId}
+              className={`kb-settings-tab ${isTabActive ? 'kb-settings-tab-active' : ''}`}
+              onClick={() => {
+                handleTabSwitch(tab.id);
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </nav>
 
       <div className="kb-settings-panel">
@@ -1846,127 +1915,134 @@ export function ProjectSettingsPage(): JSX.Element {
         )}
         {/* 1. General Tab */}
         {activeTab === 'general' && (
-          <>
-            <form className="kb-settings-form" onSubmit={handleSaveGeneral}>
-            <div className="kb-settings-icon-section" data-testid="project-icon-section">
-              <EntityIconPicker
-                entityKind="project"
-                name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
-                identifier={project?.identifier ?? projectKey}
-                value={iconValue}
-                onChange={(next) => {
-                  void handleProjectIconChange(next);
-                }}
-                onUploadImage={handleProjectIconUpload}
-                onResetImage={handleProjectIconReset}
-                disabled={isSaving}
-                testId="project-icon-picker"
-              />
-            </div>
-
-            <div className="kb-form-group">
-              <div className="kb-settings-label-row">
-                <label htmlFor="proj-name-input">
-                  Project Name
-                </label>
-                <FieldHelpHint
-                  title="Project Name"
-                  summary="Human-readable project name displayed across project boards and navigation."
-                  defaultValue="My Project"
-                  docHref="/docs/ticket-screen-and-work-item-features"
-                  testId="proj-name-help"
-                />
-              </div>
-              <input
-                id="proj-name-input"
-                data-testid="project-name-input"
-                className="kb-input"
-                type="text"
-                value={name}
-                onChange={(e) => { setName(e.target.value); }}
-                required
-              />
-            </div>
-
-            <div className="kb-form-group">
-              <div className="kb-settings-label-row">
-                <label htmlFor="proj-desc-input">
-                  Description (Markdown)
-                </label>
-                <FieldHelpHint
-                  title="Description"
-                  summary="Markdown-formatted project summary and scope guidelines."
-                  defaultValue="None (blank)"
-                  docHref="/docs/ticket-screen-and-work-item-features"
-                  testId="proj-desc-help"
-                />
-              </div>
-              <textarea
-                id="proj-desc-input"
-                data-testid="project-desc-input"
-                className="kb-textarea"
-                rows={4}
-                value={description}
-                onChange={(e) => { setDescription(e.target.value); }}
-              />
-            </div>
-
-            <div className="kb-form-group kb-form-group-checkbox">
-              <div className="kb-settings-label-row">
-                <label className="kb-checkbox-label" htmlFor="enable-modules">
-                  <input
-                    type="checkbox"
-                    id="enable-modules"
-                    data-testid="project-modules-checkbox"
-                    checked={modulesEnabled}
-                    onChange={(e) => { setModulesEnabled(e.target.checked); }}
+          <form className="kb-settings-form" data-testid="project-general-form" onSubmit={handleSaveGeneral}>
+            <div className="kb-settings-card kb-general-identity-card">
+              <div className="kb-general-identity-grid">
+                <div className="kb-settings-icon-section" data-testid="project-icon-section">
+                  <EntityIconPicker
+                    entityKind="project"
+                    name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
+                    identifier={project?.identifier ?? projectKey}
+                    value={iconValue}
+                    onChange={(next) => {
+                      void handleProjectIconChange(next);
+                    }}
+                    onUploadImage={handleProjectIconUpload}
+                    onResetImage={handleProjectIconReset}
+                    disabled={isSaving}
+                    testId="project-icon-picker"
                   />
-                  <span>Enable Modules for this project</span>
-                </label>
-                <FieldHelpHint
-                  title="Project Modules"
-                  summary="Enables multi-milestone and component bundling across project issues."
-                  defaultValue="Enabled (true)"
-                  docHref="/docs/ticket-screen-and-work-item-features#modules"
-                  testId="proj-modules-help"
-                />
+                </div>
+
+                <div className="kb-general-fields-col">
+                  <div className="kb-form-group">
+                    <div className="kb-settings-label-row">
+                      <label htmlFor="proj-name-input">
+                        Project Name
+                      </label>
+                      <FieldHelpHint
+                        title="Project Name"
+                        summary="Human-readable project name displayed across project boards and navigation."
+                        defaultValue="My Project"
+                        docHref="/docs/ticket-screen-and-work-item-features"
+                        testId="proj-name-help"
+                      />
+                    </div>
+                    <input
+                      id="proj-name-input"
+                      data-testid="project-name-input"
+                      className="kb-input"
+                      type="text"
+                      value={name}
+                      onChange={(e) => { setName(e.target.value); }}
+                      required
+                    />
+                  </div>
+
+                  <div className="kb-form-group">
+                    <div className="kb-settings-label-row">
+                      <label htmlFor="proj-desc-input">
+                        Description (Markdown)
+                      </label>
+                      <FieldHelpHint
+                        title="Description"
+                        summary="Markdown-formatted project summary and scope guidelines."
+                        defaultValue="None (blank)"
+                        docHref="/docs/ticket-screen-and-work-item-features"
+                        testId="proj-desc-help"
+                      />
+                    </div>
+                    <textarea
+                      id="proj-desc-input"
+                      data-testid="project-desc-input"
+                      className="kb-textarea"
+                      rows={4}
+                      value={description}
+                      onChange={(e) => { setDescription(e.target.value); }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Default Modules Selector (when modulesEnabled is true) */}
-            {modulesEnabled && (
-              <div className="kb-default-modules-box" data-testid="default-modules-section">
-                <label>Default Modules</label>
-                <p className="kb-settings-subtitle">
-                  Select modules assigned by default to newly created work items.
-                </p>
-                {availableModules.length === 0 ? (
-                  <p className="kb-settings-subtitle">No modules created yet in this project.</p>
-                ) : (
-                  <div className="kb-modules-checklist" data-testid="default-modules-select">
-                    {availableModules.map((mod) => (
-                      <label key={mod.id} className="kb-checkbox-label" htmlFor={`default-module-${mod.id}`}>
-                        <input
-                          type="checkbox"
-                          id={`default-module-${mod.id}`}
-                          aria-label={`Default module ${mod.name}`}
-                          data-testid={`default-module-${mod.id}`}
-                          checked={defaultModuleIds.includes(mod.id)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setDefaultModuleIds((prev) => [...prev, mod.id]);
-                            } else {
-                              setDefaultModuleIds((prev) => prev.filter((id) => id !== mod.id));
-                            }
-                          }}
-                        />
-                        <span>🧩 {mod.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
+            <div className="kb-settings-card kb-general-modules-card">
+              <div className="kb-form-group kb-form-group-checkbox">
+                <div className="kb-settings-label-row">
+                  <label className="kb-checkbox-label" htmlFor="enable-modules">
+                    <input
+                      type="checkbox"
+                      id="enable-modules"
+                      data-testid="project-modules-checkbox"
+                      checked={modulesEnabled}
+                      onChange={(e) => { setModulesEnabled(e.target.checked); }}
+                    />
+                    <span>Enable Modules for this project</span>
+                  </label>
+                  <FieldHelpHint
+                    title="Project Modules"
+                    summary="Enables multi-milestone and component bundling across project issues."
+                    defaultValue="Enabled (true)"
+                    docHref="/docs/ticket-screen-and-work-item-features#modules"
+                    testId="proj-modules-help"
+                  />
+                </div>
               </div>
-            )}
+
+              {/* Default Modules Selector (when modulesEnabled is true) */}
+              {modulesEnabled && (
+                <div className="kb-default-modules-box" data-testid="default-modules-section">
+                  <label>Default Modules</label>
+                  <p className="kb-settings-subtitle">
+                    Select modules assigned by default to newly created work items.
+                  </p>
+                  {availableModules.length === 0 ? (
+                    <p className="kb-settings-subtitle">No modules created yet in this project.</p>
+                  ) : (
+                    <div className="kb-modules-checklist" data-testid="default-modules-select">
+                      {availableModules.map((mod) => (
+                        <label key={mod.id} className="kb-checkbox-label" htmlFor={`default-module-${mod.id}`}>
+                          <input
+                            type="checkbox"
+                            id={`default-module-${mod.id}`}
+                            aria-label={`Default module ${mod.name}`}
+                            data-testid={`default-module-${mod.id}`}
+                            checked={defaultModuleIds.includes(mod.id)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setDefaultModuleIds((prev) => [...prev, mod.id]);
+                              } else {
+                                setDefaultModuleIds((prev) => prev.filter((id) => id !== mod.id));
+                              }
+                            }}
+                          />
+                          <span>🧩 {mod.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Advanced Project Options (KB-ADVANCED-DISCLOSURE-03, KAN-369) */}
             <AdvancedSection
@@ -2113,19 +2189,18 @@ export function ProjectSettingsPage(): JSX.Element {
               </div>
             </AdvancedSection>
 
-            <button
-              type="submit"
-              data-testid="save-general-btn"
-              className="kb-btn kb-btn-primary"
-              disabled={isSaving}
-            >
-              {isSaving ? 'Saving...' : 'Save Settings'}
-            </button>
+            <div className="kb-settings-form-actions">
+              <button
+                type="submit"
+                data-testid="save-general-btn"
+                className="kb-btn kb-btn-primary"
+                disabled={isSaving}
+              >
+                {isSaving ? 'Saving...' : 'Save Settings'}
+              </button>
+            </div>
           </form>
-
-          <AgentOnboardingPromptCard projectKey={projectKey} />
-        </>
-      )}
+        )}
 
         {/* 2. Workflow States Tab */}
         {activeTab === 'states' && (
@@ -3311,9 +3386,12 @@ export function ProjectSettingsPage(): JSX.Element {
           </div>
         )}
 
-        {/* 6. Automation & Integrations Tab */}
+        {/* 6. Roles & Permissions, MCP Keys, Workflow Automation, and Custom Fields Tabs */}
         {activeTab === 'roles' && (
           <div className="kb-settings-section" data-testid="project-roles-section">
+            <p className="kb-settings-subtitle kb-roles-section-subtitle" data-testid="project-roles-subtitle">
+              Configure which capabilities each role tier grants in this project; assign specific users, groups, and agents on the Members &amp; Access tab.
+            </p>
             <RbacPolicyBuilder
               projectId={project?.id}
               isServerAdmin={isServerAdmin}
@@ -3322,55 +3400,39 @@ export function ProjectSettingsPage(): JSX.Element {
           </div>
         )}
 
-        {activeTab === 'integrations' && (
-          <div className="kb-integrations-grid" data-testid="integrations-section">
-            <Link
-              to={`/projects/${projectKey}/settings/workflows`}
-              className="kb-integration-card"
-              data-testid="integration-workflows-card"
-            >
-              <div className="kb-card-icon">🔀</div>
-              <div className="kb-card-content">
-                <h3>Workflows &amp; States</h3>
-                <p>Configure lifecycle hooks, state transition helpers, and automated scripts.</p>
-              </div>
-            </Link>
+        {activeTab === 'mcp' && (
+          <div className="kb-settings-section" data-testid="project-mcp-section">
+            {renderWithQueryClient(
+              <McpAccessStudio
+                tier="project"
+                embedded
+                projectKeyOverride={projectKey}
+              />,
+            )}
+          </div>
+        )}
 
-            <Link
-              to={`/projects/${projectKey}/settings/workflows#repo-bindings`}
-              className="kb-integration-card"
-              data-testid="integration-repo-bindings-card"
-            >
-              <div className="kb-card-icon">🔗</div>
-              <div className="kb-card-content">
-                <h3>Git Repository Bindings</h3>
-                <p>Bind remote Git repositories and mTLS read-only runners for automated verification.</p>
-              </div>
-            </Link>
+        {activeTab === 'workflows' && (
+          <div className="kb-settings-section" data-testid="project-workflows-section">
+            {renderWithQueryClient(
+              <WorkflowStudioPage
+                projectKeyOverride={projectKey}
+                isAdmin={true}
+                embedded
+              />,
+            )}
+          </div>
+        )}
 
-            <Link
-              to={`/projects/${projectKey}/settings/custom-fields`}
-              className="kb-integration-card"
-              data-testid="integration-custom-fields-card"
-            >
-              <div className="kb-card-icon">⚙️</div>
-              <div className="kb-card-content">
-                <h3>Custom Fields</h3>
-                <p>Define custom structured attributes, formulas, and schema extensions.</p>
-              </div>
-            </Link>
-
-            <Link
-              to={`/settings/mcp?scope=project&project=${projectKey}`}
-              className="kb-integration-card"
-              data-testid="integration-mcp-card"
-            >
-              <div className="kb-card-icon">🤖</div>
-              <div className="kb-card-content">
-                <h3>Project MCP Keys</h3>
-                <p>Manage scoped Model Context Protocol API tokens for autonomous agent runners.</p>
-              </div>
-            </Link>
+        {activeTab === 'custom-fields' && (
+          <div className="kb-settings-section" data-testid="project-custom-fields-section">
+            {renderWithQueryClient(
+              <CustomFieldDefinitionEditor
+                projectKey={projectKey}
+                isAdmin={true}
+                embedded
+              />,
+            )}
           </div>
         )}
 
@@ -3485,7 +3547,10 @@ export function ProjectSettingsPage(): JSX.Element {
 
         {activeTab === 'ai-agents' && (
           <div className="kb-project-ai-agents-section" data-testid="project-ai-agents-section">
-            <AiStudioPage projectId={project?.id} showSubnav={false} />
+            <AgentOnboardingPromptCard projectKey={projectKey} />
+            <div className="kb-project-agents-container">
+              <AiStudioPage projectId={project?.id} showSubnav={false} />
+            </div>
             <div className="kb-project-agents-container">
               <AgentStudioPage projectId={project?.id} />
             </div>

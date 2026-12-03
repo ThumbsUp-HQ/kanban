@@ -18,6 +18,7 @@ from kanban.workflows.builtins import (
 )
 from kanban.workflows.dry_run import DryRunPayload, DryRunResponse, run_dry_run
 from kanban.workflows.hooks_service import (
+    AAL2_MIN_LEVEL,
     TransitionRule,
     WorkflowHookCreateRequest,
     WorkflowHookReorderRequest,
@@ -188,14 +189,20 @@ async def list_approved_wasm_modules(
     caller: Caller,
     session: Session,
 ) -> list[WasmModuleSummaryResponse]:
-    """List approved Wasm modules, seeding verified built-in formulas if needed."""
+    """List approved Wasm modules; seeds verified built-in formulas only when AAL2 is active."""
     async with timing_floor(floor_ms=25.0):
         project_obj = await get_project_or_404(session, caller, project)
         await WorkflowHookService.require_admin(session, caller, project_obj.id)
+        can_seed = caller.aal_level >= AAL2_MIN_LEVEL
         modules = await ensure_approved_wasm_modules(
-            session, caller.workspace_id, caller.principal_id, project_id=project_obj.id
+            session,
+            caller.workspace_id,
+            caller.principal_id,
+            project_id=project_obj.id,
+            allow_seed=can_seed,
         )
-        await session.commit()
+        if can_seed:
+            await session.commit()
         return modules
 
 

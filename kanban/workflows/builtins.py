@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from database.models.wasm_module import ApprovedWasmModule
 
@@ -168,29 +168,27 @@ async def seed_builtin_wasm(
         return mod
 
 
-async def ensure_approved_wasm_modules(
+async def _seed_missing_or_outdated_builtins(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     principal_id: uuid.UUID,
-    project_id: uuid.UUID | None = None,
-) -> list[WasmModuleSummaryResponse]:
-    """Ensure built-in verified Wasm formulas exist for workspace, returning public summaries."""
-    # 1. Fetch existing approved modules for workspace (workspace-wide uniqueness on sha256)
-    stmt = select(ApprovedWasmModule).where(
-        ApprovedWasmModule.workspace_id == workspace_id,
-    )
-    existing_mods = list((await session.execute(stmt)).scalars().all())
-    existing_names = {mod.name for mod in existing_mods}
+    project_id: uuid.UUID | None,
+    existing_mods: list[ApprovedWasmModule],
+) -> None:
+    """Insert missing built-in Wasm formulas or heal outdated hashes when write-authorized."""
     existing_shas = {mod.sha256 for mod in existing_mods}
-
-    # 2. Seed any missing built-in formulas or update outdated sha for existing built-ins
     for formula in BUILTIN_WASM_FORMULAS:
         matching = next((m for m in existing_mods if m.name == formula.name), None)
         if matching is not None:
             if matching.sha256 != formula.sha256_bytes:
-                matching.sha256 = formula.sha256_bytes
-                matching.wasm_bytes = formula.wasm_bytes
-                existing_shas.add(formula.sha256_bytes)
+                try:
+                    async with session.begin_nested():
+                        matching.sha256 = formula.sha256_bytes
+                        matching.wasm_bytes = formula.wasm_bytes
+                        await session.flush()
+                    existing_shas.add(formula.sha256_bytes)
+                except (IntegrityError, DBAPIError):
+                    await session.refresh(matching)
         elif formula.sha256_bytes not in existing_shas:
             new_mod = ApprovedWasmModule(
                 id=uuid.uuid4(),
@@ -206,25 +204,62 @@ async def ensure_approved_wasm_modules(
                     session.add(new_mod)
                     await session.flush()
                 existing_mods.append(new_mod)
-                existing_names.add(formula.name)
                 existing_shas.add(formula.sha256_bytes)
-            except IntegrityError:
-                # Concurrent auto-seed race; safely ignore
+            except (IntegrityError, DBAPIError):
                 pass
 
     await session.flush()
 
-    # 3. Format response summaries
+
+async def ensure_approved_wasm_modules(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+    project_id: uuid.UUID | None = None,
+    *,
+    allow_seed: bool = True,
+) -> list[WasmModuleSummaryResponse]:
+    """Ensure built-in verified Wasm formulas exist for workspace, returning public summaries.
+
+    When ``allow_seed`` is False (for example, AAL1 read-only inspection), no database
+    INSERT or UPDATE statements are issued so RLS write policies requiring AAL2 are
+    never triggered on GET requests.
+    """
+    # 1. Fetch existing approved modules for workspace (workspace-wide uniqueness on sha256)
+    stmt = select(ApprovedWasmModule).where(
+        ApprovedWasmModule.workspace_id == workspace_id,
+    )
+    existing_mods = list((await session.execute(stmt)).scalars().all())
+
+    # 2. Seed any missing built-in formulas or update outdated sha when write-authorized
+    if allow_seed:
+        await _seed_missing_or_outdated_builtins(
+            session,
+            workspace_id,
+            principal_id,
+            project_id,
+            existing_mods,
+        )
+
+    # 3. Format response summaries (including static built-in formulas when unseeded at AAL1)
     descriptions_by_name = {f.name: f.description for f in BUILTIN_WASM_FORMULAS}
     latency_by_name = {f.name: f.target_latency_budget for f in BUILTIN_WASM_FORMULAS}
+    builtin_by_name = {f.name: f for f in BUILTIN_WASM_FORMULAS}
 
     results: list[WasmModuleSummaryResponse] = []
     seen_shas: set[str] = set()
+    seen_names: set[str] = set()
     for mod in existing_mods:
-        sha_hex = mod.sha256.hex()
+        canonical_builtin = builtin_by_name.get(mod.name)
+        sha_hex = (
+            canonical_builtin.sha256_hex
+            if canonical_builtin is not None and not allow_seed
+            else mod.sha256.hex()
+        )
         if sha_hex in seen_shas:
             continue
         seen_shas.add(sha_hex)
+        seen_names.add(mod.name)
         desc = descriptions_by_name.get(mod.name, "Approved WebAssembly transition module.")
         lat = latency_by_name.get(mod.name, "<25ms")
         results.append(
@@ -235,5 +270,18 @@ async def ensure_approved_wasm_modules(
                 target_latency_budget=lat,
             )
         )
+
+    for formula in BUILTIN_WASM_FORMULAS:
+        if formula.sha256_hex not in seen_shas and formula.name not in seen_names:
+            seen_shas.add(formula.sha256_hex)
+            seen_names.add(formula.name)
+            results.append(
+                WasmModuleSummaryResponse(
+                    sha256=formula.sha256_hex,
+                    name=formula.name,
+                    description=formula.description,
+                    target_latency_budget=formula.target_latency_budget,
+                )
+            )
 
     return results

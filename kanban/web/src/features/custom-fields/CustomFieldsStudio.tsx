@@ -8,6 +8,7 @@ export interface CustomFieldsStudioProps {
   projectKey?: string | undefined;
   isAdmin?: boolean | undefined;
   readOnly?: boolean | undefined;
+  embedded?: boolean | undefined;
 }
 
 export function CustomFieldsStudio(props: CustomFieldsStudioProps): JSX.Element {
@@ -16,6 +17,7 @@ export function CustomFieldsStudio(props: CustomFieldsStudioProps): JSX.Element 
       <CustomFieldDefinitionEditor
         projectKey={props.projectKey ?? 'DEFAULT'}
         isAdmin={props.isAdmin ?? !props.readOnly}
+        embedded={props.embedded}
       />
     </div>
   );

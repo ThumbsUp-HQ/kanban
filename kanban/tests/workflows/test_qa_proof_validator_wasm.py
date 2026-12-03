@@ -16,16 +16,20 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
 import wasmtime
+from sqlalchemy import delete, select
 
+from database.models.wasm_module import ApprovedWasmModule
 from kanban.sandbox.wasm_runner import TierAWasmRunner, WasmRunError, WasmRunLimits
 from kanban.workflows.builtins import (
     _QA_PROOF_VALIDATOR_BYTES,
     _QA_SHA256,
     ensure_approved_wasm_modules,
+    seed_builtin_wasm,
 )
 
 if TYPE_CHECKING:
@@ -173,3 +177,79 @@ async def test_ensure_approved_wasm_modules(
     summaries2 = await ensure_approved_wasm_modules(api_env.seed, api_env.workspace_id, admin.id)
     qa_mod2 = next(s for s in summaries2 if s.name == "qa-proof-validator")
     assert qa_mod2.sha256 == qa_mod.sha256
+
+    # Read-only allow_seed=False returns canonical built-ins without DB write
+    existing_qa = (
+        await api_env.seed.execute(
+            select(ApprovedWasmModule).where(
+                ApprovedWasmModule.workspace_id == api_env.workspace_id,
+                ApprovedWasmModule.name == "qa-proof-validator",
+            )
+        )
+    ).scalar_one()
+    outdated_sha = b"\x11" * 32
+    existing_qa.sha256 = outdated_sha
+    await api_env.seed.flush()
+
+    summaries_readonly = await ensure_approved_wasm_modules(
+        api_env.seed, api_env.workspace_id, admin.id, allow_seed=False
+    )
+    qa_readonly = next(s for s in summaries_readonly if s.name == "qa-proof-validator")
+    assert qa_readonly.sha256 == _QA_SHA256.hex()
+
+    # Subsequent allow_seed=True heals outdated sha in DB
+    summaries_healed = await ensure_approved_wasm_modules(
+        api_env.seed, api_env.workspace_id, admin.id, allow_seed=True
+    )
+    qa_healed = next(s for s in summaries_healed if s.name == "qa-proof-validator")
+    assert qa_healed.sha256 == _QA_SHA256.hex()
+
+    # seed_builtin_wasm handles unknown sha, existing hit, and legacy sha insert
+    assert (
+        await seed_builtin_wasm(api_env.seed, api_env.workspace_id, admin.id, b"\xff" * 32) is None
+    )
+    existing_hit = await seed_builtin_wasm(api_env.seed, api_env.workspace_id, admin.id, _QA_SHA256)
+    assert existing_hit is not None
+    assert existing_hit.name == "qa-proof-validator"
+
+    # Delete existing rows and verify fresh insert + allow_seed=False static fallback
+    await api_env.seed.execute(
+        delete(ApprovedWasmModule).where(ApprovedWasmModule.workspace_id == api_env.workspace_id)
+    )
+    await api_env.seed.flush()
+
+    summaries_unseeded = await ensure_approved_wasm_modules(
+        api_env.seed, api_env.workspace_id, admin.id, allow_seed=False
+    )
+    assert len(summaries_unseeded) >= 3
+    assert any(s.name == "qa-proof-validator" for s in summaries_unseeded)
+
+    legacy_sha = bytes.fromhex("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    fresh_mod = await seed_builtin_wasm(api_env.seed, api_env.workspace_id, admin.id, legacy_sha)
+    assert fresh_mod is not None
+    assert fresh_mod.sha256 == legacy_sha
+
+    # Cover duplicate canonical sha dedupe (allow_seed=False) and existing_shas skip
+    dup_mod = ApprovedWasmModule(
+        id=uuid.uuid4(),
+        workspace_id=api_env.workspace_id,
+        project_id=None,
+        sha256=_QA_SHA256,
+        name="qa-proof-validator",
+        wasm_bytes=fresh_mod.wasm_bytes,
+        approved_by_id=admin.id,
+    )
+    api_env.seed.add(dup_mod)
+    await api_env.seed.flush()
+    deduped = await ensure_approved_wasm_modules(
+        api_env.seed, api_env.workspace_id, admin.id, allow_seed=False
+    )
+    assert sum(1 for m in deduped if m.sha256 == _QA_SHA256.hex()) == 1
+
+    fresh_mod.name = "legacy-alias-qa"
+    dup_mod.name = "custom-alias-qa"
+    await api_env.seed.flush()
+    aliased = await ensure_approved_wasm_modules(
+        api_env.seed, api_env.workspace_id, admin.id, allow_seed=True
+    )
+    assert any(m.sha256 == _QA_SHA256.hex() for m in aliased)

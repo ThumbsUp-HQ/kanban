@@ -9,6 +9,12 @@
   max-width: 1200px;
 }
 
+.kb-settings-panel .rbac-builder-container {
+  padding: 0;
+  margin-top: 0;
+  max-width: 100%;
+}
+
 .rbac-narrative-header {
   display: flex;
   flex-wrap: wrap;

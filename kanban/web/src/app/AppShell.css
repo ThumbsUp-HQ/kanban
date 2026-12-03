@@ -45,6 +45,7 @@
   padding: var(--board-canvas-pad, 24px 28px);
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   box-sizing: border-box;
   outline: none;
   max-width: 100vw;

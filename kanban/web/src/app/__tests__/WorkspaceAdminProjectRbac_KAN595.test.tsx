@@ -61,8 +61,8 @@ describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByText('Workflows')).toBeDefined();
-    expect(screen.getByText('Custom Fields')).toBeDefined();
+    expect(screen.queryByText('Workflows')).toBeNull();
+    expect(screen.queryByText('Custom Fields')).toBeNull();
     expect(screen.getByText('Project Settings')).toBeDefined();
     unmountWsAdmin();
 

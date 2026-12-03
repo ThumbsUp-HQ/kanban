@@ -300,4 +300,99 @@
   margin-left: var(--space-2, 8px);
 }
 
+/* Zero-jump embedded panels inside Workspace & Project Settings (KAN-601) */
+.kb-settings-panel > *:first-child {
+  margin-top: 0;
+}
+
+.kb-settings-panel .rbac-builder-container,
+.kb-settings-panel .kb-ai-studio,
+.kb-settings-panel .kb-agent-studio,
+.kb-settings-panel .workflow-studio,
+.kb-settings-panel .kb-mcp-studio-container,
+.kb-settings-panel .auth-studio-page,
+.kb-settings-panel .kb-auth-studio {
+  padding: 0;
+  margin-top: 0;
+  max-width: 100%;
+}
+
+/* Workspace Access Summary Tab (KAN-601) */
+.kb-workspace-access-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5, 20px);
+  margin-top: 0;
+  padding: 0;
+}
+
+.kb-workspace-access-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-4, 16px);
+}
+
+.kb-workspace-access-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  padding: var(--space-4, 16px);
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--kb-color-border-subtle, var(--border-subtle, #e2e8f0));
+  background: var(--surface-card, var(--kb-color-bg-surface, #ffffff));
+}
+
+.kb-workspace-access-overline {
+  font-size: var(--type-overline, 0.75rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--kb-color-text-secondary, var(--fg-muted, #64748b));
+}
+
+.kb-workspace-access-value {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--kb-color-text-primary, var(--fg-primary, #0f172a));
+}
+
+.kb-workspace-access-meta {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--kb-color-text-secondary, var(--fg-secondary, #475569));
+}
+
+.kb-workspace-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  align-items: center;
+}
+
+.kb-workspace-access-link-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+[data-theme="dark"] .kb-workspace-access-card {
+  background: var(--surface-card, #151820);
+  border-color: var(--border-subtle, #2d333f);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-workspace-access-card {
+    background: var(--surface-card, #151820);
+    border-color: var(--border-subtle, #2d333f);
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kb-workspace-access-actions .kb-btn,
+  .kb-workspace-access-link-btn {
+    min-height: var(--tap-min, 44px);
+  }
+}
+
+
 

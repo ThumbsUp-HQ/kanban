@@ -9,6 +9,16 @@
   font-family: var(--font-sans);
 }
 
+.kb-mcp-studio-container--embedded {
+  padding: 0;
+  margin: 0;
+  max-width: 100%;
+}
+
+.kb-mcp-studio-title--embedded {
+  font-size: 1.25rem;
+}
+
 .kb-mcp-studio-header {
   margin-bottom: var(--section-gap);
   display: flex;

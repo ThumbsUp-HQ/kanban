@@ -612,6 +612,69 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
 
       expect(fetchSpy).not.toHaveBeenCalledWith('PATCH', '/api/v1/projects/KAN', expect.anything());
       expect(screen.getByTestId('project-timeout-error').textContent).toContain('1,000 and 600,000 ms');
+
+      // Exercise 60s, 3m, 5m, Inherit presets and empty input clear
+      fireEvent.click(screen.getByTestId('project-timeout-preset-60s'));
+      expect(input.value).toBe('60000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-3m'));
+      expect(input.value).toBe('180000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-5m'));
+      expect(input.value).toBe('300000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-clear'));
+      expect(input.value).toBe('');
+      fireEvent.change(input, { target: { value: '120000' } });
+      expect(input.value).toBe('120000');
+      fireEvent.change(input, { target: { value: '' } });
+      expect(input.value).toBe('');
+    });
+
+    it('KAN-601: renders embedded mode with h2 heading, hides back-link, and dismisses sync alert', async () => {
+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
+      vi.spyOn(api, 'syncDefaultWorkflowHooks').mockResolvedValue([]);
+      vi.spyOn(client, 'apiFetch').mockResolvedValue({ is_project_admin: true });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects/KAN/settings?tab=workflows']}>
+            <WorkflowStudioPage projectKeyOverride="KAN" embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const studio = await screen.findByTestId('workflow-studio-page');
+      expect(studio.className).toContain('workflow-studio--embedded');
+      expect(
+        await screen.findByRole('heading', { level: 2, name: /Scripted Workflows/i }),
+      ).toBeDefined();
+      expect(screen.queryByText(/Back to Project Settings/i)).toBeNull();
+
+      // Trigger sync defaults and dismiss the alert banner
+      fireEvent.click(screen.getByTestId('sync-default-hooks-btn'));
+      const statusAlert = await screen.findByTestId('sync-defaults-status');
+      expect(statusAlert).toBeDefined();
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(screen.queryByTestId('sync-defaults-status')).toBeNull();
+
+      // Exercise Inherit (null) timeout save, Error rejection, and string rejection
+      const patchSpy = vi.spyOn(client, 'apiFetch');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-clear'));
+      fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('project-timeout-success').textContent).toContain('agent defaults');
+      });
+
+      patchSpy.mockRejectedValueOnce(new Error('Custom timeout save failure'));
+      fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
+      expect(await screen.findByTestId('project-timeout-error')).toBeDefined();
+
+      patchSpy.mockRejectedValueOnce('non-error rejection');
+      fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('project-timeout-error').textContent).toContain(
+          'Failed to update project default gate timeout.',
+        );
+      });
     });
   });
 });

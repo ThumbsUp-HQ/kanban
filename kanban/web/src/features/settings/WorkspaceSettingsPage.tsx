@@ -85,12 +85,22 @@ export function formatHandle(handle?: string | null): string {
   return clean ? `@${clean}` : '';
 }
 
-export type WorkspaceTab = 'general' | 'members' | 'groups' | 'roles' | 'ai' | 'agents' | 'workflows' | 'trash';
+export type WorkspaceTab =
+  | 'general'
+  | 'access'
+  | 'members'
+  | 'groups'
+  | 'roles'
+  | 'ai'
+  | 'agents'
+  | 'workflows'
+  | 'trash';
 
 export function parseTabFromHash(hash?: string | null): WorkspaceTab | null {
   if (!hash) return null;
   const clean = hash.trim().replace(/^#+/, '');
   if (clean === 'tab-general' || clean === 'general') return 'general';
+  if (clean === 'tab-access' || clean === 'access') return 'access';
   if (clean === 'tab-members' || clean === 'members') return 'members';
   if (clean === 'tab-groups' || clean === 'groups') return 'groups';
   if (clean === 'tab-roles' || clean === 'roles') return 'roles';
@@ -178,7 +188,8 @@ export function WorkspaceSettingsPage(): JSX.Element {
 
   const [rawActiveTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const rawHash = window.location.hash || locationHash;
-    return parseTabFromHash(rawHash) ?? 'general';
+    const queryTab = location.search ? new URLSearchParams(location.search).get('tab') : null;
+    return parseTabFromHash(rawHash) ?? parseTabFromHash(queryTab) ?? 'general';
   });
 
   const activeTab: WorkspaceTab = isProjectAdminOnly ? 'trash' : rawActiveTab;
@@ -188,7 +199,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
       const currentHash = window.location.hash;
       const clean = currentHash.replace(/^#+/, '').trim();
       if (!clean) {
-        setActiveTab(isProjectAdminOnly ? 'trash' : 'general');
+        const queryTab = window.location.search
+          ? new URLSearchParams(window.location.search).get('tab')
+          : null;
+        setActiveTab(isProjectAdminOnly ? 'trash' : (parseTabFromHash(queryTab) ?? 'general'));
         return;
       }
       const parsed = parseTabFromHash(currentHash);
@@ -204,10 +218,16 @@ export function WorkspaceSettingsPage(): JSX.Element {
   }, [isProjectAdminOnly]);
 
   const handleTabChange = (tab: WorkspaceTab): void => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
     setActiveTab(tab);
     const targetHash = `#tab-${tab}`;
     if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}${targetHash}`,
+      );
     }
   };
   const [settings, setSettings] = useState<WorkspaceSettingsData | null>(null);
@@ -1047,6 +1067,17 @@ export function WorkspaceSettingsPage(): JSX.Element {
   const groupsList = principals.filter(
     (p) => (p.principal_type ?? p.type ?? '').toUpperCase() === 'GROUP',
   );
+  const usersList = principals.filter(
+    (p) => (p.principal_type ?? p.type ?? 'USER').toUpperCase() === 'USER',
+  );
+  const agentsList = principals.filter((p) => {
+    const pt = (p.principal_type ?? p.type ?? '').toUpperCase();
+    return pt === 'AGENT' || pt === 'SERVICE_PRINCIPAL';
+  });
+  const adminPrincipalsCount = principals.filter((p) => {
+    const roleStr = (p.role ?? p.role_name ?? '').toUpperCase();
+    return roleStr === 'WORKSPACE_ADMIN' || roleStr === 'SERVER_ADMIN';
+  }).length;
   const selectedGroup = groupsList.find((g) => g.id === selectedGroupId) ?? groupsList[0] ?? null;
 
   return (
@@ -1064,18 +1095,6 @@ export function WorkspaceSettingsPage(): JSX.Element {
           />
         </div>
       </header>
-
-      {errorMessage && (
-        <div className="kb-settings-alert kb-settings-alert-error" role="alert">
-          {errorMessage}
-        </div>
-      )}
-
-      {successMessage && (
-        <div className="kb-settings-alert kb-settings-alert-success" role="status">
-          {successMessage}
-        </div>
-      )}
 
       {/* Tabs */}
       <nav
@@ -1096,7 +1115,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
               className={`kb-settings-tab ${activeTab === 'general' ? 'kb-settings-tab-active' : ''}`}
               onClick={() => { handleTabChange('general'); }}
             >
-              General & Policy
+              General &amp; Policy
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-access"
+              tabIndex={activeTab === 'access' ? 0 : -1}
+              aria-selected={activeTab === 'access'}
+              data-testid="tab-access"
+              className={`kb-settings-tab ${activeTab === 'access' ? 'kb-settings-tab-active' : ''}`}
+              onClick={() => { handleTabChange('access'); }}
+            >
+              Access
             </button>
             <button
               type="button"
@@ -1187,6 +1218,18 @@ export function WorkspaceSettingsPage(): JSX.Element {
       </nav>
 
       <div className="kb-settings-panel">
+        {errorMessage && (
+          <div className="kb-settings-alert kb-settings-alert-error" role="alert">
+            {errorMessage}
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="kb-settings-alert kb-settings-alert-success" role="status">
+            {successMessage}
+          </div>
+        )}
+
         {activeTab === 'general' && (
           <form onSubmit={handleSaveGeneral} className="kb-settings-form" data-testid="workspace-general-form">
             {isWsOrServerAdmin ? (
@@ -1721,6 +1764,86 @@ export function WorkspaceSettingsPage(): JSX.Element {
               </Link>
             </div>
           </form>
+        )}
+
+        {activeTab === 'access' && (
+          <div className="kb-workspace-access-section" data-testid="workspace-access-section">
+            <Callout
+              variant="info"
+              title="Transparent Workspace Sharing & Zero-Trust Access Policy"
+              testId="workspace-access-policy-callout"
+            >
+              Every project, issue, sticky, doc, and view inherits workspace tenancy boundaries enforced by PostgreSQL FORCE RLS and explicit capability bitmasks (VIEW, COMMENT, EDIT, TRANSITION, LINK, SHARE, ADMIN, DELETE) with explicit DENY precedence.
+            </Callout>
+
+            <div className="kb-workspace-access-grid" data-testid="workspace-access-summary-grid">
+              <div className="kb-workspace-access-card" data-testid="workspace-access-visibility-card">
+                <span className="kb-workspace-access-overline">Default Project Visibility</span>
+                <strong className="kb-workspace-access-value">
+                  {defaultVisibility === 'private'
+                    ? 'Private (Explicit members only)'
+                    : 'Workspace (All members can view)'}
+                </strong>
+                <span className="kb-workspace-access-meta">
+                  Controls baseline discovery for newly created projects in {(name.trim().length > 0 ? name : settings?.name) ?? 'this workspace'}.
+                </span>
+              </div>
+
+              <div className="kb-workspace-access-card" data-testid="workspace-access-principals-card">
+                <span className="kb-workspace-access-overline">Registered Principals</span>
+                <strong className="kb-workspace-access-value">
+                  {String(usersList.length)} Users, {String(groupsList.length)} Groups, {String(agentsList.length)} Agents
+                </strong>
+                <span className="kb-workspace-access-meta">
+                  {String(adminPrincipalsCount)} principal(s) hold administrative role grants in this workspace.
+                </span>
+              </div>
+
+              <div className="kb-workspace-access-card" data-testid="workspace-access-boundary-card">
+                <span className="kb-workspace-access-overline">Session &amp; Network Boundary</span>
+                <strong className="kb-workspace-access-value">
+                  {airGapMode ? 'Air-Gap Mode Active' : 'Standard Zero-Trust Egress'}
+                </strong>
+                <span className="kb-workspace-access-meta">
+                  Idle timeout: {formatIdleDuration(idleTimeout)} | MCP max TTL: {String(mcpKeyMaxTtl)} days
+                </span>
+              </div>
+            </div>
+
+            <div className="kb-workspace-access-actions" data-testid="workspace-access-actions">
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary"
+                data-testid="access-goto-members-btn"
+                onClick={() => { handleTabChange('members'); }}
+              >
+                Manage Workspace Members
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary"
+                data-testid="access-goto-groups-btn"
+                onClick={() => { handleTabChange('groups'); }}
+              >
+                Manage Groups
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary"
+                data-testid="access-goto-roles-btn"
+                onClick={() => { handleTabChange('roles'); }}
+              >
+                Configure Role Permissions
+              </button>
+              <Link
+                to="/settings/mcp?scope=workspace"
+                className="kb-btn kb-btn-secondary kb-workspace-access-link-btn"
+                data-testid="access-goto-mcp-link"
+              >
+                Workspace MCP Keys
+              </Link>
+            </div>
+          </div>
         )}
 
         {activeTab === 'members' && (

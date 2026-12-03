@@ -1126,3 +1126,49 @@ async def test_workflow_hooks_explicit_commit_durability(
 
     # Clean up second hook
     await client.delete(f"/api/v1/workflow-hooks/{hook_2_id}")
+
+
+async def test_approved_wasm_modules_aal1_project_admin_read_and_aal2_mutation_gate(
+    workflow_api_setup: dict[str, Any],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """KAN-601: AAL1 admin GET /approved-wasm-modules returns 200; mutations require AAL2."""
+    admin = workflow_api_setup["admin"]
+    member = workflow_api_setup["member"]
+
+    # 1. AAL1 project admin can read approved wasm modules (200 list) without RLS INSERT error
+    aal1_admin_client = as_principal(admin, aal_level=1)
+    res_aal1 = await aal1_admin_client.get("/api/v1/projects/WFAPI/approved-wasm-modules")
+    assert res_aal1.status_code == 200
+    modules = res_aal1.json()
+    assert isinstance(modules, list)
+    names = [m["name"] for m in modules]
+    assert "qa-proof-validator" in names
+    assert "security-invariant-validator" in names
+    assert "auto-label-mutator" in names
+
+    # 2. AAL1 non-admin still receives 404/403 anti-enumeration
+    aal1_member_client = as_principal(member, aal_level=1)
+    res_member = await aal1_member_client.get("/api/v1/projects/WFAPI/approved-wasm-modules")
+    assert res_member.status_code in (403, 404)
+
+    # 3. Mutating workflow-hooks endpoints still strictly reject AAL1 with 403 AAL2_REQUIRED
+    aal1_admin_client = as_principal(admin, aal_level=1)
+    qa_sha = "2274a8517568ba72a2aa1bf322bfe14b205ce47b712a0533929e7535010aeede"
+    res_create_aal1 = await aal1_admin_client.post(
+        "/api/v1/projects/WFAPI/workflow-hooks",
+        json={
+            "name": "AAL1 Blocked Hook",
+            "to_state": "In QA",
+            "hook_kind": "sync_validator",
+            "wasm_module_sha256": qa_sha,
+        },
+    )
+    assert res_create_aal1.status_code == 403
+    assert "AAL2" in res_create_aal1.text
+
+    res_sync_aal1 = await aal1_admin_client.post(
+        "/api/v1/projects/WFAPI/workflow-hooks/sync-defaults"
+    )
+    assert res_sync_aal1.status_code == 403
+    assert "AAL2" in res_sync_aal1.text

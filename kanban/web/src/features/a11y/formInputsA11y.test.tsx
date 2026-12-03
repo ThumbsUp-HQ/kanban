@@ -277,7 +277,8 @@ describe('Accessible Names, Associated Form Labels, and Error Announcements (KAN
       expect(labelNameInput).toBeDefined();
       expect(labelNameInput.getAttribute('id')).toBe('label-name-input');
 
-      // 5. Danger Zone tab
+      // 5. Danger Zone tab (under Advanced group)
+      fireEvent.click(screen.getByTestId('group-advanced'));
       const dangerTab = screen.getByTestId('tab-danger');
       fireEvent.click(dangerTab);
       expect(await screen.findByTestId('danger-section')).toBeDefined();

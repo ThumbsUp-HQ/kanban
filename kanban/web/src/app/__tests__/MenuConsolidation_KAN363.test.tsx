@@ -63,11 +63,9 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
       expect(meMenuDocs.getAttribute('href')).toBe('/docs');
       expect(meMenuDocs.textContent).toContain('Documentation Center');
 
-      // 2. Sidebar Footer provides canonical sidebar docs access with active state
-      const sidebarFooterDocs = screen.getByTestId('sidebar-docs-link');
-      expect(sidebarFooterDocs).toBeDefined();
-      expect(sidebarFooterDocs.getAttribute('href')).toBe('/docs');
-      expect(sidebarFooterDocs.getAttribute('aria-current')).toBe('page');
+      // 2. Sidebar Footer removes Docs and version links (KAN-601)
+      expect(screen.queryByTestId('sidebar-docs-link')).toBeNull();
+      expect(screen.queryByTestId('sidebar-about-link')).toBeNull();
 
       // 3. Workspace primary nav list only contains Home, Your work, and Stickies (docs duplicate removed)
       const workspaceNav = screen.getByRole('navigation', { name: 'Workspace navigation' });
@@ -104,15 +102,13 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
       expect(projectDocsLink.textContent).toContain('📄');
       expect(projectDocsLink.textContent).toContain('Docs');
 
-      // Global footer docs is distinct from project docs
-      const globalFooterDocs = screen.getByTestId('sidebar-docs-link');
-      expect(globalFooterDocs.getAttribute('href')).toBe('/docs');
-      expect(globalFooterDocs.textContent).toContain('📖');
+      // Global footer docs removed in KAN-601 (Documentation Center lives in Topbar Me-Menu)
+      expect(screen.queryByTestId('sidebar-docs-link')).toBeNull();
     });
   });
 
   describe('Test Case 2: Workspace Settings Deduplication and Sidebar Workspace Header Gear', () => {
-    it('renders direct gear button in Sidebar header for workspace admins and maintains Topbar avatar link', () => {
+    it('renders Workspace Settings in Sidebar footer for workspace admins and maintains Topbar avatar link', () => {
       render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
@@ -146,11 +142,11 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
         </QueryClientProvider>,
       );
 
-      // 1. Sidebar gear is removed; WORKSPACE nav provides Workspace Settings link for admin
+      // 1. Sidebar footer provides single <Workspace Name> Settings link -> /settings/workspace for admin (KAN-601)
       expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
       const wsSettingsLink = screen.getByTestId('sidebar-workspace-settings-link');
       expect(wsSettingsLink).toBeDefined();
-      expect(wsSettingsLink.getAttribute('href')).toBe('/workspaces/settings');
+      expect(wsSettingsLink.getAttribute('href')).toBe('/settings/workspace');
 
       // 2. Topbar avatar menu retains topbar-workspace-settings-link for workspace admin
       const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
@@ -335,9 +331,8 @@ describe('Menu Consolidation KAN-363 Suite (Global Navigation Deduplication)', (
       const topbarAbout = screen.getByTestId('topbar-about-link');
       expect(topbarAbout.getAttribute('href')).toBe('/about');
 
-      // 2. Sidebar footer About link
-      const sidebarAbout = screen.getByTestId('sidebar-about-link');
-      expect(sidebarAbout.getAttribute('href')).toBe('/about');
+      // 2. Sidebar footer omits About link (KAN-601)
+      expect(screen.queryByTestId('sidebar-about-link')).toBeNull();
 
       // 3. Personal Settings footer About link
       const personalSettingsAbout = await screen.findByTestId('personal-settings-about-link');
