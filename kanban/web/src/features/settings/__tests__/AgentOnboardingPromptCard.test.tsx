@@ -134,7 +134,7 @@ describe('AgentOnboardingPromptCard component', () => {
     const preview = screen.getByTestId('agent-onboarding-prompt-preview');
     expect(preview.textContent).toContain('for project KAN-403');
     expect(preview.textContent).toContain('Execution Mode (default: Swarm)');
-    expect(preview.textContent).toContain('Model/Quota Strategy (default: Quota-Sipping Flash 3.8)');
+    expect(preview.textContent).toContain('Model/Quota Strategy (default: Gemini 4 Hydrogen)');
     expect(preview.textContent).toContain('QA Rigor (default: Strict Forensic reality-checker)');
 
     // Change Execution Mode

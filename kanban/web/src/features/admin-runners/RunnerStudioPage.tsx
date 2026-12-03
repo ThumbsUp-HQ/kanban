@@ -331,7 +331,7 @@ export function RunnerStudioPage(): JSX.Element {
                 ⚠️
               </span>
               <div>
-                <strong>Immediate Disconnect (AAL2 Required)</strong>
+                <strong>Immediate Disconnect (AAL2 Required)</strong>{' '}
                 Revocation will immediately terminate active WebSocket connections, cancel any in-flight execution jobs, and permanently invalidate the runner client certificate.
               </div>
             </div>

@@ -1,0 +1,712 @@
+diff --git a/README.md b/README.md
+index 5fb0d698..9c9848d4 100644
+--- a/README.md
++++ b/README.md
+@@ -15,8 +15,8 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
+ 
+ [Quick Start (60s)](#quick-start-in-60-seconds) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
+ 
+-![👍kanban 2D swimlane board showing State columns, Priority lanes, filter chips, and a pending async agent gate on KAN-145](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
+-*2D swimlane board (`State` x `Priority`) with active filter chips and a non-blocking `⏳🤖` agent transition gate on `KAN-145`.*
++![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
++*2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
+ 
+ ---
+ 
+@@ -152,9 +152,9 @@ Every Kanban board looks identical until you inspect who controls the auth cards
+ - **Hierarchical `ltree` Docs & Smart Sticky Promotion:** Draft fast notes on 6-color Project Stickies; when complexity grows, click `Promote to Doc` (`💡📄`) to synthesize structured Markdown and copy `resource_acl_entries` verbatim into `ltree` Docs with `PageVersion` history.
+ - **Unified Cross-Entity Object Graph (Universal Object Graph) & 6-Class Link Auditor:** All 9 entity kinds (`ObjectKind`) and 13 typed cross-entity links (`object_links`, `ON DELETE RESTRICT`) are continuously audited for missing targets, cross-workspace leakage, disallowed kind pairs, self-links, and unauthorized targets.
+ 
+-| Fullscreen Issue View & Custom Fields | 6-Color Project Stickies Canvas | `ltree` Docs & Rendered Mermaid |
++| Fullscreen Issue View & Custom Fields | AI Sticky-to-Doc Smart Promotion | `ltree` Docs & Rendered Mermaid |
+ | :---: | :---: | :---: |
+-| ![Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Workspace Stickies showing 6-color cards, access pills, and Promoted to Doc stub](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) | ![Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail](kanban/web/public/docs-images/11-docs-hierarchy-view.png) |
++| ![Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![AI Sticky-to-Doc smart promotion preview modal with ACL provenance summary](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) | ![Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail](kanban/web/public/docs-images/11-docs-hierarchy-view.png) |
+ 
+ ---
+ 
+diff --git a/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx b/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx
+index 8b0b3cbb..3d5ac373 100644
+--- a/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx
++++ b/kanban/web/src/features/admin-runners/RunnerStudioPage.tsx
+@@ -331,7 +331,7 @@ export function RunnerStudioPage(): JSX.Element {
+                 ⚠️
+               </span>
+               <div>
+-                <strong>Immediate Disconnect (AAL2 Required)</strong>
++                <strong>Immediate Disconnect (AAL2 Required)</strong>{' '}
+                 Revocation will immediately terminate active WebSocket connections, cancel any in-flight execution jobs, and permanently invalidate the runner client certificate.
+               </div>
+             </div>
+diff --git a/kanban/web/src/features/admin-runners/__tests__/RunnerStudioPage.test.tsx b/kanban/web/src/features/admin-runners/__tests__/RunnerStudioPage.test.tsx
+index 0c23d510..35a8e726 100644
+--- a/kanban/web/src/features/admin-runners/__tests__/RunnerStudioPage.test.tsx
++++ b/kanban/web/src/features/admin-runners/__tests__/RunnerStudioPage.test.tsx
+@@ -179,7 +179,9 @@ describe('RunnerStudioPage & Components (KANBA-219)', () => {
+       // Open revocation modal and cancel
+       fireEvent.click(screen.getByTestId('revoke-runner-btn-runner-1'));
+       expect(screen.getByTestId('revoke-runner-modal')).toBeDefined();
+-      expect(screen.getByText(/Immediate Disconnect/)).toBeDefined();
++      expect(screen.getByTestId('revoke-runner-modal').textContent).toContain(
++        'Immediate Disconnect (AAL2 Required) Revocation',
++      );
+ 
+       fireEvent.click(screen.getByTestId('cancel-revoke-btn'));
+       expect(screen.queryByTestId('revoke-runner-modal')).toBeNull();
+diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
+index 6efa7a04..17e43ffc 100644
+--- a/kanban/web/src/features/docs-center/wikiManifest.ts
++++ b/kanban/web/src/features/docs-center/wikiManifest.ts
+@@ -1765,7 +1765,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
+         "level": 3
+       }
+     ],
+-    "content": "# [Guide] Multi-Provider AI Engine, Execution Harnesses, and Runners\n\n## Overview\n\nUnlike commercial SaaS ticketing platforms that hardcode proprietary cloud models behind expensive monthly add-ons, \ud83d\udc4dkanban features an open, multi-provider **AI Orchestration Engine** (`agent/`). Organizations can leverage cloud AI providers, local open-source models, or zero-shell isolated command-line pipes without changing application code.\n\nSupported provider ecosystems:\n- **Cloud LLMs:** Google Gemini (Gemini 2.5 Flash, Gemini 2.5 Pro), OpenAI (GPT-4o, GPT-4o-mini), and OpenAI-compatible gateways.\n- **Local Private LLMs:** Ollama (Llama 3, DeepSeek-R1, Qwen 2.5) running completely on-premise with zero data egress.\n- **Zero-Shell CLI Pipe Harnesses:** Direct pipe execution (`agy -p`, `codex -p`) running inside hardened Linux sandboxes.\n- **Remote Read-Only mTLS Runners:** Distributed runners executing builds and code inspections over encrypted WebSockets.\n\n```mermaid\nflowchart TD\n    subgraph Core[\"\ud83d\udc4dkanban Agent Runtime\"]\n        App[\"FastAPI & Worker Dispatcher\"]\n        Protocol[\"LLMProvider Interface (agent/providers/base.py)\"]\n    end\n\n    subgraph Providers[\"Multi-Provider Implementations\"]\n        OpenAI[\"OpenAI Provider - GPT-4o, o3-mini, compatible gateways\"]\n        Gemini[\"Google Gemini Provider - Gemini 2.5 Flash / Pro (native tools)\"]\n        Ollama[\"Local Ollama Provider - Llama 3, DeepSeek-R1, Qwen 2.5\"]\n        CLIPipe[\"Zero-Shell CLI Pipe - agy -p / codex -p in nsjail\"]\n        Runner[\"Remote mTLS Runner - Encrypted WSS, read-only repo\"]\n    end\n\n    App --> Protocol\n    Protocol --> OpenAI\n    Protocol --> Gemini\n    Protocol --> Ollama\n    Protocol --> CLIPipe\n    Protocol --> Runner\n```\n\n![Async Agent Gate Card States and Transition Lifecycle](images/16-async-agent-gate-states.png)\n\n---\n\n## Provider Architecture and Abstraction Layer\n\nThe engine abstracts all AI interactions behind asynchronous provider protocols in `agent/providers/base.py`:\n\n- **`LLMProvider`:** Core completion (`stream_complete`), typed JSON schema generation (`generate_structured`), vector embeddings (`embed_batch`), and health probing (`health_probe`).\n- **`ToolCallingProvider`:** Multi-turn tool-calling chat via `chat_turn(ChatTurnRequest) -> ChatTurnResponse`, carrying `ToolDefinition` schemas, structured `ChatToolCall` outputs, `num_ctx`, and multimodal `ChatImage` attachments (`image/png`, `image/jpeg`, `image/webp`, up to `8192x8192` px, `MAX_CHAT_IMAGES = 8`, `MAX_IMAGE_BASE64_CHARS = 2,800,000`).\n- **`ToolProbingProvider`:** Single-turn streaming tool-call probe via `probe_tool_call(ToolCallRequest) -> ToolProbeResult` with early abort upon the first structured `EmittedToolCall` (`kanban-agent validate-tool-call`).\n\nFor `ollama` providers, `OllamaSettings` (`agent/providers/ollama.py`) enforces `model_allowlist` (`min_length=1`, matching the API's `>= 1` non-empty model requirement), `num_ctx` (`2048..262144`, default `65536`, fallback `KANBAN_OLLAMA_NUM_CTX`), `read_timeout_s` (`1.0..600.0`), and `allowed_ollama_cidrs` SSRF pinning (`resolve_and_pin` auto-populating loopback `127.0.0.0/8` and `::1/128` or host `/32` / `/128` CIDRs with `follow_redirects=False` and `trust_env=False`).\n\n## Supported Runtimes\n\nThe platform provides first-class support for cloud, local air-gapped, CLI-piped, and distributed runner runtimes:\n\n| Provider Key | Primary Use Cases | Streaming Support | Function / Tool Calling | Network Boundary |\n| :--- | :--- | :---: | :---: | :--- |\n| `gemini` | Large context specs, vision, reasoning | Yes | Yes (Native Function Calling) | `egress_llm_net` |\n| `openai` | Complex planning, synthesis, code review | Yes | Yes (Native JSON Schema) | `egress_llm_net` |\n| `ollama` | Air-gapped workstations, strict data privacy | Yes | Yes (Model dependent) | `data_net` / local |\n| `cli_pipe` | Deterministic CI agents, bash-less execution | No (Batch) | Pipe JSON protocol | `sandbox_net` (nsjail) |\n| `remote_runner` | Forensic code audits, Playwright test gates | Yes (WSS) | Streamable RPC | Dedicated mTLS |\n\n---\n\n## Execution Harnesses\n\nAutonomous agents frequently need to inspect code, run validators, or check commit history. However, granting an LLM arbitrary bash or shell access introduces severe remote code execution (RCE) hazards.\n\n```mermaid\nsequenceDiagram\n    autonumber\n    participant Engine as AI Orchestrator\n    participant Sandbox as nsjail Sandbox Runner\n    participant Model as CLI Pipe (agy -p / codex -p)\n\n    Engine->>Sandbox: Spawn isolated container (CLONE_NEWNET, read-only FS, 512MB RAM)\n    Engine->>Sandbox: Pipe prompt.json over STDIN\n    Sandbox->>Model: Execute deterministic harness without shell/bash\n    Model->>Sandbox: Generate tool call / response JSON over STDOUT\n    Sandbox-->>Engine: Structured JSON stream (Zero bash exposure)\n    Engine->>Engine: Validate response against Pydantic schema\n```\n\n\ud83d\udc4dkanban resolves this with **Zero-Shell CLI Pipes**:\n- Agents do not receive an interactive shell or bash process.\n- Execution communicates strictly over standard input (`stdin`) and standard output (`stdout`) using structured JSON pipes.\n- Commands run inside a sandboxed Linux jail (`nsjail` / `setpriv`):\n  - Read-only root filesystem.\n  - Network namespace disabled (`CLONE_NEWNET`).\n  - Memory limit capped at 512 MB.\n  - Execution time limited to 15 seconds.\n\n```bash\n# Example invocation of pipe harness:\ncat prompt.json | agy -p --sandbox-jail > response.json\n```\n\n---\n\n## AI Providers and Token Caps Studio\n\nWorkspace and server administrators manage LLM provider registrations, write-only API key custody, monthly token budgets, and zero-egress policies in the visual studio at `/admin/ai`.\n\n```mermaid\nflowchart TD\n    subgraph AIStudio[\"AI Providers & Token Caps Architecture\"]\n        AdminUser[\"Administrator (AAL2)\"] --> Reg[\"Register / Edit Provider\"]\n        Reg --> ProvidersList[\"Configured Providers - OpenAI (Cloud, priority 10), Gemini (Cloud, priority 20), Ollama (Local Air-Gap, priority 5)\"]\n        \n        ProvidersList --> AirGapCheck{\"Air-Gap Policy Active?\"}\n        AirGapCheck -->|Yes| BlockCloud[\"Cloud Providers Blocked - Only Local Zero-Egress Ollama Allowed\"]\n        AirGapCheck -->|No| AllowCloud[\"Dispatched by Priority Tier\"]\n        \n        AllowCloud --> BudgetGate{\"Monthly Token Budget Gate\"}\n        BlockCloud --> BudgetGate\n        \n        BudgetGate -->|Within Cap| Exec[\"Execute Completion / Tool Call\"]\n        BudgetGate -->|Cap Exceeded| Reject[\"429 Budget Exceeded - Alert Admin to Reset or Expand Cap\"]\n    end\n```\n\n![AI Providers Studio - Desktop Light](images/slice2-ai-studio-1440x900-light.png)\n\n![AI Providers Studio - Desktop Dark](images/slice2-ai-studio-1440x900-dark.png)\n\n![AI Providers Studio - Tablet Landscape](images/slice2-ai-studio-1024x768-tablet-landscape.png)\n\n![AI Providers Studio - Tablet Portrait](images/slice2-ai-studio-768x1024-tablet-portrait.png)\n\n![AI Providers Studio - Mobile Portrait](images/slice2-ai-studio-390x844-mobile-portrait.png)\n\n### Key Provider Governance Features:\n1. **Write-Only API Key Custody:** API keys are submitted over encrypted TLS, stored encrypted in the database using envelope encryption, and never echoed back to the browser. The editor drawer contains 0 password inputs (`input[type=\"password\"]`), completely eliminating DOM password sniffing.\n2. **Enterprise Air-Gap Mode:** When activated (`air_gap_mode: true`), all cloud egress to external AI services is blocked at the network layer. Only local, on-premise runtimes (such as Ollama) are authorized for completions. Cloud provider creation and update requests return HTTP 409 `AIR_GAP_EGRESS_DENIED`, while model probing and connection test endpoints return HTTP 200 OK with `{\"ok\": false, \"error_code\": \"AIR_GAP_EGRESS_DENIED\", ...}`.\n3. **Monthly Token Budgets & Ledgers:** Each provider configuration enforces monthly input/output token caps with automated rollover and audit ledger accounting.\n\n---\n\n## Budget Caps\n\nThe Token Budget Modal (`AiBudgetModal.tsx`) provides granular control over organizational spending across each configured AI provider.\n\n![Token Budget Modal - Unlimited Quota](images/slice2-ai-budget-modal-unlimited.png)\n\n![Token Budget Modal - Hard AI Freeze](images/slice2-ai-budget-modal-freeze.png)\n\n### Token Cap Policies:\n- **Enforced Cap** (`cap-mode-enforce-btn`): Administrators define a monthly token quota (e.g. 1,000,000, 5,000,000, 25,000,000, or 100,000,000 tokens via quick presets). Once `tokens_used >= token_cap`, subsequent reservations fail closed with `BudgetExceeded`, and Sparkle FIM completions return status `budget`.\n- **Hard AI Freeze** (`preset-budget-0-freeze-btn`): Setting `token_cap = 0` immediately halts all model queries and agent transition checks for that provider. It serves as an instant financial circuit breaker.\n- **Unlimited Quota** (`cap-mode-unlimited-btn`): Sets the internal ceiling to `10_000_000_000` tokens, tracking ledger consumption without automated cutoffs.\n\n---\n\n## Sampling Parameters\n\nSampling and provider execution parameters calibrate model behavior across deterministic verification gates versus open-ended synthesis:\n\n| Parameter | UI Control / Settings Key | Range / Allowed Values | Default | Purpose & Invariant |\n| :--- | :--- | :--- | :--- | :--- |\n| `temperature` | `provider-temperature-input` (`settings.temperature`) | `0.0` to `2.0` | `0.7` | Governs randomness. Use low values (`0.1` to `0.3`) for deterministic code generation, test gates, and QA verdicts. |\n| `top_p` | `provider-top-p-input` (`settings.top_p`) | `0.0` to `1.0` | `1.0` | Nucleus sampling threshold pruning low-probability tokens from generation. |\n| `max_tokens` | `provider-max-tokens-input` (`settings.max_tokens`) | `1` to `128000` | `4096` | Upper bound on generation tokens for completion and reasoning traces. |\n| `num_ctx` | `provider-num-ctx-input` (`settings.num_ctx`, `ollama` only) | `2048` to `262144` (integer, `> max_tokens`) | `65536` | Total prompt, tool, and output context window requested from the Ollama provider; overridable via `KANBAN_OLLAMA_NUM_CTX` or `--num-ctx`. |\n| `timeout_ms` / `cutoff_timeout_ms` | `provider-timeout-ms-input` (`settings.timeout_ms`, `settings.cutoff_timeout_ms`) | `1000` to `600000` ms | `30000` ms | Hard ceiling on provider HTTP requests (up to 10 minutes). |\n| `model_allowlist` | `provider-models-input` | `>= 1` non-empty model IDs (API enforced) | Probed list | Permitted model identifiers; `OllamaSettings` and the provider API require at least 1 model. |\n| `mtls_client_cert_pem` | `provider-mtls-cert-input` (`settings.mtls_client_cert_pem`) | PEM Certificate | Empty | Optional client certificate for mutual TLS provider connections. |\n\n---\n\n## Agent Definitions Studio\n\nAdministrators author and manage autonomous agent personas, tool permissions, and system prompt templates at `/admin/agents`.\n\n```mermaid\nflowchart LR\n    subgraph AgentDefFlow[\"Agent Definition & Validation Lifecycle\"]\n        Def[\"Agent Definition - Name, Slug, Model, Prompt Template\"] --> Scope[\"Tool Allowlist Scoping - Permitted MCP Tools (read_ticket, search_tickets, etc.)\"]\n        Scope --> Modal[\"Validation Modal (/admin/agents) - Simulate test prompt against agent schema\"]\n        Modal --> Verdict{\"Validation Passes?\"}\n        Verdict -->|Yes| Active[\"Registered as Active Agent Principal\"]\n        Verdict -->|No| Fix[\"Report Schema / Prompt Errors for Correction\"]\n    end\n```\n\n![Agent Definitions Studio - Desktop Light](images/slice2-agent-studio-1440x900-light.png)\n\n![Agent Definitions Studio - Desktop Dark](images/slice2-agent-studio-1440x900-dark.png)\n\n![Agent Definitions Studio - Tablet Landscape](images/slice2-agent-studio-1024x768-tablet-landscape.png)\n\n![Agent Definitions Studio - Tablet Portrait](images/slice2-agent-studio-768x1024-tablet-portrait.png)\n\n![Agent Definitions Studio - Mobile Portrait](images/slice2-agent-studio-390x844-mobile-portrait.png)\n\n![Agent Definitions Studio Overview](images/44-admin-agent-definitions.png)\n\n### Definition Capabilities:\n- **Workspace & Project APIs:** Registered via `POST /api/v1/workspaces/{ws}/agent-definitions` (or `/api/v1/admin/agent-definitions`) and validated via `POST /api/v1/agent-definitions/{agent}:validate` (or `/api/v1/admin/agent-definitions/{agent}:validate`).\n- **Role and Model Mapping:** Bind specific personas (such as `reality-checker`, `security-auditor`, `code-reviewer`) to optimal models. When `system_instructions_md` is empty (or `reality_checker` is enabled), `InAppSdkHarness` automatically prepends `load_reality_checker_guidance()` for clean-room, evidence-based verification.\n- **Harness Selection:** Select `in_app_sdk` (in-process LLM calling), `cli_pipe` (sandboxed zero-shell command pipe), or `remote_runner` (distributed mTLS build worker).\n- **Tool Allowlist Scoping:** Strictly restrict which MCP tools each agent principal can invoke, enforcing least privilege (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`).\n- **Interactive Validation Modal:** Test and validate agent definitions before deploying them to live project workflows.\n\n![Agent Validation Modal](images/60-agent-validation-modal.png)\n\n![Agent Validation Modal - Forensic Trace](images/slice2-agent-validation-modal-trace.png)\n\n---\n\n## Repository Access\n\nWhen configuring autonomous agents in `AgentDefinitionEditorDrawer.tsx`, administrators select the repository access mode granted to the agent during execution:\n\n| Mode | Allowed Values | Default | Operational & Security Boundary |\n| :--- | :--- | :--- | :--- |\n| `none` | Zero filesystem access | `none` | Agent operates purely on ticket metadata, comments, and in-app documents without cloning or mounting code. |\n| `ro_vfs_mount` | Read-Only VFS Mount | None | Mounts the Git repository strictly read-only within the execution container (`CLONE_NEWNS`). Ideal for forensic QA and static code review. |\n| `bare_git_tools` | Bare Git Read-Only Tools | None | Executes read-only `git --git-dir=<mirror_path>` inspection tools (`repo_tree`, `repo_read_file`, `repo_view_image`, `repo_grep`, `repo_git_log`, `repo_git_diff`) directly against the persisted bare mirror under `KANBAN_REPO_MIRROR_DIR` (`/var/lib/kanban/data/git-mirrors/<workspace_id>/<binding_id>.git`) at `repo_context.head_commit`. |\n\n---\n\n## Remote Runners\n\nFor heavy build verification, sandbox test execution, and isolated code review, \ud83d\udc4dkanban deploys distributed **Remote Runners** managed through `/admin/agent-runners`.\n\n```mermaid\nsequenceDiagram\n    autonumber\n    participant Admin as Admin\n    participant Studio as Runner Studio (/admin/agent-runners)\n    participant Server as \ud83d\udc4dkanban Orchestrator\n    participant Daemon as Remote Runner Daemon\n\n    Admin->>Studio: Click \"+ Mint Runner Token\"\n    Studio->>Server: Generate single-use enrollment token (Max 15 min TTL)\n    Server-->>Studio: Return copyable CLI enrollment snippet\n    Admin->>Daemon: Execute enrollment on runner host\n    Daemon->>Server: Connect to dedicated mTLS port :8444 with PoP handshake\n    Server->>Server: Verify token & bind X.509 client certificate\n    Server-->>Daemon: Channel verified: Runner enters \"ONLINE\"\n    Daemon->>Server: Heartbeat ping every 15s over :8444 (CPU, RAM, active jobs)\n```\n\n![Remote Runners Studio - Desktop Light](images/slice2-runner-studio-1440x900-light.png)\n\n![Remote Runners Studio - Desktop Dark](images/slice2-runner-studio-1440x900-dark.png)\n\n![Remote Runners Studio - Tablet Landscape](images/slice2-runner-studio-1024x768-tablet-landscape.png)\n\n![Remote Runners Studio - Tablet Portrait](images/slice2-runner-studio-768x1024-tablet-portrait.png)\n\n![Remote Runners Studio - Mobile Portrait](images/slice2-runner-studio-390x844-mobile-portrait.png)\n\n![Agent Runner Studio Overview](images/45-admin-runner-studio.png)\n\n![Runner Mint Token Modal](images/61-runner-mint-token-modal.png)\n\n![Runner Mint Token Modal - Masked](images/slice2-runner-mint-token-modal.png)\n\n### Runner Infrastructure and Protocol Security\n\n- **Dedicated Port :8444 and Proof-of-Possession Handshake:** Distributed runners connect exclusively over dedicated mutual TLS port `:8444`. Port `:8444` rejects standard HTTP requests and unauthenticated TLS handshakes, demanding a valid X.509 client certificate verified via a cryptographic Proof-of-Possession (PoP) challenge format: `kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256}`.\n- **Single-Use Enrollment Token (Max 15-Minute TTL):** When an administrator clicks `+ Mint Runner Token` in `/admin/agent-runners` (requiring AAL2 step-up authentication), the orchestrator mints an ephemeral enrollment token valid for at most 15 minutes (900 seconds). Upon first enrollment or expiration, the token is permanently invalidated.\n- **Unprivileged Non-Root Daemon Execution:** The daemon runs as a standard unprivileged user. Generated key material enforces strict POSIX file permissions:\n  - State directory: `0o700` (`drwx------`)\n  - Private key (`client.key`): `0o600` (`-rw-------`)\n  - CA certificate (`ca.pem`): `0o600` (`-rw-------`)\n  - Client certificate (`client.crt`): `0o644` (`-rw-r--r--`)\n- **CLI Enrollment Syntax:** The studio generates an exact command to enroll the host daemon:\n  ```bash\n  echo \"$TOKEN\" | uv run kanban-agent-runner enroll \\\n    --server-url https://kanban.example.com \\\n    --token-stdin \\\n    --pool default\n  ```\n- **Hardware-Bound Certificate Rotation Guidance:** Runner client certificates are hardware-bound to the host and cannot be renewed in place. To rotate a certificate or decommission a host:\n  - Revoke the existing runner in `/admin/agent-runners` via `POST /api/v1/admin/agent-runners/{id}:revoke`.\n  - Mint a fresh single-use enrollment token (15-minute TTL).\n  - Re-enroll the runner daemon using the CLI command above.\n- **Private Ingress Isolation:** All daemon polling, task dispatch, and execution telemetry endpoints are strictly segregated from public edge networks.\n\n---\n\n## Agent Revocation and Security Controls\n\nWhen an agent session exhibits anomalous activity or a credential leak is detected, administrators can invoke an instant Kill Switch across all surfaces:\n\n![Agent Kill Switch and Immediate Session Revocation](images/18-agent-kill-switch.png)\n\n---\n\n## Testable AI: Pluggable Fixtures and CLI Validation\n\nAI agent workflows can be notoriously difficult to test deterministically in CI pipelines due to model drift, token costs, and rate limits. \ud83d\udc4dkanban enforces **100% Deterministic AI Testing**:\n\n### Pluggable AI Response Fixtures\nIn test suites, providers are swapped with `FixtureLLMProvider` and `FixtureCLIRunner`:\n- Replays recorded, deterministic JSON responses without making network calls.\n- Simulates network timeouts, rate limit errors (`429`), and malformed responses to verify system resilience.\n\n### Local Agent CLI Diagnostics\nEngineers can validate tool calling and transition helpers locally via `kanban-agent`:\n\n```bash\n# Probe single-turn streaming tool calling against a provider or HTTP cassette\nkanban-agent validate-tool-call \\\n  --provider ollama \\\n  --base-url http://127.0.0.1:11434 \\\n  --model qwen2.5-coder:7b \\\n  --num-ctx 65536 \\\n  --http-cassette tests/fixtures/ai/tool_probe.yaml\n\n# Validate a transition helper against a ticket fixture (or record an HTTP cassette)\nkanban-agent validate-transition \\\n  --agent-config agent.yaml \\\n  --ticket-file test_ticket.yaml \\\n  --repo-path /path/to/repo \\\n  --from-state \"In Progress\" \\\n  --to-state \"Done\" \\\n  --provider ollama \\\n  --base-url http://127.0.0.1:11434 \\\n  --model qwen2.5-coder:7b \\\n  --num-ctx 65536 \\\n  --record-http-cassette recorded_gate.yaml\n```\n\nKey CLI flags supported across `validate-tool-call` and `validate-transition`:\n- `--provider`: `fixture`, `ollama`, `gemini`, `openai` (plus `router` and `cli_pipe` on `validate-tool-call`).\n- `--base-url`: Provider base endpoint URL (e.g. `http://127.0.0.1:11434`).\n- `--model`: Target model identifier overriding `agent_config.model_id`.\n- `--num-ctx`: Ollama context window size (`2048` to `262144`, default `65536`).\n- `--http-cassette`: Replay recorded HTTP wire exchanges offline via `CassetteTransport`.\n- `--record-http-cassette` (`validate-transition`): Record scrubbed live HTTP exchanges via `RecordingTransport` for deterministic CI regression tests.\n\n---\n\n## Multi-Provider Benchmark Cutoff Timeout Guide\n\nEvery AI provider configuration, workflow hook, project default, and agent definition exposes a configurable cutoff timeout (`timeout_ms`, `1000` to `600000` ms, up to 10 minutes). At runtime, `resolve_effective_gate_timeout_ms` (`kanban/workflows/gate_types.py`) resolves precedence strictly as `hook -> project -> agent -> 60,000 ms` (clamped to `[1000, 600000]` ms), and `GateWorkerRunner` caps that effective budget by `provider.settings.timeout_ms` (`min(provider.settings.timeout_ms, resolved_gate_timeout_ms)`). When an upstream model exceeds the effective cutoff, the worker raises `GATE_TIMEOUT` (`decision=\"timed_out\"`, `outcome_kind=\"timeout\"`, `system_error=False`, posting a `\ud83d\uded1\ud83e\udd16 Gate` timeout header while leaving `rework_rejection_streak` unchanged; non-timeout harness/infrastructure errors record `system_error=True` with a `\u26a0\ufe0f\ud83e\udd16 Gate` warning) and **fails closed**, leaving the ticket in its source state with zero hung workers.\n\n### Live Full-Stack In-Transition Benchmark Matrix (In Progress -> Done)\n\nMeasured end-to-end against `kanban-liveqa-2` (embedded PostgreSQL 16 + `FORCE ROW LEVEL SECURITY`) using `StrictVerdictSchema` (`kb-transition-verdict/v1`) on a Positive software ticket (`KAN-1`) and a Negative impossible/unverified ticket (`KAN-2: \"Build a rocket ship and serve ice cream on Saturn\"`):\n\n| Runtime & Model | Cutoff (`timeout_ms`) | Positive (`KAN-1`) | Positive Latency | Negative (`KAN-2`) | Negative Latency | Operational Guidance |\n| :--- | :---: | :--- | :--- | :--- | :--- | :--- |\n| **Google Gemini** (`gemini-2.5-flash-lite`) | `20000` | `approve` (`Done`) | `3,215 ms` | `reject` (`In Progress`) | `1,594 ms` | Fastest overall cloud model with strict schema compliance and `v1beta` AI Studio routing. |\n| **OpenAI Cloud** (`gpt-4o-mini`) | `20000` | `approve` (`Done`) | `3,846 ms` | `reject` (`In Progress`) | `2,224 ms` | Fast cloud fallback with strict JSON schema adherence. |\n| **Local Ollama Supercomputer** (`gemma4:e2b`) | `25000` | `approve` (`Done`) | `19,892 ms` | `reject` (`In Progress`) | `5,213 ms` | Strong air-gapped 2B edge choice; `20000`-`25000 ms` cutoff recommended. |\n| **Local Ollama GPU/CPU** (`gemma3:4b`) | `20000` / `35000` | `timed_out` (20s) / `approve` (35s) | `20,929 ms` / `31,431 ms` | `reject` (`In Progress`) | `16,630 ms` | If VRAM is shared with another pinned model (CPU fallback), set `timeout_ms >= 35000`. |\n| **Local Ollama GPU/CPU** (`granite3.3:2b`) | `20000` | `timed_out` (fail-closed) | `20,321 ms` | `reject` (`In Progress`) | `12,691 ms` | Warm-keep or `25000 ms` cutoff avoids cold-load timeout on long prompts. |\n| **Local Ollama Reasoning** (`nemotron-3-super:latest`) | `5000` (Strict) | N/A | N/A | `GATE_TIMEOUT` (fail-closed) | `6,023 ms` | Validates hard 5s cutoff protection with clean fail-closed veto. |\n| **Local Ollama Reasoning** (`nemotron-3-super:latest`) | `45000` (Extended) | `approve` (`Done`) | `31,940 ms` | `reject` (`In Progress`) | `26,502 ms` | Heavy reasoning models (`<think>` tags stripped) should use `45000`-`60000 ms`. |\n\n### Choosing a Cutoff Timeout\n- **Fast Cloud Models** (`gpt-4o-mini`, `gemini-2.5-flash-lite`): `15000` to `20000` ms.\n- **Local 2B-4B Edge Models** (`gemma4:e2b`, `gemma3:4b`, `granite3.3:2b`): `25000` to `35000` ms (covers occasional model reload or shared VRAM).\n- **Heavy Reasoning Models** (`nemotron-3-super:latest`, `deepseek-r1`): `45000` to `60000` ms, or pair with a strict `5000`-`10000` ms cutoff on latency-sensitive columns so stuck calls fail closed immediately.\n\n---\n\n## Step-by-Step Operational Guides\n\n### Guide A: Configuring Gemini, OpenAI and Air-Gapped Ollama Providers\n1. Open the AI Providers Studio at `/admin/ai` (or workspace settings at `/workspaces/{ws}/settings`).\n2. Click `+ Register Provider` (`register-provider-btn`) to open the `AiProviderEditorDrawer`.\n3. Choose the provider preset or set `provider_kind`: for Google Gemini, click `Gemini` preset (`preset-gemini-btn`), enter display name `Google Gemini Workspace`, base URL `https://generativelanguage.googleapis.com`, paste API key, click `Probe Models` (`probe-models-btn`) to populate the model list (`gemini-2.5-flash`, `gemini-2.5-pro`), and set timeout ceiling (`15000` to `20000` ms). For OpenAI / Compatible, click `OpenAI` preset (`preset-openai-btn`), enter display name, base URL `https://api.openai.com/v1`, paste API key, and probe or select models (`gpt-4o`, `gpt-4o-mini`). For Local Ollama, click `Ollama` preset (`preset-ollama-btn`), enter display name `Local Ollama Runtime`, base URL `http://127.0.0.1:11434`, residency tier `local_only`, and click `Probe Models` to discover locally hosted models (`llama3.2:latest`, `qwen2.5-coder:latest`). API key is optional for local runtimes.\n4. Expand `Advanced Settings` (`advanced-settings-details`) to adjust temperature (default `0.7`), top-p (default `1.0`), max tokens (default `4096`), `Context Window (num_ctx)` (`2048` to `262144`, default `65536`, rendered for `ollama` only), and optional mTLS client certificates.\n5. Click `Register Provider` (`save-provider-btn` in create mode, or `Save Provider` when editing existing configs).\n6. Reorder failover priority stack using drag handles or Up/Down buttons (`move-up-btn-{id}`, `move-down-btn-{id}`). The system attempts providers in priority order, falling back cleanly on timeouts or HTTP 5xx errors.\n7. To enforce zero cloud egress, navigate to Workspace Settings and enable `air_gap_mode = true`. Outbound cloud connections and provider create/update attempts for `openai` and `gemini` are rejected with HTTP 409 `AIR_GAP_EGRESS_DENIED` (model probing and connection tests return HTTP 200 with `{\"ok\": false, \"error_code\": \"AIR_GAP_EGRESS_DENIED\", ...}`), while local zero-egress Ollama queries continue without interruption.\n\n### Guide B: Setting Monthly Token Caps and Budget Halting\n1. In `/admin/ai`, locate the target provider card and click `Token Budget` (`manage-budget-btn-{id}`) to open the `AiBudgetModal`.\n2. Select the budget mode: choose Enforce Token Cap (`cap-mode-enforce-btn`) with monthly period and an integer token allowance or preset (`1M`, `5M`, `25M`, `100M`); choose Unlimited Quota (No Cap) (`cap-mode-unlimited-btn`) for an internal cap of `10_000_000_000` tokens; or choose 0 (Freeze) (`preset-budget-0-freeze-btn`) to set monthly cap to `0`, immediately blocking all completion and agent transition requests with `BudgetExceeded` (Sparkle FIM completions return status `budget`).\n3. Click `Save Token Cap` (`save-budget-btn`).\n4. The studio displays real-time progress bars indicating token consumption against the configured ceiling.\n\n### Guide C: Managing Workspace and Project Autonomous Agents\n1. Navigate to Agent Definitions Studio at `/admin/agents` (or project settings `/projects/{proj}/settings/agents`).\n2. Click `+ Register Agent` (`register-agent-btn`) to open the `AgentDefinitionEditorDrawer`.\n3. Fill in agent metadata including slug (lowercase alphanumeric string with hyphens, e.g. `reality-checker`, `security-auditor`), display name, and harness kind (`in_app_sdk`, `cli_pipe`, or `remote_runner`).\n4. Configure harness specifics: for `in_app_sdk`, select `provider_kind` (`gemini`, `openai`, `ollama`) and `model_id`; for `cli_pipe`, select pre-approved binary (`agy` or `codex`) and CLI args (`[\"-p\"]`); for `remote_runner`, select target pool slug (`default`).\n5. Select `repo_access_mode` (`none`, `ro_vfs_mount`, `bare_git_tools`) and check allowed MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`).\n6. Enter System Instructions in Markdown directing agent persona and verification rules.\n7. Set timeout (`timeout_ms`, default 60000ms, up to 600000ms / 10m).\n8. Click `Save Agent` (`save-agent-btn`).\n9. Click `Test Validation` (`validate-agent-btn-{id}`, calling `POST /api/v1/agent-definitions/{agent}:validate`) to open the `AgentValidationModal`. The system executes a non-destructive test trace and renders a 4-section report (`=== 1. RENDERED CONTEXT ===`, `=== 2. TOOL TRACE ===`, `=== 3. LATENCY & TOKENS ===`, `=== 4. SCHEMA & POLICY STATUS ===`).\n\n### Guide D: Enrolling Non-Root mTLS Runners\n1. Navigate to Remote Runners Studio at `/admin/agent-runners`.\n2. Click `+ Mint Enrollment Token` (`open-mint-modal-btn`) to open the `MintEnrollmentTokenModal`.\n3. Select pool slug (`default`) and token TTL (e.g. 600s, max 900s / 15 minutes), then click `Generate Single-Use Token` (`submit-mint-token-btn`).\n4. Copy the generated enrollment CLI snippet: `echo \"$TOKEN\" | uv run kanban-agent-runner enroll --server-url https://kanban.example.com --token-stdin --pool default`.\n5. On the runner host, execute the enrollment command as a standard non-root user. The runner daemon generates an EC P-256 private key and CSR (`CN=worker.internal.test`), posts the CSR to `/api/v1/agent-runners/enroll` with the single-use token, receives the signed client certificate (`O=\ud83d\udc4dkanban Remote Runner Node`), and persists state under strict POSIX file permissions: state directory `0o700` (`drwx------`), `client.key` `0o600`, `ca.pem` `0o600`, and `client.crt` `0o644`.\n6. Start the daemon with `uv run kanban-agent-runner run` (auto-detects runner config) or `uv run kanban-agent-runner run --config ~/.local/state/kanban-runner/runner.toml`.\n7. The runner connects to dedicated mTLS port `:8444` (or WebSocket `/api/v1/agent-runners/ws`), solves the cryptographic Proof-of-Possession challenge `kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256}`, and enters `online` state.\n8. To revoke a runner, click `1-Click Revoke (AAL2)` (`POST /api/v1/admin/agent-runners/{id}:revoke`). Reconnection attempts with the revoked certificate are immediately rejected with HTTP 403 Forbidden.\n\nThe canonical multi-line enrollment snippet is formatted as:\n```bash\necho \"$TOKEN\" | uv run kanban-agent-runner enroll \\\n  --server-url https://kanban.example.com \\\n  --token-stdin \\\n  --pool default\n```\n\n### Guide E: Using the Local-Folder /llms.txt Onboarding Prompt\n1. Locate the Agent Onboarding Prompt card at `/docs`, `/about`, or `/settings/mcp`.\n2. Copy the standardized onboarding prompt: `Read https://kanban.example.com/llms.txt, learn \ud83d\udc4dkanban's ticket workflow, interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.`\n3. Paste the prompt into your coding assistant (Claude Code, OpenAI Codex, Gemini CLI / Antigravity).\n4. The assistant fetches `https://kanban.example.com/llms.txt` and discovers skills (`kanban-workflow-setup`, `kanban-ticket`, `kanban-agent-manager`, `reality-checker`).\n5. Complete the interactive interview. The assistant configures local instructions in `.agents/skills/` and persists user preferences via `PATCH /api/v1/users/me/preferences` (`agent_onboarding_prefs`).\n\n![Agent Onboarding Prompt Card - Desktop Light](images/slice2-onboarding-1440x900-light.png)\n\n![Agent Onboarding Prompt Card - Desktop Dark](images/slice2-onboarding-1440x900-dark.png)\n\nThe complete verbatim prompt text for local clipboard copying:\n```text\nRead https://kanban.example.com/llms.txt, learn \ud83d\udc4dkanban's ticket workflow, interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.\n```\n"
++    "content": "# [Guide] Multi-Provider AI Engine, Execution Harnesses, and Runners\n\n## Overview\n\nUnlike commercial SaaS ticketing platforms that hardcode proprietary cloud models behind expensive monthly add-ons, \ud83d\udc4dkanban features an open, multi-provider **AI Orchestration Engine** (`agent/`). Organizations can leverage cloud AI providers, local open-source models, or zero-shell isolated command-line pipes without changing application code.\n\nSupported provider ecosystems:\n- **Cloud LLMs:** Google Gemini (Gemini 2.5 Flash, Gemini 2.5 Pro), OpenAI (GPT-4o, GPT-4o-mini), and OpenAI-compatible gateways.\n- **Local Private LLMs:** Ollama (Llama 3, DeepSeek-R1, Qwen 2.5) running completely on-premise with zero data egress.\n- **Zero-Shell CLI Pipe Harnesses:** Direct pipe execution (`agy -p`, `codex -p`) running inside hardened Linux sandboxes.\n- **Remote Read-Only mTLS Runners:** Distributed runners executing builds and code inspections over encrypted WebSockets.\n\n```mermaid\nflowchart TD\n    subgraph Core[\"\ud83d\udc4dkanban Agent Runtime\"]\n        App[\"FastAPI & Worker Dispatcher\"]\n        Protocol[\"LLMProvider Interface (agent/providers/base.py)\"]\n    end\n\n    subgraph Providers[\"Multi-Provider Implementations\"]\n        OpenAI[\"OpenAI Provider - GPT-4o, o3-mini, compatible gateways\"]\n        Gemini[\"Google Gemini Provider - Gemini 2.5 Flash / Pro (native tools)\"]\n        Ollama[\"Local Ollama Provider - Llama 3, DeepSeek-R1, Qwen 2.5\"]\n        CLIPipe[\"Zero-Shell CLI Pipe - agy -p / codex -p in nsjail\"]\n        Runner[\"Remote mTLS Runner - Encrypted WSS, read-only repo\"]\n    end\n\n    App --> Protocol\n    Protocol --> OpenAI\n    Protocol --> Gemini\n    Protocol --> Ollama\n    Protocol --> CLIPipe\n    Protocol --> Runner\n```\n\n![Async Agent Gate Card States and Transition Lifecycle](images/16-async-agent-gate-states.png)\n\n---\n\n## Provider Architecture and Abstraction Layer\n\nThe engine abstracts all AI interactions behind asynchronous provider protocols in `agent/providers/base.py`:\n\n- **`LLMProvider`:** Core completion (`stream_complete`), typed JSON schema generation (`generate_structured`), vector embeddings (`embed_batch`), and health probing (`health_probe`).\n- **`ToolCallingProvider`:** Multi-turn tool-calling chat via `chat_turn(ChatTurnRequest) -> ChatTurnResponse`, carrying `ToolDefinition` schemas, structured `ChatToolCall` outputs, `num_ctx`, and multimodal `ChatImage` attachments (`image/png`, `image/jpeg`, `image/webp`, up to `8192x8192` px, `MAX_CHAT_IMAGES = 8`, `MAX_IMAGE_BASE64_CHARS = 2,800,000`).\n- **`ToolProbingProvider`:** Single-turn streaming tool-call probe via `probe_tool_call(ToolCallRequest) -> ToolProbeResult` with early abort upon the first structured `EmittedToolCall` (`kanban-agent validate-tool-call`).\n\nFor `ollama` providers, `OllamaSettings` (`agent/providers/ollama.py`) enforces `model_allowlist` (`min_length=1`, matching the API's `>= 1` non-empty model requirement), `num_ctx` (`2048..262144`, default `65536`, fallback `KANBAN_OLLAMA_NUM_CTX`), `read_timeout_s` (`1.0..600.0`), and `allowed_ollama_cidrs` SSRF pinning (`resolve_and_pin` auto-populating loopback `127.0.0.0/8` and `::1/128` or host `/32` / `/128` CIDRs with `follow_redirects=False` and `trust_env=False`).\n\n## Supported Runtimes\n\nThe platform provides first-class support for cloud, local air-gapped, CLI-piped, and distributed runner runtimes:\n\n| Provider Key | Primary Use Cases | Streaming Support | Function / Tool Calling | Network Boundary |\n| :--- | :--- | :---: | :---: | :--- |\n| `gemini` | Large context specs, vision, reasoning | Yes | Yes (Native Function Calling) | `egress_llm_net` |\n| `openai` | Complex planning, synthesis, code review | Yes | Yes (Native JSON Schema) | `egress_llm_net` |\n| `ollama` | Air-gapped workstations, strict data privacy | Yes | Yes (Model dependent) | `data_net` / local |\n| `cli_pipe` | Deterministic CI agents, bash-less execution | No (Batch) | Pipe JSON protocol | `sandbox_net` (nsjail) |\n| `remote_runner` | Forensic code audits, Playwright test gates | Yes (WSS) | Streamable RPC | Dedicated mTLS |\n\n---\n\n## Execution Harnesses\n\nAutonomous agents frequently need to inspect code, run validators, or check commit history. However, granting an LLM arbitrary bash or shell access introduces severe remote code execution (RCE) hazards.\n\n```mermaid\nsequenceDiagram\n    autonumber\n    participant Engine as AI Orchestrator\n    participant Sandbox as nsjail Sandbox Runner\n    participant Model as CLI Pipe (agy -p / codex -p)\n\n    Engine->>Sandbox: Spawn isolated container (CLONE_NEWNET, read-only FS, 512MB RAM)\n    Engine->>Sandbox: Pipe prompt.json over STDIN\n    Sandbox->>Model: Execute deterministic harness without shell/bash\n    Model->>Sandbox: Generate tool call / response JSON over STDOUT\n    Sandbox-->>Engine: Structured JSON stream (Zero bash exposure)\n    Engine->>Engine: Validate response against Pydantic schema\n```\n\n\ud83d\udc4dkanban resolves this with **Zero-Shell CLI Pipes**:\n- Agents do not receive an interactive shell or bash process.\n- Execution communicates strictly over standard input (`stdin`) and standard output (`stdout`) using structured JSON pipes.\n- Commands run inside a sandboxed Linux jail (`nsjail` / `setpriv`):\n  - Read-only root filesystem.\n  - Network namespace disabled (`CLONE_NEWNET`).\n  - Memory limit capped at 512 MB.\n  - Execution time limited to 15 seconds.\n\n```bash\n# Example invocation of pipe harness:\ncat prompt.json | agy -p --sandbox-jail > response.json\n```\n\n---\n\n## AI Providers and Token Caps Studio\n\nWorkspace and server administrators manage LLM provider registrations, write-only API key custody, monthly token budgets, and zero-egress policies in the visual studio at `/admin/ai`.\n\n```mermaid\nflowchart TD\n    subgraph AIStudio[\"AI Providers & Token Caps Architecture\"]\n        AdminUser[\"Administrator (AAL2)\"] --> Reg[\"Register / Edit Provider\"]\n        Reg --> ProvidersList[\"Configured Providers - OpenAI (Cloud, priority 10), Gemini (Cloud, priority 20), Ollama (Local Air-Gap, priority 5)\"]\n        \n        ProvidersList --> AirGapCheck{\"Air-Gap Policy Active?\"}\n        AirGapCheck -->|Yes| BlockCloud[\"Cloud Providers Blocked - Only Local Zero-Egress Ollama Allowed\"]\n        AirGapCheck -->|No| AllowCloud[\"Dispatched by Priority Tier\"]\n        \n        AllowCloud --> BudgetGate{\"Monthly Token Budget Gate\"}\n        BlockCloud --> BudgetGate\n        \n        BudgetGate -->|Within Cap| Exec[\"Execute Completion / Tool Call\"]\n        BudgetGate -->|Cap Exceeded| Reject[\"429 Budget Exceeded - Alert Admin to Reset or Expand Cap\"]\n    end\n```\n\n![AI Providers Studio - Desktop Light](images/slice2-ai-studio-1440x900-light.png)\n\n![AI Providers Studio - Desktop Dark](images/slice2-ai-studio-1440x900-dark.png)\n\n![AI Providers Studio - Tablet Landscape](images/slice2-ai-studio-1024x768-tablet-landscape.png)\n\n![AI Providers Studio - Tablet Portrait](images/slice2-ai-studio-768x1024-tablet-portrait.png)\n\n![AI Providers Studio - Mobile Portrait](images/slice2-ai-studio-390x844-mobile-portrait.png)\n\n### Key Provider Governance Features:\n1. **Write-Only API Key Custody:** API keys are submitted over encrypted TLS, stored encrypted in the database using envelope encryption, and never echoed back to the browser. The editor drawer contains 0 password inputs (`input[type=\"password\"]`), completely eliminating DOM password sniffing.\n2. **Enterprise Air-Gap Mode:** When activated (`air_gap_mode: true`), all cloud egress to external AI services is blocked at the network layer. Only local, on-premise runtimes (such as Ollama) are authorized for completions. Cloud provider creation and update requests return HTTP 409 `AIR_GAP_EGRESS_DENIED`, while model probing and connection test endpoints return HTTP 200 OK with `{\"ok\": false, \"error_code\": \"AIR_GAP_EGRESS_DENIED\", ...}`.\n3. **Monthly Token Budgets & Ledgers:** Each provider configuration enforces monthly input/output token caps with automated rollover and audit ledger accounting.\n\n---\n\n## Budget Caps\n\nThe Token Budget Modal (`AiBudgetModal.tsx`) provides granular control over organizational spending across each configured AI provider.\n\n![Token Budget Modal - Unlimited Quota](images/slice2-ai-budget-modal-unlimited.png)\n\n![Token Budget Modal - Hard AI Freeze](images/slice2-ai-budget-modal-freeze.png)\n\n### Token Cap Policies:\n- **Enforced Cap** (`cap-mode-enforce-btn`): Administrators define a monthly token quota (e.g. 1,000,000, 5,000,000, 25,000,000, or 100,000,000 tokens via quick presets). Once `tokens_used >= token_cap`, subsequent reservations fail closed with `BudgetExceeded`, and Sparkle FIM completions return status `budget`.\n- **Hard AI Freeze** (`preset-budget-0-freeze-btn`): Setting `token_cap = 0` immediately halts all model queries and agent transition checks for that provider. It serves as an instant financial circuit breaker.\n- **Unlimited Quota** (`cap-mode-unlimited-btn`): Sets the internal ceiling to `10_000_000_000` tokens, tracking ledger consumption without automated cutoffs.\n\n---\n\n## Sampling Parameters\n\nSampling and provider execution parameters calibrate model behavior across deterministic verification gates versus open-ended synthesis:\n\n| Parameter | UI Control / Settings Key | Range / Allowed Values | Default | Purpose & Invariant |\n| :--- | :--- | :--- | :--- | :--- |\n| `temperature` | `provider-temperature-input` (`settings.temperature`) | `0.0` to `2.0` | `0.7` | Governs randomness. Use low values (`0.1` to `0.3`) for deterministic code generation, test gates, and QA verdicts. |\n| `top_p` | `provider-top-p-input` (`settings.top_p`) | `0.0` to `1.0` | `1.0` | Nucleus sampling threshold pruning low-probability tokens from generation. |\n| `max_tokens` | `provider-max-tokens-input` (`settings.max_tokens`) | `1` to `128000` | `4096` | Upper bound on generation tokens for completion and reasoning traces. |\n| `num_ctx` | `provider-num-ctx-input` (`settings.num_ctx`, `ollama` only) | `2048` to `262144` (integer, `> max_tokens`) | `65536` | Total prompt, tool, and output context window requested from the Ollama provider; overridable via `KANBAN_OLLAMA_NUM_CTX` or `--num-ctx`. |\n| `timeout_ms` / `cutoff_timeout_ms` | `provider-timeout-ms-input` (`settings.timeout_ms`, `settings.cutoff_timeout_ms`) | `1000` to `600000` ms | `30000` ms | Hard ceiling on provider HTTP requests (up to 10 minutes). |\n| `model_allowlist` | `provider-models-input` | `>= 1` non-empty model IDs (API enforced) | Probed list | Permitted model identifiers; `OllamaSettings` and the provider API require at least 1 model. |\n| `mtls_client_cert_pem` | `provider-mtls-cert-input` (`settings.mtls_client_cert_pem`) | PEM Certificate | Empty | Optional client certificate for mutual TLS provider connections. |\n\n---\n\n## Agent Definitions Studio\n\nAdministrators author and manage autonomous agent personas, tool permissions, and system prompt templates at `/admin/agents`.\n\n```mermaid\nflowchart LR\n    subgraph AgentDefFlow[\"Agent Definition & Validation Lifecycle\"]\n        Def[\"Agent Definition - Name, Slug, Model, Prompt Template\"] --> Scope[\"Tool Allowlist Scoping - Permitted MCP Tools (read_ticket, search_tickets, etc.)\"]\n        Scope --> Modal[\"Validation Modal (/admin/agents) - Simulate test prompt against agent schema\"]\n        Modal --> Verdict{\"Validation Passes?\"}\n        Verdict -->|Yes| Active[\"Registered as Active Agent Principal\"]\n        Verdict -->|No| Fix[\"Report Schema / Prompt Errors for Correction\"]\n    end\n```\n\n![Agent Definitions Studio - Desktop Light](images/slice2-agent-studio-1440x900-light.png)\n\n![Agent Definitions Studio - Desktop Dark](images/slice2-agent-studio-1440x900-dark.png)\n\n![Agent Definitions Studio - Tablet Landscape](images/slice2-agent-studio-1024x768-tablet-landscape.png)\n\n![Agent Definitions Studio - Tablet Portrait](images/slice2-agent-studio-768x1024-tablet-portrait.png)\n\n![Agent Definitions Studio - Mobile Portrait](images/slice2-agent-studio-390x844-mobile-portrait.png)\n\n![Agent Definitions Studio Overview](images/44-admin-agent-definitions.png)\n\n### Definition Capabilities:\n- **Workspace & Project APIs:** Registered via `POST /api/v1/workspaces/{ws}/agent-definitions` (or `/api/v1/admin/agent-definitions`) and validated via `POST /api/v1/agent-definitions/{agent}:validate` (or `/api/v1/admin/agent-definitions/{agent}:validate`).\n- **Role and Model Mapping:** Bind specific personas (such as `reality-checker`, `security-auditor`, `code-reviewer`) to optimal models. When `system_instructions_md` is empty (or `reality_checker` is enabled), `InAppSdkHarness` automatically prepends `load_reality_checker_guidance()` for clean-room, evidence-based verification.\n- **Harness Selection:** Select `in_app_sdk` (in-process LLM calling), `cli_pipe` (sandboxed zero-shell command pipe), or `remote_runner` (distributed mTLS build worker).\n- **Tool Allowlist Scoping:** Strictly restrict which MCP tools each agent principal can invoke, enforcing least privilege (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`).\n- **Interactive Validation Modal:** Test and validate agent definitions before deploying them to live project workflows.\n\n![Agent Validation Modal](images/60-agent-validation-modal.png)\n\n![Agent Validation Modal - Forensic Trace](images/slice2-agent-validation-modal-trace.png)\n\n---\n\n## Repository Access\n\nWhen configuring autonomous agents in `AgentDefinitionEditorDrawer.tsx`, administrators select the repository access mode granted to the agent during execution:\n\n| Mode | Allowed Values | Default | Operational & Security Boundary |\n| :--- | :--- | :--- | :--- |\n| `none` | Zero filesystem access | `none` | Agent operates purely on ticket metadata, comments, and in-app documents without cloning or mounting code. |\n| `ro_vfs_mount` | Read-Only VFS Mount | None | Mounts the Git repository strictly read-only within the execution container (`CLONE_NEWNS`). Ideal for forensic QA and static code review. |\n| `bare_git_tools` | Bare Git Read-Only Tools | None | Executes read-only `git --git-dir=<mirror_path>` inspection tools (`repo_tree`, `repo_read_file`, `repo_view_image`, `repo_grep`, `repo_git_log`, `repo_git_diff`) directly against the persisted bare mirror under `KANBAN_REPO_MIRROR_DIR` (`/var/lib/kanban/data/git-mirrors/<workspace_id>/<binding_id>.git`) at `repo_context.head_commit`. |\n\n---\n\n## Remote Runners\n\nFor heavy build verification, sandbox test execution, and isolated code review, \ud83d\udc4dkanban deploys distributed **Remote Runners** managed through `/admin/agent-runners`.\n\n```mermaid\nsequenceDiagram\n    autonumber\n    participant Admin as Admin\n    participant Studio as Runner Studio (/admin/agent-runners)\n    participant Server as \ud83d\udc4dkanban Orchestrator\n    participant Daemon as Remote Runner Daemon\n\n    Admin->>Studio: Click \"+ Mint Runner Token\"\n    Studio->>Server: Generate single-use enrollment token (Max 15 min TTL)\n    Server-->>Studio: Return copyable CLI enrollment snippet\n    Admin->>Daemon: Execute enrollment on runner host\n    Daemon->>Server: Connect to dedicated mTLS port :8444 with PoP handshake\n    Server->>Server: Verify token & bind X.509 client certificate\n    Server-->>Daemon: Channel verified: Runner enters \"ONLINE\"\n    Daemon->>Server: Heartbeat ping every 15s over :8444 (CPU, RAM, active jobs)\n```\n\n![Remote Runners Studio - Desktop Light](images/slice2-runner-studio-1440x900-light.png)\n\n![Remote Runners Studio - Desktop Dark](images/slice2-runner-studio-1440x900-dark.png)\n\n![Remote Runners Studio - Tablet Landscape](images/slice2-runner-studio-1024x768-tablet-landscape.png)\n\n![Remote Runners Studio - Tablet Portrait](images/slice2-runner-studio-768x1024-tablet-portrait.png)\n\n![Remote Runners Studio - Mobile Portrait](images/slice2-runner-studio-390x844-mobile-portrait.png)\n\n![Agent Runner Studio Overview](images/45-admin-runner-studio.png)\n\n![Runner Mint Token Modal](images/61-runner-mint-token-modal.png)\n\n![Runner Mint Token Modal - Masked](images/slice2-runner-mint-token-modal.png)\n\n### Runner Infrastructure and Protocol Security\n\n- **Dedicated Port :8444 and Proof-of-Possession Handshake:** Distributed runners connect exclusively over dedicated mutual TLS port `:8444`. Port `:8444` rejects standard HTTP requests and unauthenticated TLS handshakes, demanding a valid X.509 client certificate verified via a cryptographic Proof-of-Possession (PoP) challenge format: `kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256}`.\n- **Single-Use Enrollment Token (Max 15-Minute TTL):** When an administrator clicks `+ Mint Runner Token` in `/admin/agent-runners` (requiring AAL2 step-up authentication), the orchestrator mints an ephemeral enrollment token valid for at most 15 minutes (900 seconds). Upon first enrollment or expiration, the token is permanently invalidated.\n- **Unprivileged Non-Root Daemon Execution:** The daemon runs as a standard unprivileged user. Generated key material enforces strict POSIX file permissions:\n  - State directory: `0o700` (`drwx------`)\n  - Private key (`client.key`): `0o600` (`-rw-------`)\n  - CA certificate (`ca.pem`): `0o600` (`-rw-------`)\n  - Client certificate (`client.crt`): `0o644` (`-rw-r--r--`)\n- **CLI Enrollment Syntax:** The studio generates an exact command to enroll the host daemon:\n  ```bash\n  echo \"$TOKEN\" | uv run kanban-agent-runner enroll \\\n    --server-url https://kanban.example.com \\\n    --token-stdin \\\n    --pool default\n  ```\n- **Hardware-Bound Certificate Rotation Guidance:** Runner client certificates are hardware-bound to the host and cannot be renewed in place. To rotate a certificate or decommission a host:\n  - Revoke the existing runner in `/admin/agent-runners` via `POST /api/v1/admin/agent-runners/{id}:revoke`.\n  - Mint a fresh single-use enrollment token (15-minute TTL).\n  - Re-enroll the runner daemon using the CLI command above.\n- **Private Ingress Isolation:** All daemon polling, task dispatch, and execution telemetry endpoints are strictly segregated from public edge networks.\n\n---\n\n## Agent Revocation and Security Controls\n\nWhen an agent session exhibits anomalous activity or a credential leak is detected, administrators can invoke an instant Kill Switch across all surfaces:\n\n![Agent Kill Switch and Immediate Session Revocation](images/18-agent-kill-switch.png)\n\n---\n\n## Testable AI: Pluggable Fixtures and CLI Validation\n\nAI agent workflows can be notoriously difficult to test deterministically in CI pipelines due to model drift, token costs, and rate limits. \ud83d\udc4dkanban enforces **100% Deterministic AI Testing**:\n\n### Pluggable AI Response Fixtures\nIn test suites, providers are swapped with `FixtureLLMProvider` and `FixtureCLIRunner`:\n- Replays recorded, deterministic JSON responses without making network calls.\n- Simulates network timeouts, rate limit errors (`429`), and malformed responses to verify system resilience.\n\n### Local Agent CLI Diagnostics\nEngineers can validate tool calling and transition helpers locally via `kanban-agent`:\n\n```bash\n# Probe single-turn streaming tool calling against a provider or HTTP cassette\nkanban-agent validate-tool-call \\\n  --provider ollama \\\n  --base-url http://127.0.0.1:11434 \\\n  --model qwen2.5-coder:7b \\\n  --num-ctx 65536 \\\n  --http-cassette tests/fixtures/ai/tool_probe.yaml\n\n# Validate a transition helper against a ticket fixture (or record an HTTP cassette)\nkanban-agent validate-transition \\\n  --agent-config agent.yaml \\\n  --ticket-file test_ticket.yaml \\\n  --repo-path /path/to/repo \\\n  --from-state \"In Progress\" \\\n  --to-state \"Done\" \\\n  --provider ollama \\\n  --base-url http://127.0.0.1:11434 \\\n  --model qwen2.5-coder:7b \\\n  --num-ctx 65536 \\\n  --record-http-cassette recorded_gate.yaml\n```\n\nKey CLI flags supported across `validate-tool-call` and `validate-transition`:\n- `--provider`: `fixture`, `ollama`, `gemini`, `openai` (plus `router` and `cli_pipe` on `validate-tool-call`).\n- `--base-url`: Provider base endpoint URL (e.g. `http://127.0.0.1:11434`).\n- `--model`: Target model identifier overriding `agent_config.model_id`.\n- `--num-ctx`: Ollama context window size (`2048` to `262144`, default `65536`).\n- `--http-cassette`: Replay recorded HTTP wire exchanges offline via `CassetteTransport`.\n- `--record-http-cassette` (`validate-transition`): Record scrubbed live HTTP exchanges via `RecordingTransport` for deterministic CI regression tests.\n\n---\n\n## Multi-Provider Benchmark Cutoff Timeout Guide\n\nEvery AI provider configuration, workflow hook, project default, and agent definition exposes a configurable cutoff timeout (`timeout_ms`, `1000` to `600000` ms, up to 10 minutes). At runtime, `resolve_effective_gate_timeout_ms` (`kanban/workflows/gate_types.py`) resolves precedence strictly as `hook -> project -> agent -> 60,000 ms` (clamped to `[1000, 600000]` ms), and `GateWorkerRunner` caps that effective budget by `provider.settings.timeout_ms` (`min(provider.settings.timeout_ms, resolved_gate_timeout_ms)`). When an upstream model exceeds the effective cutoff, the worker raises `GATE_TIMEOUT` (`decision=\"timed_out\"`, `outcome_kind=\"timeout\"`, `system_error=False`, posting a `\ud83d\uded1\ud83e\udd16 Gate` timeout header while leaving `rework_rejection_streak` unchanged; non-timeout harness/infrastructure errors record `system_error=True` with a `\u26a0\ufe0f\ud83e\udd16 Gate` warning) and **fails closed**, leaving the ticket in its source state with zero hung workers.\n\n### Live Full-Stack In-Transition Benchmark Matrix (In Progress -> Done)\n\nMeasured end-to-end against `kanban-liveqa-2` (embedded PostgreSQL 16 + `FORCE ROW LEVEL SECURITY`) using `StrictVerdictSchema` (`kb-transition-verdict/v1`) on a Positive software ticket (`KAN-1`) and a Negative impossible/unverified ticket (`KAN-2: \"Build a rocket ship and serve ice cream on Saturn\"`):\n\n| Runtime & Model | Cutoff (`timeout_ms`) | Positive (`KAN-1`) | Positive Latency | Negative (`KAN-2`) | Negative Latency | Operational Guidance |\n| :--- | :---: | :--- | :--- | :--- | :--- | :--- |\n| **Google Gemini** (`gemini-2.5-flash-lite`) | `20000` | `approve` (`Done`) | `3,215 ms` | `reject` (`In Progress`) | `1,594 ms` | Fastest overall cloud model with strict schema compliance and `v1beta` AI Studio routing. |\n| **OpenAI Cloud** (`gpt-4o-mini`) | `20000` | `approve` (`Done`) | `3,846 ms` | `reject` (`In Progress`) | `2,224 ms` | Fast cloud fallback with strict JSON schema adherence. |\n| **Local Ollama Supercomputer** (`gemma4:e2b`) | `25000` | `approve` (`Done`) | `19,892 ms` | `reject` (`In Progress`) | `5,213 ms` | Strong air-gapped 2B edge choice; `20000`-`25000 ms` cutoff recommended. |\n| **Local Ollama GPU/CPU** (`gemma3:4b`) | `20000` / `35000` | `timed_out` (20s) / `approve` (35s) | `20,929 ms` / `31,431 ms` | `reject` (`In Progress`) | `16,630 ms` | If VRAM is shared with another pinned model (CPU fallback), set `timeout_ms >= 35000`. |\n| **Local Ollama GPU/CPU** (`granite3.3:2b`) | `20000` | `timed_out` (fail-closed) | `20,321 ms` | `reject` (`In Progress`) | `12,691 ms` | Warm-keep or `25000 ms` cutoff avoids cold-load timeout on long prompts. |\n| **Local Ollama Reasoning** (`nemotron-3-super:latest`) | `5000` (Strict) | N/A | N/A | `GATE_TIMEOUT` (fail-closed) | `6,023 ms` | Validates hard 5s cutoff protection with clean fail-closed veto. |\n| **Local Ollama Reasoning** (`nemotron-3-super:latest`) | `45000` (Extended) | `approve` (`Done`) | `31,940 ms` | `reject` (`In Progress`) | `26,502 ms` | Heavy reasoning models (`<think>` tags stripped) should use `45000`-`60000 ms`. |\n\n### Choosing a Cutoff Timeout\n- **Fast Cloud Models** (`gpt-4o-mini`, `gemini-2.5-flash-lite`): `15000` to `20000` ms.\n- **Local 2B-4B Edge Models** (`gemma4:e2b`, `gemma3:4b`, `granite3.3:2b`): `25000` to `35000` ms (covers occasional model reload or shared VRAM).\n- **Heavy Reasoning Models** (`nemotron-3-super:latest`, `deepseek-r1`): `45000` to `60000` ms, or pair with a strict `5000`-`10000` ms cutoff on latency-sensitive columns so stuck calls fail closed immediately.\n\n---\n\n## Step-by-Step Operational Guides\n\n### Guide A: Configuring Gemini, OpenAI and Air-Gapped Ollama Providers\n1. Open the AI Providers Studio at `/admin/ai` (or workspace settings at `/workspaces/{ws}/settings`).\n2. Click `+ Register Provider` (`register-provider-btn`) to open the `AiProviderEditorDrawer`.\n3. Choose the provider preset or set `provider_kind`: for Google Gemini, click `Gemini` preset (`preset-gemini-btn`), enter display name `Google Gemini Workspace`, base URL `https://generativelanguage.googleapis.com`, paste API key, click `Probe Models` (`probe-models-btn`) to populate the model list (`gemini-2.5-flash`, `gemini-2.5-pro`), and set timeout ceiling (`15000` to `20000` ms). For OpenAI / Compatible, click `OpenAI` preset (`preset-openai-btn`), enter display name, base URL `https://api.openai.com/v1`, paste API key, and probe or select models (`gpt-4o`, `gpt-4o-mini`). For Local Ollama, click `Ollama` preset (`preset-ollama-btn`), enter display name `Local Ollama Runtime`, base URL `http://127.0.0.1:11434`, residency tier `local_only`, and click `Probe Models` to discover locally hosted models (`llama3.2:latest`, `qwen2.5-coder:latest`). API key is optional for local runtimes.\n4. Expand `Advanced Settings` (`advanced-settings-details`) to adjust temperature (default `0.7`), top-p (default `1.0`), max tokens (default `4096`), `Context Window (num_ctx)` (`2048` to `262144`, default `65536`, rendered for `ollama` only), and optional mTLS client certificates.\n5. Click `Register Provider` (`save-provider-btn` in create mode, or `Save Provider` when editing existing configs).\n6. Reorder failover priority stack using drag handles or Up/Down buttons (`move-up-btn-{id}`, `move-down-btn-{id}`). The system attempts providers in priority order, falling back cleanly on timeouts or HTTP 5xx errors.\n7. To enforce zero cloud egress, navigate to Workspace Settings and enable `air_gap_mode = true`. Outbound cloud connections and provider create/update attempts for `openai` and `gemini` are rejected with HTTP 409 `AIR_GAP_EGRESS_DENIED` (model probing and connection tests return HTTP 200 with `{\"ok\": false, \"error_code\": \"AIR_GAP_EGRESS_DENIED\", ...}`), while local zero-egress Ollama queries continue without interruption.\n\n### Guide B: Setting Monthly Token Caps and Budget Halting\n1. In `/admin/ai`, locate the target provider card and click `Token Budget` (`manage-budget-btn-{id}`) to open the `AiBudgetModal`.\n2. Select the budget mode: choose Enforce Token Cap (`cap-mode-enforce-btn`) with monthly period and an integer token allowance or preset (`1M`, `5M`, `25M`, `100M`); choose Unlimited Quota (No Cap) (`cap-mode-unlimited-btn`) for an internal cap of `10_000_000_000` tokens; or choose 0 (Freeze) (`preset-budget-0-freeze-btn`) to set monthly cap to `0`, immediately blocking all completion and agent transition requests with `BudgetExceeded` (Sparkle FIM completions return status `budget`).\n3. Click `Save Token Cap` (`save-budget-btn`).\n4. The studio displays real-time progress bars indicating token consumption against the configured ceiling.\n\n### Guide C: Managing Workspace and Project Autonomous Agents\n1. Navigate to Agent Definitions Studio at `/admin/agents` (or project settings `/projects/{proj}/settings/agents`).\n2. Click `+ Register Agent` (`register-agent-btn`) to open the `AgentDefinitionEditorDrawer`.\n3. Fill in agent metadata including slug (lowercase alphanumeric string with hyphens, e.g. `reality-checker`, `security-auditor`), display name, and harness kind (`in_app_sdk`, `cli_pipe`, or `remote_runner`).\n4. Configure harness specifics: for `in_app_sdk`, select `provider_kind` (`gemini`, `openai`, `ollama`) and `model_id`; for `cli_pipe`, select pre-approved binary (`agy` or `codex`) and CLI args (`[\"-p\"]`); for `remote_runner`, select target pool slug (`default`).\n5. Select `repo_access_mode` (`none`, `ro_vfs_mount`, `bare_git_tools`) and check allowed MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`).\n6. Enter System Instructions in Markdown directing agent persona and verification rules.\n7. Set timeout (`timeout_ms`, default 60000ms, up to 600000ms / 10m).\n8. Click `Save Agent` (`save-agent-btn`).\n9. Click `Test Validation` (`validate-agent-btn-{id}`, calling `POST /api/v1/agent-definitions/{agent}:validate`) to open the `AgentValidationModal`. The system executes a non-destructive test trace and renders a 4-section report (`=== 1. RENDERED CONTEXT ===`, `=== 2. TOOL TRACE ===`, `=== 3. LATENCY & TOKENS ===`, `=== 4. SCHEMA & POLICY STATUS ===`).\n\n### Guide D: Enrolling Non-Root mTLS Runners\n1. Navigate to Remote Runners Studio at `/admin/agent-runners`.\n2. Click `+ Mint Enrollment Token` (`open-mint-modal-btn`) to open the `MintEnrollmentTokenModal`.\n3. Select pool slug (`default`) and token TTL (e.g. 600s, max 900s / 15 minutes), then click `Generate Single-Use Token` (`submit-mint-token-btn`).\n4. Copy the generated enrollment CLI snippet: `echo \"$TOKEN\" | uv run kanban-agent-runner enroll --server-url https://kanban.example.com --token-stdin --pool default`.\n5. On the runner host, execute the enrollment command as a standard non-root user. The runner daemon generates an EC P-256 private key and CSR (`CN=worker.internal.test`), posts the CSR to `/api/v1/agent-runners/enroll` with the single-use token, receives the signed client certificate (`O=\ud83d\udc4dkanban Remote Runner Node`), and persists state under strict POSIX file permissions: state directory `0o700` (`drwx------`), `client.key` `0o600`, `ca.pem` `0o600`, and `client.crt` `0o644`.\n6. Start the daemon with `uv run kanban-agent-runner run` (auto-detects runner config) or `uv run kanban-agent-runner run --config ~/.local/state/kanban-runner/runner.toml`.\n7. The runner connects to dedicated mTLS port `:8444` (or WebSocket `/api/v1/agent-runners/ws`), solves the cryptographic Proof-of-Possession challenge `kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256}`, and enters `online` state.\n8. To revoke a runner, click `1-Click Revoke (AAL2)` (`POST /api/v1/admin/agent-runners/{id}:revoke`). Reconnection attempts with the revoked certificate are immediately rejected with HTTP 403 Forbidden.\n\nThe canonical multi-line enrollment snippet is formatted as:\n```bash\necho \"$TOKEN\" | uv run kanban-agent-runner enroll \\\n  --server-url https://kanban.example.com \\\n  --token-stdin \\\n  --pool default\n```\n\n### Guide E: Using the Local-Folder /llms.txt Onboarding Prompt\n1. Locate the Agent Onboarding Prompt card at `/docs`, `/about`, or `/settings/mcp`.\n2. Copy the standardized onboarding prompt: `Read https://kanban.example.com/llms.txt, learn \ud83d\udc4dkanban's ticket workflow, interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.`\n3. Paste the prompt into your coding assistant (Claude Code, OpenAI Codex, Gemini CLI / Antigravity).\n4. The assistant fetches `https://kanban.example.com/llms.txt` and discovers skills (`kanban-workflow-setup`, `kanban-ticket`, `kanban-agent-manager`, `reality-checker`).\n5. Complete the interactive interview. The assistant configures local instructions in `.agents/skills/` and persists user preferences via `PATCH /api/v1/users/me/preferences` (`agent_onboarding_prefs`).\n\n![Agent Onboarding Prompt Card - Desktop Light](images/slice2-onboarding-1440x900-light.png)\n\n![Agent Onboarding Prompt Card - Desktop Dark](images/slice2-onboarding-1440x900-dark.png)\n\nThe complete verbatim prompt text for local clipboard copying:\n```text\nRead https://kanban.example.com/llms.txt, learn \ud83d\udc4dkanban's ticket workflow, interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.\n```\n"
+   },
+   {
+     "slug": "multi-source-migration-and-key-alias-redirects",
+diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+index fb48784b..572cc698 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+@@ -2624,9 +2624,12 @@ describe('IssueSurface', () => {
+       postSpy.mockRestore();
+       unmount();
+ 
+-      // Also test in drawer mode (proseBody branches) and when reset post rejects
++      // Also test in drawer mode (proseBody branches) and when reset post succeeds then rejects
+       const getDrawerSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithBreaker);
+-      const postDrawerSpy = vi.spyOn(apiClient, 'post').mockRejectedValueOnce(new Error('fail'));
++      const postDrawerSpy = vi
++        .spyOn(apiClient, 'post')
++        .mockResolvedValueOnce({ status: 'ok' })
++        .mockRejectedValueOnce(new Error('fail'));
+       const drawerRender = render(
+         <QueryClientProvider client={queryClient}>
+           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71']}>
+@@ -2642,7 +2645,11 @@ describe('IssueSurface', () => {
+       expect(drawerBanner).toBeDefined();
+       fireEvent.click(screen.getByTestId('rework-reset-btn'));
+       await waitFor(() => {
+-        expect(postDrawerSpy).toHaveBeenCalled();
++        expect(postDrawerSpy).toHaveBeenCalledTimes(1);
++      });
++      fireEvent.click(screen.getByTestId('rework-reset-btn'));
++      await waitFor(() => {
++        expect(postDrawerSpy).toHaveBeenCalledTimes(2);
+       });
+       getDrawerSpy.mockRestore();
+       postDrawerSpy.mockRestore();
+@@ -2738,6 +2745,89 @@ describe('IssueSurface', () => {
+       getDrawerSpy.mockRestore();
+     });
+ 
++    it('fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses', async () => {
++      const issueWithoutInlineWorkpad = {
++        ...validIssue,
++        key: 'KAN-74',
++        workpad: undefined,
++      };
++      const getSpy = vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
++        if (path === '/api/v1/issues/{issue_key}/workpad') {
++          return Promise.resolve({
++            id: 'wp-74',
++            body_markdown: '### Remote Agent Workpad\n- Circuit breaker tripped',
++            revision: 4,
++            updated_at: '2026-12-03T10:00:00Z',
++          });
++        }
++        return Promise.resolve(issueWithoutInlineWorkpad);
++      });
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const r1 = render(
++        <QueryClientProvider client={qc}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-74']}>
++            <IssueSurfaceRoot mode="full" issueKey="KAN-74" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      const s1 = await screen.findByTestId('split-section-workpad');
++      const sum1 = s1.querySelector('summary');
++      expect(sum1).not.toBeNull();
++      if (sum1) fireEvent.click(sum1);
++      expect(await screen.findByText(/Remote Agent Workpad/i)).toBeDefined();
++      expect(screen.getByText(/Revision 4/i)).toBeDefined();
++      r1.unmount();
++
++      getSpy.mockImplementation((path: string) => {
++        if (path === '/api/v1/issues/{issue_key}/workpad') {
++          return Promise.resolve({ id: 'wp-75', body_markdown: '', revision: 0 });
++        }
++        return Promise.resolve({ ...validIssue, key: 'KAN-75', workpad: undefined });
++      });
++      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const r2 = render(
++        <QueryClientProvider client={qc2}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-75']}>
++            <IssueSurfaceRoot mode="full" issueKey="KAN-75" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      const s2 = await screen.findByTestId('split-section-workpad');
++      const sum2 = s2.querySelector('summary');
++      expect(sum2).not.toBeNull();
++      if (sum2) fireEvent.click(sum2);
++      await waitFor(() => {
++        expect(getSpy).toHaveBeenCalledWith('/api/v1/issues/{issue_key}/workpad', expect.anything());
++      });
++      expect(await screen.findByTestId('workpad-empty-hint')).toBeDefined();
++      r2.unmount();
++
++      getSpy.mockImplementation((path: string) => {
++        if (path === '/api/v1/issues/{issue_key}/workpad') {
++          return Promise.reject(new Error('workpad fetch failed'));
++        }
++        return Promise.resolve({ ...validIssue, key: 'KAN-76', workpad: undefined });
++      });
++      const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const r3 = render(
++        <QueryClientProvider client={qc3}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-76']}>
++            <IssueSurfaceRoot mode="full" issueKey="KAN-76" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      const s3 = await screen.findByTestId('split-section-workpad');
++      const sum3 = s3.querySelector('summary');
++      expect(sum3).not.toBeNull();
++      if (sum3) fireEvent.click(sum3);
++      await waitFor(() => {
++        expect(screen.getByTestId('workpad-empty-hint')).toBeDefined();
++      });
++      r3.unmount();
++      getSpy.mockRestore();
++    });
++
+     it('KAN-561: classifies .svg as image/svg+xml, renders inline MediaViewport, and handles description drop/error', async () => {
+       const issueWithSvg: IssueDetail = {
+         ...validIssue,
+@@ -2812,5 +2902,270 @@ describe('IssueSurface', () => {
+       uploadSpy.mockRestore();
+       getSpy.mockRestore();
+     });
++
++    it('covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks', async () => {
++      const edgeIssue = {
++        ...validIssue,
++        id: '01932e6b-0000-7000-8000-000000000599',
++        attachments: [
++          {},
++          { id: 'att_abc', original_filename: 'file.bin', content_type: 'application/octet-stream', byte_size: 12 },
++        ],
++        description_markdown:
++          'Links: [spec.pdf](attachment://att_pdf1) ![](attachment://att_anon) [bare](attachment://att_) [dup](attachment://att_pdf1)',
++        comments: [
++          'Inline string comment with ![str_img.png](attachment://att_cstr)',
++          { body_markdown: 'Comment doc: [notes.svg](attachment://att_csvg)' },
++          { body: 'Alt comment ![pic.png](attachment://att_png2)' },
++        ],
++      } as unknown as IssueDetail;
++      const parsedAtts = getIssueAttachments(edgeIssue);
++      expect(parsedAtts.some((a) => a.contentType === 'application/pdf')).toBe(true);
++      expect(parsedAtts.some((a) => a.contentType === 'image/svg+xml')).toBe(true);
++      expect(parsedAtts.some((a) => a.filename === 'attachment')).toBe(true);
++
++      const getSpy = vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
++        if (path === '/api/v1/auth/me') {
++          return Promise.reject(new Error('me failed'));
++        }
++        return Promise.resolve({
++          ...validIssue,
++          id: '01932e6b-0000-7000-8000-000000000598',
++          assignees: [],
++        });
++      });
++      const uploadSpy = vi
++        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
++        .mockResolvedValueOnce({ markdownUri: '', id: 'att_pdf_raw' })
++        .mockResolvedValueOnce({ markdownUri: 'attachment://att_svg_paste', id: 'att_svg_paste' })
++        .mockRejectedValueOnce(new Error('plain error'));
++      const addAssigneeSpy = vi
++        .spyOn(railApi, 'addAssignee')
++        .mockResolvedValueOnce({} as unknown as railApi.AssigneeItem)
++        .mockRejectedValueOnce(new ApiProblem(409, { code: 'CONFLICT', detail: 'Already locked' }))
++        .mockRejectedValueOnce(Object.assign(new Error('Service down'), { status: 503 }))
++        .mockRejectedValueOnce('raw failure');
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      qc.setQueryData<IssueItem[]>(['issues', 'KAN'], [
++        {
++          id: '01932e6b-0000-7000-8000-000000000598',
++          key: 'KAN-142',
++          summary: 'S',
++          state: { id: 's1', name: 'Todo', group: 'unstarted', emoji: '', color_hex: '#000' },
++          priority: { slug: 'high', label: 'High', emoji: '' },
++          assignees: [],
++        },
++      ]);
++
++      const { unmount } = render(
++        <QueryClientProvider client={qc}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
++            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('split-assign-to-me-btn')).toBeDefined();
++      });
++
++      // Trigger handleAssignToMe fallback path (auth/me fails, addAssignee returns {}) + double Share click
++      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
++      await waitFor(() => {
++        expect(addAssigneeSpy).toHaveBeenCalledTimes(1);
++      });
++      const copyShareBtn = screen.getByRole('button', { name: /Share|Copy link/i });
++      fireEvent.click(copyShareBtn);
++      fireEvent.click(copyShareBtn);
++
++      // Test alreadyAssigned string branch & ApiProblem without detail
++      const qcAlt = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      getSpy.mockResolvedValueOnce({
++        ...validIssue,
++        id: '01932e6b-0000-7000-8000-000000000596',
++        assignees: ['me'],
++      });
++      const rAlt = render(
++        <QueryClientProvider client={qcAlt}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
++            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.getAllByTestId('split-assign-to-me-btn').length).toBeGreaterThan(1);
++      });
++      fireEvent.click(screen.getAllByTestId('split-assign-to-me-btn')[1] ?? screen.getByTestId('split-assign-to-me-btn'));
++      rAlt.unmount();
++
++      // Enter edit mode to test drop empty, unsupported file, PDF file, pasted SVG XML, dragLeave, and plain Error
++      fireEvent.click(screen.getByTestId('split-edit-btn'));
++      const descArea = screen.getByTestId<HTMLTextAreaElement>('description-editor-raw');
++      fireEvent.dragOver(descArea);
++      fireEvent.dragLeave(descArea);
++      fireEvent.drop(descArea, { dataTransfer: { files: [] } });
++      const txtFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
++      fireEvent.drop(descArea, { dataTransfer: { files: [txtFile] } });
++      const pdfFile = new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' });
++      fireEvent.drop(descArea, { dataTransfer: { files: [pdfFile] } });
++      await waitFor(() => {
++        expect(descArea.value).toContain('[report.pdf](attachment://att_pdf_raw)');
++      });
++
++      // Standalone SVG XML text paste
++      fireEvent.paste(descArea, {
++        clipboardData: {
++          files: [],
++          getData: (fmt: string) =>
++            fmt === 'text/plain' ? '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>' : '',
++        },
++      });
++      await waitFor(() => {
++        expect(descArea.value).toContain('![pasted-diagram.svg](attachment://att_svg_paste)');
++      });
++
++      // Non-ApiProblem upload rejection
++      fireEvent.drop(descArea, { dataTransfer: { files: [pdfFile] } });
++      expect(await screen.findByText('Attachment upload failed')).toBeDefined();
++
++      // Exercise safeCopyToClipboard failure + double-click timers on Share & Copy Branch
++      const clipSpy = vi
++        .spyOn(clipboardUtils, 'copyToClipboard')
++        .mockRejectedValueOnce(new Error('copy blocked'))
++        .mockResolvedValue(true);
++      const branchBtn = screen.getByTestId('split-git-branch-copy');
++      fireEvent.click(branchBtn);
++      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(1); });
++      fireEvent.click(branchBtn);
++      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(2); });
++
++      fireEvent.click(screen.getByTestId('split-share-btn'));
++      fireEvent.click(screen.getByTestId('share-export-copy-link'));
++      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(3); });
++      fireEvent.click(screen.getByTestId('split-share-btn'));
++      fireEvent.click(screen.getByTestId('share-export-copy-link'));
++      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(4); });
++      clipSpy.mockRestore();
++
++      // Trigger assign-to-me error branches (ApiProblem, plain object, non-Error string)
++      unmount();
++
++      getSpy.mockResolvedValue({
++        ...validIssue,
++        id: '01932e6b-0000-7000-8000-000000000597',
++        assignees: [],
++      });
++      const qcErr = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const rErr = render(
++        <QueryClientProvider client={qcErr}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
++            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.getByTestId('split-assign-to-me-btn')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
++      expect(await screen.findByText(/Already locked/i)).toBeDefined();
++      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
++      expect(await screen.findByText(/Service down/i)).toBeDefined();
++      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
++      expect(await screen.findByText(/Failed to assign issue/i)).toBeDefined();
++
++      rErr.unmount();
++
++      // Cover full-mode descUploadError Dismiss button branch & missing project_key + empty issues cache
++      uploadSpy.mockRejectedValueOnce(new Error('full mode upload error'));
++      addAssigneeSpy.mockResolvedValueOnce({} as unknown as railApi.AssigneeItem);
++      getSpy.mockResolvedValue({
++        ...validIssue,
++        project_key: undefined,
++        capabilities: ['VIEW', 'EDIT'],
++        id: '01932e6b-0000-7000-8000-000000000596',
++        assignees: [],
++      });
++      const qcFull = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      qcFull.setQueryData(qk.me(), { id: 'user-596' });
++      const rFull = render(
++        <QueryClientProvider client={qcFull}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-142']}>
++            <IssueSurfaceRoot mode="full" issueKey="KAN-142" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      const editDescBtn = await screen.findByRole('button', { name: 'Edit description' });
++      fireEvent.click(editDescBtn);
++      const fullDescArea = screen.getByTestId<HTMLTextAreaElement>('description-editor-raw');
++      fireEvent.dragOver(fullDescArea);
++      fireEvent.dragLeave(fullDescArea);
++      fireEvent.drop(fullDescArea, { dataTransfer: { files: [pdfFile] } });
++      const dismissErrBtn = await screen.findByRole('button', { name: 'Dismiss error' });
++      fireEvent.click(dismissErrBtn);
++      await waitFor(() => {
++        expect(screen.queryByTestId('desc-upload-error')).toBeNull();
++      });
++      rFull.unmount();
++
++      // Cover split-mode handleAssignToMe when project_key is missing, empty auth/me payload, and string/principal_id assignees
++      getSpy.mockImplementation((path: string) => {
++        if (path === '/api/v1/auth/me') {
++          return Promise.resolve({ principal_id: 'u-prin' });
++        }
++        return Promise.resolve({
++          ...validIssue,
++          project_key: undefined,
++          assignees: ['other-user', { principal: { handle: 'other' } }, { principal_id: 'u-prin' }],
++        });
++      });
++      const qcNoCache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const rNoCache = render(
++        <QueryClientProvider client={qcNoCache}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
++            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.getByTestId('split-assign-to-me-btn')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
++
++      getSpy.mockImplementation((path: string) => {
++        if (path === '/api/v1/auth/me') {
++          return Promise.resolve({});
++        }
++        return Promise.resolve({
++          ...validIssue,
++          project_key: undefined,
++          assignees: ['me'],
++        });
++      });
++      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
++      rNoCache.unmount();
++
++      // Cover full-mode without EDIT/ADMIN capabilities (hiding Edit description button)
++      getSpy.mockResolvedValue({
++        ...validIssue,
++        capabilities: ['VIEW'],
++        assignees: [],
++      });
++      const qcRo = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const rRo = render(
++        <QueryClientProvider client={qcRo}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-142']}>
++            <IssueSurfaceRoot mode="full" issueKey="KAN-142" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++      await screen.findByText('Detailed description of the auth hardening task.');
++      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
++      rRo.unmount();
++
++      addAssigneeSpy.mockRestore();
++      uploadSpy.mockRestore();
++      getSpy.mockRestore();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
+index 166a844e..7003ab91 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.tsx
+@@ -282,6 +282,8 @@ function IssueSurfaceContent({
+   const descRef = useRef<HTMLElement | null>(null);
+ 
+   const slots = useIssueSurfaceSlots();
++  const WorkpadSlot = slots.workpad;
++  const [isWorkpadOpen, setIsWorkpadOpen] = useState(false);
+ 
+   const [editingIssueKey, setEditingIssueKey] = useState<string | null>(null);
+   const isEditingDescription = editingIssueKey === issueKey;
+@@ -450,6 +452,30 @@ function IssueSurfaceContent({
+     staleTime: 30_000,
+   });
+ 
++  const { data: workpadData } = useQuery<IssueDetail['workpad']>({
++    queryKey: ['workpad', issueKey],
++    queryFn: async () => {
++      try {
++        const res = (await apiClient.get('/api/v1/issues/{issue_key}/workpad', {
++          params: { issue_key: issueKey },
++        })) as IssueDetail['workpad'];
++        if (!res || (res.revision === 0 && !res.body_markdown)) {
++          return null;
++        }
++        return res;
++      } catch {
++        return null;
++      }
++    },
++    enabled:
++      isWorkpadOpen &&
++      Boolean(issueKey) &&
++      Boolean(issue) &&
++      issue?.workpad === undefined &&
++      !WorkpadSlot,
++    staleTime: 30_000,
++  });
++
+   const { data: cachedMe } = useQuery<{ id?: string } | null>({
+     queryKey: qk.me(),
+     queryFn: () => Promise.resolve(null),
+@@ -694,7 +720,6 @@ function IssueSurfaceContent({
+   const DescriptionSlot = slots.description;
+   const RailSlot = slots.rail;
+   const ActivitySlot = slots.activity;
+-  const WorkpadSlot = slots.workpad;
+   const SubscribeSlot = slots.subscribe;
+   const LinkSlot = slots.link;
+   const OverflowSlot = slots.overflow;
+@@ -817,6 +842,41 @@ function IssueSurfaceContent({
+     }
+     const currentIssue: IssueDetail = issue;
+     const issueAttachments = getIssueAttachments(currentIssue, commentsData?.items);
++    const resolvedWorkpad =
++      currentIssue.workpad !== undefined ? currentIssue.workpad : (workpadData ?? null);
++
++    const renderWorkpadSection = (extraSectionClass = 'surface__section '): JSX.Element => (
++      <details
++        className={`${extraSectionClass}split-section`}
++        data-testid="split-section-workpad"
++        onToggle={(e) => { setIsWorkpadOpen(e.currentTarget.open); }}
++      >
++        <summary className="split-section-summary">🤖 Workpad</summary>
++        <div className="split-section-body" data-testid="surface-section-workpad">
++          {WorkpadSlot ? (
++            <WorkpadSlot issue={currentIssue} />
++          ) : (
++            <div className="workpad-container" data-testid="workpad-container">
++              {resolvedWorkpad ? (
++                <div className="workpad-content" data-testid="workpad-content">
++                  <SafeMarkdownPreview markdown={resolvedWorkpad.body_markdown || '*Empty workpad*'} />
++                  <div className="workpad-meta" data-testid="workpad-meta">
++                    <span>Revision {resolvedWorkpad.revision}</span>
++                    {resolvedWorkpad.updated_at && (
++                      <span> • {new Date(resolvedWorkpad.updated_at).toLocaleString()}</span>
++                    )}
++                  </div>
++                </div>
++              ) : (
++                <p className="split-empty-hint" data-testid="workpad-empty-hint">
++                  No agent workpad notes recorded for this issue.
++                </p>
++              )}
++            </div>
++          )}
++        </div>
++      </details>
++    );
+ 
+     const handleIssueUpdate = (updated: IssueDetail): void => {
+       queryClient.setQueryData<IssueDetail>(
+@@ -1509,32 +1569,7 @@ function IssueSurfaceContent({
+           </div>
+         )}
+         {ActivitySlot && <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />}
+-        <details className="surface__section split-section" data-testid="split-section-workpad">
+-          <summary className="split-section-summary">🤖 Workpad</summary>
+-          <div className="split-section-body" data-testid="surface-section-workpad">
+-            {WorkpadSlot ? (
+-              <WorkpadSlot issue={currentIssue} />
+-            ) : (
+-              <div className="workpad-container" data-testid="workpad-container">
+-                {currentIssue.workpad ? (
+-                  <div className="workpad-content" data-testid="workpad-content">
+-                    <SafeMarkdownPreview markdown={currentIssue.workpad.body_markdown || '*Empty workpad*'} />
+-                    <div className="workpad-meta" data-testid="workpad-meta">
+-                      <span>Revision {currentIssue.workpad.revision}</span>
+-                      {currentIssue.workpad.updated_at && (
+-                        <span> • {new Date(currentIssue.workpad.updated_at).toLocaleString()}</span>
+-                      )}
+-                    </div>
+-                  </div>
+-                ) : (
+-                  <p className="split-empty-hint" data-testid="workpad-empty-hint">
+-                    No agent workpad notes recorded for this issue.
+-                  </p>
+-                )}
+-              </div>
+-            )}
+-          </div>
+-        </details>
++        {renderWorkpadSection()}
+         <div
+           ref={issueReadSentinelRef}
+           className="kb-read-sentinel"
+@@ -2195,32 +2230,7 @@ function IssueSurfaceContent({
+                   </details>
+ 
+                   {/* Section 6: Workpad */}
+-                  <details className="split-section" data-testid="split-section-workpad">
+-                    <summary className="split-section-summary">🤖 Workpad</summary>
+-                    <div className="split-section-body" data-testid="surface-section-workpad">
+-                      {WorkpadSlot ? (
+-                        <WorkpadSlot issue={currentIssue} />
+-                      ) : (
+-                        <div className="workpad-container" data-testid="workpad-container">
+-                          {currentIssue.workpad ? (
+-                            <div className="workpad-content" data-testid="workpad-content">
+-                              <SafeMarkdownPreview markdown={currentIssue.workpad.body_markdown || '*Empty workpad*'} />
+-                              <div className="workpad-meta" data-testid="workpad-meta">
+-                                <span>Revision {currentIssue.workpad.revision}</span>
+-                                {currentIssue.workpad.updated_at && (
+-                                  <span> • {new Date(currentIssue.workpad.updated_at).toLocaleString()}</span>
+-                                )}
+-                              </div>
+-                            </div>
+-                          ) : (
+-                            <p className="split-empty-hint" data-testid="workpad-empty-hint">
+-                              No agent workpad notes recorded for this issue.
+-                            </p>
+-                          )}
+-                        </div>
+-                      )}
+-                    </div>
+-                  </details>
++                  {renderWorkpadSection('')}
+                   <div
+                     ref={issueReadSentinelRef}
+                     className="kb-read-sentinel"
+diff --git a/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx b/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
+index 608fcf45..d0e47b6b 100644
+--- a/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
++++ b/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
+@@ -191,9 +191,9 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
+             }}
+           >
+             <option value="quota_sipping_flash">
+-              Quota-Sipping Flash 3.8 / Haiku [Recommended / 4x Multiplier]
++              Gemini 4 Hydrogen / Haiku [Recommended / 2x Multiplier]
+             </option>
+-            <option value="hybrid">Balanced Hybrid (Sonnet / Argon + Flash / Haiku)</option>
++            <option value="hybrid">Balanced Hybrid (Sonnet / Carbon + Hydrogen / Haiku)</option>
+             <option value="unconstrained_max">
+               Unconstrained Sol MAX / Claude Ultra / Gemini Carbon
+             </option>
+diff --git a/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx b/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
+index bbdd1c9a..2968bf84 100644
+--- a/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
+@@ -134,7 +134,7 @@ describe('AgentOnboardingPromptCard component', () => {
+     const preview = screen.getByTestId('agent-onboarding-prompt-preview');
+     expect(preview.textContent).toContain('for project KAN-403');
+     expect(preview.textContent).toContain('Execution Mode (default: Swarm)');
+-    expect(preview.textContent).toContain('Model/Quota Strategy (default: Quota-Sipping Flash 3.8)');
++    expect(preview.textContent).toContain('Model/Quota Strategy (default: Gemini 4 Hydrogen)');
+     expect(preview.textContent).toContain('QA Rigor (default: Strict Forensic reality-checker)');
+ 
+     // Change Execution Mode
+diff --git a/kanban/web/src/features/settings/__tests__/agentOnboardingPrompt.test.ts b/kanban/web/src/features/settings/__tests__/agentOnboardingPrompt.test.ts
+index 430e495f..87443e77 100644
+--- a/kanban/web/src/features/settings/__tests__/agentOnboardingPrompt.test.ts
++++ b/kanban/web/src/features/settings/__tests__/agentOnboardingPrompt.test.ts
+@@ -10,7 +10,7 @@ describe('buildAgentOnboardingPrompt helper', () => {
+     expect(prompt).toBe(
+       "Read https://kanban.example.com/llms.txt, learn 👍kanban's ticket workflow, " +
+         'interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), ' +
+-        'Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
++        'Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
+         'and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - ' +
+         'do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) ' +
+         'unless I explicitly request global installation.',
+@@ -70,7 +70,7 @@ describe('buildAgentOnboardingPrompt helper', () => {
+       qaRigor: 'strict_forensic',
+     });
+     expect(prompt).toContain('Execution Mode (default: Swarm)');
+-    expect(prompt).toContain('Model/Quota Strategy (default: Quota-Sipping Flash 3.8)');
++    expect(prompt).toContain('Model/Quota Strategy (default: Gemini 4 Hydrogen)');
+     expect(prompt).toContain('QA Rigor (default: Strict Forensic reality-checker)');
+   });
+ 
+@@ -78,7 +78,7 @@ describe('buildAgentOnboardingPrompt helper', () => {
+     const p1 = buildAgentOnboardingPrompt({ executionMode: 'single_thread' });
+     expect(p1).toContain('Execution Mode (default: Single-Thread)');
+     expect(p1).toContain(
+-      'Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra)',
++      'Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra)',
+     );
+     expect(p1).toContain('QA Rigor (Standard or Strict Forensic)');
+ 
+diff --git a/kanban/web/src/features/settings/agentOnboardingPrompt.ts b/kanban/web/src/features/settings/agentOnboardingPrompt.ts
+index 901b5a60..64002fb6 100644
+--- a/kanban/web/src/features/settings/agentOnboardingPrompt.ts
++++ b/kanban/web/src/features/settings/agentOnboardingPrompt.ts
+@@ -41,7 +41,7 @@ export function buildAgentOnboardingPrompt(options: AgentOnboardingPromptOptions
+ 
+   const modelLabel =
+     options.modelStrategy === 'quota_sipping_flash'
+-      ? 'Quota-Sipping Flash 3.8'
++      ? 'Gemini 4 Hydrogen'
+       : options.modelStrategy === 'hybrid'
+         ? 'Hybrid'
+         : options.modelStrategy === 'unconstrained_max'
+@@ -60,13 +60,13 @@ export function buildAgentOnboardingPrompt(options: AgentOnboardingPromptOptions
+     const execDesc = execLabel ? `default: ${execLabel}` : 'Single-Thread, Teamwork, or Swarm';
+     const modelDesc = modelLabel
+       ? `default: ${modelLabel}`
+-      : 'Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra';
++      : 'Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra';
+     const qaDesc = qaLabel ? `default: ${qaLabel}` : 'Standard or Strict Forensic';
+     interviewClause = `interview me on Execution Mode (${execDesc}), Model/Quota Strategy (${modelDesc}), and QA Rigor (${qaDesc})`;
+   } else {
+     interviewClause =
+       'interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), ' +
+-      'Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
++      'Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
+       'and QA Rigor';
+   }
+ 

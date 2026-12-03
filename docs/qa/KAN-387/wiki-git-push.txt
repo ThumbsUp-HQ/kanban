@@ -1,0 +1,27 @@
+=== git -C thumbs-up-kanban.wiki status -sb ===
+## main...origin/main
+=== git -C thumbs-up-kanban.wiki log -1 ===
+commit 467e516868701ca75c029b94b692f159a4cb77fe
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Thu Dec 3 06:22:33 2026 -0500
+
+    docs(wiki): refresh all 185 error-free screenshots & Gemini 4 Hydrogen copy (KAN-387)
+
+ Multi-Provider-AI-Engine-and-Runners.md            |   4 ++--
+ images/01-first-boot-setup.png                     | Bin 45219 -> 52585 bytes
+ images/02-multi-card-login.png                     | Bin 26189 -> 62907 bytes
+ images/03-admin-auth-studio.png                    | Bin 97833 -> 142792 bytes
+ images/04-standalone-status-panel.png              | Bin 115248 -> 127870 bytes
+ images/05-workspace-home.png                       | Bin 75754 -> 116817 bytes
+ images/06-board-view.png                           | Bin 115600 -> 173880 bytes
+ images/07-list-table-calendar-timeline.png         | Bin 77726 -> 110260 bytes
+ images/08-quick-create-modal.png                   | Bin 173370 -> 233158 bytes
+ images/09-ticket-peek-drawer.png                   | Bin 178660 -> 208267 bytes
+ images/10-stickies-and-doc-promotion.png           | Bin 89308 -> 169907 bytes
+ images/11-docs-hierarchy-view.png                  | Bin 142421 -> 146613 bytes
+ images/12-editor-mermaid-and-sparkle.png           | Bin 148442 -> 131889 bytes
+ images/13-mcp-access-studio.png                    | Bin 138857 -> 164337 bytes
+=== git -C thumbs-up-kanban.wiki rev-parse HEAD ===
+467e516868701ca75c029b94b692f159a4cb77fe
+=== git -C thumbs-up-kanban.wiki ls-remote origin main ===
+467e516868701ca75c029b94b692f159a4cb77fe	refs/heads/main

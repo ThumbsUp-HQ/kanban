@@ -1,0 +1,164 @@
+=== 1. Pytest: Wiki Bundle Sync, Feature Parity & Scripts ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 51 items
+
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [  1%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [  3%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [  5%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [  7%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [  9%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 11%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 13%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [ 15%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_markdown_parity PASSED [ 17%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_tables_and_shipped_status PASSED [ 19%]
+kanban/tests/test_feature_comparison_parity.py::test_shipped_tickets_documented PASSED [ 21%]
+kanban/tests/test_feature_comparison_parity.py::test_mcp_tool_counts_and_architecture_delta_parity PASSED [ 23%]
+kanban/tests/test_feature_comparison_parity.py::test_codebase_metrics_parity PASSED [ 25%]
+kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronization PASSED [ 27%]
+kanban/tests/test_feature_comparison_parity.py::test_privacy_pledge_callout_present PASSED [ 29%]
+kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [ 31%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 33%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_permissions_field PASSED [ 35%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 37%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 39%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 41%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 43%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 45%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 47%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 49%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 50%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 52%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 54%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 56%]
+scripts/tests/test_ci_workflow.py::test_github_jobs_use_ubuntu_latest PASSED [ 58%]
+scripts/tests/test_ci_workflow.py::test_github_workflow_has_zero_dash_or_inferrence_dependencies PASSED [ 60%]
+scripts/tests/test_ci_workflow.py::test_github_permissions_are_read_only PASSED [ 62%]
+scripts/tests/test_ci_workflow.py::test_github_every_job_has_bounded_timeout PASSED [ 64%]
+scripts/tests/test_ci_workflow.py::test_github_concurrency_cancels_superseded_runs PASSED [ 66%]
+scripts/tests/test_ci_workflow.py::test_github_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 68%]
+scripts/tests/test_ci_workflow.py::test_github_docker_publish_is_non_blocking_without_secrets PASSED [ 70%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 72%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 74%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 76%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 78%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 82%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 84%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 86%]
+scripts/tests/test_sync_wiki_bundle.py::test_slugify_and_sanitize_dashes PASSED [ 88%]
+scripts/tests/test_sync_wiki_bundle.py::test_parse_sidebar_hierarchy_and_orphans PASSED [ 90%]
+scripts/tests/test_sync_wiki_bundle.py::test_extract_sections_and_summary_branches PASSED [ 92%]
+scripts/tests/test_sync_wiki_bundle.py::test_build_config_chapter_structure PASSED [ 94%]
+scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_images_and_load_chapters PASSED [ 96%]
+scripts/tests/test_sync_wiki_bundle.py::test_generate_manifest_ts_category_merging PASSED [ 98%]
+scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_end_to_end_and_cli_main PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                          Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------
+scripts/sync_wiki_bundle.py     174      5     50      3    96%   504-508, 713->716, 796
+-------------------------------------------------------------------------
+TOTAL                           174      5     50      3    96%
+============================= 51 passed in 11.58s ==============================
+
+=== 2. Vitest: AgentOnboarding & RunnerStudioPage (with v8 coverage) ===
+
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/settings/__tests__/agentOnboardingPrompt.test.ts (8 tests) 9ms
+ ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (22 tests) 483ms
+ ✓ src/features/admin-runners/__tests__/RunnerStudioPage.test.tsx (25 tests) 2940ms
+   ✓ RunnerStudioPage & Components (KANBA-219) (25)
+     ✓ MintEnrollmentTokenModal component (15)
+       ✓ resets copied state after 2 seconds 2150ms
+
+ Test Files  3 passed (3)
+      Tests  55 passed (55)
+   Start at  06:11:57
+   Duration  4.10s (tests 58%, environment 33%, import 6%, worker 2%, transform 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    99.17 |     100 |     100 |                   
+ admin-runners     |     100 |    97.61 |     100 |     100 |                   
+  ...tudioPage.tsx |     100 |    97.61 |     100 |     100 | 131               
+ settings          |     100 |      100 |     100 |     100 |                   
+  ...romptCard.tsx |     100 |      100 |     100 |     100 |                   
+  ...dingPrompt.ts |     100 |      100 |     100 |     100 |                   
+-------------------|---------|----------|---------|---------|-------------------
+
+=== 3. Vitest: IssueSurface.tsx (with v8 coverage) ===
+
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/drawer/useIssueSurfaceRoute.test.ts (18 tests) 104ms
+ ✓ src/features/drawer/__tests__/useIssueSurfaceRoute.test.ts (18 tests) 91ms
+ ✓ src/features/drawer/IssueHeader.test.tsx (16 tests) 799ms
+   ✓ IssueHeader (16)
+     ✓ renders collapse, full-screen toggle, priority, key, access pill and slots 303ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx (9 tests) 666ms
+ ✓ src/features/drawer/drawerCoverage.test.tsx (24 tests) 819ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx (10 tests) 542ms
+ ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (14 tests) 1707ms
+   ✓ IssueSurface split mode (KAN-52 Problem 3) (14)
+     ✓ split mode description editor formatting tools and quick-props state select work cleanly 468ms
+ ✓ src/app/browserQaCoverageBooster.test.tsx (12 tests) 2294ms
+   ✓ Browser QA Branch Coverage Booster (12)
+     ✓ routes.tsx views & WorkspaceHomeView branches (5)
+       ✓ covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode 680ms
+       ✓ covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory) 709ms
+       ✓ covers AdminDiagnosticsStudio all panels, probes, WS lifecycle, config filters, and IssueSurface placeholderData cache lookup 376ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 2355ms
+   ✓ Wave 4 Branch Booster (46)
+     ✓ AuthCardEditorDrawer branches (3)
+       ✓ submits valid OIDC card creation payload 411ms
+ ✓ src/features/drawer/IssueSurface.test.tsx (61 tests) 5241ms
+   ✓ IssueSurface (61)
+     ✓ Required Test Case 1: Positive / Zero-remount invariant (1)
+       ✓ maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch 324ms
+     ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
+       ✓ handles Reload Latest and Overwrite actions on conflict banner 309ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 445ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 353ms
+     ✓ getIssueAttachments helper and split-section-attachments (11)
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 504ms
+ ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 10358ms
+   ✓ Phase 5 Branch Coverage Booster (27)
+     ✓ 4. CreateWorkspaceModal (2)
+       ✓ covers modal open/close, validation, error shapes, and successful creation 424ms
+     ✓ 5. routes.tsx views & helpers (2)
+       ✓ renders static route views and DevStoryRoute branches 444ms
+     ✓ 7. AuthStudioPage & 8. AuthCardEditorDrawer (3)
+       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 1861ms
+       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 2119ms
+     ✓ 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi (9)
+       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1026ms
+       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 627ms
+       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 422ms
+       ✓ covers AuthStudioPage error branches and empty users list 443ms
+       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1402ms
+
+ Test Files  11 passed (11)
+      Tests  255 passed (255)
+   Start at  06:12:02
+   Duration  13.64s (tests 52%, environment 23%, import 17%, transform 7%, worker 2%)
+
+ % Coverage report from v8
+------------------|---------|----------|---------|---------|-------------------
+File              | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+------------------|---------|----------|---------|---------|-------------------
+All files         |   99.27 |    95.89 |   99.34 |   99.84 |                   
+ IssueSurface.tsx |   99.27 |    95.89 |   99.34 |   99.84 | 481               
+------------------|---------|----------|---------|---------|-------------------

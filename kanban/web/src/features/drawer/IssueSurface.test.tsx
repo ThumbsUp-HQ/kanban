@@ -2624,9 +2624,12 @@ describe('IssueSurface', () => {
       postSpy.mockRestore();
       unmount();
 
-      // Also test in drawer mode (proseBody branches) and when reset post rejects
+      // Also test in drawer mode (proseBody branches) and when reset post succeeds then rejects
       const getDrawerSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithBreaker);
-      const postDrawerSpy = vi.spyOn(apiClient, 'post').mockRejectedValueOnce(new Error('fail'));
+      const postDrawerSpy = vi
+        .spyOn(apiClient, 'post')
+        .mockResolvedValueOnce({ status: 'ok' })
+        .mockRejectedValueOnce(new Error('fail'));
       const drawerRender = render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71']}>
@@ -2642,7 +2645,11 @@ describe('IssueSurface', () => {
       expect(drawerBanner).toBeDefined();
       fireEvent.click(screen.getByTestId('rework-reset-btn'));
       await waitFor(() => {
-        expect(postDrawerSpy).toHaveBeenCalled();
+        expect(postDrawerSpy).toHaveBeenCalledTimes(1);
+      });
+      fireEvent.click(screen.getByTestId('rework-reset-btn'));
+      await waitFor(() => {
+        expect(postDrawerSpy).toHaveBeenCalledTimes(2);
       });
       getDrawerSpy.mockRestore();
       postDrawerSpy.mockRestore();
@@ -2738,6 +2745,89 @@ describe('IssueSurface', () => {
       getDrawerSpy.mockRestore();
     });
 
+    it('fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses', async () => {
+      const issueWithoutInlineWorkpad = {
+        ...validIssue,
+        key: 'KAN-74',
+        workpad: undefined,
+      };
+      const getSpy = vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+        if (path === '/api/v1/issues/{issue_key}/workpad') {
+          return Promise.resolve({
+            id: 'wp-74',
+            body_markdown: '### Remote Agent Workpad\n- Circuit breaker tripped',
+            revision: 4,
+            updated_at: '2026-12-03T10:00:00Z',
+          });
+        }
+        return Promise.resolve(issueWithoutInlineWorkpad);
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const r1 = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-74']}>
+            <IssueSurfaceRoot mode="full" issueKey="KAN-74" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const s1 = await screen.findByTestId('split-section-workpad');
+      const sum1 = s1.querySelector('summary');
+      expect(sum1).not.toBeNull();
+      if (sum1) fireEvent.click(sum1);
+      expect(await screen.findByText(/Remote Agent Workpad/i)).toBeDefined();
+      expect(screen.getByText(/Revision 4/i)).toBeDefined();
+      r1.unmount();
+
+      getSpy.mockImplementation((path: string) => {
+        if (path === '/api/v1/issues/{issue_key}/workpad') {
+          return Promise.resolve({ id: 'wp-75', body_markdown: '', revision: 0 });
+        }
+        return Promise.resolve({ ...validIssue, key: 'KAN-75', workpad: undefined });
+      });
+      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const r2 = render(
+        <QueryClientProvider client={qc2}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-75']}>
+            <IssueSurfaceRoot mode="full" issueKey="KAN-75" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const s2 = await screen.findByTestId('split-section-workpad');
+      const sum2 = s2.querySelector('summary');
+      expect(sum2).not.toBeNull();
+      if (sum2) fireEvent.click(sum2);
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith('/api/v1/issues/{issue_key}/workpad', expect.anything());
+      });
+      expect(await screen.findByTestId('workpad-empty-hint')).toBeDefined();
+      r2.unmount();
+
+      getSpy.mockImplementation((path: string) => {
+        if (path === '/api/v1/issues/{issue_key}/workpad') {
+          return Promise.reject(new Error('workpad fetch failed'));
+        }
+        return Promise.resolve({ ...validIssue, key: 'KAN-76', workpad: undefined });
+      });
+      const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const r3 = render(
+        <QueryClientProvider client={qc3}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-76']}>
+            <IssueSurfaceRoot mode="full" issueKey="KAN-76" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const s3 = await screen.findByTestId('split-section-workpad');
+      const sum3 = s3.querySelector('summary');
+      expect(sum3).not.toBeNull();
+      if (sum3) fireEvent.click(sum3);
+      await waitFor(() => {
+        expect(screen.getByTestId('workpad-empty-hint')).toBeDefined();
+      });
+      r3.unmount();
+      getSpy.mockRestore();
+    });
+
     it('KAN-561: classifies .svg as image/svg+xml, renders inline MediaViewport, and handles description drop/error', async () => {
       const issueWithSvg: IssueDetail = {
         ...validIssue,
@@ -2809,6 +2899,271 @@ describe('IssueSurface', () => {
       expect(screen.queryByTestId('desc-upload-error')).toBeNull();
 
       unmount();
+      uploadSpy.mockRestore();
+      getSpy.mockRestore();
+    });
+
+    it('covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks', async () => {
+      const edgeIssue = {
+        ...validIssue,
+        id: '01932e6b-0000-7000-8000-000000000599',
+        attachments: [
+          {},
+          { id: 'att_abc', original_filename: 'file.bin', content_type: 'application/octet-stream', byte_size: 12 },
+        ],
+        description_markdown:
+          'Links: [spec.pdf](attachment://att_pdf1) ![](attachment://att_anon) [bare](attachment://att_) [dup](attachment://att_pdf1)',
+        comments: [
+          'Inline string comment with ![str_img.png](attachment://att_cstr)',
+          { body_markdown: 'Comment doc: [notes.svg](attachment://att_csvg)' },
+          { body: 'Alt comment ![pic.png](attachment://att_png2)' },
+        ],
+      } as unknown as IssueDetail;
+      const parsedAtts = getIssueAttachments(edgeIssue);
+      expect(parsedAtts.some((a) => a.contentType === 'application/pdf')).toBe(true);
+      expect(parsedAtts.some((a) => a.contentType === 'image/svg+xml')).toBe(true);
+      expect(parsedAtts.some((a) => a.filename === 'attachment')).toBe(true);
+
+      const getSpy = vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+        if (path === '/api/v1/auth/me') {
+          return Promise.reject(new Error('me failed'));
+        }
+        return Promise.resolve({
+          ...validIssue,
+          id: '01932e6b-0000-7000-8000-000000000598',
+          assignees: [],
+        });
+      });
+      const uploadSpy = vi
+        .spyOn(autoConvertPasteMod, 'defaultUploadAttachment')
+        .mockResolvedValueOnce({ markdownUri: '', id: 'att_pdf_raw' })
+        .mockResolvedValueOnce({ markdownUri: 'attachment://att_svg_paste', id: 'att_svg_paste' })
+        .mockRejectedValueOnce(new Error('plain error'));
+      const addAssigneeSpy = vi
+        .spyOn(railApi, 'addAssignee')
+        .mockResolvedValueOnce({} as unknown as railApi.AssigneeItem)
+        .mockRejectedValueOnce(new ApiProblem(409, { code: 'CONFLICT', detail: 'Already locked' }))
+        .mockRejectedValueOnce(Object.assign(new Error('Service down'), { status: 503 }))
+        .mockRejectedValueOnce('raw failure');
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData<IssueItem[]>(['issues', 'KAN'], [
+        {
+          id: '01932e6b-0000-7000-8000-000000000598',
+          key: 'KAN-142',
+          summary: 'S',
+          state: { id: 's1', name: 'Todo', group: 'unstarted', emoji: '', color_hex: '#000' },
+          priority: { slug: 'high', label: 'High', emoji: '' },
+          assignees: [],
+        },
+      ]);
+
+      const { unmount } = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('split-assign-to-me-btn')).toBeDefined();
+      });
+
+      // Trigger handleAssignToMe fallback path (auth/me fails, addAssignee returns {}) + double Share click
+      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
+      await waitFor(() => {
+        expect(addAssigneeSpy).toHaveBeenCalledTimes(1);
+      });
+      const copyShareBtn = screen.getByRole('button', { name: /Share|Copy link/i });
+      fireEvent.click(copyShareBtn);
+      fireEvent.click(copyShareBtn);
+
+      // Test alreadyAssigned string branch & ApiProblem without detail
+      const qcAlt = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      getSpy.mockResolvedValueOnce({
+        ...validIssue,
+        id: '01932e6b-0000-7000-8000-000000000596',
+        assignees: ['me'],
+      });
+      const rAlt = render(
+        <QueryClientProvider client={qcAlt}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getAllByTestId('split-assign-to-me-btn').length).toBeGreaterThan(1);
+      });
+      fireEvent.click(screen.getAllByTestId('split-assign-to-me-btn')[1] ?? screen.getByTestId('split-assign-to-me-btn'));
+      rAlt.unmount();
+
+      // Enter edit mode to test drop empty, unsupported file, PDF file, pasted SVG XML, dragLeave, and plain Error
+      fireEvent.click(screen.getByTestId('split-edit-btn'));
+      const descArea = screen.getByTestId<HTMLTextAreaElement>('description-editor-raw');
+      fireEvent.dragOver(descArea);
+      fireEvent.dragLeave(descArea);
+      fireEvent.drop(descArea, { dataTransfer: { files: [] } });
+      const txtFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+      fireEvent.drop(descArea, { dataTransfer: { files: [txtFile] } });
+      const pdfFile = new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' });
+      fireEvent.drop(descArea, { dataTransfer: { files: [pdfFile] } });
+      await waitFor(() => {
+        expect(descArea.value).toContain('[report.pdf](attachment://att_pdf_raw)');
+      });
+
+      // Standalone SVG XML text paste
+      fireEvent.paste(descArea, {
+        clipboardData: {
+          files: [],
+          getData: (fmt: string) =>
+            fmt === 'text/plain' ? '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>' : '',
+        },
+      });
+      await waitFor(() => {
+        expect(descArea.value).toContain('![pasted-diagram.svg](attachment://att_svg_paste)');
+      });
+
+      // Non-ApiProblem upload rejection
+      fireEvent.drop(descArea, { dataTransfer: { files: [pdfFile] } });
+      expect(await screen.findByText('Attachment upload failed')).toBeDefined();
+
+      // Exercise safeCopyToClipboard failure + double-click timers on Share & Copy Branch
+      const clipSpy = vi
+        .spyOn(clipboardUtils, 'copyToClipboard')
+        .mockRejectedValueOnce(new Error('copy blocked'))
+        .mockResolvedValue(true);
+      const branchBtn = screen.getByTestId('split-git-branch-copy');
+      fireEvent.click(branchBtn);
+      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(1); });
+      fireEvent.click(branchBtn);
+      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(2); });
+
+      fireEvent.click(screen.getByTestId('split-share-btn'));
+      fireEvent.click(screen.getByTestId('share-export-copy-link'));
+      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(3); });
+      fireEvent.click(screen.getByTestId('split-share-btn'));
+      fireEvent.click(screen.getByTestId('share-export-copy-link'));
+      await waitFor(() => { expect(clipSpy).toHaveBeenCalledTimes(4); });
+      clipSpy.mockRestore();
+
+      // Trigger assign-to-me error branches (ApiProblem, plain object, non-Error string)
+      unmount();
+
+      getSpy.mockResolvedValue({
+        ...validIssue,
+        id: '01932e6b-0000-7000-8000-000000000597',
+        assignees: [],
+      });
+      const qcErr = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const rErr = render(
+        <QueryClientProvider client={qcErr}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('split-assign-to-me-btn')).toBeDefined();
+      });
+      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
+      expect(await screen.findByText(/Already locked/i)).toBeDefined();
+      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
+      expect(await screen.findByText(/Service down/i)).toBeDefined();
+      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
+      expect(await screen.findByText(/Failed to assign issue/i)).toBeDefined();
+
+      rErr.unmount();
+
+      // Cover full-mode descUploadError Dismiss button branch & missing project_key + empty issues cache
+      uploadSpy.mockRejectedValueOnce(new Error('full mode upload error'));
+      addAssigneeSpy.mockResolvedValueOnce({} as unknown as railApi.AssigneeItem);
+      getSpy.mockResolvedValue({
+        ...validIssue,
+        project_key: undefined,
+        capabilities: ['VIEW', 'EDIT'],
+        id: '01932e6b-0000-7000-8000-000000000596',
+        assignees: [],
+      });
+      const qcFull = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qcFull.setQueryData(qk.me(), { id: 'user-596' });
+      const rFull = render(
+        <QueryClientProvider client={qcFull}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-142']}>
+            <IssueSurfaceRoot mode="full" issueKey="KAN-142" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const editDescBtn = await screen.findByRole('button', { name: 'Edit description' });
+      fireEvent.click(editDescBtn);
+      const fullDescArea = screen.getByTestId<HTMLTextAreaElement>('description-editor-raw');
+      fireEvent.dragOver(fullDescArea);
+      fireEvent.dragLeave(fullDescArea);
+      fireEvent.drop(fullDescArea, { dataTransfer: { files: [pdfFile] } });
+      const dismissErrBtn = await screen.findByRole('button', { name: 'Dismiss error' });
+      fireEvent.click(dismissErrBtn);
+      await waitFor(() => {
+        expect(screen.queryByTestId('desc-upload-error')).toBeNull();
+      });
+      rFull.unmount();
+
+      // Cover split-mode handleAssignToMe when project_key is missing, empty auth/me payload, and string/principal_id assignees
+      getSpy.mockImplementation((path: string) => {
+        if (path === '/api/v1/auth/me') {
+          return Promise.resolve({ principal_id: 'u-prin' });
+        }
+        return Promise.resolve({
+          ...validIssue,
+          project_key: undefined,
+          assignees: ['other-user', { principal: { handle: 'other' } }, { principal_id: 'u-prin' }],
+        });
+      });
+      const qcNoCache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const rNoCache = render(
+        <QueryClientProvider client={qcNoCache}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('split-assign-to-me-btn')).toBeDefined();
+      });
+      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
+
+      getSpy.mockImplementation((path: string) => {
+        if (path === '/api/v1/auth/me') {
+          return Promise.resolve({});
+        }
+        return Promise.resolve({
+          ...validIssue,
+          project_key: undefined,
+          assignees: ['me'],
+        });
+      });
+      fireEvent.click(screen.getByTestId('split-assign-to-me-btn'));
+      rNoCache.unmount();
+
+      // Cover full-mode without EDIT/ADMIN capabilities (hiding Edit description button)
+      getSpy.mockResolvedValue({
+        ...validIssue,
+        capabilities: ['VIEW'],
+        assignees: [],
+      });
+      const qcRo = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const rRo = render(
+        <QueryClientProvider client={qcRo}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-142']}>
+            <IssueSurfaceRoot mode="full" issueKey="KAN-142" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByText('Detailed description of the auth hardening task.');
+      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
+      rRo.unmount();
+
+      addAssigneeSpy.mockRestore();
       uploadSpy.mockRestore();
       getSpy.mockRestore();
     });

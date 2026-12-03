@@ -41,7 +41,7 @@ export function buildAgentOnboardingPrompt(options: AgentOnboardingPromptOptions
 
   const modelLabel =
     options.modelStrategy === 'quota_sipping_flash'
-      ? 'Quota-Sipping Flash 3.8'
+      ? 'Gemini 4 Hydrogen'
       : options.modelStrategy === 'hybrid'
         ? 'Hybrid'
         : options.modelStrategy === 'unconstrained_max'
@@ -60,13 +60,13 @@ export function buildAgentOnboardingPrompt(options: AgentOnboardingPromptOptions
     const execDesc = execLabel ? `default: ${execLabel}` : 'Single-Thread, Teamwork, or Swarm';
     const modelDesc = modelLabel
       ? `default: ${modelLabel}`
-      : 'Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra';
+      : 'Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra';
     const qaDesc = qaLabel ? `default: ${qaLabel}` : 'Standard or Strict Forensic';
     interviewClause = `interview me on Execution Mode (${execDesc}), Model/Quota Strategy (${modelDesc}), and QA Rigor (${qaDesc})`;
   } else {
     interviewClause =
       'interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), ' +
-      'Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
+      'Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
       'and QA Rigor';
   }
 

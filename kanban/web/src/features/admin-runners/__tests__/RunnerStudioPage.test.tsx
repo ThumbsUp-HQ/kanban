@@ -179,7 +179,9 @@ describe('RunnerStudioPage & Components (KANBA-219)', () => {
       // Open revocation modal and cancel
       fireEvent.click(screen.getByTestId('revoke-runner-btn-runner-1'));
       expect(screen.getByTestId('revoke-runner-modal')).toBeDefined();
-      expect(screen.getByText(/Immediate Disconnect/)).toBeDefined();
+      expect(screen.getByTestId('revoke-runner-modal').textContent).toContain(
+        'Immediate Disconnect (AAL2 Required) Revocation',
+      );
 
       fireEvent.click(screen.getByTestId('cancel-revoke-btn'));
       expect(screen.queryByTestId('revoke-runner-modal')).toBeNull();

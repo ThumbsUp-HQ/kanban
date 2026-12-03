@@ -191,9 +191,9 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
             }}
           >
             <option value="quota_sipping_flash">
-              Quota-Sipping Flash 3.8 / Haiku [Recommended / 4x Multiplier]
+              Gemini 4 Hydrogen / Haiku [Recommended / 2x Multiplier]
             </option>
-            <option value="hybrid">Balanced Hybrid (Sonnet / Argon + Flash / Haiku)</option>
+            <option value="hybrid">Balanced Hybrid (Sonnet / Carbon + Hydrogen / Haiku)</option>
             <option value="unconstrained_max">
               Unconstrained Sol MAX / Claude Ultra / Gemini Carbon
             </option>

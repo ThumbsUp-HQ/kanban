@@ -15,8 +15,8 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
 
 [Quick Start (60s)](#quick-start-in-60-seconds) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
 
-![👍kanban 2D swimlane board showing State columns, Priority lanes, filter chips, and a pending async agent gate on KAN-145](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
-*2D swimlane board (`State` x `Priority`) with active filter chips and a non-blocking `⏳🤖` agent transition gate on `KAN-145`.*
+![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
+*2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
 
 ---
 
@@ -152,9 +152,9 @@ Every Kanban board looks identical until you inspect who controls the auth cards
 - **Hierarchical `ltree` Docs & Smart Sticky Promotion:** Draft fast notes on 6-color Project Stickies; when complexity grows, click `Promote to Doc` (`💡📄`) to synthesize structured Markdown and copy `resource_acl_entries` verbatim into `ltree` Docs with `PageVersion` history.
 - **Unified Cross-Entity Object Graph (Universal Object Graph) & 6-Class Link Auditor:** All 9 entity kinds (`ObjectKind`) and 13 typed cross-entity links (`object_links`, `ON DELETE RESTRICT`) are continuously audited for missing targets, cross-workspace leakage, disallowed kind pairs, self-links, and unauthorized targets.
 
-| Fullscreen Issue View & Custom Fields | 6-Color Project Stickies Canvas | `ltree` Docs & Rendered Mermaid |
+| Fullscreen Issue View & Custom Fields | AI Sticky-to-Doc Smart Promotion | `ltree` Docs & Rendered Mermaid |
 | :---: | :---: | :---: |
-| ![Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Workspace Stickies showing 6-color cards, access pills, and Promoted to Doc stub](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) | ![Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail](kanban/web/public/docs-images/11-docs-hierarchy-view.png) |
+| ![Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![AI Sticky-to-Doc smart promotion preview modal with ACL provenance summary](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) | ![Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail](kanban/web/public/docs-images/11-docs-hierarchy-view.png) |
 
 ---
 

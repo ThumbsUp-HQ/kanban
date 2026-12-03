@@ -282,6 +282,8 @@ function IssueSurfaceContent({
   const descRef = useRef<HTMLElement | null>(null);
 
   const slots = useIssueSurfaceSlots();
+  const WorkpadSlot = slots.workpad;
+  const [isWorkpadOpen, setIsWorkpadOpen] = useState(false);
 
   const [editingIssueKey, setEditingIssueKey] = useState<string | null>(null);
   const isEditingDescription = editingIssueKey === issueKey;
@@ -447,6 +449,30 @@ function IssueSurfaceContent({
     queryKey: ['comments', issueKey],
     queryFn: () => fetchComments(issueKey),
     enabled: Boolean(issueKey),
+    staleTime: 30_000,
+  });
+
+  const { data: workpadData } = useQuery<IssueDetail['workpad']>({
+    queryKey: ['workpad', issueKey],
+    queryFn: async () => {
+      try {
+        const res = (await apiClient.get('/api/v1/issues/{issue_key}/workpad', {
+          params: { issue_key: issueKey },
+        })) as IssueDetail['workpad'];
+        if (!res || (res.revision === 0 && !res.body_markdown)) {
+          return null;
+        }
+        return res;
+      } catch {
+        return null;
+      }
+    },
+    enabled:
+      isWorkpadOpen &&
+      Boolean(issueKey) &&
+      Boolean(issue) &&
+      issue?.workpad === undefined &&
+      !WorkpadSlot,
     staleTime: 30_000,
   });
 
@@ -694,7 +720,6 @@ function IssueSurfaceContent({
   const DescriptionSlot = slots.description;
   const RailSlot = slots.rail;
   const ActivitySlot = slots.activity;
-  const WorkpadSlot = slots.workpad;
   const SubscribeSlot = slots.subscribe;
   const LinkSlot = slots.link;
   const OverflowSlot = slots.overflow;
@@ -817,6 +842,41 @@ function IssueSurfaceContent({
     }
     const currentIssue: IssueDetail = issue;
     const issueAttachments = getIssueAttachments(currentIssue, commentsData?.items);
+    const resolvedWorkpad =
+      currentIssue.workpad !== undefined ? currentIssue.workpad : (workpadData ?? null);
+
+    const renderWorkpadSection = (extraSectionClass = 'surface__section '): JSX.Element => (
+      <details
+        className={`${extraSectionClass}split-section`}
+        data-testid="split-section-workpad"
+        onToggle={(e) => { setIsWorkpadOpen(e.currentTarget.open); }}
+      >
+        <summary className="split-section-summary">🤖 Workpad</summary>
+        <div className="split-section-body" data-testid="surface-section-workpad">
+          {WorkpadSlot ? (
+            <WorkpadSlot issue={currentIssue} />
+          ) : (
+            <div className="workpad-container" data-testid="workpad-container">
+              {resolvedWorkpad ? (
+                <div className="workpad-content" data-testid="workpad-content">
+                  <SafeMarkdownPreview markdown={resolvedWorkpad.body_markdown || '*Empty workpad*'} />
+                  <div className="workpad-meta" data-testid="workpad-meta">
+                    <span>Revision {resolvedWorkpad.revision}</span>
+                    {resolvedWorkpad.updated_at && (
+                      <span> • {new Date(resolvedWorkpad.updated_at).toLocaleString()}</span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="split-empty-hint" data-testid="workpad-empty-hint">
+                  No agent workpad notes recorded for this issue.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      </details>
+    );
 
     const handleIssueUpdate = (updated: IssueDetail): void => {
       queryClient.setQueryData<IssueDetail>(
@@ -1509,32 +1569,7 @@ function IssueSurfaceContent({
           </div>
         )}
         {ActivitySlot && <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />}
-        <details className="surface__section split-section" data-testid="split-section-workpad">
-          <summary className="split-section-summary">🤖 Workpad</summary>
-          <div className="split-section-body" data-testid="surface-section-workpad">
-            {WorkpadSlot ? (
-              <WorkpadSlot issue={currentIssue} />
-            ) : (
-              <div className="workpad-container" data-testid="workpad-container">
-                {currentIssue.workpad ? (
-                  <div className="workpad-content" data-testid="workpad-content">
-                    <SafeMarkdownPreview markdown={currentIssue.workpad.body_markdown || '*Empty workpad*'} />
-                    <div className="workpad-meta" data-testid="workpad-meta">
-                      <span>Revision {currentIssue.workpad.revision}</span>
-                      {currentIssue.workpad.updated_at && (
-                        <span> • {new Date(currentIssue.workpad.updated_at).toLocaleString()}</span>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="split-empty-hint" data-testid="workpad-empty-hint">
-                    No agent workpad notes recorded for this issue.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </details>
+        {renderWorkpadSection()}
         <div
           ref={issueReadSentinelRef}
           className="kb-read-sentinel"
@@ -2195,32 +2230,7 @@ function IssueSurfaceContent({
                   </details>
 
                   {/* Section 6: Workpad */}
-                  <details className="split-section" data-testid="split-section-workpad">
-                    <summary className="split-section-summary">🤖 Workpad</summary>
-                    <div className="split-section-body" data-testid="surface-section-workpad">
-                      {WorkpadSlot ? (
-                        <WorkpadSlot issue={currentIssue} />
-                      ) : (
-                        <div className="workpad-container" data-testid="workpad-container">
-                          {currentIssue.workpad ? (
-                            <div className="workpad-content" data-testid="workpad-content">
-                              <SafeMarkdownPreview markdown={currentIssue.workpad.body_markdown || '*Empty workpad*'} />
-                              <div className="workpad-meta" data-testid="workpad-meta">
-                                <span>Revision {currentIssue.workpad.revision}</span>
-                                {currentIssue.workpad.updated_at && (
-                                  <span> • {new Date(currentIssue.workpad.updated_at).toLocaleString()}</span>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="split-empty-hint" data-testid="workpad-empty-hint">
-                              No agent workpad notes recorded for this issue.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </details>
+                  {renderWorkpadSection('')}
                   <div
                     ref={issueReadSentinelRef}
                     className="kb-read-sentinel"

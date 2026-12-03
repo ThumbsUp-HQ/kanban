@@ -1,0 +1,2356 @@
+{
+  "total": 185,
+  "hashes": {
+    "01-first-boot-setup.png": "efa1c93d6744cc57083587ce3229eb38bee89c422ff8de3a5fba75e845e6d23e",
+    "02-multi-card-login.png": "2e4cb45e10dbb4396455d0644fcbb42f252dc7e062669439676a1ad07fd571ba",
+    "03-admin-auth-studio.png": "561a33e1fedbe705344d2038c33299d8f16921346d8e667045c3bdf9eeb77908",
+    "04-standalone-status-panel.png": "515df6abaefef5a504f0f98d2bd306baeae82a7d54f5b09efb508f3edb722b2e",
+    "05-workspace-home.png": "4f9133b8be6a48fef9af48b8fb8f62e3e62647100ac276d798f0ad095d1ae2a8",
+    "06-board-view.png": "594a51d2829153c0e77d2432de80d2a05e8ed2103a238d1a42c5b2be217cfee8",
+    "07-list-table-calendar-timeline.png": "190001bc6d88c6f26403974e36a082ea7e8545dc72f333a86c7d98fa8559b7e9",
+    "08-quick-create-modal.png": "243d7c535d2f6202d492ef7fa7da475ca209e6ffa64a00420e51e12159221d43",
+    "09-ticket-peek-drawer.png": "fcafc433cb2e0923353dbdbc58c91a92c4b1ce691a6c57107556204c578d849d",
+    "10-stickies-and-doc-promotion.png": "1f6be78b061f7287bf14715ef5e9c303ce59c54ce8c1cd2012130af21949f562",
+    "11-docs-hierarchy-view.png": "84ecba73a8d8bd4603e8f6c0be4660dfa567aeb8d54714862ae8d0aa81b59dd8",
+    "12-editor-mermaid-and-sparkle.png": "bc7762a9a587dcc2aaa68f538a4da6a604e3ec8efe4c53bc47cbed7add9a1d00",
+    "13-mcp-access-studio.png": "d8e5d6cb4dc30d3d5ea87fa7887a9588fdd98df20a65a2666fb4fe80d4d79b25",
+    "14-custom-fields-studio.png": "b9d96bda9f05b88942bd86563859c300ed8687c9f970bab43291aa45d6b8e8bc",
+    "15-workflow-transition-studio.png": "dd76e35b866f3db467df424870721ce93d1d1c72e29c81091532ad61c64f47cd",
+    "16-async-agent-gate-states.png": "c74640e92ef3cb5a695c37b696c789351738854df7de51321d6033f67b2e1188",
+    "17-access-visibility-inspector.png": "87169b286d033c053779d4bae790aee870d099792155e2a54e9cce1deba07e8a",
+    "18-agent-kill-switch.png": "4b11b80b121f159bb3756e0cbb86974ee6d54e525212fe5b3d6b6a19cdefa778",
+    "19-link-graph-popover.png": "9f59ec297c115daaf0709beb15a5bcd2d00df28f898511e6b6060b2c29790e09",
+    "20-delete-blast-radius.png": "0114b5f066f7164a8b4b038bea5b316f65c4a50c7b5820081fbac3005ee93ba4",
+    "21-mcp-lod-tiers-studio.png": "bc4a7efc76ef321a50599b2bdfb16b67e3588018543053bb5b7fd1d438617975",
+    "22-dark-theme-board.png": "54c81d08b967b7a12f5cb6face7d3a837b4edaac2fe15851bf20efb40e3562bf",
+    "23-command-palette.png": "f03a6b1647d488592593ae56a5cd8076a1b9c6a6b59899251d71893c794611cd",
+    "24-cycles-sprints.png": "87a94620edddc7927a9db0e1187b00ba322a8ed4d0b0733b09469965bbdb10e5",
+    "25-modules-milestones.png": "43d067e325bd18e01d642ae83fc6b61e31abdbdfb990d7d29a1d0fe8bda991d6",
+    "26-system-settings.png": "515df6abaefef5a504f0f98d2bd306baeae82a7d54f5b09efb508f3edb722b2e",
+    "27-standalone-compose-export.png": "30ade4bca10265356338ba4b7f27bc1e527a2d03e05faeb6a70b847236144115",
+    "28-activity-stream-audit.png": "257b4b075618395a35fd22ea1a9a5999678bcf7df6e509006bf110a0d6aaafc2",
+    "29-filter-and-2d-swimlanes.png": "5f92f5032c10e12df616d16efb46649a6831c243a85a1e5bbc204ac9ee177c7a",
+    "30-responsive-tablet-layout.png": "eb8b1f3d003ac5f7fe3a34061cbf6e69cf2bde0fa7e3340b47b625db16a82ddf",
+    "31-mermaid-rendered-ticket.png": "bc7762a9a587dcc2aaa68f538a4da6a604e3ec8efe4c53bc47cbed7add9a1d00",
+    "32-docs-three-pane-editor.png": "84ecba73a8d8bd4603e8f6c0be4660dfa567aeb8d54714862ae8d0aa81b59dd8",
+    "33-stickies-palette-grid.png": "1f6be78b061f7287bf14715ef5e9c303ce59c54ce8c1cd2012130af21949f562",
+    "34-mfa-recovery-codes.png": "390580dedf0f578ffc40f987a5fea0a796cec0d2354ce3f02e95aa8f545a83cc",
+    "35-board-pending-gate.png": "177430b83b9afab8c566147dfe0fda19f36172dfa9e5331b53d63c384020bb25",
+    "36-rail-custom-fields.png": "564331bc22d8aa65cb34ac5c9eac660e7638d48dc7f1a6b26124212e1c76ea55",
+    "37-table-inline-editing.png": "4f7a9b6d8049e0e63b84e5ff1f88c01730473863ab2f1bdaa01de3ec0b981d90",
+    "38-timeline-blocks-arrows.png": "697ac3860a389bd6df2bba129849125ee539162721f8dbb89b7d034494fc51d9",
+    "39-fullscreen-issue-view.png": "6373de08aa12e0f08297dc4171eaaec7dbcf857cd2003ef499622fb1d8aaea35",
+    "40-ai-sticky-doc-promotion-modal.png": "d6554d14aada778f5e4bba986cb7f3df1337db47594cc3be9be5498f6386ca8e",
+    "41-docs-pageversion-diff-restore.png": "0dc289b258a85b6a91407aa8c41296ddfe76d7f8426bb8ca1d646ea9b3ea00b8",
+    "42-admin-oauth-governance.png": "b918daf1bddf6757527cf5465773d7effaf001ead75e1ccf79285911a4d0f0fe",
+    "43-admin-ai-studio-providers.png": "afaacdcd89e9f95377d7589286bfdb03930b3e89413ab221a049399e16a65270",
+    "44-admin-agent-definitions.png": "de80013f1a1f4693b150576d1c6cd4d2a982fd47bbb75fa89cb9339afb17fc3a",
+    "45-admin-runner-studio.png": "fd100d833a779d4780c73b03e73ac801a6f9de2948bdcc66999a18df5c7a5365",
+    "46-admin-link-auditor.png": "e2dd2e57987eb35ad7951b9aac8025c6d8a111d25cff9f2f94c8eaf356a75ebe",
+    "47-admin-link-auditor-inspect-drawer.png": "1ddf7613b54fa1c58b7a81c2664059292113fc47479f5cdea3292dd4b1481e8a",
+    "48-admin-link-auditor-purge-modal.png": "cf648339328b0d702843789defd9aeb0757cabb1394e1f287029fa96cdf073bb",
+    "49-admin-plane-import-studio.png": "72e6d507e09c39ceff6c2ab331b30bf608b1e5fdc27ebf965534666102a32507",
+    "50-workflow-studio-dry-run-drawer.png": "79909c0b422b4544959ce1bf943f75f2fa8ae640ccd70bc180356c3f087e9a3f",
+    "51-workflow-bind-git-repo-modal.png": "786aa329b0015dd8556d8903235a69992afdb794c5abfb3843b42a2725454f6d",
+    "52-custom-fields-dual-control.png": "351fd627d6304d44047f6b1574f1440684e6b229ac62a28b8f104fa4cc96caad",
+    "53-custom-fields-test-execute.png": "1655641ef182b1f9b026db41ed2301f174af0fd0aaa91ff5d06b69dbab25cab7",
+    "54-project-settings-studio.png": "405e24e72ea669393a094f8bd0efe5c9ebf39b61ea7917c465f3c75bdb596c03",
+    "55-project-workflow-states-wip.png": "103e1d1f67832e7c90b165d63ea526056ed9e3f38a1b8fba2b653a8a70b92079",
+    "56-project-members-access-acl.png": "8b5bc6184b21e6555f5004cf360c67c8384b546abcda0b83e0636204b14df501",
+    "57-standalone-backup-restore-modal.png": "687a37a33c129116f0170c0196c505df74f1b9ca9d304b1d20c30bf839c9c84d",
+    "58-mcp-client-snippets-mint.png": "a21097dd6558bb28c0f4c9850498ec536779bf0a90fa986826edcbc0b62a458d",
+    "59-mcp-scope-badge.png": "07a28d0edbfe7aa8464a80b6ff9a42403452dd58801b4cf41a1976e45dd85028",
+    "60-agent-validation-modal.png": "728b85db86f63895fb1cef4b9b155410fc0861cd4436c09f278a32d6741c71ac",
+    "61-runner-mint-token-modal.png": "f21e8d4fe5bc864684f4ed3ed9c833ff69d13f9fd931e8be01a0b8cccb82628a",
+    "62-ai-provider-gemini-top-key-probe.png": "765c62f669744f84fb3b73f1db28ad1b190524b76316340d4bb6122e6c47dbcd",
+    "63-ai-provider-ollama-probed-models.png": "765c62f669744f84fb3b73f1db28ad1b190524b76316340d4bb6122e6c47dbcd",
+    "64-agent-qa-done-definition.png": "4b11b80b121f159bb3756e0cbb86974ee6d54e525212fe5b3d6b6a19cdefa778",
+    "65-workflow-attach-qa-done-gate.png": "44f57f4292cb53b9d54a48540cfc6ac8965ec9ee76b0efeabd0b717322c441ec",
+    "66-qa-gate-positive-approved-done.png": "64701f16cb2bbf3c651eb9898c6271b66a9db4ebf9e623cb5e2392680709093d",
+    "67-qa-gate-negative-saturn-ice-cream-vetoed.png": "3504267283779ab9a753dda69ab1bdc66036f241a2b59656a3aff6fad165413d",
+    "68-admin-browser-qa.png": "515df6abaefef5a504f0f98d2bd306baeae82a7d54f5b09efb508f3edb722b2e",
+    "69-standard-user-negative-rbac.png": "581da8bc883778179cc0a33d4554f5a0202f5cf11805854b04d46009ca832a6e",
+    "70-mcp-scoping-and-rework-loop.png": "07a28d0edbfe7aa8464a80b6ff9a42403452dd58801b4cf41a1976e45dd85028",
+    "71-plane-migration-dry-run.png": "51a6cedec50c78710199cda73e20c1b943ee7541e8312a2665d493dcd5e6a437",
+    "rc-ollama-01-provider-probe.png": "765c62f669744f84fb3b73f1db28ad1b190524b76316340d4bb6122e6c47dbcd",
+    "rc-ollama-02-agent-definition.png": "4b11b80b121f159bb3756e0cbb86974ee6d54e525212fe5b3d6b6a19cdefa778",
+    "rc-ollama-03-workflow-hook.png": "44f57f4292cb53b9d54a48540cfc6ac8965ec9ee76b0efeabd0b717322c441ec",
+    "rc-ollama-04-positive-done.png": "2c64b7585e086444e4dfc114869a8651689abc9dec0b510a6c36025c0930f2f5",
+    "rc-ollama-05-positive-comment.png": "1243c41b86d3203de0865ae81d4ae440415ec67c59464ee515067e06e2e7d585",
+    "rc-ollama-06-negative-blocked.png": "2e78efed39e40970303e9b1e1b7b886e88927a8bf9628229095a1579b3e9bdbb",
+    "rc-ollama-07-negative-comment.png": "2e78efed39e40970303e9b1e1b7b886e88927a8bf9628229095a1579b3e9bdbb",
+    "slice1-custom-rbac-policy-builder.png": "0476c9ac4371d720490b8664eeba0149e9ea419fb2cab60ebcfb23735d2f3b2a",
+    "slice1-desktop-1024x768.png": "8f47a51bf1e5db664eb0df7250333e95fa462c75b73fff38fb2be4bbf97437ef",
+    "slice1-desktop-1440x900-dark.png": "ff18d7c8172d9e5a22de108e646500d8f35a466bd04aa2a4de4cfa3ce58d4525",
+    "slice1-desktop-1440x900-light.png": "4f9133b8be6a48fef9af48b8fb8f62e3e62647100ac276d798f0ad095d1ae2a8",
+    "slice1-ldap-test-draft-success.png": "6169c1265093cc128b59b097b6eae7be1a0ad7d2f81c79eda15a40ff1cc811f4",
+    "slice1-mobile-portrait-390x844.png": "9f0f83b74969ffcddc69570a8ed79a8fe5ba9832a01ff5288fff28dcdf278234",
+    "slice1-oidc-verified-claim-linked.png": "6169c1265093cc128b59b097b6eae7be1a0ad7d2f81c79eda15a40ff1cc811f4",
+    "slice1-passkey-webauthn-registered.png": "e8929466f19a27337ecd356b57476013f0b236a0937eb89616548133012436d0",
+    "slice1-tablet-portrait-768x1024.png": "e4a805a3796c8a29007ab3036798e76c6540d19386276b1a09d02e4a2c388b52",
+    "slice1-totp-recovery-codes.png": "390580dedf0f578ffc40f987a5fea0a796cec0d2354ce3f02e95aa8f545a83cc",
+    "slice1-websudo-replay-active.png": "390580dedf0f578ffc40f987a5fea0a796cec0d2354ce3f02e95aa8f545a83cc",
+    "slice2-agent-studio-1024x768-tablet-landscape.png": "5f01fb96aa36e1bcf2e3a625262bf9a9b2b0efb9073ab0735a8f9890cb0a30d5",
+    "slice2-agent-studio-1440x900-dark.png": "057890a4acdfc33ca3cd24a44b102dc5e7fe7a4e90bb3a0610309290abd69644",
+    "slice2-agent-studio-1440x900-light.png": "de80013f1a1f4693b150576d1c6cd4d2a982fd47bbb75fa89cb9339afb17fc3a",
+    "slice2-agent-studio-390x844-mobile-portrait.png": "43ba80782327f41e51af8d65cea1e91b6e25a9d39fed968f36de579522034087",
+    "slice2-agent-studio-768x1024-tablet-portrait.png": "73394507a430ba97261d5b208adb03737de46b0382c37723e7cd149b292462f0",
+    "slice2-agent-validation-modal-trace.png": "728b85db86f63895fb1cef4b9b155410fc0861cd4436c09f278a32d6741c71ac",
+    "slice2-ai-budget-modal-freeze.png": "83ec48c90a334a9325ec0a0bac535597a47c1c4467ad12ab8051ac35d86df71e",
+    "slice2-ai-budget-modal-unlimited.png": "83ec48c90a334a9325ec0a0bac535597a47c1c4467ad12ab8051ac35d86df71e",
+    "slice2-ai-provider-drawer-create.png": "d04172ecf20f90f154ed991d3181d77506a6ee0fc9bfba4b8c6c8b27308d21a0",
+    "slice2-ai-studio-1024x768-tablet-landscape.png": "1ef5b92bd7bfaffd8e590a66d46d33ddcebac9d50b17a336c3ffd37cc25a2197",
+    "slice2-ai-studio-1440x900-dark.png": "fd0754980e729704f464e9d87357fb2765a27ad7b0bdac2ddd3c17239d522bda",
+    "slice2-ai-studio-1440x900-light.png": "afaacdcd89e9f95377d7589286bfdb03930b3e89413ab221a049399e16a65270",
+    "slice2-ai-studio-390x844-mobile-portrait.png": "983b6bef30f61dacf4b1d10a639c3d59697383d0072f06d23b447df52fba8411",
+    "slice2-ai-studio-768x1024-tablet-portrait.png": "1a596214f5157fc1bf692e4d029bdbd815f533925711afa3db28961a9ebd5f62",
+    "slice2-onboarding-1440x900-dark.png": "4df0b1bd9e604432e776bdbf096fd3160b06ddc53c9813b17d54d07d2bee3f87",
+    "slice2-onboarding-1440x900-light.png": "f6cdae9a20b5fa5eb6f0941431ed408cb80f3a7a072e17cebb4379d8739b5184",
+    "slice2-runner-mint-token-modal.png": "f21e8d4fe5bc864684f4ed3ed9c833ff69d13f9fd931e8be01a0b8cccb82628a",
+    "slice2-runner-studio-1024x768-tablet-landscape.png": "f924ceb2113dc07fef9763b1c00d293f345e97ff56d60b8f76880d6a35e52b8d",
+    "slice2-runner-studio-1440x900-dark.png": "fcd74232471b9da85ba2c75beed7e5d08a58fde471d90ee6ab5f9a6188e6d43b",
+    "slice2-runner-studio-1440x900-light.png": "fd100d833a779d4780c73b03e73ac801a6f9de2948bdcc66999a18df5c7a5365",
+    "slice2-runner-studio-390x844-mobile-portrait.png": "2eaf6b301118bc43afe35667c1b3c214a014a5f7b4d5c58f911607e01ceca5ce",
+    "slice2-runner-studio-768x1024-tablet-portrait.png": "a3b7297c0adda2e80ad34206817ff5f0797b828a4aa658c41138a97fd19eff29",
+    "slice3-connect-oauth-modal.png": "28eb0e8ef377019cc08bbac2531a9bcb5c564f32dcab7b49e3ababc3be251a28",
+    "slice3-device-activate-page.png": "e69d19c1fea44558e2946d94835a8e3ecd81a66b26b4dfa113fa9e6ba84573ca",
+    "slice3-mcp-access-studio-mint-modal.png": "a21097dd6558bb28c0f4c9850498ec536779bf0a90fa986826edcbc0b62a458d",
+    "slice3-mcp-config-snippet-modal.png": "07a28d0edbfe7aa8464a80b6ff9a42403452dd58801b4cf41a1976e45dd85028",
+    "slice3-oauth-governance-bulk-purge.png": "f733f8c0c0a77cd8bfb0f8e9eddda822b6a770efbc42606bceeaa2e3bdf5eaca",
+    "slice3-oauth-governance-paginated-500.png": "714721dd76e0e3ad6e424b90bf4d57ae340dcbeb77173cd5153fb86ae9a11938",
+    "slice3-workload-oidc-studio.png": "6169c1265093cc128b59b097b6eae7be1a0ad7d2f81c79eda15a40ff1cc811f4",
+    "slice4-diagnostics-1024x768-tablet-landscape.png": "f9f2e5680bc6455a164beaa84cdfb0abaabe441c7ea50189689b57bac5e3ba72",
+    "slice4-diagnostics-1440x900-dark.png": "7da4d97a5a418fb3112a3b08e13379ebe171366785f1a8f454b2563ce964fc09",
+    "slice4-diagnostics-1440x900-light.png": "f90bf10fa5552fc51ede73410dd9ddce151af6669288bde09ebe7b6807ba1c3a",
+    "slice4-diagnostics-390x844-mobile-portrait.png": "992e08c9f82b301f28aec70f5a0c7e78c2af3ecd8bb6a2477619231b1142394a",
+    "slice4-diagnostics-768x1024-tablet-portrait.png": "6886612539206850fe7bfd9a5feecfb55bbbe425d75cf794fbcd3b40dd1a1ed2",
+    "slice4-diagnostics-realtime-probe-active.png": "f90bf10fa5552fc51ede73410dd9ddce151af6669288bde09ebe7b6807ba1c3a",
+    "slice4-imports-1024x768-tablet-landscape.png": "8fb0a1e45540841054f91d7c072281a86d1dfbf0192669fb5a77f0312be0e5ae",
+    "slice4-imports-1440x900-dark.png": "1411628ba8ca60d6560edb84a24d46456a76c1dab01eb25fb6ff52f17e4aee73",
+    "slice4-imports-1440x900-light.png": "72e6d507e09c39ceff6c2ab331b30bf608b1e5fdc27ebf965534666102a32507",
+    "slice4-imports-390x844-mobile-portrait.png": "c85571ede53df4337349e127eac64b5a255a81156e8896459c65e66782a65e36",
+    "slice4-imports-768x1024-tablet-portrait.png": "728bc5af584dc298f7e94fb6014276e406c21814170418988e774f276b78bbc9",
+    "slice4-imports-multi-source-tabs.png": "72e6d507e09c39ceff6c2ab331b30bf608b1e5fdc27ebf965534666102a32507",
+    "slice4-link-auditor-1024x768-tablet-landscape.png": "d187577bf306e040cf2b2f9f2a636931a24217c764a95903c658a73d91cfa61e",
+    "slice4-link-auditor-1440x900-dark.png": "13b15d0211269025ed78a8dd84d45fdff095d7a54f06f5857c0913f75a30facf",
+    "slice4-link-auditor-1440x900-light.png": "e2dd2e57987eb35ad7951b9aac8025c6d8a111d25cff9f2f94c8eaf356a75ebe",
+    "slice4-link-auditor-390x844-mobile-portrait.png": "992e08c9f82b301f28aec70f5a0c7e78c2af3ecd8bb6a2477619231b1142394a",
+    "slice4-link-auditor-768x1024-tablet-portrait.png": "fa79862989a7377ba2eb8a6c9d05b8348d0f1830d2052ee2700aa54deb9086f4",
+    "slice4-link-auditor-integrity-scan-active.png": "e2dd2e57987eb35ad7951b9aac8025c6d8a111d25cff9f2f94c8eaf356a75ebe",
+    "slice4-standalone-1024x768-tablet-landscape.png": "590bedc17cfee7acfa175731009c66026fd4582550ddd1c45a82f79b02220420",
+    "slice4-standalone-1440x900-dark.png": "85923dccd006b5e1370096fab79751b6defe3e0f39a0b06937a8a05c2a42a076",
+    "slice4-standalone-1440x900-light.png": "515df6abaefef5a504f0f98d2bd306baeae82a7d54f5b09efb508f3edb722b2e",
+    "slice4-standalone-390x844-mobile-portrait.png": "10f9a31bc45c5df76cf964a7c146689acb34e7dfbe1db32feb90c0f2e03623af",
+    "slice4-standalone-768x1024-tablet-portrait.png": "a423331ee66aa70d6b9e150de83e5df0b360ccef7066473104a3e823a314452e",
+    "slice4-standalone-backups-snapshot-history.png": "515df6abaefef5a504f0f98d2bd306baeae82a7d54f5b09efb508f3edb722b2e",
+    "slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png": "b9d96bda9f05b88942bd86563859c300ed8687c9f970bab43291aa45d6b8e8bc",
+    "slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png": "b9d96bda9f05b88942bd86563859c300ed8687c9f970bab43291aa45d6b8e8bc",
+    "slice5-custom-fields-structured-format-desktop-1440x900-light.png": "b9d96bda9f05b88942bd86563859c300ed8687c9f970bab43291aa45d6b8e8bc",
+    "slice5-custom-fields-studio-desktop-1440x900-dark.png": "32b1e05db9329bb2e07c4bebbda379ea1a0c21a1bdbca60edc21086db76c698e",
+    "slice5-custom-fields-studio-desktop-1440x900-light.png": "b9d96bda9f05b88942bd86563859c300ed8687c9f970bab43291aa45d6b8e8bc",
+    "slice5-custom-fields-studio-mobile-portrait-390x844.png": "8e4166f7d7269564b18f1f5d928a1cab0f43a92b56fcc3c55c58f5af09b74b02",
+    "slice5-custom-fields-studio-tablet-landscape-1024x768.png": "de8e6789de3961b4024c62fab9cdeb4408180c3eb70f62d624d155e93d6da0b7",
+    "slice5-custom-fields-studio-tablet-portrait-768x1024.png": "7ebec197bf77c097dd92ed43783cd9d21e123d57cb34ffa9c9ea7d4e775c8a68",
+    "slice5-personal-settings-desktop-1440x900-dark.png": "79af8b466378abb9f8504d04839ec57828c4760f07111f8925698a3cecb29c7b",
+    "slice5-personal-settings-desktop-1440x900-light.png": "a20e36de064ee860344864b0c53ee3160fd5e8b13d4e16125d80db1abdd3db88",
+    "slice5-personal-settings-mobile-portrait-390x844.png": "bfc1359d7dad3ed97c2a286b8a6509d9abd9a8e0000fafca1986f32d3eb04eca",
+    "slice5-personal-settings-tablet-landscape-1024x768.png": "9ef8959c1403f34e953fcf8acd689ba8bb85227ecd720affcaa36f06fd7ae42a",
+    "slice5-personal-settings-tablet-portrait-768x1024.png": "579c72f8faac3ca6571fe5981192e57b14ce9ec024eb947ffb8222f942d2c58a",
+    "slice5-project-settings-danger-zone-desktop-1440x900-dark.png": "0587899a6e7213a8199ec0e83681d14d238899de1db78e546f6219f8746c169e",
+    "slice5-project-settings-danger-zone-desktop-1440x900-light.png": "c224d5bfa3e0054309bdee5f40e8660e7870e6343d034af9a1dacf947b635fa9",
+    "slice5-project-settings-danger-zone-mobile-portrait-390x844.png": "9e7fa3db4e7dea71ed004f708d128526184be597f63e7bc63806991a17313fb3",
+    "slice5-project-settings-danger-zone-tablet-landscape-1024x768.png": "641d88f4f10e35c1e14b773ca487c005f0c125c22fc956ad886390e2c4383355",
+    "slice5-project-settings-danger-zone-tablet-portrait-768x1024.png": "85ac7bd1bccfd803582388296836d5aa7e133fe1b3fe801ab27aca23566214f4",
+    "slice5-project-settings-priorities-desktop-1440x900-dark.png": "8659cd35615e352a65b085bf79b89ea19c0769567c7182f16ccc4b71e218de89",
+    "slice5-project-settings-priorities-desktop-1440x900-light.png": "5ead85a942fd8b3ce6244b43ea9bb6b275d5e2508673c8c8c531e6901e368104",
+    "slice5-project-settings-priorities-mobile-portrait-390x844.png": "2555e6b643fe268f9f4b52dd22603bb1196825f7ab41066c6f3ca46afb791b8b",
+    "slice5-project-settings-priorities-tablet-landscape-1024x768.png": "2746b2d89674e944c516a696db39e23ecf6324c40c149161e96cff24f6cbb70a",
+    "slice5-project-settings-priorities-tablet-portrait-768x1024.png": "98483ed43d366c5cba23e4890062239e6fb0c15944280add549ecc8ad9f80416",
+    "slice5-project-settings-wip-limits-desktop-1440x900-dark.png": "ee4e58e1b7b58083bf38190b7059ddc8dde231fb2120dbea6aa2f6af94bb5b92",
+    "slice5-project-settings-wip-limits-desktop-1440x900-light.png": "103e1d1f67832e7c90b165d63ea526056ed9e3f38a1b8fba2b653a8a70b92079",
+    "slice5-project-settings-wip-limits-mobile-portrait-390x844.png": "0b4638794567b7ee464005dfea8f7725cef4c502a5942127d5b101bcc4835141",
+    "slice5-project-settings-wip-limits-tablet-landscape-1024x768.png": "2f71e6f4ea35271d0da4c25631ffce8973c7791fd4175bfeef93df9d1a52fd7f",
+    "slice5-project-settings-wip-limits-tablet-portrait-768x1024.png": "930606d8c5c0d986d65e689d71a688cec19afc6c3746009e3c59fdd85e6eabff",
+    "slice5-workflow-attach-hook-dialog-desktop-1440x900-light.png": "dd76e35b866f3db467df424870721ce93d1d1c72e29c81091532ad61c64f47cd",
+    "slice5-workflow-dry-run-drawer-desktop-1440x900-light.png": "dd76e35b866f3db467df424870721ce93d1d1c72e29c81091532ad61c64f47cd",
+    "slice5-workflow-git-repo-bindings-desktop-1440x900-light.png": "dd76e35b866f3db467df424870721ce93d1d1c72e29c81091532ad61c64f47cd",
+    "slice5-workflow-studio-desktop-1440x900-dark.png": "d00459dc3cabaff243c57960c76e5bfc3fccce7ada60d72b4e0aae5273836a40",
+    "slice5-workflow-studio-desktop-1440x900-light.png": "dd76e35b866f3db467df424870721ce93d1d1c72e29c81091532ad61c64f47cd",
+    "slice5-workflow-studio-mobile-portrait-390x844.png": "2edd9b24e103c2f2d100b34921dafd59bf1f030b03bf4c146726199aa0e18104",
+    "slice5-workflow-studio-tablet-landscape-1024x768.png": "deebbf9169f543bc635f016a3f191967f9ade1670ddd8bc0daf6d8087943ae71",
+    "slice5-workflow-studio-tablet-portrait-768x1024.png": "9b0bcbc99da67d783a44bef369d8bdc2de8cc6a8e1f360e1e2a13b6a35f480cc",
+    "slice5-workspace-settings-general-desktop-1440x900-dark.png": "24903d8d3622abbb0895aa5b7cc07915882a8a090f77e99755e8ec4658149ac3",
+    "slice5-workspace-settings-general-desktop-1440x900-light.png": "32ab0ba292ec339f93612420adbe10ae6648998f7ff01cdcba9f886dc011b2cf",
+    "slice5-workspace-settings-general-mobile-portrait-390x844.png": "1bf2f35322b061ba475534bc5d4bf3eaf94969bd9920b01ec16a80b3996d4c27",
+    "slice5-workspace-settings-general-tablet-landscape-1024x768.png": "3e5af43d1911193ca9a0671e4b02245eacd67d93062ea72ee40bef0f366ca300",
+    "slice5-workspace-settings-general-tablet-portrait-768x1024.png": "40edc3bf71ef2b72e1583b6664a28b6c50b56c992b19d0d308fc8b23414225cf",
+    "slice5-workspace-settings-groups-nested-desktop-1440x900-light.png": "0fdc803a2e6c4ae3c8e878adeb94c55132d09f3c32cf462f52cb75fd43c8fab9",
+    "slice5-workspace-settings-trash-retention-desktop-1440x900-light.png": "c0bca2a3e6bf2f72e60f975460237ae35d13f8ebf905a03bc94a05db3603da52"
+  },
+  "refs": {
+    "01-first-boot-setup.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        39,
+        "## First-Boot Setup Wizard",
+        "First-Boot Setup Wizard"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        50,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        50,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        55,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "First-Boot Setup Wizard"
+      ]
+    ],
+    "02-multi-card-login.png": [
+      [
+        "README.md",
+        120,
+        "### Priority #0: Zero-Trust Security and Transparent Access",
+        "Multi-Card Sign-in with WebAuthn Passkeys, OIDC, and Local Admin"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        51,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        51,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        57,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "Multi-Card Login Screen"
+      ]
+    ],
+    "03-admin-auth-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        52,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        52,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ]
+    ],
+    "04-standalone-status-panel.png": [
+      [
+        "thumbs-up-kanban.wiki/Clean-DB-Testing-and-Governance-Gates.md",
+        25,
+        "## Clean-DB Testing Architecture",
+        "Standalone Status and Runtime Health Diagnostics"
+      ],
+      [
+        "thumbs-up-kanban.wiki/System-Topology-and-Multi-Container-Architecture.md",
+        77,
+        "### Internal Unix-Socket Architecture",
+        "Standalone Status Panel"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        53,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        53,
+        "### Group A: Onboarding, Authentication & Standalone Operations (Spec S2, S3, S4)",
+        "(inline link/ref)"
+      ]
+    ],
+    "05-workspace-home.png": [
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        50,
+        "### Enterprise Workspace, Custom Icons, and In-Place Switchers",
+        "Workspace Home and Project Overview"
+      ],
+      [
+        "thumbs-up-kanban.wiki/System-Topology-and-Multi-Container-Architecture.md",
+        83,
+        "### Workspace Home and Initial State",
+        "Workspace Home"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        65,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        65,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ]
+    ],
+    "06-board-view.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        45,
+        "## Kanban Board View and Sub-16ms Drag-and-Drop",
+        "Kanban Board View"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        55,
+        "### Breathable Whitespace Board and High-Contrast Theming",
+        "Enterprise Whitespace Board View"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Statistical-Flow-Telemetry-and-Lean-Analytics.md",
+        237,
+        "## 7. Flow Telemetry Studio UI Walkthrough",
+        "Board View and Flow Pacing"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        66,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        66,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        71,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "Kanban Board View"
+      ]
+    ],
+    "07-list-table-calendar-timeline.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        89,
+        "## The 5 Native View Layouts",
+        "Multi-Layout Switching: List, Table, Calendar, Timeline"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        67,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        67,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ]
+    ],
+    "08-quick-create-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        13,
+        "## Quick-Create Work Item Modal (`C`)",
+        "Quick-Create Work Item Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        68,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        68,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ]
+    ],
+    "09-ticket-peek-drawer.png": [
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        27,
+        "## The 960px Ticket Peek Drawer (`?peek=`)",
+        "Ticket Peek Drawer with 17 Features"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        69,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        69,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        73,
+        "### Group B: Workspace Home, Multi-Layout Views & 17-Feature Ticket Screen (Spec S6, S7)",
+        "Ticket Peek Drawer with 17 Features"
+      ]
+    ],
+    "10-stickies-and-doc-promotion.png": [
+      [
+        "thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md",
+        18,
+        "## Project Stickies and Ideation Grid",
+        "Project Stickies and Smart Promotion Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        81,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        81,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        85,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "Project Stickies and Smart Promotion Modal"
+      ]
+    ],
+    "11-docs-hierarchy-view.png": [
+      [
+        "README.md",
+        157,
+        "### Priority #2: Breathable Workspace, Stickies, and Unified Object Graph",
+        "Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md",
+        88,
+        "## Hierarchical Docs and Nested Tree Navigation",
+        "Hierarchical Docs Tree and Outline View"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        82,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        82,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "(inline link/ref)"
+      ]
+    ],
+    "12-editor-mermaid-and-sparkle.png": [
+      [
+        "thumbs-up-kanban.wiki/Blinking-Cursor-Sparkle-Completion-Engine.md",
+        26,
+        "## Editor Integration and Caret State Machine",
+        "Editor with Mermaid Diagrams and Sparkle Completion"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Canonical-Markdown-and-Safe-Media-Pipeline.md",
+        56,
+        "## Safe Media and Client-Side Rendering",
+        "Editor with Mermaid Diagrams and Sparkle Completion"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        83,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        83,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        87,
+        "### Group C: Canonical Markdown, Stickies, Docs & Sparkle (`\u2728`) AI Completion (Spec S5, S8, S9)",
+        "Editor with Mermaid Diagrams and Sparkle Completion"
+      ]
+    ],
+    "13-mcp-access-studio.png": [
+      [
+        "README.md",
+        145,
+        "### Priority #1: Agent-First Architecture and 24-Tool Isolated MCP",
+        "Personal MCP Keys and Connected OAuth Apps studio"
+      ],
+      [
+        "thumbs-up-kanban.wiki/REST-API-Architecture-and-OpenAPI-Guide.md",
+        181,
+        "## Administrative API and MCP Key Surfaces",
+        "MCP Access Studio and Scoped Token Management"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        95,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        95,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ]
+    ],
+    "14-custom-fields-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        96,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        96,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ]
+    ],
+    "15-workflow-transition-studio.png": [
+      [
+        "README.md",
+        145,
+        "### Priority #1: Agent-First Architecture and 24-Tool Isolated MCP",
+        "Scripted Workflows & Transition Helpers showing Wasm validators and codex :ro CLI agent gate"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        97,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        97,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        110,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "Workflow Transition Studio and Dry-Run Drawer"
+      ]
+    ],
+    "16-async-agent-gate-states.png": [
+      [
+        "thumbs-up-kanban.wiki/Agent-Lease-Fencing-Workpads-and-Push-Protection.md",
+        166,
+        "## 5. Visual Reference and Studio Screenshots",
+        "Asynchronous Agent Gate States"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        36,
+        "## Overview",
+        "Async Agent Gate Card States and Transition Lifecycle"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Real-Time-Web-and-WebSocket-Architecture.md",
+        119,
+        "## Client Resilience and Reconnection Strategy",
+        "Async Agent Gate States with Live Realtime Timers"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        154,
+        "## Asynchronous Agent Gate Lifecycle on the Board",
+        "Async Agent Gate Card States and Snap-Back Lifecycle"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        98,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        98,
+        "### Group D: MCP Access Studio, Custom Scripted Fields & Scripted Workflows (Spec S11, S13, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        112,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "Async Agent Gate Card States and Snap-Back Lifecycle"
+      ]
+    ],
+    "17-access-visibility-inspector.png": [
+      [
+        "README.md",
+        120,
+        "### Priority #0: Zero-Trust Security and Transparent Access",
+        "Effective Access Inspector showing Users, Groups, Agents, and explicit DENY overrides"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Security-and-Access-Visibility.md",
+        114,
+        "## Explicit Access Visibility and Sharing Manifests",
+        "Access Visibility Inspector and Sharing Manifest"
+      ]
+    ],
+    "18-agent-kill-switch.png": [
+      [
+        "thumbs-up-kanban.wiki/Agent-Lease-Fencing-Workpads-and-Push-Protection.md",
+        168,
+        "## 5. Visual Reference and Studio Screenshots",
+        "Agent Kill Switch and Emergency Fencing"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        287,
+        "## Agent Revocation and Security Controls",
+        "Agent Kill Switch and Immediate Session Revocation"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Security-and-Access-Visibility.md",
+        150,
+        "## Explicit CredentialBoundary Key Scoping Defense",
+        "Agent Kill Switch and Immediate Session Revocation"
+      ]
+    ],
+    "19-link-graph-popover.png": [
+      [
+        "thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md",
+        30,
+        "## The Unified Object Spine Architecture",
+        "Link Graph Popover and Dependency Visualization"
+      ]
+    ],
+    "20-delete-blast-radius.png": [
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        146,
+        "### Blast Radius Deletion Warning Modal",
+        "Delete Blast Radius Warning Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md",
+        120,
+        "# Execute audited purge of corrupted links with mandatory reason (>=10 chars)",
+        "Delete Blast Radius Warning Modal"
+      ]
+    ],
+    "21-mcp-lod-tiers-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/Architecture-Delta-and-Missing-Features.md",
+        65,
+        "### Three-Surface MCP Level of Detail (LOD)",
+        "MCP Level of Detail Tiers Configuration"
+      ]
+    ],
+    "22-dark-theme-board.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        47,
+        "## Kanban Board View and Sub-16ms Drag-and-Drop",
+        "Dark Theme Enterprise Kanban Board"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        57,
+        "### Breathable Whitespace Board and High-Contrast Theming",
+        "Dark Theme Enterprise Kanban Board"
+      ]
+    ],
+    "23-command-palette.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        101,
+        "## The 5 Native View Layouts",
+        "Global Command Palette for Rapid View Switching"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        67,
+        "### Keyboard-Driven Navigation and Command Palette",
+        "Global Command Palette Navigation"
+      ]
+    ],
+    "24-cycles-sprints.png": [
+      [
+        "thumbs-up-kanban.wiki/Architecture-Delta-and-Missing-Features.md",
+        58,
+        "### Planning Dimensions: Cycles and Modules",
+        "Cycles and Sprint Planning Interface"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        139,
+        "### Modules",
+        "Sprint Cycle Planning and Velocity Tracking"
+      ]
+    ],
+    "25-modules-milestones.png": [
+      [
+        "thumbs-up-kanban.wiki/Architecture-Delta-and-Missing-Features.md",
+        60,
+        "### Planning Dimensions: Cycles and Modules",
+        "Modules and Milestone Tracking Interface"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        141,
+        "### Modules",
+        "Functional Module Hierarchy and Progress Tracking"
+      ]
+    ],
+    "26-system-settings.png": [
+      [
+        "thumbs-up-kanban.wiki/Clean-DB-Testing-and-Governance-Gates.md",
+        90,
+        "## Continuous Governance and CI/CD Gates",
+        "System Settings and Governance Diagnostics"
+      ],
+      [
+        "thumbs-up-kanban.wiki/REST-API-Architecture-and-OpenAPI-Guide.md",
+        183,
+        "## Administrative API and MCP Key Surfaces",
+        "System Settings and API Diagnostics"
+      ],
+      [
+        "thumbs-up-kanban.wiki/System-Topology-and-Multi-Container-Architecture.md",
+        104,
+        "## Multi-Container Production Architecture (`docker compose`)",
+        "System Settings and Production Diagnostics"
+      ]
+    ],
+    "27-standalone-compose-export.png": [
+      [
+        "thumbs-up-kanban.wiki/System-Topology-and-Multi-Container-Architecture.md",
+        102,
+        "## Multi-Container Production Architecture (`docker compose`)",
+        "Standalone to Production Compose Export"
+      ]
+    ],
+    "28-activity-stream-audit.png": [
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        134,
+        "### 4-Tab Activity Feed and Audit History",
+        "Activity Stream and Audit History"
+      ]
+    ],
+    "29-filter-and-2d-swimlanes.png": [
+      [
+        "README.md",
+        18,
+        "# \ud83d\udc4dkanban",
+        "\ud83d\udc4dkanban 2D swimlane board showing State columns, Priority lanes, filter chips, and a pending async agent gate on KAN-145"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        81,
+        "### Board Architecture and Performance",
+        "Filter Bar and 2D Swimlanes"
+      ]
+    ],
+    "30-responsive-tablet-layout.png": [
+      [
+        "thumbs-up-kanban.wiki/Real-Time-Web-and-WebSocket-Architecture.md",
+        42,
+        "## WebSocket Hub Architecture",
+        "Responsive Tablet and Mobile Layout with Live Realtime Updates"
+      ]
+    ],
+    "31-mermaid-rendered-ticket.png": [
+      [
+        "thumbs-up-kanban.wiki/Canonical-Markdown-and-Safe-Media-Pipeline.md",
+        65,
+        "### Client-Side Mermaid Diagrams (`beautiful-mermaid`)",
+        "Mermaid Diagram Rendered Inside Work Item Description"
+      ]
+    ],
+    "32-docs-three-pane-editor.png": [
+      [
+        "thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md",
+        90,
+        "## Hierarchical Docs and Nested Tree Navigation",
+        "Three-Pane Interactive Documentation Editor"
+      ]
+    ],
+    "33-stickies-palette-grid.png": [
+      [
+        "thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md",
+        20,
+        "## Project Stickies and Ideation Grid",
+        "Six-Color Semantic Sticky Palette Grid"
+      ]
+    ],
+    "34-mfa-recovery-codes.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        145,
+        "## MFA Enrollment",
+        "MFA Provisioning and Recovery Codes"
+      ]
+    ],
+    "35-board-pending-gate.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        156,
+        "## Asynchronous Agent Gate Lifecycle on the Board",
+        "Board Pending Gate State in Active Sprint"
+      ]
+    ],
+    "36-rail-custom-fields.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md",
+        79,
+        "## Multi-Tier Execution Sandbox Architecture",
+        "Custom Fields on Ticket Properties Rail"
+      ]
+    ],
+    "37-table-inline-editing.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        138,
+        "### 3. Table View (`?layout=table`)",
+        "Table View Inline Editing"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        72,
+        "### Multi-View Projections: Table Inline Editing and Timeline Dependencies",
+        "Table View Inline Editing"
+      ]
+    ],
+    "38-timeline-blocks-arrows.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        163,
+        "### 5. Timeline (Gantt) View (`?layout=timeline`)",
+        "Timeline View with BLOCKS Dependency Arrows"
+      ]
+    ],
+    "39-fullscreen-issue-view.png": [
+      [
+        "README.md",
+        157,
+        "### Priority #2: Breathable Workspace, Stickies, and Unified Object Graph",
+        "Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        77,
+        "### Fullscreen Issue Studio and Access Visibility Inspector",
+        "Fullscreen Issue View with Rich Markdown Toolbar and Access Inspector"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md",
+        90,
+        "## Fullscreen Issue View and Authoring Studio",
+        "Fullscreen Issue View with Rich Markdown Toolbar and Access Inspector"
+      ]
+    ],
+    "40-ai-sticky-doc-promotion-modal.png": [
+      [
+        "README.md",
+        157,
+        "### Priority #2: Breathable Workspace, Stickies, and Unified Object Graph",
+        "Workspace Stickies showing 6-color cards, access pills, and Promoted to Doc stub"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md",
+        74,
+        "### The Promotion Workflow and Preview Modal",
+        "AI Sticky to Doc Promotion Preview Modal"
+      ]
+    ],
+    "41-docs-pageversion-diff-restore.png": [
+      [
+        "thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md",
+        137,
+        "## PageVersion Diff, Restore, and Highlight-to-Issue Linking",
+        "Docs PageVersion Diff Restore and Highlight Linking"
+      ]
+    ],
+    "42-admin-oauth-governance.png": [
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        136,
+        "### Admin OAuth 2.1 Governance Studio (`/admin/oauth`)",
+        "Admin OAuth Client Governance Studio"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md",
+        273,
+        "## 6. Visual Reference and Studio Screenshots",
+        "OAuth and Workload Governance Studio"
+      ]
+    ],
+    "43-admin-ai-studio-providers.png": [
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        81,
+        "### Advanced Governance and Administrative Studios",
+        "(inline link/ref)"
+      ]
+    ],
+    "44-admin-agent-definitions.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        194,
+        "## Agent Definitions Studio",
+        "Agent Definitions Studio Overview"
+      ]
+    ],
+    "45-admin-runner-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        253,
+        "## Remote Runners",
+        "Agent Runner Studio Overview"
+      ]
+    ],
+    "46-admin-link-auditor.png": [
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        82,
+        "### Advanced Governance and Administrative Studios",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        86,
+        "### Advanced Governance and Administrative Studios",
+        "Admin Invalid Object Link Auditor Studio"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md",
+        150,
+        "## Admin Link Auditor Studio (`/admin/link-auditor`)",
+        "Invalid Object Link Auditor Studio"
+      ]
+    ],
+    "47-admin-link-auditor-inspect-drawer.png": [
+      [
+        "thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md",
+        165,
+        "### 2. Inspect Link Drawer",
+        "Inspect Link Drawer"
+      ]
+    ],
+    "48-admin-link-auditor-purge-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md",
+        173,
+        "### 3. Audited Purge Modal",
+        "Audited Purge Modal"
+      ]
+    ],
+    "49-admin-plane-import-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        84,
+        "### Advanced Governance and Administrative Studios",
+        "(inline link/ref)"
+      ]
+    ],
+    "50-workflow-studio-dry-run-drawer.png": [
+      [
+        "thumbs-up-kanban.wiki/Home.md",
+        83,
+        "### Advanced Governance and Administrative Studios",
+        "(inline link/ref)"
+      ]
+    ],
+    "51-workflow-bind-git-repo-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        105,
+        "## Read-Only Bare Git Repository Bindings",
+        "Git Repository Bindings Modal Architecture"
+      ]
+    ],
+    "52-custom-fields-dual-control.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md",
+        122,
+        "## Ephemeral Scoped Tokens and Tiered Privilege Escalation",
+        "Custom Fields Dual Control Escalation Flow"
+      ]
+    ],
+    "53-custom-fields-test-execute.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md",
+        57,
+        "## Test-Execute Sandbox Modal",
+        "Custom Fields Pre-Commit Test Execution Modal"
+      ]
+    ],
+    "54-project-settings-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        191,
+        "### General Settings and Default Modules",
+        "Project General Settings and Default Modules"
+      ]
+    ],
+    "55-project-workflow-states-wip.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        196,
+        "### Workflow States and WIP Limits",
+        "Project Workflow States and WIP Limits"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Statistical-Flow-Telemetry-and-Lean-Analytics.md",
+        235,
+        "## 7. Flow Telemetry Studio UI Walkthrough",
+        "Project Workflow States and WIP Configuration"
+      ]
+    ],
+    "56-project-members-access-acl.png": [
+      [
+        "thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md",
+        201,
+        "### Project Members and Access ACL Management",
+        "Project Members and Access ACL Management"
+      ]
+    ],
+    "57-standalone-backup-restore-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        97,
+        "### Studio Controls & Backend Setting Reference",
+        "Visual Backup and Disaster Recovery Studio Modal"
+      ]
+    ],
+    "58-mcp-client-snippets-mint.png": [
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        104,
+        "### Studio Features",
+        "MCP Mint Key and Client Snippets Modal"
+      ]
+    ],
+    "59-mcp-scope-badge.png": [
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        102,
+        "### Studio Features",
+        "MCP Access Studio Scope Badges"
+      ]
+    ],
+    "60-agent-validation-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        203,
+        "### Definition Capabilities:",
+        "Agent Validation Modal"
+      ]
+    ],
+    "61-runner-mint-token-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        255,
+        "## Remote Runners",
+        "Runner Mint Token Modal"
+      ]
+    ],
+    "62-ai-provider-gemini-top-key-probe.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        175,
+        "### Step 1: Register and Probe Your AI Provider (`/admin/ai`)",
+        "Gemini Provider Editor with Top API Key and Probed Models"
+      ]
+    ],
+    "63-ai-provider-ollama-probed-models.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        177,
+        "### Step 1: Register and Probe Your AI Provider (`/admin/ai`)",
+        "Ollama Provider Editor with Live Probed Models and Cutoff Timeout"
+      ]
+    ],
+    "64-agent-qa-done-definition.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        189,
+        "### Step 3: Register and Validate Your Agent Definition (`/admin/agents`)",
+        "QA Done Gate Agent Definition with Probed Model Quick-Picks"
+      ]
+    ],
+    "65-workflow-attach-qa-done-gate.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        195,
+        "### Step 4: Attach the `* Any State -> Done` `agent_interceptor` Hook",
+        "Attach Workflow Helper Hook Dialog for In Progress to Done"
+      ]
+    ],
+    "66-qa-gate-positive-approved-done.png": [
+      [
+        "README.md",
+        145,
+        "### Priority #1: Agent-First Architecture and 24-Tool Isolated MCP",
+        "Workflow Transition Gate Approved audit entry via local Ollama agent"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        211,
+        "### Idea 3: Automated Definition-of-Done QA Gate (`In Progress -> Done`)",
+        "Positive Gate Approval Landing Ticket in Done"
+      ]
+    ],
+    "67-qa-gate-negative-saturn-ice-cream-vetoed.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        215,
+        "### Idea 3: Automated Definition-of-Done QA Gate (`In Progress -> Done`)",
+        "Negative Gate Veto Blocking Saturn Ice Cream Ticket in In Progress"
+      ]
+    ],
+    "68-admin-browser-qa.png": [
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        106,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        106,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "(inline link/ref)"
+      ]
+    ],
+    "69-standard-user-negative-rbac.png": [
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        107,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        107,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "(inline link/ref)"
+      ]
+    ],
+    "70-mcp-scoping-and-rework-loop.png": [
+      [
+        "thumbs-up-kanban.wiki/Agent-Lease-Fencing-Workpads-and-Push-Protection.md",
+        170,
+        "## 5. Visual Reference and Studio Screenshots",
+        "Model Context Protocol Scoping and Rework Loop Breaker"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        108,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "(inline link/ref)"
+      ],
+      [
+        "thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md",
+        108,
+        "### Group E: Administrative Hardening, RBAC & Gate Rework Verification (Spec S3, S4, S11, S14)",
+        "(inline link/ref)"
+      ]
+    ],
+    "71-plane-migration-dry-run.png": [
+      [
+        "thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md",
+        125,
+        "### Studio Controls and Backend Contracts",
+        "Migration Studio Dry-Run Simulation"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md",
+        166,
+        "### Guide D: Importing from Linear",
+        "Migration Dry-Run and Validation Results"
+      ]
+    ],
+    "rc-ollama-01-provider-probe.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        228,
+        "### 1. Register and Probe the Self-Hosted Ollama Provider (`/admin/ai`)",
+        "Ollama Provider Probed with nemotron-3-super:latest"
+      ]
+    ],
+    "rc-ollama-02-agent-definition.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        236,
+        "### 2. Define the `reality-checker` Agent (`/admin/agents`)",
+        "Reality-Checker Agent Definition using ollama/nemotron-3-super:latest"
+      ]
+    ],
+    "rc-ollama-03-workflow-hook.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        241,
+        "### 3. Attach the Fail-Closed Hook on `In Progress -> Done`",
+        "Reality-Checker Workflow Hook Attached to In Progress to Done"
+      ]
+    ],
+    "rc-ollama-04-positive-done.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        248,
+        "### 4. Positive Transition (`RCD-1`: Approved with Comment and Allowed to `Done`)",
+        "Positive Transition Board View Landing RCD-1 in Done"
+      ]
+    ],
+    "rc-ollama-05-positive-comment.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        250,
+        "### 4. Positive Transition (`RCD-1`: Approved with Comment and Allowed to `Done`)",
+        "Positive Transition Ticket Activity and Approval Comment on RCD-1"
+      ]
+    ],
+    "rc-ollama-06-negative-blocked.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        257,
+        "### 5. Negative Transition (`RCD-2`: Vetoed with Comment and Blocked in `In Progress`)",
+        "Negative Transition Board View Keeping RCD-2 Blocked in In Progress"
+      ]
+    ],
+    "rc-ollama-07-negative-comment.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        259,
+        "### 5. Negative Transition (`RCD-2`: Vetoed with Comment and Blocked in `In Progress`)",
+        "Negative Transition Ticket Activity and Rejection Comment on RCD-2"
+      ]
+    ],
+    "slice1-custom-rbac-policy-builder.png": [
+      [
+        "thumbs-up-kanban.wiki/Role-and-Permission-Matrix.md",
+        50,
+        "## Granular RBAC Policy Builder",
+        "Custom RBAC Policy Builder"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        373,
+        "### Granular RBAC Policy Builder Configuration Table",
+        "Custom RBAC Policy Builder - Desktop"
+      ]
+    ],
+    "slice1-desktop-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        68,
+        "## Admin Authentication Studio",
+        "Admin Authentication Studio - Tablet Landscape"
+      ]
+    ],
+    "slice1-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        67,
+        "## Admin Authentication Studio",
+        "Admin Authentication Studio - Desktop Dark"
+      ]
+    ],
+    "slice1-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        53,
+        "## Multi-Card Login Experience",
+        "Multi-Card Login Screen - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        297,
+        "## 5. Authentication Studio",
+        "Admin Authentication Studio - Desktop Light"
+      ]
+    ],
+    "slice1-ldap-test-draft-success.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        166,
+        "## Active Directory and LDAPS Integration",
+        "LDAP Test Draft Handshake Success"
+      ]
+    ],
+    "slice1-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        70,
+        "## Admin Authentication Studio",
+        "Admin Authentication Studio - Mobile Portrait"
+      ]
+    ],
+    "slice1-oidc-verified-claim-linked.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        183,
+        "## OpenID Connect and Google OAuth SSO",
+        "OIDC Verified Claim Linked"
+      ]
+    ],
+    "slice1-passkey-webauthn-registered.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        200,
+        "## WebAuthn Passkeys and TOTP Enrollment",
+        "Passkey WebAuthn Registered Successfully"
+      ]
+    ],
+    "slice1-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        69,
+        "## Admin Authentication Studio",
+        "Admin Authentication Studio - Tablet Portrait"
+      ]
+    ],
+    "slice1-totp-recovery-codes.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        144,
+        "## MFA Enrollment",
+        "TOTP Recovery Codes Generation"
+      ]
+    ],
+    "slice1-websudo-replay-active.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md",
+        127,
+        "## AAL2 Step-Up",
+        "WebSudo Replay Active"
+      ]
+    ],
+    "slice2-agent-studio-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        188,
+        "## Agent Definitions Studio",
+        "Agent Definitions Studio - Tablet Landscape"
+      ]
+    ],
+    "slice2-agent-studio-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        186,
+        "## Agent Definitions Studio",
+        "Agent Definitions Studio - Desktop Dark"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        676,
+        "## 9. Agent Definitions Studio",
+        "Agent Definitions Studio - Desktop Dark"
+      ]
+    ],
+    "slice2-agent-studio-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        184,
+        "## Agent Definitions Studio",
+        "Agent Definitions Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        674,
+        "## 9. Agent Definitions Studio",
+        "Agent Definitions Studio - Desktop Light"
+      ]
+    ],
+    "slice2-agent-studio-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        192,
+        "## Agent Definitions Studio",
+        "Agent Definitions Studio - Mobile Portrait"
+      ]
+    ],
+    "slice2-agent-studio-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        190,
+        "## Agent Definitions Studio",
+        "Agent Definitions Studio - Tablet Portrait"
+      ]
+    ],
+    "slice2-agent-validation-modal-trace.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        205,
+        "### Definition Capabilities:",
+        "Agent Validation Modal - Forensic Trace"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        698,
+        "### Agent Definitions Studio Configuration Table",
+        "Agent Validation Modal - 4-Section Trace"
+      ]
+    ],
+    "slice2-ai-budget-modal-freeze.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        144,
+        "## Budget Caps",
+        "Token Budget Modal - Hard AI Freeze"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        646,
+        "### AI Providers Studio Configuration Table",
+        "Token Budget Modal - Hard AI Freeze Warning"
+      ]
+    ],
+    "slice2-ai-budget-modal-unlimited.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        142,
+        "## Budget Caps",
+        "Token Budget Modal - Unlimited Quota"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        644,
+        "### AI Providers Studio Configuration Table",
+        "Token Budget Modal - Unlimited Quota"
+      ]
+    ],
+    "slice2-ai-provider-drawer-create.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        621,
+        "## 8. AI Providers Studio",
+        "AI Provider Editor Drawer - 0 Password Inputs"
+      ]
+    ],
+    "slice2-ai-studio-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        125,
+        "## AI Providers and Token Caps Studio",
+        "AI Providers Studio - Tablet Landscape"
+      ]
+    ],
+    "slice2-ai-studio-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        123,
+        "## AI Providers and Token Caps Studio",
+        "AI Providers Studio - Desktop Dark"
+      ]
+    ],
+    "slice2-ai-studio-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        121,
+        "## AI Providers and Token Caps Studio",
+        "AI Providers Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        619,
+        "## 8. AI Providers Studio",
+        "AI Providers Studio - Desktop Light"
+      ]
+    ],
+    "slice2-ai-studio-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        129,
+        "## AI Providers and Token Caps Studio",
+        "AI Providers Studio - Mobile Portrait"
+      ]
+    ],
+    "slice2-ai-studio-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        127,
+        "## AI Providers and Token Caps Studio",
+        "AI Providers Studio - Tablet Portrait"
+      ]
+    ],
+    "slice2-onboarding-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        416,
+        "### Guide E: Using the Local-Folder /llms.txt Onboarding Prompt",
+        "Agent Onboarding Prompt Card - Desktop Dark"
+      ]
+    ],
+    "slice2-onboarding-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        414,
+        "### Guide E: Using the Local-Folder /llms.txt Onboarding Prompt",
+        "Agent Onboarding Prompt Card - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        700,
+        "### Agent Definitions Studio Configuration Table",
+        "Agent Onboarding Card - Desktop Light"
+      ]
+    ],
+    "slice2-runner-mint-token-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        257,
+        "## Remote Runners",
+        "Runner Mint Token Modal - Masked"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        743,
+        "### Remote Runners Studio Configuration Table",
+        "Runner Mint Token Modal"
+      ]
+    ],
+    "slice2-runner-studio-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        247,
+        "## Remote Runners",
+        "Remote Runners Studio - Tablet Landscape"
+      ]
+    ],
+    "slice2-runner-studio-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        245,
+        "## Remote Runners",
+        "Remote Runners Studio - Desktop Dark"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        725,
+        "## 10. Remote Runners Studio",
+        "Remote Runners Studio - Desktop Dark"
+      ]
+    ],
+    "slice2-runner-studio-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        243,
+        "## Remote Runners",
+        "Remote Runners Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        723,
+        "## 10. Remote Runners Studio",
+        "Remote Runners Studio - Desktop Light"
+      ]
+    ],
+    "slice2-runner-studio-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        251,
+        "## Remote Runners",
+        "Remote Runners Studio - Mobile Portrait"
+      ]
+    ],
+    "slice2-runner-studio-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md",
+        249,
+        "## Remote Runners",
+        "Remote Runners Studio - Tablet Portrait"
+      ]
+    ],
+    "slice3-connect-oauth-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        445,
+        "### MCP Access Studio Configuration Table",
+        "Connect OAuth App Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        106,
+        "### Studio Features",
+        "Connect OAuth App Modal"
+      ]
+    ],
+    "slice3-device-activate-page.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        603,
+        "### Setting-by-Setting Technical Paragraphs",
+        "Device Activation Page"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        234,
+        "### Guide D: Governing and Purging OAuth 2.1 Clients",
+        "Device Activation Page"
+      ]
+    ],
+    "slice3-mcp-access-studio-mint-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/MCP-Tools-Reference.md",
+        26,
+        "## Overview",
+        "MCP Access Studio and Scoped Token Minting"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        428,
+        "## 6. MCP Access Studio",
+        "MCP Access Studio and Key Minting Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        33,
+        "### The Three Isolated MCP Surfaces",
+        "MCP Access Studio and Key Minting Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        92,
+        "## MCP Access Studio and Key Management",
+        "MCP Access Studio and Key Minting Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md",
+        269,
+        "## 6. Visual Reference and Studio Screenshots",
+        "MCP Access Studio Key Minting"
+      ]
+    ],
+    "slice3-mcp-config-snippet-modal.png": [
+      [
+        "thumbs-up-kanban.wiki/MCP-Tools-Reference.md",
+        28,
+        "## Overview",
+        "MCP Config Snippet and Client Onboarding"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        459,
+        "### Setting-by-Setting Technical Paragraphs",
+        "MCP Config Snippet and Client Onboarding Modal"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        35,
+        "### The Three Isolated MCP Surfaces",
+        "MCP Config Snippet and Client Setup Modal"
+      ]
+    ],
+    "slice3-oauth-governance-bulk-purge.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        560,
+        "## 7. OAuth 2.1 Governance Studio",
+        "OAuth Client Governance Studio Bulk Purge"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        132,
+        "### Admin OAuth 2.1 Governance Studio (`/admin/oauth`)",
+        "OAuth Client Governance Studio Bulk Purge"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md",
+        271,
+        "## 6. Visual Reference and Studio Screenshots",
+        "OAuth Client Governance Bulk Purge"
+      ]
+    ],
+    "slice3-oauth-governance-paginated-500.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        583,
+        "### OAuth 2.1 Governance Studio Configuration Table",
+        "OAuth Client Governance Studio Paginated 500 Clients"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md",
+        134,
+        "### Admin OAuth 2.1 Governance Studio (`/admin/oauth`)",
+        "OAuth Client Governance Studio Paginated 500 Clients"
+      ]
+    ],
+    "slice3-workload-oidc-studio.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        471,
+        "### Connect OAuth App and Client Snippets Modals",
+        "Workload OIDC Federation Studio"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md",
+        27,
+        "## 1. Zero-Trust Security Philosophy: The Hostile Wire",
+        "Workload OIDC Federation Studio"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md",
+        267,
+        "## 6. Visual Reference and Studio Screenshots",
+        "Workload OIDC Federation Studio"
+      ]
+    ],
+    "slice4-diagnostics-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        155,
+        "### Runbook 1: Performing Routine Diagnostics and Realtime Health Probing",
+        "Admin Diagnostics - Tablet Landscape"
+      ]
+    ],
+    "slice4-diagnostics-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        72,
+        "### Real-Time Diagnostics Probes",
+        "Admin Diagnostics Studio - Desktop Dark"
+      ]
+    ],
+    "slice4-diagnostics-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        29,
+        "## 1. Executive Summary and Architecture Overview",
+        "Admin Diagnostics Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        829,
+        "## 13. Admin Diagnostics & Realtime Probes Studio",
+        "Admin Diagnostics Studio - Desktop Light"
+      ]
+    ],
+    "slice4-diagnostics-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        74,
+        "### Real-Time Diagnostics Probes",
+        "Admin Diagnostics - Mobile Portrait"
+      ]
+    ],
+    "slice4-diagnostics-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        73,
+        "### Real-Time Diagnostics Probes",
+        "Admin Diagnostics - Tablet Portrait"
+      ]
+    ],
+    "slice4-diagnostics-realtime-probe-active.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        60,
+        "### Subsystem Telemetry Breakdown",
+        "Admin Diagnostics Realtime Probe Active"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        846,
+        "### Admin Diagnostics Studio Configuration Table",
+        "Admin Diagnostics Realtime Probe Active"
+      ]
+    ],
+    "slice4-imports-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md",
+        113,
+        "### HTTP Redirection Flow (`kanban/api/v1/issues.py:211-218`)",
+        "Migration Import Studio - Tablet Landscape"
+      ]
+    ],
+    "slice4-imports-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md",
+        123,
+        "### Studio Controls and Backend Contracts",
+        "Migration Import Studio - Desktop Dark"
+      ]
+    ],
+    "slice4-imports-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md",
+        31,
+        "## The 7-Phase Live Cutover Protocol",
+        "Migration Import Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md",
+        44,
+        "### Supported Importers Capability Matrix",
+        "Migration Import Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        813,
+        "### Migration Import Studio Configuration Table",
+        "Migration Import Studio - Desktop Light"
+      ]
+    ],
+    "slice4-imports-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md",
+        164,
+        "### Guide D: Importing from Linear",
+        "Migration Import Studio - Mobile Portrait"
+      ]
+    ],
+    "slice4-imports-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md",
+        114,
+        "### HTTP Redirection Flow (`kanban/api/v1/issues.py:211-218`)",
+        "Migration Import Studio - Tablet Portrait"
+      ]
+    ],
+    "slice4-imports-multi-source-tabs.png": [
+      [
+        "thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md",
+        102,
+        "## Migration Import Studio (`/admin/imports`)",
+        "Migration Import Studio Multi-Source Tabs"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md",
+        26,
+        "## 1. Overview and Lossless Migration Philosophy",
+        "Migration Import Studio Multi-Source Tabs"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        799,
+        "## 12. Migration Import Studio",
+        "Migration Import Studio Multi-Source Tabs"
+      ]
+    ],
+    "slice4-link-auditor-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        140,
+        "### Two-Stage Audited Purge & Mandatory Justification",
+        "Link Auditor - Tablet Landscape"
+      ]
+    ],
+    "slice4-link-auditor-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        139,
+        "### Two-Stage Audited Purge & Mandatory Justification",
+        "Link Auditor Studio - Desktop Dark"
+      ]
+    ],
+    "slice4-link-auditor-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        82,
+        "## 4. Universal Object Graph Link Auditor Studio (`/admin/link-auditor`)",
+        "Link Auditor Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        864,
+        "## 14. Universal Object Graph Link Auditor Studio",
+        "Link Auditor Studio - Desktop Light"
+      ]
+    ],
+    "slice4-link-auditor-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        168,
+        "### Runbook 2: Scanning and Purging Invalid Object Links",
+        "Link Auditor - Mobile Portrait"
+      ]
+    ],
+    "slice4-link-auditor-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        141,
+        "### Two-Stage Audited Purge & Mandatory Justification",
+        "Link Auditor - Tablet Portrait"
+      ]
+    ],
+    "slice4-link-auditor-integrity-scan-active.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md",
+        107,
+        "### The 7 Invalidity Classes",
+        "Link Auditor Integrity Scan Active"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        876,
+        "### Link Auditor Studio Configuration Table",
+        "Link Auditor Integrity Scan Active"
+      ]
+    ],
+    "slice4-standalone-1024x768-tablet-landscape.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        102,
+        "### Studio Controls & Backend Setting Reference",
+        "Standalone Status Studio - Tablet Landscape"
+      ]
+    ],
+    "slice4-standalone-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        81,
+        "## Visual Backup & Promotion Studio (`/admin/standalone`)",
+        "Standalone Status Studio - Desktop Dark"
+      ]
+    ],
+    "slice4-standalone-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        29,
+        "## Standalone to Production Promotion Workflow",
+        "Standalone Status and Backups Studio - Desktop Light"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        765,
+        "## 11. Standalone & Promotion Studio",
+        "Standalone Status Studio - Desktop Light"
+      ]
+    ],
+    "slice4-standalone-390x844-mobile-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        171,
+        "### Runbook 3: Promoting Standalone to Production Multi-Container Compose",
+        "Standalone Status Studio - Mobile Portrait"
+      ]
+    ],
+    "slice4-standalone-768x1024-tablet-portrait.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        103,
+        "### Studio Controls & Backend Setting Reference",
+        "Standalone Status Studio - Tablet Portrait"
+      ]
+    ],
+    "slice4-standalone-backups-snapshot-history.png": [
+      [
+        "thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md",
+        69,
+        "### 2. Server-Side Automated Snapshots (`KBBAK1` Format)",
+        "Standalone Backups and Snapshot History"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        781,
+        "### Standalone & Promotion Studio Configuration Table",
+        "Standalone Backups and Snapshot History"
+      ]
+    ],
+    "slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md",
+        32,
+        "### Studio Capabilities",
+        "Custom Fields Editor Tier A"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Guide-Custom-Fields.md",
+        28,
+        "## 2. Choosing Between Execution Tiers",
+        "Custom Fields Editor Tier A"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        247,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Editor Tier A"
+      ]
+    ],
+    "slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md",
+        121,
+        "## Ephemeral Scoped Tokens and Tiered Privilege Escalation",
+        "Custom Fields Dual Control Escalation Studio"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Guide-Custom-Fields.md",
+        279,
+        "### Scope Escalation and AAL2 Dual-Control Approval",
+        "Custom Fields Dual Control Escalation"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        249,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Dual Control Escalation"
+      ]
+    ],
+    "slice5-custom-fields-structured-format-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Guide-Custom-Fields.md",
+        158,
+        "## 4. All Seven Supported Output Formats and Schemas",
+        "Custom Fields Structured Format"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        248,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Structured Format"
+      ]
+    ],
+    "slice5-custom-fields-studio-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        243,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Studio - Desktop Dark"
+      ]
+    ],
+    "slice5-custom-fields-studio-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md",
+        24,
+        "## The Custom Fields Studio",
+        "Custom Fields Studio and Escalation Banner"
+      ],
+      [
+        "thumbs-up-kanban.wiki/Guide-Custom-Fields.md",
+        13,
+        "## 1. What Custom Fields Do and Where Values Appear",
+        "Custom Fields Studio - Desktop Light"
+      ]
+    ],
+    "slice5-custom-fields-studio-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        246,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Studio - Mobile Portrait"
+      ]
+    ],
+    "slice5-custom-fields-studio-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        244,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Studio - Tablet Landscape"
+      ]
+    ],
+    "slice5-custom-fields-studio-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        245,
+        "## 4. Custom Fields Studio & Dual-Control Escalation",
+        "Custom Fields Studio - Tablet Portrait"
+      ]
+    ],
+    "slice5-personal-settings-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        133,
+        "### Personal Settings",
+        "Personal Settings - Desktop Dark"
+      ]
+    ],
+    "slice5-personal-settings-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        132,
+        "### Personal Settings",
+        "Personal Settings - Desktop Light"
+      ]
+    ],
+    "slice5-personal-settings-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        136,
+        "### Personal Settings",
+        "Personal Settings - Mobile Portrait"
+      ]
+    ],
+    "slice5-personal-settings-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        134,
+        "### Personal Settings",
+        "Personal Settings - Tablet Landscape"
+      ]
+    ],
+    "slice5-personal-settings-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        135,
+        "### Personal Settings",
+        "Personal Settings - Tablet Portrait"
+      ]
+    ],
+    "slice5-project-settings-danger-zone-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        81,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Danger Zone - Desktop Dark"
+      ]
+    ],
+    "slice5-project-settings-danger-zone-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        80,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Danger Zone - Desktop Light"
+      ]
+    ],
+    "slice5-project-settings-danger-zone-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        84,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Danger Zone - Mobile Portrait"
+      ]
+    ],
+    "slice5-project-settings-danger-zone-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        82,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Danger Zone - Tablet Landscape"
+      ]
+    ],
+    "slice5-project-settings-danger-zone-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        83,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Danger Zone - Tablet Portrait"
+      ]
+    ],
+    "slice5-project-settings-priorities-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        71,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Priorities - Desktop Dark"
+      ]
+    ],
+    "slice5-project-settings-priorities-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        70,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Priorities - Desktop Light"
+      ]
+    ],
+    "slice5-project-settings-priorities-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        74,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Priorities - Mobile Portrait"
+      ]
+    ],
+    "slice5-project-settings-priorities-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        72,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Priorities - Tablet Landscape"
+      ]
+    ],
+    "slice5-project-settings-priorities-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        73,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings Priorities - Tablet Portrait"
+      ]
+    ],
+    "slice5-project-settings-wip-limits-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        76,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings WIP Limits - Desktop Dark"
+      ]
+    ],
+    "slice5-project-settings-wip-limits-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        75,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings WIP Limits - Desktop Light"
+      ]
+    ],
+    "slice5-project-settings-wip-limits-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        79,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings WIP Limits - Mobile Portrait"
+      ]
+    ],
+    "slice5-project-settings-wip-limits-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        77,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings WIP Limits - Tablet Landscape"
+      ]
+    ],
+    "slice5-project-settings-wip-limits-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        78,
+        "## 2. Project Studio & Personal Settings",
+        "Project Settings WIP Limits - Tablet Portrait"
+      ]
+    ],
+    "slice5-workflow-attach-hook-dialog-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        53,
+        "### Studio Capabilities",
+        "Attach Workflow Hook Dialog"
+      ]
+    ],
+    "slice5-workflow-dry-run-drawer-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        93,
+        "### The Non-Persistent Dry-Run Drawer",
+        "Workflow Studio Dry-Run Drawer Simulation"
+      ]
+    ],
+    "slice5-workflow-git-repo-bindings-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        104,
+        "## Read-Only Bare Git Repository Bindings",
+        "Git Repository Bindings Modal"
+      ]
+    ],
+    "slice5-workflow-studio-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        179,
+        "## 3. Workflow Transition Studio & Git Repo Bindings",
+        "Workflow Transition Studio - Desktop Dark"
+      ]
+    ],
+    "slice5-workflow-studio-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md",
+        46,
+        "## Admin Workflow Transition Studio",
+        "Workflow Transition Studio - Desktop Light"
+      ]
+    ],
+    "slice5-workflow-studio-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        182,
+        "## 3. Workflow Transition Studio & Git Repo Bindings",
+        "Workflow Transition Studio - Mobile Portrait"
+      ]
+    ],
+    "slice5-workflow-studio-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        180,
+        "## 3. Workflow Transition Studio & Git Repo Bindings",
+        "Workflow Transition Studio - Tablet Landscape"
+      ]
+    ],
+    "slice5-workflow-studio-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        181,
+        "## 3. Workflow Transition Studio & Git Repo Bindings",
+        "Workflow Transition Studio - Tablet Portrait"
+      ]
+    ],
+    "slice5-workspace-settings-general-desktop-1440x900-dark.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        11,
+        "## 1. Workspace Studio",
+        "Workspace Settings General - Desktop Dark"
+      ]
+    ],
+    "slice5-workspace-settings-general-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        10,
+        "## 1. Workspace Studio",
+        "Workspace Settings General - Desktop Light"
+      ]
+    ],
+    "slice5-workspace-settings-general-mobile-portrait-390x844.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        14,
+        "## 1. Workspace Studio",
+        "Workspace Settings General - Mobile Portrait"
+      ]
+    ],
+    "slice5-workspace-settings-general-tablet-landscape-1024x768.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        12,
+        "## 1. Workspace Studio",
+        "Workspace Settings General - Tablet Landscape"
+      ]
+    ],
+    "slice5-workspace-settings-general-tablet-portrait-768x1024.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        13,
+        "## 1. Workspace Studio",
+        "Workspace Settings General - Tablet Portrait"
+      ]
+    ],
+    "slice5-workspace-settings-groups-nested-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        15,
+        "## 1. Workspace Studio",
+        "Workspace Settings Nested Groups"
+      ]
+    ],
+    "slice5-workspace-settings-trash-retention-desktop-1440x900-light.png": [
+      [
+        "thumbs-up-kanban.wiki/Studio-Configuration-Reference.md",
+        16,
+        "## 1. Workspace Studio",
+        "Workspace Settings Trash Retention"
+      ]
+    ]
+  }
+}

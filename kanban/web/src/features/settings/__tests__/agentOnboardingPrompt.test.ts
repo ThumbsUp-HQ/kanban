@@ -10,7 +10,7 @@ describe('buildAgentOnboardingPrompt helper', () => {
     expect(prompt).toBe(
       "Read https://kanban.example.com/llms.txt, learn 👍kanban's ticket workflow, " +
         'interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), ' +
-        'Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
+        'Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), ' +
         'and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - ' +
         'do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) ' +
         'unless I explicitly request global installation.',
@@ -70,7 +70,7 @@ describe('buildAgentOnboardingPrompt helper', () => {
       qaRigor: 'strict_forensic',
     });
     expect(prompt).toContain('Execution Mode (default: Swarm)');
-    expect(prompt).toContain('Model/Quota Strategy (default: Quota-Sipping Flash 3.8)');
+    expect(prompt).toContain('Model/Quota Strategy (default: Gemini 4 Hydrogen)');
     expect(prompt).toContain('QA Rigor (default: Strict Forensic reality-checker)');
   });
 
@@ -78,7 +78,7 @@ describe('buildAgentOnboardingPrompt helper', () => {
     const p1 = buildAgentOnboardingPrompt({ executionMode: 'single_thread' });
     expect(p1).toContain('Execution Mode (default: Single-Thread)');
     expect(p1).toContain(
-      'Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra)',
+      'Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra)',
     );
     expect(p1).toContain('QA Rigor (Standard or Strict Forensic)');
 
