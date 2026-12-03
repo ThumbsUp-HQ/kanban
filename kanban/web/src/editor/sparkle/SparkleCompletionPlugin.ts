@@ -21,6 +21,7 @@ import {
 } from './sparkleMachine';
 import {
   fetchSparkle,
+  resolveSparkleTimeoutMs,
   type SparkleClientOptions,
   type EditorSurfaceKind,
 } from './sparkleClient';
@@ -50,6 +51,7 @@ export interface CreateSparklePluginOptions {
   objectId?: string | null | undefined;
   debounceMs?: number | undefined;
   timeoutMs?: number | undefined;
+  providerKind?: string | undefined;
   fetchFn?: ((options: SparkleClientOptions) => ReturnType<typeof fetchSparkle>) | undefined;
   onStateChange?: ((state: SparklePluginState) => void) | undefined;
   renderOverlay?: boolean | undefined;
@@ -148,7 +150,10 @@ export function createSparkleCompletionPlugin(
   const projectId = options.projectId ?? '00000000-0000-0000-0000-000000000000';
   const objectId = options.objectId ?? null;
   const debounceMs = options.debounceMs ?? 320;
-  const timeoutMs = options.timeoutMs ?? 200;
+  const timeoutMs = resolveSparkleTimeoutMs({
+    timeoutMs: options.timeoutMs,
+    providerKind: options.providerKind,
+  });
   const fetcher = options.fetchFn ?? fetchSparkle;
   const shouldRenderOverlay = options.renderOverlay !== false;
 

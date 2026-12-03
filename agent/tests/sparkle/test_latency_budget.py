@@ -87,13 +87,15 @@ async def test_case_10_latency_budget_200_iterations(pg_worker_db: AsyncEngine) 
         client_request_id=uuid.uuid4(),
     )
 
-    # Warmup
+    # Warmup (exercises fast-timeout override hook)
     warmup_result = await run_sparkle_pipeline(
         req,
         principal_ctx=principal,
         router=router,
         embedder=embedder,
         session_factory=session_factory,
+        ttft_deadline_ms=115,
+        pipeline_timeout_s=0.130,
     )
     assert warmup_result.status == "ok"
 
@@ -108,6 +110,8 @@ async def test_case_10_latency_budget_200_iterations(pg_worker_db: AsyncEngine) 
             router=router,
             embedder=embedder,
             session_factory=session_factory,
+            ttft_deadline_ms=115,
+            pipeline_timeout_s=0.130,
         )
         t_elapsed = (time.perf_counter() - t_start) * 1000.0
         assert result.status == "ok"

@@ -360,4 +360,43 @@ describe('SparkleCompletionPlugin Unit Tests', () => {
 
     bareView.destroy();
   });
+
+  it('propagates providerKind timeout budget and completion_id into editor state', async () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.fn<(options: SparkleClientOptions) => Promise<SparkleResponse>>().mockResolvedValue({
+      status: 'ok',
+      text: ' suggestion',
+      tokens: 2,
+      completion_id: 'cmp-plugin-1',
+    });
+
+    const doc = editorSchema.nodes.doc.create(null, [
+      editorSchema.nodes.paragraph.create(null, [editorSchema.text('init')]),
+    ]);
+    const plugin = createSparkleCompletionPlugin({
+      surface: 'doc',
+      debounceMs: 50,
+      providerKind: 'openai',
+      fetchFn: fetchSpy,
+    });
+    const state = EditorState.create({ doc, schema: editorSchema, plugins: [plugin, history()] });
+    const localView = new EditorView(container, { state });
+    localView.coordsAtPos = () => ({ top: 10, bottom: 20, left: 30, right: 40 });
+
+    simulateKeystroke(localView, 'a');
+    simulateKeystroke(localView, 'b');
+    simulateKeystroke(localView, 'c');
+    simulateKeystroke(localView, 'd');
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]?.[0]?.timeoutMs).toBe(1500);
+    const pluginState = sparklePluginKey.getState(localView.state);
+    expect(pluginState?.machine.name).toBe('READY_BLINKING');
+    expect(pluginState?.completionId).toBe('cmp-plugin-1');
+
+    expect(acceptSparkleSuggestion(localView)).toBe(true);
+    localView.destroy();
+    vi.useRealTimers();
+  });
 });

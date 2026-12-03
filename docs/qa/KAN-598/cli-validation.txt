@@ -1,0 +1,47 @@
+=== 1. validate-sparkle --provider fixture (sparkle_cli_pkce_ldap.yaml) ===
+👍 === 1. RENDERED CONTEXT ===
+👍 Project: KAN (Kanban Core) | User: @adam | Surface: description
+Redactions Detected: 0
+--- Rendered Prompt (after secret scrubbing) ---
+<<<UNTRUSTED_CONTEXT_DEMO>>>
+Context from KAN
+<<<UNTRUSTED_CONTEXT_DEMO>>>
+
+Enforce PKCE S256 on OAuth2 cards and verify  [CURSOR]  before LDAP bind.
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 1; Tools: retrieval_trace
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: 26.0ms | Total: 26.1ms | Tokens: 32 in, 4 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: ok
+👍 Detail: Completion accepted (4 tokens); output filter: none
+👍
+👍 === 5. ROUTE TRACE ===
+👍   - Provider: d826c724-ca3b-466f-a942-4b09ad2e1798 | Outcome: success | Breaker: CLOSED | TTFT: 18.0ms
+
+=== 2. validate-sparkle --provider fixture (sparkle_fim_ok.yaml) ===
+👍 === 1. RENDERED CONTEXT ===
+👍 Project: KAN (Kanban Core) | User: @adam | Surface: description
+Redactions Detected: 0
+--- Rendered Prompt (after secret scrubbing) ---
+<<<UNTRUSTED_CONTEXT_DEMO>>>
+Context from KAN
+<<<UNTRUSTED_CONTEXT_DEMO>>>
+
+def calculate_total(items):\n    
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 1; Tools: retrieval_trace
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: 25.7ms | Total: 25.9ms | Tokens: 32 in, 12 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: ok
+👍 Detail: Completion accepted (12 tokens); output filter: none
+👍
+👍 === 5. ROUTE TRACE ===
+👍   - Provider: 3d72b7a7-b0c5-4199-911c-994026dd07b7 | Outcome: success | Breaker: CLOSED | TTFT: 18.0ms

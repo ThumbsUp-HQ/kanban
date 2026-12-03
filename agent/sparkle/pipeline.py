@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -47,9 +48,14 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 __all__ = [
+    "DEFAULT_CLOUD_TIMEOUT_MS",
+    "DEFAULT_FIXTURE_PIPELINE_TIMEOUT_SECONDS",
+    "DEFAULT_FIXTURE_TIMEOUT_MS",
+    "DEFAULT_OLLAMA_TIMEOUT_MS",
     "SparkleRequest",
     "SparkleResult",
     "SparkleStatus",
+    "resolve_sparkle_timeouts",
     "run_sparkle_pipeline",
 ]
 
@@ -62,9 +68,122 @@ _MAX_SUFFIX_CHARS: Final[int] = 500
 _MAX_EMBED_CHARS: Final[int] = 512
 _MAX_OUTPUT_TOKENS: Final[int] = 48
 _MAX_CHAR_CAP: Final[int] = 400
-_PIPELINE_TIMEOUT_SECONDS: Final[float] = 0.130
-_TTFT_DEADLINE_MS: Final[int] = 115
+DEFAULT_CLOUD_TIMEOUT_MS: Final[int] = 1500
+DEFAULT_OLLAMA_TIMEOUT_MS: Final[int] = 3000
+DEFAULT_FIXTURE_TIMEOUT_MS: Final[int] = 115
+DEFAULT_FIXTURE_PIPELINE_TIMEOUT_SECONDS: Final[float] = 0.130
+_MIN_CONFIGURED_TIMEOUT_MS: Final[int] = 50
+_MAX_CONFIGURED_TIMEOUT_MS: Final[int] = 60_000
+_FAST_TIMEOUT_THRESHOLD_MS: Final[int] = 250
+_FAST_TAIL_MARGIN_S: Final[float] = 0.015
+_DEFAULT_TAIL_MARGIN_S: Final[float] = 0.25
 _DEFAULT_TEMPERATURE: Final[float] = 0.15
+
+
+def _parse_env_timeout_ms(env_var: str, default: int) -> int:
+    raw = os.environ.get(env_var)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        _logger.warning("Ignoring non-integer %s=%r; using default %dms", env_var, raw, default)
+        return default
+    if not (_MIN_CONFIGURED_TIMEOUT_MS <= parsed <= _MAX_CONFIGURED_TIMEOUT_MS):
+        _logger.warning(
+            "Ignoring out-of-range %s=%d (must be %d..%d); using default %dms",
+            env_var,
+            parsed,
+            _MIN_CONFIGURED_TIMEOUT_MS,
+            _MAX_CONFIGURED_TIMEOUT_MS,
+            default,
+        )
+        return default
+    return parsed
+
+
+def _classify_router_provider_kind(router: Any) -> Literal["fixture", "ollama", "cloud"]:  # noqa: ANN401
+    candidates = getattr(router, "_candidates", ())
+    label = str(getattr(router, "residency_tier", "") or "").lower()
+    if candidates:
+        primary = min(candidates, key=lambda c: getattr(c, "priority", 0))
+        prov = getattr(primary, "provider", None)
+        kind_attr = getattr(prov, "kind", None) if prov is not None else None
+        if isinstance(kind_attr, str) and kind_attr.strip():
+            label = kind_attr.strip().lower()
+        else:
+            prov_name = type(prov).__name__.lower() if prov is not None else ""
+            cand_tier = str(getattr(primary, "residency_tier", "") or "").lower()
+            label = f"{prov_name} {cand_tier}"
+
+    if "ollama" in label or "local" in label:
+        return "ollama"
+    if "fixture" in label:
+        return "fixture"
+    return "cloud"
+
+
+def resolve_sparkle_timeouts(
+    router: Any,  # noqa: ANN401
+    *,
+    ttft_deadline_ms: int | None = None,
+    pipeline_timeout_s: float | None = None,
+) -> tuple[int, float]:
+    """Resolve provider-aware (ttft_deadline_ms, pipeline_timeout_s) for Sparkle.
+
+    Defaults:
+    - Cloud providers (OpenAI, Gemini, unknown): 1,500ms TTFT / 1.75s pipeline
+    - Local Ollama: 3,000ms TTFT / 3.25s pipeline
+    - Deterministic fixture providers: 115ms TTFT / 0.130s pipeline
+    Explicit ttft_deadline_ms and pipeline_timeout_s arguments override defaults.
+    """
+    provider_kind = _classify_router_provider_kind(router)
+    if provider_kind == "fixture":
+        default_ttft_ms = DEFAULT_FIXTURE_TIMEOUT_MS
+        default_pipeline_s = DEFAULT_FIXTURE_PIPELINE_TIMEOUT_SECONDS
+    elif provider_kind == "ollama":
+        default_ttft_ms = _parse_env_timeout_ms(
+            "KANBAN_SPARKLE_OLLAMA_TIMEOUT_MS", DEFAULT_OLLAMA_TIMEOUT_MS
+        )
+        default_pipeline_s = round(default_ttft_ms / 1000.0 + _DEFAULT_TAIL_MARGIN_S, 3)
+    else:
+        default_ttft_ms = _parse_env_timeout_ms(
+            "KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", DEFAULT_CLOUD_TIMEOUT_MS
+        )
+        default_pipeline_s = round(default_ttft_ms / 1000.0 + _DEFAULT_TAIL_MARGIN_S, 3)
+
+    resolved_ttft_ms = ttft_deadline_ms if ttft_deadline_ms is not None else default_ttft_ms
+    if pipeline_timeout_s is not None:
+        resolved_pipeline_s = pipeline_timeout_s
+    elif ttft_deadline_ms is not None:
+        tail_margin = (
+            _FAST_TAIL_MARGIN_S
+            if ttft_deadline_ms <= _FAST_TIMEOUT_THRESHOLD_MS
+            else _DEFAULT_TAIL_MARGIN_S
+        )
+        resolved_pipeline_s = round(ttft_deadline_ms / 1000.0 + tail_margin, 3)
+    else:
+        resolved_pipeline_s = default_pipeline_s
+
+    return resolved_ttft_ms, resolved_pipeline_s
+
+
+def _resolve_sparkle_model(router: Any) -> str:  # noqa: ANN401
+    """Resolve the target model name from primary candidate settings or router tier."""
+    candidates = getattr(router, "_candidates", ())
+    if candidates:
+        primary = min(candidates, key=lambda c: getattr(c, "priority", 0))
+        prov = getattr(primary, "provider", None)
+        settings = getattr(prov, "_settings", None)
+        allowlist = getattr(settings, "model_allowlist", None)
+        if (
+            isinstance(allowlist, (tuple, list))
+            and len(allowlist) > 0
+            and isinstance(allowlist[0], str)
+            and allowlist[0].strip()
+        ):
+            return allowlist[0].strip()
+    return str(getattr(router, "residency_tier", "default"))
 
 
 class SparkleRequest(BaseModel):
@@ -101,6 +220,8 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
     embedder: Embedder | None = None,
     session_factory: Any = None,  # noqa: ANN401
     clock: Callable[[], float] = time.monotonic,
+    ttft_deadline_ms: int | None = None,
+    pipeline_timeout_s: float | None = None,
 ) -> SparkleResult:
     """Execute the end-to-end Sparkle completion pipeline in strict order.
 
@@ -111,8 +232,9 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
        embedder, DB, or provider calls.
     3. Embed the last 512 characters of the scrubbed prefix via the local embedder.
     4. Retrieve context under app_rls_reader bounded by an 18ms statement_timeout.
-    5. Stream FIM completion from ProviderRouter bounded by a 130ms overall timeout
-       and 115ms TTFT deadline.
+    5. Stream completion from ProviderRouter bounded by provider-aware budgets
+       (1,500ms cloud default, 3,000ms local Ollama default, 115ms/130ms fixture
+       or explicit fast-timeout override hooks).
     6. Buffer up to 48 tokens and sanitize through filter_completion().
     7. Return SparkleResult with telemetry and route trace.
     """
@@ -360,20 +482,25 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
                 route_trace=[],
             )
 
-    # Step 5: Streaming FIM bounded by 130ms overall timeout and 115ms TTFT SLA
+    # Step 5: Streaming completion bounded by provider-aware timeout and TTFT budget
+    resolved_ttft_ms, resolved_pipeline_s = resolve_sparkle_timeouts(
+        router,
+        ttft_deadline_ms=ttft_deadline_ms,
+        pipeline_timeout_s=pipeline_timeout_s,
+    )
     stream_iter = None
     chunks: list[str] = []
     ttft_ms = 0.0
 
     try:
-        async with asyncio.timeout(_PIPELINE_TIMEOUT_SECONDS):
+        async with asyncio.timeout(resolved_pipeline_s):
             compl_req = CompletionRequest(
-                model=getattr(router, "residency_tier", "default"),
+                model=_resolve_sparkle_model(router),
                 prompt=prompt_text,
                 suffix=clean_suffix,
                 temperature=_DEFAULT_TEMPERATURE,
                 max_output_tokens=_MAX_OUTPUT_TOKENS,
-                ttft_deadline_ms=_TTFT_DEADLINE_MS,
+                ttft_deadline_ms=resolved_ttft_ms,
             )
             stream_iter = router.stream_complete(compl_req)
 

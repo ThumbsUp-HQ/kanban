@@ -35,6 +35,7 @@ export interface SparkleClientOptions {
   endpoint?: string | undefined;
   fetchFn?: typeof fetch | undefined;
   timeoutMs?: number | undefined;
+  providerKind?: string | undefined;
   maxBytes?: number | undefined;
 }
 
@@ -47,8 +48,33 @@ export interface SparkleResponse {
   total_ms?: number | undefined;
 }
 
-export const DEFAULT_SPARKLE_TIMEOUT_MS = 200;
+export const DEFAULT_SPARKLE_CLOUD_TIMEOUT_MS = 1500;
+export const DEFAULT_SPARKLE_OLLAMA_TIMEOUT_MS = 3000;
+export const DEFAULT_SPARKLE_TIMEOUT_MS = DEFAULT_SPARKLE_OLLAMA_TIMEOUT_MS;
 export const MAX_SPARKLE_RESPONSE_BYTES = 8192; // 8 KiB cap
+
+/**
+ * Resolves the client-side Sparkle autocomplete timeout budget.
+ * Uses 1,500ms for cloud providers (OpenAI/Gemini), 3,000ms for local Ollama
+ * (or when provider kind is unspecified so local inference is not prematurely
+ * aborted), and honors explicit finite positive timeoutMs overrides.
+ */
+export function resolveSparkleTimeoutMs(
+  options?: Pick<SparkleClientOptions, 'timeoutMs' | 'providerKind'>,
+): number {
+  if (
+    typeof options?.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+  ) {
+    return options.timeoutMs;
+  }
+  const kind = (options?.providerKind ?? '').trim().toLowerCase();
+  if (!kind || kind.includes('ollama') || kind.includes('local')) {
+    return DEFAULT_SPARKLE_OLLAMA_TIMEOUT_MS;
+  }
+  return DEFAULT_SPARKLE_CLOUD_TIMEOUT_MS;
+}
 
 /**
  * Resolves CSRF token from document cookie or meta element.
@@ -167,7 +193,7 @@ export async function fetchSparkle(
 ): Promise<SparkleResponse> {
   const fetcher = options.fetchFn ?? fetch;
   const endpoint = options.endpoint ?? '/api/v1/sparkle/complete';
-  const timeoutMs = options.timeoutMs ?? DEFAULT_SPARKLE_TIMEOUT_MS;
+  const timeoutMs = resolveSparkleTimeoutMs(options);
   const maxBytes = options.maxBytes ?? MAX_SPARKLE_RESPONSE_BYTES;
 
   const controller = new AbortController();

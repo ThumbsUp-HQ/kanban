@@ -1,0 +1,30 @@
+=== python3 -m scripts.check_no_dashes ===
+=== scripts.sync_wiki_bundle (dry check against ./thumbs-up-kanban.wiki) ===
+Successfully synchronized 34 wiki chapters into /tmp/kan598_wikiManifest.ts (770811 bytes, 185 images copied to /tmp/kan598_public/docs-images).
+wikiManifest.ts 100% in sync
+=== Parity & Dockerhub README tests ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 27 items
+
+kanban/tests/test_feature_comparison_parity.py ........                  [ 29%]
+kanban/tests/test_wiki_bundle_sync.py ........                           [ 59%]
+scripts/tests/test_sync_dockerhub_readme.py ...........                  [100%]
+
+============================== 27 passed in 2.07s ==============================
+=== check_docs_taxonomy.py (excluding pre-merge host /home/adamoutler/kanban/thumbs-up-kanban.wiki comparison) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/908ad6a2-6db7-4e21-b32d-49dbbb7fd12d/swarm-b-kan-598-cfe9c1cc
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 23 items / 1 deselected / 22 selected
+
+kanban/tests/docs/test_check_docs_taxonomy.py ......................     [100%]
+
+======================= 22 passed, 1 deselected in 0.40s =======================

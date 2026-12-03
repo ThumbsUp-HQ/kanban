@@ -60,7 +60,10 @@ describe('Sparkle 100% Branch Coverage Suite', () => {
     expect(SparkleModule.fetchSparkle).toBeDefined();
     expect(SparkleModule.getCsrfToken).toBeDefined();
     expect(SparkleModule.parseSseEvents).toBeDefined();
-    expect(SparkleModule.DEFAULT_SPARKLE_TIMEOUT_MS).toBe(200);
+    expect(SparkleModule.DEFAULT_SPARKLE_CLOUD_TIMEOUT_MS).toBe(1500);
+    expect(SparkleModule.DEFAULT_SPARKLE_OLLAMA_TIMEOUT_MS).toBe(3000);
+    expect(SparkleModule.DEFAULT_SPARKLE_TIMEOUT_MS).toBe(3000);
+    expect(SparkleModule.resolveSparkleTimeoutMs).toBeDefined();
     expect(SparkleModule.MAX_SPARKLE_RESPONSE_BYTES).toBe(8192);
     expect(SparkleModule.sparklePluginKey).toBeDefined();
     expect(SparkleModule.sparkleCompletionPlugin).toBeDefined();
