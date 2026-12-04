@@ -2,9 +2,9 @@
 
 **The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
 
-Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 24-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
+Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 25-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
 
-> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that restricts network connections strictly to your own instance.
+> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
 - **Source Repository:** <https://github.com/ThumbsUp-HQ/kanban>
 - **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
@@ -155,7 +155,7 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
 | `KB_BLOCK_CLEARTEXT_HTTP` | `false` | Reject non-loopback cleartext HTTP requests when `true` |
 | `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state (`STOR-01`) |
 | `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory (`STOR-04`) |
-| `KB_AIR_GAP_MODE` | `false` | Fail-closed egress block for external LLM providers when `true` |
+| `KB_AIR_GAP_MODE` | `false` | Fail-closed server-side egress block for cloud LLMs, external media proxy fetches, non-local Git mirrors, and outbound webhooks when `true` |
 | `KB_LOG_LEVEL` | `info` | Application log verbosity (`debug`, `info`, `warning`, `error`) |
 
 ---
