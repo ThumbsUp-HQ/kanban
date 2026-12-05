@@ -62,17 +62,21 @@ def test_precompressed_static_serving() -> None:
 
 
 def test_csp_policy_matches_codebase() -> None:
-    """Test Case 5d: Verify Caddy CSP matches kanban.security.headers.CSP_POLICY."""
+    """Test Case 5d: Verify Caddy CSP matches kanban.security.headers.CSP_POLICY with pinned WS."""
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
 
     csp_match = re.search(r'Content-Security-Policy\s+"([^"]+)"', content)
     assert csp_match is not None, "Content-Security-Policy header directive not found in Caddyfile"
 
     caddy_csp = csp_match.group(1)
-    assert caddy_csp == CSP_POLICY, (
-        f"Caddyfile CSP does not match kanban.security.headers.CSP_POLICY.\n"
+    expected_csp = CSP_POLICY.replace(
+        "connect-src 'self' wss:;",
+        "connect-src 'self' wss://{$KB_DOMAIN:localhost};",
+    )
+    assert caddy_csp == expected_csp, (
+        f"Caddyfile CSP does not match expected pinned CSP.\n"
         f"Caddy: {caddy_csp}\n"
-        f"Python: {CSP_POLICY}"
+        f"Expected: {expected_csp}"
     )
 
 
