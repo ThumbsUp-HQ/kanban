@@ -69,216 +69,6 @@ index f5115724..fdd4b74b 100644
      command:
        - "uvicorn"
        - "mcp.app:create_mcp_app"
-diff --git a/docs/qa/KAN-307/contract-sample.json b/docs/qa/KAN-307/contract-sample.json
-index b9c01652..d90852a1 100644
---- a/docs/qa/KAN-307/contract-sample.json
-+++ b/docs/qa/KAN-307/contract-sample.json
-@@ -10,12 +10,12 @@
-       "in_container": false,
-       "container_runtime": "bare_metal",
-       "container_id_short": null,
--      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
-+      "os_platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
-       "python_version": "3.12.7",
-       "process_uid": 1000,
-       "process_gid": 126,
-       "is_non_root": true,
--      "uptime_seconds": 46.3,
-+      "uptime_seconds": 2.0,
-       "cgroup_version": "v2",
-       "memory_limit_bytes": null,
-       "memory_current_bytes": null,
-@@ -28,7 +28,7 @@
-       "data_mount_point": "/var/lib/kanban/data",
-       "data_mount_fstype": "ext4",
-       "attachments_backend": "local",
--      "sri_manifest_present": true,
-+      "sri_manifest_present": false,
-       "directories": [
-         {
-           "name": "attachments",
-@@ -48,7 +48,7 @@
-         },
-         {
-           "name": "git_mirrors",
--          "path": "/var/lib/kanban/data/git_mirrors",
-+          "path": "/var/lib/kanban/data/git-mirrors",
-           "exists": false,
-           "writable": false,
-           "free_bytes": 0,
-@@ -74,28 +74,28 @@
-     },
-     "database": {
-       "connected": true,
--      "latency_ms": 0.32,
-+      "latency_ms": 0.26,
-       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
-       "active_role_non_bypass": false,
-       "force_rls_verified": true,
-       "alembic_head_current": true,
-       "code_heads": [
--        "p6_15_hardened_workspace_switch_and_module_issues"
-+        "p6_34_configurable_feature_toggles"
-       ],
-       "db_heads": [
--        "p6_15_hardened_workspace_switch_and_module_issues"
-+        "p6_34_configurable_feature_toggles"
-       ],
-       "pool": {
-         "size": 2,
--        "checked_in": 1,
-+        "checked_in": 0,
-         "checked_out": 1,
--        "overflow": 0
-+        "overflow": -1
-       },
-       "sanitized_dsn_target": {
-         "dialect": "postgresql+asyncpg",
-         "host": null,
-         "port": null,
--        "database": "kanban_test_gw3",
-+        "database": "kanban_test_master",
-         "is_unix_socket": false
-       }
-     },
-@@ -331,12 +331,12 @@
-       }
-     ],
-     "build": {
--      "version": "0.2.1322",
--      "git_commit": "e65b511f9a1e",
-+      "version": "0.2.2569",
-+      "git_commit": "83058d7704b3",
-       "build_timestamp": null,
--      "openapi_version": "0.2.1322",
--      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
--      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
-+      "openapi_version": "0.2.2569",
-+      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
-+      "frontend_bundle_hash": null
-     },
-     "subsystems": {
-       "postgresql_rls": {
-@@ -345,7 +345,7 @@
-         "status": "healthy",
-         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
-         "details": {
--          "latency_ms": 0.32,
-+          "latency_ms": 0.26,
-           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
-           "active_role_non_bypass": false,
-           "force_rls_verified": true,
-@@ -422,7 +422,7 @@
-       "status": "healthy",
-       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
-       "details": {
--        "latency_ms": 0.32,
-+        "latency_ms": 0.26,
-         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
-         "active_role_non_bypass": false,
-         "force_rls_verified": true,
-@@ -500,12 +500,12 @@
-       "in_container": false,
-       "container_runtime": "bare_metal",
-       "container_id_short": null,
--      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
-+      "os_platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
-       "python_version": "3.12.7",
-       "process_uid": 1000,
-       "process_gid": 126,
-       "is_non_root": true,
--      "uptime_seconds": 47.8,
-+      "uptime_seconds": 3.4,
-       "cgroup_version": "v2",
-       "memory_limit_bytes": null,
-       "memory_current_bytes": null,
-@@ -518,7 +518,7 @@
-       "data_mount_point": null,
-       "data_mount_fstype": null,
-       "attachments_backend": "local",
--      "sri_manifest_present": true,
-+      "sri_manifest_present": false,
-       "directories": [
-         {
-           "name": "attachments",
-@@ -564,22 +564,22 @@
-     },
-     "database": {
-       "connected": true,
--      "latency_ms": 0.26,
-+      "latency_ms": 0.17,
-       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
-       "active_role_non_bypass": false,
-       "force_rls_verified": true,
-       "alembic_head_current": true,
-       "code_heads": [
--        "p6_15_hardened_workspace_switch_and_module_issues"
-+        "p6_34_configurable_feature_toggles"
-       ],
-       "db_heads": [
--        "p6_15_hardened_workspace_switch_and_module_issues"
-+        "p6_34_configurable_feature_toggles"
-       ],
-       "pool": {
-         "size": 2,
--        "checked_in": 1,
-+        "checked_in": 0,
-         "checked_out": 1,
--        "overflow": 0
-+        "overflow": -1
-       },
-       "sanitized_dsn_target": null
-     },
-@@ -815,12 +815,12 @@
-       }
-     ],
-     "build": {
--      "version": "0.2.1322",
--      "git_commit": "e65b511f9a1e",
-+      "version": "0.2.2569",
-+      "git_commit": "83058d7704b3",
-       "build_timestamp": null,
--      "openapi_version": "0.2.1322",
--      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
--      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
-+      "openapi_version": "0.2.2569",
-+      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
-+      "frontend_bundle_hash": null
-     },
-     "subsystems": {
-       "postgresql_rls": {
-@@ -829,7 +829,7 @@
-         "status": "healthy",
-         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
-         "details": {
--          "latency_ms": 0.26,
-+          "latency_ms": 0.17,
-           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
-           "active_role_non_bypass": false,
-           "force_rls_verified": true,
-@@ -906,7 +906,7 @@
-       "status": "healthy",
-       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
-       "details": {
--        "latency_ms": 0.26,
-+        "latency_ms": 0.17,
-         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
-         "active_role_non_bypass": false,
-         "force_rls_verified": true,
-@@ -979,10 +979,10 @@
-   },
-   "realtime_probe_sample": {
-     "success": true,
--    "db_latency_ms": 0.23,
-+    "db_latency_ms": 0.18,
-     "notify_rtt_ms": 0.85,
--    "channel": "kb_diag_a72aed7a7dd6",
--    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_a72aed7a7dd6 (RTT: 0.85ms)"
-+    "channel": "kb_diag_b534b85702aa",
-+    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_b534b85702aa (RTT: 0.85ms)"
-   },
-   "ws_ping_pong_frame_sample": {
-     "inbound_client_frame": {
 diff --git a/kanban/api/v1/admin/diagnostics.py b/kanban/api/v1/admin/diagnostics.py
 index 7088adb2..56950d4f 100644
 --- a/kanban/api/v1/admin/diagnostics.py
@@ -1056,3 +846,41 @@ index 6a1815ac..16c84399 100644
  @media (max-width: 767px) {
    .admin-diag-summary-strip {
      grid-template-columns: 1fr;
+diff --git a/tests/deploy/test_caddyfile.py b/tests/deploy/test_caddyfile.py
+index 99ae31c1..bf4ce029 100644
+--- a/tests/deploy/test_caddyfile.py
++++ b/tests/deploy/test_caddyfile.py
+@@ -5,7 +5,8 @@ from __future__ import annotations
+ import re
+ from pathlib import Path
+ 
+-from kanban.security.headers import CSP_POLICY
++from kanban.security.headers import build_csp_policy
++from kanban.settings import Settings
+ 
+ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+ CADDYFILE_PATH = REPO_ROOT / "deploy" / "caddy" / "Caddyfile"
+@@ -62,17 +63,19 @@ def test_precompressed_static_serving() -> None:
+ 
+ 
+ def test_csp_policy_matches_codebase() -> None:
+-    """Test Case 5d: Verify Caddy CSP matches kanban.security.headers.CSP_POLICY."""
++    """Test Case 5d: Verify Caddy CSP matches kanban.security.headers.build_csp_policy."""
+     content = CADDYFILE_PATH.read_text(encoding="utf-8")
+ 
+     csp_match = re.search(r'Content-Security-Policy\s+"([^"]+)"', content)
+     assert csp_match is not None, "Content-Security-Policy header directive not found in Caddyfile"
+ 
+     caddy_csp = csp_match.group(1)
+-    assert caddy_csp == CSP_POLICY, (
+-        f"Caddyfile CSP does not match kanban.security.headers.CSP_POLICY.\n"
++    assert "wss://{$KB_DOMAIN:localhost}" in caddy_csp
++    expected_csp = build_csp_policy(Settings(public_origin="https://localhost"))
++    assert caddy_csp.replace("{$KB_DOMAIN:localhost}", "localhost") == expected_csp, (
++        f"Caddyfile CSP does not match build_csp_policy.\n"
+         f"Caddy: {caddy_csp}\n"
+-        f"Python: {CSP_POLICY}"
++        f"Expected: {expected_csp}"
+     )
+ 
+ 
