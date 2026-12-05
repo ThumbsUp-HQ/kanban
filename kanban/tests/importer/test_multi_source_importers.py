@@ -1991,3 +1991,124 @@ async def test_importers_edge_coverage_branches(
     }
     rep_lin = await lin_imp.run_import(lin_edge_payload, target_project_key="EDGL", dry_run=False)
     assert rep_lin.to_create == 2
+
+
+@pytest.mark.asyncio
+async def test_jira_importer_adf_cards_tables_media_and_security(
+    setup_multi_import_env: tuple[AsyncSession, PrincipalContext],
+) -> None:
+    """Verify JiraImporter persists extended ADF cards, tables, media, mentions, emojis, and safe URLs."""
+    session, caller = setup_multi_import_env
+    jira_export: dict[str, Any] = {
+        "issues": [
+            {
+                "key": "KAN610-1",
+                "fields": {
+                    "summary": "Extended ADF Import",
+                    "description": {
+                        "type": "doc",
+                        "version": 1,
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {"type": "mention", "attrs": {"text": "alice"}},
+                                    {"type": "text", "text": " "},
+                                    {"type": "emoji", "attrs": {"text": "👍"}},
+                                    {"type": "hardBreak"},
+                                    {
+                                        "type": "inlineCard",
+                                        "attrs": {
+                                            "url": "https://example.com/item (1)",
+                                            "title": "Item 1",
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "blockCard",
+                                "attrs": {"url": "https://example.com/block"},
+                            },
+                            {
+                                "type": "table",
+                                "content": [
+                                    {
+                                        "type": "tableRow",
+                                        "content": [
+                                            {
+                                                "type": "tableHeader",
+                                                "content": [
+                                                    {
+                                                        "type": "paragraph",
+                                                        "content": [
+                                                            {"type": "text", "text": "Key | Val"}
+                                                        ],
+                                                    }
+                                                ],
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "type": "tableRow",
+                                        "content": [
+                                            {
+                                                "type": "tableCell",
+                                                "content": [
+                                                    {
+                                                        "type": "paragraph",
+                                                        "content": [
+                                                            {"type": "text", "text": "A"},
+                                                            {"type": "hardBreak"},
+                                                            {"type": "text", "text": "B"},
+                                                        ],
+                                                    }
+                                                ],
+                                            }
+                                        ],
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "mediaSingle",
+                                "content": [
+                                    {
+                                        "type": "media",
+                                        "attrs": {
+                                            "url": "https://cdn.example.com/shot.png",
+                                            "alt": "Screenshot",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "type": "codeBlock",
+                                "attrs": {"language": "python"},
+                                "content": [{"type": "text", "text": "```\ncode\n```"}],
+                            },
+                        ],
+                    },
+                    "status": {"name": "To Do"},
+                    "priority": {"name": "Medium"},
+                },
+            }
+        ]
+    }
+
+    importer = JiraImporter(session=session, caller=caller)
+    report = await importer.run_import(jira_export, target_project_key="K610", dry_run=False)
+    assert report.to_create == 1
+
+    al_res = await session.execute(
+        select(IssueKeyAlias).where(IssueKeyAlias.legacy_key == "KAN610-1")
+    )
+    issue = (
+        await session.execute(select(Issue).where(Issue.id == al_res.scalar_one().issue_id))
+    ).scalar_one()
+
+    assert "@alice 👍" in issue.description_markdown
+    assert "[Item 1](https://example.com/item%20%281%29)" in issue.description_markdown
+    assert "[https://example.com/block](https://example.com/block)" in issue.description_markdown
+    assert "| Key \\| Val |" in issue.description_markdown
+    assert "| A B |" in issue.description_markdown
+    assert "![Screenshot](https://cdn.example.com/shot.png)" in issue.description_markdown
+    assert "````python" in issue.description_markdown

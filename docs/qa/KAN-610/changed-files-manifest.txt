@@ -1,0 +1,8 @@
+kanban/importer/jira_importer.py
+kanban/tests/importer/test_jira_adf_markdown.py
+kanban/tests/importer/test_multi_source_importers.py
+docs/qa/KAN-610/adf-conversion-samples.json
+docs/qa/KAN-610/build-check.txt
+docs/qa/KAN-610/changed-files-manifest.txt
+docs/qa/KAN-610/git-diff.patch
+docs/qa/KAN-610/unit-test-results.txt

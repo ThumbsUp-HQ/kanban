@@ -1,0 +1,8 @@
+=== ruff check ===
+All checks passed!
+=== ruff format --check ===
+3 files already formatted
+=== mypy ===
+Success: no issues found in 1 source file
+=== check_no_dashes ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan610-61347ad7/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
