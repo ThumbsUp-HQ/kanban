@@ -70,7 +70,7 @@ index f5115724..fdd4b74b 100644
        - "uvicorn"
        - "mcp.app:create_mcp_app"
 diff --git a/docs/qa/KAN-307/contract-sample.json b/docs/qa/KAN-307/contract-sample.json
-index b9c01652..080ed922 100644
+index b9c01652..d90852a1 100644
 --- a/docs/qa/KAN-307/contract-sample.json
 +++ b/docs/qa/KAN-307/contract-sample.json
 @@ -10,12 +10,12 @@
@@ -84,7 +84,7 @@ index b9c01652..080ed922 100644
        "process_gid": 126,
        "is_non_root": true,
 -      "uptime_seconds": 46.3,
-+      "uptime_seconds": 39.0,
++      "uptime_seconds": 2.0,
        "cgroup_version": "v2",
        "memory_limit_bytes": null,
        "memory_current_bytes": null,
@@ -111,7 +111,7 @@ index b9c01652..080ed922 100644
      "database": {
        "connected": true,
 -      "latency_ms": 0.32,
-+      "latency_ms": 0.67,
++      "latency_ms": 0.26,
        "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
        "active_role_non_bypass": false,
        "force_rls_verified": true,
@@ -147,13 +147,13 @@ index b9c01652..080ed922 100644
      "build": {
 -      "version": "0.2.1322",
 -      "git_commit": "e65b511f9a1e",
-+      "version": "0.2.2568",
-+      "git_commit": "dd6750a8d156",
++      "version": "0.2.2569",
++      "git_commit": "83058d7704b3",
        "build_timestamp": null,
 -      "openapi_version": "0.2.1322",
 -      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
 -      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
-+      "openapi_version": "0.2.2568",
++      "openapi_version": "0.2.2569",
 +      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
 +      "frontend_bundle_hash": null
      },
@@ -164,7 +164,7 @@ index b9c01652..080ed922 100644
          "description": "Row-Level Security isolation, migration consistency, and connection pool status",
          "details": {
 -          "latency_ms": 0.32,
-+          "latency_ms": 0.67,
++          "latency_ms": 0.26,
            "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
            "active_role_non_bypass": false,
            "force_rls_verified": true,
@@ -173,7 +173,7 @@ index b9c01652..080ed922 100644
        "description": "Row-Level Security isolation, migration consistency, and connection pool status",
        "details": {
 -        "latency_ms": 0.32,
-+        "latency_ms": 0.67,
++        "latency_ms": 0.26,
          "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
          "active_role_non_bypass": false,
          "force_rls_verified": true,
@@ -188,7 +188,7 @@ index b9c01652..080ed922 100644
        "process_gid": 126,
        "is_non_root": true,
 -      "uptime_seconds": 47.8,
-+      "uptime_seconds": 45.0,
++      "uptime_seconds": 3.4,
        "cgroup_version": "v2",
        "memory_limit_bytes": null,
        "memory_current_bytes": null,
@@ -206,7 +206,7 @@ index b9c01652..080ed922 100644
      "database": {
        "connected": true,
 -      "latency_ms": 0.26,
-+      "latency_ms": 0.38,
++      "latency_ms": 0.17,
        "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
        "active_role_non_bypass": false,
        "force_rls_verified": true,
@@ -235,13 +235,13 @@ index b9c01652..080ed922 100644
      "build": {
 -      "version": "0.2.1322",
 -      "git_commit": "e65b511f9a1e",
-+      "version": "0.2.2568",
-+      "git_commit": "dd6750a8d156",
++      "version": "0.2.2569",
++      "git_commit": "83058d7704b3",
        "build_timestamp": null,
 -      "openapi_version": "0.2.1322",
 -      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
 -      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
-+      "openapi_version": "0.2.2568",
++      "openapi_version": "0.2.2569",
 +      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
 +      "frontend_bundle_hash": null
      },
@@ -252,7 +252,7 @@ index b9c01652..080ed922 100644
          "description": "Row-Level Security isolation, migration consistency, and connection pool status",
          "details": {
 -          "latency_ms": 0.26,
-+          "latency_ms": 0.38,
++          "latency_ms": 0.17,
            "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
            "active_role_non_bypass": false,
            "force_rls_verified": true,
@@ -261,7 +261,7 @@ index b9c01652..080ed922 100644
        "description": "Row-Level Security isolation, migration consistency, and connection pool status",
        "details": {
 -        "latency_ms": 0.26,
-+        "latency_ms": 0.38,
++        "latency_ms": 0.17,
          "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
          "active_role_non_bypass": false,
          "force_rls_verified": true,
@@ -270,12 +270,12 @@ index b9c01652..080ed922 100644
    "realtime_probe_sample": {
      "success": true,
 -    "db_latency_ms": 0.23,
-+    "db_latency_ms": 0.37,
++    "db_latency_ms": 0.18,
      "notify_rtt_ms": 0.85,
 -    "channel": "kb_diag_a72aed7a7dd6",
 -    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_a72aed7a7dd6 (RTT: 0.85ms)"
-+    "channel": "kb_diag_dac82507d3b3",
-+    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_dac82507d3b3 (RTT: 0.85ms)"
++    "channel": "kb_diag_b534b85702aa",
++    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_b534b85702aa (RTT: 0.85ms)"
    },
    "ws_ping_pong_frame_sample": {
      "inbound_client_frame": {
@@ -441,7 +441,7 @@ index 7b3ba3c1..cfe5433b 100644
      "capabilities_to_names",
      "derive_subkey",
 diff --git a/kanban/security/headers.py b/kanban/security/headers.py
-index 472cf1f1..dac86147 100644
+index 472cf1f1..84fd2bac 100644
 --- a/kanban/security/headers.py
 +++ b/kanban/security/headers.py
 @@ -14,6 +14,7 @@ import json
@@ -452,7 +452,7 @@ index 472cf1f1..dac86147 100644
  
  from starlette.datastructures import Headers
  
-@@ -44,6 +45,101 @@ CSP_POLICY: Final[str] = (
+@@ -44,6 +45,98 @@ CSP_POLICY: Final[str] = (
      "trusted-types kanban-sanitizer dompurify;"
  )
  
@@ -460,6 +460,19 @@ index 472cf1f1..dac86147 100644
 +_ASCII_SPACE_ORD: Final[int] = 0x20
 +_ASCII_DEL_ORD: Final[int] = 0x7F
 +_MAX_TCP_PORT: Final[int] = 65535
++
++
++def _normalize_csp_hostname(hostname: str) -> str:
++    """Normalize an IPv4/IPv6 literal or IDNA hostname for CSP authority."""
++    try:
++        ip_obj = ipaddress.ip_address(hostname)
++    except ValueError:
++        try:
++            return hostname.strip().lower().encode("idna").decode("ascii")
++        except UnicodeError as err:
++            msg = f"Invalid IDNA hostname in origin: {hostname!r}"
++            raise ValueError(msg) from err
++    return f"[{ip_obj.compressed}]" if isinstance(ip_obj, IPv6Address) else ip_obj.compressed
 +
 +
 +def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
@@ -486,12 +499,8 @@ index 472cf1f1..dac86147 100644
 +        raise ValueError(msg)
 +
 +    netloc = parsed.netloc
-+    if not netloc:
-+        msg = f"Missing authority in origin: {raw_origin!r}"
-+        raise ValueError(msg)
-+
-+    if "/" in netloc:
-+        msg = f"Forbidden character in origin authority: {netloc!r}"
++    if not netloc or "/" in netloc:
++        msg = f"Invalid authority in origin: {raw_origin!r}"
 +        raise ValueError(msg)
 +
 +    try:
@@ -504,23 +513,11 @@ index 472cf1f1..dac86147 100644
 +        msg = f"Port out of range in origin authority: {port}"
 +        raise ValueError(msg)
 +
-+    hostname = parsed.hostname
-+    if not hostname:
++    if not parsed.hostname:
 +        msg = f"Missing hostname in origin authority: {netloc!r}"
 +        raise ValueError(msg)
 +
-+    try:
-+        ip_obj = ipaddress.ip_address(hostname)
-+        norm_host = (
-+            f"[{ip_obj.compressed}]" if isinstance(ip_obj, IPv6Address) else ip_obj.compressed
-+        )
-+    except ValueError:
-+        try:
-+            norm_host = hostname.strip().lower().encode("idna").decode("ascii")
-+        except UnicodeError as err:
-+            msg = f"Invalid IDNA hostname in origin: {hostname!r}"
-+            raise ValueError(msg) from err
-+
++    norm_host = _normalize_csp_hostname(parsed.hostname)
 +    authority = f"{norm_host}:{port}" if port is not None else norm_host
 +    return scheme, authority
 +
@@ -554,7 +551,7 @@ index 472cf1f1..dac86147 100644
  _SECURITY_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
      {
          b"content-security-policy",
-@@ -309,6 +405,7 @@ class SecurityHeadersMiddleware:
+@@ -309,6 +402,7 @@ class SecurityHeadersMiddleware:
          """Initialize middleware with inner ASGI application and settings."""
          self.app = app
          self.settings = settings
@@ -562,7 +559,7 @@ index 472cf1f1..dac86147 100644
  
      async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
          """Process incoming ASGI HTTP request and enforce security headers."""
-@@ -403,7 +500,7 @@ class SecurityHeadersMiddleware:
+@@ -403,7 +497,7 @@ class SecurityHeadersMiddleware:
              elif lname not in _SECURITY_HEADER_NAMES:
                  raw_headers.append((name, value))
  
@@ -571,7 +568,7 @@ index 472cf1f1..dac86147 100644
          raw_headers.append((b"content-security-policy", csp_val))
          raw_headers.append((b"x-content-type-options", b"nosniff"))
          raw_headers.append((b"referrer-policy", b"no-referrer"))
-@@ -452,7 +549,7 @@ class SecurityHeadersMiddleware:
+@@ -452,7 +546,7 @@ class SecurityHeadersMiddleware:
          raw_headers: list[tuple[bytes, bytes]] = [
              (b"content-type", b"application/problem+json"),
              (b"content-length", str(len(body)).encode("ascii")),
