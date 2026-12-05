@@ -51,6 +51,19 @@ _ASCII_DEL_ORD: Final[int] = 0x7F
 _MAX_TCP_PORT: Final[int] = 65535
 
 
+def _normalize_csp_hostname(hostname: str) -> str:
+    """Normalize an IPv4/IPv6 literal or IDNA hostname for CSP authority."""
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+    except ValueError:
+        try:
+            return hostname.strip().lower().encode("idna").decode("ascii")
+        except UnicodeError as err:
+            msg = f"Invalid IDNA hostname in origin: {hostname!r}"
+            raise ValueError(msg) from err
+    return f"[{ip_obj.compressed}]" if isinstance(ip_obj, IPv6Address) else ip_obj.compressed
+
+
 def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
     """Validate and IDNA-normalize (scheme, host[:port]) from a public origin URL."""
     cleaned = raw_origin.strip()
@@ -60,20 +73,23 @@ def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
         msg = f"Invalid whitespace or control character in origin: {raw_origin!r}"
         raise ValueError(msg)
 
+    if any(ch in cleaned for ch in (";", '"', "'", "*", "@", "?", "#")):
+        msg = f"Forbidden character in origin: {raw_origin!r}"
+        raise ValueError(msg)
+
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
         msg = f"Unsupported origin scheme {scheme!r} for CSP"
         raise ValueError(msg)
 
-    netloc = parsed.netloc
-    if not netloc:
-        msg = f"Missing authority in origin: {raw_origin!r}"
+    if parsed.path or parsed.params or parsed.query or parsed.fragment:
+        msg = f"Origin must not include path, params, query, or fragment: {raw_origin!r}"
         raise ValueError(msg)
 
-    forbidden = ("@", "/", "?", "#", "*", ";", '"', "'")
-    if any(ch in netloc for ch in forbidden):
-        msg = f"Forbidden character in origin authority: {netloc!r}"
+    netloc = parsed.netloc
+    if not netloc or "/" in netloc:
+        msg = f"Invalid authority in origin: {raw_origin!r}"
         raise ValueError(msg)
 
     try:
@@ -86,23 +102,11 @@ def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
         msg = f"Port out of range in origin authority: {port}"
         raise ValueError(msg)
 
-    hostname = parsed.hostname
-    if not hostname:
+    if not parsed.hostname:
         msg = f"Missing hostname in origin authority: {netloc!r}"
         raise ValueError(msg)
 
-    try:
-        ip_obj = ipaddress.ip_address(hostname)
-        norm_host = (
-            f"[{ip_obj.compressed}]" if isinstance(ip_obj, IPv6Address) else ip_obj.compressed
-        )
-    except ValueError:
-        try:
-            norm_host = hostname.strip().lower().encode("idna").decode("ascii")
-        except UnicodeError as err:
-            msg = f"Invalid IDNA hostname in origin: {hostname!r}"
-            raise ValueError(msg) from err
-
+    norm_host = _normalize_csp_hostname(parsed.hostname)
     authority = f"{norm_host}:{port}" if port is not None else norm_host
     return scheme, authority
 
