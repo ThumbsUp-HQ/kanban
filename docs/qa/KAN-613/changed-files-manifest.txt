@@ -1,6 +1,7 @@
 b3762ac254e1b3cc19a01229bb64a1d56029e898d68509d44f55727442e70c1d  deploy/caddy/Caddyfile
 e699aed79dc8982fc255d3934f417a1b1e9e9b9e4e75d8c98c4fce3a52596966  deploy/compose/docker-compose.yml
 a479c933c842dcb1f1ff1a2acbb1942a38549b179886169774026c0e4be03187  docker-compose.yml
+69ebf6ab9623916a06c4d65f4ee2e83c14e75265d6377a00401b16595811efb7  docs/qa/KAN-307/contract-sample.json
 bce25b002ddccc81c5e87fd15a9d637ac9317673611ad64a563a7771ceee2c76  kanban/api/v1/admin/diagnostics.py
 f0f9b5e46ab4bef8c84c1e42443767dac977cd294d1117a2fee172e9a956a5ca  kanban/ops/compose_export.py
 2b1e6b10754abb52204c555ff1706cc2109bb623c354b27b5e2eb67012193c38  kanban/security/__init__.py
@@ -15,7 +16,13 @@ fc41e4a4358ec30ee76271c224df35f034c4b39b2b03acd9e9b2c5c4f18b9c9a  kanban/tests/o
 9c4f90a2c2675d5c6b0ece0f592f3a7f1d467c4313a9647d45cf497fcd96bbed  kanban/tests/standalone/test_compose_export.py
 dd1ec3b1850d108d7080dce794d5ee26cf4bd899f1dfef8d320607c96c2b3c7e  docs/qa/KAN-613/build-check.txt
 1486c8c06a766db86e97c29a6d0ee91a54bebc673f39c7a546ba8a592e1ddf6c  docs/qa/KAN-613/csp-and-diagnostics-sample.json
-f70fc5cd9d1e89a948d46a48e80a7aeb86de88d50db7948b637f935cb26adba9  docs/qa/KAN-613/git-diff.patch
-086c2e8b6eefb199c02d02714d62a87429c2ff8d64ca676d08d26b219d541ffb  docs/qa/KAN-613/unit-test-results.txt
+5dd9ae966f63d2d76f3ff8fa2013899ed494c433657eb1a5ded78f7952a03c6d  docs/qa/KAN-613/git-diff.patch
+696733e4bc7983589657b5ce53853ebe575fa0e4c3514d789bb624dc41f3ade5  docs/qa/KAN-613/unit-test-results.txt
+da425cd63f0bd403a75914a8b93b8e9d2dfe30063d4b0a47ac28d5b0dda0db5e  docs/qa/KAN-613/screenshots/01-board-ws-csp-1440x900-light.png
+b452bc58a837d32a9e4aaa069377ac35f83ac37480b38f7d81fda62963d44ecb  docs/qa/KAN-613/screenshots/02-board-ws-csp-1440x900-dark.png
+f8319f5afbe60d14bee1b88e11136927bd03be24118002a78d152d7951c6b174  docs/qa/KAN-613/screenshots/03-board-ws-csp-390x844-mobile.png
+4bab95a94a4cfdb014c83117869b0780b7fba8b4e7aa8e70729e8bf199ac70a0  docs/qa/KAN-613/screenshots/04-admin-diagnostics-airgap-1440x900-light.png
+d0e22fe68cd7d36dc3157970c432d3d936d6621ea04eb58564aa10f879972e64  docs/qa/KAN-613/screenshots/05-admin-diagnostics-airgap-1440x900-dark.png
+cfe4c82c24f1655b57f446396e95655a2aca6085c3acbfa55b3c435da2facdb5  docs/qa/KAN-613/screenshots/06-admin-diagnostics-airgap-390x844-mobile.png
 b67b232d99c219994b7928a013c1c2930b0c8d3fd2e5ef683966204ff4888e90  docs/qa/KAN-613/screenshots/api-docs-csp-live.png
 d05326ae7a43287f64ff3de41e90e85444c6a75be9ffe939f106897a8d45b4be  docs/qa/KAN-613/screenshots/api-redoc-csp-live.png
