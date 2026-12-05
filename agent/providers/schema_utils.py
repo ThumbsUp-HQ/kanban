@@ -59,7 +59,7 @@ def _scan_balanced_json_dicts(text: str) -> list[dict[str, Any]]:
     return results
 
 
-def extract_json_objects(text: str) -> list[dict[str, Any]]:
+def extract_json_objects(text: str) -> list[dict[str, Any]]:  # noqa: C901
     """Extract balanced JSON dict objects after stripping think tags, fences, and XML."""
     cleaned = strip_think_tags(text)
     if not cleaned:
@@ -88,10 +88,15 @@ def extract_json_objects(text: str) -> list[dict[str, Any]]:
         for obj in _scan_balanced_json_dicts(match.group(1)):
             _add(obj)
 
-    # Stage 3: XML wrapper stripping + balanced raw_decode scan
-    unwrapped = _RE_XML_TAG.sub("\n", cleaned)
-    for obj in _scan_balanced_json_dicts(unwrapped):
+    # Stage 3a: balanced raw_decode scan on unmodified cleaned text
+    for obj in _scan_balanced_json_dicts(cleaned):
         _add(obj)
+
+    # Stage 3b: XML wrapper stripping (space replacement) only if nothing found yet
+    if not found:
+        unwrapped = _RE_XML_TAG.sub(" ", cleaned)
+        for obj in _scan_balanced_json_dicts(unwrapped):
+            _add(obj)
 
     return found
 

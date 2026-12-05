@@ -1106,3 +1106,71 @@ async def test_in_app_sdk_chaos_64_calls_and_repair_success(
     assert parsed.verdict.decision == "approve"
     assert parsed.verdict.grade == "A"
     assert len(harness.last_tool_traces) == 64
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_add_links_filter_empty_approve_and_structured_fail_closed(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """KAN-618: malformed add_links dropped, empty approve fails closed, structured error sealed."""
+    import json
+
+    from agent.harnesses.in_app_sdk import _normalize_and_validate_verdict
+    from agent.providers.errors import ProviderSchemaError
+
+    bare_path, head_sha = bare_repo
+    ctx = build_transition_context(
+        {"id": "exec-refinements", "project_key": "KAN"},
+        {"key": "KAN-618", "summary": "Refinements"},
+        {"slug": "refinement-auditor", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+
+    # 1. Malformed add_links filtered, valid ones kept
+    payload_links = json.dumps(
+        {
+            "decision": "approve",
+            "grade": "A",
+            "reason_markdown": "Links verified",
+            "add_links": [
+                {"link_type": "RELATES_TO", "target": "KAN-10"},
+                {"link_type": "INVALID_TYPE", "target": "KAN-11"},
+                "not-a-dict",
+            ],
+        }
+    )
+    _strict, norm_json = _normalize_and_validate_verdict(payload_links, ctx)
+    parsed = parse_verdict_output(norm_json.encode("utf-8"), ctx)
+    assert len(parsed.verdict.add_links) == 1
+    assert parsed.verdict.add_links[0].target == "KAN-10"
+
+    # 2. Empty reason_markdown on approve raises ValueError (never auto-fills)
+    with pytest.raises(ValueError, match="Empty reason_markdown on approve"):
+        _normalize_and_validate_verdict(
+            '{"decision": "approve", "reason_markdown": "   "}',
+            ctx,
+        )
+
+    # 3. generate_structured branch ProviderSchemaError emits fail-closed Grade F
+    class FailingStructuredProvider:
+        async def generate_structured(self, request: Any) -> Any:
+            err_msg = "bad schema"
+            raise ProviderSchemaError(err_msg)
+
+    harness = InAppSdkHarness()
+    raw_fail = await harness.run(
+        ctx,
+        {
+            "slug": "refinement-auditor",
+            "repo_access_mode": "none",
+            "provider": FailingStructuredProvider(),
+        },
+    )
+    parsed_fail = parse_verdict_output(raw_fail, ctx)
+    assert parsed_fail.verdict.decision == "reject"
+    assert parsed_fail.verdict.grade == "F"

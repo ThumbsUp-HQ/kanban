@@ -25,7 +25,7 @@
 ## Integration Testing Results
 
 - **Full Agent Suites (`docs/qa/KAN-618/unit-test-results.txt`):**
-  - `uv run pytest agent/tests/ tests/agent/ -q --cov=...`: `974 passed, 4 warnings in 49.76s` (`95%` combined branch + statement coverage across `verdict.py` `98%`, `context_compressor.py` `90%`, `in_app_sdk.py` `94%`, `base.py` `98%`, `schema_utils.py` `97%`).
+  - `uv run pytest agent/tests/ tests/agent/ -q --cov=...`: `976 passed, 4 warnings in 49.63s` (`95%` combined branch + statement coverage across `verdict.py` `98%`, `context_compressor.py` `90%`, `in_app_sdk.py` `93%`, `base.py` `98%`, `schema_utils.py` `96%`).
 - **Focused Compression & Chaos Proof (`docs/qa/KAN-618/compression-and-chaos-proof.txt`):**
   - `10 passed` covering sliding-window compression, multi-turn image eviction, inline `parse_error` + disallowed tool survival, `MALFORMED_PROVIDER_OUTPUT` retry, 64-call chaos loop, 1-shot verdict repair, and fail-closed `Grade: F` sealing.
 

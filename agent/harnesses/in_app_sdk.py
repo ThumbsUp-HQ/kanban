@@ -15,6 +15,7 @@ from uuid import UUID
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.context.verdict import VerdictLinkSpec
 from agent.harnesses.context_compressor import compress_older_tool_messages
 from agent.providers.base import (
     ChatImage,
@@ -285,6 +286,38 @@ def _normalize_label(raw: object) -> str | None:
     return None
 
 
+def _normalize_labels(raw_labels: object) -> list[str]:
+    """Normalize and cap candidate verdict labels."""
+    clean_labels: list[str] = []
+    if not isinstance(raw_labels, list):
+        return clean_labels
+    seen_labels: set[str] = set()
+    for item in raw_labels:
+        lbl = _normalize_label(item)
+        if lbl and lbl not in seen_labels:
+            seen_labels.add(lbl)
+            clean_labels.append(lbl)
+        if len(clean_labels) >= _MAX_VERDICT_LABELS:
+            break
+    return clean_labels
+
+
+def _normalize_add_links(raw_links: object) -> list[dict[str, Any]]:
+    """Filter candidate add_links through VerdictLinkSpec, dropping malformed items."""
+    clean_links: list[dict[str, Any]] = []
+    if not isinstance(raw_links, list):
+        return clean_links
+    for link_item in raw_links:
+        try:
+            validated_link = VerdictLinkSpec.model_validate(link_item)
+        except Exception:  # noqa: BLE001, S112
+            continue
+        clean_links.append(validated_link.model_dump())
+        if len(clean_links) >= _MAX_VERDICT_LABELS:
+            break
+    return clean_links
+
+
 def _normalize_and_validate_verdict(
     raw_text: str,
     ctx: RenderedContext,
@@ -308,18 +341,7 @@ def _normalize_and_validate_verdict(
         grade_up = raw_grade.strip().upper()
         normalized["grade"] = grade_up or None
 
-    raw_labels = normalized.get("add_labels")
-    clean_labels: list[str] = []
-    if isinstance(raw_labels, list):
-        seen_labels: set[str] = set()
-        for item in raw_labels:
-            lbl = _normalize_label(item)
-            if lbl and lbl not in seen_labels:
-                seen_labels.add(lbl)
-                clean_labels.append(lbl)
-            if len(clean_labels) >= _MAX_VERDICT_LABELS:
-                break
-    normalized["add_labels"] = clean_labels
+    normalized["add_labels"] = _normalize_labels(normalized.get("add_labels"))
 
     raw_fields = normalized.get("field_updates")
     if isinstance(raw_fields, dict):
@@ -330,14 +352,18 @@ def _normalize_and_validate_verdict(
         normalized["field_updates"] = {}
 
     raw_reason = str(normalized.get("reason_markdown", "")).strip()[:16_384]
-    normalized["reason_markdown"] = raw_reason or "No rationale provided."
+    if not raw_reason:
+        if raw_dec == "approve":
+            msg = "Empty reason_markdown on approve"
+            raise ValueError(msg)
+        raw_reason = "No rationale provided."
+    normalized["reason_markdown"] = raw_reason
 
     raw_cited = normalized.get("cited_files")
     normalized["cited_files"] = (
         [str(c) for c in raw_cited if isinstance(c, str)] if isinstance(raw_cited, list) else []
     )
-    raw_links = normalized.get("add_links")
-    normalized["add_links"] = raw_links if isinstance(raw_links, list) else []
+    normalized["add_links"] = _normalize_add_links(normalized.get("add_links"))
     normalized["schema"] = "kb-transition-verdict/v1"
     normalized["nonce"] = ctx.verdict_nonce
 
@@ -782,7 +808,7 @@ class InAppSdkHarness:
                     )
                 )
             except ProviderProtocolError as exc:
-                if exc.code == "MALFORMED_PROVIDER_OUTPUT":
+                if exc.code not in {"STREAM_TOO_LARGE", "LINE_TOO_LARGE", "REDIRECT_REFUSED"}:
                     elapsed_after_ms = (time.perf_counter() - t_loop_start) * 1000.0
                     if (
                         not retried_malformed
@@ -1459,14 +1485,46 @@ class InAppSdkHarness:
                     metadata={"agent_slug": agent_slug, "transition_to": "Done"},
                     ttft_deadline_ms=cutoff_ms,
                 )
-                resp = await cast("LLMProvider", provider).generate_structured(req)
-                parsed_obj, raw_json_s = resp.parsed, resp.raw_json
-                p_tok, c_tok = resp.prompt_tokens, resp.completion_tokens
-                if ctx.transcript_collector is not None:
-                    ctx.transcript_collector.record_message("system", system_prompt, turn_index=0)
-                    ctx.transcript_collector.record_message("user", user_message, turn_index=0)
-                    ctx.transcript_collector.add_tokens(p_tok, c_tok)
-                    ctx.transcript_collector.record_message("assistant", raw_json_s, turn_index=1)
+                try:
+                    resp = await cast("LLMProvider", provider).generate_structured(req)
+                    p_tok, c_tok = resp.prompt_tokens, resp.completion_tokens
+                    if ctx.transcript_collector is not None:
+                        ctx.transcript_collector.record_message(
+                            "system", system_prompt, turn_index=0
+                        )
+                        ctx.transcript_collector.record_message("user", user_message, turn_index=0)
+                        ctx.transcript_collector.add_tokens(p_tok, c_tok)
+                        ctx.transcript_collector.record_message(
+                            "assistant", resp.raw_json, turn_index=1
+                        )
+                    raw_payload_s = resp.raw_json
+                    if hasattr(resp.parsed, "model_dump"):
+                        try:
+                            base_dict = json.loads(raw_payload_s) if raw_payload_s else {}
+                        except json.JSONDecodeError:
+                            base_dict = {}
+                        if isinstance(base_dict, dict):
+                            parsed_dump = resp.parsed.model_dump()
+                            for k in (
+                                "decision",
+                                "reason_markdown",
+                                "add_labels",
+                                "cited_files",
+                                "grade",
+                            ):
+                                if k not in base_dict and parsed_dump.get(k) is not None:
+                                    base_dict[k] = parsed_dump[k]
+                            raw_payload_s = json.dumps(base_dict)
+                    parsed_obj, raw_json_s = _normalize_and_validate_verdict(raw_payload_s, ctx)
+                except ProviderTimeout:
+                    raise
+                except (ProviderProtocolError, ProviderSchemaError, ValueError) as struct_exc:
+                    p_tok = c_tok = 0
+                    parsed_obj, raw_json_s = _build_fail_closed_verdict(
+                        ctx,
+                        f"Fail-closed gate rejection: structured verdict failed "
+                        f"({type(struct_exc).__name__}: {struct_exc}).",
+                    )
 
             actual_tokens = p_tok + c_tok
             if reservation is not None and budget_enforcer is not None:

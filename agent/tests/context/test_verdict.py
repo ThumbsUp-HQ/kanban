@@ -411,3 +411,24 @@ def test_xml_and_think_wrapped_verdict_extracted() -> None:
     result = parse_verdict_output(wrapped.encode("utf-8"), ctx)
     assert result.decision.decision == "approve"
     assert result.decision.reason_markdown == "Extracted from XML + think wrapper"
+
+
+def test_prose_with_angle_brackets_inside_unfenced_json_preserved() -> None:
+    """KAN-618: Angle brackets inside JSON string values are not broken by XML stripping."""
+    ctx = _make_context()
+    payload_json = json.dumps(
+        {
+            "schema": "kb-transition-verdict/v1",
+            "nonce": ctx.verdict_nonce,
+            "decision": "approve",
+            "reason_markdown": "Verified docs/qa/<KAN-618>/ and <FieldHelpHint> component.",
+            "field_updates": {},
+            "add_labels": [],
+            "add_links": [],
+        }
+    )
+    raw = f"Here is the final evaluation:\n{payload_json}\nThank you."
+    result = parse_verdict_output(raw.encode("utf-8"), ctx)
+    assert result.decision.decision == "approve"
+    assert "<KAN-618>" in result.decision.reason_markdown
+    assert "<FieldHelpHint>" in result.decision.reason_markdown
