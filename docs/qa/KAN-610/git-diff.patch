@@ -1,0 +1,961 @@
+diff --git a/kanban/importer/jira_importer.py b/kanban/importer/jira_importer.py
+index b7968199..946a78e7 100644
+--- a/kanban/importer/jira_importer.py
++++ b/kanban/importer/jira_importer.py
+@@ -9,6 +9,7 @@ import base64
+ import hashlib
+ import json
+ import logging
++import re
+ import uuid
+ from dataclasses import dataclass
+ from datetime import UTC, datetime
+@@ -34,8 +35,15 @@ from kanban.attachments.pdf import sanitize_and_validate_pdf
+ from kanban.attachments.raster import sanitize_and_reencode_raster
+ from kanban.attachments.sniff import sniff_media_type
+ from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.content.html_to_gfm import is_safe_url
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.content.svg_sanitizer import sanitize_svg
++from kanban.content.unicode_guard import (
++    SURROGATE_MAX,
++    SURROGATE_MIN,
++    ContentNormalizeError,
++    is_zero_width_or_invisible,
++)
+ from kanban.importer.cutover_verifier import CheckResult, CutoverAuditReport
+ from kanban.importer.plane_importer import ImportIntegrityError
+ from kanban.importer.plane_mapper import ImportDiffReport
+@@ -50,33 +58,229 @@ if TYPE_CHECKING:
+ 
+ logger = logging.getLogger(__name__)
+ 
+-__all__ = ["JiraImporter", "adf_to_markdown"]
++__all__ = ["MAX_ADF_DEPTH", "MAX_ADF_NODES", "JiraImporter", "adf_to_markdown"]
++
++MAX_ADF_DEPTH: int = 64
++MAX_ADF_NODES: int = 10_000
++
++_SPACE_CODE_POINT: int = 0x20
++_DEL_CODE_POINT: int = 0x7F
++_CODE_LANG_RE = re.compile(r"^[a-zA-Z0-9_+-]{0,32}$")
++_BACKTICK_RUN_RE = re.compile(r"`+")
++_UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
++_INLINE_ESCAPE_RE = re.compile(r"([\[\]\(\)\|])")
++_URL_ENCODE_CHARS: dict[str, str] = {
++    "(": "%28",
++    ")": "%29",
++    "<": "%3C",
++    ">": "%3E",
++    " ": "%20",
++    "\t": "%09",
++}
++
++
++def _bump_adf_node(state: list[int]) -> None:
++    """Increment ADF node counter and fail closed if MAX_ADF_NODES is exceeded."""
++    state[0] += 1
++    if state[0] > MAX_ADF_NODES:
++        err_code = "ADF_MAX_NODES_EXCEEDED"
++        err_msg = f"ADF node count exceeds {MAX_ADF_NODES}"
++        raise ContentNormalizeError(err_code, err_msg)
++
++
++def _check_adf_depth(depth: int) -> None:
++    """Fail closed if ADF nesting depth exceeds MAX_ADF_DEPTH."""
++    if depth > MAX_ADF_DEPTH:
++        err_code = "ADF_MAX_DEPTH_EXCEEDED"
++        err_msg = f"ADF nesting depth exceeds {MAX_ADF_DEPTH}"
++        raise ContentNormalizeError(err_code, err_msg)
++
++
++def _check_no_surrogates(value: str) -> None:
++    """Reject UTF-16 lone surrogates (0xD800..0xDFFF) fail-closed."""
++    for ch in value:
++        if SURROGATE_MIN <= ord(ch) <= SURROGATE_MAX:
++            err_code = "INVALID_UTF8_SURROGATE"
++            err_msg = "ADF payload contains invalid UTF-16 lone surrogate"
++            raise ContentNormalizeError(err_code, err_msg)
++
++
++def _validate_adf_strings(obj: Any) -> None:
++    """Validate all strings in an ADF scalar/container against lone surrogates."""
++    stack: list[Any] = [obj]
++    while stack:
++        cur = stack.pop()
++        if isinstance(cur, str):
++            _check_no_surrogates(cur)
++        elif isinstance(cur, dict):
++            for k, v in cur.items():
++                if isinstance(k, str):
++                    _check_no_surrogates(k)
++                stack.append(v)
++        elif isinstance(cur, list):
++            stack.extend(cur)
++
++
++def _escape_md_inline(text: str) -> str:
++    """Escape Markdown link/table metacharacters [, ], (, ), |."""
++    return _INLINE_ESCAPE_RE.sub(r"\\\1", text)
++
++
++def _sanitize_adf_url(raw_url: Any) -> str | None:
++    """Strip control/bidi/zero-width chars, validate with is_safe_url, and percent-encode."""
++    if not isinstance(raw_url, str):
++        return None
++    _check_no_surrogates(raw_url)
++
++    # Strip ASCII control/whitespace (<= 0x20, 0x7F) and Unicode bidi/zero-width before scheme check
++    scheme_probe = "".join(
++        c
++        for c in raw_url
++        if ord(c) > _SPACE_CODE_POINT
++        and ord(c) != _DEL_CODE_POINT
++        and not is_zero_width_or_invisible(ord(c))
++    )
++    if not scheme_probe or not is_safe_url(scheme_probe):
++        return None
+ 
++    # Preserve spaces/tabs in validated URL path/query for percent-encoding, strip control/bidi
++    cleaned = "".join(
++        c
++        for c in raw_url.strip()
++        if (ord(c) >= _SPACE_CODE_POINT or c == "\t")
++        and ord(c) != _DEL_CODE_POINT
++        and not is_zero_width_or_invisible(ord(c))
++    )
++    if not cleaned:
++        return None
++
++    return "".join(_URL_ENCODE_CHARS.get(c, c) for c in cleaned)
++
++
++def _extract_card_url_and_label(attrs: dict[str, Any]) -> tuple[str, str]:
++    """Extract raw URL and fallback label from inlineCard/blockCard/embedCard attrs."""
++    raw_url = attrs.get("url")
++    raw_data = attrs.get("data")
++    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
++    if not isinstance(raw_url, str) or not raw_url.strip():
++        data_url = data.get("url")
++        raw_url = data_url if isinstance(data_url, str) else ""
++
++    title = attrs.get("title")
++    if not isinstance(title, str) or not title.strip():
++        for key in ("name", "title"):
++            candidate = data.get(key)
++            if isinstance(candidate, str) and candidate.strip():
++                title = candidate
++                break
++        else:
++            title = ""
++
++    return str(raw_url), title.strip()
++
++
++def _render_adf_card(attrs: dict[str, Any]) -> str:
++    """Render inlineCard, blockCard, or embedCard safely."""
++    raw_url, fallback_title = _extract_card_url_and_label(attrs)
++    safe_url = _sanitize_adf_url(raw_url)
++    if safe_url is None:
++        return _escape_md_inline(fallback_title) if fallback_title else ""
++    label = fallback_title or safe_url
++    return f"[{_escape_md_inline(label)}]({safe_url})"
++
++
++def _render_adf_table(
++    content: list[Any],
++    depth: int,
++    state: list[int],
++) -> str:
++    """Render an ADF table node as a GFM pipe table."""
++    parsed_rows: list[tuple[bool, list[str]]] = []
++    for row_node in content:
++        if not isinstance(row_node, dict) or row_node.get("type") != "tableRow":
++            continue
++        _bump_adf_node(state)
++        _check_adf_depth(depth + 1)
++        row_cells_raw = row_node.get("content", [])
++        if not isinstance(row_cells_raw, list):
++            continue
++        row_cells: list[str] = []
++        has_header = False
++        for cell_node in row_cells_raw:
++            if not isinstance(cell_node, dict):
++                continue
++            ctype = cell_node.get("type", "")
++            if ctype not in ("tableHeader", "tableCell"):
++                continue
++            if ctype == "tableHeader":
++                has_header = True
++            rendered_cell = _adf_to_markdown(cell_node, depth + 2, state)
++            collapsed = re.sub(r"\s*\n+\s*", " ", rendered_cell).strip()
++            escaped = _UNESCAPED_PIPE_RE.sub(r"\\|", collapsed)
++            row_cells.append(escaped)
++        if row_cells:
++            parsed_rows.append((has_header, row_cells))
++
++    if not parsed_rows:
++        return ""
++
++    max_cols = max(len(cells) for _, cells in parsed_rows)
++    lines: list[str] = []
++    first_is_header, first_cells = parsed_rows[0]
++    if first_is_header:
++        padded_header = first_cells + [""] * (max_cols - len(first_cells))
++        lines.append("| " + " | ".join(padded_header) + " |")
++        lines.append("| " + " | ".join(["---"] * max_cols) + " |")
++        data_rows = parsed_rows[1:]
++    else:
++        lines.append("| " + " | ".join([""] * max_cols) + " |")
++        lines.append("| " + " | ".join(["---"] * max_cols) + " |")
++        data_rows = parsed_rows
++
++    for _, cells in data_rows:
++        padded = cells + [""] * (max_cols - len(cells))
++        lines.append("| " + " | ".join(padded) + " |")
++
++    return "\n".join(lines)
++
++
++def _adf_to_markdown(node: Any, depth: int, state: list[int]) -> str:
++    """Recursively convert an ADF node with depth and node-count bounds."""
++    _check_adf_depth(depth)
+ 
+-def adf_to_markdown(node: Any) -> str:
+-    """Recursively convert Atlassian Document Format (ADF) node tree to Markdown."""
+     if not isinstance(node, dict):
+-        return str(node or "")
++        text_out = str(node or "")
++        _check_no_surrogates(text_out)
++        return text_out
++
++    _bump_adf_node(state)
+ 
+     node_type = node.get("type", "")
+-    content = node.get("content", [])
++    raw_content = node.get("content", [])
++    content = raw_content if isinstance(raw_content, list) else []
++    raw_attrs = node.get("attrs", {})
++    attrs = raw_attrs if isinstance(raw_attrs, dict) else {}
+ 
+     if node_type == "doc":
+-        blocks = [adf_to_markdown(c).strip() for c in content]
++        blocks = [_adf_to_markdown(c, depth + 1, state).strip() for c in content]
+         return "\n\n".join(b for b in blocks if b)
+ 
+     if node_type == "paragraph":
+-        return "".join(adf_to_markdown(c) for c in content)
++        return "".join(_adf_to_markdown(c, depth + 1, state) for c in content)
+ 
+     if node_type == "heading":
+-        level = min(max(int(node.get("attrs", {}).get("level", 1)), 1), 6)
+-        text_content = "".join(adf_to_markdown(c) for c in content).strip()
++        try:
++            raw_level = int(attrs.get("level", 1))
++        except (TypeError, ValueError):
++            raw_level = 1
++        level = min(max(raw_level, 1), 6)
++        text_content = "".join(_adf_to_markdown(c, depth + 1, state) for c in content).strip()
+         return f"{'#' * level} {text_content}"
+ 
+     if node_type == "bulletList":
+         items = []
+         for li in content:
+-            item_text = adf_to_markdown(li).strip()
++            item_text = _adf_to_markdown(li, depth + 1, state).strip()
+             if item_text:
+                 items.append(f"- {item_text}")
+         return "\n".join(items)
+@@ -84,30 +288,101 @@ def adf_to_markdown(node: Any) -> str:
+     if node_type == "orderedList":
+         items = []
+         for i, li in enumerate(content, 1):
+-            item_text = adf_to_markdown(li).strip()
++            item_text = _adf_to_markdown(li, depth + 1, state).strip()
+             if item_text:
+                 items.append(f"{i}. {item_text}")
+         return "\n".join(items)
+ 
+     if node_type == "listItem":
+-        return "\n".join(filter(None, (adf_to_markdown(c) for c in content)))
++        return "\n".join(filter(None, (_adf_to_markdown(c, depth + 1, state) for c in content)))
+ 
+     if node_type == "codeBlock":
+-        lang = node.get("attrs", {}).get("language", "")
+-        code = "".join(c.get("text", "") for c in content)
+-        return f"```{lang}\n{code}\n```"
++        raw_lang = attrs.get("language", "")
++        _validate_adf_strings(raw_lang)
++        lang = raw_lang if isinstance(raw_lang, str) and _CODE_LANG_RE.fullmatch(raw_lang) else ""
++        code_parts: list[str] = []
++        for c in content:
++            if isinstance(c, dict):
++                _bump_adf_node(state)
++                t_val = c.get("text", "")
++                if isinstance(t_val, str):
++                    _check_no_surrogates(t_val)
++                    code_parts.append(t_val)
++        code = "".join(code_parts)
++        longest_run = max((len(m.group(0)) for m in _BACKTICK_RUN_RE.finditer(code)), default=0)
++        fence = "`" * max(3, longest_run + 1)
++        return f"{fence}{lang}\n{code}\n{fence}"
+ 
+     if node_type == "blockquote":
+-        inner = "\n".join(filter(None, (adf_to_markdown(c) for c in content)))
++        inner = "\n".join(filter(None, (_adf_to_markdown(c, depth + 1, state) for c in content)))
+         return "\n".join(f"> {line}" for line in inner.splitlines())
+ 
+     if node_type == "rule":
+         return "---"
+ 
++    if node_type == "hardBreak":
++        return "  \n"
++
++    if node_type == "mention":
++        _validate_adf_strings(attrs)
++        raw_m = attrs.get("text")
++        if isinstance(raw_m, str) and raw_m.strip():
++            m_text = raw_m.strip()
++        else:
++            raw_id = attrs.get("id")
++            m_text = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else ""
++        if m_text and not m_text.startswith("@"):
++            m_text = f"@{m_text}"
++        return _escape_md_inline(m_text)
++
++    if node_type == "emoji":
++        _validate_adf_strings(attrs)
++        raw_e = attrs.get("text")
++        if isinstance(raw_e, str) and raw_e.strip():
++            return _escape_md_inline(raw_e)
++        raw_short = attrs.get("shortName")
++        if isinstance(raw_short, str) and raw_short.strip():
++            return _escape_md_inline(raw_short)
++        return ""
++
++    if node_type in ("inlineCard", "blockCard", "embedCard"):
++        _validate_adf_strings(attrs)
++        return _render_adf_card(attrs)
++
++    if node_type in ("mediaSingle", "mediaGroup"):
++        parts = [_adf_to_markdown(c, depth + 1, state).strip() for c in content]
++        return "\n".join(p for p in parts if p)
++
++    if node_type == "media":
++        _validate_adf_strings(attrs)
++        safe_url = _sanitize_adf_url(attrs.get("url"))
++        raw_alt = attrs.get("alt")
++        alt = (
++            _escape_md_inline(raw_alt.strip())
++            if isinstance(raw_alt, str) and raw_alt.strip()
++            else ""
++        )
++        if safe_url is not None:
++            return f"![{alt}]({safe_url})"
++        return alt
++
++    if node_type == "table":
++        return _render_adf_table(content, depth, state)
++
++    if node_type in ("tableHeader", "tableCell"):
++        blocks = [_adf_to_markdown(c, depth + 1, state).strip() for c in content]
++        return " ".join(b for b in blocks if b)
++
+     if node_type == "text":
+         text_val = node.get("text", "")
+-        marks = node.get("marks", [])
++        if not isinstance(text_val, str):
++            text_val = str(text_val or "")
++        _check_no_surrogates(text_val)
++        raw_marks = node.get("marks", [])
++        marks = raw_marks if isinstance(raw_marks, list) else []
+         for mark in marks:
++            if not isinstance(mark, dict):
++                continue
+             mtype = mark.get("type")
+             if mtype == "strong":
+                 text_val = f"**{text_val}**"
+@@ -118,14 +393,25 @@ def adf_to_markdown(node: Any) -> str:
+             elif mtype == "code":
+                 text_val = f"`{text_val}`"
+             elif mtype == "link":
+-                href = mark.get("attrs", {}).get("href", "")
+-                text_val = f"[{text_val}]({href})"
++                m_attrs = mark.get("attrs", {})
++                href = m_attrs.get("href", "") if isinstance(m_attrs, dict) else ""
++                safe_href = _sanitize_adf_url(href)
++                if safe_href is not None:
++                    text_val = f"[{text_val}]({safe_href})"
+         return str(text_val)
+ 
+     if content:
+-        return "".join(adf_to_markdown(c) for c in content)
++        return "".join(_adf_to_markdown(c, depth + 1, state) for c in content)
++
++    fallback_text = str(node.get("text", ""))
++    _check_no_surrogates(fallback_text)
++    return fallback_text
++
+ 
+-    return str(node.get("text", ""))
++def adf_to_markdown(node: Any) -> str:
++    """Recursively convert Atlassian Document Format (ADF) node tree to Markdown."""
++    _validate_adf_strings(node)
++    return _adf_to_markdown(node, depth=0, state=[0])
+ 
+ 
+ def _map_jira_status(name: str) -> str:
+diff --git a/kanban/tests/importer/test_jira_adf_markdown.py b/kanban/tests/importer/test_jira_adf_markdown.py
+new file mode 100644
+index 00000000..ce143cc8
+--- /dev/null
++++ b/kanban/tests/importer/test_jira_adf_markdown.py
+@@ -0,0 +1,419 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit tests for hardened Jira ADF-to-Markdown conversion (KAN-610)."""
++
++from __future__ import annotations
++
++from typing import Any
++
++import pytest
++
++from kanban.content.unicode_guard import ContentNormalizeError
++from kanban.importer.jira_importer import (
++    MAX_ADF_DEPTH,
++    MAX_ADF_NODES,
++    adf_to_markdown,
++)
++
++
++def test_adf_cards_safe_and_unsafe_urls() -> None:
++    """Verify inlineCard, blockCard, and embedCard URL validation and encoding."""
++    doc: dict[str, Any] = {
++        "type": "doc",
++        "content": [
++            {
++                "type": "paragraph",
++                "content": [
++                    {"type": "text", "text": "See "},
++                    {
++                        "type": "inlineCard",
++                        "attrs": {
++                            "url": "https://example.com/issue (1) <tag>",
++                            "title": "Issue [1] | View (a)",
++                        },
++                    },
++                ],
++            },
++            {
++                "type": "blockCard",
++                "attrs": {
++                    "data": {
++                        "url": "https://example.com/board?q=a b",
++                        "name": "Board Name",
++                    }
++                },
++            },
++            {
++                "type": "embedCard",
++                "attrs": {
++                    "url": "https://example.com/embed/1",
++                },
++            },
++            {
++                "type": "paragraph",
++                "content": [
++                    {
++                        "type": "inlineCard",
++                        "attrs": {
++                            "url": "java\u202escript:alert(1)",
++                            "title": "Evil [Link]",
++                        },
++                    },
++                    {"type": "text", "text": " / "},
++                    {
++                        "type": "inlineCard",
++                        "attrs": {
++                            "url": "data:text/html,<script>alert(1)</script>",
++                        },
++                    },
++                ],
++            },
++        ],
++    }
++
++    md = adf_to_markdown(doc)
++    assert (
++        "See [Issue \\[1\\] \\| View \\(a\\)](https://example.com/issue%20%281%29%20%3Ctag%3E)"
++        in md
++    )
++    assert "\n\n[Board Name](https://example.com/board?q=a%20b)\n\n" in md
++    assert "\n\n[https://example.com/embed/1](https://example.com/embed/1)\n\n" in md
++    assert "Evil \\[Link\\] /" in md
++    assert "javascript:" not in md.lower()
++    assert "data:" not in md.lower()
++
++
++def test_adf_mention_emoji_and_hard_break() -> None:
++    """Verify mention, emoji, and hardBreak rendering with metacharacter escaping."""
++    doc: dict[str, Any] = {
++        "type": "doc",
++        "content": [
++            {
++                "type": "paragraph",
++                "content": [
++                    {"type": "mention", "attrs": {"text": "alice [admin]|(1)"}},
++                    {"type": "text", "text": " "},
++                    {"type": "mention", "attrs": {"id": "bob-42"}},
++                    {"type": "text", "text": " "},
++                    {"type": "mention", "attrs": {}},
++                    {"type": "hardBreak"},
++                    {"type": "emoji", "attrs": {"text": "👍", "shortName": ":thumbsup:"}},
++                    {"type": "text", "text": " "},
++                    {"type": "emoji", "attrs": {"text": "", "shortName": ":rocket[1]|(x):"}},
++                    {"type": "emoji", "attrs": {}},
++                ],
++            }
++        ],
++    }
++
++    md = adf_to_markdown(doc)
++    assert md == "@alice \\[admin\\]\\|\\(1\\) @bob-42   \n👍 :rocket\\[1\\]\\|\\(x\\):"
++
++
++def test_adf_tables_header_and_headerless_and_escaping() -> None:
++    """Verify GFM pipe tables, synthesized headers, pipe escaping, and multiline collapse."""
++    header_table: dict[str, Any] = {
++        "type": "table",
++        "content": [
++            {
++                "type": "tableRow",
++                "content": [
++                    {
++                        "type": "tableHeader",
++                        "content": [
++                            {"type": "paragraph", "content": [{"type": "text", "text": "Col | A"}]}
++                        ],
++                    },
++                    {
++                        "type": "tableHeader",
++                        "content": [
++                            {"type": "paragraph", "content": [{"type": "text", "text": "Col B"}]}
++                        ],
++                    },
++                ],
++            },
++            {
++                "type": "tableRow",
++                "content": [
++                    {
++                        "type": "tableCell",
++                        "content": [
++                            {"type": "paragraph", "content": [{"type": "text", "text": "Line 1"}]},
++                            {"type": "paragraph", "content": [{"type": "text", "text": "Line 2"}]},
++                        ],
++                    },
++                    {
++                        "type": "tableCell",
++                        "content": [
++                            {
++                                "type": "paragraph",
++                                "content": [
++                                    {"type": "mention", "attrs": {"text": "a|b"}},
++                                    {"type": "hardBreak"},
++                                    {"type": "text", "text": "c|d"},
++                                ],
++                            }
++                        ],
++                    },
++                ],
++            },
++            {
++                "type": "tableRow",
++                "content": [
++                    {
++                        "type": "tableCell",
++                        "content": [
++                            {"type": "paragraph", "content": [{"type": "text", "text": "Short"}]}
++                        ],
++                    }
++                ],
++            },
++        ],
++    }
++
++    md_header = adf_to_markdown(header_table)
++    assert md_header == (
++        "| Col \\| A | Col B |\n| --- | --- |\n| Line 1 Line 2 | @a\\|b c\\|d |\n| Short |  |"
++    )
++    assert "<br>" not in md_header
++
++    # Table starting with tableCell synthesizes empty header row
++    headerless_table: dict[str, Any] = {
++        "type": "table",
++        "content": [
++            {
++                "type": "tableRow",
++                "content": [
++                    {
++                        "type": "tableCell",
++                        "content": [
++                            {"type": "paragraph", "content": [{"type": "text", "text": "X"}]}
++                        ],
++                    },
++                    {
++                        "type": "tableCell",
++                        "content": [
++                            {"type": "paragraph", "content": [{"type": "text", "text": "Y"}]}
++                        ],
++                    },
++                ],
++            }
++        ],
++    }
++    assert adf_to_markdown(headerless_table) == "|  |  |\n| --- | --- |\n| X | Y |"
++    assert adf_to_markdown({"type": "table", "content": []}) == ""
++    assert (
++        adf_to_markdown(
++            {
++                "type": "tableCell",
++                "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Solo"}]}],
++            }
++        )
++        == "Solo"
++    )
++
++
++def test_adf_media_nodes_safe_and_unsafe() -> None:
++    """Verify mediaSingle, mediaGroup, and media preserve safe URLs and alt text safely."""
++    doc: dict[str, Any] = {
++        "type": "doc",
++        "content": [
++            {
++                "type": "mediaSingle",
++                "content": [
++                    {
++                        "type": "media",
++                        "attrs": {
++                            "url": "https://cdn.example.com/img (1).png",
++                            "alt": "Diagram [v1]",
++                        },
++                    }
++                ],
++            },
++            {
++                "type": "mediaGroup",
++                "content": [
++                    {"type": "media", "attrs": {"alt": "local-file.png"}},
++                    {
++                        "type": "media",
++                        "attrs": {"url": "javascript:alert(1)", "alt": "Bad [Img]"},
++                    },
++                    {"type": "media", "attrs": {}},
++                ],
++            },
++        ],
++    }
++
++    md = adf_to_markdown(doc)
++    assert "![Diagram \\[v1\\]](https://cdn.example.com/img%20%281%29.png)" in md
++    assert "local-file.png\nBad \\[Img\\]" in md
++    assert "javascript:" not in md
++
++
++def test_adf_codeblock_fence_sizing_and_language_validation() -> None:
++    """Verify codeBlock validates language and sizes outer backtick fence beyond inner runs."""
++    valid_code: dict[str, Any] = {
++        "type": "codeBlock",
++        "attrs": {"language": "python"},
++        "content": [{"type": "text", "text": "x = '''\n```\n````\n'''"}],
++    }
++    md_valid = adf_to_markdown(valid_code)
++    assert md_valid.startswith("`````python\n")
++    assert md_valid.endswith("\n`````")
++
++    invalid_lang: dict[str, Any] = {
++        "type": "codeBlock",
++        "attrs": {"language": "python\n<script>alert(1)</script>"},
++        "content": [{"type": "text", "text": "print(1)"}, "ignored-non-dict"],
++    }
++    md_invalid = adf_to_markdown(invalid_lang)
++    assert md_invalid == "```\nprint(1)\n```"
++
++
++def test_adf_text_link_marks_and_bidi_control_stripping() -> None:
++    """Verify text link marks enforce is_safe_url, bidi/control stripping, and paren encoding."""
++    doc: dict[str, Any] = {
++        "type": "paragraph",
++        "content": [
++            {
++                "type": "text",
++                "text": "Safe",
++                "marks": [
++                    {"type": "link", "attrs": {"href": "https://example.com/a(b)<c> d"}},
++                    "non-dict-mark",
++                ],
++            },
++            {"type": "text", "text": " "},
++            {
++                "type": "text",
++                "text": "Unsafe",
++                "marks": [{"type": "link", "attrs": {"href": "\x00\u202ejavascript:alert(1)"}}],
++            },
++            {"type": "text", "text": " "},
++            {
++                "type": "text",
++                "text": "ControlSafe",
++                "marks": [{"type": "link", "attrs": {"href": "https://example.com/\u200bok"}}],
++            },
++        ],
++    }
++    md = adf_to_markdown(doc)
++    assert "[Safe](https://example.com/a%28b%29%3Cc%3E%20d)" in md
++    assert " Unsafe " in md
++    assert "javascript:" not in md
++    assert "[ControlSafe](https://example.com/ok)" in md
++
++
++def test_adf_depth_node_and_surrogate_limits() -> None:
++    """Verify MAX_ADF_DEPTH=64, MAX_ADF_NODES=10_000, and lone-surrogate rejection."""
++    assert MAX_ADF_DEPTH == 64
++    assert MAX_ADF_NODES == 10_000
++
++    # Depth 64 succeeds
++    node_64: dict[str, Any] = {"type": "text", "text": "leaf"}
++    for _ in range(MAX_ADF_DEPTH):
++        node_64 = {"type": "blockquote", "content": [node_64]}
++    assert "leaf" in adf_to_markdown(node_64)
++
++    # Depth 65 fails closed
++    node_65 = {"type": "blockquote", "content": [node_64]}
++    with pytest.raises(ContentNormalizeError) as exc_depth:
++        adf_to_markdown(node_65)
++    assert exc_depth.value.code == "ADF_MAX_DEPTH_EXCEEDED"
++
++    # Node count 10_000 succeeds (1 doc + 9_999 text nodes)
++    ok_doc: dict[str, Any] = {
++        "type": "doc",
++        "content": [{"type": "text", "text": "x"} for _ in range(MAX_ADF_NODES - 1)],
++    }
++    assert len(adf_to_markdown(ok_doc).split("\n\n")) == MAX_ADF_NODES - 1
++
++    # Node count 10_001 fails closed (in doc, codeBlock, and tableRow)
++    too_many_doc: dict[str, Any] = {
++        "type": "doc",
++        "content": [{"type": "text", "text": "x"} for _ in range(MAX_ADF_NODES)],
++    }
++    with pytest.raises(ContentNormalizeError) as exc_nodes:
++        adf_to_markdown(too_many_doc)
++    assert exc_nodes.value.code == "ADF_MAX_NODES_EXCEEDED"
++
++    too_many_code: dict[str, Any] = {
++        "type": "codeBlock",
++        "attrs": {"language": "text"},
++        "content": [{"type": "text", "text": "a"} for _ in range(MAX_ADF_NODES)],
++    }
++    with pytest.raises(ContentNormalizeError) as exc_code_nodes:
++        adf_to_markdown(too_many_code)
++    assert exc_code_nodes.value.code == "ADF_MAX_NODES_EXCEEDED"
++
++    too_many_table: dict[str, Any] = {
++        "type": "table",
++        "content": [{"type": "tableRow", "content": []} for _ in range(MAX_ADF_NODES)],
++    }
++    with pytest.raises(ContentNormalizeError) as exc_table_nodes:
++        adf_to_markdown(too_many_table)
++    assert exc_table_nodes.value.code == "ADF_MAX_NODES_EXCEEDED"
++
++    # Depth 64 in tableRow fails closed when row is at depth 64
++    deep_table: dict[str, Any] = {
++        "type": "table",
++        "content": [{"type": "tableRow", "content": []}],
++    }
++    for _ in range(MAX_ADF_DEPTH):
++        deep_table = {"type": "blockquote", "content": [deep_table]}
++    with pytest.raises(ContentNormalizeError) as exc_table_depth:
++        adf_to_markdown(deep_table)
++    assert exc_table_depth.value.code == "ADF_MAX_DEPTH_EXCEEDED"
++
++    # Lone surrogates rejected across scalars, keys, attrs, and text
++    for bad_payload in [
++        "bad \ud800 scalar",
++        {"type": "text", "text": "bad \udfff text"},
++        {"type": "inlineCard", "attrs": {"url": "https://example.com/\ud800"}},
++        {"type": "paragraph", "content": [{"\ud800": "key"}]},
++    ]:
++        with pytest.raises(ContentNormalizeError) as exc_surr:
++            adf_to_markdown(bad_payload)
++        assert exc_surr.value.code == "INVALID_UTF8_SURROGATE"
++
++
++def test_adf_misc_edge_branches() -> None:
++    """Cover malformed heading level, empty list items, and fallback containers."""
++    assert (
++        adf_to_markdown(
++            {
++                "type": "heading",
++                "attrs": {"level": "invalid"},
++                "content": [{"type": "text", "text": "Title"}],
++            }
++        )
++        == "# Title"
++    )
++    assert (
++        adf_to_markdown(
++            {
++                "type": "bulletList",
++                "content": [{"type": "listItem", "content": []}],
++            }
++        )
++        == ""
++    )
++    assert (
++        adf_to_markdown(
++            {
++                "type": "orderedList",
++                "content": [{"type": "listItem", "content": []}],
++            }
++        )
++        == ""
++    )
++    assert (
++        adf_to_markdown(
++            {
++                "type": "panel",
++                "content": [{"type": "text", "text": "Panel body"}],
++            }
++        )
++        == "Panel body"
++    )
++    assert adf_to_markdown({"type": "text", "text": 123}) == "123"
+diff --git a/kanban/tests/importer/test_multi_source_importers.py b/kanban/tests/importer/test_multi_source_importers.py
+index 1deb0b53..c8236f83 100644
+--- a/kanban/tests/importer/test_multi_source_importers.py
++++ b/kanban/tests/importer/test_multi_source_importers.py
+@@ -1991,3 +1991,124 @@ async def test_importers_edge_coverage_branches(
+     }
+     rep_lin = await lin_imp.run_import(lin_edge_payload, target_project_key="EDGL", dry_run=False)
+     assert rep_lin.to_create == 2
++
++
++@pytest.mark.asyncio
++async def test_jira_importer_adf_cards_tables_media_and_security(
++    setup_multi_import_env: tuple[AsyncSession, PrincipalContext],
++) -> None:
++    """Verify JiraImporter persists extended ADF cards, tables, media, mentions, emojis, and safe URLs."""
++    session, caller = setup_multi_import_env
++    jira_export: dict[str, Any] = {
++        "issues": [
++            {
++                "key": "KAN610-1",
++                "fields": {
++                    "summary": "Extended ADF Import",
++                    "description": {
++                        "type": "doc",
++                        "version": 1,
++                        "content": [
++                            {
++                                "type": "paragraph",
++                                "content": [
++                                    {"type": "mention", "attrs": {"text": "alice"}},
++                                    {"type": "text", "text": " "},
++                                    {"type": "emoji", "attrs": {"text": "👍"}},
++                                    {"type": "hardBreak"},
++                                    {
++                                        "type": "inlineCard",
++                                        "attrs": {
++                                            "url": "https://example.com/item (1)",
++                                            "title": "Item 1",
++                                        },
++                                    },
++                                ],
++                            },
++                            {
++                                "type": "blockCard",
++                                "attrs": {"url": "https://example.com/block"},
++                            },
++                            {
++                                "type": "table",
++                                "content": [
++                                    {
++                                        "type": "tableRow",
++                                        "content": [
++                                            {
++                                                "type": "tableHeader",
++                                                "content": [
++                                                    {
++                                                        "type": "paragraph",
++                                                        "content": [
++                                                            {"type": "text", "text": "Key | Val"}
++                                                        ],
++                                                    }
++                                                ],
++                                            }
++                                        ],
++                                    },
++                                    {
++                                        "type": "tableRow",
++                                        "content": [
++                                            {
++                                                "type": "tableCell",
++                                                "content": [
++                                                    {
++                                                        "type": "paragraph",
++                                                        "content": [
++                                                            {"type": "text", "text": "A"},
++                                                            {"type": "hardBreak"},
++                                                            {"type": "text", "text": "B"},
++                                                        ],
++                                                    }
++                                                ],
++                                            }
++                                        ],
++                                    },
++                                ],
++                            },
++                            {
++                                "type": "mediaSingle",
++                                "content": [
++                                    {
++                                        "type": "media",
++                                        "attrs": {
++                                            "url": "https://cdn.example.com/shot.png",
++                                            "alt": "Screenshot",
++                                        },
++                                    }
++                                ],
++                            },
++                            {
++                                "type": "codeBlock",
++                                "attrs": {"language": "python"},
++                                "content": [{"type": "text", "text": "```\ncode\n```"}],
++                            },
++                        ],
++                    },
++                    "status": {"name": "To Do"},
++                    "priority": {"name": "Medium"},
++                },
++            }
++        ]
++    }
++
++    importer = JiraImporter(session=session, caller=caller)
++    report = await importer.run_import(jira_export, target_project_key="K610", dry_run=False)
++    assert report.to_create == 1
++
++    al_res = await session.execute(
++        select(IssueKeyAlias).where(IssueKeyAlias.legacy_key == "KAN610-1")
++    )
++    issue = (
++        await session.execute(select(Issue).where(Issue.id == al_res.scalar_one().issue_id))
++    ).scalar_one()
++
++    assert "@alice 👍" in issue.description_markdown
++    assert "[Item 1](https://example.com/item%20%281%29)" in issue.description_markdown
++    assert "[https://example.com/block](https://example.com/block)" in issue.description_markdown
++    assert "| Key \\| Val |" in issue.description_markdown
++    assert "| A B |" in issue.description_markdown
++    assert "![Screenshot](https://cdn.example.com/shot.png)" in issue.description_markdown
++    assert "````python" in issue.description_markdown

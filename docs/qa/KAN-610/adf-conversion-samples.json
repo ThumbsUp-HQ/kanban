@@ -1,0 +1,180 @@
+{
+  "inline_card_with_parens": {
+    "input": {
+      "type": "inlineCard",
+      "attrs": {
+        "url": "https://example.com/issue (1)",
+        "title": "Issue [1]"
+      }
+    },
+    "markdown": "[Issue \\[1\\]](https://example.com/issue%20%281%29)"
+  },
+  "block_card_data_url": {
+    "input": {
+      "type": "blockCard",
+      "attrs": {
+        "data": {
+          "url": "https://example.com/b?q=a b",
+          "name": "Board"
+        }
+      }
+    },
+    "markdown": "[Board](https://example.com/b?q=a%20b)"
+  },
+  "unsafe_bidi_card_disarmed": {
+    "input": {
+      "type": "inlineCard",
+      "attrs": {
+        "url": "java‮script:alert(1)",
+        "title": "Safe Fallback"
+      }
+    },
+    "markdown": "Safe Fallback"
+  },
+  "mention_and_emoji_and_hard_break": {
+    "input": {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "mention",
+          "attrs": {
+            "text": "alice"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "emoji",
+          "attrs": {
+            "text": "👍"
+          }
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "emoji",
+          "attrs": {
+            "shortName": ":rocket:"
+          }
+        }
+      ]
+    },
+    "markdown": "@alice 👍  \n:rocket:"
+  },
+  "table_with_header_and_multiline": {
+    "input": {
+      "type": "table",
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableHeader",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "A | B"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableHeader",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "C"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Line1"
+                    }
+                  ]
+                },
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Line2"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "x|y"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "markdown": "| A \\| B | C |\n| --- | --- |\n| Line1 Line2 | x\\|y |"
+  },
+  "media_single": {
+    "input": {
+      "type": "mediaSingle",
+      "content": [
+        {
+          "type": "media",
+          "attrs": {
+            "url": "https://cdn.example.com/a (1).png",
+            "alt": "Diagram"
+          }
+        }
+      ]
+    },
+    "markdown": "![Diagram](https://cdn.example.com/a%20%281%29.png)"
+  },
+  "code_block_backtick_fence": {
+    "input": {
+      "type": "codeBlock",
+      "attrs": {
+        "language": "markdown"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "```\nhello\n```"
+        }
+      ]
+    },
+    "markdown": "````markdown\n```\nhello\n```\n````"
+  }
+}
