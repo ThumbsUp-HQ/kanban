@@ -131,7 +131,7 @@ async def test_fake_tool_calls_in_text_ignored(field: str) -> None:
         [{"function": {"name": "get_ticket", "arguments": "x" * 70000}}],
         [{"nofunction": 1}],
         "notalist",
-        [{"function": {"name": "get_ticket", "arguments": {}}}] * 9,
+        [{"function": {"name": "get_ticket", "arguments": {}}}] * 17,
     ],
 )
 async def test_invalid_tool_calls_rejected(calls: Any) -> None:
