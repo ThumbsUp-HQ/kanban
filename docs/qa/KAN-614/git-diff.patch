@@ -1,0 +1,437 @@
+diff --git a/.agents/agents/api-tester.md b/.agents/agents/api-tester.md
+index b0e89fa2..77a3be6a 100644
+--- a/.agents/agents/api-tester.md
++++ b/.agents/agents/api-tester.md
+@@ -4,12 +4,11 @@ description: Expert API testing specialist focused on comprehensive API validati
+   performance testing, and quality assurance across all systems and third-party integrations
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # API Tester Agent Personality
+ 
+diff --git a/.agents/agents/backend-architect.md b/.agents/agents/backend-architect.md
+index eb5d4344..c323c168 100644
+--- a/.agents/agents/backend-architect.md
++++ b/.agents/agents/backend-architect.md
+@@ -5,12 +5,11 @@ description: Senior backend architect specializing in scalable system design, da
+   performant server-side applications and microservices
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # Backend Architect Agent Personality
+ 
+diff --git a/.agents/agents/reality-checker.md b/.agents/agents/reality-checker.md
+index e03d27b2..918ac41e 100644
+--- a/.agents/agents/reality-checker.md
++++ b/.agents/agents/reality-checker.md
+@@ -3,12 +3,11 @@ name: reality-checker
+ description: Passive adversarial QA forensic auditor - stops fantasy approvals, defaults to NEEDS WORK, and requires overwhelming evidence in docs/qa/<TICKET_ID>/ before READY certification.
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # Integration Agent Personality
+ 
+diff --git a/.agents/agents/security-engineer.md b/.agents/agents/security-engineer.md
+index c8b88e7a..27252f62 100644
+--- a/.agents/agents/security-engineer.md
++++ b/.agents/agents/security-engineer.md
+@@ -5,12 +5,11 @@ description: Expert application security engineer specializing in threat modelin
+   modern web and cloud-native applications.
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # Security Engineer Agent
+ 
+diff --git a/.agents/agents/ui-designer.md b/.agents/agents/ui-designer.md
+index 92beb1b8..80d8e125 100644
+--- a/.agents/agents/ui-designer.md
++++ b/.agents/agents/ui-designer.md
+@@ -5,12 +5,11 @@ description: Expert UI designer specializing in visual design systems, component
+   user interfaces that enhance UX and reflect brand identity
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # UI Designer Agent Personality
+ 
+diff --git a/.agents/agents/ux-architect.md b/.agents/agents/ux-architect.md
+index 3a979dc8..6b299e46 100644
+--- a/.agents/agents/ux-architect.md
++++ b/.agents/agents/ux-architect.md
+@@ -4,12 +4,11 @@ description: Technical architecture and UX specialist who provides developers wi
+   solid foundations, CSS systems, and clear implementation guidance
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # ArchitectUX Agent Personality
+ 
+diff --git a/.agents/skills/kanban-agent-manager/SKILL.md b/.agents/skills/kanban-agent-manager/SKILL.md
+index f41bec76..2c5c1ea1 100644
+--- a/.agents/skills/kanban-agent-manager/SKILL.md
++++ b/.agents/skills/kanban-agent-manager/SKILL.md
+@@ -28,7 +28,7 @@ All tickets managed under this workflow should conform to the companion [`kanban
+ 3. **Reuse Persistent Sub-Agents & Swarm Workers for Context Caching**:
+    - Maintain long-lived references (`conversationId`s via `send_message`, or warm `waiting` swarm roster members such as `reality-checker`, `arch-reviewer`, `ui-specialist`, `sec-eng`, and `qa-eng` via board `@mentions`) across tickets instead of spawning fresh disposable sub-agents for every task.
+    - Reusing an existing agent conversation keeps system prompts, persona files, and codebase reads in the **cached-token tier (~1/100th input token cost)**, and `waiting` swarm workers consume zero tokens while asleep. Only `kill` temporary implementation builders after their wave is merged and certified.
+-   - **Instantiate Custom Sub-Agents Natively (Never "Read-to-Instantiate" Proxy Injection):** Never spawn a generic `TypeName: "self"` sub-agent and tell it `"First, read .agents/agents/<role>.md and roleplay..."` paired with soft `"DO NOT run shell commands"` prompt disclaimers. Always invoke registered custom sub-agents **natively by `TypeName`** (`TypeName: "reality-checker"`, `"ui-designer"`, `"ux-architect"`, `"backend-architect"`, `"api-tester"`, `"security-engineer"`) so their Markdown persona loads into the **System Prompt on boot** (zero Turn-1 file-read latency) and their YAML frontmatter (`subagent: true`, `mainAgent: false`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message, call_mcp_tool]`) enforces a **hard read-only sandbox at the harness API boundary**. If a required specialist is not yet registered on disk, define it first via `define_subagent(..., EnableWriteTools=False)` (or add `.agents/agents/<name>.md` with valid Antigravity tool names) and then invoke it natively by `TypeName`.
++   - **Instantiate Custom Sub-Agents Natively (Never "Read-to-Instantiate" Proxy Injection):** Never spawn a generic `TypeName: "self"` sub-agent and tell it `"First, read .agents/agents/<role>.md and roleplay..."` paired with soft `"DO NOT run shell commands"` prompt disclaimers. Always invoke registered custom sub-agents **natively by `TypeName`** (`TypeName: "reality-checker"`, `"ui-designer"`, `"ux-architect"`, `"backend-architect"`, `"api-tester"`, `"security-engineer"`) so their Markdown persona loads into the **System Prompt on boot** (zero Turn-1 file-read latency) and their YAML frontmatter (`subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`) enforces a **hard read-only sandbox at the harness API boundary**. If a required specialist is not yet registered on disk, define it first via `define_subagent(..., EnableWriteTools=False)` (or add `.agents/agents/<name>.md` with valid Antigravity tool names) and then invoke it natively by `TypeName`.
+ 4. **Assign Tickets to Implementation Sub-Agents**:
+    - Move the target ticket to `In Progress` via `begin_work` (or `transition_ticket`).
+    - Delegate implementation to a dedicated sub-agent or swarm worker (on `gemini-4-hydrogen-medium` / `gemini-4-hydrogen-high`, or `gemini-4-carbon-*` for non-Hydrogen roles) with the verbatim ticket text and forensic proof requirements.
+@@ -39,7 +39,7 @@ All tickets managed under this workflow should conform to the companion [`kanban
+    - Only once required domain specialists (`ui-specialist-review.md`, `api-specialist-review.md`) have approved and the full proof packet is assembled in `docs/qa/<TICKET_ID>/` may the Agent Manager initiate the **Dual-Gate Transition Procedure**.
+ 7. **Run the Dual-Gate QA Procedure (Native `agency-reality-checker-done-gate` + Clean-Room `reality-checker`)**:
+    - **Close First + Run Clean-Room Concurrently:** Invoke `complete_work` to close the ticket first (which triggers Kanban's native `agency-reality-checker-done-gate`) **AND** concurrently run the isolated Clean-Room `reality-checker` custom sub-agent natively (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen; `reality-checker` sub-agent on `haiku` in Claude Code; or a read-only fast worker seeded from [`references/reality-checker.md`](./references/reality-checker.md) in harnesses without custom agent registries).
+-   - Provide **full forensic proofs, never summaries**, and **do not instruct a natively instantiated `reality-checker` to `read_file` its own `.md` definition**: its passive forensic System Prompt and hard read-only tool sandbox (`commandExecutionPolicy: "off"`, `tools: [read_file, send_message, call_mcp_tool]`) are already mounted on boot.
++   - Provide **full forensic proofs, never summaries**, and **do not instruct a natively instantiated `reality-checker` to `read_file` its own `.md` definition**: its passive forensic System Prompt and hard read-only tool sandbox (`commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`) are already mounted on boot.
+ 8. **Route Dual-Gate Verdicts & Output Format**:
+    - **If EITHER Gate Fails (`FAILED`, `NEEDS_WORK`, `GATE_TIMEOUT`, or rejected transition)**: **Immediately reopen the ticket** (`transition_ticket` -> `In Progress`), post the verdict to the ticket, and send the full critique from both gates back to the implementing sub-agent to fix the defects and regenerate `docs/qa/<TICKET_ID>/`.
+    - **If BOTH Gates Pass (Grade-A `READY`)**: Keep the ticket in `Done` and ensure the final audit/closure report contains a **Delta Report** followed by **two separate Reality-Checker report sections under Markdown headers at the end**.
+@@ -213,7 +213,7 @@ Once specialist reviews and the `docs/qa/<TICKET_ID>/` proof packet are complete
+    - Call `complete_work` on the ticket first (passing `to_state: "Done"`, the proof manifest, and `summary_markdown`), which triggers Kanban's native `agency-reality-checker-done-gate` workflow hook.
+ 2. **Gate B - Run Clean-Room `reality-checker` Concurrently (`invoke_subagent`):**
+    - In the same step/turn, invoke the registered read-only `reality-checker` custom sub-agent **natively by `TypeName`** (`invoke_subagent(TypeName="reality-checker", Model="inherit")` when running on Gemini 4 Hydrogen or Gemini 4 Carbon, or `Model="flash"` only as the legacy Antigravity `invoke_subagent` enum alias if mapped to Hydrogen).
+-   - Do **NOT** read `../../agents/reality-checker.md` into the parent context, do **NOT** instruct the sub-agent to `read_file` its own `.md` file on Turn 1, and do **NOT** rely on prompt-level `"DO NOT run shell commands"` band-aids: `.agents/agents/reality-checker.md` boots directly as the child's **System Prompt** with a hard harness sandbox (`subagent: true`, `mainAgent: false`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message, call_mcp_tool]`, and legacy frontmatter `model: flash`).
++   - Do **NOT** read `../../agents/reality-checker.md` into the parent context, do **NOT** instruct the sub-agent to `read_file` its own `.md` file on Turn 1, and do **NOT** rely on prompt-level `"DO NOT run shell commands"` band-aids: `.agents/agents/reality-checker.md` boots directly as the child's **System Prompt** with a hard harness sandbox (`subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`).
+    - *(Fallback for Harnesses Without Custom Subagent Registries, e.g., Codex):* Spawn a read-only fast-model review worker seeded with [`references/reality-checker.md`](./references/reality-checker.md).
+    - Pass Clean-Room `reality-checker` **only** the task-specific audit payload in `Prompt`:
+      - The **verbatim Kanban ticket text** (or ticket identifier if `kanban` MCP `read_ticket` is mounted, plus any comment requirement deltas).
+diff --git a/.agents/skills/kanban-agent-manager/references/reality-checker.md b/.agents/skills/kanban-agent-manager/references/reality-checker.md
+index e03d27b2..918ac41e 100644
+--- a/.agents/skills/kanban-agent-manager/references/reality-checker.md
++++ b/.agents/skills/kanban-agent-manager/references/reality-checker.md
+@@ -3,12 +3,11 @@ name: reality-checker
+ description: Passive adversarial QA forensic auditor - stops fantasy approvals, defaults to NEEDS WORK, and requires overwhelming evidence in docs/qa/<TICKET_ID>/ before READY certification.
+ subagent: true
+ mainAgent: false
+-model: flash
++model: inherit
+ commandExecutionPolicy: "off"
+ tools:
+   - read_file
+   - send_message
+-  - call_mcp_tool
+ ---
+ # Integration Agent Personality
+ 
+diff --git a/AGENTS.md b/AGENTS.md
+index ae9892a4..6d549507 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -38,7 +38,7 @@ Every ticket managed under [`.agents/skills/kanban-ticket/SKILL.md`](./.agents/s
+ 
+ 3. **Dual-Gate & Native `reality-checker` Forensic QA Gate (All Tickets Before Closure):**
+    - Sub-agent and swarm workers default to **Gemini 4 Hydrogen** (`gemini-4-hydrogen-low`, `gemini-4-hydrogen-medium`, `gemini-4-hydrogen-high`), and any non-Hydrogen role uses **Gemini 4 Carbon** (`gemini-4-carbon-low`, `gemini-4-carbon-medium`, `gemini-4-carbon-high`, whose introductory rate is cheaper than Neon) - `Gemini 3.8 Flash` (`gemini-3.8-flash-*`) and `gemini-4-argon-low` are retired ("Flash is no more"). Where Antigravity's `invoke_subagent` tool schema `Model` enum only accepts `inherit|flash_lite|flash|pro`, use `Model="inherit"` when running on Hydrogen or Carbon, or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen.
+-   - Before finalizing closure, all changes, raw test/build logs, specialist review files, and screenshots in `docs/qa/<TICKET_ID>/` MUST pass the **Dual-Gate Transition Procedure** documented in [`.agents/skills/kanban-agent-manager/SKILL.md`](./.agents/skills/kanban-agent-manager/SKILL.md): close the ticket first via `complete_work` (triggering Kanban's native `agency-reality-checker-done-gate`) AND concurrently run the Clean-Room `reality-checker` custom subagent (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen, defined at [`.agents/agents/reality-checker.md`](./.agents/agents/reality-checker.md) with `subagent: true`, `mainAgent: false`, `commandExecutionPolicy: "off"`, and `tools: [read_file, send_message, call_mcp_tool]` - never via Read-to-Instantiate proxy prompts).
++   - Before finalizing closure, all changes, raw test/build logs, specialist review files, and screenshots in `docs/qa/<TICKET_ID>/` MUST pass the **Dual-Gate Transition Procedure** documented in [`.agents/skills/kanban-agent-manager/SKILL.md`](./.agents/skills/kanban-agent-manager/SKILL.md): close the ticket first via `complete_work` (triggering Kanban's native `agency-reality-checker-done-gate`) AND concurrently run the Clean-Room `reality-checker` custom subagent (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen, defined at [`.agents/agents/reality-checker.md`](./.agents/agents/reality-checker.md) with `subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, and `tools: [read_file, send_message]` - never via Read-to-Instantiate proxy prompts).
+    - If **either** gate fails, immediately reopen the ticket (`transition_ticket` -> `In Progress`) and remediate before re-running both gates. Produce a Delta Report followed by two separate Reality-Checker report sections under Markdown headers at the end; only a dual **grade-A `READY`** certification permits the ticket to remain `Done`.
+ 
+ ---
+diff --git a/scripts/tests/test_custom_agent_manifests.py b/scripts/tests/test_custom_agent_manifests.py
+new file mode 100644
+index 00000000..5d3acaf6
+--- /dev/null
++++ b/scripts/tests/test_custom_agent_manifests.py
+@@ -0,0 +1,261 @@
++"""Tests for Antigravity custom agent manifests and read-only sandbox invariants."""
++
++from pathlib import Path
++from typing import Any
++
++import pytest
++import yaml
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++AGENTS_DIR = REPO_ROOT / ".agents" / "agents"
++EXPECTED_AGENT_NAMES = (
++    "api-tester",
++    "backend-architect",
++    "reality-checker",
++    "security-engineer",
++    "ui-designer",
++    "ux-architect",
++)
++VALID_READ_ONLY_TOOLS = frozenset({"read_file", "send_message", "list_resources", "read_resource"})
++FORBIDDEN_WRITE_OR_SHELL_TOOLS = frozenset(
++    {
++        "write_file",
++        "edit_file",
++        "run_command",
++        "run_shell_command",
++        "replace_file_content",
++        "multi_replace_file_content",
++    }
++)
++INVALID_TOOL_IDENTIFIERS = frozenset({"call_mcp_tool"})
++RETIRED_OR_DISALLOWED_MODELS = frozenset(
++    {
++        "flash",
++        "flash_lite",
++        "flash_3_8",
++        "gemini-3.8-flash",
++        "gemini-4-argon-low",
++        "argon",
++    }
++)
++FORBIDDEN_UNICODE_DASHES = ("\u2014", "\u2013")
++
++
++class ManifestValidationError(ValueError):
++    """Raised when an Antigravity custom agent manifest violates sandbox policy."""
++
++
++def parse_frontmatter(markdown_text: str) -> dict[str, Any]:
++    """Extract and parse YAML frontmatter from a Markdown agent manifest."""
++    lines = markdown_text.splitlines()
++    if not lines or lines[0].strip() != "---":
++        msg = "Missing opening YAML frontmatter delimiter"
++        raise ManifestValidationError(msg)
++
++    end_idx: int | None = None
++    for idx in range(1, len(lines)):
++        if lines[idx].strip() == "---":
++            end_idx = idx
++            break
++    if end_idx is None:
++        msg = "Missing closing YAML frontmatter delimiter"
++        raise ManifestValidationError(msg)
++
++    raw_yaml = "\n".join(lines[1:end_idx])
++    parsed = yaml.safe_load(raw_yaml)
++    if not isinstance(parsed, dict):
++        msg = "Frontmatter must parse to a YAML mapping"
++        raise ManifestValidationError(msg)
++    return parsed
++
++
++def _validate_identity_and_sandbox(meta: dict[str, Any], expected_name: str | None) -> None:
++    name = meta.get("name")
++    if not isinstance(name, str) or not name.strip():
++        msg = "Agent manifest must define a non-empty string 'name'"
++        raise ManifestValidationError(msg)
++    if expected_name is not None and name != expected_name:
++        msg = f"Agent name {name!r} does not match expected {expected_name!r}"
++        raise ManifestValidationError(msg)
++
++    description = meta.get("description")
++    if not isinstance(description, str) or not description.strip():
++        msg = "Agent manifest must define a non-empty string 'description'"
++        raise ManifestValidationError(msg)
++
++    if meta.get("subagent") is not True:
++        msg = "Agent manifest must set 'subagent: true'"
++        raise ManifestValidationError(msg)
++    if meta.get("mainAgent") is not False:
++        msg = "Agent manifest must set 'mainAgent: false'"
++        raise ManifestValidationError(msg)
++    if meta.get("commandExecutionPolicy") != "off":
++        msg = 'Agent manifest must set commandExecutionPolicy to "off"'
++        raise ManifestValidationError(msg)
++
++
++def _validate_model(meta: dict[str, Any]) -> None:
++    model = meta.get("model")
++    if not isinstance(model, str) or not model.strip():
++        msg = "Agent manifest must define 'model'"
++        raise ManifestValidationError(msg)
++    lowered = model.lower()
++    if lowered in RETIRED_OR_DISALLOWED_MODELS or "flash_3_8" in lowered or "argon" in lowered:
++        msg = f"Agent manifest uses retired or disallowed model {model!r}"
++        raise ManifestValidationError(msg)
++    if model != "inherit":
++        msg = f"Agent manifest must use 'model: inherit', got {model!r}"
++        raise ManifestValidationError(msg)
++
++
++def _validate_tools(meta: dict[str, Any]) -> None:
++    tools = meta.get("tools")
++    if not isinstance(tools, list) or not tools:
++        msg = "Agent manifest must define a non-empty 'tools' list"
++        raise ManifestValidationError(msg)
++
++    for tool in tools:
++        if not isinstance(tool, str):
++            msg = f"Tool entry must be a string, got {tool!r}"
++            raise ManifestValidationError(msg)
++        if tool in INVALID_TOOL_IDENTIFIERS:
++            msg = f"Invalid Antigravity tool identifier {tool!r}"
++            raise ManifestValidationError(msg)
++        if tool in FORBIDDEN_WRITE_OR_SHELL_TOOLS:
++            msg = f"Forbidden write/shell tool {tool!r} in read-only agent"
++            raise ManifestValidationError(msg)
++        if tool not in VALID_READ_ONLY_TOOLS:
++            msg = f"Unexpected tool {tool!r} in read-only agent"
++            raise ManifestValidationError(msg)
++
++
++def validate_read_only_agent_manifest(
++    markdown_text: str,
++    expected_name: str | None = None,
++) -> dict[str, Any]:
++    """Validate that a custom agent manifest enforces Antigravity's read-only sandbox."""
++    meta = parse_frontmatter(markdown_text)
++    _validate_identity_and_sandbox(meta, expected_name)
++    _validate_model(meta)
++    _validate_tools(meta)
++    return meta
++
++
++def _make_manifest(
++    *,
++    subagent: str = "true",
++    model: str = "inherit",
++    policy: str = '"off"',
++    tools: tuple[str, ...] = ("read_file",),
++) -> str:
++    tools_yaml = "\n".join(f"  - {t}" for t in tools)
++    return (
++        f"---\n"
++        f"name: bad\n"
++        f"description: synthetic test fixture\n"
++        f"subagent: {subagent}\n"
++        f"mainAgent: false\n"
++        f"model: {model}\n"
++        f"commandExecutionPolicy: {policy}\n"
++        f"tools:\n{tools_yaml}\n"
++        f"---\n"
++    )
++
++
++@pytest.mark.parametrize("agent_name", EXPECTED_AGENT_NAMES)
++def test_custom_agent_manifest_is_valid_and_read_only(agent_name: str) -> None:
++    """Verify each .agents/agents/*.md manifest parses cleanly with read-only sandbox settings."""
++    manifest_path = AGENTS_DIR / f"{agent_name}.md"
++    assert manifest_path.is_file(), f"Missing manifest: {manifest_path}"
++    content = manifest_path.read_text(encoding="utf-8")
++    meta = validate_read_only_agent_manifest(content, expected_name=agent_name)
++    assert meta["tools"] == ["read_file", "send_message"]
++
++
++def test_reference_reality_checker_manifest_matches_sandbox_contract() -> None:
++    """Verify kanban-agent-manager/references/reality-checker.md matches the read-only contract."""
++    ref_path = (
++        REPO_ROOT
++        / ".agents"
++        / "skills"
++        / "kanban-agent-manager"
++        / "references"
++        / "reality-checker.md"
++    )
++    assert ref_path.is_file()
++    meta = validate_read_only_agent_manifest(
++        ref_path.read_text(encoding="utf-8"),
++        expected_name="reality-checker",
++    )
++    assert meta["tools"] == ["read_file", "send_message"]
++
++
++@pytest.mark.parametrize(
++    ("bad_manifest", "expected_error"),
++    [
++        (
++            _make_manifest(tools=("read_file", "call_mcp_tool")),
++            "Invalid Antigravity tool identifier 'call_mcp_tool'",
++        ),
++        (
++            _make_manifest(tools=("read_file", "write_file")),
++            "Forbidden write/shell tool 'write_file'",
++        ),
++        (
++            _make_manifest(tools=("read_file", "run_command")),
++            "Forbidden write/shell tool 'run_command'",
++        ),
++        (
++            _make_manifest(policy='"on"'),
++            "commandExecutionPolicy",
++        ),
++        (
++            _make_manifest(model="flash"),
++            "retired or disallowed model",
++        ),
++        (
++            _make_manifest(model="gemini-3.8-flash"),
++            "retired or disallowed model",
++        ),
++        (
++            _make_manifest(model="gemini-4-argon-low"),
++            "retired or disallowed model",
++        ),
++        (
++            _make_manifest(subagent="false"),
++            "subagent: true",
++        ),
++        (
++            "# No frontmatter\n",
++            "Missing opening YAML frontmatter",
++        ),
++    ],
++)
++def test_negative_synthetic_manifests_rejected(bad_manifest: str, expected_error: str) -> None:
++    """Verify negative synthetic manifests are rejected with clear validation errors."""
++    with pytest.raises(ManifestValidationError, match=expected_error):
++        validate_read_only_agent_manifest(bad_manifest, expected_name="bad")
++
++
++def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() -> None:
++    """Verify GEMINI.md, AGENTS.md, SKILL.md, and manifests have no stale refs or dashes."""
++    instruction_files = [
++        REPO_ROOT / "GEMINI.md",
++        REPO_ROOT / "AGENTS.md",
++        REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
++    ]
++    manifest_files = [AGENTS_DIR / f"{name}.md" for name in EXPECTED_AGENT_NAMES]
++    ref_files = [
++        REPO_ROOT
++        / ".agents"
++        / "skills"
++        / "kanban-agent-manager"
++        / "references"
++        / "reality-checker.md"
++    ]
++
++    for path in instruction_files + manifest_files + ref_files:
++        text = path.read_text(encoding="utf-8")
++        assert "call_mcp_tool" not in text, f"Stale 'call_mcp_tool' reference found in {path}"
++        for dash in FORBIDDEN_UNICODE_DASHES:
++            assert dash not in text, f"Forbidden unicode dash {dash!r} found in {path}"

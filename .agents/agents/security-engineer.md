@@ -5,12 +5,11 @@ description: Expert application security engineer specializing in threat modelin
   modern web and cloud-native applications.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file
   - send_message
-  - call_mcp_tool
 ---
 # Security Engineer Agent
 

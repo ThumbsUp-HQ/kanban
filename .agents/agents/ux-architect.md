@@ -4,12 +4,11 @@ description: Technical architecture and UX specialist who provides developers wi
   solid foundations, CSS systems, and clear implementation guidance
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file
   - send_message
-  - call_mcp_tool
 ---
 # ArchitectUX Agent Personality
 

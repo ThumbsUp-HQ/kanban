@@ -3,12 +3,11 @@ name: reality-checker
 description: Passive adversarial QA forensic auditor - stops fantasy approvals, defaults to NEEDS WORK, and requires overwhelming evidence in docs/qa/<TICKET_ID>/ before READY certification.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file
   - send_message
-  - call_mcp_tool
 ---
 # Integration Agent Personality
 

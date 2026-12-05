@@ -4,12 +4,11 @@ description: Expert API testing specialist focused on comprehensive API validati
   performance testing, and quality assurance across all systems and third-party integrations
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file
   - send_message
-  - call_mcp_tool
 ---
 # API Tester Agent Personality
 

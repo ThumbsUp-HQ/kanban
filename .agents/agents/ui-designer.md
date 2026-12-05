@@ -5,12 +5,11 @@ description: Expert UI designer specializing in visual design systems, component
   user interfaces that enhance UX and reflect brand identity
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file
   - send_message
-  - call_mcp_tool
 ---
 # UI Designer Agent Personality
 

@@ -1,0 +1,28 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan614-f41cee6c/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan614-f41cee6c
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 17 items
+
+scripts/tests/test_custom_agent_manifests.py::test_custom_agent_manifest_is_valid_and_read_only[api-tester] PASSED [  5%]
+scripts/tests/test_custom_agent_manifests.py::test_custom_agent_manifest_is_valid_and_read_only[backend-architect] PASSED [ 11%]
+scripts/tests/test_custom_agent_manifests.py::test_custom_agent_manifest_is_valid_and_read_only[reality-checker] PASSED [ 17%]
+scripts/tests/test_custom_agent_manifests.py::test_custom_agent_manifest_is_valid_and_read_only[security-engineer] PASSED [ 23%]
+scripts/tests/test_custom_agent_manifests.py::test_custom_agent_manifest_is_valid_and_read_only[ui-designer] PASSED [ 29%]
+scripts/tests/test_custom_agent_manifests.py::test_custom_agent_manifest_is_valid_and_read_only[ux-architect] PASSED [ 35%]
+scripts/tests/test_custom_agent_manifests.py::test_reference_reality_checker_manifest_matches_sandbox_contract PASSED [ 41%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest0-Invalid Antigravity tool identifier 'call_mcp_tool'] PASSED [ 47%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest1-Forbidden write/shell tool 'write_file'] PASSED [ 52%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest2-Forbidden write/shell tool 'run_command'] PASSED [ 58%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest3-commandExecutionPolicy] PASSED [ 64%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest4-retired or disallowed model] PASSED [ 70%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest5-retired or disallowed model] PASSED [ 76%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest6-retired or disallowed model] PASSED [ 82%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[bad_manifest7-subagent: true] PASSED [ 88%]
+scripts/tests/test_custom_agent_manifests.py::test_negative_synthetic_manifests_rejected[# No frontmatter\n-Missing opening YAML frontmatter] PASSED [ 94%]
+scripts/tests/test_custom_agent_manifests.py::test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes PASSED [100%]
+
+============================== 17 passed in 0.05s ==============================
+PYTEST_EXIT=0

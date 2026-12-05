@@ -1,0 +1,10 @@
+M	.agents/agents/api-tester.md
+M	.agents/agents/backend-architect.md
+M	.agents/agents/reality-checker.md
+M	.agents/agents/security-engineer.md
+M	.agents/agents/ui-designer.md
+M	.agents/agents/ux-architect.md
+M	.agents/skills/kanban-agent-manager/SKILL.md
+M	.agents/skills/kanban-agent-manager/references/reality-checker.md
+M	AGENTS.md
+A	scripts/tests/test_custom_agent_manifests.py

@@ -5,12 +5,11 @@ description: Senior backend architect specializing in scalable system design, da
   performant server-side applications and microservices
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file
   - send_message
-  - call_mcp_tool
 ---
 # Backend Architect Agent Personality
 

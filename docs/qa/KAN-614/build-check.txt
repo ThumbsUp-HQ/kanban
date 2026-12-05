@@ -1,0 +1,9 @@
+=== uv run ruff check scripts/tests/test_custom_agent_manifests.py ===
+All checks passed!
+EXIT=0
+=== uv run ruff format --check scripts/tests/test_custom_agent_manifests.py ===
+1 file already formatted
+EXIT=0
+=== uv run python -m scripts.check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan614-f41cee6c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
