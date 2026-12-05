@@ -1,0 +1,8 @@
+e8695ba8ea4bdcb6401ef9ad9f6f022a7e70fec1bf90007dc6b96c2f9fcddd39  README.md
+f503b558c7b957438f53cd100b72447f788512cdbdd46a461c96dcc67a9fe6f2  deploy/dockerhub/README.md
+fa5977a683030877e0fd36abc86af330970181e380432a257163ce0b07057465  scripts/tests/test_sync_dockerhub_readme.py
+11ccb8d1791fb8b8c3498d7bf60ccf1b94d5597d1b243ccfb8c8f48ef61bea0d  docs/qa/KAN-621/unit-test-results.txt
+8316bd5fc52b127ebb139a2cd4db4d200a55833d8863636b2a4992cd0b40704a  docs/qa/KAN-621/build-check.txt
+0dc8996797659e11e45be1a294452390fc4e8abcef4841f5d3015c248b015e66  docs/qa/KAN-621/message-to-reality-checker.md
+7f48a777bff832cadcac82934f340465327ce713347e5d1e06502fe74faf3388  docs/qa/KAN-621/reality-checker-report.md
+43fd9da761ad906d0914b171f3a43c60e4427eace91bf9329123df6635a5ff6f  docs/qa/KAN-621/git-diff.patch

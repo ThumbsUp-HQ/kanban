@@ -24,6 +24,28 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
 
 ---
 
+## Getting Started
+
+### Point Your Agent at This Page
+
+Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
+
+```text
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (standalone all-in-one container or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token, and walk me through completing /setup and connecting my coding agent via /llms.txt.
+```
+
+### Connect Your Agent via /llms.txt on Your Deployment
+
+Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, you can also copy the canonical onboarding prompt and manage scoped keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
+
+Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the 3-axis onboarding interview (Execution Mode, Model/Quota Strategy, and QA Rigor), and configures `.agents/skills/` and `AGENTS.md` strictly in your local project folder:
+
+```text
+Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP endpoints (/mcp/agent, /mcp/docs, /mcp/admin), interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping, Hybrid, or Unconstrained), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
+```
+
+---
+
 ## Quick Start: `docker run`
 
 Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:

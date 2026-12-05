@@ -13,7 +13,7 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
 
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
-[Quick Start (60s)](#quick-start-in-60-seconds) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
+[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
 
 ![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
 *2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
@@ -30,7 +30,17 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
 
 ---
 
-## Quick Start in 60 Seconds
+## Getting Started
+
+### Point Your Agent at This Page
+
+Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read this README, deploy 👍kanban, and guide you through first-boot setup:
+
+```text
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (standalone all-in-one container or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token, and walk me through completing /setup and connecting my coding agent via /llms.txt.
+```
+
+### Quick Start in 60 Seconds
 
 Launch the standalone all-in-one runtime with persistent PostgreSQL 16 + `pgvector` storage in one command:
 
@@ -60,6 +70,16 @@ docker run -d \
    - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
 
 > **Deployment Accuracy Note:** `thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t thumbs-up-kanban:latest .` (repository CI publishes `${DOCKERHUB_USERNAME}/thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+
+### Connect Your Agent via /llms.txt on Your Deployment
+
+Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, you can also copy the canonical onboarding prompt and manage scoped keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
+
+Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the 3-axis onboarding interview (Execution Mode, Model/Quota Strategy, and QA Rigor), and configures `.agents/skills/` and `AGENTS.md` strictly in your local project folder:
+
+```text
+Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP endpoints (/mcp/agent, /mcp/docs, /mcp/admin), interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping, Hybrid, or Unconstrained), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
+```
 
 ---
 
