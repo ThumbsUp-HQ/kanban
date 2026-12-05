@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ipaddress
 import uuid
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -14,6 +15,17 @@ import pytest
 from sqlalchemy import text
 
 from database.tests.conftest import bootstrap_workspace_admin
+from kanban.ai_config.model_capabilities import (
+    compute_ollama_effective_ctx,
+    get_task_requirements,
+    next_oom_stepdown_ctx,
+    parse_gemini_model_entry,
+    parse_modelfile_num_ctx,
+    parse_ollama_ps_metadata,
+    parse_ollama_show_metadata,
+    parse_openai_model_entry,
+    try_parse_json_dict,
+)
 from kanban.ai_config.net_guard import EgressDeniedError
 from kanban.ai_config.service import (
     AIConfigNotFoundError,
@@ -1267,3 +1279,98 @@ async def test_probe_provider_vllm_llamacpp_and_gemini_metadata(
     excluded_gem = {item["id"]: item["reason_code"] for item in gem_res["excluded_models"]}
     assert excluded_gem["gemini-low-out"] == "OUTPUT_BELOW_MIN_4K"
     assert excluded_gem["text-embedding-004"] == "EMBEDDING_MODEL"
+
+
+def test_model_capabilities_parsers_and_edge_cases() -> None:
+    """Cover Modelfile, /api/ps, LM Studio, LiteLLM, Gemini, and JSON dict edge cases."""
+    assert get_task_requirements("unknown_task").task_kind == "agent_gate"
+    assert parse_modelfile_num_ctx("num_ctx true", None) is None
+    assert parse_modelfile_num_ctx("num_ctx abc", None) is None
+    assert parse_modelfile_num_ctx("temperature 0.2\nnum_ctx 32768", None) == 32_768
+    assert parse_modelfile_num_ctx(None, "FROM qwen3\nPARAMETER num_ctx 65536\n") == 65_536
+
+    assert parse_ollama_ps_metadata("bad", "m") == (None, False)
+    assert parse_ollama_ps_metadata({"models": "bad"}, "m") == (None, False)
+    assert parse_ollama_ps_metadata(
+        {"models": ["skip", {"name": ""}, {"name": "qwen3:latest", "context": 32768}]},
+        "qwen3",
+    ) == (32_768, False)
+
+    assert parse_ollama_show_metadata(
+        {"capabilities": {"tools": True, "embedding": False}}, model_name="custom"
+    )[2:] == (True, False)
+    assert compute_ollama_effective_ctx(
+        pinned_num_ctx=131_072,
+        user_cap=None,
+        slot_ctx=None,
+        cpu_spill=False,
+        modelfile_num_ctx=None,
+        native_max_ctx=None,
+        oom_ceiling=65_536,
+    ) == (65_536, True, "oom_stepdown")
+    assert compute_ollama_effective_ctx(
+        pinned_num_ctx=None,
+        user_cap=None,
+        slot_ctx=None,
+        cpu_spill=False,
+        modelfile_num_ctx=32_768,
+        native_max_ctx=262_144,
+    ) == (32_768, False, "modelfile_num_ctx")
+    assert compute_ollama_effective_ctx(
+        pinned_num_ctx=None,
+        user_cap=None,
+        slot_ctx=None,
+        cpu_spill=False,
+        modelfile_num_ctx=None,
+        native_max_ctx=32_768,
+    ) == (32_768, True, "native_max_ctx")
+
+    assert parse_openai_model_entry("invalid", model_id="m").model_id == "m"
+    lms = parse_openai_model_entry(
+        {
+            "id": "qwen-lms",
+            "type": "llm",
+            "loaded_context_length": 32_768,
+            "max_context_length": 131_072,
+            "tool_use": True,
+        }
+    )
+    assert lms.backend_flavor == "lmstudio"
+    assert lms.slot_ctx_tokens == 32_768
+    assert lms.supports_tools is True
+    assert (
+        parse_openai_model_entry(
+            {"id": "emb-lms", "type": "embeddings", "max_context_length": 8192}
+        ).is_embedding
+        is True
+    )
+    litellm = parse_openai_model_entry(
+        {
+            "id": "claude-sonnet",
+            "max_input_tokens": 200_000,
+            "model_info": {"max_output_tokens": 16_384, "supports_function_calling": True},
+        }
+    )
+    assert litellm.backend_flavor == "litellm"
+    assert litellm.supports_tools is True
+
+    gem_obj = SimpleNamespace(
+        name="models/gemini-2.5-flash",
+        input_token_limit=1_048_576,
+        output_token_limit=65_536,
+        supported_generation_methods=["generateContent"],
+    )
+    assert parse_gemini_model_entry(gem_obj).native_max_ctx_tokens == 1_048_576
+
+    assert next_oom_stepdown_ctx(16_384, min_exclusive=16_384) is None
+    bad_resp = mock.MagicMock(spec=httpx.Response)
+    bad_resp.headers = {"content-type": "text/html"}
+    assert try_parse_json_dict(bad_resp) is None
+    bad_json_resp = mock.MagicMock(spec=httpx.Response)
+    bad_json_resp.headers = {"content-type": "application/json"}
+    bad_json_resp.json.side_effect = ValueError("bad json")
+    assert try_parse_json_dict(bad_json_resp) is None
+    list_resp = mock.MagicMock(spec=httpx.Response)
+    list_resp.headers = {"content-type": "application/json"}
+    list_resp.json.return_value = [1, 2, 3]
+    assert try_parse_json_dict(list_resp) is None

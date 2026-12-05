@@ -268,13 +268,24 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
     watermark_tokens: int,
     measured_prompt_tokens: int,
     max_images_per_turn: int,
+    always_evict_prior_images: bool = False,
 ) -> tuple[list[ChatMessage], CompressionStats]:
     """Compress oldest turns and evict prior images only once tokens exceed watermark_tokens."""
     raw_before, images_before = _estimate_messages_tokens(messages)
     overhead = max(0, measured_prompt_tokens - raw_before) if measured_prompt_tokens > 0 else 0
     est_before = raw_before + overhead
 
-    if est_before <= watermark_tokens and images_before <= max_images_per_turn:
+    protected_start = max(0, len(turns) - max(0, keep_recent_turns))
+    recent_cutoff_msg_idx = (
+        turns[protected_start][0] if (turns and protected_start < len(turns)) else len(messages)
+    )
+    has_prior_images = any(messages[i].images for i in range(recent_cutoff_msg_idx))
+
+    if (
+        est_before <= watermark_tokens
+        and images_before <= max_images_per_turn
+        and not (always_evict_prior_images and has_prior_images)
+    ):
         return list(messages), CompressionStats(
             compressed_messages=0,
             bytes_before=bytes_before,
@@ -288,16 +299,16 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
     compressed_count = 0
     evicted_images = 0
 
-    protected_start = max(0, len(turns) - max(0, keep_recent_turns))
-    recent_cutoff_msg_idx = (
-        turns[protected_start][0] if (turns and protected_start < len(turns)) else len(out)
-    )
-
     curr_tokens, curr_images = est_before, images_before
 
-    # 1. Evict prior-turn images oldest-first until within watermark and image cap.
+    # 1. Evict prior-turn images oldest-first when required for hygiene or above watermark.
     for idx in range(recent_cutoff_msg_idx):
-        if curr_tokens <= watermark_tokens and curr_images <= max_images_per_turn:
+        need_hygiene = always_evict_prior_images
+        if (
+            not need_hygiene
+            and curr_tokens <= watermark_tokens
+            and curr_images <= max_images_per_turn
+        ):
             break
         if out[idx].images:
             out[idx], count = _evict_msg_images(out[idx])
@@ -355,6 +366,7 @@ def compress_older_tool_messages(  # noqa: PLR0913
     watermark_tokens: int | None = None,
     measured_prompt_tokens: int = 0,
     max_images_per_turn: int = MAX_IMAGES_PER_TURN,
+    always_evict_prior_images: bool = False,
 ) -> tuple[list[ChatMessage], CompressionStats]:
     """Compress older tool outputs into bounded digests and evict prior-turn images."""
     bytes_before = sum(_message_bytes(m) for m in messages)
@@ -371,6 +383,7 @@ def compress_older_tool_messages(  # noqa: PLR0913
             watermark_tokens=watermark_tokens,
             measured_prompt_tokens=measured_prompt_tokens,
             max_images_per_turn=max_images_per_turn,
+            always_evict_prior_images=always_evict_prior_images,
         )
 
     if not turns:

@@ -1319,3 +1319,164 @@ async def test_kan616_verify_repo_proof_decoupled_and_anti_anchoring_preamble(
     )
     assert res_missing.valid is False
     assert "docs/qa/KAN-616/missing-artifact.txt" in res_missing.missing_paths
+
+
+async def test_kan619_in_app_sdk_resolves_context_profile_budgets_and_lazy_watermark() -> None:
+    """KAN-619: InAppSdkHarness resolves ModelContextProfile, scales output, and preserves under 78%."""
+    import json
+
+    from agent.providers.base import (
+        ChatMessage,
+        ChatToolCall,
+        ChatTurnRequest,
+        ChatTurnResponse,
+        ModelContextProfile,
+    )
+    from agent.providers.errors import ProviderPolicyError
+
+    mcp_access = McpAccess(
+        agent_url="https://kanban.internal/mcp/agent",
+        docs_url="https://kanban.internal/mcp/docs",
+    )
+    execution = {
+        "id": "0196ed40-7b2a-7000-8000-112233445566",
+        "project_key": "KAN",
+        "from_state": "In Review",
+        "to_state": "Done",
+        "actor": "@reviewer",
+        "allowed_mutable_fields": ("labels",),
+    }
+    issue = {
+        "key": "KAN-619",
+        "summary": "Hardware-aware context test",
+        "description_markdown": "Testing ModelContextProfile and 78% watermark",
+    }
+
+    # 1. Ineligible embedding model fails fast before any chat_turn call
+    class IneligibleProvider:
+        residency_tier = "local"
+
+        async def resolve_context_profile(
+            self,
+            model: str,
+            *,
+            user_cap: int | None = None,
+            task_kind: str = "agent_gate",
+        ) -> ModelContextProfile:
+            return ModelContextProfile(
+                provider_kind="ollama",
+                backend_flavor="ollama",
+                model=model,
+                effective_ctx_tokens=8192,
+                effective_max_output_tokens=4096,
+                is_embedding=True,
+                eligible_for_task=False,
+                ineligible_reason_code="EMBEDDING_MODEL",
+                ineligible_reason="Embedding model cannot run agent_gate",
+            )
+
+        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+            err_msg = "chat_turn must not be called for ineligible model"
+            raise AssertionError(err_msg)
+
+    ctx = build_transition_context(
+        execution,
+        issue,
+        {"slug": "kan619-check", "repo_access_mode": "none"},
+        None,
+        mcp_access,
+    )
+    harness = InAppSdkHarness()
+    with pytest.raises(ProviderPolicyError) as exc_info:
+        await harness.run(ctx, {"provider": IneligibleProvider(), "model": "nomic-embed-text"})
+    assert exc_info.value.code == "MODEL_INELIGIBLE_FOR_TASK"
+
+    # 2. Eligible >=96k provider scales max_output_tokens to 16384 and sends effective_num_ctx
+    captured_reqs: list[ChatTurnRequest] = []
+    large_payload = "line_data_" + ("x" * 10_000)
+
+    class HighCtxToolProvider:
+        residency_tier = "local"
+
+        async def resolve_context_profile(
+            self,
+            model: str,
+            *,
+            user_cap: int | None = None,
+            task_kind: str = "agent_gate",
+        ) -> ModelContextProfile:
+            return ModelContextProfile(
+                provider_kind="ollama",
+                backend_flavor="openwebui_ollama",
+                model=model,
+                native_max_ctx_tokens=262_144,
+                effective_ctx_tokens=131_072,
+                effective_max_output_tokens=16_384,
+                send_explicit_num_ctx=True,
+                supports_tools=True,
+                is_embedding=False,
+                eligible_for_task=True,
+            )
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            captured_reqs.append(req)
+            if len(captured_reqs) == 1:
+                return ChatTurnResponse(
+                    message=ChatMessage(
+                        role="assistant",
+                        content="",
+                        tool_calls=(
+                            ChatToolCall(
+                                id="c1", name="search_tickets", arguments={"query": "KAN"}
+                            ),
+                        ),
+                    ),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=200,
+                    completion_tokens=20,
+                )
+            verdict_json = json.dumps(
+                {
+                    "schema": "kb-transition-verdict/v1",
+                    "decision": "approve",
+                    "grade": "A",
+                    "reason_markdown": "Checked all evidence.",
+                    "cited_files": ["docs/qa/KAN-619/unit-test-results.txt"],
+                    "nonce": ctx2.verdict_nonce,
+                }
+            )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=verdict_json),
+                raw_content=verdict_json,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=4500,
+                completion_tokens=80,
+            )
+
+    async def fake_mcp(_url: str, _tool: str, _args: dict[str, Any]) -> dict[str, Any]:
+        return {"items": [{"payload": large_payload}]}
+
+    agent_def2 = {
+        "slug": "kan619-check",
+        "repo_access_mode": "none",
+        "provider": HighCtxToolProvider(),
+        "model": "qwen3:30b",
+        "mcp_allowed_tools": ("search_tickets",),
+    }
+    ctx2 = build_transition_context(execution, issue, agent_def2, None, mcp_access)
+    out = await InAppSdkHarness(mcp_transport=fake_mcp).run(ctx2, agent_def2)
+
+    parsed = json.loads(out.decode("utf-8"))
+    assert parsed["decision"] == "approve"
+    assert len(captured_reqs) >= 2
+    assert captured_reqs[0].num_ctx == 131_072
+    assert captured_reqs[0].max_output_tokens == 16_384
+    # Because ~10KB << 89,456 token 78% watermark, prior tool output stays 100% verbatim!
+    final_msgs = captured_reqs[-1].messages
+    assert any(large_payload in m.content for m in final_msgs if m.role == "tool")
+    assert not any("[COMPRESSED_PRIOR_TOOL_OUTPUT " in m.content for m in final_msgs)

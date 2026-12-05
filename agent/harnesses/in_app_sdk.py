@@ -16,7 +16,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.context.verdict import VerdictLinkSpec
-from agent.harnesses.context_compressor import compress_older_tool_messages
+from agent.harnesses.context_compressor import (
+    compress_older_tool_messages,
+    compute_context_budgets,
+)
 from agent.providers.base import (
     ChatImage,
     ChatMessage,
@@ -25,8 +28,10 @@ from agent.providers.base import (
     StructuredRequest,
     ToolCallingProvider,
     ToolDefinition,
+    resolve_context_profile,
 )
 from agent.providers.errors import (
+    ProviderPolicyError,
     ProviderProtocolError,
     ProviderSchemaError,
     ProviderTimeout,
@@ -761,6 +766,8 @@ class InAppSdkHarness:
         repo_toolkit: BareGitRepoToolkit | None,
         mcp_toolkit: EphemeralMcpReadToolkit,
         num_ctx: int | None = None,
+        max_output_tokens: int = DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+        watermark_tokens: int | None = None,
         started_at_s: float | None = None,
     ) -> tuple[StrictVerdictSchema, str, int, int]:
         """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
@@ -775,6 +782,7 @@ class InAppSdkHarness:
         deadline_reserve_hit = False
         retried_malformed = False
         p_tok = c_tok = 0
+        last_measured_prompt_tokens = 0
         seen_image_paths: set[str] = set()
         images_loaded = 0
         total_image_bytes = 0
@@ -797,6 +805,9 @@ class InAppSdkHarness:
                 active_tool_byte_budget=49_152,
                 max_digest_bytes=512,
                 delimiter=ctx.delimiter,
+                watermark_tokens=watermark_tokens,
+                measured_prompt_tokens=last_measured_prompt_tokens,
+                always_evict_prior_images=True,
             )
             messages = list(compressed_msgs)
             try:
@@ -805,7 +816,7 @@ class InAppSdkHarness:
                         model=model_name,
                         messages=tuple(messages),
                         tools=tools,
-                        max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+                        max_output_tokens=max_output_tokens,
                         num_ctx=num_ctx,
                         ttft_deadline_ms=turn_ttft_ms,
                         metadata=metadata,
@@ -841,6 +852,7 @@ class InAppSdkHarness:
                 raise
             p_tok += resp.prompt_tokens
             c_tok += resp.completion_tokens
+            last_measured_prompt_tokens = resp.prompt_tokens or last_measured_prompt_tokens
             if collector is not None:
                 collector.add_tokens(resp.prompt_tokens, resp.completion_tokens)
                 if resp.message.content:
@@ -1098,6 +1110,9 @@ class InAppSdkHarness:
             active_tool_byte_budget=49_152,
             max_digest_bytes=512,
             delimiter=ctx.delimiter,
+            watermark_tokens=watermark_tokens,
+            measured_prompt_tokens=last_measured_prompt_tokens,
+            always_evict_prior_images=True,
         )
         messages = list(compressed_final)
 
@@ -1111,7 +1126,7 @@ class InAppSdkHarness:
                     messages=tuple(messages),
                     tools=(),
                     response_model=StrictVerdictSchema,
-                    max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+                    max_output_tokens=max_output_tokens,
                     num_ctx=num_ctx,
                     think=False,
                     ttft_deadline_ms=final_ttft_ms,
@@ -1149,7 +1164,7 @@ class InAppSdkHarness:
                             messages=tuple(repair_messages),
                             tools=(),
                             response_model=StrictVerdictSchema,
-                            max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
+                            max_output_tokens=max_output_tokens,
                             num_ctx=num_ctx,
                             think=False,
                             ttft_deadline_ms=max(1, min(_MAX_TTFT_DEADLINE_MS, int(rem_ms))),
@@ -1182,6 +1197,17 @@ class InAppSdkHarness:
                     f"insufficient time for repair ({type(first_exc).__name__}: {first_exc}).",
                 )
         return parsed, norm_raw, p_tok, c_tok
+
+    @staticmethod
+    def _ensure_profile_eligible(
+        profile: Any,  # noqa: ANN401
+        model_name: str,
+    ) -> None:
+        if not profile.eligible_for_task:
+            raise ProviderPolicyError(
+                profile.ineligible_reason or f"Model '{model_name}' is ineligible for agent_gate",
+                code="MODEL_INELIGIBLE_FOR_TASK",
+            )
 
     async def run(self, ctx: RenderedContext, agent_def: object) -> bytes:
         """Execute the transition helper tool loop and return canonical verdict JSON.
@@ -1221,8 +1247,21 @@ class InAppSdkHarness:
         model_name = str(
             getattr(agent_def, "model", None) or agent_dict.get("model") or "gemini-2.5-flash"
         )
-        num_ctx = getattr(agent_def, "num_ctx", None) or (
+        raw_num_ctx = getattr(agent_def, "num_ctx", None) or (
             agent_def.get("num_ctx") if isinstance(agent_def, dict) else None
+        )
+        raw_max_ctx = getattr(agent_def, "max_context_tokens", None) or (
+            agent_def.get("max_context_tokens") if isinstance(agent_def, dict) else None
+        )
+        user_cap_candidate = raw_max_ctx if raw_max_ctx is not None else raw_num_ctx
+        user_cap = (
+            int(user_cap_candidate)
+            if (
+                isinstance(user_cap_candidate, int)
+                and not isinstance(user_cap_candidate, bool)
+                and user_cap_candidate >= 2048  # noqa: PLR2004
+            )
+            else None
         )
 
         # Initialize toolkits
@@ -1439,6 +1478,23 @@ class InAppSdkHarness:
                             )
                         )
 
+            profile = await resolve_context_profile(
+                provider,
+                model_name,
+                user_cap=user_cap,
+                task_kind="agent_gate",
+            )
+            self._ensure_profile_eligible(profile, model_name)
+            budget_plan = compute_context_budgets(
+                profile.effective_ctx_tokens,
+                model_max_output_tokens=profile.max_output_tokens,
+            )
+            effective_num_ctx = (
+                profile.effective_ctx_tokens if profile.send_explicit_num_ctx else raw_num_ctx
+            )
+            effective_max_output = budget_plan.effective_max_output_tokens
+            watermark_tokens = budget_plan.watermark_tokens
+
             use_loop = isinstance(provider, ToolCallingProvider) and not isinstance(
                 provider, FixtureLLMProvider
             )
@@ -1476,7 +1532,9 @@ class InAppSdkHarness:
                         tools=tools,
                         repo_toolkit=repo_toolkit,
                         mcp_toolkit=mcp_toolkit,
-                        num_ctx=num_ctx,
+                        num_ctx=effective_num_ctx,
+                        max_output_tokens=effective_max_output,
+                        watermark_tokens=watermark_tokens,
                         started_at_s=t_start,
                     )
             else:
@@ -1485,8 +1543,8 @@ class InAppSdkHarness:
                     prompt=user_message,
                     system_prompt=system_prompt,
                     response_model=StrictVerdictSchema,
-                    max_output_tokens=DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS,
-                    num_ctx=num_ctx,
+                    max_output_tokens=effective_max_output,
+                    num_ctx=effective_num_ctx,
                     metadata={"agent_slug": agent_slug, "transition_to": "Done"},
                     ttft_deadline_ms=cutoff_ms,
                 )

@@ -532,3 +532,33 @@ def test_lazy_watermark_enforces_max_images_per_turn_safety_cap() -> None:
     assert stats.evicted_images == 5
     assert out[1].images == ()
     assert len(out[3].images) == 5
+
+    # Low context (<8k) scales output proportionally and single-turn >max_images_per_turn evicts
+    low_plan = compute_context_budgets(4096)
+    assert low_plan.effective_max_output_tokens == 1024
+    many_imgs = tuple(_img(f"m{i}.png") for i in range(6))
+    single_turn = [
+        ChatMessage(role="user", content="look", images=many_imgs),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="cx", name="shot", arguments={}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content="ok",
+            tool_name="shot",
+            tool_call_id="cx",
+            images=many_imgs,
+        ),
+    ]
+    out_single, stats_single = compress_older_tool_messages(
+        single_turn,
+        keep_recent_turns=1,
+        watermark_tokens=500_000,
+        max_images_per_turn=4,
+    )
+    assert stats_single.evicted_images == 12
+    assert out_single[0].images == ()
+    assert out_single[2].images == ()
+    assert "[PRIOR_TURN_IMAGES_EVICTED count=6]" in out_single[0].content
