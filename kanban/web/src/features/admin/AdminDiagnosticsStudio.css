@@ -408,6 +408,26 @@
   }
 }
 
+@media (min-width: 768px) and (max-width: 1024px) {
+  .admin-diag-table {
+    table-layout: fixed;
+    font-size: 0.8125rem;
+  }
+
+  .admin-diag-table th,
+  .admin-diag-table td {
+    padding: 8px 10px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .admin-diag-code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    font-size: 0.75rem;
+  }
+}
+
 @media (max-width: 767px) {
   .admin-diag-summary-strip {
     grid-template-columns: 1fr;

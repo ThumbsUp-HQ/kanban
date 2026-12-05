@@ -1025,3 +1025,34 @@ index e2756173..573e8c69 100644
 +
 +    repo_caddy = (repo_root / "deploy" / "caddy" / "Caddyfile").read_text(encoding="utf-8")
 +    assert "connect-src 'self' wss://{$KB_DOMAIN:localhost};" in repo_caddy
+diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+index 6a1815ac..16c84399 100644
+--- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
++++ b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+@@ -408,6 +408,26 @@
+   }
+ }
+ 
++@media (min-width: 768px) and (max-width: 1024px) {
++  .admin-diag-table {
++    table-layout: fixed;
++    font-size: 0.8125rem;
++  }
++
++  .admin-diag-table th,
++  .admin-diag-table td {
++    padding: 8px 10px;
++    overflow-wrap: anywhere;
++    word-break: break-word;
++  }
++
++  .admin-diag-code {
++    overflow-wrap: anywhere;
++    word-break: break-word;
++    font-size: 0.75rem;
++  }
++}
++
+ @media (max-width: 767px) {
+   .admin-diag-summary-strip {
+     grid-template-columns: 1fr;
