@@ -1,9 +1,15 @@
 M	.agents/agents/api-tester.md
+A	.agents/agents/api-tester/agent.md
 M	.agents/agents/backend-architect.md
+A	.agents/agents/backend-architect/agent.md
 M	.agents/agents/reality-checker.md
+A	.agents/agents/reality-checker/agent.md
 M	.agents/agents/security-engineer.md
+A	.agents/agents/security-engineer/agent.md
 M	.agents/agents/ui-designer.md
+A	.agents/agents/ui-designer/agent.md
 M	.agents/agents/ux-architect.md
+A	.agents/agents/ux-architect/agent.md
 M	.agents/skills/kanban-agent-manager/SKILL.md
 M	.agents/skills/kanban-agent-manager/references/reality-checker.md
 M	AGENTS.md
