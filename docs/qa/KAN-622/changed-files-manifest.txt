@@ -1,0 +1,7 @@
+7abe2c659f3c75bd833d1fed8d75c04107ff45d8b5241db614705960924164e6  agent/tools/repo_tools.py
+6412e2ee5b7e4641679eef7e1ccfd599a0b673ab7124926aace175d309a3ac87  agent/tests/tools/test_repo_tools.py
+841247c894ba415ce8c7dc2a80d9b7a95146dced0686dd5637d6f3f81e591873  docs/qa/KAN-622/unit-test-results.txt
+2e5abc34511ed4fb113ab3fe794779bf17d0499d04f0cf31cc60620a15c211c7  docs/qa/KAN-622/build-check.txt
+1fa9f8ca97bb38c60fa98efd532a65dcbf12cd30268bbcd95298e4e46a7daeeb  docs/qa/KAN-622/message-to-reality-checker.md
+3fc9e65eaaff5d277c9119ef61d107c8859b7cf41235ef2158af8703afd90017  docs/qa/KAN-622/reality-checker-report.md
+26241787e49d428d3f5910b1470dbd807983a85107f5eece0f595abb3ff6250e  docs/qa/KAN-622/git-diff.patch

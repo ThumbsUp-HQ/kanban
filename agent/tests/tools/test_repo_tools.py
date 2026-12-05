@@ -366,3 +366,99 @@ async def test_repo_toolkit_error_branches_and_edge_cases(
     with pytest.raises(RepoToolPolicyError) as exc_info:
         await toolkit_to.repo_git_log()
     assert exc_info.value.code == "REPO_EXEC_FAILED"
+
+
+def _init_bare_repo_with_files(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    """Create a bare git repo containing the given relative text files and return (bare_path, head_sha)."""
+    work = tmp_path / "work_kan622"
+    work.mkdir()
+
+    def run_git(*args: str) -> str:
+        res = subprocess.run(
+            ["git", *args],
+            cwd=work,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return res.stdout.strip()
+
+    run_git("init")
+    run_git("config", "user.name", "Test Committer")
+    run_git("config", "user.email", "test@example.com")
+    run_git("config", "commit.gpgsign", "false")
+
+    for rel_path, content in files.items():
+        target = work / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    run_git("add", ".")
+    run_git("commit", "-m", "Add KAN-622 test fixtures")
+    head_sha = run_git("rev-parse", "HEAD")
+
+    bare = tmp_path / "bare_kan622.git"
+    subprocess.run(
+        ["git", "clone", "--bare", str(work), str(bare)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return bare, head_sha
+
+
+async def test_repo_read_file_line_total_header_and_pagination(tmp_path: Path) -> None:
+    """KAN-622: Verify header, pagination footer, and EOF footer on a 404-line file."""
+    content_404 = "\n".join(f"line {i}" for i in range(1, 405)) + "\n"
+    bare, head_sha = _init_bare_repo_with_files(tmp_path, {"docs/long.txt": content_404})
+    toolkit = BareGitRepoToolkit(mirror_path=bare, head_commit=head_sha)
+
+    page1 = await toolkit.repo_read_file("docs/long.txt", start_line=1, end_line=200)
+    page1_lines = page1.splitlines()
+    assert page1_lines[0] == "[File: docs/long.txt | Showing lines 1-200 of 404]"
+    assert page1_lines[1] == "   1 | line 1"
+    assert page1_lines[-2] == " 200 | line 200"
+    assert page1_lines[-1] == (
+        "[... 204 more lines below (lines 201-404) - "
+        'call repo_read_file(path="docs/long.txt", start_line=201, end_line=400) '
+        "or repo_grep to inspect]"
+    )
+
+    page2 = await toolkit.repo_read_file("docs/long.txt", start_line=201, end_line=400)
+    page2_lines = page2.splitlines()
+    assert page2_lines[0] == "[File: docs/long.txt | Showing lines 201-400 of 404]"
+    assert page2_lines[-1] == (
+        "[... 4 more lines below (lines 401-404) - "
+        'call repo_read_file(path="docs/long.txt", start_line=401, end_line=404) '
+        "or repo_grep to inspect]"
+    )
+
+    page3 = await toolkit.repo_read_file("docs/long.txt", start_line=401, end_line=450)
+    page3_lines = page3.splitlines()
+    assert page3_lines[0] == "[File: docs/long.txt | Showing lines 401-404 of 404]"
+    assert page3_lines[1] == " 401 | line 401"
+    assert page3_lines[-2] == " 404 | line 404"
+    assert page3_lines[-1] == "[EOF - line 404 of 404]"
+
+
+async def test_repo_read_file_empty_and_out_of_bounds_start_line(tmp_path: Path) -> None:
+    """KAN-622: Verify empty 0-line file and start_line > total_lines handling."""
+    bare, head_sha = _init_bare_repo_with_files(
+        tmp_path,
+        {
+            "empty.txt": "",
+            "short.txt": "a\nb\nc\nd\ne\n",
+        },
+    )
+    toolkit = BareGitRepoToolkit(mirror_path=bare, head_commit=head_sha)
+
+    empty_out = await toolkit.repo_read_file("empty.txt", start_line=1, end_line=200)
+    assert empty_out == "[File: empty.txt | Empty file (0 lines)]"
+
+    oob_out = await toolkit.repo_read_file("short.txt", start_line=6, end_line=10)
+    assert oob_out == "[File: short.txt | Requested start_line=6 exceeds total_lines=5]"
+
+    eof_out = await toolkit.repo_read_file("short.txt", start_line=1, end_line=5)
+    eof_lines = eof_out.splitlines()
+    assert eof_lines[0] == "[File: short.txt | Showing lines 1-5 of 5]"
+    assert eof_lines[-1] == "[EOF - line 5 of 5]"

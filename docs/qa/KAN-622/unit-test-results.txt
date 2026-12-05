@@ -1,0 +1,38 @@
+=== Full agent/tests/ and tests/agent/ suite (uv run pytest agent/tests/ tests/agent/ -n auto -q --cov=agent.tools.repo_tools --cov-report=term-missing) ===
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan622-e5539fe9/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+agent/tools/repo_tools.py     420     13    162     11    96%   214->241, 216, 220, 228, 417-420, 422, 621-622, 652, 658->663, 661, 735
+-----------------------------------------------------------------------
+TOTAL                         420     13    162     11    96%
+991 passed, 24 warnings in 46.52s
+
+=== Targeted KAN-622 unit tests (pytest -v) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan622-e5539fe9/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan622-e5539fe9
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 8 items / 6 deselected / 2 selected
+
+agent/tests/tools/test_repo_tools.py::test_repo_read_file_line_total_header_and_pagination PASSED [ 50%]
+agent/tests/tools/test_repo_tools.py::test_repo_read_file_empty_and_out_of_bounds_start_line PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+agent/tools/repo_tools.py     420    293    162     15    25%   127, 136-137, 142-176, 181-192, 197-201, 209-242, 247-268, 279-319, 343-344, 347-349, 351-352, 354-361, 365-366, 379-380, 415-427, 431-450, 466-467, 469-470, 472-473, 477-515, 528-529, 532-533, 538-542, 549-550, 552-553, 561-563, 567-568, 610-666, 670-694, 698-747
+-----------------------------------------------------------------------
+TOTAL                         420    293    162     15    25%
+======================= 2 passed, 6 deselected in 2.58s ========================

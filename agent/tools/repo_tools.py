@@ -568,14 +568,42 @@ class BareGitRepoToolkit:
             raise RepoToolPolicyError(CODE_REPO_BINARY_FILE_UNSUPPORTED, msg)
 
         text = stdout.decode("utf-8", errors="replace")
-        lines = text.splitlines()
+        return self._format_file_slice(norm_path, text.splitlines(), start, end)
 
-        # Slice 1-indexed line range
-        selected_lines = lines[start - 1 : end]
-        formatted = "\n".join(
+    @staticmethod
+    def _format_file_slice(norm_path: str, lines: list[str], start: int, end: int) -> str:
+        """Format a 1-indexed file slice with line-total header and pagination footer."""
+        total_lines = len(lines)
+        if total_lines == 0:
+            return _cap_and_scrub(f"[File: {norm_path} | Empty file (0 lines)]".encode())
+
+        if start > total_lines:
+            msg = (
+                f"[File: {norm_path} | Requested start_line={start} "
+                f"exceeds total_lines={total_lines}]"
+            )
+            return _cap_and_scrub(msg.encode())
+
+        actual_end = min(end, total_lines)
+        header = f"[File: {norm_path} | Showing lines {start}-{actual_end} of {total_lines}]"
+        selected_lines = lines[start - 1 : actual_end]
+        formatted_lines = [
             f"{start + idx:4d} | {line_content}" for idx, line_content in enumerate(selected_lines)
-        )
-        return _cap_and_scrub(formatted.encode("utf-8"))
+        ]
+        if actual_end < total_lines:
+            next_start = actual_end + 1
+            next_end = min(total_lines, actual_end + 200)
+            footer = (
+                f"[... {total_lines - actual_end} more lines below "
+                f"(lines {next_start}-{total_lines}) - "
+                f'call repo_read_file(path="{norm_path}", start_line={next_start}, '
+                f"end_line={next_end}) or repo_grep to inspect]"
+            )
+        else:
+            footer = f"[EOF - line {total_lines} of {total_lines}]"
+
+        formatted = "\n".join([header, *formatted_lines, footer])
+        return _cap_and_scrub(formatted.encode())
 
     async def repo_grep(self, pattern: str, path: str = "") -> str:
         """Search commit-pinned files for literal string pattern."""
