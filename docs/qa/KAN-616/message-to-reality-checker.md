@@ -17,8 +17,12 @@
    - Added Clean-Room anti-anchoring guidance to `HARDENED_GATE_PREAMBLE` and `_REALITY_CHECKER_GUIDANCE` in `agent/harnesses/in_app_sdk.py`.
 
 ## Evidence Files in `docs/qa/KAN-616/`
-- `unit-test-results.txt`
-- `build-check.txt`
+- `api-specialist-review.md` (`backend-architect` Verdict: `APPROVED`)
+- `ui-specialist-review.md` (`ui-designer` Verdict: `APPROVED`)
+- `unit-test-results.txt` (48 + 1 = 49 passing tests)
+- `build-check.txt` (`make check` exited 0)
 - `contract-sample.json`
+- `git-diff.patch`
+- `changed-files-manifest.txt`
 - `message-to-reality-checker.md`
 - `reality-checker-report.md`
