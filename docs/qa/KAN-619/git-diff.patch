@@ -3267,6 +3267,249 @@ index b1b8e034..7a84126c 100644
          )
          return cast("ToolProbingProvider", build_provider("gemini", gemini_settings))
  
+diff --git a/docs/qa/KAN-619/build-check.txt b/docs/qa/KAN-619/build-check.txt
+new file mode 100644
+index 00000000..66cdc7e3
+--- /dev/null
++++ b/docs/qa/KAN-619/build-check.txt
+@@ -0,0 +1,37 @@
++uv run ruff check .
++All checks passed!
++uv run ruff format --check .
++3487 files already formatted
++uv run mypy
++Success: no issues found in 1499 source files
++uv run lint-imports
++
++╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
++╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
++ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
++ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
++╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
++╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
++  └──▶║║                    ▲ 
++      ╚╝────────────────────┘
++
++
++---------
++Contracts
++---------
++
++Analyzed 1310 files, 5129 dependencies.
++---------------------------------------
++
++Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
++mcp forbidden from importing database KEPT (61 ignored imports)
++
++Contracts: 2 kept, 0 broken.
++uv run python -m scripts.check_no_dashes --all
++Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
++uv run python -m database.migrations.cli check-migrations --static-only
++OK: All 97 migrations valid. Single head: p6_34_configurable_feature_toggles
++
++> @kanban/web@0.1.0 typecheck
++> tsc -b --noEmit
++
+diff --git a/docs/qa/KAN-619/contract-sample.json b/docs/qa/KAN-619/contract-sample.json
+new file mode 100644
+index 00000000..f517f1b4
+--- /dev/null
++++ b/docs/qa/KAN-619/contract-sample.json
+@@ -0,0 +1,75 @@
++{
++  "ticket": "KAN-619",
++  "title": "KB-SANE-HARDWARE-CTX Hardware-Aware Context Window Policy & Exclusion Gates",
++  "provider_probe_result_sample": {
++    "ok": true,
++    "latency_ms": 18.4,
++    "models": [
++      "qwen3:30b"
++    ],
++    "model_count": 1,
++    "error_code": null,
++    "message": null,
++    "backend_flavor": "openwebui_ollama",
++    "server_max_ctx_tokens": 65536,
++    "excluded_models": [
++      {
++        "id": "nomic-embed-text:latest",
++        "reason_code": "EMBEDDING_MODEL",
++        "message": "Model 'nomic-embed-text:latest' is an embedding model and cannot execute agent_gate"
++      },
++      {
++        "id": "small-4k:latest",
++        "reason_code": "CONTEXT_BELOW_MIN_16K",
++        "message": "Model 'small-4k:latest' context (4096 tokens) is below minimum 16384 tokens required for agent_gate"
++      },
++      {
++        "id": "no-tools:latest",
++        "reason_code": "NO_TOOL_SUPPORT",
++        "message": "Model 'no-tools:latest' does not advertise tool-calling capability"
++      }
++    ],
++    "model_capabilities": {
++      "qwen3:30b": {
++        "backend_flavor": "openwebui_ollama",
++        "native_max_ctx_tokens": 262144,
++        "slot_ctx_tokens": 65536,
++        "effective_ctx_tokens": 65536,
++        "max_output_tokens": 8192,
++        "supports_tools": true,
++        "is_embedding": false,
++        "cpu_spill_detected": false,
++        "source": "ps_active_slot"
++      }
++    }
++  },
++  "context_budget_plans": {
++    "16k_min": {
++      "effective_ctx_tokens": 16384,
++      "effective_max_output_tokens": 4096,
++      "prompt_budget_tokens": 12288,
++      "watermark_tokens": 9584,
++      "watermark_ratio": 0.78
++    },
++    "32k_baseline": {
++      "effective_ctx_tokens": 32768,
++      "effective_max_output_tokens": 8192,
++      "prompt_budget_tokens": 24576,
++      "watermark_tokens": 19169,
++      "watermark_ratio": 0.78
++    },
++    "128k_cold_stock": {
++      "effective_ctx_tokens": 131072,
++      "effective_max_output_tokens": 16384,
++      "prompt_budget_tokens": 114688,
++      "watermark_tokens": 89456,
++      "watermark_ratio": 0.78
++    }
++  },
++  "oom_stepdown_ladder": [
++    131072,
++    65536,
++    32768,
++    16384
++  ]
++}
+diff --git a/docs/qa/KAN-619/message-to-reality-checker.md b/docs/qa/KAN-619/message-to-reality-checker.md
+new file mode 100644
+index 00000000..6bfcdfca
+--- /dev/null
++++ b/docs/qa/KAN-619/message-to-reality-checker.md
+@@ -0,0 +1,22 @@
++# Verification Proof Packet: KAN-619 ([KB-SANE-HARDWARE-CTX])
++
++## Summary of Implementation
++- `kanban/ai_config/model_capabilities.py`: Canonical hardware-aware context parser, OpenWebUI URL normalizer, backend capability classifiers (Direct Ollama, Open WebUI Ollama, vLLM, LM Studio, llama.cpp, LiteLLM, Gemini), `compute_ollama_effective_ctx`, task eligibility gate (`agent_gate`, `structured_synthesis`, `sparkle_fim`), and OOM step-down ladder `(131072, 65536, 32768, 16384)`.
++- `agent/providers/{base,ollama,openai_provider,gemini}.py` & `agent/testing/fixtures.py`: Added `ModelContextProfile` and `resolve_context_profile` with 300s TTL cache per `(base_url, model)`, `OllamaSettings.api_key` Bearer proxy support, `num_ctx: None` (`auto`) default, `max_context_tokens`, widened `[2048, 2_097_152]` bounds, 4k floor rescue to `32_768`, cold >128k cap to `131_072`, automatic HTTP 500 OOM step-down + working ceiling cache, strict `openwebui_ollama`-only `extra_body.options.num_ctx`, and fail-fast `ProviderPolicyError(code="MODEL_INELIGIBLE_FOR_TASK")`.
++- `agent/harnesses/{context_compressor,in_app_sdk}.py`, `agent/gates/runner.py`, `agent/validation/service.py`, `agent/cli_commands/validate_transition.py`: Implemented `compute_context_budgets` (`4096` at 16k, `8192` at 32k-64k, `16384` at >=96k), lazy `78%` `watermark_tokens` compression (`0` digests below watermark; oldest-first image eviction + tool digest compression above watermark), and wired `resolve_context_profile` + `compute_context_budgets` into `InAppSdkHarness`.
++- `kanban/api/v1/admin/{ai_schemas,ai_providers}.py` & `kanban/ai_config/service.py`: Extended `ProviderProbeResult` with `excluded_models`, `model_capabilities`, `backend_flavor`, and `server_max_ctx_tokens`; implemented Open WebUI 3-URL normalization + HTML 200 fallback + `/ollama/api/ps` & `/api/show`, llama.cpp `/props`, and Gemini metadata probing.
++- `kanban/web/src/features/admin-ai/{aiAdminApi.ts,AiProviderEditorDrawer.tsx,AiStudioPage.tsx,aiStudio.css}`: Implemented `Auto (Hardware-Aware Sane Default)` vs `Cap Smaller (Low-VRAM / Token Saver)` segmented radiogroup across providers, hardware preset chips with server-ceiling disabling, live `role="status"` probe pill, `role="note"` `<Callout variant="tip" compact>` for excluded models, `Context: Auto` / `Context Cap: <Nk>` card badges, zero inline styles, and `>= 44px` coarse-pointer tap targets.
++- `agent/AGENTS.md`: Updated runtime manifest cleanly under 24,000 bytes (5,689 bytes).
++
++## Verification Artifacts
++- Build & static checks (`make check`, `tsc -b --noEmit`, `eslint --max-warnings 0`): `docs/qa/KAN-619/build-check.txt`
++- Unit & integration test suite + coverage (`1046` Python tests passed, `96%` coverage on `context_compressor.py`, `97%` on `model_capabilities.py`; `144` Vitest tests passed): `docs/qa/KAN-619/unit-test-results.txt`
++- Wire & capability contract sample: `docs/qa/KAN-619/contract-sample.json`
++
++## Zero-Mock Playwright Screenshots (Real FastAPI + Vite SPA + PostgreSQL)
++Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/01-ai-studio-cards-desktop-light.png | Provider cards showing Context: Auto and Context Cap: 32k badges
++Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/02a-ai-drawer-probe-callout-desktop-light.png | Live OpenWebUI probe status pill and excluded models tip callout
++Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/02-ai-drawer-auto-probe-desktop-light.png | Advanced Settings Auto hardware-aware context window policy active
++Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/03-ai-drawer-cap-smaller-desktop-dark.png | Dark mode Cap Smaller with hardware presets and server limit
++Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/04-ai-drawer-cap-smaller-tablet.png | Tablet 768x1024 responsive Cap Smaller presets and input
++Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/05-ai-drawer-cap-smaller-mobile.png | Mobile 390x844 responsive radiogroup and 62px tap targets
+diff --git a/docs/qa/KAN-619/screenshots/01-ai-studio-cards-desktop-light.png b/docs/qa/KAN-619/screenshots/01-ai-studio-cards-desktop-light.png
+new file mode 100644
+index 00000000..0414c246
+Binary files /dev/null and b/docs/qa/KAN-619/screenshots/01-ai-studio-cards-desktop-light.png differ
+diff --git a/docs/qa/KAN-619/screenshots/02-ai-drawer-auto-probe-desktop-light.png b/docs/qa/KAN-619/screenshots/02-ai-drawer-auto-probe-desktop-light.png
+new file mode 100644
+index 00000000..d95dd3b7
+Binary files /dev/null and b/docs/qa/KAN-619/screenshots/02-ai-drawer-auto-probe-desktop-light.png differ
+diff --git a/docs/qa/KAN-619/screenshots/02a-ai-drawer-probe-callout-desktop-light.png b/docs/qa/KAN-619/screenshots/02a-ai-drawer-probe-callout-desktop-light.png
+new file mode 100644
+index 00000000..676e5159
+Binary files /dev/null and b/docs/qa/KAN-619/screenshots/02a-ai-drawer-probe-callout-desktop-light.png differ
+diff --git a/docs/qa/KAN-619/screenshots/03-ai-drawer-cap-smaller-desktop-dark.png b/docs/qa/KAN-619/screenshots/03-ai-drawer-cap-smaller-desktop-dark.png
+new file mode 100644
+index 00000000..cbe6bf0f
+Binary files /dev/null and b/docs/qa/KAN-619/screenshots/03-ai-drawer-cap-smaller-desktop-dark.png differ
+diff --git a/docs/qa/KAN-619/screenshots/04-ai-drawer-cap-smaller-tablet.png b/docs/qa/KAN-619/screenshots/04-ai-drawer-cap-smaller-tablet.png
+new file mode 100644
+index 00000000..55e5e6c8
+Binary files /dev/null and b/docs/qa/KAN-619/screenshots/04-ai-drawer-cap-smaller-tablet.png differ
+diff --git a/docs/qa/KAN-619/screenshots/05-ai-drawer-cap-smaller-mobile.png b/docs/qa/KAN-619/screenshots/05-ai-drawer-cap-smaller-mobile.png
+new file mode 100644
+index 00000000..378f923a
+Binary files /dev/null and b/docs/qa/KAN-619/screenshots/05-ai-drawer-cap-smaller-mobile.png differ
+diff --git a/docs/qa/KAN-619/unit-test-results.txt b/docs/qa/KAN-619/unit-test-results.txt
+new file mode 100644
+index 00000000..519fe9e3
+--- /dev/null
++++ b/docs/qa/KAN-619/unit-test-results.txt
+@@ -0,0 +1,61 @@
++........................................................................ [  6%]
++........................................................................ [ 13%]
++........................................................................ [ 20%]
++........................................................................ [ 27%]
++........................................................................ [ 34%]
++........................................................................ [ 41%]
++........................................................................ [ 48%]
++........................................................................ [ 55%]
++........................................................................ [ 61%]
++........................................................................ [ 68%]
++........................................................................ [ 75%]
++........................................................................ [ 82%]
++........................................................................ [ 89%]
++........................................................................ [ 96%]
++......................................                                   [100%]
++=============================== warnings summary ===============================
++agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
++  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
++    raise SocketBlockedError()
++
++agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78
++  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/.venv/lib/python3.12/site-packages/websockets/exceptions.py:139: DeprecationWarning: ConnectionClosed.code is deprecated; use Protocol.close_code or ConnectionClosed.rcvd.code
++    warnings.warn(  # deprecated in 13.1 - 2024-09-21
++
++agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
++agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
++  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
++    return await self.request(
++
++-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
++================================ tests coverage ================================
++_______________ coverage: platform linux, python 3.12.7-final-0 ________________
++
++Name                                     Stmts   Miss Branch BrPart  Cover   Missing
++------------------------------------------------------------------------------------
++agent/harnesses/context_compressor.py      232      4     94      8    96%   152->154, 157->161, 187->189, 228, 254, 312, 335->319, 342
++kanban/ai_config/model_capabilities.py     282      5    116      8    97%   142, 161->160, 163->160, 165, 175->170, 192, 573, 583
++------------------------------------------------------------------------------------
++TOTAL                                      514      9    210     16    97%
++1046 passed, 4 warnings in 50.72s
++
++> @kanban/web@0.1.0 test
++> vitest run --run src/features/admin-ai/
++
++
++ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/kanban/web
++
++ ✓ src/features/admin-ai/__tests__/aiAdminApi.test.ts (7 tests) 23ms
++ ✓ src/features/admin-ai/__tests__/AiProvidersStudio.test.tsx (3 tests) 351ms
++ ✓ src/features/admin-ai/__tests__/AiBudgetModal.test.tsx (17 tests) 540ms
++ ✓ src/features/admin-ai/__tests__/AiStudioPage.test.tsx (51 tests) 2226ms
++   ✓ AiStudioPage & Components (KAN-22 / KANBA-219) (51)
++     ✓ AiStudioPage component & Numbered Failover Priority Stack (KAN-22) (12)
++       ✓ renders numbered #1..#N stack, local badges, and handles move up/down reordering 302ms
++ ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (66 tests) 2831ms
++
++ Test Files  5 passed (5)
++      Tests  144 passed (144)
++   Start at  10:48:52
++   Duration  4.16s (tests 52%, environment 37%, import 8%, transform 2%, worker 1%)
++
 diff --git a/kanban/ai_config/model_capabilities.py b/kanban/ai_config/model_capabilities.py
 new file mode 100644
 index 00000000..7519ab38

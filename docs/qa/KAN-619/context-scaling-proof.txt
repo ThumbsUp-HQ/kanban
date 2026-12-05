@@ -1,0 +1,19 @@
+=== 1. DIRECT OLLAMA SCENARIOS ===
+warm_128k: effective_ctx=131072 effective_max_out=16384 send_explicit_num_ctx=False source=ps_active_slot
+rescue_4k_floor: slot_ctx=4096 -> effective_ctx=32768 send_explicit_num_ctx=True source=rescue_4k_floor
+cold_256k_oom_stepdown_ladder: [131072, 65536, 32768]
+
+=== 2. OPEN WEBUI -> OLLAMA VS NON-OLLAMA BACKENDS ===
+openwebui_ollama_403_ps_tolerated: flavor=openwebui_ollama info_params_num_ctx=65536 effective_ctx=32768 wire_options=[{'num_ctx': 32768}]
+vllm_no_num_ctx_injection: flavor=vllm effective_ctx=65536 send_explicit_num_ctx=False has_options=False
+
+=== 3. TASK ELIGIBILITY EXCLUSIONS (agent_gate) ===
+exclude(nomic-embed-text:latest): eligible=False code=EMBEDDING_MODEL msg=Model 'nomic-embed-text:latest' is an embedding model and cannot execute agent_gate
+exclude(small-8k:latest): eligible=False code=CONTEXT_BELOW_MIN_16K msg=Model 'small-8k:latest' context (8192 tokens) is below minimum 16384 tokens required for agent_gate
+exclude(no-tools:latest): eligible=False code=NO_TOOL_SUPPORT msg=Model 'no-tools:latest' does not advertise tool-calling capability
+
+=== 4. LAZY 78% WATERMARK COMPRESSION (128k vs 16k) ===
+budget_128k: effective_max_output=16384 prompt_budget=114688 watermark_tokens=89456
+budget_16k: effective_max_output=4096 prompt_budget=12288 watermark_tokens=9584
+128k_run: est_tokens_before=10676 <= watermark=89456 -> compressed_messages=0 bytes_before=32028 bytes_after=32028
+16k_run: est_tokens_before=10676 > watermark=9584 -> compressed_messages=1 est_tokens_after=779 bytes_after=2336
