@@ -18,9 +18,9 @@ transforming...
 ✓ 804 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/index.html                             0.50 kB │ gzip:   0.31 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-DKyxSoCs.css            819.15 kB │ gzip: 115.47 kB
-dist/assets/index-D2aKW7wr.js           3,500.76 kB │ gzip: 968.87 kB
+dist/assets/index-oLjFhtk2.css            818.70 kB │ gzip: 115.42 kB
+dist/assets/index-i2OyAzGI.js           3,500.76 kB │ gzip: 968.87 kB
 
-✓ built in 1.35s
+✓ built in 1.28s
