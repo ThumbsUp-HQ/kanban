@@ -364,3 +364,41 @@ def test_allow_insufficient_scope_warns_only_on_403_scope_error(
 
     monkeypatch.setattr(urllib.request, "urlopen", _auth_401)
     assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 1
+
+
+def test_both_readmes_getting_started_and_llms_txt_onboarding() -> None:
+    """Verify README.md and deploy/dockerhub/README.md document Getting Started and /llms.txt."""
+    root_text = ROOT_README.read_text(encoding="utf-8")
+    dockerhub_text = DOCKERHUB_README.read_text(encoding="utf-8")
+
+    assert "[Getting Started](#getting-started)" in root_text
+    assert "### Quick Start in 60 Seconds" in root_text
+    assert "### First-Boot Claim Flow (Zero Default Passwords)" in root_text
+
+    for name, text in (("README.md", root_text), ("deploy/dockerhub/README.md", dockerhub_text)):
+        assert "## Getting Started" in text, f"Missing Getting Started in {name}"
+        assert "### Point Your Agent at This Page" in text, (
+            f"Missing Point Your Agent at This Page in {name}"
+        )
+        assert "### Connect Your Agent via /llms.txt on Your Deployment" in text, (
+            f"Missing /llms.txt onboarding section in {name}"
+        )
+        for token in (
+            "/llms.txt",
+            "/llms-full.txt",
+            "/llms-skills/*.md",
+            "/mcp/agent",
+            "/mcp/docs",
+            "/mcp/admin",
+            ".agents/skills/",
+            "AGENTS.md",
+            "Settings -> MCP Access",
+            "About -> Agent Instructions",
+        ):
+            assert token in text, f"Missing '{token}' in {name}"
+
+    validated_bytes = sync_dockerhub_readme.validate_payload(
+        dockerhub_text,
+        sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
+    )
+    assert 0 < validated_bytes <= sync_dockerhub_readme.MAX_README_BYTES
