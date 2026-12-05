@@ -1,0 +1,75 @@
+{
+  "ticket": "KAN-619",
+  "title": "KB-SANE-HARDWARE-CTX Hardware-Aware Context Window Policy & Exclusion Gates",
+  "provider_probe_result_sample": {
+    "ok": true,
+    "latency_ms": 18.4,
+    "models": [
+      "qwen3:30b"
+    ],
+    "model_count": 1,
+    "error_code": null,
+    "message": null,
+    "backend_flavor": "openwebui_ollama",
+    "server_max_ctx_tokens": 65536,
+    "excluded_models": [
+      {
+        "id": "nomic-embed-text:latest",
+        "reason_code": "EMBEDDING_MODEL",
+        "message": "Model 'nomic-embed-text:latest' is an embedding model and cannot execute agent_gate"
+      },
+      {
+        "id": "small-4k:latest",
+        "reason_code": "CONTEXT_BELOW_MIN_16K",
+        "message": "Model 'small-4k:latest' context (4096 tokens) is below minimum 16384 tokens required for agent_gate"
+      },
+      {
+        "id": "no-tools:latest",
+        "reason_code": "NO_TOOL_SUPPORT",
+        "message": "Model 'no-tools:latest' does not advertise tool-calling capability"
+      }
+    ],
+    "model_capabilities": {
+      "qwen3:30b": {
+        "backend_flavor": "openwebui_ollama",
+        "native_max_ctx_tokens": 262144,
+        "slot_ctx_tokens": 65536,
+        "effective_ctx_tokens": 65536,
+        "max_output_tokens": 8192,
+        "supports_tools": true,
+        "is_embedding": false,
+        "cpu_spill_detected": false,
+        "source": "ps_active_slot"
+      }
+    }
+  },
+  "context_budget_plans": {
+    "16k_min": {
+      "effective_ctx_tokens": 16384,
+      "effective_max_output_tokens": 4096,
+      "prompt_budget_tokens": 12288,
+      "watermark_tokens": 9584,
+      "watermark_ratio": 0.78
+    },
+    "32k_baseline": {
+      "effective_ctx_tokens": 32768,
+      "effective_max_output_tokens": 8192,
+      "prompt_budget_tokens": 24576,
+      "watermark_tokens": 19169,
+      "watermark_ratio": 0.78
+    },
+    "128k_cold_stock": {
+      "effective_ctx_tokens": 131072,
+      "effective_max_output_tokens": 16384,
+      "prompt_budget_tokens": 114688,
+      "watermark_tokens": 89456,
+      "watermark_ratio": 0.78
+    }
+  },
+  "oom_stepdown_ladder": [
+    131072,
+    65536,
+    32768,
+    16384
+  ]
+}

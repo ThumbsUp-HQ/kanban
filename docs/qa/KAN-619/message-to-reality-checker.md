@@ -1,0 +1,22 @@
+# Verification Proof Packet: KAN-619 ([KB-SANE-HARDWARE-CTX])
+
+## Summary of Implementation
+- `kanban/ai_config/model_capabilities.py`: Canonical hardware-aware context parser, OpenWebUI URL normalizer, backend capability classifiers (Direct Ollama, Open WebUI Ollama, vLLM, LM Studio, llama.cpp, LiteLLM, Gemini), `compute_ollama_effective_ctx`, task eligibility gate (`agent_gate`, `structured_synthesis`, `sparkle_fim`), and OOM step-down ladder `(131072, 65536, 32768, 16384)`.
+- `agent/providers/{base,ollama,openai_provider,gemini}.py` & `agent/testing/fixtures.py`: Added `ModelContextProfile` and `resolve_context_profile` with 300s TTL cache per `(base_url, model)`, `OllamaSettings.api_key` Bearer proxy support, `num_ctx: None` (`auto`) default, `max_context_tokens`, widened `[2048, 2_097_152]` bounds, 4k floor rescue to `32_768`, cold >128k cap to `131_072`, automatic HTTP 500 OOM step-down + working ceiling cache, strict `openwebui_ollama`-only `extra_body.options.num_ctx`, and fail-fast `ProviderPolicyError(code="MODEL_INELIGIBLE_FOR_TASK")`.
+- `agent/harnesses/{context_compressor,in_app_sdk}.py`, `agent/gates/runner.py`, `agent/validation/service.py`, `agent/cli_commands/validate_transition.py`: Implemented `compute_context_budgets` (`4096` at 16k, `8192` at 32k-64k, `16384` at >=96k), lazy `78%` `watermark_tokens` compression (`0` digests below watermark; oldest-first image eviction + tool digest compression above watermark), and wired `resolve_context_profile` + `compute_context_budgets` into `InAppSdkHarness`.
+- `kanban/api/v1/admin/{ai_schemas,ai_providers}.py` & `kanban/ai_config/service.py`: Extended `ProviderProbeResult` with `excluded_models`, `model_capabilities`, `backend_flavor`, and `server_max_ctx_tokens`; implemented Open WebUI 3-URL normalization + HTML 200 fallback + `/ollama/api/ps` & `/api/show`, llama.cpp `/props`, and Gemini metadata probing.
+- `kanban/web/src/features/admin-ai/{aiAdminApi.ts,AiProviderEditorDrawer.tsx,AiStudioPage.tsx,aiStudio.css}`: Implemented `Auto (Hardware-Aware Sane Default)` vs `Cap Smaller (Low-VRAM / Token Saver)` segmented radiogroup across providers, hardware preset chips with server-ceiling disabling, live `role="status"` probe pill, `role="note"` `<Callout variant="tip" compact>` for excluded models, `Context: Auto` / `Context Cap: <Nk>` card badges, zero inline styles, and `>= 44px` coarse-pointer tap targets.
+- `agent/AGENTS.md`: Updated runtime manifest cleanly under 24,000 bytes (5,689 bytes).
+
+## Verification Artifacts
+- Build & static checks (`make check`, `tsc -b --noEmit`, `eslint --max-warnings 0`): `docs/qa/KAN-619/build-check.txt`
+- Unit & integration test suite + coverage (`1046` Python tests passed, `96%` coverage on `context_compressor.py`, `97%` on `model_capabilities.py`; `144` Vitest tests passed): `docs/qa/KAN-619/unit-test-results.txt`
+- Wire & capability contract sample: `docs/qa/KAN-619/contract-sample.json`
+
+## Zero-Mock Playwright Screenshots (Real FastAPI + Vite SPA + PostgreSQL)
+Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/01-ai-studio-cards-desktop-light.png | Provider cards showing Context: Auto and Context Cap: 32k badges
+Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/02a-ai-drawer-probe-callout-desktop-light.png | Live OpenWebUI probe status pill and excluded models tip callout
+Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/02-ai-drawer-auto-probe-desktop-light.png | Advanced Settings Auto hardware-aware context window policy active
+Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/03-ai-drawer-cap-smaller-desktop-dark.png | Dark mode Cap Smaller with hardware presets and server limit
+Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/04-ai-drawer-cap-smaller-tablet.png | Tablet 768x1024 responsive Cap Smaller presets and input
+Screenshot: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan619-b77a93a4/docs/qa/KAN-619/screenshots/05-ai-drawer-cap-smaller-mobile.png | Mobile 390x844 responsive radiogroup and 62px tap targets
