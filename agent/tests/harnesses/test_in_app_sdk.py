@@ -1174,3 +1174,72 @@ async def test_in_app_sdk_add_links_filter_empty_approve_and_structured_fail_clo
     parsed_fail = parse_verdict_output(raw_fail, ctx)
     assert parsed_fail.verdict.decision == "reject"
     assert parsed_fail.verdict.grade == "F"
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_normalization_edge_cases_and_low_time_malformed_break(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """KAN-618: cover rejected->reject, 10+ add_links cap, non-str label, and <10s break."""
+    import json
+
+    from agent.harnesses.in_app_sdk import _normalize_and_validate_verdict
+    from agent.providers.base import ChatMessage, ChatTurnRequest, ChatTurnResponse
+    from agent.providers.errors import ProviderProtocolError
+
+    bare_path, head_sha = bare_repo
+    ctx = build_transition_context(
+        {"id": "exec-norm-edges", "project_key": "KAN"},
+        {"key": "KAN-618", "summary": "Norm edges"},
+        {"slug": "norm-edges", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+
+    payload = json.dumps(
+        {
+            "decision": "REJECTED",
+            "reason_markdown": "",
+            "add_labels": [123, "!!!", *[f"lbl-{i}" for i in range(12)]],
+            "add_links": [{"link_type": "RELATES_TO", "target": f"KAN-{i}"} for i in range(1, 13)],
+        }
+    )
+    strict, norm_s = _normalize_and_validate_verdict(payload, ctx)
+    assert strict.decision == "reject"
+    assert strict.reason_markdown == "No rationale provided."
+    assert len(strict.add_labels) == 10
+    assert len(json.loads(norm_s)["add_links"]) == 10
+
+    # Low remaining time (< 10_000ms) on MALFORMED_PROVIDER_OUTPUT breaks cleanly to FINAL VERDICT
+    class LowTimeMalformedProvider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            if request.tools:
+                err_msg = "bad wire"
+                raise ProviderProtocolError(err_msg, code="MALFORMED_PROVIDER_OUTPUT")
+            raw = '{"decision": "reject", "grade": "F", "reason_markdown": "Low-time fallback."}'
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=raw),
+                raw_content=raw,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=5,
+                completion_tokens=5,
+            )
+
+        async def generate_structured(self, request: Any) -> Any:
+            msg = "Should use tool loop"
+            raise AssertionError(msg)
+
+    harness = InAppSdkHarness()
+    out_bytes = await harness.run(
+        ctx,
+        {"slug": "norm-edges", "provider": LowTimeMalformedProvider(), "timeout_ms": 5_000},
+    )
+    parsed = parse_verdict_output(out_bytes, ctx)
+    assert parsed.verdict.decision == "reject"
+    assert parsed.verdict.reason_markdown == "Low-time fallback."
