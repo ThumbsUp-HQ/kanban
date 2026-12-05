@@ -1,0 +1,26 @@
+=== ruff check ===
+All checks passed!
+=== ruff format --check ===
+1 file already formatted
+=== mypy ===
+Success: no issues found in 1 source file
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and link integrity in /home/adamoutler/kanban/thumbs-up-kanban.wiki...
+OK: All documentation taxonomy, title labels, internal anchors, code links, and dashes verified successfully (0 violations).
+=== check_no_dashes --all ===
+=== npm build ===
+
+> @kanban/web@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 804 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.50 kB │ gzip:   0.30 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-DKyxSoCs.css            819.15 kB │ gzip: 115.47 kB
+dist/assets/index-D2aKW7wr.js           3,500.76 kB │ gzip: 968.87 kB
+
+✓ built in 1.35s

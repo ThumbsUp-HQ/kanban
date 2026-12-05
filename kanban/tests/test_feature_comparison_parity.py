@@ -31,16 +31,116 @@ WIKI_MANIFEST_PATH: Final[Path] = (
 
 SHIPPED_FEATURES: Final[list[str]] = [
     "Atomic Agent Lease & Fencing",
-    "Prompt-Injection Taint Gate",
+    "Provenance & Blast-Radius Gate",
     "Dedicated Agent Workpad Slot",
     "Pre-Write Secret Redaction",
     "Crypto-Shredded Audit Chain",
     "Ephemeral OIDC Agent Auth",
     "Git Worktree / PR & Sig Gate",
-    "Lossless Import & Full Export",
+    "Idempotent Import & Full Export",
     "Deterministic JSON/Unix CLI",
     "Native CFD, Lead & Aging WIP",
 ]
+
+EXPECTED_KANBAN_STATUS_OVERRIDES: Final[dict[str, str]] = {
+    "On-Prem Multi-Container": "🔐",
+}
+
+VALID_LEGEND_TOKENS: Final[frozenset[str]] = frozenset({"✅", "🔐", "🆓🔌", "💰", "💸", "❌"})
+
+OBSOLETE_FEATURE_TITLES: Final[tuple[str, ...]] = (
+    "Prompt-Injection Taint Gate",
+    "Lossless Import & Full Export",
+)
+
+FORBIDDEN_INTERNAL_HOSTS: Final[tuple[str, ...]] = (
+    "192.168.1.101",
+    "k.hackedyour.info",
+    "kanban.hackedyour.info",
+    "inferrence1",
+)
+
+EDITION_DATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\*\*Edition & Verification Date:\*\*\s*\d{4}-\d{2}-\d{2}\b"
+)
+GITHUB_REPO_LINK_RE: Final[re.Pattern[str]] = re.compile(
+    r"https://github\.com/ThumbsUp-HQ/kanban/(?:blob|tree)/main/([A-Za-z0-9_./-]+)"
+)
+
+
+def extract_section_rows(content: str) -> tuple[list[tuple[str, list[str]]], dict[str, int]]:
+    """Extract all 9-column capability rows and per-section counts from Sections 1-5."""
+    section_rows: list[tuple[str, list[str]]] = []
+    section_counts: dict[str, int] = {}
+    current_section = ""
+    in_section = False
+
+    for line in content.splitlines():
+        if line.startswith(("## 1. ", "## 2. ", "## 3. ", "## 4. ", "## 5. ")):
+            in_section = True
+            current_section = line.split(".")[0].replace("## ", "").strip()
+            section_counts[current_section] = 0
+            continue
+        if line.startswith(("## Skeptic's FAQ", "## 6. ")):
+            break
+        if in_section and line.startswith("|") and not line.startswith(("| Feature", "| ---")):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            assert len(cells) == 9, f"Expected 9 GFM columns in row: {line}"
+            section_rows.append((cells[0], cells[1:]))
+            section_counts[current_section] += 1
+
+    return section_rows, section_counts
+
+
+def validate_feature_comparison_tables(content: str) -> list[str]:
+    """Validate Legend tokens and expected 👍kanban status overrides across Sections 1-5."""
+    violations: list[str] = []
+    try:
+        section_rows, _ = extract_section_rows(content)
+    except AssertionError as exc:
+        return [str(exc)]
+
+    for feat_name, platform_cells in section_rows:
+        for col_idx, cell in enumerate(platform_cells, start=2):
+            if cell not in VALID_LEGEND_TOKENS:
+                violations.append(
+                    f"Feature '{feat_name}' col {col_idx} has invalid legend token '{cell}'"
+                )
+        expected_status = EXPECTED_KANBAN_STATUS_OVERRIDES.get(feat_name, "✅")
+        actual_status = platform_cells[0]
+        if actual_status != expected_status:
+            violations.append(
+                f"Feature '{feat_name}' has status '{actual_status}', expected '{expected_status}'"
+            )
+    return violations
+
+
+def validate_feature_comparison_hygiene(content: str) -> list[str]:
+    """Validate citation, leak, obsolete-title, and dash hygiene in Feature Comparison text."""
+    violations: list[str] = []
+    if not EDITION_DATE_RE.search(content):
+        violations.append("Missing explicit '**Edition & Verification Date:** YYYY-MM-DD' stamp")
+    violations.extend(
+        f"Obsolete capability title found: '{obsolete}'"
+        for obsolete in OBSOLETE_FEATURE_TITLES
+        if obsolete in content
+    )
+    if "../" in content:
+        violations.append("Relative repo link '../' is forbidden")
+    kan_matches = re.findall(r"\bKAN-\d+\b", content)
+    if kan_matches:
+        violations.append(f"Internal ticket citation(s) found: {kan_matches}")
+    if ".up.sql" in content:
+        violations.append("Raw migration path '.up.sql' is forbidden")
+    lowered = content.lower()
+    violations.extend(
+        f"Internal hostname/IP leak found: '{host}'"
+        for host in FORBIDDEN_INTERNAL_HOSTS
+        if host in lowered
+    )
+    if "\u2014" in content or "\u2013" in content:
+        violations.append("Unicode em-dash (U+2014) or en-dash (U+2013) is forbidden")
+    return violations
 
 
 def test_feature_comparison_markdown_parity() -> None:
@@ -62,45 +162,16 @@ def test_feature_comparison_markdown_parity() -> None:
 
 
 def test_feature_comparison_tables_and_shipped_status() -> None:
-    """Assert all 50 comparison rows in Sections 1-5 have checkmark for thumbs-up-kanban."""
+    """Assert all 50 comparison rows in Sections 1-5 match Legend tokens and expected status."""
     content = DOCS_FC_PATH.read_text(encoding="utf-8")
+    section_rows, section_counts = extract_section_rows(content)
 
-    # Extract all rows from comparison tables in Sections 1 through 5
-    # Feature tables have header: | Feature | 👍kanban | Jira | ...
-    table_row_re = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|.*\|$")
-
-    section_feature_rows: list[tuple[str, str]] = []
-    section_counts: dict[str, int] = {}
-    current_section = ""
-    in_section = False
-
-    for line in content.splitlines():
-        if line.startswith(("## 1. ", "## 2. ", "## 3. ", "## 4. ", "## 5. ")):
-            in_section = True
-            current_section = line.split(".")[0].replace("## ", "").strip()
-            section_counts[current_section] = 0
-            continue
-        if line.startswith(("## Skeptic's FAQ", "## 6. ")):
-            in_section = False
-            break
-        if in_section and line.startswith("|") and not line.startswith(("| Feature", "| ---")):
-            cells = [c.strip() for c in line.strip("|").split("|")]
-            assert len(cells) == 9, f"Expected 9 GFM columns in row: {line}"
-            m = table_row_re.match(line)
-            if m:
-                feat_name = m.group(1).strip()
-                status = m.group(2).strip()
-                section_feature_rows.append((feat_name, status))
-                section_counts[current_section] += 1
-
-    assert len(section_feature_rows) == 50, (
-        f"Expected 50 feature rows, got {len(section_feature_rows)}"
-    )
+    assert len(section_rows) == 50, f"Expected 50 feature rows, got {len(section_rows)}"
     assert section_counts == {"1": 10, "2": 9, "3": 13, "4": 8, "5": 10}, (
         f"Unexpected section row counts: {section_counts}"
     )
 
-    feature_names = [feat for feat, _ in section_feature_rows]
+    feature_names = [feat for feat, _ in section_rows]
     assert "Active Directory / LDAP" in feature_names
     assert "OIDC" in feature_names
     assert "/llms.txt & Skills Discovery" in feature_names
@@ -108,26 +179,97 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
     assert "Kanban Board" in feature_names
     assert "Synaptic Hybrid Vector Search" in feature_names
     assert "Inline Editor AI Autocomplete" in feature_names
+    assert "Provenance & Blast-Radius Gate" in feature_names
+    assert "Idempotent Import & Full Export" in feature_names
     assert "Cursor Sparkle FIM" not in feature_names
     assert "Multi-Card OIDC & LDAPS" not in feature_names
     assert "Core Kanban & Issues" not in feature_names
     assert "## Skeptic's FAQ & Methodology Notes" in content
 
-    for feat_name, status in section_feature_rows:
-        assert status == "✅", f"Feature '{feat_name}' has status '{status}', expected '✅'"
+    table_violations = validate_feature_comparison_tables(content)
+    assert not table_violations, f"Table validation failed: {table_violations}"
 
 
 def test_shipped_tickets_documented() -> None:
-    """Assert all shipped capabilities are documented cleanly in FEATURE_COMPARISON and README."""
+    """Assert all shipped capabilities are documented cleanly and obsolete titles are absent."""
     fc_text = DOCS_FC_PATH.read_text(encoding="utf-8")
     readme_text = README_PATH.read_text(encoding="utf-8")
+    manifest_text = WIKI_MANIFEST_PATH.read_text(encoding="utf-8")
     combined = fc_text + "\n" + readme_text
 
     for feature in SHIPPED_FEATURES:
         assert feature in combined, (
             f"Feature {feature} is not documented in FEATURE_COMPARISON or README"
         )
+    for obsolete in OBSOLETE_FEATURE_TITLES:
+        assert obsolete not in fc_text, f"Obsolete title {obsolete} in {DOCS_FC_PATH}"
+        assert obsolete not in manifest_text, f"Obsolete title {obsolete} in {WIKI_MANIFEST_PATH}"
+        if WIKI_FC_PATH.exists():
+            wiki_text = WIKI_FC_PATH.read_text(encoding="utf-8")
+            assert obsolete not in wiki_text, f"Obsolete title {obsolete} in {WIKI_FC_PATH}"
     assert not re.findall(r"\bKAN-\d+\b", fc_text)
+
+
+def test_feature_comparison_citation_leak_and_symbol_hygiene() -> None:
+    """Assert zero internal leaks, valid GitHub repo citations, and clean hygiene."""
+    docs_text = DOCS_FC_PATH.read_text(encoding="utf-8")
+    violations = validate_feature_comparison_hygiene(docs_text)
+    assert not violations, f"Hygiene violations in {DOCS_FC_PATH}: {violations}"
+
+    for match in GITHUB_REPO_LINK_RE.finditer(docs_text):
+        rel_path = match.group(1)
+        target = ROOT_DIR / rel_path
+        assert target.exists(), f"Cited GitHub repo path does not exist locally: {rel_path}"
+
+    if WIKI_FC_PATH.exists():
+        wiki_text = WIKI_FC_PATH.read_text(encoding="utf-8")
+        wiki_violations = validate_feature_comparison_hygiene(wiki_text)
+        assert not wiki_violations, f"Hygiene violations in {WIKI_FC_PATH}: {wiki_violations}"
+
+
+def test_feature_comparison_hygiene_negative_cases() -> None:
+    """Verify hygiene and table validator helpers catch negative synthetic fixtures."""
+    valid_baseline = "**Edition & Verification Date:** 2026-12-04\nClean content.\n"
+    assert validate_feature_comparison_hygiene(valid_baseline) == []
+
+    missing_date = "Clean content without date.\n"
+    missing_date_hits = validate_feature_comparison_hygiene(missing_date)
+    assert any("Edition & Verification Date" in v for v in missing_date_hits)
+
+    obsolete_doc = (
+        f"{valid_baseline}Prompt-Injection Taint Gate and Lossless Import & Full Export\n"
+    )
+    obsolete_hits = validate_feature_comparison_hygiene(obsolete_doc)
+    assert len(obsolete_hits) == 2
+
+    rel_link_doc = f"{valid_baseline}[spec](../README.md)\n"
+    assert any("../" in v for v in validate_feature_comparison_hygiene(rel_link_doc))
+
+    ticket_doc = f"{valid_baseline}Implemented in KAN-609.\n"
+    assert any("KAN-609" in v for v in validate_feature_comparison_hygiene(ticket_doc))
+
+    migration_doc = f"{valid_baseline}See 0001_init.up.sql.\n"
+    assert any(".up.sql" in v for v in validate_feature_comparison_hygiene(migration_doc))
+
+    for host in FORBIDDEN_INTERNAL_HOSTS:
+        leak_doc = f"{valid_baseline}Host: {host}\n"
+        assert any(host in v for v in validate_feature_comparison_hygiene(leak_doc))
+
+    dash_doc = f"{valid_baseline}Em\u2014dash and en\u2013dash.\n"
+    assert any("em-dash" in v for v in validate_feature_comparison_hygiene(dash_doc))
+
+    bad_table = (
+        "## 1. Security\n"
+        "| Feature | 👍kanban | Jira | Plane | GitHub | "
+        "Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| On-Prem Multi-Container | ✅ | ❌ | ✅ | 💰 | 🎯✅ | ❌ | ❌ | 💰 |\n"
+        "| Single-Container Run | 🔐 | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |\n"
+    )
+    table_violations = validate_feature_comparison_tables(bad_table)
+    assert any("invalid legend token '🎯✅'" in v for v in table_violations)
+    assert any("On-Prem Multi-Container" in v and "expected '🔐'" in v for v in table_violations)
+    assert any("Single-Container Run" in v and "expected '✅'" in v for v in table_violations)
 
 
 def test_mcp_tool_counts_and_architecture_delta_parity() -> None:
