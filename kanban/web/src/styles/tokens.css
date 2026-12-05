@@ -54,6 +54,10 @@
   --kb-list-split-w: 340px;
   --kb-switcher-max-h: calc(100dvh - 120px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+  --board-mobile-col-w: min(88%, 360px);
+  --board-mobile-card-pad: 14px;
 
   /* Canonical Typography Hierarchy (KAN-596) */
   --type-page-title: 1.5rem;

@@ -1,0 +1,5 @@
+ kanban/web/index.html                        |  2 +-
+ kanban/web/src/features/board/board.css      | 53 +++++++++++++++++++++++++---
+ kanban/web/src/features/views/filterBulk.css |  4 +++
+ kanban/web/src/styles/tokens.css             |  4 +++
+ 4 files changed, 58 insertions(+), 5 deletions(-)

@@ -1,0 +1,217 @@
+{
+  "viewports": {
+    "360x800": {
+      "noHorizontalOverflow": true,
+      "colWidth": 295.671875,
+      "visibleColsRatio": 1.218,
+      "scrollSnapType": "x mandatory",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "stop0": {
+        "scrollLeft": 0,
+        "col2PeekPx": 40.33
+      },
+      "stop1Center": {
+        "scrollLeft": 288,
+        "leftPeekPx": 19.67,
+        "rightPeekPx": 20.66
+      },
+      "stopEnd": {
+        "scrollLeft": 1498,
+        "leftPeekPx": 40.36,
+        "rightGapPx": 11.97
+      }
+    },
+    "375x844": {
+      "noHorizontalOverflow": true,
+      "colWidth": 308.875,
+      "visibleColsRatio": 1.214,
+      "scrollSnapType": "x mandatory",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "stop0": {
+        "scrollLeft": 0,
+        "col2PeekPx": 42.13
+      },
+      "stop1Center": {
+        "scrollLeft": 300,
+        "leftPeekPx": 20.88,
+        "rightPeekPx": 21.25
+      },
+      "stopEnd": {
+        "scrollLeft": 1562,
+        "leftPeekPx": 42.38,
+        "rightGapPx": 11.75
+      }
+    },
+    "390x844": {
+      "noHorizontalOverflow": true,
+      "colWidth": 322.078125,
+      "visibleColsRatio": 1.211,
+      "scrollSnapType": "x mandatory",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "stop0": {
+        "scrollLeft": 0,
+        "col2PeekPx": 43.92
+      },
+      "stop1Center": {
+        "scrollLeft": 312,
+        "leftPeekPx": 22.08,
+        "rightPeekPx": 21.84
+      },
+      "stopEnd": {
+        "scrollLeft": 1626,
+        "leftPeekPx": 44.39,
+        "rightGapPx": 11.53
+      }
+    },
+    "412x844": {
+      "noHorizontalOverflow": true,
+      "colWidth": 341.4375,
+      "visibleColsRatio": 1.207,
+      "scrollSnapType": "x mandatory",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "stop0": {
+        "scrollLeft": 0,
+        "col2PeekPx": 46.56
+      },
+      "stop1Center": {
+        "scrollLeft": 330,
+        "leftPeekPx": 23.44,
+        "rightPeekPx": 23.13
+      },
+      "stopEnd": {
+        "scrollLeft": 1721,
+        "leftPeekPx": 46.19,
+        "rightGapPx": 12.38
+      }
+    },
+    "430x844": {
+      "noHorizontalOverflow": true,
+      "colWidth": 357.265625,
+      "visibleColsRatio": 1.204,
+      "scrollSnapType": "x mandatory",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "stop0": {
+        "scrollLeft": 0,
+        "col2PeekPx": 48.73
+      },
+      "stop1Center": {
+        "scrollLeft": 345,
+        "leftPeekPx": 24.27,
+        "rightPeekPx": 24.47
+      },
+      "stopEnd": {
+        "scrollLeft": 1798,
+        "leftPeekPx": 48.33,
+        "rightGapPx": 12.41
+      }
+    },
+    "768x1024": {
+      "viewportWidth": 768,
+      "docScrollWidth": 768,
+      "noHorizontalOverflow": true,
+      "scrollLeft": 0,
+      "scrollWidth": 2044,
+      "clientWidth": 744,
+      "scrollSnapType": "x",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "colWidth": 324,
+      "colGap": 20,
+      "colSnapAlign": "none",
+      "colSnapStop": "normal",
+      "rects": [
+        {
+          "left": 12,
+          "right": 336,
+          "width": 324
+        },
+        {
+          "left": 356,
+          "right": 680,
+          "width": 324
+        },
+        {
+          "left": 700,
+          "right": 1024,
+          "width": 324
+        },
+        {
+          "left": 1044,
+          "right": 1368,
+          "width": 324
+        },
+        {
+          "left": 1388,
+          "right": 1712,
+          "width": 324
+        },
+        {
+          "left": 1732,
+          "right": 2056,
+          "width": 324
+        }
+      ]
+    },
+    "1440x900": {
+      "viewportWidth": 1440,
+      "docScrollWidth": 1440,
+      "noHorizontalOverflow": true,
+      "scrollLeft": 0,
+      "scrollWidth": 2044,
+      "clientWidth": 1113,
+      "scrollSnapType": "none",
+      "overscrollBehaviorX": "contain",
+      "touchAction": "pan-x pan-y",
+      "colWidth": 324,
+      "colGap": 20,
+      "colSnapAlign": "none",
+      "colSnapStop": "normal",
+      "rects": [
+        {
+          "left": 284,
+          "right": 608,
+          "width": 324
+        },
+        {
+          "left": 628,
+          "right": 952,
+          "width": 324
+        },
+        {
+          "left": 972,
+          "right": 1296,
+          "width": 324
+        },
+        {
+          "left": 1316,
+          "right": 1640,
+          "width": 324
+        },
+        {
+          "left": 1660,
+          "right": 1984,
+          "width": 324
+        },
+        {
+          "left": 2004,
+          "right": 2328,
+          "width": 324
+        }
+      ]
+    }
+  },
+  "swimlaneMobile": {
+    "viewportWidth": 390,
+    "docScrollWidth": 390,
+    "noHorizontalOverflow": true,
+    "flexBasis": "auto",
+    "scrollSnapAlign": "none",
+    "colRectWidth": 332,
+    "colRectHeight": 90
+  }
+}

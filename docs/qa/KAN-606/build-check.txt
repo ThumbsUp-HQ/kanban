@@ -1,0 +1,29 @@
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan606-08c08a74/kanban/web
+> tsc -b --noEmit
+
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan606-08c08a74/kanban/web
+> eslint . --max-warnings 0
+
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan606-08c08a74/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming (643) ../../node_modules/.pnpm/mdast-util-phrasing@4.1.0/node_modultransforming (644) ../../node_modules/.pnpm/micromark-core-commonmark@2.0.4/nodetransforming (803) src/editor/mermaid/mermaidClient.ts✓ 804 modules transformed.
+rendering chunks (1)...computing gzip size...
+dist/index.html                             0.52 kB │ gzip:   0.32 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-BuAaBkOG.css            820.51 kB │ gzip: 115.76 kB
+dist/assets/index-C3IRYioH.js           3,500.71 kB │ gzip: 968.85 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.35s
+
+=== check_no_dashes --all ===
+exit code: 0

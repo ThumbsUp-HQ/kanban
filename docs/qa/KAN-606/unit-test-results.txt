@@ -1,0 +1,28 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan606-08c08a74/kanban/web
+
+ ✓ src/styles/tokens.test.ts (4 tests) 8ms
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 17ms
+
+ Test Files  2 passed (2)
+      Tests  12 passed (12)
+   Start at  23:12:32
+   Duration  876ms (environment 95%, tests 2%, import 2%, worker 1%, transform 1%)
+
+
+=== Full Vitest Suite Summary (step 82) ===
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (24)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 913ms
+       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 355ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1173ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2371ms
+
+ Test Files  319 passed (319)
+      Tests  4999 passed (4999)
+   Start at  23:06:49
+   Duration  96.63s (tests 44%, environment 39%, import 12%, transform 5%)
+
+Environment  jsdom was created 319 times · 586.38s total, 39% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
