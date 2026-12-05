@@ -48,7 +48,7 @@ VERIFICATION_PROOF_SCHEMA: Final[dict[str, Any]] = {
             },
         },
         "reality_checker": {
-            "type": "object",
+            "type": ["object", "null"],
             "properties": {
                 "verdict": {
                     "type": "string",
@@ -73,6 +73,6 @@ VERIFICATION_PROOF_SCHEMA: Final[dict[str, Any]] = {
             "maxLength": 2048,
         },
     },
-    "required": ["qa_dir", "artifacts", "reality_checker", "ci_run_url"],
+    "required": ["qa_dir", "artifacts", "ci_run_url"],
     "additionalProperties": False,
 }

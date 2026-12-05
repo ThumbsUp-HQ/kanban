@@ -37,6 +37,7 @@ def test_proof_positive_validation() -> None:
     data = _valid_proof_dict("KAN-142")
     proof = VerificationProof.model_validate(data)
     assert proof.qa_dir == "docs/qa/KAN-142/"
+    assert proof.reality_checker is not None
     assert proof.reality_checker.verdict == "READY"
     assert proof.reality_checker.grade == "A"
     validate_proof_ticket_key(proof, "KAN-142")

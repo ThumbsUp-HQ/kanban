@@ -1,0 +1,61 @@
+{
+  "complete_work_verification_proof_schema": {
+    "type": "object",
+    "properties": {
+      "qa_dir": {
+        "type": "string",
+        "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/?$"
+      },
+      "artifacts": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 50,
+        "items": {
+          "type": "string",
+          "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/[A-Za-z0-9._/-]{1,200}$"
+        }
+      },
+      "reality_checker": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "READY",
+              "NEEDS_WORK"
+            ]
+          },
+          "grade": {
+            "type": "string",
+            "pattern": "^[A-F][+-]?$"
+          },
+          "report_path": {
+            "type": "string",
+            "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/reality-checker-report\\.md$"
+          }
+        },
+        "required": [
+          "verdict",
+          "grade",
+          "report_path"
+        ],
+        "additionalProperties": false
+      },
+      "ci_run_url": {
+        "type": "string",
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "qa_dir",
+      "artifacts",
+      "ci_run_url"
+    ],
+    "additionalProperties": false
+  },
+  "pending_gate_comment_markdown": "Implemented KAN-616 standalone gate decoupling.\n\n### Verification Proof\n| Metric | Value |\n| :--- | :--- |\n| **QA Directory** | `docs/qa/KAN-616/` |\n| **Verdict** | `Pending Gate` |\n| **Grade** | `Pending Gate` |\n| **Report** | `Pending Gate` |\n| **CI Run** | [https://dash.hackedyour.info/runs/616](https://dash.hackedyour.info/runs/616) |\n| **Artifacts** | 3 files |",
+  "dual_gate_comment_markdown": "Implemented KAN-616 standalone gate decoupling.\n\n### Verification Proof\n| Metric | Value |\n| :--- | :--- |\n| **QA Directory** | `docs/qa/KAN-616/` |\n| **Verdict** | `READY` |\n| **Grade** | `A` |\n| **Report** | `docs/qa/KAN-616/reality-checker-report.md` |\n| **CI Run** | [https://dash.hackedyour.info/runs/616](https://dash.hackedyour.info/runs/616) |\n| **Artifacts** | 3 files |"
+}

@@ -16,7 +16,7 @@ from database.models.issues import Issue, IssueAssignee, IssueComment
 from database.models.projects import Cycle, Project, WorkflowState
 from database.models.workflow import WorkflowTransitionHook
 from kanban.api.problems import ProblemException
-from kanban.content import normalize_to_markdown
+from kanban.content import ContentNormalizeError, normalize_to_markdown
 from kanban.issues.lease_service import (
     DEFAULT_LEASE_TTL_SECONDS,
     acquire_or_renew_issue_lease,
@@ -31,6 +31,7 @@ from kanban.issues.proof import (
 )
 from kanban.issues.workpad_service import put_issue_workpad
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
+from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.issue_keys import resolve_issue_ref
 
@@ -54,6 +55,8 @@ __all__ = [
 ]
 
 MAX_BODY_BYTES: Final[int] = 65536
+_SURROGATE_MIN: Final[int] = 0xD800
+_SURROGATE_MAX: Final[int] = 0xDFFF
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,10 +149,11 @@ def render_proof_table(summary_markdown: str, proof: dict[str, Any] | None) -> s
     if not proof:
         return summary_markdown.strip()
     qa_dir = str(proof.get("qa_dir", ""))
-    rc = proof.get("reality_checker", {})
-    verdict = str(rc.get("verdict", ""))
-    grade = str(rc.get("grade", ""))
-    report_path = str(rc.get("report_path", ""))
+    rc_raw = proof.get("reality_checker")
+    rc = rc_raw if isinstance(rc_raw, dict) and rc_raw else None
+    verdict = str(rc.get("verdict", "")) if rc is not None else "Pending Gate"
+    grade = str(rc.get("grade", "")) if rc is not None else "Pending Gate"
+    report_path = str(rc.get("report_path", "")) if rc is not None else "Pending Gate"
     ci_run_url = str(proof.get("ci_run_url", ""))
     artifacts = proof.get("artifacts", [])
     count = len(artifacts) if isinstance(artifacts, list) else 0
@@ -778,9 +782,18 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             extra={"blockers": blockers},
         )
 
-    # 2. Validate optional structured verification_proof (the server-side gate still runs)
+    # 2. Validate summary_markdown (lone surrogates and byte bounds)
     if not summary_markdown or not summary_markdown.strip():
         summary_markdown = DEFAULT_COMPLETION_SUMMARY
+    for idx, ch in enumerate(summary_markdown):
+        cp = ord(ch)
+        if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=422,
+                title="Validation Failed",
+                detail=f"summary_markdown contains invalid UTF-16 lone surrogate at offset {idx}",
+            )
     encoded_summary = summary_markdown.encode("utf-8")
     if len(encoded_summary) > MAX_BODY_BYTES:
         raise ProblemException(
@@ -790,46 +803,7 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="summary_markdown length must be between 1 and 65536 bytes",
         )
 
-    if verification_proof:
-        proj = await session.get(Project, issue.project_id)
-        issue_key = f"{proj.identifier}-{issue.sequence_id}" if proj else str(issue.id)
-        try:
-            parsed_proof = VerificationProof.model_validate(verification_proof)
-            validate_proof_ticket_key(parsed_proof, issue_key)
-        except (ValueError, ValidationError) as exc:
-            raise ProblemException(
-                code="VALIDATION_FAILED",
-                status=422,
-                title="Validation Failed",
-                detail=str(exc),
-            ) from exc
-
-        if (
-            parsed_proof.reality_checker.verdict != "READY"
-            or parsed_proof.reality_checker.grade not in _PASSING_GRADES
-        ):
-            raise ProblemException(
-                code="QA_VERDICT_NOT_READY",
-                status=422,
-                title="QA Verdict Not Ready",
-                detail=(
-                    "Reality-Checker verdict must be READY with grade A, A- or A+ "
-                    f"(got {parsed_proof.reality_checker.verdict} / "
-                    f"{parsed_proof.reality_checker.grade})"
-                ),
-            )
-
-        try:
-            validate_reality_checker_report(summary_markdown, require_ready=True)
-        except ValueError as exc:
-            raise ProblemException(
-                code="INVALID_REALITY_CHECKER_REPORT",
-                status=422,
-                title="Invalid Reality-Checker Report",
-                detail=str(exc),
-            ) from exc
-
-    # Resolve target completed state
+    # Resolve target completed state and active hooks before proof gate checks
     if to_state_ref:
         target_state = await _resolve_state_by_ref(session, issue.project_id, to_state_ref)
         if target_state.state_group != "completed":
@@ -898,10 +872,8 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Current issue state could not be resolved",
         )
 
-    # 3. Evaluate transition hooks / gate hook
-    hooks_stmt = (
-        select(WorkflowTransitionHook.id)
-        .where(
+    hooks_res = await session.execute(
+        select(WorkflowTransitionHook.hook_kind).where(
             WorkflowTransitionHook.project_id == issue.project_id,
             WorkflowTransitionHook.to_state_id == target_state.id,
             WorkflowTransitionHook.is_enabled.is_(True),
@@ -910,9 +882,62 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 WorkflowTransitionHook.from_state_id.is_(None),
             ),
         )
-        .limit(1)
     )
-    has_hooks = (await session.execute(hooks_stmt)).scalar_one_or_none() is not None
+    hook_kinds = list(hooks_res.scalars().all())
+    has_hooks = bool(hook_kinds)
+    has_agent_interceptor = "agent_interceptor" in hook_kinds
+
+    if verification_proof:
+        proj = await session.get(Project, issue.project_id)
+        issue_key = f"{proj.identifier}-{issue.sequence_id}" if proj else str(issue.id)
+        try:
+            parsed_proof = VerificationProof.model_validate(verification_proof)
+            validate_proof_ticket_key(parsed_proof, issue_key)
+        except (ValueError, ValidationError) as exc:
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=422,
+                title="Validation Failed",
+                detail=str(exc),
+            ) from exc
+
+        if parsed_proof.reality_checker is not None:
+            if (
+                parsed_proof.reality_checker.verdict != "READY"
+                or parsed_proof.reality_checker.grade not in _PASSING_GRADES
+            ):
+                raise ProblemException(
+                    code="QA_VERDICT_NOT_READY",
+                    status=422,
+                    title="QA Verdict Not Ready",
+                    detail=(
+                        "Reality-Checker verdict must be READY with grade A, A- or A+ "
+                        f"(got {parsed_proof.reality_checker.verdict} / "
+                        f"{parsed_proof.reality_checker.grade})"
+                    ),
+                )
+
+            try:
+                validate_reality_checker_report(summary_markdown, require_ready=True)
+            except ValueError as exc:
+                raise ProblemException(
+                    code="INVALID_REALITY_CHECKER_REPORT",
+                    status=422,
+                    title="Invalid Reality-Checker Report",
+                    detail=str(exc),
+                ) from exc
+        elif not has_agent_interceptor:
+            raise ProblemException(
+                code="QA_VERDICT_NOT_READY",
+                status=422,
+                title="QA Verdict Not Ready",
+                detail=(
+                    "verification_proof.reality_checker is required with READY verdict and "
+                    "grade A, A- or A+ when no active agent_interceptor hook is attached"
+                ),
+            )
+
+    # 3. Evaluate transition hooks / gate hook
 
     gate_hold: GateHoldResult | None = None
     if has_hooks:
@@ -974,7 +999,15 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     # 4. Post summary comment with rendered proof table
     comment_content = render_proof_table(summary_markdown, verification_proof)
-    normalized_content = normalize_to_markdown(comment_content)
+    try:
+        normalized_content = scrub_text(normalize_to_markdown(comment_content))
+    except ContentNormalizeError as exc:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail=str(exc),
+        ) from exc
     comment = IssueComment(
         workspace_id=caller.workspace_id,
         issue_id=issue.id,

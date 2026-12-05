@@ -9,7 +9,7 @@ import unicodedata
 import urllib.parse
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -174,8 +174,20 @@ class VerificationProof(BaseModel):
         ],
         Field(min_length=1, max_length=50),
     ]
-    reality_checker: RealityCheckerProof
+    reality_checker: RealityCheckerProof | None = None
     ci_run_url: Annotated[str, Field(pattern=_pydantic_pattern(CI_RUN_URL_REGEX))]
+
+    @model_validator(mode="after")
+    def _reject_smuggled_reality_checker_report(self) -> VerificationProof:
+        if self.reality_checker is None:
+            for item in self.artifacts:
+                if item.lower().endswith("/reality-checker-report.md"):
+                    msg = (
+                        f"Artifact '{item}' cannot be included in artifacts[] when "
+                        "reality_checker is omitted"
+                    )
+                    raise ValueError(msg)
+        return self
 
     @field_validator("qa_dir")
     @classmethod
@@ -213,13 +225,14 @@ def validate_proof_ticket_key(proof: VerificationProof, expected_ticket_key: str
         msg = f"qa_dir '{proof.qa_dir}' does not match expected ticket key '{expected_ticket_key}'"
         raise ValueError(msg)
 
-    m_rep = _REPORT_PAT.match(proof.reality_checker.report_path)
-    if not m_rep or m_rep.group(1) != expected_ticket_key:
-        msg = (
-            f"report_path '{proof.reality_checker.report_path}' does not match "
-            f"expected ticket key '{expected_ticket_key}'"
-        )
-        raise ValueError(msg)
+    if proof.reality_checker is not None:
+        m_rep = _REPORT_PAT.match(proof.reality_checker.report_path)
+        if not m_rep or m_rep.group(1) != expected_ticket_key:
+            msg = (
+                f"report_path '{proof.reality_checker.report_path}' does not match "
+                f"expected ticket key '{expected_ticket_key}'"
+            )
+            raise ValueError(msg)
 
     for item in proof.artifacts:
         m_art = _ARTIFACT_PAT.match(item)
@@ -385,15 +398,16 @@ class CommittedProofVerificationResult(BaseModel):
     summary_markdown: str
 
 
-async def verify_committed_verification_proof(  # noqa: C901
+async def verify_committed_verification_proof(  # noqa: C901, PLR0912, PLR0913
     raw_proof: VerificationProof | dict[str, Any],
     *,
     expected_ticket_key: str | None = None,
     head_commit: str | None = None,
     path_exists: Callable[[str], Awaitable[bool]],
     read_text: Callable[[str], Awaitable[str]],
+    require_reality_checker_report: bool = False,
 ) -> CommittedProofVerificationResult:
-    """Verify verification_proof paths exist at head_commit and validate committed report_path."""
+    """Verify verification_proof paths exist at head_commit and optionally validate report_path."""
     commit_label = head_commit[:12] if head_commit else "HEAD"
     try:
         proof = (
@@ -421,17 +435,24 @@ async def verify_committed_verification_proof(  # noqa: C901
         except ValueError as exc:
             findings.append(str(exc))
 
-    if (
-        proof.reality_checker.verdict != "READY"
-        or proof.reality_checker.grade not in PASSING_PROOF_GRADES
-    ):
-        findings.append(
-            "reality_checker verdict/grade must be READY with grade A, A-, or A+ "
-            f"(got {proof.reality_checker.verdict} / {proof.reality_checker.grade})"
-        )
-
-    report_path = proof.reality_checker.report_path
-    unique_paths: list[str] = list(dict.fromkeys([report_path, *proof.artifacts]))
+    report_path: str | None = None
+    if proof.reality_checker is not None:
+        if (
+            proof.reality_checker.verdict != "READY"
+            or proof.reality_checker.grade not in PASSING_PROOF_GRADES
+        ):
+            findings.append(
+                "reality_checker verdict/grade must be READY with grade A, A-, or A+ "
+                f"(got {proof.reality_checker.verdict} / {proof.reality_checker.grade})"
+            )
+        report_path = proof.reality_checker.report_path
+        unique_paths: list[str] = list(dict.fromkeys([report_path, *proof.artifacts]))
+    else:
+        if require_reality_checker_report:
+            findings.append(
+                "reality_checker proof block is required when require_reality_checker_report=True"
+            )
+        unique_paths = list(dict.fromkeys(proof.artifacts))
 
     checked_paths: list[str] = []
     missing_paths: list[str] = []
@@ -447,7 +468,7 @@ async def verify_committed_verification_proof(  # noqa: C901
             findings.append(f"Missing committed proof artifact at {commit_label}: {relpath}")
 
     report_error: str | None = None
-    if report_path not in missing_paths:
+    if report_path is not None and report_path not in missing_paths:
         try:
             report_markdown = await read_text(report_path)
             validate_reality_checker_report(report_markdown, require_ready=True)
@@ -458,6 +479,7 @@ async def verify_committed_verification_proof(  # noqa: C901
             )
 
     if not missing_paths and not findings and report_error is None:
+        detail_suffix = f" including {report_path}" if report_path is not None else ""
         return CommittedProofVerificationResult(
             valid=True,
             checked_paths=checked_paths,
@@ -466,7 +488,7 @@ async def verify_committed_verification_proof(  # noqa: C901
             report_error=None,
             summary_markdown=(
                 f"PRE-LOOP PROOF VERIFICATION PASSED at {commit_label}: "
-                f"verified {len(checked_paths)} committed paths including {report_path}."
+                f"verified {len(checked_paths)} committed paths{detail_suffix}."
             ),
         )
 
