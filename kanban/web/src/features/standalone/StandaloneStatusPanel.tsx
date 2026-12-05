@@ -155,6 +155,8 @@ export function StandaloneStatusPanel({
   const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerRef = useRef<HTMLElement | null>(
     /* v8 ignore next 3 - SSR fallback */
     typeof document !== 'undefined'
@@ -165,6 +167,17 @@ export function StandaloneStatusPanel({
   const isServerAdmin = Boolean(status?.is_server_admin);
   const isPersistent = Boolean(status?.persistent_volume);
   const tierBSandbox = status?.tier_b_sandbox_available ?? true;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      if (scheduleSavedTimerRef.current !== null) {
+        clearTimeout(scheduleSavedTimerRef.current);
+      }
+    };
+  }, []);
 
   // Restore focus to trigger on unmount
   useEffect(() => {
@@ -268,7 +281,11 @@ export function StandaloneStatusPanel({
       );
       if (success) {
         setCopiedDockerRun(true);
-        setTimeout(() => {
+        if (copiedTimerRef.current !== null) {
+          clearTimeout(copiedTimerRef.current);
+        }
+        copiedTimerRef.current = setTimeout(() => {
+          copiedTimerRef.current = null;
           setCopiedDockerRun(false);
         }, 2000);
       }
@@ -360,7 +377,13 @@ export function StandaloneStatusPanel({
       setSchedule(updated);
       setScheduleSaved(true);
       setApiError(null);
-      setTimeout(() => { setScheduleSaved(false); }, 2500);
+      if (scheduleSavedTimerRef.current !== null) {
+        clearTimeout(scheduleSavedTimerRef.current);
+      }
+      scheduleSavedTimerRef.current = setTimeout(() => {
+        scheduleSavedTimerRef.current = null;
+        setScheduleSaved(false);
+      }, 2500);
     } catch (err) {
       setApiError(extractErrorInfo(err, 'Failed to save backup schedule'));
     }
