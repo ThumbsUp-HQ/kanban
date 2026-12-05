@@ -1,0 +1,9 @@
+ M docs/FEATURE_COMPARISON.md
+ M kanban/tests/test_feature_comparison_parity.py
+ M kanban/web/src/features/docs-center/wikiManifest.ts
+?? AIAUTH-01
+?? AIAUTH-03
+?? AIAUTH-06
+?? OPSMCP-11
+?? THMCAD-08
+?? docs/qa/KAN-609/

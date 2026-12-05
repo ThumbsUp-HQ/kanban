@@ -2,6 +2,8 @@
 
 A kanban is just a kanban until you start digging deeper. On the surface, every issue tracker presents identical columns, draggable cards, and basic workflow states. The real architectural divergence begins the moment you inspect paywalled enterprise controls, database-level security invariants, canonical Markdown integrity, multi-agent concurrency primitives, and native agent/MCP execution gates. While commercial SaaS, copyleft boards, and external agent runners lock custom properties, audit logs, Single Sign-On, and AI integrations behind per-seat subscription tiers, 1:1 REST-wrapper MCP schemas, or headless external-tracker daemons, `👍kanban` ships a unified, security-first, agent-first platform under a pure Apache-2.0 license. Below is the full 50-feature technical capability matrix comparing `👍kanban` directly against legacy trackers, modern boards, and autonomous agent orchestrators, followed by an honest non-goal compatibility and routing guide.
 
+**Edition & Verification Date:** 2026-12-04
+
 **Legend**
 
 * `✅` **Included:** Built into the core product (free in FOSS/free tiers, or included in the entry commercial plan when no free tier exists).
@@ -18,7 +20,7 @@ A kanban is just a kanban until you start digging deeper. On the surface, every 
 | Feature | 👍kanban | Jira | Plane | GitHub | Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Permissive FOSS License | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
-| On-Prem Multi-Container | ✅ | ❌ | ✅ | 💰 | 🔐 | ❌ | ❌ | 💰 |
+| On-Prem Multi-Container | 🔐 | ❌ | ✅ | 💰 | 🔐 | ❌ | ❌ | 💰 |
 | Single-Container Run | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
 | Active Directory / LDAP | ✅ | 💸 | 💰 | 💰 | ❌ | ❌ | 💸 | ✅ |
 | OIDC | ✅ | 💸 | 💰 | 💰 | ❌ | ❌ | 💸 | ✅ |
@@ -94,17 +96,17 @@ Jira splits Docs and Stickies into the separate Confluence Cloud product, which 
 | Feature | 👍kanban | Jira | Plane | GitHub | Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Atomic Agent Lease & Fencing | ✅ | ❌ | ❌ | ❌ | 🔐 | 🔐 | ❌ | ❌ |
-| Prompt-Injection Taint Gate | ✅ | ❌ | ❌ | 🔐 | ❌ | ❌ | ❌ | ❌ |
+| Provenance & Blast-Radius Gate | ✅ | ❌ | ❌ | 🔐 | ❌ | ❌ | ❌ | ❌ |
 | Dedicated Agent Workpad Slot | ✅ | ❌ | ❌ | ❌ | 🔐 | 🆓🔌 | ❌ | ❌ |
 | Pre-Write Secret Redaction | ✅ | 💸 | ❌ | 🔐 | ❌ | ❌ | ❌ | ❌ |
 | Crypto-Shredded Audit Chain | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Ephemeral OIDC Agent Auth | ✅ | 💰 | ❌ | ✅ | ❌ | ❌ | ❌ | 💰 |
 | Git Worktree / PR & Sig Gate | ✅ | 🆓🔌 | 🆓🔌 | ✅ | ✅ | 🆓🔌 | 🆓🔌 | ✅ |
-| Lossless Import & Full Export | ✅ | 🔐 | 🔐 | ✅ | ❌ | ❌ | 💰 | ✅ |
+| Idempotent Import & Full Export | ✅ | 🔐 | 🔐 | ✅ | ❌ | ❌ | 💰 | ✅ |
 | Deterministic JSON/Unix CLI | ✅ | 🆓🔌 | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Native CFD, Lead & Aging WIP | ✅ | 🔐 | 💰 | 🔐 | ❌ | ❌ | ✅ | 🔐 |
 
-OpenAI Symphony tracks single-daemon claims in volatile memory (`🔐`) and relies on external `WORKFLOW.md` comment scraping (`🆓🔌`) with no Unix board CLI (`❌`), while GitHub gates private-repo secret push-protection (`🔐`), Businessmap leads on native Lean flow analytics (`✅`), and Codebeamer enforces ALM commit/release traceability (`✅`). **`👍kanban`** ships all ten Day-2 enterprise and fleet-scale capabilities directly in its free `Apache-2.0` core (`✅`): `Atomic Agent Lease & Fencing` via PostgreSQL `issue_leases` and monotonic `fencing_token` CAS; `Prompt-Injection Taint Gate` via provenance trust tiers, CSPRNG delimiter spotlighting, and static PostgreSQL RLS `CredentialBoundary` capability/project scoping (replacing session-wide read-taint to contain unauthorized cross-project or secret exfiltration without preventing an LLM from acting within its granted write scope, whereas external `github-mcp-server` provides best-effort content sanitization and opt-in public-repo `--lockdown-mode` `🔐`); `Dedicated Agent Workpad Slot` via silent per-issue `issue_workpads` and rework-loop circuit breakers; `Pre-Write Secret Redaction` via synchronous pre-persistence Shannon-entropy secret push-protection; `Crypto-Shredded Audit Chain` via envelope-encrypted `activity_record_keys`; `Ephemeral OIDC Agent Auth` via RFC 8693 headless workload OIDC token exchange; `Git Worktree / PR & Sig Gate` via SSRF-hardened SCM webhooks and `SSH`/`GPG`/`Sigstore` & SLSA attestation gates; `Lossless Import & Full Export` via idempotent SHA-256 Jira/GitHub/Linear/Plane Markdown and metadata importers with legacy key-alias redirects (with Jira ADF smart-link/card URL preservation tracked separately), CSV/AES-256 ZIP export, and deterministic `JSONL` + `.md` archives; `Deterministic JSON/Unix CLI` via schema-driven `kanban-ctl` and `kanban-cli --filter ... --json` with `hnsw.iterative_scan` RLS vector recall; and `Native CFD, Lead & Aging WIP` via native CFD, Aging WIP, Cycle/Lead Time `p50`/`p85`/`p95` scatterplots, 10,000-iteration Monte Carlo forecasting, and Jinja2 multi-format compliance reporting.
+OpenAI Symphony tracks single-daemon claims in volatile memory (`🔐`) and relies on external `WORKFLOW.md` comment scraping (`🆓🔌`) with no Unix board CLI (`❌`), while GitHub gates private-repo secret push-protection (`🔐`), Businessmap leads on native Lean flow analytics (`✅`), and Codebeamer enforces ALM commit/release traceability (`✅`). **`👍kanban`** ships all ten Day-2 enterprise and fleet-scale capabilities directly in its free `Apache-2.0` core (`✅`): `Atomic Agent Lease & Fencing` via PostgreSQL `issue_leases` and monotonic `fencing_token` CAS; `Provenance & Blast-Radius Gate` via provenance trust tiers, CSPRNG delimiter spotlighting, and static PostgreSQL RLS `CredentialBoundary` capability/project scoping (replacing session-wide read-taint to contain unauthorized cross-project or secret exfiltration without preventing an LLM from acting within its granted write scope, whereas external `github-mcp-server` provides best-effort content sanitization and opt-in public-repo `--lockdown-mode` `🔐`); `Dedicated Agent Workpad Slot` via silent per-issue `issue_workpads` and rework-loop circuit breakers; `Pre-Write Secret Redaction` via synchronous pre-persistence Shannon-entropy secret push-protection; `Crypto-Shredded Audit Chain` via envelope-encrypted `activity_record_keys`; `Ephemeral OIDC Agent Auth` via RFC 8693 headless workload OIDC token exchange; `Git Worktree / PR & Sig Gate` via SSRF-hardened SCM webhooks and `SSH`/`GPG`/`Sigstore` & SLSA attestation gates; `Idempotent Import & Full Export` via idempotent SHA-256 Jira/GitHub/Linear/Plane Markdown and metadata importers with legacy key-alias redirects (with Jira ADF smart-link/card URL preservation tracked separately), CSV/AES-256 ZIP export, and deterministic `JSONL` + `.md` archives; `Deterministic JSON/Unix CLI` via schema-driven `kanban-ctl` and `kanban-cli --filter ... --json` with `hnsw.iterative_scan` RLS vector recall; and `Native CFD, Lead & Aging WIP` via native CFD, Aging WIP, Cycle/Lead Time `p50`/`p85`/`p95` scatterplots, 10,000-iteration Monte Carlo forecasting, and Jinja2 multi-format compliance reporting.
 
 ---
 
