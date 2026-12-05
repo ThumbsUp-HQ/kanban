@@ -8,6 +8,8 @@ import base64
 
 from agent.harnesses.context_compressor import (
     CompressionStats,
+    _extract_structural_lines,
+    _utf8_truncate,
     compress_older_tool_messages,
 )
 from agent.providers.base import (
@@ -334,3 +336,48 @@ def test_unframed_and_empty_body_and_sub_overhead_digest() -> None:
     )
     assert stats2.compressed_messages == 2
     assert "[COMPRESSED_PRIOR_TOOL_OUTPUT " in out2[1].content
+
+
+def test_edge_cases_no_delimiter_long_first_line_and_empty_helpers() -> None:
+    """Cover _utf8_truncate<=0, delimiter=None, long first line, and _extract_structural_lines."""
+    assert _utf8_truncate("abc", 0) == ""
+    assert _extract_structural_lines("abc", 0) == ""
+    assert _extract_structural_lines("   \n  ", 100) == ""
+    # Single very long line exceeding max_body_bytes on first line
+    assert len(_extract_structural_lines("x" * 200, 20).encode("utf-8")) <= 20
+
+    # delimiter=None on unframed tool output with long first line
+    msgs = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="repo_read_file", arguments={"path": "a.py"}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content=("first_line_" + ("a" * 300) + "\n" + ("b" * 300)),
+            tool_name="repo_read_file",
+            tool_call_id="c1",
+        ),
+        ChatMessage(role="assistant", content="plain assistant msg without tools"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="repo_read_file", arguments={"path": "b.py"}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content="ok",
+            tool_name="repo_read_file",
+            tool_call_id="c2",
+        ),
+    ]
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        max_digest_bytes=220,
+        delimiter=None,
+    )
+    assert stats.compressed_messages == 1
+    assert len(out[1].content.encode("utf-8")) <= 220
+    assert "UNTRUSTED_TOOL_OUTPUT from repo_read_file" in out[1].content

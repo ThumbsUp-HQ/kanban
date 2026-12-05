@@ -1,20 +1,12 @@
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan618-66677805/.venv/bin/python
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan618-66677805
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 22 items / 12 deselected / 10 selected
-
-agent/tests/harnesses/test_context_compressor.py::test_no_tool_turns_returns_unchanged_stats PASSED [ 10%]
-agent/tests/harnesses/test_context_compressor.py::test_recent_turn_kept_verbatim_while_older_turn_compressed PASSED [ 20%]
-agent/tests/harnesses/test_context_compressor.py::test_multiturn_image_eviction_prevents_max_chat_images_crash PASSED [ 30%]
-agent/tests/harnesses/test_context_compressor.py::test_keep_recent_turns_zero_compresses_and_evicts_all PASSED [ 40%]
-agent/tests/harnesses/test_context_compressor.py::test_utf8_multibyte_and_tiny_budget_safety PASSED [ 50%]
-agent/tests/harnesses/test_context_compressor.py::test_active_tool_byte_budget_bounds_multiple_recent_turns PASSED [ 60%]
-agent/tests/harnesses/test_context_compressor.py::test_unframed_and_empty_body_and_sub_overhead_digest PASSED [ 70%]
-agent/tests/harnesses/test_in_app_sdk.py::test_in_app_sdk_inline_parse_error_mcp_cap_and_sibling_survival PASSED [ 80%]
-agent/tests/harnesses/test_in_app_sdk.py::test_in_app_sdk_malformed_provider_output_retry_and_verdict_repair_fail_closed PASSED [ 90%]
-agent/tests/harnesses/test_in_app_sdk.py::test_in_app_sdk_chaos_64_calls_and_repair_success PASSED [100%]
-
-====================== 10 passed, 12 deselected in 1.06s =======================
+=== 40-CALL + 12-IMAGE 5-TURN TRACE ===
+turn=1 req_bytes=4657 active_images=0 compressed_digests=0 max_digest_bytes=0
+turn=2 req_bytes=29040 active_images=3 compressed_digests=0 max_digest_bytes=0
+turn=3 req_bytes=32482 active_images=3 compressed_digests=7 max_digest_bytes=325
+turn=4 req_bytes=35924 active_images=3 compressed_digests=14 max_digest_bytes=325
+turn=5 req_bytes=39368 active_images=3 compressed_digests=21 max_digest_bytes=325
+turn=6 req_bytes=39531 active_images=3 compressed_digests=21 max_digest_bytes=325
+transcript_collector_records=40 (lossless=True) final_verdict=approve grade=A
+=== 7-SCENARIO ZERO-CRASH CHAOS TRACE ===
+scenario_c_sibling_survival: total=4 call2_err=PROTOCOL_ERROR: Ollama tool call arguments are malformed JSON call3_err=TOOL_NOT_ALLOWED: Ollama tool call 'read_file' is not declared call4_ok=True
+scenarios_a_b_d_e_f: traces=63 decision=approve grade=A- labels=['qa-pass']
+scenario_g_fail_closed: decision=reject grade=F nonce_valid=True

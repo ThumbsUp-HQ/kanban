@@ -25,9 +25,9 @@
 ## Integration Testing Results
 
 - **Full Agent Suites (`docs/qa/KAN-618/unit-test-results.txt`):**
-  - `uv run pytest agent/tests/ tests/agent/ -q --cov=...`: `976 passed, 4 warnings in 49.63s` (`95%` combined branch + statement coverage across `verdict.py` `98%`, `context_compressor.py` `90%`, `in_app_sdk.py` `93%`, `base.py` `98%`, `schema_utils.py` `96%`).
+  - `uv run pytest agent/tests/ tests/agent/ -q --cov=...`: `978 passed, 4 warnings in 50.55s` (`93%` across all 8 modules: `verdict.py` `98%`, `context_compressor.py` `97%`, `in_app_sdk.py` `95%`, `base.py` `98%`, `schema_utils.py` `96%`, `gemini.py` `92%`, `openai_provider.py` `91%`, `ollama.py` `86%`).
 - **Focused Compression & Chaos Proof (`docs/qa/KAN-618/compression-and-chaos-proof.txt`):**
-  - `10 passed` covering sliding-window compression, multi-turn image eviction, inline `parse_error` + disallowed tool survival, `MALFORMED_PROVIDER_OUTPUT` retry, 64-call chaos loop, 1-shot verdict repair, and fail-closed `Grade: F` sealing.
+  - Deterministic 40-call + 12-image 5-turn trace (`active_images <= 3`, `max_digest_bytes=325 <= 512`, `transcript_collector_records=40`, `final_verdict=approve`, `grade=A`) plus all 7 zero-crash chaos scenarios (`scenarios_a_b_d_e_f: traces=63 decision=approve grade=A-`, `scenario_g_fail_closed: decision=reject grade=F`).
 
 ## Comprehensive Issue Assessment
 

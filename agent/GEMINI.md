@@ -404,6 +404,25 @@ The `kanban-agent validate-tool-call` subcommand executes a zero-workspace-data 
 - Exit Codes & Scrubbing:
   - `0` (`ExitCode.OK`), `2` (`ExitCode.SCHEMA_OR_POLICY_VIOLATION`), `1` (`ExitCode.RUNTIME_ERROR`). Raw challenge nonces and `kb_agt_val_*` tokens are scrubbed from all rendered report sections.
 
+## Sliding-Window Context Compression & Zero-Crash Transition Gate Loop (KAN-618)
+
+The in-app SDK transition harness (`agent/harnesses/in_app_sdk.py`) and provider adapters (`agent/providers/{base,ollama,openai_provider,gemini,schema_utils}.py`) enforce zero-crash multi-turn execution and deterministic verdict sealing:
+
+- **Sliding-Window Compression (`agent.harnesses.context_compressor`):**
+  - `compress_older_tool_messages` groups `messages` by assistant+tool turn boundaries, keeps `keep_recent_turns` (default `1`) verbatim within `active_tool_byte_budget` (`49_152` bytes), and compresses older `role="tool"` outputs (`> max_digest_bytes=512`) into bounded Forensic Evidence Digests preserving `role="tool"`, `tool_name`, `tool_call_id`, and `ctx.delimiter` spotlight framing.
+  - Evicts `ChatImage` payloads from all prior-turn messages (`images=()`, appending `[PRIOR_TURN_IMAGES_EVICTED count=K]`) before building `ChatTurnRequest` for subsequent turns and `FINAL VERDICT TURN` so `MAX_CHAT_IMAGES` (`8`) never crashes multi-turn screenshot runs.
+  - `InAppSdkHarness` budgets: `MAX_TOOL_CALLS_LIMIT = 64`, `MAX_IMAGES_PER_RUN = 16`, `MAX_IMAGES_PER_TURN = 4`, and per-turn active output budget `MAX_TURN_TOOL_OUTPUT_BYTES = 65_536` (while `ctx.transcript_collector` records lossless unedited tool calls).
+- **Non-Throwing Wire Tool Deserialization (`agent.providers.base.build_wire_tool_call`):**
+  - `MAX_WIRE_TOOL_CALLS_PER_TURN = 128` on `chat_turn` paths (`OllamaProvider._parse_tool_calls`, `OpenAIProvider._parse_openai_tool_calls`, `GeminiProvider._extract_function_calls`), slicing excess calls (`dropped_excess_count`), clamping names to `<= 128` chars, and recording per-call `parse_error` (`TOOL_NOT_ALLOWED`, `TOOL_ARGS_TOO_LARGE`, `PROTOCOL_ERROR`) without raising or dropping valid sibling calls.
+  - `probe_tool_call` / `_parse_probe_tool_calls` remain strict at `MAX_PROBE_TOOL_CALLS = 8`.
+- **Inline Tool-Error & Provider Recovery (`InAppSdkHarness._run_tool_loop`):**
+  - `call.parse_error`, unlisted tools, `RepoToolPolicyError` (`TOOL_NOT_PERMITTED`, `MCP_CALL_CAP_EXCEEDED`, etc.), and `(ValueError, OSError)` return scrubbed spotlighted `TOOL_ERROR` `ChatMessage(role="tool")` entries preserving 1:1 `tool_call_id` pairing.
+  - Non-transport `ProviderProtocolError` (excluding `STREAM_TOO_LARGE`, `LINE_TOO_LARGE`, `REDIRECT_REFUSED`) triggers 1 corrective retry when `>= 10_000ms` remain before `tool_loop_cutoff_ms`, else breaks cleanly into `FINAL VERDICT TURN`.
+- **3-Stage Verdict Extraction, 1-Shot Repair & Fail-Closed Sealing:**
+  - `extract_json_objects` / `extract_first_json_object` (`agent/providers/schema_utils.py`) scan balanced `{...}` objects via `json.JSONDecoder().raw_decode` after stripping `<think>` tags and markdown fences, falling back to space-replaced XML tag stripping only if needed.
+  - `_normalize_and_validate_verdict` normalizes recoverable case/label/field/link quirks (rejecting empty `reason_markdown` on `approve`), runs 1 bounded repair `chat_turn` if `>= 5_000ms` remain, and falls back to `_build_fail_closed_verdict` (`decision="reject"`, `grade="F"`, `kb-transition-verdict/v1` with `ctx.verdict_nonce`).
+
+
 
 
 
