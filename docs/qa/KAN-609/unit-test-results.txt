@@ -48,4 +48,21 @@ kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_
 kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 97%]
 kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [100%]
 
-============================== 41 passed in 2.52s ==============================
+============================== 41 passed in 2.31s ==============================
+=== vitest ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan609-5dff6072/kanban/web
+
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (59 tests) 6685ms
+   ✓ DocsCenter & Help System (KAN-16) (59)
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (25)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 729ms
+       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 301ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 997ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1917ms
+
+ Test Files  1 passed (1)
+      Tests  59 passed (59)
+   Start at  23:17:59
+   Duration  7.70s (tests 89%, environment 8%, import 2%, transform 1%)
+

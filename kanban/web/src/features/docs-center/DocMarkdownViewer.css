@@ -305,58 +305,26 @@
 
 @media (max-width: 640px) {
   .kb-doc-table-container {
-    overflow-x: hidden;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
   }
 
-  .kb-doc-table,
-  .kb-doc-table tbody,
-  .kb-doc-tr,
+  .kb-doc-table {
+    width: max-content;
+    min-width: 100%;
+    font-size: 0.78rem;
+  }
+
+  .kb-doc-th,
   .kb-doc-td {
-    display: block;
-    width: 100%;
-    box-sizing: border-box;
-  }
-
-  .kb-doc-table thead {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    padding: 0.375rem;
-    background: var(--bg-hover);
-    border-bottom: 1px solid var(--border-subtle);
-    font-size: 0.75rem;
-  }
-
-  .kb-doc-th {
-    padding: 0.2rem 0.4rem;
-    border: none;
-    background: transparent;
-  }
-
-  .kb-doc-tr {
-    margin-bottom: 0.75rem;
-    border-bottom: 2px solid var(--border-subtle);
-    padding-bottom: 0.5rem;
-  }
-
-  .kb-doc-td {
-    padding: 0.35rem 0.5rem;
-    border-bottom: 1px dashed var(--border-subtle);
-    font-size: 0.8rem;
-    overflow-wrap: break-word;
-    word-break: normal;
-  }
-
-  .kb-doc-td:last-child {
-    border-bottom: none;
-  }
-
-  .kb-doc-td code {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .kb-doc-td:first-child code {
+    padding: 0.35rem 0.45rem;
     white-space: nowrap;
+  }
+
+  .kb-doc-th:first-child,
+  .kb-doc-td:first-child {
+    white-space: normal;
+    min-width: 140px;
   }
 }

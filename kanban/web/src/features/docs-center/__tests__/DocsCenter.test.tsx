@@ -2118,5 +2118,26 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(container.textContent).toContain('Escaped | Pipe');
       expect(container.querySelector('ul ul')).not.toBeNull();
     });
+
+    it('preserves semantic horizontal-scroll tables at <=640px and updated Feature Comparison titles', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const cssPath = path.resolve(
+        process.cwd(),
+        'src/features/docs-center/DocMarkdownViewer.css',
+      );
+      const css = fs.readFileSync(cssPath, 'utf-8');
+      const mobileBlock = css.slice(css.indexOf('@media (max-width: 640px)'));
+      expect(mobileBlock).toContain('overflow-x: auto;');
+      expect(mobileBlock).not.toContain('overflow-x: hidden;');
+      expect(mobileBlock).not.toContain('display: block;');
+
+      const fc = getChapter('feature-comparison');
+      expect(fc?.content).toContain('**Edition & Verification Date:** 2026-12-04');
+      expect(fc?.content).toContain('Provenance & Blast-Radius Gate');
+      expect(fc?.content).toContain('Idempotent Import & Full Export');
+      expect(fc?.content).not.toContain('Prompt-Injection Taint Gate');
+      expect(fc?.content).not.toContain('Lossless Import & Full Export');
+    });
   });
 });

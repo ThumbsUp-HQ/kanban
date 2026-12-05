@@ -327,6 +327,113 @@ index 4a57303f..7d716e18 100644
  def test_mcp_tool_counts_and_architecture_delta_parity() -> None:
      """Assert exact MCP tool counts and verify ARCHITECTURE_DELTA reports live metrics."""
      agent_mod = importlib.import_module("mcp.surfaces.agent")
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+index ff4c1e18..4d88a711 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+@@ -305,58 +305,26 @@
+ 
+ @media (max-width: 640px) {
+   .kb-doc-table-container {
+-    overflow-x: hidden;
++    overflow-x: auto;
++    -webkit-overflow-scrolling: touch;
++    max-width: 100%;
+   }
+ 
+-  .kb-doc-table,
+-  .kb-doc-table tbody,
+-  .kb-doc-tr,
+-  .kb-doc-td {
+-    display: block;
+-    width: 100%;
+-    box-sizing: border-box;
+-  }
+-
+-  .kb-doc-table thead {
+-    display: flex;
+-    flex-wrap: wrap;
+-    gap: 0.25rem;
+-    padding: 0.375rem;
+-    background: var(--bg-hover);
+-    border-bottom: 1px solid var(--border-subtle);
+-    font-size: 0.75rem;
+-  }
+-
+-  .kb-doc-th {
+-    padding: 0.2rem 0.4rem;
+-    border: none;
+-    background: transparent;
+-  }
+-
+-  .kb-doc-tr {
+-    margin-bottom: 0.75rem;
+-    border-bottom: 2px solid var(--border-subtle);
+-    padding-bottom: 0.5rem;
++  .kb-doc-table {
++    width: max-content;
++    min-width: 100%;
++    font-size: 0.78rem;
+   }
+ 
++  .kb-doc-th,
+   .kb-doc-td {
+-    padding: 0.35rem 0.5rem;
+-    border-bottom: 1px dashed var(--border-subtle);
+-    font-size: 0.8rem;
+-    overflow-wrap: break-word;
+-    word-break: normal;
+-  }
+-
+-  .kb-doc-td:last-child {
+-    border-bottom: none;
++    padding: 0.35rem 0.45rem;
++    white-space: nowrap;
+   }
+ 
+-  .kb-doc-td code {
++  .kb-doc-th:first-child,
++  .kb-doc-td:first-child {
+     white-space: normal;
+-    overflow-wrap: anywhere;
+-  }
+-
+-  .kb-doc-td:first-child code {
+-    white-space: nowrap;
++    min-width: 140px;
+   }
+ }
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index 57983739..2e3920be 100644
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@ -2118,5 +2118,26 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+       expect(container.textContent).toContain('Escaped | Pipe');
+       expect(container.querySelector('ul ul')).not.toBeNull();
+     });
++
++    it('preserves semantic horizontal-scroll tables at <=640px and updated Feature Comparison titles', async () => {
++      const fs = await import('node:fs');
++      const path = await import('node:path');
++      const cssPath = path.resolve(
++        process.cwd(),
++        'src/features/docs-center/DocMarkdownViewer.css',
++      );
++      const css = fs.readFileSync(cssPath, 'utf-8');
++      const mobileBlock = css.slice(css.indexOf('@media (max-width: 640px)'));
++      expect(mobileBlock).toContain('overflow-x: auto;');
++      expect(mobileBlock).not.toContain('overflow-x: hidden;');
++      expect(mobileBlock).not.toContain('display: block;');
++
++      const fc = getChapter('feature-comparison');
++      expect(fc?.content).toContain('**Edition & Verification Date:** 2026-12-04');
++      expect(fc?.content).toContain('Provenance & Blast-Radius Gate');
++      expect(fc?.content).toContain('Idempotent Import & Full Export');
++      expect(fc?.content).not.toContain('Prompt-Injection Taint Gate');
++      expect(fc?.content).not.toContain('Lossless Import & Full Export');
++    });
+   });
+ });
 diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
 index 88466b4e..ed209dac 100644
 --- a/kanban/web/src/features/docs-center/wikiManifest.ts

@@ -1,9 +1,14 @@
- M docs/FEATURE_COMPARISON.md
- M kanban/tests/test_feature_comparison_parity.py
- M kanban/web/src/features/docs-center/wikiManifest.ts
-?? AIAUTH-01
-?? AIAUTH-03
-?? AIAUTH-06
-?? OPSMCP-11
-?? THMCAD-08
-?? docs/qa/KAN-609/
+fd18b52bf148f3191a0f344e4b0c2ee66701a17f2a2a18708e73b234ef8d8991  docs/FEATURE_COMPARISON.md
+f9c7f25cdffce0b9ed7fd066ea74a0904e239043c19c865295688709d7721ebc  kanban/tests/test_feature_comparison_parity.py
+02f0e6f769f43c38afe1559a9b52325a3c64b87d8e9776ad087a52a524cab9d6  kanban/web/src/features/docs-center/wikiManifest.ts
+d57a6854b06730b3768113addf80d0934ab7cb5585b4fe73d0fc15630ddacac3  kanban/web/src/features/docs-center/DocMarkdownViewer.css
+7c21481bb811e759496a61e122140c85664333310dc97a1958c8e482dc42b03d  kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+7ce666f9eb20ec129cf9052fee47098f4c41e6d00ebcdd6da40e309896f39261  docs/qa/KAN-609/git-diff.patch
+bec3a0aa365cc6806d91b1b95c82d452dd7634d1f8eb4c22b1aaced83d413fe4  docs/qa/KAN-609/unit-test-results.txt
+4c56f75b96d792d12a04a095a7cc043e56d5c94db452a719ea51d688c11fe7f3  docs/qa/KAN-609/build-check.txt
+c8c7591c553e848388d0a01dde7c3e89c498a693058f14bb7fe3f1287aa0ef0c  docs/qa/KAN-609/screenshots/01-docs-feature-comparison-header-1440x900-light.png
+1d9c665fe4e362c5c4ee4b19caa0918d9aee88e54d9271f20a1b7d77ada9424f  docs/qa/KAN-609/screenshots/02-docs-feature-comparison-sec1-1440x900-light.png
+36eb19c1a2abcec3b2cc176141ab95c3bc055eb38fa3535dafb264126951886e  docs/qa/KAN-609/screenshots/03-docs-feature-comparison-sec5-1440x900-light.png
+431587bc9ad76451bafd236d10e0cbe66079c5d56ccb0a74fe42cccc63cfddc8  docs/qa/KAN-609/screenshots/04-docs-feature-comparison-sec5-1440x900-dark.png
+dfd16cf4ee1b6672656cd18fac10f5779ad2e667c6f9bd84f1c32eccdb133fea  docs/qa/KAN-609/screenshots/05-docs-feature-comparison-sec5-768x1024-light.png
+02e2fd6943e30ba1d7ded4d076344f3d90295575c8174481d0e005bca2b2aae9  docs/qa/KAN-609/screenshots/06-docs-feature-comparison-sec5-390x844-light.png
