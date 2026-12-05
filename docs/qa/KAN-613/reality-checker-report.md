@@ -2,15 +2,15 @@
 
 ## Reality Check Validation
 
-- **Ticket Audited:** `KAN-613` (`Origin-Pinned WebSocket CSP, Fail-Closed Air-Gap Mode & Tablet Diagnostics Layout`), feature branch `feat/KAN-613` (`b4c9a5b3`), merged into `main` at `c8488094` + `fa6adbab`.
-- **Scope Verification:** 15 repository files (`deploy/caddy/Caddyfile`, `deploy/compose/docker-compose.yml`, `docker-compose.yml`, `kanban/api/v1/admin/diagnostics.py`, `kanban/ops/compose_export.py`, `kanban/security/__init__.py`, `kanban/security/headers.py`, `kanban/settings.py`, `kanban/standalone/compose_export.py`, `kanban/standalone/export_service.py`, `kanban/tests/api/test_admin_diagnostics.py`, `kanban/tests/ops/test_compose_export.py`, `kanban/tests/ops/test_ops_coverage.py`, `kanban/tests/security/test_headers.py`, `kanban/tests/standalone/test_compose_export.py`, `kanban/web/src/features/admin/AdminDiagnosticsStudio.css` - 16 total) plus QA proof artifacts under `docs/qa/KAN-613/`.
+- **Ticket Audited:** `KAN-613` (`Origin-Pinned WebSocket CSP, Fail-Closed Air-Gap Mode & Tablet Diagnostics Layout`), feature branch `feat/KAN-613` (`d07eb7bc`), merged into `main` at `bdd094c8`.
+- **Scope Verification:** 17 repository files (`deploy/caddy/Caddyfile`, `deploy/compose/docker-compose.yml`, `docker-compose.yml`, `kanban/api/v1/admin/diagnostics.py`, `kanban/ops/compose_export.py`, `kanban/security/__init__.py`, `kanban/security/headers.py`, `kanban/settings.py`, `kanban/standalone/compose_export.py`, `kanban/standalone/export_service.py`, `kanban/tests/api/test_admin_diagnostics.py`, `kanban/tests/ops/test_compose_export.py`, `kanban/tests/ops/test_ops_coverage.py`, `kanban/tests/security/test_headers.py`, `kanban/tests/standalone/test_compose_export.py`, `kanban/web/src/features/admin/AdminDiagnosticsStudio.css`, `tests/deploy/test_caddyfile.py`) plus QA proof artifacts under `docs/qa/KAN-613/`.
 - **Forensic Cross-Check Against Implementation & Proof Artifacts:**
   - Implemented `build_csp_policy(settings)` and `_normalize_csp_authority()` / `_normalize_csp_hostname()` in `kanban/security/headers.py` (precomputed `self._default_csp_bytes`, IDNA/Punycode + IPv6 normalization, full-string rejection of `;`, `"`, `'`, `*`, `@`, `?`, `#` and `path`/`params`/`query`/`fragment`, `ws://` only for explicit `http://`).
   - Wired `KB_PUBLIC_ORIGIN` into Compose topologies and Caddyfile (`wss://{$KB_DOMAIN:localhost}` / `wss://<domain>` + `manifest-src 'self';`), unified `KB_AIR_GAP_MODE` / `KANBAN_AIR_GAP_MODE` via `resolve_air_gap_mode` and `.strip()` env source detection, and fixed `768px-1024px` tablet table layout in `AdminDiagnosticsStudio.css`.
 
 ## Complete System Evidence
 
-- **Changed Files Manifest:** `docs/qa/KAN-613/changed-files-manifest.txt` (SHA-256 verified across all 16 touched repo files and all `docs/qa/KAN-613/` artifacts).
+- **Changed Files Manifest:** `docs/qa/KAN-613/changed-files-manifest.txt` (SHA-256 verified across all 17 touched repo files and all `docs/qa/KAN-613/` artifacts).
 - **Proof Logs:** `docs/qa/KAN-613/{git-diff.patch,unit-test-results.txt,build-check.txt,csp-and-diagnostics-sample.json,api-specialist-review.md,ui-specialist-review.md}`.
 - **Specialist Audits:**
   - `docs/qa/KAN-613/api-specialist-review.md` (`backend-architect`): `Verdict: APPROVED`
@@ -19,7 +19,7 @@
 
 ## Integration Testing Results
 
-- **Pytest (`docs/qa/KAN-613/unit-test-results.txt` + `main` verification):** `110 passed` (`headers.py` `95%`, `ops/compose_export.py` `98%`, `standalone/compose_export.py` `100%`), `41 passed` on targeted `test_headers.py` + `test_admin_diagnostics.py` on `main`.
+- **Pytest (`docs/qa/KAN-613/unit-test-results.txt` + `main` verification):** `117 passed` (`headers.py` `95%`, `ops/compose_export.py` `98%`, `standalone/compose_export.py` `100%`), including `tests/deploy/test_caddyfile.py` (`7 passed` on `main`) and `test_headers.py` + `test_admin_diagnostics.py` (`41 passed` on `main`).
 - **Vitest (`main` verification):** `AdminMobileLayout.test.tsx` (12) + `cssTokensAudit.test.ts` (8) = `20 passed`, plus `tsc -b --noEmit` and `eslint . --max-warnings 0` exit `0`.
 - **Static & Hygiene Gates (`main` `make check`):** `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check-migrations --static-only`: exit `0`.
 
