@@ -1,8 +1,8 @@
-kanban/importer/jira_importer.py
-kanban/tests/importer/test_jira_adf_markdown.py
-kanban/tests/importer/test_multi_source_importers.py
-docs/qa/KAN-610/adf-conversion-samples.json
-docs/qa/KAN-610/build-check.txt
-docs/qa/KAN-610/changed-files-manifest.txt
-docs/qa/KAN-610/git-diff.patch
-docs/qa/KAN-610/unit-test-results.txt
+e94ec30dc815d171c0a6af0379b687d3991d6ad9b3f86df43a1e16ccaefdbeb5  kanban/importer/jira_importer.py
+acf7a443f784afef43beede80b2bceddf1bf4faa82adb84bfcbafe72d9eb3993  kanban/tests/importer/test_jira_adf_markdown.py
+58cc47463a4663d8a89d9a2c479ecf1dcb8c5b411de7e25b3751ef5a0ccb6c85  kanban/tests/importer/test_multi_source_importers.py
+914f153a505eaaac7fb6ce1c1e9756a60e4e459026abe5b70b09b6a0ad31e8ee  docs/qa/KAN-610/adf-conversion-samples.json
+ad8baa97368edf3816edb3c2a55273a32f70180dad902980ae7a792aa78c67f6  docs/qa/KAN-610/build-check.txt
+942e3decdc580da14abd5706eabf29df39bd3176182b1aa2044adcb16035bdb9  docs/qa/KAN-610/git-diff.patch
+022b984b437e9f94bfcd58617a6e398f1852635b8d06b44c7056bbe00cfa0dfa  docs/qa/KAN-610/message-to-reality-checker.md
+6d0682afbfe92a54cbb54fe7f260a0a6bd4f7e48274d4a6796be7a0cafb39ad2  docs/qa/KAN-610/unit-test-results.txt
