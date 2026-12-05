@@ -353,12 +353,13 @@ async def test_mocked_upstream_responses() -> None:
 def test_schema_contracts_and_proof_definitions() -> None:
     """Verify COMPLETE_WORK_SCHEMA, TRANSITION_TICKET_SCHEMA, and UPDATE_TICKET_SCHEMA contracts."""
     expected_proof_keys = {"qa_dir", "artifacts", "reality_checker", "ci_run_url"}
+    expected_required_proof_keys = {"qa_dir", "artifacts", "ci_run_url"}
 
     # 1. Complete work schema
     assert COMPLETE_WORK_SCHEMA["properties"]["verification_proof"] == VERIFICATION_PROOF_SCHEMA
     cw_vp = COMPLETE_WORK_SCHEMA["properties"]["verification_proof"]
     assert set(cw_vp["properties"].keys()) == expected_proof_keys
-    assert set(cw_vp["required"]) == expected_proof_keys
+    assert set(cw_vp["required"]) == expected_required_proof_keys
     rc = cw_vp["properties"]["reality_checker"]
     assert set(rc["properties"].keys()) == {"verdict", "grade", "report_path"}
     assert set(rc["required"]) == {"verdict", "grade", "report_path"}
@@ -367,7 +368,7 @@ def test_schema_contracts_and_proof_definitions() -> None:
     assert TRANSITION_TICKET_SCHEMA["properties"]["verification_proof"] == VERIFICATION_PROOF_SCHEMA
     tt_vp = TRANSITION_TICKET_SCHEMA["properties"]["verification_proof"]
     assert set(tt_vp["properties"].keys()) == expected_proof_keys
-    assert set(tt_vp["required"]) == expected_proof_keys
+    assert set(tt_vp["required"]) == expected_required_proof_keys
 
     # 3. Update ticket schema documents if_match requirement with description_markdown
     if_match_desc = UPDATE_TICKET_SCHEMA["properties"]["if_match"]["description"]

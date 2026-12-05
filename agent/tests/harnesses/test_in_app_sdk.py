@@ -1243,3 +1243,79 @@ async def test_in_app_sdk_normalization_edge_cases_and_low_time_malformed_break(
     parsed = parse_verdict_output(out_bytes, ctx)
     assert parsed.verdict.decision == "reject"
     assert parsed.verdict.reason_markdown == "Low-time fallback."
+
+
+def _create_kan616_bare_repo(tmp_path: Path) -> tuple[Path, str]:
+    import subprocess
+
+    work = tmp_path / "work"
+    qa_dir = work / "docs" / "qa" / "KAN-616"
+    qa_dir.mkdir(parents=True)
+    (qa_dir / "unit-test-results.txt").write_text("100% pass\n", encoding="utf-8")
+    subprocess.run(["git", "init"], cwd=work, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.name", "Test"], cwd=work, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "t@example.com"], cwd=work, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "config", "commit.gpgsign", "false"], cwd=work, check=True, capture_output=True
+    )
+    subprocess.run(["git", "add", "."], cwd=work, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=work, check=True, capture_output=True)
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=work, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    bare_path = tmp_path / "repo.git"
+    subprocess.run(
+        ["git", "clone", "--bare", str(work), str(bare_path)],
+        check=True,
+        capture_output=True,
+    )
+    return bare_path, head_sha
+
+
+async def test_kan616_verify_repo_proof_decoupled_and_anti_anchoring_preamble(
+    tmp_path: Path,
+) -> None:
+    """KAN-616: _verify_repo_proof passes require_reality_checker_report=False and anti-anchors."""
+    from agent.harnesses.in_app_sdk import (
+        HARDENED_GATE_PREAMBLE,
+        _verify_repo_proof,
+        load_reality_checker_guidance,
+    )
+    from agent.tools.repo_tools import BareGitRepoToolkit
+
+    assert "unverified builder claims, never authoritative certification" in HARDENED_GATE_PREAMBLE
+    assert (
+        "unverified builder claims, never authoritative certification"
+        in load_reality_checker_guidance()
+    )
+
+    bare_path, head_sha = _create_kan616_bare_repo(tmp_path)
+    toolkit = BareGitRepoToolkit(bare_path, head_sha)
+
+    res_ok = await _verify_repo_proof(
+        toolkit,
+        {
+            "qa_dir": "docs/qa/KAN-616/",
+            "artifacts": ["docs/qa/KAN-616/unit-test-results.txt"],
+            "ci_run_url": "https://dash.hackedyour.info/runs/616",
+        },
+        expected_ticket_key="KAN-616",
+    )
+    assert res_ok.valid is True
+    assert res_ok.checked_paths == ["docs/qa/KAN-616/unit-test-results.txt"]
+
+    res_missing = await _verify_repo_proof(
+        toolkit,
+        {
+            "qa_dir": "docs/qa/KAN-616/",
+            "artifacts": ["docs/qa/KAN-616/missing-artifact.txt"],
+            "ci_run_url": "https://dash.hackedyour.info/runs/616",
+        },
+        expected_ticket_key="KAN-616",
+    )
+    assert res_missing.valid is False
+    assert "docs/qa/KAN-616/missing-artifact.txt" in res_missing.missing_paths

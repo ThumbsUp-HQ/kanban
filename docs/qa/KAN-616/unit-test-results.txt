@@ -1,0 +1,936 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan616-456030c7/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan616-456030c7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 47 items
+
+kanban/tests/issues/test_proof.py::test_proof_positive_validation PASSED [  2%]
+kanban/tests/issues/test_proof.py::test_proof_traversal_double_slash_rejected PASSED [  4%]
+kanban/tests/issues/test_proof.py::test_proof_directory_traversal_dot_dot_rejected PASSED [  6%]
+kanban/tests/issues/test_proof.py::test_proof_ticket_key_mismatch_detection PASSED [  8%]
+kanban/tests/issues/test_proof.py::test_reality_checker_grade_and_verdict_bounds PASSED [ 10%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_positive PASSED [ 12%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_out_of_order_headings PASSED [ 14%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_needs_work_when_ready_omitted PASSED [ 17%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_failed_marker PASSED [ 19%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_non_ready PASSED [ 21%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_grade_a_without_ready PASSED [ 23%]
+kanban/tests/issues/test_proof_validation.py::test_verification_proof_optional_reality_checker_and_anti_smuggling PASSED [ 25%]
+kanban/tests/issues/test_proof_validation.py::test_verify_committed_verification_proof_decoupled_and_strict PASSED [ 27%]
+kanban/tests/issues/test_workflow_complete_work.py::test_render_proof_table_pending_gate_and_dual_gate PASSED [ 29%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_standalone_agent_gated_allows_null_reality_checker PASSED [ 31%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_ungated_board_rejects_missing_reality_checker PASSED [ 34%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_rejects_smuggled_report_and_lone_surrogate PASSED [ 36%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_dual_gate_populated_reality_checker_backward_compatible PASSED [ 38%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_service_acquire_and_renew PASSED [ 40%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_service_heartbeat_and_release PASSED [ 42%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_expiry_sweeper_and_activity PASSED [ 44%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_api_workflow_lease_lifecycle PASSED [ 46%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_update_issue_row_version_cas_and_lease_check PASSED [ 48%]
+kanban/tests/issues/test_issue_workpad.py::test_workpad_service_crud_and_cas PASSED [ 51%]
+kanban/tests/issues/test_issue_workpad.py::test_workpad_service_surrogate_rejection_and_bounds PASSED [ 53%]
+kanban/tests/issues/test_issue_workpad.py::test_workpad_api_endpoints_and_silence PASSED [ 55%]
+kanban/tests/issues/test_issue_workpad.py::test_begin_work_with_use_workpad PASSED [ 57%]
+mcp/tests/agent/test_complete_work.py::test_mcp_verification_proof_schema_makes_reality_checker_optional PASSED [ 59%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_omitted_reality_checker_pending_gate PASSED [ 61%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_completed_without_gate_block PASSED [ 63%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_rejects_smuggled_reality_checker_report PASSED [ 65%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_dual_gate_backward_compatible PASSED [ 68%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_begin_work_argument_validation PASSED [ 70%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_transition_ticket_argument_validation PASSED [ 72%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_complete_work_argument_validation PASSED [ 74%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_tool_invocations_without_client PASSED [ 76%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_mocked_upstream_responses PASSED [ 78%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_schema_contracts_and_proof_definitions PASSED [ 80%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_help PASSED      [ 82%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_validation_errors PASSED [ 85%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_positive_execution PASSED [ 87%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_help_and_guards PASSED [ 89%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_positive_execution PASSED [ 91%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_dict_from_state_extraction PASSED [ 93%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_unknown_state_hints PASSED [ 95%]
+mcp/tests/agent/test_workflow_tools.py::test_complete_work_help_and_validations PASSED [ 97%]
+mcp/tests/agent/test_workflow_tools.py::test_complete_work_positive_execution PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                                                  Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------------------------------------
+kanban/__init__.py                                                        9      2      2      1    73%   12-14
+kanban/achievements/__init__.py                                           4      0      0      0   100%
+kanban/achievements/evaluator.py                                        424    256    170     23    35%   103-105, 123-127, 137-138, 147-148, 156-168, 177-206, 281, 326-328, 332, 346, 350, 361-387, 395, 404, 433-434, 438, 455-462, 470, 481, 485, 490-529, 546-568, 575-593, 610-625, 644-675, 693-718, 741, 743, 745, 751, 755, 768, 780->792, 789, 799, 841-843, 863-874, 896-906, 930-949, 964-965, 976-998, 1025, 1051-1056, 1060-1065, 1069, 1073-1074, 1083-1107, 1117-1163, 1172-1184, 1188-1195, 1199-1207, 1215-1224, 1238-1241
+kanban/achievements/rules.py                                            127     40     50     15    62%   398, 405-407, 412-414, 420, 422, 438-453, 490-494, 542, 555, 589, 600, 614, 626-635, 651, 664, 675, 691-702, 726
+kanban/achievements/schemas.py                                           57      0      0      0   100%
+kanban/admin/__init__.py                                                  0      0      0      0   100%
+kanban/admin/acl_service.py                                             105     79     34      0    19%   57-90, 99-107, 116-121, 136-142, 155-225, 244-296, 311-313
+kanban/admin/principal_service.py                                       429    386    160      0     7%   49-59, 64-70, 79-135, 144-222, 238-241, 246-260, 269-298, 302-316, 324-359, 380-405, 419-543, 564-605, 616-671, 693-749, 773-888, 899-969, 980-996, 1005-1025, 1039-1192, 1211-1271
+kanban/agents/__init__.py                                                 2      0      0      0   100%
+kanban/agents/cli_policy.py                                              78     55     28      0    22%   46-49, 68-93, 98-117, 132-146, 160-178
+kanban/agents/schemas.py                                                140     68     36      0    41%   51-58, 62-65, 74-86, 95-122, 128-155, 165-180, 201-204, 213-240, 250-264
+kanban/agents/service.py                                                145    110     34      0    20%   33-35, 44-46, 55-56, 78-90, 100-115, 126-138, 143-153, 169-245, 252-262, 269-270, 281-287, 298-329, 334-375
+kanban/ai_config/__init__.py                                              3      0      0      0   100%
+kanban/ai_config/net_guard.py                                           129    100     74      0    14%   96-98, 106, 111-121, 126-139, 144-151, 156-171, 178-188, 192-201, 208-220, 228-238, 254-275
+kanban/ai_config/service.py                                             456    394    160      0    10%   76-78, 90-91, 109, 113-138, 143-167, 178-202, 212-221, 241-254, 265-292, 306-320, 343-389, 407-477, 481, 485-487, 491-493, 503-510, 514, 538-577, 594-599, 612-679, 694-1046
+kanban/api/__init__.py                                                   12      5      2      0    50%   52-57
+kanban/api/deps.py                                                      150     59     50     17    54%   59, 61, 67, 73-74, 78-82, 88, 90, 92, 109-110, 126, 145, 156, 159, 167, 179-216, 230-231, 236-256, 262, 270->275, 299-302
+kanban/api/internal/__init__.py                                           1      0      0      0   100%
+kanban/api/internal/mcp_ephemeral.py                                     50     14      2      0    69%   67-68, 77-78, 87-90, 106-118, 138-140
+kanban/api/internal/mcp_introspect.py                                    74     25     10      0    58%   73-74, 83-90, 110-146
+kanban/api/middleware/__init__.py                                         4      0      0      0   100%
+kanban/api/middleware/json_limits.py                                    218     74     98     18    66%   47, 73, 86, 99, 124, 126, 152, 167-168, 173-174, 177->184, 180-183, 199-210, 241-242, 256-257, 260-265, 275-284, 288-290, 300-301, 306-309, 317-327, 331-335, 339-342, 345-348, 352-356, 372
+kanban/api/middleware/script_depth.py                                    47     26     20      4    40%   42-43, 49-53, 55->58, 64-99
+kanban/api/problems.py                                                  179     71     44     10    55%   145, 151-161, 273-274, 306, 320, 322, 326-332, 338, 352, 354-355, 384-385, 423, 437-470, 483-544, 557-582
+kanban/api/request_id.py                                                116     37     44     14    63%   22->exit, 28-30, 44-45, 51, 54, 60-61, 66, 71, 80-81, 95-97, 100, 104, 107, 117-119, 122->125, 133-135, 153-154, 159-165, 172, 186-189
+kanban/api/sse.py                                                        83     68     30      0    13%   47-73, 78-222
+kanban/api/timing.py                                                     28      5      4      0    78%   67-71
+kanban/api/v1/__init__.py                                               165      0      0      0   100%
+kanban/api/v1/achievements.py                                           234    147     60      0    30%   127-130, 134-137, 141-144, 148-152, 157-179, 184-195, 204-216, 226-272, 293-297, 317-344, 361-446
+kanban/api/v1/activity.py                                                19      4      0      0    79%   52-53, 87-88
+kanban/api/v1/admin/__init__.py                                           4      0      0      0   100%
+kanban/api/v1/admin/acl.py                                               35      3      0      0    91%   86, 108, 129
+kanban/api/v1/admin/ai_providers.py                                     501    416     88      0    14%   57-87, 92-93, 110-118, 133-170, 192-200, 214-272, 287-298, 313-324, 340-362, 378-400, 414-421, 438-492, 508-572, 587-611, 626-651, 666-680, 704-754, 779-791, 809-818, 836-891, 906-966, 982-994, 1010-1022, 1038-1053, 1078-1125, 1145-1148, 1163-1171, 1188-1253, 1269-1295, 1318-1343, 1360-1383, 1400-1423
+kanban/api/v1/admin/ai_schemas.py                                       143     34     20      0    67%   22-45, 118-121, 126, 160-163, 168, 231-234, 239, 257-260, 265
+kanban/api/v1/admin/audit_shred.py                                       54      4      0      0    93%   102-110, 135-142
+kanban/api/v1/admin/auth_cards.py                                        87     44      6      0    46%   43-52, 67-81, 89, 109-110, 124, 138-149, 174, 195-203, 218, 241-249, 265, 285-286, 304, 324-333
+kanban/api/v1/admin/default_workflow_hooks.py                           465    343    192      0    19%   85-89, 95-99, 105-110, 137-143, 149-155, 161-166, 196-203, 212-214, 238-254, 264-273, 291-328, 359-380, 398-615, 633-911, 925-957, 968-982, 997-1027, 1043-1047, 1063-1068, 1083-1088
+kanban/api/v1/admin/destructive.py                                      133     55     26      0    49%   142-149, 175-185, 208-215, 256-355, 371-382
+kanban/api/v1/admin/diagnostics.py                                      538    298     64      0    40%   366-375, 380-418, 423-465, 479-514, 519-540, 547-725, 745-1232, 1266-1312
+kanban/api/v1/admin/exports.py                                           40     21      6      0    41%   62-107
+kanban/api/v1/admin/imports.py                                          163    115     40      0    24%   66-99, 108-147, 175-229, 263-291, 310-340, 354-384, 398-428
+kanban/api/v1/admin/link_auditor.py                                      32     11      2      0    62%   40-49, 62-63, 95-96, 118-119
+kanban/api/v1/admin/mcp_keys.py                                         201    101     58      0    39%   62-69, 145-210, 250-256, 263-268, 283-344, 385-421
+kanban/api/v1/admin/principals.py                                       185     92     38      0    42%   132-144, 161-164, 183-227, 246, 264-272, 293, 312, 330, 350, 369-378, 399-408, 453-460, 466-481, 501-519, 549-571, 598-660, 677-694
+kanban/api/v1/admin/project_blueprint.py                                 43      5      0      0    88%   83, 97-98, 116-117
+kanban/api/v1/admin/rbac.py                                             201    127     62      0    28%   120-121, 125-132, 136-141, 155-201, 221-290, 320-359, 387-421, 434-451, 465-538, 555-620
+kanban/api/v1/admin/system_settings.py                                   35     10      4      0    64%   56-57, 75-82
+kanban/api/v1/admin/webhooks.py                                         164     87     28      0    40%   42-54, 127-152, 171-180, 209-235, 260-269, 295-329, 354-365, 380-400
+kanban/api/v1/admin/workload_identities.py                              154     64     18      0    52%   56-60, 66-72, 98-104, 110-118, 147, 180-188, 203-223, 236-240, 254-265, 278-285
+kanban/api/v1/admin/workspace_settings.py                               222    147     78      0    25%   99-108, 126-162, 170-177, 216-219, 233-578
+kanban/api/v1/agent_definitions.py                                      199    123     42      0    32%   62-68, 86-103, 112-131, 139-161, 170-195, 204-222, 227-231, 240-265, 282-285, 300, 316-317, 332-335, 349-352, 369-370, 386, 401-404, 412, 423-425, 433-435, 452-453
+kanban/api/v1/archive.py                                                  3      3      0      0     0%   3-7
+kanban/api/v1/assignees.py                                               28     10      0      0    64%   41-44, 59-62, 85-86
+kanban/api/v1/attachments.py                                            235    189     84      0    14%   51-52, 57-92, 100-127, 135-154, 162-177, 182-203, 212-232, 248-324, 346-364, 379-387, 402-410, 431-469, 491-555
+kanban/api/v1/auth_cards_public.py                                       58     36     12      0    31%   41-52, 69-70, 89-144
+kanban/api/v1/auth_identities.py                                        120     86     34      0    22%   39-79, 87-151, 176-192, 202-229, 239-262, 272-288
+kanban/api/v1/auth_ldap.py                                                3      0      0      0   100%
+kanban/api/v1/auth_local.py                                              73     52     22      0    22%   43-73, 79-149
+kanban/api/v1/auth_mcp_keys.py                                          143     55     30      0    51%   128-197, 232-238, 245-250, 263-282, 321-330
+kanban/api/v1/auth_mfa.py                                               245    188     66      0    18%   71-100, 105-122, 127-136, 145-195, 214-283, 296, 308-328, 347-394, 406-410, 423-450, 459-477, 487-559, 575-603
+kanban/api/v1/auth_oidc.py                                               85     58     18      0    26%   45-47, 52-63, 68-85, 102-144, 159-205
+kanban/api/v1/auth_session.py                                           168     97     58      7    35%   63-92, 105-107, 111->exit, 115->exit, 132->138, 135->138, 150-151, 156-188, 240, 263-294, 303-317, 326, 339, 352, 369, 382-433
+kanban/api/v1/auth_setup.py                                              84     37      6      0    52%   110-114, 120-124, 128-131, 135-139, 143, 152-159, 173-229
+kanban/api/v1/auth_webauthn.py                                          347    272     98      0    17%   86-101, 106-115, 120-126, 135-150, 160-180, 188-256, 263-264, 271-318, 332-389, 405-494, 517-546, 563-636, 653-672, 678-754, 776-793, 821-856, 886-922
+kanban/api/v1/comments.py                                                59     27      2      0    52%   39-40, 83-100, 117-127, 141-147, 162-170, 185-192
+kanban/api/v1/custom_field_approvals.py                                  24      6      0      0    75%   41-42, 57-58, 72-73
+kanban/api/v1/custom_field_execution.py                                 121     80     26      0    28%   57, 76-91, 107-108, 129-138, 160-202, 221-280, 303-353
+kanban/api/v1/custom_fields.py                                           30     11      0      0    63%   38-39, 57-62, 79-80, 97-99
+kanban/api/v1/cycles.py                                                  66     29      0      0    56%   49-50, 67-70, 84-85, 100-101, 115-116, 130-131, 146-147, 162-163, 177-179, 193-195, 210-212, 226-227
+kanban/api/v1/deps.py                                                     3      3      0      0     0%   5-9
+kanban/api/v1/docs.py                                                   109     60      6      0    43%   47, 58-61, 71-72, 85-86, 102-106, 120-126, 143-146, 163-167, 179-184, 198-200, 210-211, 234-236, 251-252, 268-269, 280, 292-297, 311-313, 323-324
+kanban/api/v1/flow_metrics.py                                            21      5      0      0    76%   85-90
+kanban/api/v1/health.py                                                   9      2      0      0    78%   13, 19
+kanban/api/v1/issue_archive.py                                           30     10      0      0    67%   48-51, 66-77
+kanban/api/v1/issue_copy.py                                              18      5      0      0    72%   35-39
+kanban/api/v1/issue_csv.py                                              241    189     92      0    16%   102-151, 167-191, 211-235, 259-282, 296-426, 441-491, 510-576, 599-698
+kanban/api/v1/issue_delete.py                                            41     17      0      0    59%   40-44, 77-80, 96-97, 115-116, 130-133
+kanban/api/v1/issue_move.py                                              19      5      0      0    74%   39-43
+kanban/api/v1/issue_provenance.py                                        19      5      0      0    74%   37-41
+kanban/api/v1/issue_trees.py                                             18      5      0      0    72%   37-41
+kanban/api/v1/issue_workflow.py                                         195     33     28     10    78%   94-111, 190-191, 208->211, 265->273, 267-270, 276-284, 291->294, 344->352, 346-349, 370->373, 468-482
+kanban/api/v1/issue_workpad.py                                           43      0      4      1    98%   45->47
+kanban/api/v1/issues.py                                                  98     45     38      9    46%   47->50, 67, 73, 75, 77, 79, 86-96, 99-118, 142, 171-203, 252-260
+kanban/api/v1/links.py                                                   54     29     12      0    38%   50-59, 75-80, 95-100, 119-121, 136-145
+kanban/api/v1/mcp_keys.py                                               210    131     80      0    27%   69-76, 119-125, 132-137, 166-280, 322-399, 447-501
+kanban/api/v1/media_proxy.py                                             40     23     12      0    33%   30-33, 66-124
+kanban/api/v1/modules.py                                                 50     22      0      0    56%   40-41, 58-61, 75-76, 91-92, 106-108, 123-125, 140-142, 157-159
+kanban/api/v1/notifications.py                                           25      7      0      0    72%   42, 56-58, 72-74
+kanban/api/v1/oauth.py                                                  953    786    286      0    13%   81-84, 120-132, 140-158, 163-175, 346-349, 399-400, 417-563, 575-594, 608-609, 626-685, 700-706, 726-913, 939-1142, 1154-1703, 1715-1759, 1777-1788, 1814-1830, 1845-1862, 1883-2005, 2013-2052, 2095-2145, 2165-2191, 2227-2251, 2260-2272, 2282-2290, 2309-2360, 2421-2423, 2450-2463
+kanban/api/v1/objects_access.py                                         107     72     38      0    24%   36-40, 59-174, 211-234, 252-274, 290-316
+kanban/api/v1/project_config.py                                          74     34      0      0    54%   48-49, 63-66, 81-82, 97-98, 112-113, 136-137, 154-157, 174-175, 190-191, 206-207, 219-222, 234-235, 250-251, 266-267
+kanban/api/v1/projects.py                                               111     67      2      0    39%   52-55, 69, 84, 93-95, 106-109, 124-127, 139-140, 156-159, 174-177, 182-183, 201-234, 251-271, 286-299
+kanban/api/v1/remote_runners.py                                         303    220     70      0    22%   142-171, 192-203, 232-249, 270-344, 356-397, 402-403, 412-431, 439-615
+kanban/api/v1/repo_bindings.py                                          186    118     38      0    30%   72-75, 81-87, 111-124, 129-134, 139-140, 150-166, 180-194, 228-323, 351-391, 419-454
+kanban/api/v1/reports.py                                                291    238     88      0    14%   65-87, 101-121, 136-203, 213-218, 232-252, 268-329, 344-359, 375-437, 452-455, 471-524, 539-565, 580-624, 642-714, 728-803
+kanban/api/v1/resolve.py                                                 31      9      2      0    67%   69-88
+kanban/api/v1/router.py                                                   7      7      0      0     0%   5-15
+kanban/api/v1/schemas/__init__.py                                         0      0      0      0   100%
+kanban/api/v1/schemas/activity.py                                        75     16     10      0    69%   129-136, 143-150
+kanban/api/v1/schemas/assignees.py                                       45      5      2      0    85%   29-38
+kanban/api/v1/schemas/attachments.py                                     24      0      0      0   100%
+kanban/api/v1/schemas/comments.py                                        55      0      0      0   100%
+kanban/api/v1/schemas/custom_fields.py                                  162     10      6      0    90%   216-219, 223-228
+kanban/api/v1/schemas/cycles.py                                          76     12      6      0    78%   30-34, 50-56
+kanban/api/v1/schemas/docs.py                                           103      0      0      0   100%
+kanban/api/v1/schemas/features.py                                        81      8      4      0    86%   137-140, 188-191
+kanban/api/v1/schemas/flow_metrics.py                                   103      0      0      0   100%
+kanban/api/v1/schemas/issue_copy.py                                      23      0      0      0   100%
+kanban/api/v1/schemas/issue_delete.py                                    52      0      0      0   100%
+kanban/api/v1/schemas/issue_move.py                                      28      0      0      0   100%
+kanban/api/v1/schemas/issue_provenance.py                                24      0      0      0   100%
+kanban/api/v1/schemas/issue_trees.py                                     37      0      0      0   100%
+kanban/api/v1/schemas/issues.py                                         178     44     30      1    65%   152-160, 165-173, 217-225, 230-238, 349->352, 359-366
+kanban/api/v1/schemas/link_auditor.py                                    44      0      0      0   100%
+kanban/api/v1/schemas/links.py                                           45      0      0      0   100%
+kanban/api/v1/schemas/modules.py                                         94     30     20      0    56%   49-57, 62-69, 73-80, 98-108, 113-122, 151-164
+kanban/api/v1/schemas/notifications.py                                   73     22     18      0    56%   55-81, 96-120
+kanban/api/v1/schemas/project_config.py                                 152     18     12      0    82%   52-61, 81-90, 126-128, 146-148
+kanban/api/v1/schemas/projects.py                                       106      4      2      0    94%   131-134
+kanban/api/v1/schemas/reports.py                                         64      0      0      0   100%
+kanban/api/v1/schemas/search.py                                          87      1      0      0    99%   113
+kanban/api/v1/schemas/stickies.py                                        71      0      0      0   100%
+kanban/api/v1/schemas/views.py                                          257     72     50      0    60%   36-45, 95-132, 173-180, 186-201, 215-222, 273-281, 315-325, 416-425, 444-449
+kanban/api/v1/search.py                                                  28     11      2      0    57%   54-56, 76-81, 99-100
+kanban/api/v1/sparkle.py                                                 12     12      4      0     0%   5-21
+kanban/api/v1/stickies.py                                                62     32      2      0    47%   46, 69-73, 92, 113-117, 138-141, 158-159, 175-178, 196-200, 217-221
+kanban/api/v1/sticky_promo_ai.py                                         79     53     16      0    27%   35-45, 56-57, 65-85, 107-190
+kanban/api/v1/subscriptions.py                                           27      8      0      0    70%   39, 55-56, 72-73, 87-89
+kanban/api/v1/system.py                                                 130     22      4      0    81%   311-312, 332-342, 383-393, 408, 419, 433-434
+kanban/api/v1/system_status.py                                          406    298    112      0    21%   166-178, 195-247, 280, 294, 315-383, 401-402, 419-420, 433-454, 465, 477-548, 566-582, 602-709, 721-949
+kanban/api/v1/telemetry_metrics.py                                      104     74     36      0    21%   53-54, 58-62, 66-69, 78-105, 113-155, 163-177, 185-210, 217-236, 243-248, 256-265, 283-299
+kanban/api/v1/transitions.py                                             98     48     16      0    44%   82-90, 110-163, 184-188, 207-210, 225-228
+kanban/api/v1/trash.py                                                    2      2      0      0     0%   3-11
+kanban/api/v1/user_settings.py                                          572    439    162      0    18%   114-122, 127-131, 139-385, 418-468, 473-493, 502-525, 541-632, 641-664, 674-735, 749-883, 898-921, 986-989, 994-1016, 1021-1050, 1055-1061, 1065-1067, 1113-1155, 1170-1209, 1221-1223, 1234-1238, 1256-1406
+kanban/api/v1/views.py                                                   47     18      0      0    62%   42-43, 59-60, 74-76, 91-92, 107-109, 125-126, 147-148, 169-170
+kanban/api/v1/webhooks_scm.py                                           290    247    100      0    11%   48-60, 65-81, 86-93, 103-156, 166-175, 184-227, 232-263, 268-279, 296-321, 326-335, 352-356, 365-442, 453-492, 501-540, 545-561, 579-681
+kanban/api/v1/workflow_hooks.py                                          77     44      2      0    42%   47-48, 64-67, 82-85, 102-105, 122-125, 142-145, 160-163, 178-179, 193-206, 223-235
+kanban/api/v1/workspaces.py                                             422    306    140      0    21%   136-140, 146-150, 173, 181-186, 191-199, 209-211, 235-245, 250-251, 267-304, 313-339, 358-404, 422-459, 474-548, 562-566, 609-696, 725-737, 752-769, 784-801, 815-845, 860-975, 984-1010, 1020-1050, 1068-1114, 1143-1170, 1194-1211
+kanban/api/ws.py                                                        166    128     50      0    18%   93-98, 107-136, 147-173, 178-344
+kanban/api_docs.py                                                      165    147     50      0     8%   467-475, 480-501, 506-525, 530-563, 568-607, 612-685, 690-773, 778-811, 816-898, 903-907, 912-916
+kanban/app.py                                                           414    215     74      4    42%   101, 106, 114, 122, 130, 139-171, 176-214, 223-238, 245-280, 285-298, 302-321, 330-339, 345-351, 357-396, 412-413, 440-445, 459->477, 473-475, 485-496, 510-512, 515, 528->exit, 532-533, 547->550, 582-599, 629-630, 655-656, 672, 677, 693-696, 701
+kanban/attachments/__init__.py                                            6      0      0      0   100%
+kanban/attachments/pdf.py                                               347    291    134      1    12%   94-97, 103-123, 128-148, 156-183, 194-217, 222-238, 251-290, 295-336, 341-363, 368-380, 385-404, 409-421, 426-455, 461-475, 480-520, 525-531, 541-545, 550-584, 593-655, 666-697, 707
+kanban/attachments/raster.py                                            218    168     72      0    17%   72-78, 83-129, 141-151, 168-228, 244-277, 292-332, 340-341, 356-410, 424-483, 498, 514-515, 527-529, 545-546
+kanban/attachments/service.py                                            48     33      4      0    29%   38-39, 54-128, 146-150, 158
+kanban/attachments/signing.py                                            34     24      2      0    28%   20, 31-42, 57-73
+kanban/attachments/sniff.py                                             121     97     62      0    13%   67-76, 81-90, 95-120, 125-132, 137-139, 148-158, 180-244, 249-253, 261-273
+kanban/attachments/storage.py                                            58     45     12      0    19%   25-36, 45-69, 73-82, 86-90, 94-97
+kanban/auth/__init__.py                                                   2      0      0      0   100%
+kanban/auth/cards/__init__.py                                             6      0      0      0   100%
+kanban/auth/cards/handshake.py                                           94     77     28      0    14%   49-190
+kanban/auth/cards/lockout.py                                            139    114     68      0    12%   50-64, 68, 80-83, 88-117, 125-127, 135-144, 149-151, 156-159, 172-316
+kanban/auth/cards/repository.py                                          58     42     12      0    23%   25-26, 52-58, 73-78, 102-132, 137-142, 147-150, 161-171, 180-201
+kanban/auth/cards/schemas.py                                            100      4      2      0    94%   100-103
+kanban/auth/cards/service.py                                            328    296    126      0     7%   47-52, 66-68, 72-73, 81-89, 97-110, 120-280, 290-467, 477-527, 537-619, 628-663, 671-725, 740-770
+kanban/auth/identity.py                                                  36     12      6      0    57%   36-45, 81-82
+kanban/auth/identity_service.py                                         339    300    130      0     8%   46-94, 103-120, 141-148, 155-201, 210-212, 221-288, 301-315, 324-415, 427-440, 453-562, 576-675, 689-762, 778-866, 874-883, 904-936
+kanban/auth/ldap/__init__.py                                              8      0      0      0   100%
+kanban/auth/ldap/asn1_ber.py                                            214    125     34      0    36%   324-332, 337, 342-356, 361-376, 381-397, 402-412, 417-429, 441-469, 474-481, 486-503, 514-541
+kanban/auth/ldap/client.py                                              233    188     60      0    15%   77-78, 82-83, 100-107, 112, 117, 122, 126-127, 131-142, 146-168, 172-190, 194-246, 250-263, 267-299, 310-363, 367-374, 378-387, 391-392, 401-402
+kanban/auth/ldap/config.py                                              177    119     68      0    24%   26-27, 57-81, 87-115, 121-137, 143-155, 161-169, 175-191, 197-214, 219-227
+kanban/auth/ldap/escape.py                                              249    206    130      0    11%   89-111, 120-132, 137-161, 166-193, 198-216, 221-229, 237-261, 269-286, 291-303, 308-329, 334-353, 362-377
+kanban/auth/ldap/group_sync.py                                            2      2      0      0     0%   5-7
+kanban/auth/ldap/protocol.py                                              3      3      0      0     0%   5-56
+kanban/auth/ldap/router.py                                              166    119     42      0    23%   73-79, 84-104, 113, 129-236, 248, 260, 270-367
+kanban/auth/ldap/service.py                                             147    123     48      0    12%   47, 57-63, 76-78, 95-339
+kanban/auth/ldap/sync.py                                                 74     65     32      0     8%   32-55, 78-184
+kanban/auth/local/__init__.py                                             3      0      0      0   100%
+kanban/auth/local/hashing.py                                             96     54      8      0    40%   79-90, 95-105, 110-112, 121-136, 141-150, 155-157, 167, 181-199, 210, 224
+kanban/auth/local/service.py                                            100     77     18      0    19%   59-65, 69-71, 75-98, 102-106, 115-121, 135-250
+kanban/auth/mfa/__init__.py                                               5      0      0      0   100%
+kanban/auth/mfa/policy.py                                               162    137     78      0    10%   36-60, 81-219, 247-382, 387-390, 398-414
+kanban/auth/mfa/recovery.py                                              50     30      6      0    36%   44-48, 53-56, 64-74, 82, 90-97, 109-118
+kanban/auth/mfa/totp.py                                                 100     74     20      0    22%   59-64, 79-92, 100, 108-117, 128-153, 163-201, 211-249, 257-261
+kanban/auth/mfa/webauthn.py                                             242    194     64      0    16%   71-143, 148-153, 158-171, 190-195, 208-261, 274-377, 399-431, 446-482, 490-513, 528-645, 649-667, 676-691, 702-728, 740-773, 781-785, 812-853
+kanban/auth/oidc/__init__.py                                              7      0      0      0   100%
+kanban/auth/oidc/config.py                                              106     69     42      0    25%   19-58, 65, 104-125, 138-139, 144-166
+kanban/auth/oidc/discovery.py                                           138     95     40      0    24%   44-46, 66-115, 144-146, 150, 162-185, 194-251
+kanban/auth/oidc/flow.py                                                368    314    126      0    11%   69-89, 96, 106, 114, 119, 136-142, 158-163, 170, 175, 180, 185, 190, 194-211, 225-342, 358-875
+kanban/auth/oidc/google_json.py                                         114     75     40      0    25%   68-89, 93-118, 122-140, 144-184, 188-217, 226-252
+kanban/auth/oidc/tokens.py                                              107     91     42      0    11%   35-68, 92-312
+kanban/auth/oidc/workload.py                                            140    140     50      0     0%   5-244
+kanban/auth/sessions/__init__.py                                          5      0      0      0   100%
+kanban/auth/sessions/cookies.py                                         150     97     64     11    32%   45, 50, 55-65, 77-105, 125, 130, 132, 136, 138, 141-143, 156-181, 192-216, 222, 224->233, 227, 230, 232, 246-274, 279, 284
+kanban/auth/sessions/csrf.py                                            242     95     98     26    53%   96, 100, 109-110, 113, 129, 145, 150, 156->161, 159-160, 168-174, 181-184, 192-197, 204-216, 221-246, 264-265, 282, 285, 292, 299, 303, 310->317, 312->317, 315, 317->323, 320, 331, 334, 338-350, 358, 375, 384, 390, 396-400, 413-456
+kanban/auth/sessions/resolver.py                                        111     93     38      0    12%   44-45, 49-137, 141-225, 233-246
+kanban/auth/sessions/service.py                                         180    121     30      0    28%   64-78, 83-101, 138-139, 144, 149, 166-229, 253-286, 304-306, 322-417, 443-460, 468-470, 476-485, 489-491
+kanban/auth/setup.py                                                    128     93     20      0    24%   48-50, 55-56, 70-72, 75-78, 82-83, 92-127, 135-179, 196-313, 329-330
+kanban/cli/__init__.py                                                    1      1      0      0     0%   3
+kanban/cli/auth.py                                                       91     91     22      0     0%   5-211
+kanban/cli/ctl.py                                                        42     42      6      0     0%   7-76
+kanban/cli/db.py                                                         41     41      4      0     0%   8-146
+kanban/cli/export.py                                                     67     67      6      0     0%   6-156
+kanban/cli/import_plane.py                                              323    323     78      0     0%   6-709
+kanban/cli/jobs.py                                                      138    138     28      0     0%   3-235
+kanban/cli/ops.py                                                       185    185     44      0     0%   7-365
+kanban/cli/verify_cutover.py                                             97     97     26      0     0%   6-214
+kanban/content/__init__.py                                                8      0      0      0   100%
+kanban/content/hidden_dom.py                                            250    199    122      0    14%   100-108, 113-116, 121-124, 129-133, 138-142, 147-171, 186-192, 200-204, 208-214, 218-226, 230-234, 238-242, 246, 251-259, 264-280, 285-309, 314-331, 338-344, 351-360, 367-382, 394-406, 415-434, 439-455, 471-485
+kanban/content/html_to_gfm.py                                           364    240    176     17    29%   88-92, 97-105, 110, 125, 136, 140, 150, 153, 162-164, 177->172, 179, 190, 201-203, 208-210, 219-220, 237, 239-245, 248-249, 278-290, 293-294, 308-311, 321-323, 327-331, 335-339, 343-345, 350-352, 357-362, 367-375, 380-383, 388-429, 436-457, 462-479, 484-498, 503-515, 520-528, 533-535, 540-545, 550-561, 566-577, 582-589
+kanban/content/icon_validator.py                                        202    151    104      0    17%   103, 112, 117-123, 127-131, 135-140, 145-159, 163-180, 185-215, 224-244, 248, 258-273, 278-284, 289-298, 303-320, 330-358
+kanban/content/normalize.py                                             376    182    146     18    46%   125-128, 138-140, 144-148, 152-156, 160-162, 167-169, 174-187, 197-220, 236->238, 256-266, 268->252, 286-290, 311-321, 326-331, 336-347, 359-388, 417->419, 437-442, 461-468, 489-507, 522-526, 529-530, 533-535, 538-541, 563-565, 568, 603-604, 629-632, 635, 665, 668-669
+kanban/content/svg_dag.py                                               121     95     52      0    15%   52-54, 65-68, 73-75, 80-83, 88-101, 106-128, 137-160, 169-196, 220-236
+kanban/content/svg_sanitizer.py                                         264    203    106      0    16%   235-237, 242-245, 250, 258-264, 269-292, 297-335, 344-351, 356-387, 392-408, 415-431, 436-454, 459-483, 488-516, 521-532, 552-570, 598-599
+kanban/content/unicode_guard.py                                          58     13     16      6    74%   41-43, 49, 62, 86-87, 91-92, 104-105, 107-108
+kanban/csv/__init__.py                                                    3      0      0      0   100%
+kanban/csv/aes_zip.py                                                   219    185     72      0    12%   79-83, 90-101, 106-118, 123-235, 242-426
+kanban/csv/issue_csv.py                                                 207    162     56      0    17%   98-102, 107-112, 117-119, 128-192, 197-222, 227-247, 259-511
+kanban/custom_fields/__init__.py                                          3      0      0      0   100%
+kanban/custom_fields/approvals.py                                       202    160     72      0    15%   58-59, 64-76, 81, 94-104, 116-122, 131-168, 177-179, 212-292, 305-489, 499-514, 523-539, 549-575, 584-592
+kanban/custom_fields/builtin_wasm.py                                     89     70     32      0    16%   46-53, 67-81, 94-107, 116-122, 137-161, 191-242
+kanban/custom_fields/executor.py                                        565    519    262      0     6%   85-101, 109-167, 172-180, 185-357, 366-480, 504-515, 520-529, 543-545, 561-813, 844-1015, 1025-1137
+kanban/custom_fields/manifest.py                                         43     34     20      0    14%   18-48, 76-94
+kanban/custom_fields/output_formats.py                                  539    367    192      0    24%   100-111, 116-120, 158-161, 177-185, 255-272, 276-282, 300-311, 342-345, 349-356, 370, 385, 400-406, 410-413, 444-451, 458-468, 473, 477-485, 490-503, 507-521, 525-535, 539-566, 570-582, 586-605, 609-615, 619-625, 629-644, 664-668, 677-691, 695-704, 708-734, 738-755, 759-769, 773-796, 800-817, 821-824, 844-849
+kanban/custom_fields/service.py                                         239    195     82      0    14%   57-66, 76-79, 92-110, 119-143, 147-150, 169-174, 184-193, 210-221, 260-276, 286-385, 399-498, 507-582, 597-669, 680-693, 712-722
+kanban/custom_fields/values_service.py                                  199    138     74      7    25%   44-48, 52-55, 74-124, 132-147, 176-198, 216-225, 242-291, 307-357, 368-401, 412-429, 444-446, 477-485, 506, 519, 532-570, 579-614, 624, 647
+kanban/exporter/__init__.py                                               2      0      0      0   100%
+kanban/exporter/portable_bundle.py                                      206    183     34      0    10%   61-80, 85-88, 101-107, 112-613, 617-621
+kanban/importer/__init__.py                                               5      0      0      0   100%
+kanban/importer/cutover_verifier.py                                     323    287    108      0     8%   40-57, 105-354, 362-409, 422-457, 471-557, 567-592, 601-643, 651-659, 670-732, 742-812, 831-870, 879-883
+kanban/importer/github_importer.py                                      343    305    146      0     8%   61-71, 76-77, 97-99, 110-129, 138-765, 789-818, 833-838
+kanban/importer/jira_importer.py                                        592    529    276      0     7%   84-88, 93-96, 101-105, 110-121, 126, 131-157, 162-179, 184-189, 198-244, 249-408, 413-414, 419-428, 433-444, 449-459, 464-465, 485-487, 498-517, 526-1079, 1103-1132, 1147-1152
+kanban/importer/linear_importer.py                                      355    313    148      0     8%   60-70, 75-76, 81-106, 111-122, 142-146, 157-176, 185-741, 765-794, 809-814
+kanban/importer/plane_client.py                                         299    160     58      0    39%   199-205, 214-221, 231-272, 286-288, 291-296, 301-313, 316-326, 330-338, 353-368, 383-391, 403-461, 465-468, 476-509
+kanban/importer/plane_db_exporter.py                                    420    420    130      0     0%   6-924
+kanban/importer/plane_importer.py                                       551    522    192      0     4%   76-84, 89-96, 114-136, 145-154, 161-1344
+kanban/importer/plane_mapper.py                                         144    109     62      0    17%   68-70, 75-81, 86-89, 92-108, 121-122, 128-153, 166-212, 224-260, 273-290
+kanban/issues/__init__.py                                                 4      0      0      0   100%
+kanban/issues/lease_service.py                                           81      2     24      3    95%   151, 239, 249->exit
+kanban/issues/lease_sweeper.py                                           48     14      8      1    66%   64, 91-92, 101-116
+kanban/issues/proof.py                                                  275     67    114     24    74%   84-85, 87-88, 92-93, 95-96, 98-99, 112-124, 157-158, 202-203, 207-208, 211-212, 251-252, 258-259, 284-289, 293-300, 308-314, 317, 322->328, 331->335, 335->337, 340->279, 344-345, 351-352, 418-420, 432->438, 435-436, 444, 463-465, 467-468, 475-477
+kanban/issues/serializers.py                                             68     35     18      2    41%   29-47, 84-120, 152-159
+kanban/issues/tree_service.py                                           348    312    154      0     7%   63, 68-70, 75-95, 100-131, 136-137, 147-165, 181-237, 242-248, 257-276, 292-964
+kanban/issues/workflow_service.py                                       353    100    142     43    65%   117, 134, 137, 139->138, 141-144, 184-199, 216-224, 273->276, 286, 299, 307, 317, 336->354, 354->379, 368-369, 389, 398, 410, 411->429, 437-458, 485, 490, 498, 520, 528, 552-573, 586, 594-595, 613, 677-685, 705-728, 732-733, 759, 767, 777, 787, 791, 799, 810-824, 844-855, 868, 909, 922-923, 955->1001, 979, 980->1001, 1004-1005
+kanban/issues/workpad_service.py                                         60      5     14      2    91%   44-48, 120-121, 161
+kanban/jobs/__init__.py                                                  85     47     18      0    37%   63, 67, 93-95, 99-107, 111-119, 123-127, 143, 147-157, 163-176
+kanban/jobs/auto_archive.py                                             106     78     28      0    21%   43, 54-62, 79-200, 211-238, 256-310, 324-330
+kanban/jobs/board_rebalance.py                                           41     41     14      0     0%   3-134
+kanban/jobs/scheduled_backup.py                                         174    137     54      0    16%   56, 61, 72-85, 90-99, 104-119, 130-167, 172-190, 198-212, 225-294, 299-315
+kanban/jobs/trash_purge.py                                              256    228     94      0     8%   63, 75-83, 98-462, 478-499, 525-611, 622-628
+kanban/logging.py                                                       311    119    138     26    54%   110, 123-125, 136, 139, 149->154, 152, 155-157, 161-164, 172, 196, 232->251, 235-236, 245, 247, 260-286, 296-320, 332-333, 337-339, 360-370, 377, 400-405, 424-428, 433, 449-466, 484, 495-496, 512-514, 527-528, 549, 564->563, 577-582, 591-596, 605-610
+kanban/media_proxy/__init__.py                                            7      0      0      0   100%
+kanban/media_proxy/client.py                                            258    199     76      0    18%   80-83, 88-90, 95-109, 119-169, 174, 184-203, 213-254, 264-273, 278-311, 334-336, 351-369, 386-403, 419-445, 455-517, 521-537, 541-582
+kanban/media_proxy/placeholder.py                                        24     14     10      0    29%   38, 42-56
+kanban/media_proxy/service.py                                            27     18      4      0    29%   39-46, 59-105
+kanban/media_proxy/signing.py                                           100     77     28      0    18%   38-68, 77-119, 139-171, 185-203, 218-239
+kanban/media_proxy/ssrf.py                                               97     79     40      0    13%   60-67, 72-99, 104-111, 119-125, 135-151, 167-220
+kanban/oauth/__init__.py                                                  0      0      0      0   100%
+kanban/oauth/device.py                                                  244    193     74      0    16%   55, 60-62, 67-70, 75-78, 83-86, 91, 96, 136-192, 209-290, 300-361, 386-511
+kanban/oauth/jwt.py                                                      76     58     18      0    19%   31-32, 37-50, 55-60, 78-105, 115-152
+kanban/oauth/server.py                                                  255    198     86      0    17%   223-234, 249-270, 284-288, 293, 298, 303-309, 314-317, 322, 327-334, 339, 344-380, 391-424, 433-464, 482-527, 532-533, 551-558, 566-568, 582-610, 650-747
+kanban/ops/__init__.py                                                    5      0      0      0   100%
+kanban/ops/backup_crypto.py                                             179    128     28      0    25%   55, 68-90, 115, 120, 124, 128-132, 147-153, 158, 162, 166-169, 180-182, 188-190, 204-238, 246-268, 278-307, 320-337
+kanban/ops/backup_service.py                                            503    416    132      0    14%   83, 88-92, 131-144, 149-162, 167-171, 176-201, 206-208, 213-230, 238-258, 267-288, 293-324, 329-331, 336-343, 348-373, 382-403, 408-418, 431-470, 484-529, 538-579, 587-683, 691-740, 745-760, 765-789, 798-859, 872-902
+kanban/ops/build_info.py                                                 89     51     24      3    36%   34-53, 60, 74-77, 84, 96-99, 104-109, 114-141, 146-149
+kanban/ops/compose_export.py                                             73     45     14      0    32%   41, 311-313, 393, 398-407, 417-467
+kanban/ops/llms_txt.py                                                  126     60     20      0    45%   74, 79, 84, 353-402, 408-413, 419-432, 439-457, 467-469, 483-501, 514, 522, 532-542
+kanban/ops/openapi_builder.py                                            98     78     44      0    14%   61-63, 68-80, 89-97, 104-128, 133-143, 168-170, 184-210, 218-225, 235-267, 274-277
+kanban/ops/sbom.py                                                      337    263    128      0    16%   148, 165, 170-171, 178-185, 190-206, 215-232, 237-245, 250-281, 291-296, 302-321, 326-346, 353-395, 400-403, 408-421, 429-471, 479-539, 547-559, 565-568, 573, 578-586, 599-617, 625-658
+kanban/ops/storage_audit.py                                             126     95     40      0    19%   68-74, 81-82, 86-90, 94-106, 110-117, 121-126, 135-175, 179-186, 202-278, 289-300
+kanban/projects/__init__.py                                               3      0      0      0   100%
+kanban/projects/blueprint_service.py                                    411    334    174      0    13%   90-106, 161-169, 173-195, 200-205, 210-213, 223-501, 512-827, 841-931
+kanban/realtime/__init__.py                                               5      0      0      0   100%
+kanban/realtime/hub.py                                                  467    362    164      0    17%   98-99, 103-114, 118-119, 138-142, 146-160, 164-165, 169-171, 187-203, 208, 213, 217-234, 260, 264-275, 281-312, 316-327, 331-337, 341, 347-348, 357-364, 377-391, 400-419, 428-475, 484-491, 499-511, 531-552, 562-563, 574-631, 640-656, 666-684, 694-701, 707-728, 734-769, 777-788, 792-825, 830-849, 853-869, 873-904
+kanban/realtime/replay.py                                               132     89     46      0    24%   53, 67-68, 90-91, 100-124, 133-147, 157-174, 185-245, 257-289
+kanban/realtime/rls_filter.py                                            67     50     28      0    18%   41-43, 71-88, 96-111, 125-177
+kanban/reports/__init__.py                                                6      0      0      0   100%
+kanban/reports/presets.py                                                 3      0      0      0   100%
+kanban/reports/renderers.py                                             324    295    114      0     7%   40-45, 50-51, 56-238, 246-292, 297-320, 336-475, 480-487, 492, 507-626, 631-641, 656-719, 731-876, 881, 900-927
+kanban/reports/sandbox.py                                               161     95     44      0    32%   99-122, 154-157, 165-168, 172-178, 182-184, 188-193, 198-215, 220-232, 237-246, 251-253, 271-320
+kanban/reports/zip_packaging.py                                         125    109     32      0    10%   48-181, 200-262, 271-322
+kanban/repos/__init__.py                                                  4      0      0      0   100%
+kanban/repos/mirror.py                                                  221    169     50      0    19%   56-64, 79-95, 132-152, 160-167, 176-183, 194, 199, 225-228, 232, 236-237, 257-258, 269-275, 287-290, 308-479
+kanban/repos/signature_verifier.py                                      140    107     42      0    18%   63, 75-148, 166-204, 221-269, 287-357, 373-393, 413-414, 433-434
+kanban/repos/url_policy.py                                              168    137     64      0    13%   52-60, 78-96, 101-117, 125-139, 150-267
+kanban/resolve/__init__.py                                                3      0      0      0   100%
+kanban/resolve/service.py                                               248    195    112      0    15%   78, 89-91, 105, 109-121, 141-205, 217-294, 311-337, 351-426, 439-497, 516-531, 542-570, 582-612, 623-638, 652-674
+kanban/runners/__init__.py                                                3      0      0      0   100%
+kanban/runners/hub.py                                                   281    158     50      0    37%   65-67, 87, 99, 114-116, 253-260, 264, 269, 282-301, 307-318, 322-327, 331-338, 342, 350-360, 364-377, 381, 391-437, 441, 445-450, 460-527, 540-542
+kanban/runners/pki.py                                                   226    188     60      0    13%   52-55, 63-66, 71-72, 88-107, 117-168, 179-281, 292-322, 335-440
+kanban/sandbox/__init__.py                                                6      0      0      0   100%
+kanban/sandbox/egress_proxy.py                                          242    197     70      0    14%   66-94, 99, 103-104, 108-112, 116-137, 144-161, 165-166, 175, 178-194, 199-203, 207-245, 253-268, 276-440
+kanban/sandbox/nsjail_runner.py                                         175    119     36      0    27%   72-73, 81, 89, 112-118, 129-181, 208-223, 234-270, 301-312, 329-416, 437-461
+kanban/sandbox/probe.py                                                  53     32     16      0    30%   37, 74, 80, 86, 102-179
+kanban/sandbox/wasm_runner.py                                           260    180     72      3    25%   41-49, 66-68, 96-97, 114-118, 121-125, 128-129, 132-133, 165->169, 167->169, 173->exit, 179-229, 233-243, 252-390, 404-417, 421-422, 433
+kanban/sandbox/worker.py                                                  6      6      2      0     0%   5-16
+kanban/security/__init__.py                                              18      5      4      1    64%   130-135
+kanban/security/access_manifest.py                                      238     58     90     23    66%   187, 189, 203-206, 224, 247, 252, 256, 275-285, 310-312, 315, 320-322, 336, 339-342, 354-359, 377-398, 421-437, 462, 471-472, 491, 497->503, 499->503, 509->521, 518-519, 561-562
+kanban/security/boundary.py                                             120     91     56      0    16%   28, 32-38, 42, 62-87, 94-135, 149-158, 162-167, 171-179, 183-197, 202-241
+kanban/security/client_ip.py                                             99     85     44      0    10%   22-28, 35-57, 65, 70-75, 80-96, 101-109, 118-136, 151-166
+kanban/security/envelope.py                                             222    168     34      3    23%   63-64, 72-73, 81-83, 104-105, 107-108, 111-112, 118, 122-124, 129-130, 135-138, 153, 159, 169-194, 207-252, 262-304, 309, 319-343, 355-399
+kanban/security/ephemeral_mcp_tokens.py                                 132    108     58      0    13%   63-67, 80-156, 183-313, 322-328, 346-566
+kanban/security/granular_permissions.py                                 177     48     92     27    63%   232, 247, 251->244, 256-260, 283, 299-302, 306->345, 315-318, 321, 323, 325, 331, 336, 338, 340, 354, 375, 376->378, 382, 384, 394-425, 438->446, 443-444, 447, 456-459, 462->466, 467, 486, 494-498
+kanban/security/headers.py                                              299    214    130     11    24%   56-64, 69-111, 121->128, 123->128, 126, 131-137, 156-163, 168-173, 178-190, 195-206, 211-220, 225-231, 238-260, 268, 273-278, 283-299, 304-312, 321-339, 347-355, 372-395, 410-411, 415-439, 450-465, 496, 497->492, 519-522, 524->528, 537-565
+kanban/security/keys.py                                                 149    100     56      5    26%   43-54, 58, 63-78, 83-112, 117-142, 157-158, 163-189, 206-214, 235, 239, 257-261, 264-265
+kanban/security/mcp_keys.py                                             549    476    308      0     9%   124-182, 187, 197-207, 212-214, 219-223, 230-256, 284-667, 677-709, 721-1180, 1216-1332
+kanban/security/permissions.py                                          113     54     46     10    45%   88->87, 111-128, 137-146, 155-181, 210, 219, 223, 229, 254, 261-262, 265, 284, 287-308
+kanban/security/push_protection.py                                      249    163    134     18    28%   131-141, 146-190, 210-222, 226, 235-241, 248-254, 259-267, 275-278, 283-287, 292, 297-302, 315, 321-323, 337-339, 353-355, 369-371, 385-387, 401-403, 417-419, 433-435, 449-457, 471-473, 487-489, 503-505, 519-538, 552-560, 575-583, 599-612, 617-628, 652-682
+kanban/security/ratelimit/__init__.py                                    17      0      0      0   100%
+kanban/security/ratelimit/base.py                                        57     10     12      5    78%   35-36, 39-43, 46-50, 53-54, 103-105
+kanban/security/ratelimit/decorator.py                                   66     18     24      7    68%   46, 56->59, 66-79, 112, 117->122, 120, 129-139, 147
+kanban/security/ratelimit/pg.py                                          66     33     28     10    46%   40, 42, 44, 46->48, 49, 56-67, 77-78, 81-85, 105, 107, 122-136
+kanban/security/ratelimit/valkey.py                                      33     20      8      0    32%   109, 118-130, 143-153
+kanban/security/scrubber.py                                             262    173    106     14    29%   104-129, 136-173, 190, 197, 201, 215, 222, 229, 236, 243, 250-258, 270, 277, 290, 297, 315-336, 381-389, 401-418, 430-464, 468-472, 483-490, 494-554
+kanban/security/service_auth.py                                         171    115     74      5    25%   59, 68, 83-87, 105, 107, 147-159, 164-195, 200-210, 215-235, 248-283, 301-373
+kanban/security/ssrf.py                                                 110     81     34      0    20%   70-75, 84-108, 129-131, 135-158, 167-187, 212-256, 285-289, 311, 322-325
+kanban/security/validation_mcp_tokens.py                                200    130     54      0    28%   45-49, 98-109, 117-120, 123-131, 134-138, 150-191, 195-196, 200-201, 210-244, 268-346, 350-355, 359-364, 368-370, 380-384
+kanban/services/__init__.py                                               0      0      0      0   100%
+kanban/services/activity.py                                             260     16     20      5    92%   440, 485-486, 518-519, 525->536, 533-534, 538-570, 635
+kanban/services/activity_feed.py                                        399    352    150      0     9%   65-68, 79-82, 86, 100-119, 129-134, 160-161, 169-212, 219-243, 253-343, 354-371, 383-443, 458-643, 663-866
+kanban/services/archive.py                                                3      3      0      0     0%   3-7
+kanban/services/assignees.py                                            124     86     36      1    26%   51, 56, 72-212, 231-296, 312-342, 357-394, 412-489, 529
+kanban/services/board_rank.py                                           126     88     52      3    24%   28-32, 37-42, 48-49, 51, 62-71, 78, 84, 89-96, 101-103, 108-133, 144-154, 159, 164-169, 174-192, 197
+kanban/services/burndown.py                                             121    103     44      0    11%   35-58, 66-97, 105-136, 147-219, 228-286
+kanban/services/comments.py                                             292    214     92      7    22%   74-87, 92-115, 120-121, 126-127, 132-147, 165-214, 224-245, 250-251, 256-258, 273-408, 419-428, 468-469, 479-481, 489, 500-509, 530-538, 551-693, 702-731, 751-816, 830-868
+kanban/services/crypto_shred.py                                         151     91     34      0    32%   67-73, 90-104, 124-148, 191-206, 215-250, 293-347, 369-423, 441-461
+kanban/services/cycles.py                                               242    209     92      0    10%   48-51, 56-57, 67-68, 73-74, 89-107, 115-130, 149-165, 175-227, 236-245, 255-316, 325-379, 389-502, 516-600, 614-641, 651-705, 725-768
+kanban/services/destructive_lifecycle.py                                481    405    194      0    11%   88, 120, 148, 171, 182-184, 203-365, 392-599, 623-699, 724-1164, 1183-1279
+kanban/services/docs.py                                                 541    472    178      0    10%   84-92, 97-107, 112-113, 118-120, 125-135, 140-142, 147-166, 184-200, 211-265, 274-281, 290-296, 305-313, 323-413, 422-509, 514-520, 535, 552-575, 590-618, 627-664, 673-768, 777-837, 848-902, 911-931, 947-960, 974-1004, 1016-1033, 1038, 1061-1128, 1143-1157, 1171-1191, 1196-1218, 1228-1316, 1325-1440, 1451-1503, 1513-1570, 1579-1603, 1621-1635, 1656-1673, 1692-1738
+kanban/services/entity_icons.py                                         141    116     72      0    12%   39-47, 52-56, 67-73, 84-103, 115-149, 159-180, 185-213, 224-251, 262-297
+kanban/services/features.py                                              77     58     34      0    17%   49-53, 58-59, 67-73, 78-85, 93-101, 111-129, 137-144, 154-155, 164, 181-186, 198-203
+kanban/services/flow_metrics.py                                         297    269    120      0     7%   66-79, 92-202, 221-633
+kanban/services/issue_archive.py                                         59     41     16      0    24%   48-128, 148-186
+kanban/services/issue_copy.py                                           128    109     40      0    11%   50-83, 88-104, 119-472
+kanban/services/issue_delete.py                                         166    127     42      0    19%   95-175, 199-281, 302-373, 382-430, 441-493
+kanban/services/issue_keys.py                                            66     27     32     10    52%   54-60, 61->64, 77->79, 79->82, 84-93, 106->109, 110-152, 156-157, 162->164, 164->167, 169
+kanban/services/issue_move.py                                           124     99     40      0    15%   47-63, 80-98, 109-134, 145-182, 193-270, 282-429
+kanban/services/issue_provenance.py                                      96     57     28      2    35%   44, 81-97, 115-133, 143-153, 162-176, 193-238, 255-315
+kanban/services/issues.py                                               893    557    368     65    33%   162-172, 184, 189-198, 227-228, 232, 247-254, 257, 263-264, 270, 280-298, 314-359, 372, 387-406, 419, 434-453, 462-475, 488, 496-532, 542-575, 584-596, 604, 627, 702-711, 752-754, 757-760, 882-889, 897-914, 930-951, 960-996, 1010-1087, 1110-1545, 1581-1596, 1608-1632, 1642-1762, 1807-1808, 1841, 1894-1896, 1903, 1915-1917, 1970, 1978, 1995, 2000, 2001->2003, 2004, 2006-2007, 2009, 2011, 2013, 2015, 2017, 2019, 2021->2032, 2039, 2046->2065, 2049, 2069-2086, 2091->2105, 2101->2105, 2110-2113, 2116-2119, 2122-2129, 2133, 2135, 2140-2146, 2149-2154, 2157-2165, 2170-2181, 2188-2201, 2214, 2227->2236, 2230, 2232->2236, 2239-2261, 2269-2282, 2285, 2292-2294, 2301-2303, 2310-2311, 2320-2322, 2325, 2343, 2352-2353, 2362, 2377->2379, 2401-2443
+kanban/services/lexorank.py                                              49     38     16      0    17%   22-25, 30-38, 53-87
+kanban/services/link_auditor_admin.py                                    82     62     24      0    19%   39-40, 45-50, 64-72, 90-172, 188-244
+kanban/services/links.py                                                144    123     70      0    10%   77-161, 166-185, 195-212, 230-357, 377-450, 465-492
+kanban/services/markdown_outline.py                                      88     61     28      0    23%   38, 50-57, 62-72, 81-83, 87-113, 126-154
+kanban/services/mentions.py                                              86     60     28      0    23%   59-86, 92-105, 126-194
+kanban/services/modules.py                                              171    140     54      0    14%   41-43, 53-54, 69-92, 106-129, 143-166, 185-206, 216-282, 291-318, 327-328, 338-429, 438-462, 479-578, 588-646, 663-683
+kanban/services/notifications.py                                        157     73     58     12    52%   58-59, 64-69, 86-163, 170-198, 203-231, 239, 241, 249, 289->exit, 302, 305->exit, 309-310, 321, 323-330, 364-374, 401, 418, 421-427
+kanban/services/object_ref.py                                            29     18     14      0    26%   45-73
+kanban/services/predicate_compiler.py                                   427    387    224      0     6%   91-116, 120-125, 135-194, 201-249, 261-363, 368-370, 382-654, 659-663, 678-730
+kanban/services/project_config.py                                       467    432    228      0     5%   65-78, 88-108, 118-133, 138-145, 150-151, 163-177, 191-216, 236-238, 255-323, 346-513, 535-636, 661-891, 916-926, 948-1001, 1021-1101, 1121-1209, 1234-1244, 1263-1303, 1320-1383, 1399-1445, 1464-1574
+kanban/services/projects.py                                             287    236     90      1    14%   86, 91, 96-98, 107-120, 125, 130-137, 142-149, 154-159, 171-225, 265-266, 269, 277-372, 379-391, 410-506, 515-521, 531-655, 665-707, 714-728, 747-800, 816-826
+kanban/services/query_engine.py                                         213    177     66      0    13%   69-71, 81-93, 98, 112-144, 151-159, 164-174, 193-280, 295-329, 348-362, 374-452, 459-470, 480-491, 498-511, 518-533, 540-553, 560-575, 584-595
+kanban/services/query_filter.py                                          19     12      8      0    26%   15-17, 27, 32-39
+kanban/services/realtime_outbox.py                                       63     19     28      7    60%   75-79, 91->101, 94-99, 101->112, 108->112, 113, 120, 144-156, 196-198
+kanban/services/search.py                                               550    481    200      0     9%   110, 126-134, 150-157, 162-164, 169-181, 198-238, 250-322, 327-359, 364-397, 407-444, 451-471, 494-512, 524-575, 585-666, 678-845, 850-866, 876-885, 899-999, 1015-1028, 1033-1038, 1047-1259, 1273-1410
+kanban/services/snippets.py                                              97     74     38      0    17%   38, 47-48, 55-85, 90-98, 103-111, 116-130, 150-163
+kanban/services/stickies.py                                             411    355    120      0    11%   85-95, 100-101, 106-124, 129-131, 142-158, 163-165, 170-188, 200-201, 206-221, 235-276, 286-324, 334-349, 359-442, 453-478, 489-539, 548-563, 574-668, 677-707, 716-761, 772-857, 870-930, 941-955, 969-1009, 1019-1141, 1150-1248
+kanban/services/sticky_heuristic.py                                     108     74     36      0    24%   63-74, 79-86, 91-127, 144-182
+kanban/services/subscriptions.py                                         48     36     10      0    21%   35-50, 64-92, 106-125, 136-159
+kanban/services/synaptic_rescorer.py                                    225    153     58      0    25%   109-112, 117-124, 129-135, 140-145, 155-163, 168-194, 204-234, 242-247, 256, 261, 266, 271, 281, 291, 296, 301-308, 323-474
+kanban/services/trash.py                                                  2      2      0      0     0%   3-11
+kanban/services/view_dsl.py                                             156    134     80      0     9%   68-90, 100-127, 132-176, 181-191, 201-223, 228-259, 264-273, 278-299, 304-319, 329-363
+kanban/services/views.py                                                235    200     84      0    11%   75-90, 95-96, 106-122, 127-134, 139-147, 156-175, 203-215, 225-316, 325-343, 351-365, 374-412, 422-478, 487-520, 531-550, 573-583
+kanban/settings.py                                                      169     57     68     21    57%   235-236, 244, 246-256, 260, 267-275, 276->279, 281-287, 295-307, 309-310, 317->323, 319, 328-333, 335-336, 340-343, 349-353, 359-362, 367->369, 369->371, 371->373, 373->375, 375->377, 390, 397
+kanban/standalone/__init__.py                                             3      0      0      0   100%
+kanban/standalone/compose_export.py                                      73     73     14      0     0%   8-552
+kanban/standalone/export_service.py                                     208    154     66      4    21%   84->88, 94, 97-117, 121-136, 169-202, 212-263, 278-383, 400-670
+kanban/storage_contracts.py                                             160     91     64      0    31%   442-446, 451-460, 468-480, 488-496, 504-512, 520-528, 536-544, 552-560, 568-576, 584-592
+kanban/tests/__init__.py                                                  0      0      0      0   100%
+kanban/tests/achievements/__init__.py                                     0      0      0      0   100%
+kanban/tests/achievements/test_achievement_catalog_assets.py            247    247     18      0     0%   3-458
+kanban/tests/achievements/test_achievements_api.py                      306    306     32      0     0%   5-1060
+kanban/tests/achievements/test_metric_evaluator.py                      433    433     42      0     0%   7-1982
+kanban/tests/achievements/test_telemetry_beacons.py                     164    164      6      0     0%   5-566
+kanban/tests/achievements/test_token_attribution.py                     104    104      2      0     0%   5-351
+kanban/tests/agents/__init__.py                                           0      0      0      0   100%
+kanban/tests/agents/conftest.py                                           0      0      0      0   100%
+kanban/tests/agents/test_agent_definitions_api.py                       700    700     12      0     0%   3-2025
+kanban/tests/agents/test_cli_policy.py                                   80     80      0      0     0%   3-202
+kanban/tests/ai_config/__init__.py                                        0      0      0      0   100%
+kanban/tests/ai_config/test_net_guard.py                                126    126      2      0     0%   5-240
+kanban/tests/ai_config/test_service.py                                  468    468      6      0     0%   5-1073
+kanban/tests/api/__init__.py                                              0      0      0      0   100%
+kanban/tests/api/admin/__init__.py                                        1      1      0      0     0%   5
+kanban/tests/api/admin/test_ai_providers_api.py                         356    356      4      0     0%   5-945
+kanban/tests/api/conftest.py                                             94     10      4      0    90%   82-84, 184-205
+kanban/tests/api/test_activity_feed.py                                  391    391     28      0     0%   6-877
+kanban/tests/api/test_admin_acl.py                                      162    162      2      0     0%   5-538
+kanban/tests/api/test_admin_diagnostics.py                              491    491     36      0     0%   7-932
+kanban/tests/api/test_admin_imports.py                                  170    170      4      0     0%   7-444
+kanban/tests/api/test_admin_link_auditor.py                             224    224      2      0     0%   5-603
+kanban/tests/api/test_admin_mcp_keys_api.py                             310    310     18      0     0%   6-812
+kanban/tests/api/test_admin_principals.py                               639    639      4      0     0%   5-1530
+kanban/tests/api/test_admin_trash_api.py                                238    238      6      0     0%   5-494
+kanban/tests/api/test_agent_definitions.py                               82     82      2      0     0%   3-196
+kanban/tests/api/test_agent_onboarding_preferences.py                   283    283      4      0     0%   9-671
+kanban/tests/api/test_ai_providers_commit_sync.py                        58     58      2      0     0%   5-139
+kanban/tests/api/test_ai_schemas_num_ctx.py                              29     29      6      0     0%   6-60
+kanban/tests/api/test_assignees.py                                      274    274      8      0     0%   5-709
+kanban/tests/api/test_attachments_pdf.py                                144    144      2      0     0%   6-296
+kanban/tests/api/test_auto_created_root_doc.py                          106    106      0      0     0%   5-265
+kanban/tests/api/test_comments.py                                       378    378      0      0     0%   5-875
+kanban/tests/api/test_cycles.py                                         309    309      4      0     0%   16-746
+kanban/tests/api/test_destructive_lifecycle.py                          268    268      6      0     0%   5-786
+kanban/tests/api/test_destructive_lifecycle_coverage.py                 276    276      6      0     0%   7-1171
+kanban/tests/api/test_docs_pages.py                                     366    366      4      0     0%   4-855
+kanban/tests/api/test_entity_icons.py                                   307    307      4      0     0%   5-720
+kanban/tests/api/test_feature_toggles_kan602.py                         254    254      4      0     0%   5-566
+kanban/tests/api/test_flow_metrics_api.py                                56     56      0      0     0%   13-147
+kanban/tests/api/test_gate_enforcement_hardening.py                     152    152      0      0     0%   15-570
+kanban/tests/api/test_gate_hold_response.py                              44     44      0      0     0%   7-76
+kanban/tests/api/test_global_and_scoped_resolution.py                   152    152      0      0     0%   5-529
+kanban/tests/api/test_granular_rbac_api.py                              231    231      6      0     0%   5-564
+kanban/tests/api/test_issue_archive.py                                  148    148      0      0     0%   3-340
+kanban/tests/api/test_issue_copy.py                                     279    279      8      0     0%   19-713
+kanban/tests/api/test_issue_delete.py                                   325    325     12      0     0%   3-712
+kanban/tests/api/test_issue_move.py                                     189    189     12      0     0%   4-543
+kanban/tests/api/test_issue_patch_etag_parity.py                         93     93      0      0     0%   18-289
+kanban/tests/api/test_issue_provenance.py                               295    295      6      0     0%   3-778
+kanban/tests/api/test_issue_trees.py                                    368    368      4      0     0%   6-882
+kanban/tests/api/test_issue_workflow.py                                 282    282      0      0     0%   14-771
+kanban/tests/api/test_issues.py                                         745    745     20      0     0%   14-1962
+kanban/tests/api/test_json_limits_middleware.py                         159    159      6      0     0%   5-362
+kanban/tests/api/test_links.py                                          288    288      2      0     0%   6-665
+kanban/tests/api/test_llms_txt.py                                       293    293     30      0     0%   5-430
+kanban/tests/api/test_media_proxy.py                                    140    140      0      0     0%   17-260
+kanban/tests/api/test_modules.py                                        329    329      6      0     0%   5-727
+kanban/tests/api/test_notifications.py                                  164    164      8      0     0%   7-583
+kanban/tests/api/test_objects_access_endpoint.py                        212    212      2      0     0%   3-553
+kanban/tests/api/test_problems.py                                       176    176      4      0     0%   3-274
+kanban/tests/api/test_project_blueprint.py                              250    250     12      0     0%   5-850
+kanban/tests/api/test_project_config.py                                 680    680      4      0     0%   5-2041
+kanban/tests/api/test_projects.py                                       491    491     30      0     0%   3-1108
+kanban/tests/api/test_request_id.py                                      85     85      2      0     0%   3-174
+kanban/tests/api/test_resolve.py                                        295    295      2      0     0%   4-716
+kanban/tests/api/test_rls_dependency.py                                 127    127      0      0     0%   3-237
+kanban/tests/api/test_search.py                                         277    277      4      0     0%   5-878
+kanban/tests/api/test_sparkle.py                                        168    168     20      0     0%   5-345
+kanban/tests/api/test_stickies.py                                       316    316      0      0     0%   5-749
+kanban/tests/api/test_subscriptions.py                                  147    147      0      0     0%   5-310
+kanban/tests/api/test_system_about.py                                   276    276      2      0     0%   5-475
+kanban/tests/api/test_system_status.py                                  544    544     10      0     0%   6-1325
+kanban/tests/api/test_timing.py                                         185    185      2      0     0%   3-332
+kanban/tests/api/test_unified_mcp_keys_api.py                           350    350      2      0     0%   5-994
+kanban/tests/api/test_user_avatar_fallback.py                            98     98     10      0     0%   3-204
+kanban/tests/api/test_user_personal_settings.py                         318    318      4      0     0%   8-735
+kanban/tests/api/test_views.py                                          302    302      8      0     0%   16-964
+kanban/tests/api/test_workspace_docs.py                                 130    130      4      0     0%   4-285
+kanban/tests/api/test_workspace_project_ai_agents.py                    493    493     10      0     0%   6-1175
+kanban/tests/api/test_workspace_settings.py                             259    259      4      0     0%   5-663
+kanban/tests/api/test_workspaces_api.py                                 531    531     18      0     0%   5-1392
+kanban/tests/attachments/__init__.py                                      0      0      0      0   100%
+kanban/tests/attachments/conftest.py                                      0      0      0      0   100%
+kanban/tests/attachments/test_attachments_api.py                        530    530      2      0     0%   4-1202
+kanban/tests/attachments/test_pdf_resource_limits.py                    138    138     28      0     0%   5-259
+kanban/tests/attachments/test_pdf_validation.py                         359    359      8      0     0%   5-746
+kanban/tests/attachments/test_sniff_and_raster.py                       443    443      4      0     0%   3-730
+kanban/tests/auth/__init__.py                                             0      0      0      0   100%
+kanban/tests/auth/test_aal2_policy.py                                   172    172      6      0     0%   8-390
+kanban/tests/auth/test_admin_auth_cards_access.py                       200    200      4      0     0%   5-649
+kanban/tests/auth/test_auth_cards_admin_api.py                          357    357      8      0     0%   6-982
+kanban/tests/auth/test_auth_cards_handshake_unit.py                     121    121      0      0     0%   6-240
+kanban/tests/auth/test_auth_cards_public_api.py                         158    158      4      0     0%   5-401
+kanban/tests/auth/test_auth_cards_service_unit.py                       422    422      4      0     0%   6-1149
+kanban/tests/auth/test_auth_use_cases.py                                137    137      8      0     0%   19-402
+kanban/tests/auth/test_card_repository.py                               107    107      4      0     0%   3-295
+kanban/tests/auth/test_cookies.py                                        88     88      4      0     0%   5-154
+kanban/tests/auth/test_csrf.py                                          299    299      8      0     0%   5-738
+kanban/tests/auth/test_csrf_bearer_exemption.py                          69     69      0      0     0%   6-155
+kanban/tests/auth/test_google_oauth_json.py                              81     81      0      0     0%   5-160
+kanban/tests/auth/test_identity_linking.py                              636    636     18      0     0%   6-1522
+kanban/tests/auth/test_identity_linking_real_pg_e2e.py                  169    169     12      0     0%   5-494
+kanban/tests/auth/test_identity_resolution.py                           142    142      0      0     0%   5-413
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py             500    500      4      0     0%   16-1183
+kanban/tests/auth/test_kan27_targeted_coverage.py                       574    574      6      0     0%   6-1570
+kanban/tests/auth/test_ldap_escape.py                                   143    143      6      0     0%   5-269
+kanban/tests/auth/test_ldap_group_sync.py                               147    147      0      0     0%   5-429
+kanban/tests/auth/test_ldap_service_unit.py                             131    131      0      0     0%   5-324
+kanban/tests/auth/test_ldap_tls_and_bind.py                             927    927     26      0     0%   6-2231
+kanban/tests/auth/test_local_hashing.py                                  95     95      0      0     0%   5-181
+kanban/tests/auth/test_local_login.py                                   329    329     16      0     0%   6-859
+kanban/tests/auth/test_lockout_mapping.py                               106    106      0      0     0%   5-276
+kanban/tests/auth/test_oidc_discovery.py                                189    189      2      0     0%   5-351
+kanban/tests/auth/test_oidc_flow.py                                     557    557      8      0     0%   5-1821
+kanban/tests/auth/test_oidc_tokens.py                                   197    197      0      0     0%   5-602
+kanban/tests/auth/test_recovery_codes.py                                142    142     10      0     0%   5-287
+kanban/tests/auth/test_session_persistence.py                           198    198      6      0     0%   8-466
+kanban/tests/auth/test_sessions.py                                      257    257      0      0     0%   5-597
+kanban/tests/auth/test_setup.py                                         253    253      4      0     0%   6-508
+kanban/tests/auth/test_setup_claim.py                                   411    411      4      0     0%   6-1007
+kanban/tests/auth/test_standard_user_rbac_matrix.py                     120    120      2      0     0%   5-253
+kanban/tests/auth/test_totp.py                                          394    394     26      0     0%   9-887
+kanban/tests/auth/test_webauthn.py                                      926    926     12      0     0%   6-2442
+kanban/tests/auth/test_websudo_sliding_aal2.py                          533    533      4      0     0%   15-1174
+kanban/tests/auth/test_workload_oidc_exchange.py                        254    254      2      0     0%   8-811
+kanban/tests/auth/test_workspace_switch_session_persistence.py          232    232      4      0     0%   16-616
+kanban/tests/ci/__init__.py                                               0      0      0      0   100%
+kanban/tests/ci/test_github_workflows.py                                 79     79     16      0     0%   10-168
+kanban/tests/cli/__init__.py                                              0      0      0      0   100%
+kanban/tests/cli/test_emergency_unlock.py                               186    186      0      0     0%   5-537
+kanban/tests/cli/test_import_plane_cli.py                               334    334      2      0     0%   7-794
+kanban/tests/conftest.py                                                 26      9     14      4    62%   33->exit, 37, 45-50, 52-54
+kanban/tests/content/__init__.py                                          0      0      0      0   100%
+kanban/tests/content/test_coverage_boost.py                             149    149      0      0     0%   7-284
+kanban/tests/content/test_hidden_dom_pruner.py                           71     71      2      0     0%   3-125
+kanban/tests/content/test_icon_validator.py                              44     44      0      0     0%   5-200
+kanban/tests/content/test_normalize_markdown.py                         149    149     10      0     0%   14-303
+kanban/tests/content/test_svg_sanitizer.py                              318    318      8      0     0%   14-740
+kanban/tests/content/test_svg_use_dag.py                                132    132      0      0     0%   12-292
+kanban/tests/content/test_unicode_and_links.py                          103    103      0      0     0%   3-170
+kanban/tests/contract.py                                                 60     40     12      0    28%   38, 43-53, 58-67, 75-76, 80-88, 107, 117, 121-122, 126-132
+kanban/tests/contracts/__init__.py                                        0      0      0      0   100%
+kanban/tests/contracts/test_storage_and_url_contracts.py                638    638     58      0     0%   7-1361
+kanban/tests/custom_fields/__init__.py                                    0      0      0      0   100%
+kanban/tests/custom_fields/conftest.py                                   10     10      0      0     0%   5-18
+kanban/tests/custom_fields/test_approvals_matrix.py                     206    206      4      0     0%   8-691
+kanban/tests/custom_fields/test_builtin_wasm_preset.py                  136    136      4      0     0%   5-321
+kanban/tests/custom_fields/test_custom_field_approvals_api.py           273    273      6      0     0%   5-698
+kanban/tests/custom_fields/test_custom_fields_api.py                    217    217      2      0     0%   5-674
+kanban/tests/custom_fields/test_editable_custom_fields_api.py           256    256     12      0     0%   5-835
+kanban/tests/custom_fields/test_execution_api.py                        194    194     10      0     0%   5-521
+kanban/tests/custom_fields/test_executor_cache.py                       222    222      6      0     0%   8-716
+kanban/tests/custom_fields/test_executor_unit.py                        363    363      2      0     0%   7-627
+kanban/tests/custom_fields/test_manifest_and_formula_security.py        207    207      4      0     0%   5-549
+kanban/tests/custom_fields/test_output_formats.py                       184    184      0      0     0%   5-365
+kanban/tests/custom_fields/test_preset_formulas_e2e.py                  201    201     48      0     0%   9-552
+kanban/tests/custom_fields/test_safe_formula_unit.py                     82     82      0      0     0%   8-159
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py               134    134      2      0     0%   5-358
+kanban/tests/docs/__init__.py                                             0      0      0      0   100%
+kanban/tests/docs/test_check_docs_taxonomy.py                           200    200     12      0     0%   3-414
+kanban/tests/docs/test_wiki_media_audit.py                              291    291     82      0     0%   3-520
+kanban/tests/exporter/__init__.py                                         0      0      0      0   100%
+kanban/tests/exporter/test_portable_bundle_determinism.py               227    227      6      0     0%   6-586
+kanban/tests/fixtures/__init__.py                                         0      0      0      0   100%
+kanban/tests/fixtures/fake_idp.py                                       182    182     60      0     0%   5-380
+kanban/tests/fixtures/fake_ldap.py                                      291    291     78      0     0%   6-566
+kanban/tests/helpers/__init__.py                                          0      0      0      0   100%
+kanban/tests/helpers/soft_authenticator.py                               68     68     10      0     0%   6-170
+kanban/tests/importer/__init__.py                                         0      0      0      0   100%
+kanban/tests/importer/test_cutover_verifier.py                          354    354      8      0     0%   7-851
+kanban/tests/importer/test_jira_adf_markdown.py                          89     89      6      0     0%   5-419
+kanban/tests/importer/test_merge_into_existing_project_realistic.py     216    216     24      0     0%   7-748
+kanban/tests/importer/test_multi_source_importers.py                    570    570      6      0     0%   6-2114
+kanban/tests/importer/test_plane_client.py                              125    125      4      0     0%   7-269
+kanban/tests/importer/test_plane_db_exporter.py                         406    406     72      0     0%   7-934
+kanban/tests/importer/test_plane_importer.py                            231    231      4      0     0%   7-672
+kanban/tests/importer/test_plane_mapper.py                               84     84      0      0     0%   5-208
+kanban/tests/importer/test_plane_merge_into_project.py                  163    163      8      0     0%   7-719
+kanban/tests/importer/test_plane_merge_mode.py                          164    164      4      0     0%   7-569
+kanban/tests/issues/__init__.py                                           0      0      0      0   100%
+kanban/tests/issues/test_issue_leases_and_fencing.py                    196      0      0      0   100%
+kanban/tests/issues/test_issue_workpad.py                               101      0      0      0   100%
+kanban/tests/issues/test_proof.py                                        53      0      0      0   100%
+kanban/tests/issues/test_proof_validation.py                             65      0      0      0   100%
+kanban/tests/issues/test_workflow_complete_work.py                      107      0      0      0   100%
+kanban/tests/jobs/__init__.py                                             0      0      0      0   100%
+kanban/tests/jobs/conftest.py                                             3      3      0      0     0%   3-14
+kanban/tests/jobs/test_auto_archive.py                                  169    169      0      0     0%   3-394
+kanban/tests/jobs/test_board_rebalance.py                               131    131     14      0     0%   4-368
+kanban/tests/jobs/test_trash_purge.py                                   236    236      0      0     0%   3-698
+kanban/tests/mcp/__init__.py                                              0      0      0      0   100%
+kanban/tests/mcp/test_complete_work_enforcement.py                       83     83      0      0     0%   5-275
+kanban/tests/mcp/test_live_mcp_mount.py                                 125    125      4      0     0%   5-277
+kanban/tests/media_proxy/__init__.py                                      0      0      0      0   100%
+kanban/tests/media_proxy/test_kan583_media_proxy.py                     378    378     14      0     0%   17-793
+kanban/tests/media_proxy/test_media_proxy_api.py                        450    450      4      0     0%   3-889
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py                     154    154      6      0     0%   3-282
+kanban/tests/oauth/__init__.py                                            0      0      0      0   100%
+kanban/tests/oauth/conftest.py                                            0      0      0      0   100%
+kanban/tests/oauth/test_device_flow.py                                  255    255      8      0     0%   5-784
+kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py                 187    187      4      0     0%   7-499
+kanban/tests/oauth/test_oauth_coverage.py                               690    690      2      0     0%   6-1315
+kanban/tests/oauth/test_oauth_flow.py                                  1069   1069     22      0     0%   5-3326
+kanban/tests/oauth/test_oauth_unit.py                                   338    338      4      0     0%   5-1100
+kanban/tests/ops/__init__.py                                              0      0      0      0   100%
+kanban/tests/ops/test_backup_crypto.py                                  166    166      0      0     0%   3-283
+kanban/tests/ops/test_backup_restore.py                                 244    244      8      0     0%   3-692
+kanban/tests/ops/test_compose_export.py                                  94     94      6      0     0%   3-169
+kanban/tests/ops/test_dockerfile_stages.py                               16     16      0      0     0%   5-27
+kanban/tests/ops/test_ops_coverage.py                                   462    462      8      0     0%   10-911
+kanban/tests/ops/test_sbom.py                                           248    248      2      0     0%   5-606
+kanban/tests/ops/test_scheduled_backup.py                                57     57      2      0     0%   5-110
+kanban/tests/platform/__init__.py                                         0      0      0      0   100%
+kanban/tests/platform/test_brand_terminology_audit.py                   233    233     78      0     0%   8-461
+kanban/tests/platform/test_world_class_standards.py                     151    151      0      0     0%   5-309
+kanban/tests/realtime/__init__.py                                         0      0      0      0   100%
+kanban/tests/realtime/conftest.py                                       195    195     38      0     0%   5-489
+kanban/tests/realtime/test_hub_unit.py                                  643    643      8      0     0%   7-1690
+kanban/tests/realtime/test_notification_realtime_isolation.py           242    242      6      0     0%   7-757
+kanban/tests/realtime/test_realtime_e2e_pipeline.py                     240    240      8      0     0%   12-622
+kanban/tests/realtime/test_rls_event_filter.py                           99     99      0      0     0%   5-192
+kanban/tests/realtime/test_sse_resume.py                                170    170      8      0     0%   5-435
+kanban/tests/realtime/test_ws_hub.py                                    240    240      8      0     0%   5-603
+kanban/tests/repos/__init__.py                                            0      0      0      0   100%
+kanban/tests/repos/test_commit_signature_verifier.py                    171    171      2      0     0%   14-398
+kanban/tests/repos/test_mirror.py                                        66     66      0      0     0%   5-147
+kanban/tests/repos/test_mirror_manager.py                               162    162      2      0     0%   5-336
+kanban/tests/repos/test_mirror_ssh_known_hosts.py                        61     61     10      0     0%   5-157
+kanban/tests/repos/test_repo_bindings_api.py                            188    188      0      0     0%   5-499
+kanban/tests/repos/test_url_policy.py                                   117    117      2      0     0%   5-255
+kanban/tests/resolve/__init__.py                                          0      0      0      0   100%
+kanban/tests/resolve/test_legacy_key_aliases.py                         118    118      6      0     0%   6-329
+kanban/tests/runners/__init__.py                                          0      0      0      0   100%
+kanban/tests/runners/test_pki_and_enrollment.py                         254    254      4      0     0%   5-562
+kanban/tests/runners/test_remote_runners.py                             265    265      8      0     0%   6-679
+kanban/tests/runners/test_wss_hub.py                                    343    343      2      0     0%   5-778
+kanban/tests/sandbox/__init__.py                                          0      0      0      0   100%
+kanban/tests/sandbox/test_egress_proxy.py                               286    286     18      0     0%   6-574
+kanban/tests/sandbox/test_nsjail_runner.py                              249    249     24      0     0%   16-567
+kanban/tests/sandbox/test_script_depth_middleware.py                     97     97      0      0     0%   6-186
+kanban/tests/sandbox/test_seccomp_profile.py                             37     37      6      0     0%   5-89
+kanban/tests/sandbox/test_userns_probe.py                               158    158      0      0     0%   6-263
+kanban/tests/sandbox/test_wasm_runner.py                                227    227      4      0     0%   5-443
+kanban/tests/security/__init__.py                                         0      0      0      0   100%
+kanban/tests/security/fakes.py                                           63     63     22      0     0%   3-96
+kanban/tests/security/helpers.py                                         44     10      0      0    77%   81-104, 173-189, 228-245, 255
+kanban/tests/security/test_access_manifest.py                           176    176      6      0     0%   4-510
+kanban/tests/security/test_admin_routes_protected.py                     27     27     10      0     0%   5-40
+kanban/tests/security/test_ai_provider_kek_enforcement.py                65     65      0      0     0%   14-167
+kanban/tests/security/test_audit_crypto_shred.py                        165    165      6      0     0%   5-463
+kanban/tests/security/test_caddy_and_trusted_proxies.py                 160    160      2      0     0%   3-434
+kanban/tests/security/test_client_ip.py                                  95     95      4      0     0%   3-224
+kanban/tests/security/test_credential_boundary_rest.py                  365    365      0      0     0%   12-829
+kanban/tests/security/test_envelope.py                                  185    185      2      0     0%   3-385
+kanban/tests/security/test_ephemeral_mcp_tokens.py                      316    316      2      0     0%   7-935
+kanban/tests/security/test_flow_metrics_dos_bounds.py                    45     45      0      0     0%   13-131
+kanban/tests/security/test_headers.py                                   167    167      2      0     0%   6-349
+kanban/tests/security/test_importer_push_protection.py                  123    123      0      0     0%   6-435
+kanban/tests/security/test_internal_route_isolation.py                  228    228     14      0     0%   5-826
+kanban/tests/security/test_keyring_permissions.py                       149    149      0      0     0%   5-290
+kanban/tests/security/test_keys.py                                      158    158      2      0     0%   3-315
+kanban/tests/security/test_mcp_keys.py                                  237    237      2      0     0%   5-621
+kanban/tests/security/test_mcp_scopable_keys.py                         160    160      0      0     0%   5-451
+kanban/tests/security/test_permissions_and_obo.py                       132    132      0      0     0%   3-389
+kanban/tests/security/test_push_protection.py                           110    110      2      0     0%   5-265
+kanban/tests/security/test_ratelimit_decorator.py                       211    211      0      0     0%   3-390
+kanban/tests/security/test_ratelimit_pg.py                              146    146     12      0     0%   3-253
+kanban/tests/security/test_ratelimit_valkey.py                           90     90     10      0     0%   3-154
+kanban/tests/security/test_redteam_attacker_audit.py                    134    134     12      0     0%   15-324
+kanban/tests/security/test_runner_hub_frame_ownership.py                 69     69      0      0     0%   15-192
+kanban/tests/security/test_scheduled_backup_kek_guard.py                 49     49      0      0     0%   14-156
+kanban/tests/security/test_scoped_key_no_read_taint.py                  178    178      6      0     0%   16-646
+kanban/tests/security/test_scrubber.py                                  203    203     20      0     0%   3-406
+kanban/tests/security/test_scrubber_entropy.py                           83     83      0      0     0%   5-168
+kanban/tests/security/test_secret_push_protection.py                    121    121      0      0     0%   5-205
+kanban/tests/security/test_security_model_contract.py                   196    196     40      0     0%   15-337
+kanban/tests/security/test_shared_ssrf_transport.py                     128    128      6      0     0%   5-275
+kanban/tests/security/test_totp_re_enrollment_protection.py             130    130      0      0     0%   6-302
+kanban/tests/security/test_untrusted_content_taint.py                   129    129      4      0     0%   13-457
+kanban/tests/security/test_workspace_admin_project_rbac.py              149    149      0      0     0%   5-542
+kanban/tests/security/test_workspace_switch_isolation.py                109    109      0      0     0%   6-310
+kanban/tests/services/__init__.py                                         0      0      0      0   100%
+kanban/tests/services/conftest.py                                         2      2      0      0     0%   5-16
+kanban/tests/services/test_activity.py                                   83     83      0      0     0%   3-189
+kanban/tests/services/test_agent_safe_sequences.py                      175    175      2      0     0%   5-447
+kanban/tests/services/test_board_rank.py                                121    121     14      0     0%   4-212
+kanban/tests/services/test_burndown.py                                  160    160      4      0     0%   14-510
+kanban/tests/services/test_docs_service_unit.py                          91     91      0      0     0%   4-173
+kanban/tests/services/test_flow_metrics.py                              157    157      2      0     0%   18-351
+kanban/tests/services/test_issue_keys.py                                 84     84      0      0     0%   3-177
+kanban/tests/services/test_lexorank.py                                   34     34      2      0     0%   4-63
+kanban/tests/services/test_markdown_outline.py                           65     65      0      0     0%   4-161
+kanban/tests/services/test_mentions.py                                   74     74      0      0     0%   5-177
+kanban/tests/services/test_notifications.py                             238    238      6      0     0%   5-794
+kanban/tests/services/test_object_ref.py                                 99     99      0      0     0%   6-238
+kanban/tests/services/test_predicate_compiler_fts_hnsw.py               392    392      2      0     0%   14-843
+kanban/tests/services/test_query_engine.py                              197    197      2      0     0%   4-614
+kanban/tests/services/test_realtime_outbox.py                            98     98      4      0     0%   14-233
+kanban/tests/services/test_snippets.py                                   83     83      2      0     0%   5-143
+kanban/tests/services/test_sticky_heuristic.py                           99     99      0      0     0%   5-162
+kanban/tests/services/test_synaptic_search.py                           347    347     12      0     0%   5-1299
+kanban/tests/standalone/__init__.py                                       0      0      0      0   100%
+kanban/tests/standalone/test_compose_export.py                          136    136     10      0     0%   3-243
+kanban/tests/standalone/test_entrypoint_env.py                          435    435     16      0     0%   7-881
+kanban/tests/stickies/__init__.py                                         0      0      0      0   100%
+kanban/tests/stickies/test_sticky_promo_ai_api.py                       255    255      2      0     0%   6-585
+kanban/tests/test_api_docs.py                                           173    173      2      0     0%   3-328
+kanban/tests/test_app.py                                                187    187      2      0     0%   3-313
+kanban/tests/test_contract_recorder.py                                   50     50      2      0     0%   3-94
+kanban/tests/test_docs_agent_safety_guide.py                             74     74      4      0     0%   5-115
+kanban/tests/test_docs_custom_fields_guide.py                            74     74     12      0     0%   5-140
+kanban/tests/test_docs_diagnostics_guide.py                              64     64      6      0     0%   5-114
+kanban/tests/test_docs_flow_telemetry_guide.py                           69     69      6      0     0%   5-114
+kanban/tests/test_docs_migration_guide.py                                65     65      4      0     0%   5-104
+kanban/tests/test_docs_service_auth_guide.py                             67     67      4      0     0%   5-106
+kanban/tests/test_export_openapi.py                                     196    196      6      0     0%   3-375
+kanban/tests/test_feature_comparison_parity.py                          220    220     48      0     0%   5-374
+kanban/tests/test_issue_csv_import_export.py                            406    406      8      0     0%   28-970
+kanban/tests/test_jinja_reports.py                                      364    364      8      0     0%   8-930
+kanban/tests/test_logging_standard.py                                   546    546      2      0     0%   5-988
+kanban/tests/test_security_headers.py                                   206    206     10      0     0%   3-406
+kanban/tests/test_smoke.py                                                3      3      0      0     0%   3-8
+kanban/tests/test_standalone_entrypoint.py                               13     13      0      0     0%   7-33
+kanban/tests/test_startup_schema_check.py                                38     38      0      0     0%   5-71
+kanban/tests/test_web_static.py                                         249    249      4      0     0%   3-403
+kanban/tests/test_wiki_bundle_sync.py                                   188    188     56      0     0%   5-300
+kanban/tests/util/__init__.py                                             0      0      0      0   100%
+kanban/tests/util/test_fractional_rank.py                                80     80     12      0     0%   6-143
+kanban/tests/webhooks/__init__.py                                         0      0      0      0   100%
+kanban/tests/webhooks/test_inbound_scm_webhooks.py                      219    219      0      0     0%   5-739
+kanban/tests/webhooks/test_outbound_webhook_dispatcher.py               285    285      4      0     0%   5-680
+kanban/tests/workflows/__init__.py                                        0      0      0      0   100%
+kanban/tests/workflows/test_async_gate.py                               654    654      2      0     0%   6-1801
+kanban/tests/workflows/test_async_gate_offline_edges.py                  46     46      0      0     0%   4-75
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py            427    427      0      0     0%   6-1001
+kanban/tests/workflows/test_default_workflow_hooks.py                   313    313      6      0     0%   6-953
+kanban/tests/workflows/test_dry_run.py                                  293    293      4      0     0%   10-973
+kanban/tests/workflows/test_gate_sweeper.py                             135    135      4      0     0%   6-387
+kanban/tests/workflows/test_gate_system_error_semantics.py              118    118      0      0     0%   6-253
+kanban/tests/workflows/test_gate_transcripts.py                         230    230      2      0     0%   5-569
+kanban/tests/workflows/test_gate_wait_real_rls.py                        28     28      0      0     0%   5-69
+kanban/tests/workflows/test_manifest.py                                  39     39      0      0     0%   5-140
+kanban/tests/workflows/test_mutations.py                                111    111      4      0     0%   5-300
+kanban/tests/workflows/test_per_project_gate_timeout.py                 113    113      0      0     0%   13-289
+kanban/tests/workflows/test_qa_proof_validator_wasm.py                   97     97      0      0     0%   14-255
+kanban/tests/workflows/test_rework_circuit_breaker.py                    78     78      0      0     0%   14-193
+kanban/tests/workflows/test_transition_engine.py                        493    493     14      0     0%   6-1513
+kanban/tests/workflows/test_wait_for_gate_execution.py                   60     60      0      0     0%   4-104
+kanban/tests/workflows/test_workflow_hooks_api.py                       425    425      4      0     0%   6-1174
+kanban/tools/__init__.py                                                  0      0      0      0   100%
+kanban/tools/export_openapi.py                                           18     18      4      0     0%   3-31
+kanban/util/__init__.py                                                   3      0      0      0   100%
+kanban/util/fractional_rank.py                                           94     82     48      0     8%   27-32, 41-113, 118-134, 139, 144-145
+kanban/web_static.py                                                    163    136     58      0    12%   37-56, 68, 76-92, 96-134, 140-147, 153-162, 166-171, 181-188, 192, 201, 213-224, 235-257, 269-313, 322-351
+kanban/webhooks/__init__.py                                               3      3      0      0     0%   5-9
+kanban/webhooks/outbound_dispatcher.py                                  130    130     28      0     0%   5-253
+kanban/workflows/__init__.py                                              6      0      0      0   100%
+kanban/workflows/async_gate.py                                          533    428    144      5    16%   65, 68-69, 75-78, 80-82, 87-90, 103-112, 125-138, 199-202, 247->255, 374-389, 404-406, 418-421, 440-1057, 1072-1415, 1425-1511, 1518-1535, 1552-1601, 1626-1628, 1633-1635, 1647-1673, 1697-1727
+kanban/workflows/attestation_gate.py                                    175    175     66      0     0%   13-448
+kanban/workflows/builtins.py                                            104     67     24      0    30%   133-168, 179-211, 229-287
+kanban/workflows/default_hooks.py                                        99     85     50      0     9%   42-253
+kanban/workflows/dry_run.py                                             208    153     48      0    21%   107-561
+kanban/workflows/engine.py                                              396    266    110     14    28%   100-104, 142->146, 167-173, 204, 235-240, 249, 273, 285, 299-307, 310, 336-344, 378, 402-639, 656-713, 734-752, 766-778, 791-823, 843-902, 976, 1012-1378
+kanban/workflows/gate_sweeper.py                                         24     24      6      0     0%   5-97
+kanban/workflows/gate_types.py                                           46      3      6      3    88%   66, 70, 74
+kanban/workflows/hooks_service.py                                       431    320    124      0    20%   159-178, 183-206, 215-220, 230-232, 237-238, 255-291, 302-397, 435-486, 497-679, 690-838, 850-891, 901-943, 954-1031, 1043-1047, 1058-1060
+kanban/workflows/manifest.py                                             17      2      4      2    81%   39, 41
+kanban/workflows/mutations.py                                           140    122     66      0     9%   60-65, 73-95, 111-298
+kanban/workflows/transcript_collector.py                                109     67     44      0    27%   28-30, 63-66, 69, 76-86, 97-106, 121-131, 141-148, 156-159, 170-180, 189-232
+kanban/workflows/transcripts.py                                         162     83     22      0    43%   113, 133-225, 247-277, 292, 328-384
+mcp/__init__.py                                                           8      0      0      0   100%
+mcp/admin/__init__.py                                                     1      0      0      0   100%
+mcp/admin/registry.py                                                     3      3      0      0     0%   5-13
+mcp/admin/tools/__init__.py                                               3      0      0      0   100%
+mcp/admin/tools/manage_ai_and_agent_runners.py                          239    220    146      0     5%   264-279, 290-303, 308-324, 334-346, 356-803
+mcp/admin/tools/manage_custom_fields_and_scripts.py                     141    128     86      0     6%   174-450
+mcp/admin/tools/manage_cycles_and_modules.py                              2      2      0      0     0%   5-11
+mcp/admin/tools/manage_workflow_interceptors.py                         228    210    112      0     5%   151-158, 167-180, 185-580
+mcp/app.py                                                               74      5     22      9    83%   61->68, 66-67, 101, 104->112, 113->115, 115->118, 121-122, 125->127, 127->131
+mcp/auth.py                                                             448    377    142      0    12%   116, 167-170, 174-184, 194-202, 206, 210-218, 222, 231-233, 252-256, 260-273, 283-362, 372-918
+mcp/bench/__init__.py                                                     0      0      0      0   100%
+mcp/bench/token_benchmark.py                                             42     42      8      0     0%   4-73
+mcp/cli/__init__.py                                                       3      3      0      0     0%   5-9
+mcp/cli/auth.py                                                         201    201     50      0     0%   6-358
+mcp/cli/main.py                                                          24     24      2      0     0%   6-83
+mcp/cli/schema_cli.py                                                   543    543    264      0     0%   6-1089
+mcp/context.py                                                           40      6      0      0    85%   66-67, 75-76, 84-85
+mcp/errors.py                                                            89      1      2      1    98%   140
+mcp/help.py                                                              48     23     18      5    48%   109-136, 143, 147, 168-169, 171-177, 182->185
+mcp/internal_client.py                                                  271    121    130     32    48%   86, 90-91, 97-189, 206-212, 216-217, 226, 232, 239, 243->250, 245->250, 248-249, 250->exit, 270-277, 279->282, 288->304, 290, 291->304, 294, 298, 301->304, 322->329, 330-332, 340-345, 356, 360-361, 366->372, 369->372, 386-387, 396, 399, 401, 452-456, 460-468, 473-483, 488, 492-514, 531-560, 614-665
+mcp/lod.py                                                              301    257    196      6    10%   34-44, 89, 94-96, 101->112, 105-108, 110-111, 117-127, 132-139, 144-149, 153-167, 171-185, 190-212, 217-223, 228-255, 260-269, 274-283, 287-315, 320-337, 341-353, 358-363, 368-391, 396-413, 418-444, 449-463
+mcp/markdown_sections.py                                                 73     73     30      0     0%   5-150
+mcp/metadata.py                                                         114    102     58      0     7%   34-65, 74-105, 118-136, 148-179, 187-221
+mcp/protocol.py                                                         699    362    332     86    43%   128, 130, 136-138, 146->145, 157, 159, 161, 164, 190, 196-202, 304-358, 369-372, 403-404, 412, 417-424, 428-430, 439->exit, 447-458, 483, 486, 493, 501, 513-514, 524, 527, 542, 545, 549, 553, 555, 567, 584, 588, 590, 594->601, 597, 602->606, 607->622, 612-613, 636, 641, 652-656, 670, 675-676, 687-690, 692->761, 697->699, 699->713, 708, 714-750, 775-778, 789->821, 791->805, 796->802, 799, 802->805, 806->821, 811-812, 822->831, 845->855, 853, 867->874, 895, 898, 901, 921, 937-1009, 1023, 1034, 1056-1172, 1198, 1203, 1213->1236, 1223-1224, 1236->1261, 1239-1250, 1262-1281, 1295->1333, 1297-1302, 1316-1321, 1334-1459, 1480-1482, 1495-1561, 1608-1610, 1616, 1620, 1643-1649, 1701, 1708, 1713->1769, 1716-1757, 1792->exit, 1795, 1798, 1802-1836, 1856, 1859-1875, 1885-1897, 1912-1914
+mcp/registry.py                                                          42      8      4      2    78%   63-67, 70-74, 88, 94-97
+mcp/resolver.py                                                          41     24      8      0    35%   45-48, 58-92, 99-102
+mcp/scoping.py                                                          278    180    120     10    28%   74-83, 87-92, 96-104, 109-116, 145, 169-170, 174->182, 178, 180, 183-184, 187-188, 194-195, 198, 205, 220-231, 244-255, 268-391, 418-434, 453-515, 600-610, 614-643, 654-670, 684-723, 737-742
+mcp/settings.py                                                          19      0      0      0   100%
+mcp/surfaces/__init__.py                                                  0      0      0      0   100%
+mcp/surfaces/admin/__init__.py                                           33      0      0      0   100%
+mcp/surfaces/admin/architect_project.py                                  97     83     48      0    10%   63-89, 95-217
+mcp/surfaces/admin/audit_and_purge_object_links.py                       72     62     42      0     9%   96-284
+mcp/surfaces/admin/configure_workspace.py                               121     97     72      0    12%   134-229, 235-320
+mcp/surfaces/admin/destructive_lifecycle.py                              90     68     38      0    17%   88, 119-269, 282-286
+mcp/surfaces/admin/manage_access_policies.py                             90     73     44      0    13%   81-85, 93-101, 106-162, 169-270
+mcp/surfaces/admin/manage_ai_and_agent_runners.py                         3      0      0      0   100%
+mcp/surfaces/admin/manage_auth_cards.py                                 141    122     78      0     9%   132-141, 146-152, 158-385
+mcp/surfaces/admin/manage_custom_fields_and_scripts.py                    2      0      0      0   100%
+mcp/surfaces/admin/manage_cycles_and_modules.py                         346    326    180      0     4%   157-162, 166-211, 216-233, 250-267, 284-306, 323-861
+mcp/surfaces/admin/manage_principals_and_groups.py                      124    110     52      0     8%   117-121, 131-383
+mcp/surfaces/admin/manage_workflow_interceptors.py                        3      0      0      0   100%
+mcp/surfaces/admin/override_ticket_provenance.py                         99     91     60      0     5%   66-291
+mcp/surfaces/agent/__init__.py                                           26      0      0      0   100%
+mcp/surfaces/agent/add_comment.py                                        91     78     38      0    10%   52-112, 117-199
+mcp/surfaces/agent/begin_work.py                                        112     21     60     12    77%   92-102, 105-108, 111-114, 136, 146, 148, 150, 152, 189, 191, 193, 221
+mcp/surfaces/agent/complete_work.py                                     174     52     88     11    67%   111-112, 134-135, 159-162, 165-168, 179-204, 216, 222-254, 281, 294, 296, 318, 375->378
+mcp/surfaces/agent/create_ticket.py                                     133    105     66      0    14%   171-174, 179-183, 188-248, 255-275, 284-295, 300-319, 324-387
+mcp/surfaces/agent/link_objects.py                                      124    110     68      0     7%   57-105, 110-117, 122-257
+mcp/surfaces/agent/proof.py                                               5      0      0      0   100%
+mcp/surfaces/agent/read_ticket.py                                       281    234    144      7    13%   62-92, 99, 102-104, 110, 112, 114, 118-121, 129->127, 136-142, 146-155, 163-171, 176-212, 217-222, 227-241, 248-266, 271-282, 287-303, 308-326, 331-344, 348-358, 362-364, 383-433, 438-531
+mcp/surfaces/agent/search_tickets.py                                    172    148     84      0     9%   114-117, 122-148, 153-166, 171-189, 194-197, 204-213, 218-225, 234-272, 281-316, 321-375
+mcp/surfaces/agent/transition_ticket.py                                 129     23     62     12    80%   107-108, 111-114, 117-120, 139, 142, 144->146, 168, 180, 182, 184, 216, 228, 243-247
+mcp/surfaces/agent/update_ticket.py                                     283    265    182      0     4%   118-125, 130-146, 151-619
+mcp/surfaces/agent/workpad.py                                            60     48     28      0    14%   46-76, 84-127
+mcp/surfaces/docs/__init__.py                                            16      0      0      0   100%
+mcp/surfaces/docs/create.py                                             175    152     82      0     9%   89-93, 103-140, 150-388, 395-399
+mcp/surfaces/docs/link_knowledge.py                                     115    115     42      0     0%   5-244
+mcp/surfaces/docs/manage_stickies.py                                    108    108     50      0     0%   5-240
+mcp/surfaces/docs/promote_sticky_to_doc.py                               84     84     26      0     0%   5-186
+mcp/surfaces/docs/read_doc.py                                           164    164     56      0     0%   5-312
+mcp/surfaces/docs/search.py                                             354    327    154      0     5%   94-113, 118-121, 126-130, 139-149, 154, 164-226, 236-282, 295-378, 388-720, 727-731
+mcp/surfaces/docs/search_knowledge.py                                    70     70     26      0     0%   5-166
+mcp/surfaces/docs/update.py                                             389    359    178      0     5%   100-104, 113-142, 157-167, 172, 182-251, 266-301, 306-315, 326-379, 389-468, 478-855, 862-866
+mcp/surfaces/docs/upsert_doc.py                                         128    128     42      0     0%   5-313
+mcp/tests/__init__.py                                                     0      0      0      0   100%
+mcp/tests/admin/__init__.py                                               0      0      0      0   100%
+mcp/tests/admin/conftest.py                                             113    113      6      0     0%   5-302
+mcp/tests/admin/test_architect_project.py                               182    182      8      0     0%   5-511
+mcp/tests/admin/test_audit_and_purge_links.py                           243    243     26      0     0%   5-659
+mcp/tests/admin/test_bind_project_repo.py                                95     95     10      0     0%   5-320
+mcp/tests/admin/test_configure_workspace.py                             244    244     10      0     0%   5-649
+mcp/tests/admin/test_destructive_lifecycle.py                           294    294      6      0     0%   5-944
+mcp/tests/admin/test_manage_access_policies.py                          157    157     14      0     0%   5-423
+mcp/tests/admin/test_manage_ai_and_agent_runners.py                     213    213      8      0     0%   5-529
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py                145    145      0      0     0%   5-407
+mcp/tests/admin/test_manage_auth_cards.py                               190    190     10      0     0%   5-568
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py                228    228      0      0     0%   8-561
+mcp/tests/admin/test_manage_cycles_and_modules.py                       371    371     24      0     0%   6-1076
+mcp/tests/admin/test_manage_principals.py                               156    156     14      0     0%   5-441
+mcp/tests/admin/test_manage_workflow_interceptors.py                    293    293      0      0     0%   9-739
+mcp/tests/admin/test_override_ticket_provenance.py                      294    294     52      0     0%   5-829
+mcp/tests/agent/__init__.py                                               0      0      0      0   100%
+mcp/tests/agent/conftest.py                                             125      0      6      0   100%
+mcp/tests/agent/test_add_comment.py                                     171    171      4      0     0%   6-459
+mcp/tests/agent/test_complete_work.py                                    41      0      0      0   100%
+mcp/tests/agent/test_create_ticket.py                                   299    299      6      0     0%   6-721
+mcp/tests/agent/test_gate_wait_seam.py                                   35     35      2      0     0%   5-92
+mcp/tests/agent/test_kan537_low_context.py                              107    107      8      0     0%   7-220
+mcp/tests/agent/test_link_objects.py                                    167    167      4      0     0%   6-457
+mcp/tests/agent/test_pending_gate_contract.py                            76     76      2      0     0%   11-177
+mcp/tests/agent/test_read_ticket.py                                     391    391     20      0     0%   5-746
+mcp/tests/agent/test_search_tickets.py                                  250    250      6      0     0%   5-523
+mcp/tests/agent/test_transition_ticket_gate.py                           47     47      2      0     0%   11-134
+mcp/tests/agent/test_update_ticket.py                                   365    365     34      0     0%   6-921
+mcp/tests/agent/test_workflow_argument_validation.py                    141      0      0      0   100%
+mcp/tests/agent/test_workflow_tools.py                                  119      0      4      1    99%   83->101
+mcp/tests/cli/__init__.py                                                 0      0      0      0   100%
+mcp/tests/cli/test_kanban_cli_auth_and_io.py                            442    442     12      0     0%   6-833
+mcp/tests/cli/test_kanban_cli_parity.py                                 325    325     32      0     0%   6-699
+mcp/tests/conftest.py                                                    70     44     12      1    33%   32-34, 39-54, 63-87, 98-115, 121-126, 132-134
+mcp/tests/docs/__init__.py                                                0      0      0      0   100%
+mcp/tests/docs/conftest.py                                               63     63      2      0     0%   5-144
+mcp/tests/docs/test_docs_surfaces_unit.py                               968    968    206      0     0%   6-2002
+mcp/tests/docs/test_docs_tools.py                                       490    490      2      0     0%   6-1649
+mcp/tests/surfaces/__init__.py                                            0      0      0      0   100%
+mcp/tests/surfaces/test_agent_lease_fencing.py                           97     97      0      0     0%   12-355
+mcp/tests/surfaces/test_mcp_secret_push_protection.py                    92     92      0      0     0%   5-166
+mcp/tests/test_admin_scope_requirements_all_12.py                        23     23      2      0     0%   5-36
+mcp/tests/test_app.py                                                   200    200     10      0     0%   5-418
+mcp/tests/test_auth.py                                                  335    335     10      0     0%   5-759
+mcp/tests/test_connection_scoping.py                                    352    352     30      0     0%   5-1129
+mcp/tests/test_docs_kan18_coverage.py                                   113    113      8      0     0%   3-294
+mcp/tests/test_ephemeral_auth.py                                        433    433     28      0     0%   7-1368
+mcp/tests/test_internal_client.py                                       143    143     14      0     0%   4-265
+mcp/tests/test_kan586_stateless_and_catalog.py                           75     75      4      0     0%   5-167
+mcp/tests/test_key_narrowing.py                                          92     92      4      0     0%   5-278
+mcp/tests/test_lod_help.py                                              304    304      8      0     0%   4-760
+mcp/tests/test_markdown_sections.py                                      53     53      0      0     0%   5-143
+mcp/tests/test_mcp_capability_mask_and_cidr.py                          216    216      0      0     0%   13-593
+mcp/tests/test_mcp_rate_limits.py                                        45     45      2      0     0%   11-101
+mcp/tests/test_metadata.py                                               71     71      0      0     0%   5-150
+mcp/tests/test_progressive_disclosure_errors.py                         368    368     10      0     0%   6-832
+mcp/tests/test_protocol.py                                              442    442      6      0     0%   5-1245
+mcp/tests/test_registry_isolation.py                                     76     76      0      0     0%   4-195
+mcp/tests/test_resolver.py                                               67     67      4      0     0%   4-156
+mcp/tests/test_schema_budget.py                                          27     27      0      0     0%   5-75
+mcp/tests/test_smoke.py                                                   3      3      0      0     0%   3-8
+mcp/tests/test_token_benchmark.py                                        36     36      0      0     0%   4-61
+mcp/tests/test_validation_canary_token.py                               187    187      2      0     0%   5-471
+mcp/tests/test_workload_jwt_auth.py                                     153    153      8      0     0%   16-441
+mcp/tests/test_yaml_out.py                                               67     67      0      0     0%   4-182
+mcp/yaml_out.py                                                          82     10     40      6    85%   41, 72->70, 123-125, 148, 153-155, 158, 160
+-----------------------------------------------------------------------------------------------------------------
+TOTAL                                                                144592 124258  24180    833    13%
+============================= 47 passed in 44.73s ==============================
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan616-456030c7/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan616-456030c7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 18 items / 17 deselected / 1 selected
+
+agent/tests/harnesses/test_in_app_sdk.py::test_kan616_verify_repo_proof_decoupled_and_anti_anchoring_preamble PASSED [100%]
+
+======================= 1 passed, 17 deselected in 2.12s =======================

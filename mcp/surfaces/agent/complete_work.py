@@ -356,7 +356,11 @@ async def _complete_single(  # noqa: C901
         proof_summary = {
             "qa_dir": proof_obj.qa_dir,
             "artifacts": len(proof_obj.artifacts),
-            "verdict": proof_obj.reality_checker.verdict,
+            "verdict": (
+                proof_obj.reality_checker.verdict
+                if proof_obj.reality_checker is not None
+                else "Pending Gate"
+            ),
         }
 
     result: dict[str, Any] = {
