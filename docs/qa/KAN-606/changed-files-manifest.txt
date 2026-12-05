@@ -1,5 +1,21 @@
- kanban/web/index.html                        |  2 +-
- kanban/web/src/features/board/board.css      | 53 +++++++++++++++++++++++++---
- kanban/web/src/features/views/filterBulk.css |  4 +++
- kanban/web/src/styles/tokens.css             |  4 +++
- 4 files changed, 58 insertions(+), 5 deletions(-)
+fcfad037dab6e56e299919b63f655e9dab082894ff616a1726c2e45d4fd03a08  kanban/web/index.html
+38e90a97806d399ec788563c266e97c81bd1dd30d34225518067321a158e440b  kanban/web/src/styles/tokens.css
+ee234ae566cc2d278fe29716991f7451f5e31801b8e9fcb48bb5b6f6745fded9  kanban/web/src/features/board/board.css
+7a60bc6e31e2dc6eb67500804c44b8bc35641dbf85e963feb380fc4eb9b06db7  kanban/web/src/features/views/filterBulk.css
+f13264ff9fc6d881fb6b154026dd00453f4c9ff11f976767508d4ec4df557682  docs/qa/KAN-606/mobile-peek-geometry.json
+00c418f57ac30065ebc93113db612039326992892cc6fddc4bbc2dc06d7ad114  docs/qa/KAN-606/screenshots/01-mobile-390x844-light-col1-start.png
+e9c0c6047b349483b61fddb61d868dbdd0359edeca4549565acc687a6b10e1a0  docs/qa/KAN-606/screenshots/02-mobile-390x844-light-col2-center.png
+ecd977433b410479dca38c73e59bfd95848867d290ac9cf4074e2a3569d53e0b  docs/qa/KAN-606/screenshots/03-mobile-390x844-light-last-end.png
+630c5da9c525ca9745d933d9c9497f30cd217417849c0b4f328a9862220bdf1d  docs/qa/KAN-606/screenshots/04-mobile-390x844-light-2d-swimlane.png
+3961dca829351602fab12279f7e2504d8277a5c7d4ea8194b38e6986764bdab3  docs/qa/KAN-606/screenshots/05-mobile-390x844-dark-col1-start.png
+ff0f70211fd30e891c3a10b428e9bd3046aed6d4e1dcb1815edfab1d2ef7c171  docs/qa/KAN-606/screenshots/06-mobile-390x844-dark-col2-center.png
+c2450593bbe74039d65bb4f2f743caf80b0fad5612851e2707ff5a728b0268bf  docs/qa/KAN-606/screenshots/07-mobile-390x844-dark-last-end.png
+e2c3a5acc69d52262314a83dbbaec7a314e6783bfec48eb5f1c461d4dbd15f41  docs/qa/KAN-606/screenshots/08-mobile-390x844-dark-2d-swimlane.png
+952a6cb920b4465f66f933b3a12aa52e68494c8c5eff675f70693fa03201a900  docs/qa/KAN-606/screenshots/09-mobile-360x800-light-col1-start.png
+6e1c4a14ad26b3202aaeb7fa1479fa35ce7de31c9e07335e36fed0e20363e086  docs/qa/KAN-606/screenshots/10-mobile-360x800-light-col2-center.png
+8d570ac53592c58e8c01596f2f4a9a75d1117d4942cf2d67991c8973f1a39eca  docs/qa/KAN-606/screenshots/11-mobile-360x800-light-last-end.png
+9c516f1a1e2ff901f02b21c6e4a33f27792ddc2114609f0f419bd879a04614cb  docs/qa/KAN-606/screenshots/12-mobile-360x800-dark-col1-start.png
+451baa18b3cad7327e85c36b734c18646a1df89c5dcec20be979e0d0785084d3  docs/qa/KAN-606/screenshots/13-mobile-360x800-dark-col2-center.png
+bdc2baa9c23bcab60ae4e46fedfdeffd86628ad5ad5641c4ad3c233c05ab46ae  docs/qa/KAN-606/screenshots/14-mobile-360x800-dark-last-end.png
+386fac5362531a1113f25f628d95903792dbbacbd665f99af3465d7573aa88b4  docs/qa/KAN-606/screenshots/15-tablet-768x1024-light-board.png
+3e30871b5d7d1506a6ee69bcfba4a894f0e26ffaa8e7c032d500ec3b42889b92  docs/qa/KAN-606/screenshots/16-desktop-1440x900-light-board.png
