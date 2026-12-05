@@ -192,6 +192,24 @@ export function inferResidencyTier(
   return isLocalEndpoint(providerKind, baseUrl) ? 'local_only' : 'cloud_standard';
 }
 
+export interface ExcludedModelInfo {
+  id: string;
+  reason_code: string;
+  message: string;
+}
+
+export interface ModelCapabilityInfo {
+  backend_flavor: string;
+  native_max_ctx_tokens?: number | null;
+  slot_ctx_tokens?: number | null;
+  effective_ctx_tokens?: number | null;
+  max_output_tokens?: number | null;
+  supports_tools?: boolean | null;
+  is_embedding: boolean;
+  cpu_spill_detected: boolean;
+  source?: string | null;
+}
+
 export interface ProviderProbeResult {
   ok: boolean;
   latency_ms: number;
@@ -199,6 +217,25 @@ export interface ProviderProbeResult {
   model_count: number;
   error_code?: string | null;
   message?: string | null;
+  excluded_models?: ExcludedModelInfo[] | undefined;
+  model_capabilities?: Record<string, ModelCapabilityInfo> | undefined;
+  backend_flavor?: string | null | undefined;
+  server_max_ctx_tokens?: number | null | undefined;
+}
+
+export function getProviderContextCap(settings: Record<string, unknown>): number | null {
+  const raw = settings.max_context_tokens ?? settings.num_ctx;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 2048) {
+    return raw;
+  }
+  return null;
+}
+
+export function formatCtxTokens(tokens: number): string {
+  if (tokens >= 1024 && tokens % 1024 === 0) {
+    return `${String(tokens / 1024)}k`;
+  }
+  return tokens.toLocaleString();
 }
 
 export async function fetchAirGapMode(workspace = 'current'): Promise<boolean> {

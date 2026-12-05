@@ -25,7 +25,8 @@ class _Out(BaseModel):
 
 
 def _provider(handler: Callable[[httpx.Request], httpx.Response]) -> OllamaProvider:
-    return OllamaProvider(_make_settings(), transport=httpx.MockTransport(handler))
+    settings = _make_settings().model_copy(update={"num_ctx": 65_536})
+    return OllamaProvider(settings, transport=httpx.MockTransport(handler))
 
 
 def _req(tokens: int = 100) -> StructuredRequest[_Out]:

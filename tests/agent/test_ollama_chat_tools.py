@@ -33,6 +33,8 @@ def _provider(handler: Any) -> tuple[OllamaProvider, list[dict[str, Any]]]:
     sent: list[dict[str, Any]] = []
 
     def wrapped(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/api/chat"):
+            return httpx.Response(404, json={"error": "not found"})
         sent.append(json.loads(request.content))
         return handler(request, len(sent))
 

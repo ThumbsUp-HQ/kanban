@@ -46,6 +46,18 @@ __all__ = [
 
 MAX_GATE_COMMENTS = 200
 _MIN_OLLAMA_NUM_CTX = 2048
+_MAX_CONTEXT_TOKENS = 2_097_152
+
+
+def _extract_valid_ctx_int(raw_val: object) -> int | None:
+    if (
+        raw_val is not None
+        and not isinstance(raw_val, bool)
+        and isinstance(raw_val, int)
+        and _MIN_OLLAMA_NUM_CTX <= raw_val <= _MAX_CONTEXT_TOKENS
+    ):
+        return int(raw_val)
+    return None
 
 
 async def _load_issue_comments(session: Any, issue_id: uuid.UUID) -> list[dict[str, Any]]:  # noqa: ANN401
@@ -564,6 +576,15 @@ class GateWorkerRunner:
                             or ([agent_def.model_id] if agent_def.model_id else ["default"])
                         )
 
+                        prov_num_ctx = _extract_valid_ctx_int(prov_settings.get("num_ctx"))
+                        prov_max_ctx = _extract_valid_ctx_int(
+                            prov_settings.get("max_context_tokens")
+                        )
+                        if prov_num_ctx is not None:
+                            agent_dict["num_ctx"] = prov_num_ctx
+                        if prov_max_ctx is not None:
+                            agent_dict["max_context_tokens"] = prov_max_ctx
+
                         try:
                             if p_kind == "ollama":
                                 from agent.providers.ollama import OllamaSettings  # noqa: PLC0415
@@ -576,14 +597,12 @@ class GateWorkerRunner:
                                     "read_timeout_s": cutoff_s,
                                     "connect_timeout_s": min(2.0, cutoff_s),
                                 }
-                                prov_num_ctx = prov_settings.get("num_ctx")
-                                if (
-                                    prov_num_ctx is not None
-                                    and not isinstance(prov_num_ctx, bool)
-                                    and isinstance(prov_num_ctx, int)
-                                    and prov_num_ctx >= _MIN_OLLAMA_NUM_CTX
-                                ):
-                                    ollama_kwargs["num_ctx"] = int(prov_num_ctx)
+                                if api_key_str:
+                                    ollama_kwargs["api_key"] = SecretStr(api_key_str)
+                                if prov_num_ctx is not None:
+                                    ollama_kwargs["num_ctx"] = prov_num_ctx
+                                if prov_max_ctx is not None:
+                                    ollama_kwargs["max_context_tokens"] = prov_max_ctx
                                 ollama_settings = OllamaSettings(**ollama_kwargs)
                                 live_provider = build_provider("ollama", ollama_settings)
                             elif p_kind == "gemini":
@@ -616,6 +635,7 @@ class GateWorkerRunner:
                                     base_url=gemini_base_url,
                                     model_allowlist=model_list,
                                     timeout_s=cutoff_s,
+                                    max_context_tokens=prov_max_ctx,
                                 )
                                 live_provider = build_provider("gemini", gemini_settings)
                             elif p_kind == "openai":
@@ -630,6 +650,7 @@ class GateWorkerRunner:
                                     ),
                                     model_allowlist=model_list,
                                     timeout_s=cutoff_s,
+                                    max_context_tokens=prov_max_ctx,
                                     residency_tier=provider_row.residency_tier or "openai-zdr-us",
                                 )
                                 live_provider = build_provider("openai", openai_settings)

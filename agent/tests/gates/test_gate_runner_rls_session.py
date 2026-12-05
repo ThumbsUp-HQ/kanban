@@ -67,8 +67,11 @@ class EphemeralOllamaServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
-        self.request_count += 1
-        await reader.readline()
+        req_line_bytes = await reader.readline()
+        req_line = req_line_bytes.decode("utf-8", errors="replace").strip()
+        req_parts = req_line.split(" ")
+        req_path = req_parts[1] if len(req_parts) >= 2 else "/api/chat"
+
         headers: dict[str, str] = {}
         while True:
             line = await reader.readline()
@@ -81,6 +84,41 @@ class EphemeralOllamaServer:
 
         content_len = int(headers.get("content-length", "0"))
         body_bytes = await reader.readexactly(content_len) if content_len > 0 else b""
+
+        if req_path.startswith("/api/ps"):
+            probe_body = json.dumps({"models": []}).encode("utf-8")
+            resp = (
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: " + str(len(probe_body)).encode("ascii") + b"\r\n"
+                b"Connection: close\r\n\r\n" + probe_body
+            )
+            writer.write(resp)
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+            return
+
+        if req_path.startswith("/api/show"):
+            show_body = json.dumps(
+                {
+                    "capabilities": ["completion", "tools"],
+                    "model_info": {"nemotron.context_length": 65536},
+                }
+            ).encode("utf-8")
+            resp = (
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: " + str(len(show_body)).encode("ascii") + b"\r\n"
+                b"Connection: close\r\n\r\n" + show_body
+            )
+            writer.write(resp)
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+            return
+
+        self.request_count += 1
         if body_bytes:
             with contextlib.suppress(Exception):
                 self.received_payloads.append(json.loads(body_bytes.decode("utf-8")))

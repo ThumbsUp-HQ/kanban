@@ -269,6 +269,7 @@ async def test_ollama_probe_tool_call_streaming_abort_and_400() -> None:
     settings = OllamaSettings(
         base_url=HttpUrl("http://127.0.0.1:11434"),
         model_allowlist=("qwen2.5-coder:7b",),
+        num_ctx=65_536,
     )
     provider = OllamaProvider(settings, transport=httpx.MockTransport(_handler))
     assert isinstance(provider, ToolProbingProvider)

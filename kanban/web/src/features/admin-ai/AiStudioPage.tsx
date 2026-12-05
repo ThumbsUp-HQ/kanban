@@ -12,6 +12,8 @@ import {
   testAiConnection,
   fetchAirGapMode,
   isLocalEndpoint,
+  getProviderContextCap,
+  formatCtxTokens,
   type ProviderConfigPublic,
 } from './aiAdminApi';
 import { AiBudgetModal } from './AiBudgetModal';
@@ -441,12 +443,29 @@ export function AiStudioPage({
                   <h3 className="kb-provider-card-name">{p.display_name}</h3>
 
                   <div className="kb-provider-card-meta">
-                    <div className="kb-provider-meta-row">
-                      <span>Failover Priority:</span>
-                      <code>#{index + 1} (Priority {p.priority})</code>
-                      <span>Tier:</span>
-                      <code>{p.residency_tier}</code>
-                    </div>
+                    {(() => {
+                      const contextCap = getProviderContextCap(p.settings);
+                      return (
+                        <div className="kb-provider-meta-row">
+                          <span>Failover Priority:</span>
+                          <code>#{index + 1} (Priority {p.priority})</code>
+                          <span>Tier:</span>
+                          <code>{p.residency_tier}</code>
+                          <span
+                            className={`kb-context-badge ${
+                              contextCap !== null
+                                ? 'kb-context-badge--cap'
+                                : 'kb-context-badge--auto'
+                            }`}
+                            data-testid={`context-badge-${p.id}`}
+                          >
+                            {contextCap !== null
+                              ? `Context Cap: ${formatCtxTokens(contextCap)}`
+                              : 'Context: Auto'}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {p.base_url && (
                       <div className="kb-provider-meta-row">

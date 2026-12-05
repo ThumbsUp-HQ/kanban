@@ -4,17 +4,32 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from agent.providers.base import ChatMessage
 
 __all__ = [
+    "MAX_IMAGES_PER_TURN",
     "CompressionStats",
+    "ContextBudgetPlan",
     "compress_older_tool_messages",
+    "compute_context_budgets",
 ]
+
+MAX_IMAGES_PER_TURN: Final[int] = 8
+_TOKENS_PER_IMAGE_ESTIMATE: Final[int] = 258
+_WATERMARK_RATIO: Final[float] = 0.78
+_CTX_TIER_HIGH: Final[int] = 96_000
+_CTX_TIER_MID: Final[int] = 32_000
+_CTX_TIER_LOW: Final[int] = 8_192
+_OUT_BUDGET_HIGH: Final[int] = 16_384
+_OUT_BUDGET_MID: Final[int] = 8_192
+_OUT_BUDGET_LOW: Final[int] = 4_096
+_OUT_BUDGET_MIN: Final[int] = 256
 
 _MIN_SPOTLIGHT_LINES = 3
 _STRUCTURAL_RE = re.compile(
@@ -51,6 +66,48 @@ def _select_kept_turns(
 
 
 @dataclass(frozen=True)
+class ContextBudgetPlan:
+    """Computed output token budget and 78% prompt watermark for an effective context window."""
+
+    effective_ctx_tokens: int
+    effective_max_output_tokens: int
+    prompt_budget_tokens: int
+    watermark_tokens: int
+    watermark_ratio: float = _WATERMARK_RATIO
+
+
+def compute_context_budgets(
+    effective_ctx_tokens: int,
+    *,
+    model_max_output_tokens: int | None = None,
+) -> ContextBudgetPlan:
+    """Compute scaled output budget and 78% prompt compression watermark for a context size."""
+    safe_ctx = max(1, int(effective_ctx_tokens))
+    if safe_ctx >= _CTX_TIER_HIGH:
+        raw_output = _OUT_BUDGET_HIGH
+    elif safe_ctx >= _CTX_TIER_MID:
+        raw_output = _OUT_BUDGET_MID
+    elif safe_ctx >= _CTX_TIER_LOW:
+        raw_output = _OUT_BUDGET_LOW
+    else:
+        raw_output = max(_OUT_BUDGET_MIN, safe_ctx // 4)
+
+    if model_max_output_tokens is not None and model_max_output_tokens > 0:
+        raw_output = min(raw_output, model_max_output_tokens)
+
+    effective_max_output = min(raw_output, max(1, safe_ctx - 1))
+    prompt_budget = max(0, safe_ctx - effective_max_output)
+    watermark = int(prompt_budget * _WATERMARK_RATIO)
+    return ContextBudgetPlan(
+        effective_ctx_tokens=safe_ctx,
+        effective_max_output_tokens=effective_max_output,
+        prompt_budget_tokens=prompt_budget,
+        watermark_tokens=watermark,
+        watermark_ratio=_WATERMARK_RATIO,
+    )
+
+
+@dataclass(frozen=True)
 class CompressionStats:
     """Telemetry for a single sliding-window context compression pass."""
 
@@ -58,6 +115,18 @@ class CompressionStats:
     bytes_before: int
     bytes_after: int
     evicted_images: int
+    estimated_tokens_before: int = 0
+    estimated_tokens_after: int = 0
+
+
+def _estimate_messages_tokens(messages: list[ChatMessage], *, overhead: int = 0) -> tuple[int, int]:
+    """Estimate prompt token count as ceil(utf8_bytes / 3.0) + 258 * images + overhead."""
+    total_utf8_bytes = sum(len(m.content.encode("utf-8")) for m in messages)
+    active_images = sum(len(m.images) for m in messages)
+    est = (
+        math.ceil(total_utf8_bytes / 3.0) + (_TOKENS_PER_IMAGE_ESTIMATE * active_images) + overhead
+    )
+    return est, active_images
 
 
 def _message_bytes(msg: ChatMessage) -> int:
@@ -178,17 +247,131 @@ def _find_tool_turns(messages: list[ChatMessage]) -> list[tuple[int, int]]:
     return turns
 
 
-def compress_older_tool_messages(
+def _evict_msg_images(msg: ChatMessage) -> tuple[ChatMessage, int]:
+    """Evict attached images from a ChatMessage, appending a forensic eviction note."""
+    img_count = len(msg.images)
+    if img_count == 0:
+        return msg, 0
+    note = f"[PRIOR_TURN_IMAGES_EVICTED count={img_count}]"
+    updated_content = f"{msg.content}\n{note}".strip() if msg.content else note
+    return msg.model_copy(update={"images": (), "content": updated_content}), img_count
+
+
+def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
+    messages: list[ChatMessage],
+    turns: list[tuple[int, int]],
+    *,
+    bytes_before: int,
+    keep_recent_turns: int,
+    max_digest_bytes: int,
+    delimiter: str | None,
+    watermark_tokens: int,
+    measured_prompt_tokens: int,
+    max_images_per_turn: int,
+) -> tuple[list[ChatMessage], CompressionStats]:
+    """Compress oldest turns and evict prior images only once tokens exceed watermark_tokens."""
+    raw_before, images_before = _estimate_messages_tokens(messages)
+    overhead = max(0, measured_prompt_tokens - raw_before) if measured_prompt_tokens > 0 else 0
+    est_before = raw_before + overhead
+
+    if est_before <= watermark_tokens and images_before <= max_images_per_turn:
+        return list(messages), CompressionStats(
+            compressed_messages=0,
+            bytes_before=bytes_before,
+            bytes_after=bytes_before,
+            evicted_images=0,
+            estimated_tokens_before=est_before,
+            estimated_tokens_after=est_before,
+        )
+
+    out = list(messages)
+    compressed_count = 0
+    evicted_images = 0
+
+    protected_start = max(0, len(turns) - max(0, keep_recent_turns))
+    recent_cutoff_msg_idx = (
+        turns[protected_start][0] if (turns and protected_start < len(turns)) else len(out)
+    )
+
+    curr_tokens, curr_images = est_before, images_before
+
+    # 1. Evict prior-turn images oldest-first until within watermark and image cap.
+    for idx in range(recent_cutoff_msg_idx):
+        if curr_tokens <= watermark_tokens and curr_images <= max_images_per_turn:
+            break
+        if out[idx].images:
+            out[idx], count = _evict_msg_images(out[idx])
+            evicted_images += count
+            curr_tokens, curr_images = _estimate_messages_tokens(out, overhead=overhead)
+
+    # 2. Compress older tool turns one-by-one from oldest to newest until <= watermark_tokens.
+    for t_idx in range(protected_start):
+        if curr_tokens <= watermark_tokens:
+            break
+        start_i, end_i = turns[t_idx]
+        turn_changed = False
+        for k in range(start_i, end_i):
+            msg = out[k]
+            if msg.role == "tool" and len(msg.content.encode("utf-8")) > max_digest_bytes:
+                digest = _build_digest(
+                    msg,
+                    max_digest_bytes=max_digest_bytes,
+                    delimiter=delimiter,
+                )
+                out[k] = msg.model_copy(update={"content": digest})
+                compressed_count += 1
+                turn_changed = True
+        if turn_changed:
+            curr_tokens, curr_images = _estimate_messages_tokens(out, overhead=overhead)
+
+    # 3. Safety cap: evict oldest remaining images if count exceeds max_images_per_turn.
+    if curr_images > max_images_per_turn:
+        for idx in range(len(out)):
+            if curr_images <= max_images_per_turn:
+                break
+            if out[idx].images:
+                out[idx], count = _evict_msg_images(out[idx])
+                evicted_images += count
+                curr_tokens, curr_images = _estimate_messages_tokens(out, overhead=overhead)
+
+    bytes_after = sum(_message_bytes(m) for m in out)
+    return out, CompressionStats(
+        compressed_messages=compressed_count,
+        bytes_before=bytes_before,
+        bytes_after=bytes_after,
+        evicted_images=evicted_images,
+        estimated_tokens_before=est_before,
+        estimated_tokens_after=curr_tokens,
+    )
+
+
+def compress_older_tool_messages(  # noqa: PLR0913
     messages: list[ChatMessage],
     *,
     keep_recent_turns: int = 1,
     active_tool_byte_budget: int = 49_152,
     max_digest_bytes: int = 512,
     delimiter: str | None = None,
+    watermark_tokens: int | None = None,
+    measured_prompt_tokens: int = 0,
+    max_images_per_turn: int = MAX_IMAGES_PER_TURN,
 ) -> tuple[list[ChatMessage], CompressionStats]:
     """Compress older tool outputs into bounded digests and evict prior-turn images."""
     bytes_before = sum(_message_bytes(m) for m in messages)
     turns = _find_tool_turns(messages)
+
+    if watermark_tokens is not None:
+        return _compress_lazy_watermark(
+            messages,
+            turns,
+            bytes_before=bytes_before,
+            keep_recent_turns=keep_recent_turns,
+            max_digest_bytes=max_digest_bytes,
+            delimiter=delimiter,
+            watermark_tokens=watermark_tokens,
+            measured_prompt_tokens=measured_prompt_tokens,
+            max_images_per_turn=max_images_per_turn,
+        )
 
     if not turns:
         bytes_after = bytes_before
@@ -225,11 +408,8 @@ def compress_older_tool_messages(
         new_msg = msg
         # Evict images from all prior-turn messages.
         if idx < recent_cutoff_msg_idx and new_msg.images:
-            img_count = len(new_msg.images)
-            evicted_images += img_count
-            note = f"[PRIOR_TURN_IMAGES_EVICTED count={img_count}]"
-            updated_content = f"{new_msg.content}\n{note}".strip() if new_msg.content else note
-            new_msg = new_msg.model_copy(update={"images": (), "content": updated_content})
+            new_msg, count = _evict_msg_images(new_msg)
+            evicted_images += count
 
         # Compress older tool outputs exceeding max_digest_bytes.
         if (

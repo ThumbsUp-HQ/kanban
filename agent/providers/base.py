@@ -39,16 +39,30 @@ from agent.providers.errors import (
     ProviderTimeout,
     ProviderUnavailable,
 )
+from kanban.ai_config.model_capabilities import (
+    DEFAULT_FALLBACK_OLLAMA_CTX,
+    MAX_CONTEXT_TOKENS_UPPER,
+    MIN_CONTEXT_TOKENS_LOWER,
+    TASK_REQUIREMENTS,
+    TaskKind,
+    TaskRequirements,
+    evaluate_task_eligibility,
+    get_task_requirements,
+    is_embedding_model_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 __all__ = [
     "MAX_CHAT_IMAGES",
+    "MAX_CONTEXT_TOKENS_UPPER",
     "MAX_IMAGE_BASE64_CHARS",
     "MAX_PROBE_TOOL_CALLS",
     "MAX_TOOL_CALLS_PER_TURN",
     "MAX_WIRE_TOOL_CALLS_PER_TURN",
+    "MIN_CONTEXT_TOKENS_LOWER",
+    "TASK_REQUIREMENTS",
     "AllProvidersUnavailable",
     "CLIRunRequest",
     "CLIRunResult",
@@ -59,11 +73,13 @@ __all__ = [
     "ChatTurnRequest",
     "ChatTurnResponse",
     "CompletionRequest",
+    "ContextProbingProvider",
     "EgressDenied",
     "EmbedBatchRequest",
     "EmittedToolCall",
     "HealthStatus",
     "LLMProvider",
+    "ModelContextProfile",
     "ProviderError",
     "ProviderHTTPError",
     "ProviderPolicyError",
@@ -76,6 +92,8 @@ __all__ = [
     "StreamChunk",
     "StructuredRequest",
     "StructuredResponse",
+    "TaskKind",
+    "TaskRequirements",
     "ToolCallRequest",
     "ToolCallStep",
     "ToolCallingProvider",
@@ -83,6 +101,8 @@ __all__ = [
     "ToolProbeResult",
     "ToolProbingProvider",
     "build_wire_tool_call",
+    "get_task_requirements",
+    "resolve_context_profile",
 ]
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -167,7 +187,9 @@ class StructuredRequest[TModel: BaseModel](BaseModel):
     system_prompt: str | None = None
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_output_tokens: int = Field(default=4096, ge=1, le=32768)
-    num_ctx: StrictInt | None = Field(default=None, ge=2048, le=262_144)
+    num_ctx: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
     ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
     metadata: dict[str, str] = Field(default_factory=dict)
 
@@ -432,7 +454,9 @@ class ChatTurnRequest(BaseModel):
     response_model: type[BaseModel] | None = None
     temperature: float = 0.0
     max_output_tokens: int = 4096
-    num_ctx: StrictInt | None = Field(default=None, ge=2048, le=262_144)
+    num_ctx: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
     think: bool | None = None
     ttft_deadline_ms: int | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -493,7 +517,9 @@ class ToolCallRequest(BaseModel):
     system_prompt: str | None = None
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_output_tokens: int = Field(default=256, ge=1, le=256)
-    num_ctx: StrictInt | None = Field(default=None, ge=2048, le=262_144)
+    num_ctx: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
     think: bool | None = None
     ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
     metadata: dict[str, str] = Field(default_factory=dict)
@@ -591,3 +617,89 @@ class CLIRunner(Protocol):
     async def run(self, req: CLIRunRequest) -> CLIRunResult:
         """Execute a CLI request returning raw stdout, stderr, and exit code."""
         ...
+
+
+class ModelContextProfile(BaseModel):
+    """Resolved hardware-aware context window, output ceiling, and task eligibility profile."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    provider_kind: str
+    backend_flavor: str = "unknown"
+    model: str
+    native_max_ctx_tokens: int | None = None
+    slot_ctx_tokens: int | None = None
+    max_output_tokens: int | None = None
+    effective_ctx_tokens: int
+    effective_max_output_tokens: int
+    send_explicit_num_ctx: bool = False
+    supports_tools: bool | None = None
+    is_embedding: bool = False
+    cpu_spill_detected: bool = False
+    source: str = "default"
+    user_cap_tokens: int | None = None
+    info_params_num_ctx: int | None = None
+    eligible_for_task: bool = True
+    ineligible_reason_code: str | None = None
+    ineligible_reason: str | None = None
+    probed_at: float = 0.0
+
+
+@runtime_checkable
+class ContextProbingProvider(Protocol):
+    """Provider supporting hardware-aware context profile resolution."""
+
+    async def resolve_context_profile(
+        self,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
+        """Probe or compute ModelContextProfile for model and task_kind."""
+        ...
+
+
+async def resolve_context_profile(
+    provider: object,
+    model: str,
+    *,
+    user_cap: int | None = None,
+    task_kind: TaskKind = "agent_gate",
+) -> ModelContextProfile:
+    """Resolve ModelContextProfile via provider hook, with safe fallback for fixtures/mocks."""
+    resolver_fn = getattr(provider, "resolve_context_profile", None)
+    if callable(resolver_fn):
+        return await resolver_fn(model, user_cap=user_cap, task_kind=task_kind)  # type: ignore[no-any-return]
+
+    from agent.harnesses.context_compressor import compute_context_budgets  # noqa: PLC0415
+
+    residency = str(getattr(provider, "residency_tier", "unknown") or "unknown")
+    is_embed = is_embedding_model_name(model)
+    fallback_ctx = (
+        min(DEFAULT_FALLBACK_OLLAMA_CTX, user_cap) if user_cap else DEFAULT_FALLBACK_OLLAMA_CTX
+    )
+    budget = compute_context_budgets(fallback_ctx)
+    eligible, reason_code, reason = evaluate_task_eligibility(
+        model=model,
+        task_kind=task_kind,
+        is_embedding=is_embed,
+        supports_tools=None,
+        effective_ctx_tokens=fallback_ctx,
+        max_output_tokens=None,
+        ctx_known=False,
+    )
+    return ModelContextProfile(
+        provider_kind=residency,
+        backend_flavor=residency,
+        model=model,
+        effective_ctx_tokens=fallback_ctx,
+        effective_max_output_tokens=budget.effective_max_output_tokens,
+        send_explicit_num_ctx=False,
+        is_embedding=is_embed,
+        source="fallback",
+        user_cap_tokens=user_cap,
+        eligible_for_task=eligible,
+        ineligible_reason_code=reason_code,
+        ineligible_reason=reason,
+    )

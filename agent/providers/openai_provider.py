@@ -7,17 +7,22 @@ import asyncio
 import contextlib
 import ipaddress
 import json
+import logging
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, TypeVar
 
 import httpx
 import openai
 from openai import AsyncOpenAI
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, StrictInt, model_validator
 
+from agent.harnesses.context_compressor import compute_context_budgets
 from agent.providers.base import (
+    MAX_CONTEXT_TOKENS_UPPER,
     MAX_TOOL_CALLS_PER_TURN,
     MAX_WIRE_TOOL_CALLS_PER_TURN,
+    MIN_CONTEXT_TOKENS_LOWER,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -27,9 +32,11 @@ from agent.providers.base import (
     EmittedToolCall,
     HealthStatus,
     LLMProvider,
+    ModelContextProfile,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    TaskKind,
     ToolCallingProvider,
     ToolCallRequest,
     ToolProbeResult,
@@ -52,6 +59,19 @@ from agent.providers.schema_utils import (
     make_strict_json_schema,
     strip_think_tags,
 )
+from kanban.ai_config.model_capabilities import (
+    ParsedModelMetadata,
+    compute_ollama_effective_ctx,
+    evaluate_task_eligibility,
+    is_embedding_model_name,
+    is_oom_error_body,
+    next_oom_stepdown_ctx,
+    normalize_openai_models_urls,
+    parse_ollama_ps_metadata,
+    parse_ollama_show_metadata,
+    parse_openai_model_entry,
+    try_parse_json_dict,
+)
 from kanban.ai_config.net_guard import (
     is_hard_denied,
     is_local_or_private_ip,
@@ -65,6 +85,7 @@ if TYPE_CHECKING:
 __all__ = [
     "OpenAIProvider",
     "OpenAISettings",
+    "clear_openai_probe_cache",
 ]
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -78,6 +99,27 @@ _MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024
 _MAX_TOOL_CALLS: Final[int] = MAX_TOOL_CALLS_PER_TURN
 _MAX_TOOL_ARGS_BYTES: int = 64 * 1024
 _MAX_ERROR_CHARS: int = 512
+_PROBE_CACHE_TTL_S: Final[float] = 300.0
+_PROBE_HTTP_TIMEOUT_S: Final[float] = 2.0
+_DEFAULT_OPENAI_CTX_TOKENS: Final[int] = 128_000
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _OpenAIRawProbe:
+    metadata: ParsedModelMetadata
+    resolved_api_v1_base: str | None
+    probed_at: float
+
+
+_GLOBAL_OPENAI_PROBE_CACHE: dict[tuple[str, str], _OpenAIRawProbe] = {}
+_GLOBAL_OPENAI_OOM_CEILING: dict[tuple[str, str], int] = {}
+
+
+def clear_openai_probe_cache() -> None:
+    """Clear the module-level 300s TTL OpenAI/OpenWebUI probe and OOM ceiling caches."""
+    _GLOBAL_OPENAI_PROBE_CACHE.clear()
+    _GLOBAL_OPENAI_OOM_CEILING.clear()
 
 
 async def enforce_response_cap(response: httpx.Response) -> None:
@@ -223,10 +265,15 @@ class OpenAISettings(BaseModel):
 
     api_key: SecretStr | None = None
     base_url: HttpUrl | None = None
-    base_url_kind: Literal["openai", "azure", "vllm", "litellm"] = "openai"
+    base_url_kind: Literal[
+        "openai", "azure", "vllm", "litellm", "openwebui", "lmstudio", "llamacpp"
+    ] = "openai"
     model_allowlist: tuple[str, ...] = Field(min_length=1)
     organization: str | None = None
     timeout_s: float = Field(default=30.0, ge=1.0, le=600.0)
+    max_context_tokens: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
     residency_tier: str = "openai-zdr-us"
 
     @model_validator(mode="after")
@@ -268,9 +315,19 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         """Initialize provider with validated settings and optional HTTP transport."""
         self._settings: OpenAISettings = settings
         self._transport: httpx.AsyncBaseTransport | None = transport
-        base_url_str = (
+        self._has_custom_transport: bool = transport is not None
+        self._probe_cache: dict[tuple[str, str], _OpenAIRawProbe] = {}
+        self._oom_ceiling: dict[tuple[str, str], int] = {}
+        raw_base_url = (
             str(settings.base_url) if settings.base_url is not None else "https://api.openai.com/v1"
         )
+        base_url_str = raw_base_url
+        stripped = raw_base_url.rstrip("/")
+        if stripped.endswith("/api"):
+            base_url_str = f"{stripped}/v1"
+        elif settings.base_url_kind == "openwebui" and not stripped.endswith("/v1"):
+            base_url_str = f"{stripped}/api/v1"
+        self._raw_base_url: str = raw_base_url
         self._http_client: httpx.AsyncClient = httpx.AsyncClient(
             transport=transport,
             trust_env=False,
@@ -311,6 +368,413 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     def http_client(self) -> httpx.AsyncClient:
         """Return underlying HTTPX async client instance."""
         return self._http_client
+
+    def _cache_stores(
+        self,
+    ) -> tuple[dict[tuple[str, str], _OpenAIRawProbe], dict[tuple[str, str], int]]:
+        if getattr(self, "_has_custom_transport", False):
+            return self._probe_cache, self._oom_ceiling
+        return _GLOBAL_OPENAI_PROBE_CACHE, _GLOBAL_OPENAI_OOM_CEILING
+
+    def _base_cache_key(self) -> str:
+        return (
+            str(self._settings.base_url).rstrip("/")
+            if self._settings.base_url is not None
+            else "https://api.openai.com/v1"
+        )
+
+    def _auth_headers(self) -> dict[str, str]:
+        if self._settings.api_key is not None:
+            key = self._settings.api_key.get_secret_value().strip()
+            if key:
+                return {"Authorization": f"Bearer {key}"}
+        return {}
+
+    async def _probe_models_list(
+        self,
+        model: str,
+        *,
+        models_urls: list[str],
+        api_v1_base: str,
+        headers: dict[str, str],
+        default_meta: ParsedModelMetadata,
+    ) -> tuple[ParsedModelMetadata, str | None]:
+        """Try ordered OpenAI / OpenWebUI /models endpoints (skipping HTML fallback)."""
+        for m_url in models_urls:
+            try:
+                resp = await self._http_client.get(
+                    m_url, headers=headers, timeout=_PROBE_HTTP_TIMEOUT_S
+                )
+            except Exception:
+                logger.debug("OpenAI /models probe failed on %s", m_url, exc_info=True)
+                continue
+            if resp.status_code != 200:  # noqa: PLR2004
+                continue
+            data = try_parse_json_dict(resp)
+            if data is None or not isinstance(data.get("data"), list):
+                continue
+            resolved_api_v1 = api_v1_base if m_url.endswith("/api/v1/models") else None
+            if resolved_api_v1 is not None:
+                self._client.base_url = f"{api_v1_base}/"
+            for entry in data["data"]:
+                if (
+                    isinstance(entry, dict)
+                    and str(entry.get("id") or entry.get("model") or "") == model
+                ):
+                    return parse_openai_model_entry(entry, model_id=model), resolved_api_v1
+            return default_meta, resolved_api_v1
+        return default_meta, None
+
+    async def _probe_openwebui_ollama_meta(
+        self,
+        model: str,
+        parsed_meta: ParsedModelMetadata,
+        *,
+        root_url: str,
+        headers: dict[str, str],
+    ) -> ParsedModelMetadata:
+        """Best-effort probe Open WebUI /ollama/api/ps and /ollama/api/show."""
+        slot_ctx: int | None = None
+        cpu_spill = False
+        native_max = parsed_meta.native_max_ctx_tokens
+        modelfile_ctx = parsed_meta.modelfile_num_ctx
+        supports_tools = parsed_meta.supports_tools
+        is_embed = parsed_meta.is_embedding
+
+        try:
+            ps_resp = await self._http_client.get(
+                f"{root_url}/ollama/api/ps", headers=headers, timeout=_PROBE_HTTP_TIMEOUT_S
+            )
+            if ps_resp.status_code == 200:  # noqa: PLR2004
+                ps_data = try_parse_json_dict(ps_resp)
+                if ps_data is not None:
+                    slot_ctx, cpu_spill = parse_ollama_ps_metadata(ps_data, model)
+        except Exception:
+            logger.debug("OpenWebUI /ollama/api/ps probe failed for %s", model, exc_info=True)
+
+        try:
+            show_resp = await self._http_client.post(
+                f"{root_url}/ollama/api/show",
+                json={"model": model},
+                headers=headers,
+                timeout=_PROBE_HTTP_TIMEOUT_S,
+            )
+            if show_resp.status_code == 200:  # noqa: PLR2004
+                show_data = try_parse_json_dict(show_resp)
+                if show_data is not None:
+                    s_native, s_mf, s_tools, s_embed = parse_ollama_show_metadata(
+                        show_data, model_name=model
+                    )
+                    native_max = native_max or s_native
+                    modelfile_ctx = modelfile_ctx or s_mf
+                    if supports_tools is None:
+                        supports_tools = s_tools
+                    is_embed = is_embed or s_embed
+        except Exception:
+            logger.debug("OpenWebUI /ollama/api/show probe failed for %s", model, exc_info=True)
+
+        return ParsedModelMetadata(
+            model_id=model,
+            backend_flavor="openwebui_ollama",
+            native_max_ctx_tokens=native_max,
+            slot_ctx_tokens=slot_ctx,
+            max_output_tokens=parsed_meta.max_output_tokens,
+            info_params_num_ctx=parsed_meta.info_params_num_ctx,
+            modelfile_num_ctx=modelfile_ctx,
+            supports_tools=supports_tools,
+            is_embedding=is_embed,
+            cpu_spill_detected=cpu_spill,
+        )
+
+    async def _probe_llamacpp_meta(
+        self,
+        parsed_meta: ParsedModelMetadata,
+        *,
+        root_url: str,
+        headers: dict[str, str],
+    ) -> ParsedModelMetadata:
+        """Best-effort probe llama.cpp /props for loaded n_ctx."""
+        try:
+            props_resp = await self._http_client.get(
+                f"{root_url}/props", headers=headers, timeout=_PROBE_HTTP_TIMEOUT_S
+            )
+            if props_resp.status_code == 200:  # noqa: PLR2004
+                props_data = try_parse_json_dict(props_resp)
+                dgs = props_data.get("default_generation_settings") if props_data else None
+                n_ctx = dgs.get("n_ctx") if isinstance(dgs, dict) else None
+                if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0:
+                    return ParsedModelMetadata(
+                        model_id=parsed_meta.model_id,
+                        backend_flavor="llamacpp",
+                        native_max_ctx_tokens=parsed_meta.native_max_ctx_tokens,
+                        slot_ctx_tokens=n_ctx,
+                        max_output_tokens=parsed_meta.max_output_tokens,
+                        supports_tools=parsed_meta.supports_tools,
+                        is_embedding=parsed_meta.is_embedding,
+                    )
+        except Exception:
+            logger.debug("llama.cpp /props probe failed", exc_info=True)
+        return parsed_meta
+
+    async def _probe_model_metadata(self, model: str) -> _OpenAIRawProbe:
+        """Probe /models (with OpenWebUI HTML fallback) and optional /ollama/api/* or /props."""
+        probe_cache, _ = self._cache_stores()
+        cache_key = (self._base_cache_key(), model)
+        now = time.monotonic()
+        cached = probe_cache.get(cache_key)
+        if cached is not None and (now - cached.probed_at) < _PROBE_CACHE_TTL_S:
+            return cached
+
+        base_str = self._base_cache_key()
+        root_url, models_urls, api_v1_base = normalize_openai_models_urls(base_str)
+        headers = self._auth_headers()
+        default_flavor = (
+            "openwebui_ollama"
+            if self._settings.base_url_kind == "openwebui"
+            else (
+                self._settings.base_url_kind
+                if self._settings.base_url_kind in ("vllm", "litellm", "lmstudio", "llamacpp")
+                else ("openai_cloud" if self._settings.base_url is None else "openai_compat")
+            )
+        )
+        default_meta = ParsedModelMetadata(
+            model_id=model,
+            backend_flavor=default_flavor,
+            is_embedding=is_embedding_model_name(model),
+        )
+        parsed_meta, resolved_api_v1_base = await self._probe_models_list(
+            model,
+            models_urls=models_urls,
+            api_v1_base=api_v1_base,
+            headers=headers,
+            default_meta=default_meta,
+        )
+        if parsed_meta.backend_flavor == "openwebui_ollama":
+            parsed_meta = await self._probe_openwebui_ollama_meta(
+                model, parsed_meta, root_url=root_url, headers=headers
+            )
+        elif parsed_meta.backend_flavor == "llamacpp":
+            parsed_meta = await self._probe_llamacpp_meta(
+                parsed_meta, root_url=root_url, headers=headers
+            )
+
+        raw = _OpenAIRawProbe(
+            metadata=parsed_meta,
+            resolved_api_v1_base=resolved_api_v1_base,
+            probed_at=now,
+        )
+        probe_cache[cache_key] = raw
+        return raw
+
+    def _effective_user_cap(self, user_cap: int | None = None) -> int | None:
+        cfg_cap: int | None = self._settings.max_context_tokens
+        if user_cap is not None and cfg_cap is not None:
+            return min(user_cap, cfg_cap)
+        return user_cap if user_cap is not None else cfg_cap
+
+    def _build_profile_from_raw(
+        self,
+        raw: _OpenAIRawProbe,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
+        meta = raw.metadata
+        cap = self._effective_user_cap(user_cap)
+        _, oom_map = self._cache_stores()
+        oom_ceiling = oom_map.get((self._base_cache_key(), model))
+
+        if meta.backend_flavor == "openwebui_ollama":
+            if meta.info_params_num_ctx is not None:
+                if cap is not None and cap < meta.info_params_num_ctx:
+                    effective_ctx = min(cap, oom_ceiling) if oom_ceiling else cap
+                    send_explicit = True
+                    source = (
+                        "oom_stepdown"
+                        if (oom_ceiling and effective_ctx == oom_ceiling and oom_ceiling < cap)
+                        else "openwebui_params"
+                    )
+                else:
+                    effective_ctx = (
+                        min(meta.info_params_num_ctx, oom_ceiling)
+                        if oom_ceiling
+                        else meta.info_params_num_ctx
+                    )
+                    send_explicit = bool(oom_ceiling and oom_ceiling < meta.info_params_num_ctx)
+                    source = "oom_stepdown" if send_explicit else "openwebui_params"
+            else:
+                effective_ctx, send_explicit, source = compute_ollama_effective_ctx(
+                    pinned_num_ctx=None,
+                    user_cap=cap,
+                    slot_ctx=meta.slot_ctx_tokens,
+                    cpu_spill=meta.cpu_spill_detected,
+                    modelfile_num_ctx=meta.modelfile_num_ctx,
+                    native_max_ctx=meta.native_max_ctx_tokens,
+                    oom_ceiling=oom_ceiling,
+                )
+        else:
+            send_explicit = False
+            raw_ctx = meta.slot_ctx_tokens or meta.native_max_ctx_tokens
+            if raw_ctx is not None and cap is not None:
+                effective_ctx = min(raw_ctx, cap)
+            elif raw_ctx is not None:
+                effective_ctx = raw_ctx
+            elif cap is not None:
+                effective_ctx = cap
+            else:
+                effective_ctx = _DEFAULT_OPENAI_CTX_TOKENS
+            source = (
+                meta.backend_flavor
+                if raw_ctx is not None
+                else ("user_cap" if cap is not None else "default")
+            )
+
+        budget = compute_context_budgets(
+            effective_ctx, model_max_output_tokens=meta.max_output_tokens
+        )
+        ctx_known = (
+            meta.slot_ctx_tokens is not None
+            or meta.native_max_ctx_tokens is not None
+            or meta.info_params_num_ctx is not None
+            or meta.modelfile_num_ctx is not None
+            or cap is not None
+        )
+        eligible, reason_code, reason = evaluate_task_eligibility(
+            model=model,
+            task_kind=task_kind,
+            is_embedding=meta.is_embedding,
+            supports_tools=meta.supports_tools,
+            effective_ctx_tokens=effective_ctx,
+            max_output_tokens=meta.max_output_tokens,
+            ctx_known=ctx_known,
+        )
+        return ModelContextProfile(
+            provider_kind="openai",
+            backend_flavor=meta.backend_flavor,
+            model=model,
+            native_max_ctx_tokens=meta.native_max_ctx_tokens,
+            slot_ctx_tokens=meta.slot_ctx_tokens,
+            max_output_tokens=meta.max_output_tokens,
+            effective_ctx_tokens=effective_ctx,
+            effective_max_output_tokens=budget.effective_max_output_tokens,
+            send_explicit_num_ctx=send_explicit,
+            supports_tools=meta.supports_tools,
+            is_embedding=meta.is_embedding,
+            cpu_spill_detected=meta.cpu_spill_detected,
+            source=source,
+            user_cap_tokens=cap,
+            info_params_num_ctx=meta.info_params_num_ctx,
+            eligible_for_task=eligible,
+            ineligible_reason_code=reason_code,
+            ineligible_reason=reason,
+            probed_at=raw.probed_at,
+        )
+
+    async def resolve_context_profile(
+        self,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
+        """Probe OpenAI-compatible / Open WebUI metadata and build ModelContextProfile."""
+        raw = await self._probe_model_metadata(model)
+        return self._build_profile_from_raw(raw, model, user_cap=user_cap, task_kind=task_kind)
+
+    def _get_cached_profile(
+        self,
+        model: str,
+        *,
+        task_kind: TaskKind,
+    ) -> ModelContextProfile | None:
+        probe_cache, _ = self._cache_stores()
+        raw = probe_cache.get((self._base_cache_key(), model))
+        if raw is None or (time.monotonic() - raw.probed_at) >= _PROBE_CACHE_TTL_S:
+            return None
+        return self._build_profile_from_raw(raw, model, task_kind=task_kind)
+
+    async def _prepare_openwebui_extra_body(
+        self,
+        model: str,
+        *,
+        req_num_ctx: int | None,
+        task_kind: TaskKind,
+        kwargs: dict[str, Any],
+    ) -> tuple[bool, int | None]:
+        """Populate extra_body.options.num_ctx ONLY for openwebui_ollama when required."""
+        if is_embedding_model_name(model):
+            msg = f"Model '{model}' is an embedding model and cannot execute {task_kind}"
+            raise ProviderPolicyError(msg, code="MODEL_INELIGIBLE_FOR_TASK")
+
+        profile = self._get_cached_profile(model, task_kind=task_kind)
+        if profile is None and self._settings.base_url_kind == "openwebui":
+            profile = await self.resolve_context_profile(model, task_kind=task_kind)
+
+        if profile is None:
+            return False, None
+
+        if not profile.eligible_for_task:
+            raise ProviderPolicyError(
+                profile.ineligible_reason or f"Model '{model}' is ineligible for {task_kind}",
+                code="MODEL_INELIGIBLE_FOR_TASK",
+            )
+
+        if profile.backend_flavor != "openwebui_ollama":
+            return False, None
+
+        target_ctx = req_num_ctx if req_num_ctx is not None else profile.effective_ctx_tokens
+        should_send = profile.send_explicit_num_ctx or (req_num_ctx is not None)
+        if (
+            profile.info_params_num_ctx is not None
+            and profile.info_params_num_ctx <= target_ctx
+            and req_num_ctx is None
+        ):
+            should_send = False
+
+        if should_send:
+            kwargs["extra_body"] = {"options": {"num_ctx": target_ctx}}
+            return True, target_ctx
+        return True, profile.effective_ctx_tokens
+
+    async def _create_completion_with_oom_stepdown(
+        self,
+        kwargs: dict[str, Any],
+        *,
+        is_openwebui_ollama: bool,
+        current_ctx: int | None,
+        min_output_tokens: int,
+        model: str,
+    ) -> Any:  # noqa: ANN401
+        """Run chat.completions.create with OOM num_ctx step-down for OpenWebUI-Ollama."""
+        active_ctx = current_ctx
+        _, oom_map = self._cache_stores()
+        while True:
+            try:
+                return await self._client.chat.completions.create(**kwargs)
+            except Exception as exc:  # noqa: BLE001
+                if (
+                    is_openwebui_ollama
+                    and isinstance(exc, openai.APIStatusError)
+                    and exc.status_code == _HTTP_SERVER_ERROR_MIN
+                ):
+                    resp_text = ""
+                    if hasattr(exc, "response") and exc.response is not None:
+                        resp_text = getattr(exc.response, "text", "") or ""
+                    if is_oom_error_body(f"{exc} {resp_text}"):
+                        next_ctx = next_oom_stepdown_ctx(
+                            active_ctx, min_exclusive=min_output_tokens
+                        )
+                        if next_ctx is not None:
+                            active_ctx = next_ctx
+                            oom_map[(self._base_cache_key(), model)] = next_ctx
+                            extra = dict(kwargs.get("extra_body") or {})
+                            opts = dict(extra.get("options") or {})
+                            opts["num_ctx"] = next_ctx
+                            extra["options"] = opts
+                            kwargs["extra_body"] = extra
+                            continue
+                self._map_and_raise(exc)
 
     def _chat_kwargs(
         self,
@@ -440,10 +904,19 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             },
         }
         kwargs = self._chat_kwargs(req, response_format=response_format)
-        try:
-            resp = await self._client.chat.completions.create(**kwargs)
-        except Exception as exc:  # noqa: BLE001  # Map all exceptions to ProviderError
-            self._map_and_raise(exc)
+        is_owui_ollama, current_ctx = await self._prepare_openwebui_extra_body(
+            req.model,
+            req_num_ctx=req.num_ctx,
+            task_kind="structured_synthesis",
+            kwargs=kwargs,
+        )
+        resp = await self._create_completion_with_oom_stepdown(
+            kwargs,
+            is_openwebui_ollama=is_owui_ollama,
+            current_ctx=current_ctx,
+            min_output_tokens=req.max_output_tokens,
+            model=req.model,
+        )
 
         total_latency_ms = (time.perf_counter() - t0) * 1000.0
         if not resp.choices:
@@ -515,12 +988,25 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                 },
             }
         allowed = frozenset(t.name for t in req.tools)
+        task_kind: TaskKind = "agent_gate" if req.tools else "structured_synthesis"
+        is_owui_ollama, current_ctx = await self._prepare_openwebui_extra_body(
+            req.model,
+            req_num_ctx=req.num_ctx,
+            task_kind=task_kind,
+            kwargs=kwargs,
+        )
         t0 = time.perf_counter()
         try:
             async with asyncio.timeout(
                 req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
             ):
-                resp = await self._client.chat.completions.create(**kwargs)
+                resp = await self._create_completion_with_oom_stepdown(
+                    kwargs,
+                    is_openwebui_ollama=is_owui_ollama,
+                    current_ctx=current_ctx,
+                    min_output_tokens=req.max_output_tokens,
+                    model=req.model,
+                )
         except Exception as exc:  # noqa: BLE001  # Map all exceptions to ProviderError
             self._map_and_raise(exc)
         latency_ms = (time.perf_counter() - t0) * 1000.0

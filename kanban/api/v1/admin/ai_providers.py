@@ -294,6 +294,7 @@ async def probe_provider_models(
             base_url=body.base_url,
             api_key=api_key_str,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json,
         )
         return ProviderProbeResult.model_validate(res)
 
@@ -320,6 +321,7 @@ async def check_provider_connection(
             base_url=body.base_url,
             api_key=api_key_str,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json,
         )
         return ProviderProbeResult.model_validate(res)
 
@@ -358,6 +360,7 @@ async def probe_saved_provider_models(
             api_key=api_key_str,
             config_id=config.id,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json if body is not None else None,
         )
         return ProviderProbeResult.model_validate(probe_res)
 
@@ -396,6 +399,7 @@ async def check_saved_provider_connection(
             api_key=api_key_str,
             config_id=config.id,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json if body is not None else None,
         )
         return ProviderProbeResult.model_validate(probe_res)
 
@@ -990,6 +994,7 @@ async def workspace_probe_provider_models(
             base_url=body.base_url,
             api_key=api_key_str,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json,
         )
         return ProviderProbeResult.model_validate(res)
 
@@ -1018,6 +1023,7 @@ async def workspace_check_provider_connection(
             base_url=body.base_url,
             api_key=api_key_str,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json,
         )
         return ProviderProbeResult.model_validate(res)
 
@@ -1379,6 +1385,7 @@ async def workspace_probe_saved_provider_models(  # noqa: PLR0913, PLR0917
             api_key=api_key_str,
             config_id=config.id,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json if body is not None else None,
         )
         return ProviderProbeResult.model_validate(probe_res)
 
@@ -1419,5 +1426,6 @@ async def workspace_check_saved_provider_connection(  # noqa: PLR0913, PLR0917
             api_key=api_key_str,
             config_id=config.id,
             air_gap_mode=is_air_gap,
+            settings_json=body.settings_json if body is not None else None,
         )
         return ProviderProbeResult.model_validate(probe_res)

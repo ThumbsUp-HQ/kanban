@@ -3,6 +3,7 @@
 
 import React, { useRef, useState, type JSX } from 'react';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { Callout } from '../../components/ui/Callout';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
 import { useFocusTrap } from '../drawer/useFocusTrap';
@@ -18,11 +19,22 @@ import {
   testAiConnection,
   isLocalEndpoint,
   inferResidencyTier,
+  formatCtxTokens,
+  getProviderContextCap,
+  type ExcludedModelInfo,
+  type ModelCapabilityInfo,
   type ProviderConfigPublic,
   type ProviderConfigCreate,
   type ProviderConfigUpdate,
   type ProviderProbeRequest,
 } from './aiAdminApi';
+
+const HARDWARE_CTX_PRESETS: readonly { tokens: number; label: string }[] = [
+  { tokens: 16384, label: '16k - 12 GB RTX 3060 Min' },
+  { tokens: 32768, label: '32k - 16-24 GB Baseline' },
+  { tokens: 65536, label: '64k - 32-48 GB RAM' },
+  { tokens: 131072, label: '128k - 64-128 GB Unified RAM' },
+];
 
 interface AiProviderEditorDrawerProps {
   isOpen: boolean;
@@ -148,8 +160,9 @@ function AiProviderEditorContent({
   const [maxTokens, setMaxTokens] = useState<number>(initialMaxTokens);
   const [maxTokensModified, setMaxTokensModified] = useState<boolean>(false);
 
-  const initialNumCtx = typeof provider?.settings.num_ctx === 'number' ? provider.settings.num_ctx : 65536;
-  const [numCtx, setNumCtx] = useState<string>(String(initialNumCtx));
+  const initialPinnedCtx = provider ? getProviderContextCap(provider.settings) : null;
+  const [ctxMode, setCtxMode] = useState<'auto' | 'cap'>(initialPinnedCtx !== null ? 'cap' : 'auto');
+  const [numCtx, setNumCtx] = useState<string>(String(initialPinnedCtx ?? 32768));
   const [numCtxModified, setNumCtxModified] = useState<boolean>(false);
 
   const initialMtlsCert = typeof provider?.settings.mtls_client_cert_pem === 'string' ? provider.settings.mtls_client_cert_pem : '';
@@ -197,6 +210,10 @@ function AiProviderEditorContent({
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probedModels, setProbedModels] = useState<string[] | null>(null);
   const [probedFilter, setProbedFilter] = useState<string>('');
+  const [probedExcludedModels, setProbedExcludedModels] = useState<ExcludedModelInfo[]>([]);
+  const [probedBackendFlavor, setProbedBackendFlavor] = useState<string | null>(null);
+  const [probedServerMaxCtx, setProbedServerMaxCtx] = useState<number | null>(null);
+  const [probedCapabilities, setProbedCapabilities] = useState<Record<string, ModelCapabilityInfo>>({});
 
   // Connection test state
   const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
@@ -218,7 +235,8 @@ function AiProviderEditorContent({
         temperatureModified ||
         topPModified ||
         maxTokensModified ||
-        (providerKind === 'ollama' && numCtxModified)
+        ctxMode !== 'auto' ||
+        numCtxModified
       );
     }
     const initialModelAllowlist = provider.model_allowlist.join(', ');
@@ -234,7 +252,8 @@ function AiProviderEditorContent({
       temperatureModified ||
       topPModified ||
       maxTokensModified ||
-      (providerKind === 'ollama' && numCtxModified) ||
+      ctxMode !== (initialPinnedCtx !== null ? 'cap' : 'auto') ||
+      numCtxModified ||
       mtlsCertPem !== initialMtlsCert
     );
   }, [
@@ -254,6 +273,8 @@ function AiProviderEditorContent({
     temperatureModified,
     topPModified,
     maxTokensModified,
+    ctxMode,
+    initialPinnedCtx,
     numCtxModified,
     clearExistingKey,
     residencyTier,
@@ -273,6 +294,10 @@ function AiProviderEditorContent({
     if (!isEditing) {
       setModelAllowlist('');
       setProbedModels(null);
+      setProbedExcludedModels([]);
+      setProbedBackendFlavor(null);
+      setProbedServerMaxCtx(null);
+      setProbedCapabilities({});
       if (newKind === 'openai') {
         setDisplayName('OpenAI / OpenAI-Compatible');
         setBaseUrl('https://api.openai.com/v1');
@@ -300,6 +325,10 @@ function AiProviderEditorContent({
     setError(null);
     setProviderKind(kind);
     setProbedModels(null);
+    setProbedExcludedModels([]);
+    setProbedBackendFlavor(null);
+    setProbedServerMaxCtx(null);
+    setProbedCapabilities({});
     if (kind === 'ollama') {
       setDisplayName('Local Ollama Runtime');
       setBaseUrl('http://127.0.0.1:11434');
@@ -362,17 +391,28 @@ function AiProviderEditorContent({
       const hasKeyOrNotNeeded = isLocal || apiKey.trim().length > 0;
       const useDraftEndpoint = !provider || (isEndpointModified && hasKeyOrNotNeeded);
 
+      const probeSettings: Record<string, unknown> = { timeout_ms: timeoutMs };
+      if (ctxMode === 'cap') {
+        const parsedCap = /^-?\d+$/.test(numCtx.trim()) ? Number(numCtx.trim()) : NaN;
+        if (Number.isInteger(parsedCap) && parsedCap >= 2048 && parsedCap <= 2097152) {
+          probeSettings.max_context_tokens = parsedCap;
+          if (providerKind === 'ollama') {
+            probeSettings.num_ctx = parsedCap;
+          }
+        }
+      }
+
       const payload: ProviderProbeRequest = useDraftEndpoint
         ? {
             provider_kind: providerKind,
             base_url: baseUrl.trim() || null,
             api_key: apiKey.trim() || null,
-            settings_json: { timeout_ms: timeoutMs },
+            settings_json: probeSettings,
             ...(projectId ? { project_id: projectId } : {}),
           }
         : {
             ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-            settings_json: { timeout_ms: timeoutMs },
+            settings_json: probeSettings,
             ...(projectId ? { project_id: projectId } : {}),
           };
       const targetProviderId = useDraftEndpoint ? undefined : provider.id;
@@ -381,12 +421,24 @@ function AiProviderEditorContent({
         : await probeAiModels(payload, targetProviderId);
       if (res.ok) {
         setProbedModels(res.models);
+        setProbedExcludedModels(res.excluded_models ?? []);
+        setProbedBackendFlavor(res.backend_flavor ?? null);
+        setProbedServerMaxCtx(res.server_max_ctx_tokens ?? null);
+        setProbedCapabilities(res.model_capabilities ?? {});
         if (res.models.length === 0) {
-          setProbeError('Connected successfully, but 0 models were discovered.');
+          if ((res.excluded_models?.length ?? 0) > 0) {
+            setProbeError('Connected, but all discovered models were excluded for agent tasks (see note below).');
+          } else {
+            setProbeError('Connected successfully, but 0 models were discovered.');
+          }
         } else {
           setModelAllowlist(res.models.join(', '));
         }
       } else {
+        setProbedExcludedModels([]);
+        setProbedBackendFlavor(null);
+        setProbedServerMaxCtx(null);
+        setProbedCapabilities({});
         const msg = res.error_code === 'AIR_GAP_EGRESS_DENIED'
           ? (res.message ?? 'Egress denied by Air-Gap policy: cloud endpoints cannot be contacted.')
           : (res.message ?? res.error_code ?? 'Model probing failed');
@@ -430,6 +482,10 @@ function AiProviderEditorContent({
         ? await testAiConnection(payload, targetProviderId, workspaceSlug)
         : await testAiConnection(payload, targetProviderId);
       if (res.ok) {
+        setProbedExcludedModels(res.excluded_models ?? []);
+        setProbedBackendFlavor(res.backend_flavor ?? null);
+        setProbedServerMaxCtx(res.server_max_ctx_tokens ?? null);
+        setProbedCapabilities(res.model_capabilities ?? {});
         setTestStatus({
           kind: 'success',
           message: `Connected in ${String(Math.round(res.latency_ms))}ms - ${String(res.model_count)} models available`,
@@ -475,18 +531,21 @@ function AiProviderEditorContent({
       return;
     }
 
-    let parsedNumCtx = 65536;
-    if (providerKind === 'ollama') {
+    let parsedNumCtx = 32768;
+    if (ctxMode === 'cap') {
       const trimmedNumCtx = numCtx.trim();
       parsedNumCtx = /^-?\d+$/.test(trimmedNumCtx) ? Number(trimmedNumCtx) : NaN;
-      if (!Number.isInteger(parsedNumCtx) || parsedNumCtx < 2048 || parsedNumCtx > 262144) {
-        setError('Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.');
+      if (!Number.isInteger(parsedNumCtx) || parsedNumCtx < 2048 || parsedNumCtx > 2097152) {
+        setError('Context window cap must be an integer between 2,048 and 2,097,152 tokens.');
         return;
       }
       if (parsedNumCtx <= maxTokens) {
-        setError('Context window (num_ctx) must be greater than Max Tokens.');
+        setError('Context window cap must be greater than Max Tokens.');
         return;
       }
+    } else if (probedServerMaxCtx !== null && probedServerMaxCtx <= maxTokens) {
+      setError('Probed server context window must be greater than Max Tokens.');
+      return;
     }
 
     try {
@@ -507,11 +566,16 @@ function AiProviderEditorContent({
         if (maxTokensModified || (baseSettings && 'max_tokens' in baseSettings)) {
           s.max_tokens = maxTokens;
         }
-        if (
-          providerKind === 'ollama' &&
-          (numCtxModified || (baseSettings && 'num_ctx' in baseSettings))
-        ) {
-          s.num_ctx = parsedNumCtx;
+        if (ctxMode === 'cap') {
+          s.max_context_tokens = parsedNumCtx;
+          if (providerKind === 'ollama') {
+            s.num_ctx = parsedNumCtx;
+          } else {
+            delete s.num_ctx;
+          }
+        } else {
+          delete s.num_ctx;
+          delete s.max_context_tokens;
         }
         if (mtlsCertPem.trim()) {
           s.mtls_client_cert_pem = mtlsCertPem.trim();
@@ -941,6 +1005,37 @@ function AiProviderEditorContent({
             </div>
           )}
 
+          {(probedModels !== null || probedBackendFlavor !== null || probedServerMaxCtx !== null) && (
+            <div className="kb-ctx-status-pill" role="status" data-testid="probe-context-status-pill">
+              <span className="kb-ctx-status-pill-label">
+                Backend: {probedBackendFlavor ?? providerKind}
+              </span>
+              <span className="kb-ctx-status-pill-sep" aria-hidden="true">|</span>
+              <span className="kb-ctx-status-pill-value">
+                {probedServerMaxCtx !== null
+                  ? `Server max context: ${formatCtxTokens(probedServerMaxCtx)} (${probedServerMaxCtx.toLocaleString()} tokens)`
+                  : 'Server context: Auto-negotiated at runtime'}
+              </span>
+            </div>
+          )}
+
+          {probedExcludedModels.length > 0 && (
+            <Callout
+              variant="tip"
+              compact
+              title={`Excluded Models (${String(probedExcludedModels.length)} ineligible for agent tasks)`}
+              testId="excluded-models-callout"
+            >
+              <ul className="kb-excluded-models-list">
+                {probedExcludedModels.map((item) => (
+                  <li key={item.id}>
+                    <code>{item.id}</code> - <strong>{item.reason_code}</strong>: {item.message}
+                  </li>
+                ))}
+              </ul>
+            </Callout>
+          )}
+
           {probedModels !== null && (
             <div className="kb-probed-models-picker" data-testid="probed-models-picker">
               <div className="kb-probed-models-toolbar">
@@ -978,12 +1073,17 @@ function AiProviderEditorContent({
                 ) : (
                   filteredProbedModels.map((m) => {
                     const isSelected = selectedModels.includes(m);
+                    const cap = probedCapabilities[m];
+                    const capTitle = cap?.effective_ctx_tokens
+                      ? `Context: ${formatCtxTokens(cap.effective_ctx_tokens)}`
+                      : undefined;
                     return (
                       <div key={m} className="kb-probed-chip-item">
                         <button
                           type="button"
                           className={`kb-probed-chip ${isSelected ? 'kb-probed-chip--selected' : ''}`}
                           onClick={() => { toggleModel(m); }}
+                          title={capTitle}
                           data-testid={`probe-chip-${m}`}
                         >
                           {m} {isSelected ? '✓' : '+'}
@@ -1120,27 +1220,99 @@ function AiProviderEditorContent({
                 />
                 <span className="kb-form-hint">Output generation token limit.</span>
               </div>
+            </div>
 
-              {providerKind === 'ollama' && (
-                <div className="kb-form-group">
-                  <div className="kb-form-label-row">
-                    <label htmlFor="provider-num-ctx-input" className="kb-form-label">
-                      <span>Context Window (num_ctx)</span>
-                    </label>
-                    <FieldHelpHint
-                      title="Context Window (num_ctx)"
-                      summary="Total prompt, tool, and output token window requested from the Ollama provider. Must exceed Max Tokens."
-                      defaultValue="65536 tokens"
-                      validValues={['2048 to 262144 tokens (must exceed Max Tokens)']}
-                      docHref="/docs/multi-provider-ai-engine-and-runners#sampling-parameters"
-                      testId="provider-num-ctx-help"
-                    />
+            <div className="kb-form-group kb-form-group--mt12">
+              <div className="kb-form-label-row">
+                <span className="kb-form-label" id="provider-ctx-policy-label">
+                  Context Window Policy
+                </span>
+                <FieldHelpHint
+                  title="Context Window Policy"
+                  summary="Auto probes active server slots and model capability cleanly without forcing runner reloads, while Cap Smaller pins an explicit ceiling for low-VRAM or token saving."
+                  defaultValue="Auto (Hardware-Aware Sane Default)"
+                  validValues={['Auto, or explicit cap from 2048 to 2097152 tokens (must exceed Max Tokens)']}
+                  docHref="/docs/multi-provider-ai-engine-and-runners#sampling-parameters"
+                  testId="provider-num-ctx-help"
+                />
+              </div>
+
+              <div
+                className="kb-ctx-mode-group"
+                role="radiogroup"
+                aria-labelledby="provider-ctx-policy-label"
+                data-testid="ctx-mode-radiogroup"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={ctxMode === 'auto'}
+                  className={`kb-ctx-mode-btn ${ctxMode === 'auto' ? 'kb-ctx-mode-btn--active' : ''}`}
+                  onClick={() => {
+                    setCtxMode('auto');
+                    setNumCtxModified(true);
+                  }}
+                  data-testid="ctx-mode-auto-btn"
+                >
+                  Auto (Hardware-Aware Sane Default)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={ctxMode === 'cap'}
+                  className={`kb-ctx-mode-btn ${ctxMode === 'cap' ? 'kb-ctx-mode-btn--active' : ''}`}
+                  onClick={() => {
+                    setCtxMode('cap');
+                    setNumCtxModified(true);
+                  }}
+                  data-testid="ctx-mode-cap-btn"
+                >
+                  Cap Smaller (Low-VRAM / Token Saver)
+                </button>
+              </div>
+
+              {ctxMode === 'auto' ? (
+                <span className="kb-form-hint" data-testid="ctx-auto-hint">
+                  Auto uses the active server slot or model context limit (up to 128k cold baseline on Ollama, with automatic OOM step-down and 4k floor rescue).
+                </span>
+              ) : (
+                <div className="kb-ctx-cap-panel" data-testid="ctx-cap-panel">
+                  <div className="kb-ctx-presets-row" data-testid="ctx-presets-row">
+                    {HARDWARE_CTX_PRESETS.map((preset) => {
+                      const exceedsServer =
+                        probedServerMaxCtx !== null && preset.tokens > probedServerMaxCtx;
+                      const isPresetActive = Number(numCtx) === preset.tokens;
+                      return (
+                        <button
+                          key={preset.tokens}
+                          type="button"
+                          disabled={exceedsServer}
+                          className={`kb-ctx-preset-btn ${isPresetActive ? 'kb-ctx-preset-btn--active' : ''}`}
+                          onClick={() => {
+                            setNumCtx(String(preset.tokens));
+                            setNumCtxModified(true);
+                          }}
+                          title={
+                            exceedsServer
+                              ? `Exceeds probed server constraint (${String(probedServerMaxCtx)} tokens)`
+                              : preset.label
+                          }
+                          data-testid={`ctx-preset-${String(preset.tokens)}`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
+
+                  <label htmlFor="provider-num-ctx-input" className="kb-form-label kb-form-group--mt8">
+                    <span>Explicit Context Cap (tokens)</span>
+                  </label>
                   <input
                     id="provider-num-ctx-input"
                     type="number"
                     min="2048"
-                    max="262144"
+                    max="2097152"
                     step="1024"
                     className="kb-form-input"
                     value={numCtx}
@@ -1152,7 +1324,10 @@ function AiProviderEditorContent({
                     aria-describedby="provider-num-ctx-hint"
                   />
                   <span id="provider-num-ctx-hint" className="kb-form-hint">
-                    Total context window tokens (2,048 to 262,144; default 65,536).
+                    Total context cap (2,048 to 2,097,152 tokens; must exceed Max Tokens).
+                    {probedServerMaxCtx !== null
+                      ? ` Probed server ceiling: ${probedServerMaxCtx.toLocaleString()} tokens.`
+                      : ''}
                   </span>
                 </div>
               )}

@@ -1060,6 +1060,10 @@
   gap: 16px;
 }
 
+.kb-form-group--mt8 {
+  margin-top: 8px;
+}
+
 .kb-form-group--mt12 {
   margin-top: 12px;
 }
@@ -1068,5 +1072,141 @@
   font-family: var(--font-mono, monospace);
   font-size: 0.8rem;
   min-height: 80px;
+}
+
+/* KAN-619: Hardware-aware context policy controls and status badges */
+.kb-ctx-status-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-raised);
+  color: var(--fg-primary);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.kb-ctx-status-pill-sep {
+  opacity: 0.5;
+}
+
+.kb-excluded-models-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.kb-ctx-mode-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.kb-ctx-mode-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.kb-ctx-mode-btn:hover {
+  border-color: var(--accent-primary);
+}
+
+.kb-ctx-mode-btn--active {
+  border-color: var(--accent-primary);
+  background: var(--bg-accent-subtle);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.kb-ctx-cap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-raised);
+}
+
+.kb-ctx-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-ctx-preset-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kb-ctx-preset-btn:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+}
+
+.kb-ctx-preset-btn--active {
+  border-color: var(--accent-primary);
+  background: var(--bg-accent-subtle);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.kb-ctx-preset-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kb-context-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.kb-context-badge--auto {
+  background: var(--bg-accent-subtle);
+  color: var(--accent-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.kb-context-badge--cap {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid var(--border-warning);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .kb-ctx-mode-group {
+    grid-template-columns: 1fr;
+  }
+
+  .kb-ctx-mode-btn,
+  .kb-ctx-preset-btn {
+    min-height: 44px;
+  }
 }
 

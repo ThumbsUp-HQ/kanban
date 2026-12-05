@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import os
 import random
 import time
 import urllib.parse
+from dataclasses import dataclass
 from ipaddress import (  # Runtime Pydantic field resolution
     IPv4Address,
     IPv4Network,
@@ -20,12 +22,15 @@ from pathlib import Path  # noqa: TC003  # Required at runtime for Pydantic fiel
 from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, StrictInt, model_validator
 
+from agent.harnesses.context_compressor import compute_context_budgets
 from agent.providers.base import (
+    MAX_CONTEXT_TOKENS_UPPER,
     MAX_PROBE_TOOL_CALLS,
     MAX_TOOL_CALLS_PER_TURN,
     MAX_WIRE_TOOL_CALLS_PER_TURN,
+    MIN_CONTEXT_TOKENS_LOWER,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -35,9 +40,11 @@ from agent.providers.base import (
     EmittedToolCall,
     HealthStatus,
     LLMProvider,
+    ModelContextProfile,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    TaskKind,
     ToolCallingProvider,
     ToolCallRequest,
     ToolProbeResult,
@@ -58,6 +65,16 @@ from agent.providers.schema_utils import (
     extract_first_json_object,
     strip_think_tags,
 )
+from kanban.ai_config.model_capabilities import (
+    compute_ollama_effective_ctx,
+    evaluate_task_eligibility,
+    is_embedding_model_name,
+    is_oom_error_body,
+    next_oom_stepdown_ctx,
+    parse_ollama_ps_metadata,
+    parse_ollama_show_metadata,
+    try_parse_json_dict,
+)
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
@@ -68,6 +85,7 @@ __all__ = [
     "DEFAULT_OLLAMA_NUM_CTX",
     "OllamaProvider",
     "OllamaSettings",
+    "clear_ollama_probe_cache",
 ]
 
 T = TypeVar("T", bound=BaseModel)
@@ -75,6 +93,9 @@ T = TypeVar("T", bound=BaseModel)
 DEFAULT_OLLAMA_NUM_CTX: Final[int] = 65_536
 _STREAM_COMPLETE_MAX_NUM_CTX: Final[int] = 4096
 _DEFAULT_STREAM_NUM_PREDICT: Final[int] = 256
+_PROBE_CACHE_TTL_S: Final[float] = 300.0
+_PROBE_HTTP_TIMEOUT_S: Final[float] = 2.0
+logger = logging.getLogger(__name__)
 
 _MAX_LINE_BYTES: int = 64 * 1024  # 64 KiB
 _MAX_STREAM_BYTES: int = 8 * 1024 * 1024  # 8 MiB
@@ -97,11 +118,12 @@ _MAX_ERROR_BODY_CHARS: int = 512
 
 
 class OllamaSettings(BaseModel):
-    """Configuration settings for Ollama provider with CIDR and timeout controls."""
+    """Configuration settings for Ollama provider with CIDR, proxy auth, and timeout controls."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     base_url: HttpUrl
+    api_key: SecretStr | None = None
     allowed_ollama_cidrs: tuple[IPv4Network | IPv6Network, ...] = Field(
         default_factory=tuple, min_length=1
     )
@@ -109,7 +131,12 @@ class OllamaSettings(BaseModel):
     keep_alive: str = "30m"
     connect_timeout_s: float = Field(default=2.0, ge=0.1, le=10.0)
     read_timeout_s: float = Field(default=30.0, ge=1.0, le=600.0)
-    num_ctx: StrictInt = Field(default=DEFAULT_OLLAMA_NUM_CTX, ge=2048, le=262_144)
+    num_ctx: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
+    max_context_tokens: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
     mtls_client_cert_path: Path | None = None
     mtls_client_key_path: Path | None = None
     ca_bundle_path: Path | None = None
@@ -334,6 +361,27 @@ def _parse_probe_tool_calls(raw: object) -> tuple[EmittedToolCall, ...]:  # noqa
     return tuple(calls)
 
 
+@dataclass(frozen=True, slots=True)
+class _OllamaRawProbe:
+    native_max_ctx: int | None
+    modelfile_num_ctx: int | None
+    slot_ctx: int | None
+    cpu_spill: bool
+    supports_tools: bool | None
+    is_embedding: bool
+    probed_at: float
+
+
+_GLOBAL_OLLAMA_PROBE_CACHE: dict[tuple[str, str], _OllamaRawProbe] = {}
+_GLOBAL_OLLAMA_OOM_CEILING: dict[tuple[str, str], int] = {}
+
+
+def clear_ollama_probe_cache() -> None:
+    """Clear the module-level 300s TTL Ollama probe and OOM ceiling caches."""
+    _GLOBAL_OLLAMA_PROBE_CACHE.clear()
+    _GLOBAL_OLLAMA_OOM_CEILING.clear()
+
+
 class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     """Provider adapter communicating with local or remote Ollama daemon."""
 
@@ -349,6 +397,9 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         """Initialize OllamaProvider with hardened settings and optional test transport."""
         self._settings = settings
         self._resolver = resolver
+        self._has_custom_transport = transport is not None
+        self._probe_cache: dict[tuple[str, str], _OllamaRawProbe] = {}
+        self._oom_ceiling: dict[tuple[str, str], int] = {}
 
         cert: tuple[str, str] | None = None
         if settings.mtls_client_cert_path and settings.mtls_client_key_path:
@@ -380,9 +431,20 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         """Return data residency tier identifier."""
         return "ollama"
 
+    def _cache_stores(
+        self,
+    ) -> tuple[dict[tuple[str, str], _OllamaRawProbe], dict[tuple[str, str], int]]:
+        if getattr(self, "_has_custom_transport", False):
+            return self._probe_cache, self._oom_ceiling
+        return _GLOBAL_OLLAMA_PROBE_CACHE, _GLOBAL_OLLAMA_OOM_CEILING
+
+    def _base_cache_key(self) -> str:
+        return str(self._settings.base_url).rstrip("/")
+
     def _format_target_url(self, ip: IPv4Address | IPv6Address, port: int, path: str) -> str:
         host_repr = f"[{ip}]" if ip.version == _IPV6_VERSION else str(ip)
-        return f"{self._settings.base_url.scheme}://{host_repr}:{port}{path}"
+        base_path = (self._settings.base_url.path or "").rstrip("/")
+        return f"{self._settings.base_url.scheme}://{host_repr}:{port}{base_path}{path}"
 
     async def _resolve_target(self, path: str) -> tuple[str, dict[str, str], dict[str, Any]]:
         host = self._settings.base_url.host or "127.0.0.1"
@@ -398,6 +460,10 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         )
         url = self._format_target_url(resolved_ip, port, path)
         headers = {"Host": f"{host}:{port}" if self._settings.base_url.port else host}
+        if self._settings.api_key is not None:
+            key_val = self._settings.api_key.get_secret_value().strip()
+            if key_val:
+                headers["Authorization"] = f"Bearer {key_val}"
         extensions = {"sni_hostname": host} if is_https else {}
         return url, headers, extensions
 
@@ -407,8 +473,145 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             msg = f"Model '{model}' is not in allowed Ollama models: ({models_str})"
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
 
+    def _effective_user_cap(self, user_cap: int | None = None) -> int | None:
+        cfg_cap: int | None = self._settings.max_context_tokens
+        if user_cap is not None and cfg_cap is not None:
+            return min(user_cap, cfg_cap)
+        return user_cap if user_cap is not None else cfg_cap
+
+    async def _probe_ps_and_show(self, model: str) -> _OllamaRawProbe:
+        """Best-effort probe GET /api/ps and POST /api/show with 300s TTL cache."""
+        probe_cache, _ = self._cache_stores()
+        cache_key = (self._base_cache_key(), model)
+        now = time.monotonic()
+        cached = probe_cache.get(cache_key)
+        if cached is not None and (now - cached.probed_at) < _PROBE_CACHE_TTL_S:
+            return cached
+
+        slot_ctx: int | None = None
+        cpu_spill = False
+        native_max_ctx: int | None = None
+        modelfile_num_ctx: int | None = None
+        supports_tools: bool | None = None
+        is_embedding = is_embedding_model_name(model)
+
+        try:
+            ps_url, ps_headers, ps_ext = await self._resolve_target("/api/ps")
+            ps_resp = await self._client.get(
+                ps_url,
+                headers=ps_headers,
+                extensions=ps_ext,
+                timeout=_PROBE_HTTP_TIMEOUT_S,
+            )
+            if ps_resp.status_code == _HTTP_OK:
+                ps_data = try_parse_json_dict(ps_resp)
+                if ps_data is not None:
+                    slot_ctx, cpu_spill = parse_ollama_ps_metadata(ps_data, model)
+        except Exception:
+            logger.debug("Ollama /api/ps probe failed for %s", model, exc_info=True)
+
+        try:
+            show_url, show_headers, show_ext = await self._resolve_target("/api/show")
+            show_resp = await self._client.post(
+                show_url,
+                json={"model": model},
+                headers=show_headers,
+                extensions=show_ext,
+                timeout=_PROBE_HTTP_TIMEOUT_S,
+            )
+            if show_resp.status_code == _HTTP_OK:
+                show_data = try_parse_json_dict(show_resp)
+                if show_data is not None:
+                    (
+                        native_max_ctx,
+                        modelfile_num_ctx,
+                        supports_tools,
+                        show_embed,
+                    ) = parse_ollama_show_metadata(show_data, model_name=model)
+                    is_embedding = is_embedding or show_embed
+        except Exception:
+            logger.debug("Ollama /api/show probe failed for %s", model, exc_info=True)
+
+        raw = _OllamaRawProbe(
+            native_max_ctx=native_max_ctx,
+            modelfile_num_ctx=modelfile_num_ctx,
+            slot_ctx=slot_ctx,
+            cpu_spill=cpu_spill,
+            supports_tools=supports_tools,
+            is_embedding=is_embedding,
+            probed_at=now,
+        )
+        probe_cache[cache_key] = raw
+        return raw
+
+    async def resolve_context_profile(
+        self,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
+        """Probe /api/ps + /api/show and compute hardware-aware ModelContextProfile."""
+        cap = self._effective_user_cap(user_cap)
+        _, oom_map = self._cache_stores()
+        oom_ceiling = oom_map.get((self._base_cache_key(), model))
+        raw = await self._probe_ps_and_show(model)
+
+        effective_ctx, send_explicit, source = compute_ollama_effective_ctx(
+            pinned_num_ctx=self._settings.num_ctx,
+            user_cap=cap,
+            slot_ctx=raw.slot_ctx,
+            cpu_spill=raw.cpu_spill,
+            modelfile_num_ctx=raw.modelfile_num_ctx,
+            native_max_ctx=raw.native_max_ctx,
+            oom_ceiling=oom_ceiling,
+        )
+        budget = compute_context_budgets(effective_ctx)
+        ctx_known = (
+            self._settings.num_ctx is not None
+            or raw.slot_ctx is not None
+            or raw.modelfile_num_ctx is not None
+            or raw.native_max_ctx is not None
+        )
+        eligible, reason_code, reason = evaluate_task_eligibility(
+            model=model,
+            task_kind=task_kind,
+            is_embedding=raw.is_embedding,
+            supports_tools=raw.supports_tools,
+            effective_ctx_tokens=effective_ctx,
+            max_output_tokens=None,
+            ctx_known=ctx_known,
+        )
+        return ModelContextProfile(
+            provider_kind="ollama",
+            backend_flavor="ollama",
+            model=model,
+            native_max_ctx_tokens=raw.native_max_ctx,
+            slot_ctx_tokens=raw.slot_ctx,
+            effective_ctx_tokens=effective_ctx,
+            effective_max_output_tokens=budget.effective_max_output_tokens,
+            send_explicit_num_ctx=send_explicit,
+            supports_tools=raw.supports_tools,
+            is_embedding=raw.is_embedding,
+            cpu_spill_detected=raw.cpu_spill,
+            source=source,
+            user_cap_tokens=cap,
+            eligible_for_task=eligible,
+            ineligible_reason_code=reason_code,
+            ineligible_reason=reason,
+            probed_at=raw.probed_at,
+        )
+
     def _resolve_num_ctx(self, req_num_ctx: int | None, max_output_tokens: int) -> int:
-        effective = req_num_ctx if req_num_ctx is not None else self._settings.num_ctx
+        effective = (
+            req_num_ctx
+            if req_num_ctx is not None
+            else (
+                self._settings.num_ctx
+                if self._settings.num_ctx is not None
+                else (self._effective_user_cap() or DEFAULT_OLLAMA_NUM_CTX)
+            )
+        )
         if effective <= max_output_tokens:
             msg = (
                 f"Effective num_ctx ({effective}) must be greater than "
@@ -416,6 +619,98 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             )
             raise ProviderPolicyError(msg, code="INVALID_NUM_CTX")
         return effective
+
+    async def _resolve_turn_num_ctx(
+        self,
+        model: str,
+        req_num_ctx: int | None,
+        max_output_tokens: int,
+        *,
+        task_kind: TaskKind,
+    ) -> tuple[int, bool]:
+        """Resolve (effective_ctx, send_explicit_num_ctx) for chat_turn / generate_structured."""
+        if is_embedding_model_name(model):
+            msg = f"Model '{model}' is an embedding model and cannot execute {task_kind}"
+            raise ProviderPolicyError(msg, code="MODEL_INELIGIBLE_FOR_TASK")
+
+        _, oom_map = self._cache_stores()
+        oom_ceiling = oom_map.get((self._base_cache_key(), model))
+
+        if req_num_ctx is not None:
+            effective = req_num_ctx
+            if effective <= max_output_tokens:
+                msg = (
+                    f"Effective num_ctx ({effective}) must be greater than "
+                    f"max_output_tokens ({max_output_tokens})"
+                )
+                raise ProviderPolicyError(msg, code="INVALID_NUM_CTX")
+            if oom_ceiling is not None and effective > oom_ceiling > max_output_tokens:
+                effective = oom_ceiling
+            return effective, True
+
+        if self._settings.num_ctx is not None:
+            cap = self._effective_user_cap()
+            effective = (
+                min(self._settings.num_ctx, cap) if cap is not None else self._settings.num_ctx
+            )
+            if effective <= max_output_tokens:
+                msg = (
+                    f"Effective num_ctx ({effective}) must be greater than "
+                    f"max_output_tokens ({max_output_tokens})"
+                )
+                raise ProviderPolicyError(msg, code="INVALID_NUM_CTX")
+            if oom_ceiling is not None and effective > oom_ceiling > max_output_tokens:
+                effective = oom_ceiling
+            return effective, True
+
+        profile = await self.resolve_context_profile(model, task_kind=task_kind)
+        if not profile.eligible_for_task:
+            raise ProviderPolicyError(
+                profile.ineligible_reason or f"Model '{model}' is ineligible for {task_kind}",
+                code="MODEL_INELIGIBLE_FOR_TASK",
+            )
+        if profile.effective_ctx_tokens <= max_output_tokens:
+            msg = (
+                f"Effective num_ctx ({profile.effective_ctx_tokens}) must be greater than "
+                f"max_output_tokens ({max_output_tokens})"
+            )
+            raise ProviderPolicyError(msg, code="INVALID_NUM_CTX")
+        return profile.effective_ctx_tokens, profile.send_explicit_num_ctx
+
+    def _try_oom_stepdown(
+        self,
+        response: httpx.Response,
+        payload: dict[str, Any],
+        *,
+        current_ctx: int | None,
+        min_output_tokens: int,
+        model: str,
+    ) -> int | None:
+        if response.status_code != _HTTP_INTERNAL_ERROR:
+            return None
+        body = _safe_body(response)
+        if not is_oom_error_body(body):
+            return None
+        active_ctx = payload.get("options", {}).get("num_ctx") or current_ctx
+        next_ctx = next_oom_stepdown_ctx(
+            int(active_ctx) if isinstance(active_ctx, int) else None,
+            min_exclusive=min_output_tokens,
+        )
+        if next_ctx is None:
+            return None
+        payload.setdefault("options", {})["num_ctx"] = next_ctx
+        _, oom_map = self._cache_stores()
+        oom_map[(self._base_cache_key(), model)] = next_ctx
+        return next_ctx
+
+    def _scrub_body(self, response: httpx.Response) -> str:
+        body = _safe_body(response)
+        settings = getattr(self, "_settings", None)
+        if settings is not None and settings.api_key is not None:
+            secret = settings.api_key.get_secret_value()
+            if secret:
+                body = body.replace(secret, "[REDACTED]")
+        return body
 
     def _handle_error_response(self, response: httpx.Response) -> None:
         if _HTTP_REDIRECT_MIN <= response.status_code < _HTTP_REDIRECT_MAX:
@@ -429,15 +724,15 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                     retry_s = float(retry_hdr)
                 except ValueError:
                     retry_s = None
-            msg = f"Ollama rate limit exceeded (HTTP 429): {_safe_body(response)}"
+            msg = f"Ollama rate limit exceeded (HTTP 429): {self._scrub_body(response)}"
             raise ProviderHTTPError(msg, status=_HTTP_TOO_MANY_REQUESTS, retry_after_s=retry_s)
         if response.status_code == _HTTP_INTERNAL_ERROR:
-            body = _safe_body(response)
+            body = self._scrub_body(response)
             if any(m in body.lower() for m in _PARSER_ERROR_MARKERS):
                 msg = f"Ollama produced malformed output (HTTP 500): {body}"
                 raise ProviderProtocolError(msg, code="MALFORMED_PROVIDER_OUTPUT")
         if response.status_code >= _HTTP_BAD_REQUEST:
-            msg = f"Ollama returned HTTP {response.status_code}: {_safe_body(response)}"
+            msg = f"Ollama returned HTTP {response.status_code}: {self._scrub_body(response)}"
             raise ProviderHTTPError(msg, status=response.status_code)
 
     async def _process_stream_lines(
@@ -569,17 +864,26 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     ) -> ChatTurnResponse:
         """Run one /api/chat turn with strict structured tool-call validation."""
         self._verify_model_allowed(req.model)
-        effective_num_ctx = self._resolve_num_ctx(req.num_ctx, req.max_output_tokens)
+        task_kind: TaskKind = "agent_gate" if req.tools else "structured_synthesis"
+        effective_num_ctx, send_explicit_num_ctx = await self._resolve_turn_num_ctx(
+            req.model,
+            req.num_ctx,
+            req.max_output_tokens,
+            task_kind=task_kind,
+        )
         url, headers, extensions = await self._resolve_target("/api/chat")
+
+        options: dict[str, Any] = {
+            "temperature": req.temperature,
+            "num_predict": req.max_output_tokens,
+        }
+        if send_explicit_num_ctx:
+            options["num_ctx"] = effective_num_ctx
 
         payload: dict[str, Any] = {
             "model": req.model,
             "messages": [_message_to_wire(m) for m in req.messages],
-            "options": {
-                "temperature": req.temperature,
-                "num_predict": req.max_output_tokens,
-                "num_ctx": effective_num_ctx,
-            },
+            "options": options,
             "stream": False,
             "keep_alive": self._settings.keep_alive,
         }
@@ -615,6 +919,16 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                 )
                 if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
                     del payload["think"]
+                    continue
+                stepped_ctx = self._try_oom_stepdown(
+                    response,
+                    payload,
+                    current_ctx=effective_num_ctx,
+                    min_output_tokens=req.max_output_tokens,
+                    model=req.model,
+                )
+                if stepped_ctx is not None:
+                    effective_num_ctx = stepped_ctx
                     continue
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 self._handle_error_response(response)
@@ -678,6 +992,9 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     ) -> ToolProbeResult:
         """Stream /api/chat with tools and abort immediately when tool_calls arrive."""
         self._verify_model_allowed(req.model)
+        if is_embedding_model_name(req.model):
+            msg = f"Model '{req.model}' is an embedding model and cannot execute agent_gate"
+            raise ProviderPolicyError(msg, code="MODEL_INELIGIBLE_FOR_TASK")
         effective_num_ctx = self._resolve_num_ctx(req.num_ctx, req.max_output_tokens)
         url, headers, extensions = await self._resolve_target("/api/chat")
 
@@ -857,7 +1174,12 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         self._verify_model_allowed(req.model)
         url, headers, extensions = await self._resolve_target("/api/generate")
 
-        bounded_num_ctx = min(self._settings.num_ctx, _STREAM_COMPLETE_MAX_NUM_CTX)
+        base_ctx = (
+            self._settings.num_ctx
+            if self._settings.num_ctx is not None
+            else (self._effective_user_cap() or DEFAULT_OLLAMA_NUM_CTX)
+        )
+        bounded_num_ctx = min(base_ctx, _STREAM_COMPLETE_MAX_NUM_CTX)
         raw_max_tokens: int | None = req.max_output_tokens
         raw_num_predict = _DEFAULT_STREAM_NUM_PREDICT if raw_max_tokens is None else raw_max_tokens
         bounded_num_predict = min(raw_num_predict, bounded_num_ctx)
@@ -918,7 +1240,12 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     ) -> StructuredResponse[T]:
         """Generate structured response validated against requested Pydantic model."""
         self._verify_model_allowed(req.model)
-        effective_num_ctx = self._resolve_num_ctx(req.num_ctx, req.max_output_tokens)
+        effective_num_ctx, send_explicit_num_ctx = await self._resolve_turn_num_ctx(
+            req.model,
+            req.num_ctx,
+            req.max_output_tokens,
+            task_kind="structured_synthesis",
+        )
         url, headers, extensions = await self._resolve_target("/api/chat")
 
         messages: list[dict[str, str]] = []
@@ -927,16 +1254,18 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         messages.append({"role": "user", "content": req.prompt})
 
         schema = clean_ollama_schema(req.response_model)
+        options: dict[str, Any] = {
+            "temperature": req.temperature,
+            "num_predict": req.max_output_tokens,
+        }
+        if send_explicit_num_ctx:
+            options["num_ctx"] = effective_num_ctx
         payload: dict[str, Any] = {
             "model": req.model,
             "messages": messages,
             "format": schema,
             "think": False,
-            "options": {
-                "temperature": req.temperature,
-                "num_predict": req.max_output_tokens,
-                "num_ctx": effective_num_ctx,
-            },
+            "options": options,
             "stream": False,
             "keep_alive": self._settings.keep_alive,
         }
@@ -952,6 +1281,16 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                 )
                 if response.status_code == _HTTP_BAD_REQUEST and "think" in payload:
                     del payload["think"]
+                    continue
+                stepped_ctx = self._try_oom_stepdown(
+                    response,
+                    payload,
+                    current_ctx=effective_num_ctx,
+                    min_output_tokens=req.max_output_tokens,
+                    model=req.model,
+                )
+                if stepped_ctx is not None:
+                    effective_num_ctx = stepped_ctx
                     continue
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 self._handle_error_response(response)

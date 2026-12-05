@@ -104,6 +104,15 @@ def _build_ollama_provider(
     if raw_num_ctx is not None:
         agent_config["num_ctx"] = int(raw_num_ctx)
         ollama_kwargs["num_ctx"] = int(raw_num_ctx)
+    raw_max_ctx = getattr(args, "max_context_tokens", None)
+    if raw_max_ctx is None:
+        raw_max_ctx = agent_config.get("max_context_tokens")
+    if raw_max_ctx is not None:
+        agent_config["max_context_tokens"] = int(raw_max_ctx)
+        ollama_kwargs["max_context_tokens"] = int(raw_max_ctx)
+    api_key = agent_config.get("api_key")
+    if isinstance(api_key, str) and api_key.strip():
+        ollama_kwargs["api_key"] = api_key.strip()
     settings = OllamaSettings(**ollama_kwargs)
     recorder: RecordingTransport | None = None
     transport: httpx.AsyncBaseTransport | None = None
@@ -240,7 +249,13 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
         "--num-ctx",
         type=int,
         default=None,
-        help="Ollama context window size (num_ctx, 2048..262144; defaults to 65536).",
+        help="Ollama context window size (num_ctx, 2048..2097152; defaults to auto).",
+    )
+    parser.add_argument(
+        "--max-context-tokens",
+        type=int,
+        default=None,
+        help="Optional upper context token cap (2048..2097152).",
     )
     parser.add_argument(
         "--mcp-fixture",
@@ -816,6 +831,8 @@ async def handle_validate_transition(
     # 6. Dispatch to Harness (in_app_sdk, cli_pipe, or remote_runner)
     if getattr(args, "num_ctx", None) is not None:
         agent_config["num_ctx"] = int(args.num_ctx)
+    if getattr(args, "max_context_tokens", None) is not None:
+        agent_config["max_context_tokens"] = int(args.max_context_tokens)
     tool_steps: list[ToolCallStep] = []
     tool_trace_raw: list[dict[str, Any]] = []
     prompt_tokens = 0

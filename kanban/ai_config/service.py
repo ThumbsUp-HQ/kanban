@@ -18,6 +18,18 @@ import httpx
 from sqlalchemy import delete, select, text
 
 from database.models.ai import AIProviderConfig, AITokenLedger
+from kanban.ai_config.model_capabilities import (
+    MIN_CONTEXT_TOKENS_LOWER,
+    ParsedModelMetadata,
+    compute_ollama_effective_ctx,
+    evaluate_task_eligibility,
+    normalize_openai_models_urls,
+    parse_gemini_model_entry,
+    parse_ollama_ps_metadata,
+    parse_ollama_show_metadata,
+    parse_openai_model_entry,
+    try_parse_json_dict,
+)
 from kanban.ai_config.net_guard import (
     LOCAL_AND_PRIVATE_CIDRS,
     EgressDeniedError,
@@ -678,6 +690,433 @@ class AIProviderConfigService:
         await self._session.flush()
         return ledger
 
+    @staticmethod
+    def _build_probe_model_summary(
+        entries: list[tuple[str, ParsedModelMetadata, int | None, str | None, bool]],
+    ) -> tuple[
+        list[str],
+        list[dict[str, str]],
+        dict[str, dict[str, Any]],
+        str | None,
+        int | None,
+    ]:
+        """Filter eligible models, build excluded_models and model_capabilities maps."""
+        eligible_models: list[str] = []
+        excluded_models: list[dict[str, str]] = []
+        capabilities: dict[str, dict[str, Any]] = {}
+        flavors: list[str] = []
+        max_ctxs: list[int] = []
+
+        for model_id, meta, eff_ctx, source, ctx_known in entries:
+            flavors.append(meta.backend_flavor)
+            cap_ctx = (
+                eff_ctx
+                if eff_ctx is not None
+                else (meta.slot_ctx_tokens or meta.native_max_ctx_tokens)
+            )
+            if cap_ctx is not None:
+                max_ctxs.append(cap_ctx)
+            capabilities[model_id] = {
+                "backend_flavor": meta.backend_flavor,
+                "native_max_ctx_tokens": meta.native_max_ctx_tokens,
+                "slot_ctx_tokens": meta.slot_ctx_tokens,
+                "effective_ctx_tokens": eff_ctx,
+                "max_output_tokens": meta.max_output_tokens,
+                "supports_tools": meta.supports_tools,
+                "is_embedding": meta.is_embedding,
+                "cpu_spill_detected": meta.cpu_spill_detected,
+                "source": source,
+            }
+            eligible, reason_code, reason_msg = evaluate_task_eligibility(
+                model=model_id,
+                task_kind="agent_gate",
+                is_embedding=meta.is_embedding,
+                supports_tools=meta.supports_tools,
+                effective_ctx_tokens=cap_ctx,
+                max_output_tokens=meta.max_output_tokens,
+                ctx_known=ctx_known,
+            )
+            if eligible:
+                eligible_models.append(model_id)
+            else:
+                excluded_models.append(
+                    {
+                        "id": model_id,
+                        "reason_code": reason_code or "MODEL_INELIGIBLE_FOR_TASK",
+                        "message": reason_msg or f"Model '{model_id}' is ineligible",
+                    }
+                )
+
+        backend_flavor = flavors[0] if flavors else None
+        server_max_ctx = max(max_ctxs) if max_ctxs else None
+        return eligible_models, excluded_models, capabilities, backend_flavor, server_max_ctx
+
+    async def _probe_ollama_models(  # noqa: C901, PLR0913, PLR0915
+        self,
+        client: httpx.AsyncClient,
+        *,
+        pinned_base_url: str,
+        base_headers: dict[str, str],
+        extensions: dict[str, Any],
+        active_key: str,
+        settings_json: dict[str, Any] | None,
+        start_time: float,
+    ) -> dict[str, Any]:
+        headers = dict(base_headers)
+        if active_key:
+            headers["Authorization"] = f"Bearer {active_key}"
+        base = pinned_base_url.rstrip("/")
+
+        # Best-effort /api/ps BEFORE /api/tags so last GET remains /api/tags
+        ps_data: dict[str, Any] | None = None
+        try:
+            ps_resp = await client.get(f"{base}/api/ps", headers=headers, extensions=extensions)
+            if ps_resp.status_code == _HTTP_OK:
+                ps_data = try_parse_json_dict(ps_resp)
+        except (httpx.TimeoutException, TimeoutError):
+            raise
+        except Exception:  # noqa: BLE001
+            ps_data = None
+
+        tags_url = f"{base}/api/tags"
+        resp = await client.get(tags_url, headers=headers, extensions=extensions)
+        latency = (time.monotonic() - start_time) * 1000.0
+        if resp.status_code != _HTTP_OK:
+            body_snip = resp.text[:200]
+            return {
+                "ok": False,
+                "latency_ms": round(latency, 2),
+                "models": [],
+                "model_count": 0,
+                "error_code": f"HTTP_{resp.status_code}",
+                "message": f"Ollama returned HTTP {resp.status_code}: {body_snip}",
+            }
+
+        data = resp.json()
+        raw_names = [
+            str(m["name"]) for m in data.get("models", []) if isinstance(m, dict) and "name" in m
+        ]
+        raw_pinned = settings_json.get("num_ctx") if settings_json else None
+        pinned_num_ctx = (
+            int(raw_pinned)
+            if (
+                isinstance(raw_pinned, int)
+                and not isinstance(raw_pinned, bool)
+                and raw_pinned >= MIN_CONTEXT_TOKENS_LOWER
+            )
+            else None
+        )
+        raw_cap = settings_json.get("max_context_tokens") if settings_json else None
+        user_cap = (
+            int(raw_cap)
+            if (
+                isinstance(raw_cap, int)
+                and not isinstance(raw_cap, bool)
+                and raw_cap >= MIN_CONTEXT_TOKENS_LOWER
+            )
+            else None
+        )
+
+        sem = asyncio.Semaphore(4)
+
+        async def _inspect_one(
+            name: str,
+        ) -> tuple[str, ParsedModelMetadata, int | None, str | None, bool]:
+            slot_ctx, cpu_spill = parse_ollama_ps_metadata(ps_data, name)
+            native_max: int | None = None
+            modelfile_ctx: int | None = None
+            supports_tools: bool | None = None
+            is_embed = False
+            async with sem:
+                try:
+                    show_resp = await client.post(
+                        f"{base}/api/show",
+                        json={"model": name},
+                        headers=headers,
+                        extensions=extensions,
+                    )
+                    if show_resp.status_code == _HTTP_OK:
+                        show_data = try_parse_json_dict(show_resp)
+                        if show_data is not None:
+                            (
+                                native_max,
+                                modelfile_ctx,
+                                supports_tools,
+                                is_embed,
+                            ) = parse_ollama_show_metadata(show_data, model_name=name)
+                except Exception:
+                    logger.debug("Ollama /api/show probe failed for %s", name, exc_info=True)
+            if not is_embed:
+                _, _, _, is_embed = parse_ollama_show_metadata(None, model_name=name)
+
+            ctx_known = (
+                pinned_num_ctx is not None
+                or slot_ctx is not None
+                or modelfile_ctx is not None
+                or native_max is not None
+            )
+            eff_ctx: int | None = None
+            source: str | None = None
+            if ctx_known:
+                eff_ctx, _send, source = compute_ollama_effective_ctx(
+                    pinned_num_ctx=pinned_num_ctx,
+                    user_cap=user_cap,
+                    slot_ctx=slot_ctx,
+                    cpu_spill=cpu_spill,
+                    modelfile_num_ctx=modelfile_ctx,
+                    native_max_ctx=native_max,
+                )
+            meta = ParsedModelMetadata(
+                model_id=name,
+                backend_flavor="ollama",
+                native_max_ctx_tokens=native_max,
+                slot_ctx_tokens=slot_ctx,
+                modelfile_num_ctx=modelfile_ctx,
+                supports_tools=supports_tools,
+                is_embedding=is_embed,
+                cpu_spill_detected=cpu_spill,
+            )
+            return name, meta, eff_ctx, source, ctx_known
+
+        inspected = await asyncio.gather(*(_inspect_one(n) for n in raw_names))
+        eligible, excluded, caps, flavor, server_max = self._build_probe_model_summary(
+            list(inspected)
+        )
+        msg = f"Successfully connected to Ollama ({len(eligible)} models available)"
+        return {
+            "ok": True,
+            "latency_ms": round(latency, 2),
+            "models": eligible,
+            "model_count": len(eligible),
+            "error_code": None,
+            "message": msg,
+            "excluded_models": excluded,
+            "model_capabilities": caps,
+            "backend_flavor": flavor or "ollama",
+            "server_max_ctx_tokens": server_max,
+        }
+
+    async def _probe_openai_models(  # noqa: C901, PLR0912, PLR0913, PLR0915
+        self,
+        client: httpx.AsyncClient,
+        *,
+        pinned_base_url: str,
+        base_headers: dict[str, str],
+        extensions: dict[str, Any],
+        active_key: str,
+        settings_json: dict[str, Any] | None,
+        start_time: float,
+    ) -> dict[str, Any]:
+        base = pinned_base_url.rstrip("/")
+        root_url, models_urls, _ = normalize_openai_models_urls(base)
+        headers = dict(base_headers)
+        if active_key:
+            headers["Authorization"] = f"Bearer {active_key}"
+
+        resp: httpx.Response | None = None
+        data: dict[str, Any] | None = None
+        auth_failed_resp: httpx.Response | None = None
+        for m_url in models_urls:
+            candidate = await client.get(m_url, headers=headers, extensions=extensions)
+            if candidate.status_code in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
+                auth_failed_resp = candidate
+                resp = candidate
+                break
+            resp = candidate
+            if candidate.status_code != _HTTP_OK:
+                continue
+            parsed_dict = try_parse_json_dict(candidate)
+            if parsed_dict is not None and isinstance(parsed_dict.get("data"), list):
+                data = parsed_dict
+                break
+
+        latency = (time.monotonic() - start_time) * 1000.0
+        if auth_failed_resp is not None:
+            return {
+                "ok": False,
+                "latency_ms": round(latency, 2),
+                "models": [],
+                "model_count": 0,
+                "error_code": "UPSTREAM_AUTH_FAILED",
+                "message": f"OpenAI authentication failed (HTTP {auth_failed_resp.status_code})",
+            }
+        if resp is None or resp.status_code != _HTTP_OK:
+            status_code = resp.status_code if resp is not None else 500
+            body_snip = resp.text[:200] if resp is not None else ""
+            return {
+                "ok": False,
+                "latency_ms": round(latency, 2),
+                "models": [],
+                "model_count": 0,
+                "error_code": f"HTTP_{status_code}",
+                "message": f"OpenAI returned HTTP {status_code}: {body_snip}",
+            }
+        if data is None:
+            return {
+                "ok": False,
+                "latency_ms": round(latency, 2),
+                "models": [],
+                "model_count": 0,
+                "error_code": "PROBE_ERROR",
+                "message": "Upstream /models endpoint returned non-JSON response",
+            }
+
+        raw_entries = [m for m in data.get("data", []) if isinstance(m, dict) and "id" in m]
+        parsed_entries = [parse_openai_model_entry(m) for m in raw_entries]
+
+        has_owui_ollama = any(p.backend_flavor == "openwebui_ollama" for p in parsed_entries)
+        has_llamacpp = any(p.backend_flavor == "llamacpp" for p in parsed_entries)
+
+        owui_ps_data: dict[str, Any] | None = None
+        if has_owui_ollama:
+            try:
+                ps_resp = await client.get(
+                    f"{root_url}/ollama/api/ps", headers=headers, extensions=extensions
+                )
+                if ps_resp.status_code == _HTTP_OK:
+                    owui_ps_data = try_parse_json_dict(ps_resp)
+            except Exception:  # noqa: BLE001
+                owui_ps_data = None
+
+        llamacpp_n_ctx: int | None = None
+        if has_llamacpp:
+            try:
+                props_resp = await client.get(
+                    f"{root_url}/props", headers=headers, extensions=extensions
+                )
+                if props_resp.status_code == _HTTP_OK:
+                    props_data = try_parse_json_dict(props_resp)
+                    if props_data is not None:
+                        dgs = props_data.get("default_generation_settings")
+                        n_ctx_val = dgs.get("n_ctx") if isinstance(dgs, dict) else None
+                        if isinstance(n_ctx_val, int) and not isinstance(n_ctx_val, bool):
+                            llamacpp_n_ctx = n_ctx_val
+            except Exception:
+                logger.debug("llama.cpp /props probe failed", exc_info=True)
+
+        raw_cap = settings_json.get("max_context_tokens") if settings_json else None
+        user_cap = (
+            int(raw_cap)
+            if (
+                isinstance(raw_cap, int)
+                and not isinstance(raw_cap, bool)
+                and raw_cap >= MIN_CONTEXT_TOKENS_LOWER
+            )
+            else None
+        )
+
+        sem = asyncio.Semaphore(4)
+
+        async def _enrich_entry(
+            meta: ParsedModelMetadata,
+        ) -> tuple[str, ParsedModelMetadata, int | None, str | None, bool]:
+            if meta.backend_flavor == "openwebui_ollama":
+                slot_ctx, cpu_spill = parse_ollama_ps_metadata(owui_ps_data, meta.model_id)
+                native_max = meta.native_max_ctx_tokens
+                mf_ctx = meta.modelfile_num_ctx
+                s_tools = meta.supports_tools
+                is_embed = meta.is_embedding
+                async with sem:
+                    try:
+                        show_resp = await client.post(
+                            f"{root_url}/ollama/api/show",
+                            json={"model": meta.model_id},
+                            headers=headers,
+                            extensions=extensions,
+                        )
+                        if show_resp.status_code == _HTTP_OK:
+                            show_data = try_parse_json_dict(show_resp)
+                            if show_data is not None:
+                                s_native, s_mf, show_tools, show_embed = parse_ollama_show_metadata(
+                                    show_data, model_name=meta.model_id
+                                )
+                                native_max = native_max or s_native
+                                mf_ctx = mf_ctx or s_mf
+                                if s_tools is None:
+                                    s_tools = show_tools
+                                is_embed = is_embed or show_embed
+                    except Exception:
+                        logger.debug("OpenWebUI /ollama/api/show probe failed", exc_info=True)
+
+                enriched = ParsedModelMetadata(
+                    model_id=meta.model_id,
+                    backend_flavor="openwebui_ollama",
+                    native_max_ctx_tokens=native_max,
+                    slot_ctx_tokens=slot_ctx,
+                    max_output_tokens=meta.max_output_tokens,
+                    info_params_num_ctx=meta.info_params_num_ctx,
+                    modelfile_num_ctx=mf_ctx,
+                    supports_tools=s_tools,
+                    is_embedding=is_embed,
+                    cpu_spill_detected=cpu_spill,
+                )
+                ctx_known = (
+                    meta.info_params_num_ctx is not None
+                    or slot_ctx is not None
+                    or mf_ctx is not None
+                    or native_max is not None
+                )
+                if meta.info_params_num_ctx is not None:
+                    eff_ctx = (
+                        min(meta.info_params_num_ctx, user_cap)
+                        if user_cap is not None
+                        else meta.info_params_num_ctx
+                    )
+                    source = "openwebui_params"
+                elif ctx_known:
+                    eff_ctx, _send, source = compute_ollama_effective_ctx(
+                        pinned_num_ctx=None,
+                        user_cap=user_cap,
+                        slot_ctx=slot_ctx,
+                        cpu_spill=cpu_spill,
+                        modelfile_num_ctx=mf_ctx,
+                        native_max_ctx=native_max,
+                    )
+                else:
+                    eff_ctx, source = None, None
+                return meta.model_id, enriched, eff_ctx, source, ctx_known
+
+            if meta.backend_flavor == "llamacpp" and llamacpp_n_ctx is not None:
+                enriched = ParsedModelMetadata(
+                    model_id=meta.model_id,
+                    backend_flavor="llamacpp",
+                    native_max_ctx_tokens=meta.native_max_ctx_tokens,
+                    slot_ctx_tokens=llamacpp_n_ctx,
+                    max_output_tokens=meta.max_output_tokens,
+                    supports_tools=meta.supports_tools,
+                    is_embedding=meta.is_embedding,
+                )
+                eff_ctx = min(llamacpp_n_ctx, user_cap) if user_cap else llamacpp_n_ctx
+                return meta.model_id, enriched, eff_ctx, "llamacpp", True
+
+            raw_ctx = meta.slot_ctx_tokens or meta.native_max_ctx_tokens
+            eff_ctx = min(raw_ctx, user_cap) if (raw_ctx is not None and user_cap) else raw_ctx
+            return (
+                meta.model_id,
+                meta,
+                eff_ctx,
+                meta.backend_flavor if raw_ctx is not None else None,
+                raw_ctx is not None,
+            )
+
+        enriched_list = await asyncio.gather(*(_enrich_entry(p) for p in parsed_entries))
+        eligible, excluded, caps, flavor, server_max = self._build_probe_model_summary(
+            list(enriched_list)
+        )
+        msg = f"Successfully connected to OpenAI ({len(eligible)} models available)"
+        return {
+            "ok": True,
+            "latency_ms": round(latency, 2),
+            "models": eligible,
+            "model_count": len(eligible),
+            "error_code": None,
+            "message": msg,
+            "excluded_models": excluded,
+            "model_capabilities": caps,
+            "backend_flavor": flavor or "openai_compat",
+            "server_max_ctx_tokens": server_max,
+        }
+
     async def probe_provider(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         self,
         provider_kind: str,
@@ -825,34 +1264,15 @@ class AIProviderConfigService:
                 ) as client,
             ):
                 if norm_kind == "ollama":
-                    tags_url = f"{pinned_base_url.rstrip('/')}/api/tags"
-                    resp = await client.get(tags_url, headers=base_headers, extensions=extensions)
-                    latency = (time.monotonic() - start_time) * 1000.0
-                    if resp.status_code != _HTTP_OK:
-                        body_snip = resp.text[:200]
-                        return {
-                            "ok": False,
-                            "latency_ms": round(latency, 2),
-                            "models": [],
-                            "model_count": 0,
-                            "error_code": f"HTTP_{resp.status_code}",
-                            "message": f"Ollama returned HTTP {resp.status_code}: {body_snip}",
-                        }
-                    data = resp.json()
-                    models = [
-                        m["name"]
-                        for m in data.get("models", [])
-                        if isinstance(m, dict) and "name" in m
-                    ]
-                    msg = f"Successfully connected to Ollama ({len(models)} models available)"
-                    return {
-                        "ok": True,
-                        "latency_ms": round(latency, 2),
-                        "models": models,
-                        "model_count": len(models),
-                        "error_code": None,
-                        "message": msg,
-                    }
+                    return await self._probe_ollama_models(
+                        client,
+                        pinned_base_url=pinned_base_url,
+                        base_headers=base_headers,
+                        extensions=extensions,
+                        active_key=active_key,
+                        settings_json=settings_json,
+                        start_time=start_time,
+                    )
 
                 if norm_kind == "gemini":
                     models_url = f"{pinned_base_url.rstrip('/')}/v1beta/models"
@@ -924,6 +1344,7 @@ class AIProviderConfigService:
                                     "model_count": len(models),
                                     "error_code": None,
                                     "message": msg,
+                                    "backend_flavor": "gemini",
                                 }
                         except Exception as v_exc:  # noqa: BLE001
                             logger.debug(
@@ -950,11 +1371,23 @@ class AIProviderConfigService:
                             "message": f"Gemini returned HTTP {resp.status_code}: {body_snip}",
                         }
                     data = resp.json()
-                    models = [
-                        m["name"].removeprefix("models/")
-                        for m in data.get("models", [])
-                        if isinstance(m, dict) and "name" in m
+                    gemini_entries = [
+                        m for m in data.get("models", []) if isinstance(m, dict) and "name" in m
                     ]
+                    parsed_gemini = [parse_gemini_model_entry(m) for m in gemini_entries]
+                    gemini_tuples = [
+                        (
+                            p.model_id,
+                            p,
+                            p.native_max_ctx_tokens,
+                            "gemini" if p.native_max_ctx_tokens is not None else None,
+                            p.native_max_ctx_tokens is not None,
+                        )
+                        for p in parsed_gemini
+                    ]
+                    models, excluded, caps, _flavor, server_max = self._build_probe_model_summary(
+                        gemini_tuples
+                    )
                     msg = f"Successfully connected to Gemini ({len(models)} models available)"
                     return {
                         "ok": True,
@@ -963,54 +1396,22 @@ class AIProviderConfigService:
                         "model_count": len(models),
                         "error_code": None,
                         "message": msg,
+                        "excluded_models": excluded,
+                        "model_capabilities": caps,
+                        "backend_flavor": "gemini",
+                        "server_max_ctx_tokens": server_max,
                     }
 
-                # Default: openai-compatible inference endpoints
-                base = pinned_base_url.rstrip("/")
-                models_url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
-                headers = dict(base_headers)
-                if active_key:
-                    headers["Authorization"] = f"Bearer {active_key}"
-                resp = await client.get(models_url, headers=headers, extensions=extensions)
-                if resp.status_code == _HTTP_NOT_FOUND and not base.endswith("/v1"):
-                    resp = await client.get(
-                        f"{base}/models",
-                        headers=headers,
-                        extensions=extensions,
-                    )
-                latency = (time.monotonic() - start_time) * 1000.0
-                if resp.status_code in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
-                    return {
-                        "ok": False,
-                        "latency_ms": round(latency, 2),
-                        "models": [],
-                        "model_count": 0,
-                        "error_code": "UPSTREAM_AUTH_FAILED",
-                        "message": f"OpenAI authentication failed (HTTP {resp.status_code})",
-                    }
-                if resp.status_code != _HTTP_OK:
-                    body_snip = resp.text[:200]
-                    return {
-                        "ok": False,
-                        "latency_ms": round(latency, 2),
-                        "models": [],
-                        "model_count": 0,
-                        "error_code": f"HTTP_{resp.status_code}",
-                        "message": f"OpenAI returned HTTP {resp.status_code}: {body_snip}",
-                    }
-                data = resp.json()
-                models = [
-                    m["id"] for m in data.get("data", []) if isinstance(m, dict) and "id" in m
-                ]
-                msg = f"Successfully connected to OpenAI ({len(models)} models available)"
-                return {
-                    "ok": True,
-                    "latency_ms": round(latency, 2),
-                    "models": models,
-                    "model_count": len(models),
-                    "error_code": None,
-                    "message": msg,
-                }
+                # Default: openai-compatible inference endpoints (including Open WebUI)
+                return await self._probe_openai_models(
+                    client,
+                    pinned_base_url=pinned_base_url,
+                    base_headers=base_headers,
+                    extensions=extensions,
+                    active_key=active_key,
+                    settings_json=settings_json,
+                    start_time=start_time,
+                )
 
         except httpx.ConnectError as exc:
             return {

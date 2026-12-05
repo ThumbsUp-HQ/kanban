@@ -14,11 +14,11 @@ _MAX_KEY_LENGTH = 512
 _MIN_TIMEOUT_MS = 1000
 _MAX_TIMEOUT_MS = 600000
 _MIN_NUM_CTX = 2048
-_MAX_NUM_CTX = 262_144
+_MAX_NUM_CTX = 2_097_152
 
 
 def _validate_provider_settings(v: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Validate optional timeout_ms, cutoff_timeout_ms, and num_ctx keys in settings dicts."""
+    """Validate optional timeout_ms, cutoff_timeout_ms, num_ctx, and max_context_tokens keys."""
     if v is None:
         return v
     for key in ("timeout_ms", "cutoff_timeout_ms"):
@@ -32,16 +32,17 @@ def _validate_provider_settings(v: dict[str, Any] | None) -> dict[str, Any] | No
             ):
                 msg = f"settings.{key} must be between {_MIN_TIMEOUT_MS} and {_MAX_TIMEOUT_MS}"
                 raise ValueError(msg)
-    if "num_ctx" in v and v["num_ctx"] is not None:
-        num_ctx_val = v["num_ctx"]
-        if (
-            isinstance(num_ctx_val, bool)
-            or not isinstance(num_ctx_val, int)
-            or num_ctx_val < _MIN_NUM_CTX
-            or num_ctx_val > _MAX_NUM_CTX
-        ):
-            msg = f"settings.num_ctx must be between {_MIN_NUM_CTX} and {_MAX_NUM_CTX}"
-            raise ValueError(msg)
+    for ctx_key in ("num_ctx", "max_context_tokens"):
+        if ctx_key in v and v[ctx_key] is not None:
+            num_ctx_val = v[ctx_key]
+            if (
+                isinstance(num_ctx_val, bool)
+                or not isinstance(num_ctx_val, int)
+                or num_ctx_val < _MIN_NUM_CTX
+                or num_ctx_val > _MAX_NUM_CTX
+            ):
+                msg = f"settings.{ctx_key} must be between {_MIN_NUM_CTX} and {_MAX_NUM_CTX}"
+                raise ValueError(msg)
     return v
 
 
@@ -265,6 +266,40 @@ class SavedProviderProbeRequest(BaseModel):
         return _validate_provider_settings(v)
 
 
+class ExcludedModelInfo(BaseModel):
+    """Diagnostic record for a probed model excluded by task eligibility rules."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(description="Discovered model identifier")
+    reason_code: str = Field(description="Machine-readable exclusion reason code")
+    message: str = Field(description="Human-readable exclusion explanation")
+
+
+class ModelCapabilityInfo(BaseModel):
+    """Normalized model capability and context limits discovered during probing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend_flavor: str = Field(default="unknown", description="Detected upstream server flavor")
+    native_max_ctx_tokens: int | None = Field(
+        default=None, description="Model native context limit"
+    )
+    slot_ctx_tokens: int | None = Field(default=None, description="Active loaded slot context size")
+    effective_ctx_tokens: int | None = Field(
+        default=None, description="Resolved effective context window"
+    )
+    max_output_tokens: int | None = Field(default=None, description="Maximum output token limit")
+    supports_tools: bool | None = Field(
+        default=None, description="Whether tool calling is supported"
+    )
+    is_embedding: bool = Field(default=False, description="Whether model is embedding-only")
+    cpu_spill_detected: bool = Field(
+        default=False, description="Whether active VRAM slot spills into CPU RAM"
+    )
+    source: str | None = Field(default=None, description="Context resolution source")
+
+
 class ProviderProbeResult(BaseModel):
     """Structured diagnostic result of server-side model probing or connection test."""
 
@@ -274,11 +309,31 @@ class ProviderProbeResult(BaseModel):
     latency_ms: float = Field(ge=0.0, description="Round-trip latency in milliseconds")
     models: list[str] = Field(
         default_factory=list,
-        description="List of discovered model identifiers",
+        description="List of discovered eligible model identifiers",
     )
-    model_count: int = Field(ge=0, description="Count of discovered models")
+    model_count: int = Field(ge=0, description="Count of discovered eligible models")
     error_code: str | None = Field(default=None, description="Diagnostic error code if failed")
     message: str | None = Field(default=None, description="Human-readable status or error message")
+    excluded_models: list[ExcludedModelInfo] = Field(
+        default_factory=list,
+        description=(
+            "Models excluded by task eligibility gate (embedding, no tools, <16k ctx, <4k output)"
+        ),
+    )
+    model_capabilities: dict[str, ModelCapabilityInfo] = Field(
+        default_factory=dict,
+        description="Capability and context metadata per discovered model ID",
+    )
+    backend_flavor: str | None = Field(
+        default=None,
+        description=(
+            "Detected upstream backend flavor (e.g. ollama, openwebui_ollama, vllm, gemini)"
+        ),
+    )
+    server_max_ctx_tokens: int | None = Field(
+        default=None,
+        description="Maximum context window probed across discovered models on this server",
+    )
 
 
 class AISettingsPublic(BaseModel):

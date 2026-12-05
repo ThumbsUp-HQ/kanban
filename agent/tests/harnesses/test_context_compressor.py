@@ -8,9 +8,11 @@ import base64
 
 from agent.harnesses.context_compressor import (
     CompressionStats,
+    ContextBudgetPlan,
     _extract_structural_lines,
     _utf8_truncate,
     compress_older_tool_messages,
+    compute_context_budgets,
 )
 from agent.providers.base import (
     MAX_CHAT_IMAGES,
@@ -381,3 +383,152 @@ def test_edge_cases_no_delimiter_long_first_line_and_empty_helpers() -> None:
     assert stats.compressed_messages == 1
     assert len(out[1].content.encode("utf-8")) <= 220
     assert "UNTRUSTED_TOOL_OUTPUT from repo_read_file" in out[1].content
+
+
+def test_compute_context_budgets_scales_output_and_watermark() -> None:
+    """Verify KAN-619 output token tiers and exact 78% prompt watermark math."""
+    p16 = compute_context_budgets(16_384)
+    assert isinstance(p16, ContextBudgetPlan)
+    assert p16.effective_max_output_tokens == 4_096
+    assert p16.prompt_budget_tokens == 12_288
+    assert p16.watermark_tokens == int((16_384 - 4_096) * 0.78)
+
+    p32 = compute_context_budgets(32_768)
+    assert p32.effective_max_output_tokens == 8_192
+    assert p32.watermark_tokens == int((32_768 - 8_192) * 0.78)
+
+    p64 = compute_context_budgets(65_536)
+    assert p64.effective_max_output_tokens == 8_192
+    assert p64.watermark_tokens == int((65_536 - 8_192) * 0.78)
+
+    p96 = compute_context_budgets(98_304)
+    assert p96.effective_max_output_tokens == 16_384
+    assert p96.watermark_tokens == int((98_304 - 16_384) * 0.78)
+
+    p128 = compute_context_budgets(131_072)
+    assert p128.effective_max_output_tokens == 16_384
+    assert p128.watermark_tokens == int((131_072 - 16_384) * 0.78)
+
+    # Model max output cap clamps scaled ceiling
+    p_capped = compute_context_budgets(131_072, model_max_output_tokens=4_096)
+    assert p_capped.effective_max_output_tokens == 4_096
+    assert p_capped.watermark_tokens == int((131_072 - 4_096) * 0.78)
+
+
+def test_lazy_watermark_preserves_all_turns_verbatim_below_threshold() -> None:
+    """Verify KAN-619 78% watermark performs zero compression when below budget."""
+    msgs: list[ChatMessage] = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="read_file", arguments={"p": "a.py"}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content=_framed("read_file", "a" * 900),
+            tool_name="read_file",
+            tool_call_id="c1",
+            images=(_img("t1.png"),),
+        ),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="read_file", arguments={"p": "b.py"}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content=_framed("read_file", "b" * 900),
+            tool_name="read_file",
+            tool_call_id="c2",
+            images=(_img("t2.png"),),
+        ),
+    ]
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        watermark_tokens=10_000,
+        measured_prompt_tokens=1_200,
+        delimiter=_DELIM,
+    )
+    assert stats.compressed_messages == 0
+    assert stats.evicted_images == 0
+    assert out[1].content == msgs[1].content
+    assert len(out[1].images) == 1
+    assert stats.estimated_tokens_before <= 10_000
+
+
+def test_lazy_watermark_compresses_oldest_first_and_evicts_prior_images() -> None:
+    """Verify watermark runs oldest-first image eviction + digest compression until under cap."""
+    big_t1 = _framed("read_file", "\n".join(f"line_{i}_payload_xxxxxxxxxxxx" for i in range(60)))
+    big_t2 = _framed("read_file", "\n".join(f"line2_{i}_payload_xxxxxxxxxxxx" for i in range(60)))
+    big_t3 = _framed("read_file", "short recent turn output")
+    msgs = [
+        ChatMessage(role="user", content="check old screenshot", images=(_img("old.png"),)),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content=big_t1, tool_name="read_file", tool_call_id="c1"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content=big_t2, tool_name="read_file", tool_call_id="c2"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c3", name="read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content=big_t3, tool_name="read_file", tool_call_id="c3"),
+    ]
+    # Set watermark so turn 1 digests while turn 2 remains verbatim
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        max_digest_bytes=256,
+        watermark_tokens=900,
+        measured_prompt_tokens=1_800,
+        delimiter=_DELIM,
+    )
+    assert stats.evicted_images == 1
+    assert stats.compressed_messages >= 1
+    assert out[0].images == ()
+    assert "[PRIOR_TURN_IMAGES_EVICTED count=1]" in out[0].content
+    assert "[COMPRESSED_PRIOR_TOOL_OUTPUT " in out[2].content
+    assert stats.estimated_tokens_after <= 900 or stats.compressed_messages == 2
+    assert out[6].content == big_t3
+
+
+def test_lazy_watermark_enforces_max_images_per_turn_safety_cap() -> None:
+    """Verify > max_images_per_turn triggers oldest image eviction even under token watermark."""
+    imgs = tuple(_img(f"s{i}.png") for i in range(5))
+    msgs = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="shot", arguments={}),),
+        ),
+        ChatMessage(
+            role="tool", content="shot 1", tool_name="shot", tool_call_id="c1", images=imgs
+        ),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="shot", arguments={}),),
+        ),
+        ChatMessage(
+            role="tool", content="shot 2", tool_name="shot", tool_call_id="c2", images=imgs
+        ),
+    ]
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        watermark_tokens=500_000,
+        max_images_per_turn=8,
+        delimiter=_DELIM,
+    )
+    assert stats.evicted_images == 5
+    assert out[1].images == ()
+    assert len(out[3].images) == 5

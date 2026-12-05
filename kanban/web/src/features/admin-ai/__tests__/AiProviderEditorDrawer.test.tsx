@@ -2303,8 +2303,8 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
       });
     });
 
-    describe('KAN-563: Ollama Context Window (num_ctx) Field & Validation', () => {
-      it('renders num_ctx field ONLY when providerKind is ollama and never emits num_ctx for openai or gemini', async () => {
+    describe('KAN-563 & KAN-619: Hardware-Aware Context Window Policy & Excluded Models', () => {
+      it('defaults to Auto mode across openai, gemini, and ollama and omits num_ctx unless Cap Smaller is selected', async () => {
         const createSpy = vi.spyOn(aiApi, 'createAiProvider').mockResolvedValue({
           ...mockExistingProvider,
           id: 'prov-new-1',
@@ -2323,28 +2323,35 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         // Expand Advanced Settings
         fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
 
-        // Default is openai -> num_ctx hidden
+        // Context policy radiogroup renders for all providers defaulting to Auto
+        expect(screen.getByTestId('ctx-mode-radiogroup')).toBeDefined();
+        const autoBtn = screen.getByTestId('ctx-mode-auto-btn');
+        const capBtn = screen.getByTestId('ctx-mode-cap-btn');
+        expect(autoBtn.getAttribute('aria-checked')).toBe('true');
+        expect(capBtn.getAttribute('aria-checked')).toBe('false');
         expect(screen.queryByTestId('provider-num-ctx-input')).toBeNull();
-        expect(screen.queryByTestId('provider-num-ctx-help')).toBeNull();
-
-        // Switch to gemini -> num_ctx still hidden
-        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'gemini' } });
-        expect(screen.queryByTestId('provider-num-ctx-input')).toBeNull();
-
-        // Switch to ollama -> num_ctx appears with default 65536
-        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'ollama' } });
-        const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
-        expect(numCtxInput.value).toBe('65536');
-        expect(numCtxInput.getAttribute('style')).toBeNull();
-        expect(numCtxInput.getAttribute('aria-describedby')).toBe('provider-num-ctx-hint');
         expect(screen.getByTestId('provider-num-ctx-help')).toBeDefined();
 
-        // FieldHelpHint must be sibling of label, never nested inside <label>
+        // Switch to gemini -> Auto remains default across providers
+        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'gemini' } });
+        expect(screen.getByTestId('ctx-mode-auto-btn').getAttribute('aria-checked')).toBe('true');
+
+        // Switch to ollama -> Auto remains default; switching to Cap Smaller reveals presets & input
+        fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'ollama' } });
+        expect(screen.getByTestId('ctx-mode-auto-btn').getAttribute('aria-checked')).toBe('true');
+        fireEvent.click(screen.getByTestId('ctx-mode-cap-btn'));
+        const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
+        expect(numCtxInput.value).toBe('32768');
+        expect(numCtxInput.getAttribute('style')).toBeNull();
+        expect(numCtxInput.getAttribute('aria-describedby')).toBe('provider-num-ctx-hint');
+
+        // FieldHelpHint must be sibling of label/span, never nested inside <label>
         const label = document.querySelector('label[for="provider-num-ctx-input"]');
         expect(label).not.toBeNull();
         expect(label?.querySelector('[data-testid="provider-num-ctx-help"]')).toBeNull();
 
-        // Switch back to openai and submit -> num_ctx is hidden and omitted from payload
+        // Switch back to Auto on openai and submit -> num_ctx and max_context_tokens omitted
+        fireEvent.click(screen.getByTestId('ctx-mode-auto-btn'));
         fireEvent.change(screen.getByTestId('provider-kind-select'), { target: { value: 'openai' } });
         expect(screen.queryByTestId('provider-num-ctx-input')).toBeNull();
 
@@ -2363,7 +2370,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         });
       });
 
-      it('hydrates num_ctx from provider settings, allows typing without mid-keystroke snapping, and saves updated num_ctx', async () => {
+      it('hydrates num_ctx into Cap Smaller mode, allows typing without snapping, and saves max_context_tokens + num_ctx', async () => {
         const ollamaWithNumCtx: ProviderConfigPublic = {
           ...mockProviderLocalTier,
           settings: { timeout_ms: 60000, num_ctx: 32768 },
@@ -2381,6 +2388,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         );
 
         fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
+        expect(screen.getByTestId('ctx-mode-cap-btn').getAttribute('aria-checked')).toBe('true');
         const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
         expect(numCtxInput.value).toBe('32768');
 
@@ -2397,13 +2405,13 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
           expect(updateSpy).toHaveBeenCalledWith(
             'prov-local-1',
             expect.objectContaining({
-              settings: { timeout_ms: 60000, num_ctx: 131072 },
+              settings: { timeout_ms: 60000, num_ctx: 131072, max_context_tokens: 131072 },
             }),
           );
         });
       });
 
-      it('preserves existing num_ctx without modification and omits num_ctx when unmodified on ollama without base num_ctx', async () => {
+      it('preserves existing num_ctx without modification and omits num_ctx when unmodified on ollama in Auto mode', async () => {
         const ollamaWithNumCtx: ProviderConfigPublic = {
           ...mockProviderLocalTier,
           settings: { timeout_ms: 45000, num_ctx: 16384 },
@@ -2425,13 +2433,13 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
           expect(updateSpy).toHaveBeenCalledWith(
             'prov-local-1',
             expect.objectContaining({
-              settings: { timeout_ms: 45000, num_ctx: 16384 },
+              settings: { timeout_ms: 45000, num_ctx: 16384, max_context_tokens: 16384 },
             }),
           );
         });
         unmount();
 
-        // Editing an ollama provider without base num_ctx and without modifying num_ctx
+        // Editing an ollama provider in Auto mode without base num_ctx
         updateSpy.mockClear();
         render(
           <AiProviderEditorDrawer
@@ -2454,8 +2462,8 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         });
       });
 
-      it('validates num_ctx integer range [2048, 262144] and cross-field constraint num_ctx > maxTokens', async () => {
-        const updateSpy = vi.spyOn(aiApi, 'updateAiProvider').mockResolvedValue(mockProviderLocalTier);
+      it('validates Cap Smaller integer range [2048, 2097152] and cross-field constraint cap > maxTokens', async () => {
+        vi.spyOn(aiApi, 'updateAiProvider').mockResolvedValue(mockProviderLocalTier);
 
         render(
           <AiProviderEditorDrawer
@@ -2468,6 +2476,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         );
 
         fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
+        fireEvent.click(screen.getByTestId('ctx-mode-cap-btn'));
         const numCtxInput = screen.getByTestId<HTMLInputElement>('provider-num-ctx-input');
         const maxTokensInput = screen.getByTestId<HTMLInputElement>('provider-max-tokens-input');
 
@@ -2476,16 +2485,16 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
         await waitFor(() => {
           expect(screen.getByTestId('provider-editor-error').textContent).toBe(
-            'Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.',
+            'Context window cap must be an integer between 2,048 and 2,097,152 tokens.',
           );
         });
 
-        // Above 262144
-        fireEvent.change(numCtxInput, { target: { value: '300000' } });
+        // Above 2097152
+        fireEvent.change(numCtxInput, { target: { value: '3000000' } });
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
         await waitFor(() => {
           expect(screen.getByTestId('provider-editor-error').textContent).toBe(
-            'Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.',
+            'Context window cap must be an integer between 2,048 and 2,097,152 tokens.',
           );
         });
 
@@ -2494,7 +2503,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
         await waitFor(() => {
           expect(screen.getByTestId('provider-editor-error').textContent).toBe(
-            'Context window (num_ctx) must be an integer between 2,048 and 262,144 tokens.',
+            'Context window cap must be an integer between 2,048 and 2,097,152 tokens.',
           );
         });
 
@@ -2504,21 +2513,94 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
         await waitFor(() => {
           expect(screen.getByTestId('provider-editor-error').textContent).toBe(
-            'Context window (num_ctx) must be greater than Max Tokens.',
+            'Context window cap must be greater than Max Tokens.',
           );
         });
 
-        // Valid num_ctx > maxTokens succeeds
-        fireEvent.change(numCtxInput, { target: { value: '16384' } });
+        // Valid preset chip (16k) -> saves cleanly
+        fireEvent.click(screen.getByTestId('ctx-preset-16384'));
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
         await waitFor(() => {
-          expect(updateSpy).toHaveBeenCalledWith(
+          expect(aiApi.updateAiProvider).toHaveBeenCalledWith(
             'prov-local-1',
             expect.objectContaining({
-              settings: { timeout_ms: 30000, max_tokens: 8192, num_ctx: 16384 },
+              settings: {
+                timeout_ms: 30000,
+                max_tokens: 8192,
+                num_ctx: 16384,
+                max_context_tokens: 16384,
+              },
             }),
           );
         });
+      });
+
+      it('displays probed backend status pill, excluded_models Callout (role=note), and disables preset chips above server_max_ctx_tokens', async () => {
+        vi.spyOn(aiApi, 'probeAiModels').mockResolvedValue({
+          ok: true,
+          models: ['qwen3:30b'],
+          model_count: 1,
+          latency_ms: 42,
+          error_code: null,
+          message: null,
+          backend_flavor: 'openwebui_ollama',
+          server_max_ctx_tokens: 32768,
+          excluded_models: [
+            {
+              id: 'nomic-embed-text:latest',
+              reason_code: 'EMBEDDING_MODEL',
+              message: 'Embedding model cannot run agent/chat completions',
+            },
+          ],
+          model_capabilities: {
+            'qwen3:30b': {
+              backend_flavor: 'openwebui_ollama',
+              native_max_ctx_tokens: 131072,
+              effective_ctx_tokens: 32768,
+              max_output_tokens: 8192,
+              supports_tools: true,
+              is_embedding: false,
+              cpu_spill_detected: false,
+            },
+          },
+        });
+
+        render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={mockProviderLocalTier}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        fireEvent.click(screen.getByTestId('probe-models-btn'));
+
+        await waitFor(() => {
+          const pill = screen.getByTestId('probe-context-status-pill');
+          expect(pill.getAttribute('role')).toBe('status');
+          expect(pill.textContent).toContain('openwebui_ollama');
+          expect(pill.textContent).toContain('32k');
+
+          const callout = screen.getByTestId('excluded-models-callout');
+          expect(callout.getAttribute('role')).toBe('note');
+          expect(callout.textContent).toContain('nomic-embed-text:latest');
+          expect(callout.textContent).toContain('EMBEDDING_MODEL');
+        });
+
+        fireEvent.click(screen.getByTestId('advanced-settings-details-toggle'));
+        fireEvent.click(screen.getByTestId('ctx-mode-cap-btn'));
+
+        const chip16k = screen.getByTestId<HTMLButtonElement>('ctx-preset-16384');
+        const chip32k = screen.getByTestId<HTMLButtonElement>('ctx-preset-32768');
+        const chip64k = screen.getByTestId<HTMLButtonElement>('ctx-preset-65536');
+        const chip128k = screen.getByTestId<HTMLButtonElement>('ctx-preset-131072');
+
+        expect(chip16k.disabled).toBe(false);
+        expect(chip32k.disabled).toBe(false);
+        expect(chip64k.disabled).toBe(true);
+        expect(chip128k.disabled).toBe(true);
       });
     });
   });

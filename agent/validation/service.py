@@ -89,6 +89,7 @@ __all__ = [
 MAX_VALIDATION_TIMEOUT_MS: Final[int] = 20_000
 VALIDATION_RESERVATION_TOKENS: Final[int] = 512
 _MIN_OLLAMA_NUM_CTX: Final[int] = 2048
+_MAX_CONTEXT_TOKENS: Final[int] = 2_097_152
 _DEFAULT_FIXTURE_CASSETTE_PATH: Final[Path] = Path("tests/fixtures/ai/canary_ping_ok.yaml")
 
 _POLICY_VIOLATION_CODES: Final[frozenset[str]] = frozenset(
@@ -98,6 +99,7 @@ _POLICY_VIOLATION_CODES: Final[frozenset[str]] = frozenset(
         "CLI_BINARY_NOT_ALLOWLISTED",
         "CLI_ARGS_INVALID",
         "MODEL_NOT_ALLOWLISTED",
+        "MODEL_INELIGIBLE_FOR_TASK",
         "AIR_GAP_EGRESS_DENIED",
         "OLLAMA_METADATA_DENIED",
         "OLLAMA_CIDR_DENIED",
@@ -172,6 +174,11 @@ _REMEDIATION_HINTS: Final[dict[str, str]] = {
     ),
     "TOOL_CALLING_UNSUPPORTED": (
         "The configured model or provider rejected tool definitions. Choose a tool-capable model."
+    ),
+    "MODEL_INELIGIBLE_FOR_TASK": (
+        "The configured model is ineligible for this task (e.g. embedding model, lacks tool "
+        "calling, or context/output limit is below the task minimum). "
+        "Select a tool-capable chat model."
     ),
     "RUNNER_OFFLINE": (
         "No online remote runner is connected to this pool. Start or enroll a runner "
@@ -451,6 +458,19 @@ def _default_build_provider(
             return _InlineFixtureProvider(load_cassette(cas_path))
         return _InlineFixtureProvider(_inline_canary_cassette())
 
+    api_key_str = api_key_ba.decode("utf-8") if api_key_ba is not None else None
+    raw_max_ctx = settings_json.get("max_context_tokens")
+    max_ctx_val = (
+        int(raw_max_ctx)
+        if (
+            raw_max_ctx is not None
+            and not isinstance(raw_max_ctx, bool)
+            and isinstance(raw_max_ctx, int)
+            and _MIN_OLLAMA_NUM_CTX <= raw_max_ctx <= _MAX_CONTEXT_TOKENS
+        )
+        else None
+    )
+
     if kind == "ollama":
         base_url_str = config.base_url or "http://127.0.0.1:11434"
         ollama_kwargs: dict[str, Any] = {
@@ -460,24 +480,28 @@ def _default_build_provider(
             "read_timeout_s": timeout_s,
             "connect_timeout_s": min(2.0, timeout_s),
         }
+        if api_key_str:
+            ollama_kwargs["api_key"] = SecretStr(api_key_str)
         raw_num_ctx = settings_json.get("num_ctx")
         if (
             raw_num_ctx is not None
             and not isinstance(raw_num_ctx, bool)
             and isinstance(raw_num_ctx, int)
-            and raw_num_ctx >= _MIN_OLLAMA_NUM_CTX
+            and _MIN_OLLAMA_NUM_CTX <= raw_num_ctx <= _MAX_CONTEXT_TOKENS
         ):
             ollama_kwargs["num_ctx"] = int(raw_num_ctx)
+        if max_ctx_val is not None:
+            ollama_kwargs["max_context_tokens"] = max_ctx_val
         prov: LLMProvider = build_provider("ollama", OllamaSettings(**ollama_kwargs))
         return cast("ToolProbingProvider", prov)
 
-    api_key_str = api_key_ba.decode("utf-8") if api_key_ba is not None else None
     if kind == "openai":
         openai_settings = OpenAISettings(
             api_key=SecretStr(api_key_str) if api_key_str else None,
             base_url=HttpUrl(config.base_url) if config.base_url else None,
             model_allowlist=model_list,
             timeout_s=timeout_s,
+            max_context_tokens=max_ctx_val,
             residency_tier=config.residency_tier or "openai-zdr-us",
         )
         return cast("ToolProbingProvider", build_provider("openai", openai_settings))
@@ -507,6 +531,7 @@ def _default_build_provider(
             base_url=gemini_base_url,
             model_allowlist=model_list,
             timeout_s=timeout_s,
+            max_context_tokens=max_ctx_val,
         )
         return cast("ToolProbingProvider", build_provider("gemini", gemini_settings))
 

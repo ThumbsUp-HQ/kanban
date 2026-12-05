@@ -31,9 +31,11 @@ from agent.providers.base import (
     EmbedBatchRequest,
     EmittedToolCall,
     HealthStatus,
+    ModelContextProfile,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    TaskKind,
     ToolCallRequest,
     ToolCallStep,
     ToolProbeResult,
@@ -47,6 +49,11 @@ from agent.providers.errors import (
     ProviderSchemaError,
     ProviderTimeout,
     ProviderUnavailable,
+)
+from kanban.ai_config.model_capabilities import (
+    DEFAULT_FALLBACK_OLLAMA_CTX,
+    evaluate_task_eligibility,
+    is_embedding_model_name,
 )
 
 if TYPE_CHECKING:
@@ -286,10 +293,13 @@ class FixtureLLMProvider:
         self,
         cassettes: Sequence[Cassette | Path | str] | Cassette | Path | str,
         sleep_fn: Callable[[float], Awaitable[None]] | None = None,
+        *,
+        default_ctx_tokens: int = DEFAULT_FALLBACK_OLLAMA_CTX,
     ) -> None:
         """Initialize provider with one or more cassettes and optional sleep hook."""
         self.call_log: list[dict[str, Any]] = []
         self._sleep_fn: Callable[[float], Awaitable[None]] | None = sleep_fn
+        self._default_ctx_tokens: int = default_ctx_tokens
         self._cassettes: list[Cassette] = []
 
         items: Sequence[Cassette | Path | str] = (
@@ -653,6 +663,47 @@ class FixtureLLMProvider:
             latency_ms=1.0,
             models=("fixture-model",),
             detail="FixtureLLMProvider healthy",
+        )
+
+    async def resolve_context_profile(
+        self,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
+        """Return deterministic ModelContextProfile for fixture provider testing."""
+        from agent.harnesses.context_compressor import compute_context_budgets  # noqa: PLC0415
+
+        effective_ctx = (
+            min(self._default_ctx_tokens, user_cap) if user_cap else self._default_ctx_tokens
+        )
+        budget = compute_context_budgets(effective_ctx)
+        is_embed = is_embedding_model_name(model)
+        eligible, reason_code, reason = evaluate_task_eligibility(
+            model=model,
+            task_kind=task_kind,
+            is_embedding=is_embed,
+            supports_tools=not is_embed,
+            effective_ctx_tokens=effective_ctx,
+            max_output_tokens=None,
+            ctx_known=True,
+        )
+        return ModelContextProfile(
+            provider_kind="fixture",
+            backend_flavor="fixture",
+            model=model,
+            native_max_ctx_tokens=self._default_ctx_tokens,
+            effective_ctx_tokens=effective_ctx,
+            effective_max_output_tokens=budget.effective_max_output_tokens,
+            send_explicit_num_ctx=False,
+            supports_tools=not is_embed,
+            is_embedding=is_embed,
+            source="fixture",
+            user_cap_tokens=user_cap,
+            eligible_for_task=eligible,
+            ineligible_reason_code=reason_code,
+            ineligible_reason=reason,
         )
 
 

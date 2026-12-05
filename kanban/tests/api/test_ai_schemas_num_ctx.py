@@ -27,14 +27,17 @@ def test_admin_ai_schemas_num_ctx_validation() -> None:
         )
         ok = cls(
             **base,
-            settings={"timeout_ms": 60000, "num_ctx": 65_536},
+            settings={"timeout_ms": 60000, "num_ctx": 65_536, "max_context_tokens": 1_048_576},
             api_key=SecretStr("ok"),
         )
         assert ok.settings is not None
         assert ok.settings["num_ctx"] == 65_536
-        for bad_ctx in (True, False, 1024, 300_000, "65536"):
+        assert ok.settings["max_context_tokens"] == 1_048_576
+        for bad_ctx in (True, False, 1024, 3_000_000, "65536"):
             with pytest.raises(ValidationError):
                 cls(**base, settings={"num_ctx": bad_ctx})
+            with pytest.raises(ValidationError):
+                cls(**base, settings={"max_context_tokens": bad_ctx})
         with pytest.raises(ValidationError):
             cls(**base, settings={"timeout_ms": 10})
         with pytest.raises(ValidationError):

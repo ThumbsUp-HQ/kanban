@@ -558,8 +558,12 @@ async def test_probe_provider_ollama(
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"models": [{"name": "llama3:8b"}, {"name": "mistral:latest"}]}
 
-    with mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get:
+    with (
+        mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
+        mock.patch.object(httpx.AsyncClient, "post", new_callable=mock.AsyncMock) as mock_post,
+    ):
         mock_get.return_value = mock_resp
+        mock_post.return_value = _fake_httpx_resp(404)
         res = await service.probe_provider(
             provider_kind="ollama",
             base_url="http://127.0.0.1:11434",
@@ -849,8 +853,12 @@ async def test_probe_provider_zero_rebinding_and_ssrf_rejection(
     mock_ollama_resp.status_code = 200
     mock_ollama_resp.json.return_value = {"models": [{"name": "qwen2.5-coder:7b"}]}
 
-    with mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get:
+    with (
+        mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
+        mock.patch.object(httpx.AsyncClient, "post", new_callable=mock.AsyncMock) as mock_post,
+    ):
         mock_get.return_value = mock_ollama_resp
+        mock_post.return_value = _fake_httpx_resp(404)
         res = await service.probe_provider(
             provider_kind="ollama",
             base_url="http://ai.example.internal:11434",
@@ -1071,3 +1079,191 @@ async def test_probe_provider_strict_timeout_cutoff(
         assert res["ok"] is False
         assert res["error_code"] == "UPSTREAM_TIMEOUT"
         assert res["latency_ms"] == 100.0
+
+
+def _fake_httpx_resp(
+    status_code: int,
+    *,
+    json_data: object | None = None,
+    text: str = "",
+    headers: dict[str, str] | None = None,
+) -> mock.MagicMock:
+    resp = mock.MagicMock(spec=httpx.Response)
+    resp.status_code = status_code
+    resp.headers = headers or {"content-type": "application/json"}
+    resp.text = text
+    if json_data is not None:
+        resp.json.return_value = json_data
+    else:
+        resp.json.side_effect = ValueError("not json")
+    return resp
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_openwebui_url_variants_html_fallback_and_excluded_models(
+    db_session: AsyncSession,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """Verify OpenWebUI 3 base URL shapes, HTML 200 fallback, and excluded_models filtering."""
+    await bootstrap_workspace_admin(db_session)
+    service = AIProviderConfigService(db_session, kek_provider)
+
+    ow_models_payload = {
+        "data": [
+            {
+                "id": "qwen3:30b",
+                "owned_by": "ollama",
+                "ollama": {"model_info": {"qwen3.context_length": 262144}},
+                "info": {"meta": {"capabilities": {"tools": True}}, "params": {"num_ctx": 65536}},
+            },
+            {
+                "id": "nomic-embed-text:latest",
+                "owned_by": "ollama",
+                "ollama": {"model_info": {"bert.context_length": 8192}},
+            },
+            {
+                "id": "small-4k:latest",
+                "owned_by": "ollama",
+                "ollama": {"model_info": {"llama.context_length": 4096}},
+                "info": {"meta": {"capabilities": {"tools": True}}},
+            },
+            {
+                "id": "no-tools-coder:latest",
+                "owned_by": "ollama",
+                "ollama": {"model_info": {"llama.context_length": 32768}},
+                "info": {"meta": {"capabilities": {"tools": False}}},
+            },
+        ]
+    }
+
+    async def fake_get(url: str, **_kwargs: object) -> mock.MagicMock:
+        if url == "http://127.0.0.1:3000/api/models":
+            return _fake_httpx_resp(
+                200,
+                text="<html>Open WebUI</html>",
+                headers={"content-type": "text/html"},
+            )
+        if url == "http://127.0.0.1:3000/api/v1/models":
+            return _fake_httpx_resp(200, json_data=ow_models_payload)
+        if url == "http://127.0.0.1:3000/ollama/api/ps":
+            return _fake_httpx_resp(
+                200,
+                json_data={
+                    "models": [
+                        {
+                            "name": "qwen3:30b",
+                            "context_length": 65536,
+                            "size": 100,
+                            "size_vram": 100,
+                        }
+                    ]
+                },
+            )
+        if url == "http://127.0.0.1:3000/models":
+            return _fake_httpx_resp(404, text="not found")
+        return _fake_httpx_resp(404, text="not found")
+
+    async def fake_post(url: str, **_kwargs: object) -> mock.MagicMock:
+        if url == "http://127.0.0.1:3000/ollama/api/show":
+            return _fake_httpx_resp(200, json_data={"capabilities": ["completion", "tools"]})
+        return _fake_httpx_resp(404)
+
+    for variant in (
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3000/api",
+        "http://127.0.0.1:3000/api/v1",
+    ):
+        with (
+            mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+            mock.patch.object(httpx.AsyncClient, "get", side_effect=fake_get),
+            mock.patch.object(httpx.AsyncClient, "post", side_effect=fake_post),
+        ):
+            res = await service.probe_provider(
+                provider_kind="openai",
+                base_url=variant,
+                api_key="sk-ow",
+            )
+        assert res["ok"] is True
+        assert res["models"] == ["qwen3:30b"]
+        assert res["backend_flavor"] == "openwebui_ollama"
+        assert res["server_max_ctx_tokens"] == 65_536
+        excluded_map = {item["id"]: item["reason_code"] for item in res["excluded_models"]}
+        assert excluded_map["nomic-embed-text:latest"] == "EMBEDDING_MODEL"
+        assert excluded_map["small-4k:latest"] == "CONTEXT_BELOW_MIN_16K"
+        assert excluded_map["no-tools-coder:latest"] == "NO_TOOL_SUPPORT"
+        assert res["model_capabilities"]["qwen3:30b"]["effective_ctx_tokens"] == 65_536
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_vllm_llamacpp_and_gemini_metadata(
+    db_session: AsyncSession,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """Verify probe_provider extracts vLLM, llama.cpp /props, LiteLLM, and Gemini token ceilings."""
+    await bootstrap_workspace_admin(db_session)
+    service = AIProviderConfigService(db_session, kek_provider)
+
+    # 1. llama.cpp /v1/models + /props n_ctx
+    async def llamacpp_get(url: str, **_kwargs: object) -> mock.MagicMock:
+        if url == "http://127.0.0.1:8080/v1/models":
+            return _fake_httpx_resp(
+                200,
+                json_data={"data": [{"id": "qwen2.5.gguf", "meta": {"n_ctx_train": 131072}}]},
+            )
+        if url == "http://127.0.0.1:8080/props":
+            return _fake_httpx_resp(
+                200, json_data={"default_generation_settings": {"n_ctx": 32768}}
+            )
+        return _fake_httpx_resp(404)
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=llamacpp_get),
+    ):
+        llama_res = await service.probe_provider(
+            provider_kind="openai",
+            base_url="http://127.0.0.1:8080/v1",
+        )
+    assert llama_res["ok"] is True
+    assert llama_res["backend_flavor"] == "llamacpp"
+    assert llama_res["server_max_ctx_tokens"] == 32_768
+
+    # 2. Gemini inputTokenLimit / outputTokenLimit + embedding exclusion
+    async def gemini_get(_url: str, **_kwargs: object) -> mock.MagicMock:
+        return _fake_httpx_resp(
+            200,
+            json_data={
+                "models": [
+                    {
+                        "name": "models/gemini-2.5-pro",
+                        "inputTokenLimit": 1_048_576,
+                        "outputTokenLimit": 65_536,
+                        "supportedGenerationMethods": ["generateContent"],
+                    },
+                    {
+                        "name": "models/gemini-low-out",
+                        "inputTokenLimit": 32_768,
+                        "outputTokenLimit": 1_024,
+                        "supportedGenerationMethods": ["generateContent"],
+                    },
+                    {
+                        "name": "models/text-embedding-004",
+                        "inputTokenLimit": 2_048,
+                        "outputTokenLimit": 0,
+                        "supportedGenerationMethods": ["embedContent"],
+                    },
+                ]
+            },
+        )
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=gemini_get),
+    ):
+        gem_res = await service.probe_provider(provider_kind="gemini", api_key="gem-key")
+    assert gem_res["ok"] is True
+    assert gem_res["models"] == ["gemini-2.5-pro"]
+    assert gem_res["server_max_ctx_tokens"] == 1_048_576
+    excluded_gem = {item["id"]: item["reason_code"] for item in gem_res["excluded_models"]}
+    assert excluded_gem["gemini-low-out"] == "OUTPUT_BELOW_MIN_4K"
+    assert excluded_gem["text-embedding-004"] == "EMBEDDING_MODEL"

@@ -2370,5 +2370,20 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
       expect(cssContent).toMatch(/\.kb-key-status--no-key\s*\{[^}]*color:\s*var\(--badge-fg\)/);
       expect(cssContent).toMatch(/\.kb-advanced-settings-summary:hover\s*\{[^}]*color:\s*var\(--badge-fg\)/);
     });
+
+    it('KAN-619: displays Context: Auto or Context Cap: <Nk> badges on provider cards', async () => {
+      vi.spyOn(aiApi, 'fetchAiProviders').mockResolvedValue([
+        { ...mockProvider, id: 'p-auto', settings: { timeout_ms: 30000 } },
+        { ...mockOllamaProvider, id: 'p-cap', settings: { timeout_ms: 30000, max_context_tokens: 32768 } },
+      ]);
+      vi.spyOn(aiApi, 'fetchAirGapMode').mockResolvedValue(false);
+
+      render(<AiStudioPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('context-badge-p-auto').textContent).toBe('Context: Auto');
+        expect(screen.getByTestId('context-badge-p-cap').textContent).toBe('Context Cap: 32k');
+      });
+    });
   });
 });

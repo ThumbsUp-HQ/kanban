@@ -8,18 +8,23 @@ import base64
 import contextlib
 import ipaddress
 import json
+import logging
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar, cast
 
 import httpx
 from google import genai
 from google.genai import errors, types
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, StrictInt, model_validator
 
+from agent.harnesses.context_compressor import compute_context_budgets
 from agent.providers.base import (
+    MAX_CONTEXT_TOKENS_UPPER,
     MAX_PROBE_TOOL_CALLS,
     MAX_TOOL_CALLS_PER_TURN,
     MAX_WIRE_TOOL_CALLS_PER_TURN,
+    MIN_CONTEXT_TOKENS_LOWER,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -29,9 +34,11 @@ from agent.providers.base import (
     EmittedToolCall,
     HealthStatus,
     LLMProvider,
+    ModelContextProfile,
     StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    TaskKind,
     ToolCallingProvider,
     ToolCallRequest,
     ToolProbeResult,
@@ -53,6 +60,12 @@ from agent.providers.schema_utils import (
     extract_first_json_object,
     strip_think_tags,
 )
+from kanban.ai_config.model_capabilities import (
+    ParsedModelMetadata,
+    evaluate_task_eligibility,
+    is_embedding_model_name,
+    parse_gemini_model_entry,
+)
 from kanban.ai_config.net_guard import (
     is_hard_denied,
     is_local_or_private_ip,
@@ -70,6 +83,7 @@ __all__ = [
     "GeminiProvider",
     "GeminiSettings",
     "SafetySetting",
+    "clear_gemini_probe_cache",
 ]
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -81,6 +95,25 @@ _MAX_TOOL_ARGS_BYTES: int = 64 * 1024
 _MAX_ERROR_CHARS: int = 512
 _HTTP_REDIRECT_MIN: int = 300
 _HTTP_REDIRECT_MAX: int = 400
+_PROBE_CACHE_TTL_S: Final[float] = 300.0
+_DEFAULT_GEMINI_INPUT_LIMIT: Final[int] = 1_048_576
+_DEFAULT_GEMINI_OUTPUT_LIMIT: Final[int] = 65_536
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _GeminiRawProbe:
+    metadata: ParsedModelMetadata
+    ctx_known: bool
+    probed_at: float
+
+
+_GLOBAL_GEMINI_PROBE_CACHE: dict[tuple[str, str], _GeminiRawProbe] = {}
+
+
+def clear_gemini_probe_cache() -> None:
+    """Clear the module-level 300s TTL Gemini model metadata cache."""
+    _GLOBAL_GEMINI_PROBE_CACHE.clear()
 
 
 def _check_custom_base_url(base_url: HttpUrl | None) -> None:
@@ -236,6 +269,9 @@ class GeminiSettings(BaseModel):
     )
     safety_settings: tuple[SafetySetting, ...] = DEFAULT_SAFETY_SETTINGS
     timeout_s: float = Field(default=30.0, ge=1.0, le=600.0)
+    max_context_tokens: StrictInt | None = Field(
+        default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
+    )
 
     def _validate_ai_studio(self) -> None:
         if not self.api_key or not self.api_key.get_secret_value().strip():
@@ -325,6 +361,8 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     ) -> None:
         """Initialize provider with settings, optional transport, and credentials."""
         self._settings = settings
+        self._has_custom_transport = transport is not None
+        self._probe_cache: dict[tuple[str, str], _GeminiRawProbe] = {}
 
         async_client_args: dict[str, object] = {
             "trust_env": False,
@@ -411,6 +449,117 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     def __str__(self) -> str:
         """Return concise provider string identifier."""
         return f"GeminiProvider[{self.residency_tier}]"
+
+    def _cache_store(self) -> dict[tuple[str, str], _GeminiRawProbe]:
+        if getattr(self, "_has_custom_transport", False):
+            return self._probe_cache
+        return _GLOBAL_GEMINI_PROBE_CACHE
+
+    def _base_cache_key(self) -> str:
+        if self._settings.base_url is not None:
+            return str(self._settings.base_url).rstrip("/")
+        return f"gemini:{self._settings.mode}:{self._settings.vertex_location or 'default'}"
+
+    def _effective_user_cap(self, user_cap: int | None = None) -> int | None:
+        cfg_cap: int | None = self._settings.max_context_tokens
+        if user_cap is not None and cfg_cap is not None:
+            return min(user_cap, cfg_cap)
+        return user_cap if user_cap is not None else cfg_cap
+
+    async def resolve_context_profile(
+        self,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
+        """Probe google-genai models.get and compute ModelContextProfile (never emits num_ctx)."""
+        cache = self._cache_store()
+        cache_key = (self._base_cache_key(), model)
+        now = time.monotonic()
+        raw = cache.get(cache_key)
+        if raw is None or (now - raw.probed_at) >= _PROBE_CACHE_TTL_S:
+            meta = ParsedModelMetadata(
+                model_id=model,
+                backend_flavor="gemini",
+                native_max_ctx_tokens=_DEFAULT_GEMINI_INPUT_LIMIT,
+                max_output_tokens=_DEFAULT_GEMINI_OUTPUT_LIMIT,
+                supports_tools=None if is_embedding_model_name(model) else True,
+                is_embedding=is_embedding_model_name(model),
+            )
+            ctx_known = False
+            try:
+                model_obj = await self._client.aio.models.get(model=model)
+                parsed = parse_gemini_model_entry(model_obj, model_id=model)
+                if parsed.native_max_ctx_tokens is not None or parsed.max_output_tokens is not None:
+                    meta = parsed
+                    ctx_known = parsed.native_max_ctx_tokens is not None
+                elif parsed.is_embedding:
+                    meta = parsed
+            except Exception:
+                logger.debug("Gemini models.get probe failed for %s", model, exc_info=True)
+            raw = _GeminiRawProbe(metadata=meta, ctx_known=ctx_known, probed_at=now)
+            cache[cache_key] = raw
+
+        meta = raw.metadata
+        cap = self._effective_user_cap(user_cap)
+        raw_ctx = meta.native_max_ctx_tokens or _DEFAULT_GEMINI_INPUT_LIMIT
+        effective_ctx = min(raw_ctx, cap) if cap is not None else raw_ctx
+        budget = compute_context_budgets(
+            effective_ctx, model_max_output_tokens=meta.max_output_tokens
+        )
+        eligible, reason_code, reason = evaluate_task_eligibility(
+            model=model,
+            task_kind=task_kind,
+            is_embedding=meta.is_embedding,
+            supports_tools=meta.supports_tools,
+            effective_ctx_tokens=effective_ctx,
+            max_output_tokens=meta.max_output_tokens,
+            ctx_known=raw.ctx_known or (cap is not None),
+        )
+        return ModelContextProfile(
+            provider_kind="gemini",
+            backend_flavor="gemini",
+            model=model,
+            native_max_ctx_tokens=meta.native_max_ctx_tokens,
+            max_output_tokens=meta.max_output_tokens,
+            effective_ctx_tokens=effective_ctx,
+            effective_max_output_tokens=budget.effective_max_output_tokens,
+            send_explicit_num_ctx=False,
+            supports_tools=meta.supports_tools,
+            is_embedding=meta.is_embedding,
+            source="gemini" if raw.ctx_known else ("user_cap" if cap is not None else "default"),
+            user_cap_tokens=cap,
+            eligible_for_task=eligible,
+            ineligible_reason_code=reason_code,
+            ineligible_reason=reason,
+            probed_at=raw.probed_at,
+        )
+
+    def _assert_task_eligible(self, model: str, *, task_kind: TaskKind) -> None:
+        if is_embedding_model_name(model):
+            msg = f"Model '{model}' is an embedding model and cannot execute {task_kind}"
+            raise ProviderPolicyError(msg, code="MODEL_INELIGIBLE_FOR_TASK")
+        cached = self._cache_store().get((self._base_cache_key(), model))
+        if cached is not None and (time.monotonic() - cached.probed_at) < _PROBE_CACHE_TTL_S:
+            meta = cached.metadata
+            cap = self._effective_user_cap()
+            raw_ctx = meta.native_max_ctx_tokens or _DEFAULT_GEMINI_INPUT_LIMIT
+            eff = min(raw_ctx, cap) if cap is not None else raw_ctx
+            eligible, _code, reason = evaluate_task_eligibility(
+                model=model,
+                task_kind=task_kind,
+                is_embedding=meta.is_embedding,
+                supports_tools=meta.supports_tools,
+                effective_ctx_tokens=eff,
+                max_output_tokens=meta.max_output_tokens,
+                ctx_known=cached.ctx_known or (cap is not None),
+            )
+            if not eligible:
+                raise ProviderPolicyError(
+                    reason or f"Model '{model}' is ineligible for {task_kind}",
+                    code="MODEL_INELIGIBLE_FOR_TASK",
+                )
 
     def _build_safety_settings(self) -> list[types.SafetySetting]:
         """Convert configured safety settings to google-genai SDK models."""
@@ -547,6 +696,7 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         if req.model not in self._settings.model_allowlist:
             msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+        self._assert_task_eligible(req.model, task_kind="structured_synthesis")
 
         clean_schema = clean_gemini_schema(req.response_model)
         config = types.GenerateContentConfig(
@@ -614,6 +764,9 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         if req.model not in self._settings.model_allowlist:
             msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+        self._assert_task_eligible(
+            req.model, task_kind="agent_gate" if req.tools else "structured_synthesis"
+        )
         _check_custom_base_url(self._settings.base_url)
         system, contents = _contents_from_messages(req.messages)
         config = types.GenerateContentConfig(
