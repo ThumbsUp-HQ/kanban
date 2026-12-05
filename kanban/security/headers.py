@@ -60,10 +60,18 @@ def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
         msg = f"Invalid whitespace or control character in origin: {raw_origin!r}"
         raise ValueError(msg)
 
+    if any(ch in cleaned for ch in (";", '"', "'", "*", "@", "?", "#")):
+        msg = f"Forbidden character in origin: {raw_origin!r}"
+        raise ValueError(msg)
+
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
         msg = f"Unsupported origin scheme {scheme!r} for CSP"
+        raise ValueError(msg)
+
+    if parsed.path or parsed.params or parsed.query or parsed.fragment:
+        msg = f"Origin must not include path, params, query, or fragment: {raw_origin!r}"
         raise ValueError(msg)
 
     netloc = parsed.netloc
@@ -71,8 +79,7 @@ def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
         msg = f"Missing authority in origin: {raw_origin!r}"
         raise ValueError(msg)
 
-    forbidden = ("@", "/", "?", "#", "*", ";", '"', "'")
-    if any(ch in netloc for ch in forbidden):
+    if "/" in netloc:
         msg = f"Forbidden character in origin authority: {netloc!r}"
         raise ValueError(msg)
 

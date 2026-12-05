@@ -70,7 +70,7 @@ index f5115724..fdd4b74b 100644
        - "uvicorn"
        - "mcp.app:create_mcp_app"
 diff --git a/docs/qa/KAN-307/contract-sample.json b/docs/qa/KAN-307/contract-sample.json
-index b9c01652..3d1d7279 100644
+index b9c01652..080ed922 100644
 --- a/docs/qa/KAN-307/contract-sample.json
 +++ b/docs/qa/KAN-307/contract-sample.json
 @@ -10,12 +10,12 @@
@@ -84,7 +84,7 @@ index b9c01652..3d1d7279 100644
        "process_gid": 126,
        "is_non_root": true,
 -      "uptime_seconds": 46.3,
-+      "uptime_seconds": 40.5,
++      "uptime_seconds": 39.0,
        "cgroup_version": "v2",
        "memory_limit_bytes": null,
        "memory_current_bytes": null,
@@ -111,7 +111,7 @@ index b9c01652..3d1d7279 100644
      "database": {
        "connected": true,
 -      "latency_ms": 0.32,
-+      "latency_ms": 0.64,
++      "latency_ms": 0.67,
        "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
        "active_role_non_bypass": false,
        "force_rls_verified": true,
@@ -147,13 +147,13 @@ index b9c01652..3d1d7279 100644
      "build": {
 -      "version": "0.2.1322",
 -      "git_commit": "e65b511f9a1e",
-+      "version": "0.2.2567",
-+      "git_commit": "175bb19f7a5e",
++      "version": "0.2.2568",
++      "git_commit": "dd6750a8d156",
        "build_timestamp": null,
 -      "openapi_version": "0.2.1322",
 -      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
 -      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
-+      "openapi_version": "0.2.2567",
++      "openapi_version": "0.2.2568",
 +      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
 +      "frontend_bundle_hash": null
      },
@@ -164,7 +164,7 @@ index b9c01652..3d1d7279 100644
          "description": "Row-Level Security isolation, migration consistency, and connection pool status",
          "details": {
 -          "latency_ms": 0.32,
-+          "latency_ms": 0.64,
++          "latency_ms": 0.67,
            "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
            "active_role_non_bypass": false,
            "force_rls_verified": true,
@@ -173,7 +173,7 @@ index b9c01652..3d1d7279 100644
        "description": "Row-Level Security isolation, migration consistency, and connection pool status",
        "details": {
 -        "latency_ms": 0.32,
-+        "latency_ms": 0.64,
++        "latency_ms": 0.67,
          "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
          "active_role_non_bypass": false,
          "force_rls_verified": true,
@@ -188,7 +188,7 @@ index b9c01652..3d1d7279 100644
        "process_gid": 126,
        "is_non_root": true,
 -      "uptime_seconds": 47.8,
-+      "uptime_seconds": 46.4,
++      "uptime_seconds": 45.0,
        "cgroup_version": "v2",
        "memory_limit_bytes": null,
        "memory_current_bytes": null,
@@ -206,7 +206,7 @@ index b9c01652..3d1d7279 100644
      "database": {
        "connected": true,
 -      "latency_ms": 0.26,
-+      "latency_ms": 0.39,
++      "latency_ms": 0.38,
        "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
        "active_role_non_bypass": false,
        "force_rls_verified": true,
@@ -235,13 +235,13 @@ index b9c01652..3d1d7279 100644
      "build": {
 -      "version": "0.2.1322",
 -      "git_commit": "e65b511f9a1e",
-+      "version": "0.2.2567",
-+      "git_commit": "175bb19f7a5e",
++      "version": "0.2.2568",
++      "git_commit": "dd6750a8d156",
        "build_timestamp": null,
 -      "openapi_version": "0.2.1322",
 -      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
 -      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
-+      "openapi_version": "0.2.2567",
++      "openapi_version": "0.2.2568",
 +      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
 +      "frontend_bundle_hash": null
      },
@@ -252,7 +252,7 @@ index b9c01652..3d1d7279 100644
          "description": "Row-Level Security isolation, migration consistency, and connection pool status",
          "details": {
 -          "latency_ms": 0.26,
-+          "latency_ms": 0.39,
++          "latency_ms": 0.38,
            "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
            "active_role_non_bypass": false,
            "force_rls_verified": true,
@@ -261,7 +261,7 @@ index b9c01652..3d1d7279 100644
        "description": "Row-Level Security isolation, migration consistency, and connection pool status",
        "details": {
 -        "latency_ms": 0.26,
-+        "latency_ms": 0.39,
++        "latency_ms": 0.38,
          "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
          "active_role_non_bypass": false,
          "force_rls_verified": true,
@@ -270,17 +270,17 @@ index b9c01652..3d1d7279 100644
    "realtime_probe_sample": {
      "success": true,
 -    "db_latency_ms": 0.23,
-+    "db_latency_ms": 0.34,
++    "db_latency_ms": 0.37,
      "notify_rtt_ms": 0.85,
 -    "channel": "kb_diag_a72aed7a7dd6",
 -    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_a72aed7a7dd6 (RTT: 0.85ms)"
-+    "channel": "kb_diag_349b7728c559",
-+    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_349b7728c559 (RTT: 0.85ms)"
++    "channel": "kb_diag_dac82507d3b3",
++    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_dac82507d3b3 (RTT: 0.85ms)"
    },
    "ws_ping_pong_frame_sample": {
      "inbound_client_frame": {
 diff --git a/kanban/api/v1/admin/diagnostics.py b/kanban/api/v1/admin/diagnostics.py
-index 7088adb2..f47597fa 100644
+index 7088adb2..56950d4f 100644
 --- a/kanban/api/v1/admin/diagnostics.py
 +++ b/kanban/api/v1/admin/diagnostics.py
 @@ -30,8 +30,9 @@ from kanban.auth.mfa.policy import require_admin_aal2
@@ -294,7 +294,7 @@ index 7088adb2..f47597fa 100644
  
  _PROCESS_START_TIME = time.time()
  
-@@ -692,8 +693,10 @@ def _build_sanitized_config(
+@@ -692,8 +693,13 @@ def _build_sanitized_config(
      _add(
          "air_gap_mode",
          "AI & Agents",
@@ -302,12 +302,15 @@ index 7088adb2..f47597fa 100644
 -        "env" if os.environ.get("KANBAN_AIR_GAP_MODE") else "default",
 +        resolve_air_gap_mode(settings),
 +        "env"
-+        if (os.environ.get("KB_AIR_GAP_MODE") or os.environ.get("KANBAN_AIR_GAP_MODE"))
++        if (
++            os.environ.get("KB_AIR_GAP_MODE", "").strip()
++            or os.environ.get("KANBAN_AIR_GAP_MODE", "").strip()
++        )
 +        else "default",
          False,
          "Air-gap restriction blocking outbound AI endpoints",
      )
-@@ -961,6 +964,7 @@ async def get_admin_diagnostics_endpoint(
+@@ -961,6 +967,7 @@ async def get_admin_diagnostics_endpoint(
  
          client_host = request.client.host if request.client else None
          forwarded_proto = "x-forwarded-proto" in request.headers
@@ -315,7 +318,7 @@ index 7088adb2..f47597fa 100644
          proxy_check_info = RequestProxyCheckInfo(
              detected_scheme=request.url.scheme,
              is_https=request.url.scheme == "https",
-@@ -970,7 +974,7 @@ async def get_admin_diagnostics_endpoint(
+@@ -970,7 +977,7 @@ async def get_admin_diagnostics_endpoint(
              origin_header=origin,
              origin_allowed_for_ws=ws_origin_ok,
              trusted_proxies_configured=bool(getattr(settings, "trusted_proxies", None)),
@@ -324,7 +327,7 @@ index 7088adb2..f47597fa 100644
              warnings=warnings,
          )
  
-@@ -1176,7 +1180,7 @@ async def get_admin_diagnostics_endpoint(
+@@ -1176,7 +1183,7 @@ async def get_admin_diagnostics_endpoint(
              details={
                  "total_providers": services_info.ai_providers.total,
                  "enabled_providers": services_info.ai_providers.enabled,
@@ -438,7 +441,7 @@ index 7b3ba3c1..cfe5433b 100644
      "capabilities_to_names",
      "derive_subkey",
 diff --git a/kanban/security/headers.py b/kanban/security/headers.py
-index 472cf1f1..2c7aab94 100644
+index 472cf1f1..dac86147 100644
 --- a/kanban/security/headers.py
 +++ b/kanban/security/headers.py
 @@ -14,6 +14,7 @@ import json
@@ -449,7 +452,7 @@ index 472cf1f1..2c7aab94 100644
  
  from starlette.datastructures import Headers
  
-@@ -44,6 +45,94 @@ CSP_POLICY: Final[str] = (
+@@ -44,6 +45,101 @@ CSP_POLICY: Final[str] = (
      "trusted-types kanban-sanitizer dompurify;"
  )
  
@@ -468,10 +471,18 @@ index 472cf1f1..2c7aab94 100644
 +        msg = f"Invalid whitespace or control character in origin: {raw_origin!r}"
 +        raise ValueError(msg)
 +
++    if any(ch in cleaned for ch in (";", '"', "'", "*", "@", "?", "#")):
++        msg = f"Forbidden character in origin: {raw_origin!r}"
++        raise ValueError(msg)
++
 +    parsed = urlparse(cleaned)
 +    scheme = parsed.scheme.lower()
 +    if scheme not in ("http", "https"):
 +        msg = f"Unsupported origin scheme {scheme!r} for CSP"
++        raise ValueError(msg)
++
++    if parsed.path or parsed.params or parsed.query or parsed.fragment:
++        msg = f"Origin must not include path, params, query, or fragment: {raw_origin!r}"
 +        raise ValueError(msg)
 +
 +    netloc = parsed.netloc
@@ -479,8 +490,7 @@ index 472cf1f1..2c7aab94 100644
 +        msg = f"Missing authority in origin: {raw_origin!r}"
 +        raise ValueError(msg)
 +
-+    forbidden = ("@", "/", "?", "#", "*", ";", '"', "'")
-+    if any(ch in netloc for ch in forbidden):
++    if "/" in netloc:
 +        msg = f"Forbidden character in origin authority: {netloc!r}"
 +        raise ValueError(msg)
 +
@@ -544,7 +554,7 @@ index 472cf1f1..2c7aab94 100644
  _SECURITY_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
      {
          b"content-security-policy",
-@@ -309,6 +398,7 @@ class SecurityHeadersMiddleware:
+@@ -309,6 +405,7 @@ class SecurityHeadersMiddleware:
          """Initialize middleware with inner ASGI application and settings."""
          self.app = app
          self.settings = settings
@@ -552,7 +562,7 @@ index 472cf1f1..2c7aab94 100644
  
      async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
          """Process incoming ASGI HTTP request and enforce security headers."""
-@@ -403,7 +493,7 @@ class SecurityHeadersMiddleware:
+@@ -403,7 +500,7 @@ class SecurityHeadersMiddleware:
              elif lname not in _SECURITY_HEADER_NAMES:
                  raw_headers.append((name, value))
  
@@ -561,7 +571,7 @@ index 472cf1f1..2c7aab94 100644
          raw_headers.append((b"content-security-policy", csp_val))
          raw_headers.append((b"x-content-type-options", b"nosniff"))
          raw_headers.append((b"referrer-policy", b"no-referrer"))
-@@ -452,7 +542,7 @@ class SecurityHeadersMiddleware:
+@@ -452,7 +549,7 @@ class SecurityHeadersMiddleware:
          raw_headers: list[tuple[bytes, bytes]] = [
              (b"content-type", b"application/problem+json"),
              (b"content-length", str(len(body)).encode("ascii")),
@@ -743,10 +753,10 @@ index c3304dc6..1f8b68a0 100644
                  }
          except Exception:
 diff --git a/kanban/tests/api/test_admin_diagnostics.py b/kanban/tests/api/test_admin_diagnostics.py
-index da65d967..af057fa6 100644
+index da65d967..6382969d 100644
 --- a/kanban/tests/api/test_admin_diagnostics.py
 +++ b/kanban/tests/api/test_admin_diagnostics.py
-@@ -900,3 +900,25 @@ async def test_realtime_probe_with_pg_url(
+@@ -900,3 +900,33 @@ async def test_realtime_probe_with_pg_url(
              assert res_fail.status_code == 200
              data_fail = res_fail.json()
              assert data_fail["notify_rtt_ms"] is None
@@ -764,6 +774,14 @@ index da65d967..af057fa6 100644
 +    ag_default = next(i for i in items_default if i.key == "air_gap_mode")
 +    assert ag_default.value is False
 +    assert ag_default.source == "default"
++
++    # Whitespace-only env vars do not misreport source="env"
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "   ")
++    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "\t")
++    items_ws = _build_sanitized_config(Settings(air_gap_mode=False), is_server_admin=True)
++    ag_ws = next(i for i in items_ws if i.key == "air_gap_mode")
++    assert ag_ws.value is False
++    assert ag_ws.source == "default"
 +
 +    # KB_AIR_GAP_MODE=true even if KANBAN_AIR_GAP_MODE=false and settings.air_gap_mode=False
 +    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
@@ -840,7 +858,7 @@ index 0bc14b0c..aa219215 100644
 +    res3 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
 +    assert res3["air_gap_mode"] is True
 diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
-index d751f73b..22c84335 100644
+index d751f73b..7d790c31 100644
 --- a/kanban/tests/security/test_headers.py
 +++ b/kanban/tests/security/test_headers.py
 @@ -5,6 +5,7 @@ Validates CSP manifest-src, HSTS, host punycode, and standalone cleartext blocki
@@ -859,7 +877,7 @@ index d751f73b..22c84335 100644
  )
  from kanban.settings import Settings
  
-@@ -250,3 +252,94 @@ def test_uvicorn_command_building(monkeypatch: pytest.MonkeyPatch) -> None:
+@@ -250,3 +252,98 @@ def test_uvicorn_command_building(monkeypatch: pytest.MonkeyPatch) -> None:
      monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
      cmd = build_uvicorn_command()
      assert "--forwarded-allow-ips=" in cmd
@@ -915,6 +933,10 @@ index d751f73b..22c84335 100644
 +        "https://kanban.example.com:99999",
 +        "https://kanban.example.com:0",
 +        "https://kanban.example.com;script-src",
++        "https://kanban.example.com/subpath",
++        "https://kanban.example.com?query=1",
++        "https://kanban.example.com#frag",
++        "https://kanban.example.com/;script-src",
 +        "https://kanban.example.com/path with spaces",
 +        "https://kanban.example.com\nX-Inject: 1",
 +        "https://*",

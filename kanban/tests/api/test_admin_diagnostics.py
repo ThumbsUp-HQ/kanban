@@ -915,6 +915,14 @@ def test_diagnostics_air_gap_mode_fail_closed_env(monkeypatch: pytest.MonkeyPatc
     assert ag_default.value is False
     assert ag_default.source == "default"
 
+    # Whitespace-only env vars do not misreport source="env"
+    monkeypatch.setenv("KB_AIR_GAP_MODE", "   ")
+    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "\t")
+    items_ws = _build_sanitized_config(Settings(air_gap_mode=False), is_server_admin=True)
+    ag_ws = next(i for i in items_ws if i.key == "air_gap_mode")
+    assert ag_ws.value is False
+    assert ag_ws.source == "default"
+
     # KB_AIR_GAP_MODE=true even if KANBAN_AIR_GAP_MODE=false and settings.air_gap_mode=False
     monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
     monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "false")

@@ -695,7 +695,10 @@ def _build_sanitized_config(
         "AI & Agents",
         resolve_air_gap_mode(settings),
         "env"
-        if (os.environ.get("KB_AIR_GAP_MODE") or os.environ.get("KANBAN_AIR_GAP_MODE"))
+        if (
+            os.environ.get("KB_AIR_GAP_MODE", "").strip()
+            or os.environ.get("KANBAN_AIR_GAP_MODE", "").strip()
+        )
         else "default",
         False,
         "Air-gap restriction blocking outbound AI endpoints",

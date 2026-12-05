@@ -1,5 +1,14 @@
 === ruff check ===
-All checks passed!
+C901 `_normalize_csp_authority` is too complex (12 > 10)
+  --> kanban/security/headers.py:54:5
+   |
+54 | def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+55 |     """Validate and IDNA-normalize (scheme, host[:port]) from a public origin URL."""
+56 |     cleaned = raw_origin.strip()
+   |
+
+Found 1 error.
 === ruff format --check ===
 12 files already formatted
 === mypy ===

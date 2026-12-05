@@ -1,28 +1,544 @@
 {
-  "csp_default_production": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
-  "csp_https_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://kanban.example.com:8443; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
-  "csp_http_standalone_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://localhost:8080 ws://localhost:8080; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
-  "csp_idna_punycode_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://xn--kanban-2e54e.example.com; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+  "build_csp_policy_variants": {
+    "default_production": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+    "https_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://kanban.example.com:8443; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+    "http_standalone_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://127.0.0.1:18613 ws://127.0.0.1:18613; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+    "idna_punycode_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://xn--kanban-2e54e.example.com; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
+  },
   "air_gap_fail_closed": {
     "env_kb_air_gap_mode": "true",
     "env_kanban_air_gap_mode": "false",
-    "resolved_air_gap_mode": true,
-    "standalone_status": {
-      "deployment_mode": "standalone_embedded_pg",
-      "persistent_volume": false,
-      "data_mount_point": null,
-      "data_mount_fstype": null,
-      "tier_b_sandbox_available": false,
-      "air_gap_mode": true,
-      "local_llm_endpoint_host": null
+    "resolved_air_gap_mode": true
+  },
+  "live_http_health": {
+    "status_code": 200,
+    "headers": {
+      "date": "Sat, 05 Dec 2026 04:22:03 GMT",
+      "server": "uvicorn",
+      "content-length": "15",
+      "content-type": "application/json",
+      "x-request-id": "f5d11dbf2e27472983d59a9081546a61",
+      "content-security-policy": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://127.0.0.1:18613 ws://127.0.0.1:18613; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-resource-policy": "same-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=()"
+    }
+  },
+  "live_http_admin_diagnostics": {
+    "status_code": 200,
+    "headers": {
+      "date": "Sat, 05 Dec 2026 04:22:03 GMT",
+      "server": "uvicorn",
+      "content-length": "10589",
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-request-id": "5ffd2e15f067409ea634534df2686982",
+      "x-kb-aal2-expires-at": "2026-12-05T04:37:04.133413+00:00",
+      "content-security-policy": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://127.0.0.1:18613 ws://127.0.0.1:18613; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-resource-policy": "same-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=()"
     },
-    "diagnostics_effective_config_air_gap_mode": {
-      "key": "air_gap_mode",
-      "subsystem": "AI & Agents",
-      "value": true,
-      "source": "env",
-      "redacted": false,
-      "notes": "Air-gap restriction blocking outbound AI endpoints"
+    "body": {
+      "status": "healthy",
+      "runtime_and_container": {
+        "deployment_mode": "standalone",
+        "in_container": false,
+        "container_runtime": "bare_metal",
+        "container_id_short": null,
+        "os_platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+        "python_version": "3.12.7",
+        "process_uid": 1000,
+        "process_gid": 126,
+        "is_non_root": true,
+        "uptime_seconds": 1.9,
+        "cgroup_version": "v2",
+        "memory_limit_bytes": null,
+        "memory_current_bytes": null,
+        "cpu_quota": null,
+        "pids_limit": null,
+        "pids_current": null
+      },
+      "storage": {
+        "persistent_volume": true,
+        "data_mount_point": "/var/lib/kanban/data",
+        "data_mount_fstype": "ext4",
+        "attachments_backend": "local",
+        "sri_manifest_present": false,
+        "directories": [
+          {
+            "name": "attachments",
+            "path": "/var/lib/kanban/data/attachments",
+            "exists": false,
+            "writable": false,
+            "free_bytes": 0,
+            "total_bytes": 0
+          },
+          {
+            "name": "backups",
+            "path": "/var/lib/kanban/data/backups",
+            "exists": false,
+            "writable": false,
+            "free_bytes": 0,
+            "total_bytes": 0
+          },
+          {
+            "name": "git_mirrors",
+            "path": "/var/lib/kanban/data/git-mirrors",
+            "exists": false,
+            "writable": false,
+            "free_bytes": 0,
+            "total_bytes": 0
+          },
+          {
+            "name": "imports",
+            "path": "/var/lib/kanban/data/imports",
+            "exists": false,
+            "writable": false,
+            "free_bytes": 0,
+            "total_bytes": 0
+          },
+          {
+            "name": "web_dist",
+            "path": "/var/lib/kanban/web_dist",
+            "exists": false,
+            "writable": false,
+            "free_bytes": 0,
+            "total_bytes": 0
+          }
+        ]
+      },
+      "database": {
+        "connected": true,
+        "latency_ms": 0.45,
+        "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+        "active_role_non_bypass": true,
+        "force_rls_verified": true,
+        "alembic_head_current": true,
+        "code_heads": [
+          "p6_34_configurable_feature_toggles"
+        ],
+        "db_heads": [],
+        "pool": {
+          "size": 10,
+          "checked_in": 3,
+          "checked_out": 1,
+          "overflow": -6
+        },
+        "sanitized_dsn_target": {
+          "dialect": "postgresql+asyncpg",
+          "host": null,
+          "port": null,
+          "database": "kanban_live613",
+          "is_unix_socket": false
+        }
+      },
+      "realtime": {
+        "ws_enabled": true,
+        "ws_paths": [
+          "/ws",
+          "/api/v1/ws"
+        ],
+        "sse_enabled": true,
+        "sse_path": "/sse",
+        "hub_running": true,
+        "hub_draining": false,
+        "broker_kind": "pg_notify",
+        "broker_listener_connected": true,
+        "broker_publisher_connected": true,
+        "outbox_relay_running": true,
+        "outbox_pending_count": 0,
+        "outbox_dead_letter_count": 0,
+        "active_connections_total": 0,
+        "workspace_connections": {},
+        "ws_connections": 0,
+        "sse_connections": 0,
+        "heartbeat_interval_s": 25.0,
+        "session_recheck_interval_s": 60.0,
+        "replay_retention_minutes": 60,
+        "background_tasks": {
+          "listener_alive": true,
+          "ping_alive": true,
+          "session_check_alive": true
+        }
+      },
+      "request_proxy_check": {
+        "detected_scheme": "http",
+        "is_https": false,
+        "resolved_client_ip": "127.0.0.1",
+        "forwarded_proto_present": false,
+        "forwarded_host": null,
+        "origin_header": "http://127.0.0.1:18613",
+        "origin_allowed_for_ws": true,
+        "trusted_proxies_configured": false,
+        "csp_connect_src_allows_wss": true,
+        "warnings": [
+          "Connection is not using HTTPS; WebSocket upgrades will use insecure ws://"
+        ]
+      },
+      "sandbox": {
+        "tier_a_wasm": {
+          "available": true,
+          "engine": "wasmtime",
+          "max_fuel": 50000000,
+          "max_memory_bytes": 33554432,
+          "timeout_ms": 500,
+          "cached_modules": 0
+        },
+        "tier_b_nsjail": {
+          "available": false,
+          "binary_exists": false,
+          "binary_owned_by_root": false,
+          "permissions_safe": false,
+          "userns_probe_ok": false,
+          "error_code": "SANDBOX_UNAVAILABLE_IN_STANDALONE",
+          "reason": "nsjail binary not found at /usr/bin/nsjail",
+          "seccomp_profile_present": false
+        }
+      },
+      "services": {
+        "rate_limiter_backend": "pg",
+        "valkey_configured": false,
+        "background_jobs": [
+          {
+            "name": "auto_archive",
+            "interval_seconds": 3600.0,
+            "alive": true
+          },
+          {
+            "name": "trash_purge",
+            "interval_seconds": 3600.0,
+            "alive": true
+          },
+          {
+            "name": "scheduled_backup",
+            "interval_seconds": 3600.0,
+            "alive": true
+          }
+        ],
+        "mcp_mounted": true,
+        "mcp_surfaces": [
+          "/mcp/agent",
+          "/mcp/docs",
+          "/mcp/admin"
+        ],
+        "ai_providers": {
+          "total": 0,
+          "enabled": 0,
+          "kinds": []
+        },
+        "auth_cards": {
+          "total": 0,
+          "enabled": 0,
+          "kinds": []
+        },
+        "remote_runners": {
+          "connected_count": 0
+        },
+        "keyring": {
+          "configured": true,
+          "source": "master_kek_env",
+          "master_kek_kid": "kek-active-01"
+        }
+      },
+      "config": [
+        {
+          "key": "session_idle_timeout_minutes",
+          "subsystem": "Auth & AAL2",
+          "value": 60,
+          "source": "default",
+          "redacted": false,
+          "notes": "Idle timeout window for user sessions"
+        },
+        {
+          "key": "session_absolute_timeout_hours",
+          "subsystem": "Auth & AAL2",
+          "value": 24,
+          "source": "default",
+          "redacted": false,
+          "notes": "Absolute session lifetime"
+        },
+        {
+          "key": "mfa_enforced",
+          "subsystem": "Auth & AAL2",
+          "value": false,
+          "source": "default",
+          "redacted": false,
+          "notes": "AAL2 MFA enforcement policy"
+        },
+        {
+          "key": "auth_pepper",
+          "subsystem": "Auth & AAL2",
+          "value": "[REDACTED]",
+          "source": "env",
+          "redacted": true,
+          "notes": "Server-side password hashing pepper"
+        },
+        {
+          "key": "database_url",
+          "subsystem": "Database & RLS",
+          "value": "[REDACTED]",
+          "source": "default",
+          "redacted": true,
+          "notes": "PostgreSQL target connection string"
+        },
+        {
+          "key": "database_pool_size",
+          "subsystem": "Database & RLS",
+          "value": 10,
+          "source": "default",
+          "redacted": false,
+          "notes": "Active connection pool capacity"
+        },
+        {
+          "key": "database_max_overflow",
+          "subsystem": "Database & RLS",
+          "value": 20,
+          "source": "default",
+          "redacted": false,
+          "notes": "Connection pool overflow ceiling"
+        },
+        {
+          "key": "realtime_enabled",
+          "subsystem": "Realtime & WS",
+          "value": true,
+          "source": "default",
+          "redacted": false,
+          "notes": "WebSocket and SSE streaming hub"
+        },
+        {
+          "key": "public_base_url",
+          "subsystem": "Realtime & WS",
+          "value": "https://kanban.example",
+          "source": "default",
+          "redacted": false,
+          "notes": "Canonical origin for WebSocket connection validation"
+        },
+        {
+          "key": "data_dir",
+          "subsystem": "Storage & Backups",
+          "value": "/var/lib/kanban/data",
+          "source": "default",
+          "redacted": false,
+          "notes": "Base storage root directory"
+        },
+        {
+          "key": "attachments_storage_backend",
+          "subsystem": "Storage & Backups",
+          "value": "local",
+          "source": "default",
+          "redacted": false,
+          "notes": "File attachments storage engine"
+        },
+        {
+          "key": "mcp_enabled",
+          "subsystem": "MCP & OAuth",
+          "value": true,
+          "source": "default",
+          "redacted": false,
+          "notes": "Multi-surface Model Context Protocol server"
+        },
+        {
+          "key": "disable_unlimited_mcp_keys",
+          "subsystem": "MCP & OAuth",
+          "value": false,
+          "source": "default",
+          "redacted": false,
+          "notes": "MCP API key quota restriction"
+        },
+        {
+          "key": "air_gap_mode",
+          "subsystem": "AI & Agents",
+          "value": true,
+          "source": "env",
+          "redacted": false,
+          "notes": "Air-gap restriction blocking outbound AI endpoints"
+        },
+        {
+          "key": "content_security_policy_enforced",
+          "subsystem": "Security & CSP",
+          "value": true,
+          "source": "default",
+          "redacted": false,
+          "notes": "Browser Content-Security-Policy header enforcement"
+        },
+        {
+          "key": "master_kek",
+          "subsystem": "Security & CSP",
+          "value": "[REDACTED]",
+          "source": "env",
+          "redacted": true,
+          "notes": "Master Key Encryption Key for envelope encryption"
+        }
+      ],
+      "build": {
+        "version": "0.2.2568",
+        "git_commit": "dd6750a8d156",
+        "build_timestamp": null,
+        "openapi_version": "0.2.2568",
+        "openapi_bundle_hash": "a07a84ea0c0292c0f4b6243fea6e76ce650e44561e00b6d0e9cd04dd3afc1400",
+        "frontend_bundle_hash": "3dd5fbbd50ec185b3135300e196de5b599d6b8c1916cbc9e9ab2d4a3d9012795"
+      },
+      "subsystems": {
+        "postgresql_rls": {
+          "subsystem": "postgresql_rls",
+          "name": "PostgreSQL & RLS Enforcement",
+          "status": "healthy",
+          "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+          "details": {
+            "latency_ms": 0.45,
+            "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+            "active_role_non_bypass": true,
+            "force_rls_verified": true,
+            "alembic_head_current": true
+          }
+        },
+        "realtime_hub_outbox": {
+          "subsystem": "realtime_hub_outbox",
+          "name": "Realtime Hub & Outbox Relay",
+          "status": "healthy",
+          "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
+          "details": {
+            "hub_running": true,
+            "broker_kind": "pg_notify",
+            "active_connections": 0,
+            "outbox_pending": 0
+          }
+        },
+        "job_worker_pool": {
+          "subsystem": "job_worker_pool",
+          "name": "Background Job Worker Pool",
+          "status": "healthy",
+          "description": "Periodic maintenance task scheduler for backups, auto-archive, and purge",
+          "details": {
+            "running": true,
+            "total_jobs": 3
+          }
+        },
+        "wasm_script_sandbox": {
+          "subsystem": "wasm_script_sandbox",
+          "name": "Wasm Script Sandbox",
+          "status": "healthy",
+          "description": "Fuel-metered Tier A WebAssembly runtime and Tier B container isolation",
+          "details": {
+            "tier_a_wasm_available": true,
+            "tier_b_nsjail_available": false
+          }
+        },
+        "agent_runtime_providers": {
+          "subsystem": "agent_runtime_providers",
+          "name": "Agent Runtime & AI Providers",
+          "status": "healthy",
+          "description": "LLM provider adapters, model parameter allowlists, and execution budgets",
+          "details": {
+            "total_providers": 0,
+            "enabled_providers": 0,
+            "air_gap_mode": true
+          }
+        },
+        "remote_runner_fleet": {
+          "subsystem": "remote_runner_fleet",
+          "name": "Remote Runner Fleet",
+          "status": "healthy",
+          "description": "Outbound mTLS WebSocket control plane and isolated repo runners",
+          "details": {
+            "connected_runners": 0,
+            "mtls_ready": true
+          }
+        },
+        "rate_limiter": {
+          "subsystem": "rate_limiter",
+          "name": "Sliding Window Rate Limiter",
+          "status": "healthy",
+          "description": "Token bucket and sliding window rate limiting engine",
+          "details": {
+            "backend": "pg",
+            "valkey_configured": false
+          }
+        }
+      },
+      "postgresql_rls": {
+        "subsystem": "postgresql_rls",
+        "name": "PostgreSQL & RLS Enforcement",
+        "status": "healthy",
+        "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+        "details": {
+          "latency_ms": 0.45,
+          "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+          "active_role_non_bypass": true,
+          "force_rls_verified": true,
+          "alembic_head_current": true
+        }
+      },
+      "realtime_hub_outbox": {
+        "subsystem": "realtime_hub_outbox",
+        "name": "Realtime Hub & Outbox Relay",
+        "status": "healthy",
+        "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
+        "details": {
+          "hub_running": true,
+          "broker_kind": "pg_notify",
+          "active_connections": 0,
+          "outbox_pending": 0
+        }
+      },
+      "job_worker_pool": {
+        "subsystem": "job_worker_pool",
+        "name": "Background Job Worker Pool",
+        "status": "healthy",
+        "description": "Periodic maintenance task scheduler for backups, auto-archive, and purge",
+        "details": {
+          "running": true,
+          "total_jobs": 3
+        }
+      },
+      "wasm_script_sandbox": {
+        "subsystem": "wasm_script_sandbox",
+        "name": "Wasm Script Sandbox",
+        "status": "healthy",
+        "description": "Fuel-metered Tier A WebAssembly runtime and Tier B container isolation",
+        "details": {
+          "tier_a_wasm_available": true,
+          "tier_b_nsjail_available": false
+        }
+      },
+      "agent_runtime_providers": {
+        "subsystem": "agent_runtime_providers",
+        "name": "Agent Runtime & AI Providers",
+        "status": "healthy",
+        "description": "LLM provider adapters, model parameter allowlists, and execution budgets",
+        "details": {
+          "total_providers": 0,
+          "enabled_providers": 0,
+          "air_gap_mode": true
+        }
+      },
+      "remote_runner_fleet": {
+        "subsystem": "remote_runner_fleet",
+        "name": "Remote Runner Fleet",
+        "status": "healthy",
+        "description": "Outbound mTLS WebSocket control plane and isolated repo runners",
+        "details": {
+          "connected_runners": 0,
+          "mtls_ready": true
+        }
+      },
+      "rate_limiter": {
+        "subsystem": "rate_limiter",
+        "name": "Sliding Window Rate Limiter",
+        "status": "healthy",
+        "description": "Token bucket and sliding window rate limiting engine",
+        "details": {
+          "backend": "pg",
+          "valkey_configured": false
+        }
+      }
     }
   }
 }
