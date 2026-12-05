@@ -164,12 +164,28 @@ def _make_manifest(
 
 @pytest.mark.parametrize("agent_name", EXPECTED_AGENT_NAMES)
 def test_custom_agent_manifest_is_valid_and_read_only(agent_name: str) -> None:
-    """Verify each .agents/agents/*.md manifest parses cleanly with read-only sandbox settings."""
+    """Verify each .agents/agents/*.md and <name>/agent.md manifest enforces read-only sandbox."""
     manifest_path = AGENTS_DIR / f"{agent_name}.md"
     assert manifest_path.is_file(), f"Missing manifest: {manifest_path}"
     content = manifest_path.read_text(encoding="utf-8")
     meta = validate_read_only_agent_manifest(content, expected_name=agent_name)
     assert meta["tools"] == ["read_file", "send_message"]
+
+    nested_path = AGENTS_DIR / agent_name / "agent.md"
+    assert nested_path.is_file(), f"Missing Antigravity discovery manifest: {nested_path}"
+    nested_content = nested_path.read_text(encoding="utf-8")
+    assert nested_content == content, f"{nested_path} must match {manifest_path}"
+    nested_meta = validate_read_only_agent_manifest(nested_content, expected_name=agent_name)
+    assert nested_meta == meta
+
+
+def test_every_flat_agent_manifest_has_nested_discovery_entrypoint() -> None:
+    """Verify every .agents/agents/*.md has a matching .agents/agents/<name>/agent.md."""
+    flat_names = sorted(p.stem for p in AGENTS_DIR.glob("*.md"))
+    assert flat_names == sorted(EXPECTED_AGENT_NAMES)
+    for name in flat_names:
+        nested_path = AGENTS_DIR / name / "agent.md"
+        assert nested_path.is_file(), f"Missing Antigravity discovery manifest: {nested_path}"
 
 
 def test_reference_reality_checker_manifest_matches_sandbox_contract() -> None:

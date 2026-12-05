@@ -16,6 +16,14 @@ index b0e89fa2..77a3be6a 100644
  ---
  # API Tester Agent Personality
  
+diff --git a/.agents/agents/api-tester/agent.md b/.agents/agents/api-tester/agent.md
+new file mode 120000
+index 00000000..b0a253b8
+--- /dev/null
++++ b/.agents/agents/api-tester/agent.md
+@@ -0,0 +1 @@
++../api-tester.md
+\ No newline at end of file
 diff --git a/.agents/agents/backend-architect.md b/.agents/agents/backend-architect.md
 index eb5d4344..c323c168 100644
 --- a/.agents/agents/backend-architect.md
@@ -34,6 +42,14 @@ index eb5d4344..c323c168 100644
  ---
  # Backend Architect Agent Personality
  
+diff --git a/.agents/agents/backend-architect/agent.md b/.agents/agents/backend-architect/agent.md
+new file mode 120000
+index 00000000..a4c4fca2
+--- /dev/null
++++ b/.agents/agents/backend-architect/agent.md
+@@ -0,0 +1 @@
++../backend-architect.md
+\ No newline at end of file
 diff --git a/.agents/agents/reality-checker.md b/.agents/agents/reality-checker.md
 index e03d27b2..918ac41e 100644
 --- a/.agents/agents/reality-checker.md
@@ -52,6 +68,14 @@ index e03d27b2..918ac41e 100644
  ---
  # Integration Agent Personality
  
+diff --git a/.agents/agents/reality-checker/agent.md b/.agents/agents/reality-checker/agent.md
+new file mode 120000
+index 00000000..52cc8322
+--- /dev/null
++++ b/.agents/agents/reality-checker/agent.md
+@@ -0,0 +1 @@
++../reality-checker.md
+\ No newline at end of file
 diff --git a/.agents/agents/security-engineer.md b/.agents/agents/security-engineer.md
 index c8b88e7a..27252f62 100644
 --- a/.agents/agents/security-engineer.md
@@ -70,6 +94,14 @@ index c8b88e7a..27252f62 100644
  ---
  # Security Engineer Agent
  
+diff --git a/.agents/agents/security-engineer/agent.md b/.agents/agents/security-engineer/agent.md
+new file mode 120000
+index 00000000..38a28d63
+--- /dev/null
++++ b/.agents/agents/security-engineer/agent.md
+@@ -0,0 +1 @@
++../security-engineer.md
+\ No newline at end of file
 diff --git a/.agents/agents/ui-designer.md b/.agents/agents/ui-designer.md
 index 92beb1b8..80d8e125 100644
 --- a/.agents/agents/ui-designer.md
@@ -88,6 +120,14 @@ index 92beb1b8..80d8e125 100644
  ---
  # UI Designer Agent Personality
  
+diff --git a/.agents/agents/ui-designer/agent.md b/.agents/agents/ui-designer/agent.md
+new file mode 120000
+index 00000000..88449e97
+--- /dev/null
++++ b/.agents/agents/ui-designer/agent.md
+@@ -0,0 +1 @@
++../ui-designer.md
+\ No newline at end of file
 diff --git a/.agents/agents/ux-architect.md b/.agents/agents/ux-architect.md
 index 3a979dc8..6b299e46 100644
 --- a/.agents/agents/ux-architect.md
@@ -106,6 +146,14 @@ index 3a979dc8..6b299e46 100644
  ---
  # ArchitectUX Agent Personality
  
+diff --git a/.agents/agents/ux-architect/agent.md b/.agents/agents/ux-architect/agent.md
+new file mode 120000
+index 00000000..66e033c1
+--- /dev/null
++++ b/.agents/agents/ux-architect/agent.md
+@@ -0,0 +1 @@
++../ux-architect.md
+\ No newline at end of file
 diff --git a/.agents/skills/kanban-agent-manager/SKILL.md b/.agents/skills/kanban-agent-manager/SKILL.md
 index f41bec76..2c5c1ea1 100644
 --- a/.agents/skills/kanban-agent-manager/SKILL.md
@@ -170,10 +218,10 @@ index ae9892a4..6d549507 100644
  ---
 diff --git a/scripts/tests/test_custom_agent_manifests.py b/scripts/tests/test_custom_agent_manifests.py
 new file mode 100644
-index 00000000..5d3acaf6
+index 00000000..b84b4bb2
 --- /dev/null
 +++ b/scripts/tests/test_custom_agent_manifests.py
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,277 @@
 +"""Tests for Antigravity custom agent manifests and read-only sandbox invariants."""
 +
 +from pathlib import Path
@@ -340,12 +388,28 @@ index 00000000..5d3acaf6
 +
 +@pytest.mark.parametrize("agent_name", EXPECTED_AGENT_NAMES)
 +def test_custom_agent_manifest_is_valid_and_read_only(agent_name: str) -> None:
-+    """Verify each .agents/agents/*.md manifest parses cleanly with read-only sandbox settings."""
++    """Verify each .agents/agents/*.md and <name>/agent.md manifest enforces read-only sandbox."""
 +    manifest_path = AGENTS_DIR / f"{agent_name}.md"
 +    assert manifest_path.is_file(), f"Missing manifest: {manifest_path}"
 +    content = manifest_path.read_text(encoding="utf-8")
 +    meta = validate_read_only_agent_manifest(content, expected_name=agent_name)
 +    assert meta["tools"] == ["read_file", "send_message"]
++
++    nested_path = AGENTS_DIR / agent_name / "agent.md"
++    assert nested_path.is_file(), f"Missing Antigravity discovery manifest: {nested_path}"
++    nested_content = nested_path.read_text(encoding="utf-8")
++    assert nested_content == content, f"{nested_path} must match {manifest_path}"
++    nested_meta = validate_read_only_agent_manifest(nested_content, expected_name=agent_name)
++    assert nested_meta == meta
++
++
++def test_every_flat_agent_manifest_has_nested_discovery_entrypoint() -> None:
++    """Verify every .agents/agents/*.md has a matching .agents/agents/<name>/agent.md."""
++    flat_names = sorted(p.stem for p in AGENTS_DIR.glob("*.md"))
++    assert flat_names == sorted(EXPECTED_AGENT_NAMES)
++    for name in flat_names:
++        nested_path = AGENTS_DIR / name / "agent.md"
++        assert nested_path.is_file(), f"Missing Antigravity discovery manifest: {nested_path}"
 +
 +
 +def test_reference_reality_checker_manifest_matches_sandbox_contract() -> None:
