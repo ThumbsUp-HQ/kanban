@@ -181,7 +181,7 @@ class VerificationProof(BaseModel):
     def _reject_smuggled_reality_checker_report(self) -> VerificationProof:
         if self.reality_checker is None:
             for item in self.artifacts:
-                if item.endswith("/reality-checker-report.md"):
+                if item.lower().endswith("/reality-checker-report.md"):
                     msg = (
                         f"Artifact '{item}' cannot be included in artifacts[] when "
                         "reality_checker is omitted"

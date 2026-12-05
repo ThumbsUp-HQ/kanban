@@ -122,18 +122,6 @@ def _validate_complete_work_arguments(  # noqa: C901, PLR0912, PLR0915
             },
         )
 
-    if arguments.get("verification_proof") is not None and (
-        summary.strip().startswith("# Integration Agent Reality-Based Report")
-        or "## Reality Check Validation" in summary
-        or "NEEDS WORK" in summary
-        or "NEEDS_WORK" in summary
-        or "FAILED" in summary
-    ):
-        try:
-            validate_reality_checker_report(summary, require_ready=True)
-        except ValueError as err:
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, str(err)) from err
-
     proof: VerificationProof | None = None
     raw_proof = arguments.get("verification_proof")
     if raw_proof is not None:
@@ -144,6 +132,21 @@ def _validate_complete_work_arguments(  # noqa: C901, PLR0912, PLR0915
             proof = VerificationProof.model_validate(raw_proof)
             validate_proof_ticket_key(proof, identifier.strip())
         except (ValidationError, ValueError) as err:
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, str(err)) from err
+
+    has_rc_report_headers = (
+        summary.strip().startswith("# Integration Agent Reality-Based Report")
+        or "## Reality Check Validation" in summary
+    )
+    has_rc_rejection_markers = (
+        "NEEDS WORK" in summary or "NEEDS_WORK" in summary or "FAILED" in summary
+    )
+    if proof is not None and (
+        has_rc_report_headers or (proof.reality_checker is not None and has_rc_rejection_markers)
+    ):
+        try:
+            validate_reality_checker_report(summary, require_ready=True)
+        except ValueError as err:
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, str(err)) from err
 
     if "to_state" in arguments and arguments["to_state"] is not None:

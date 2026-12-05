@@ -4,7 +4,7 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 47 items
+collecting ... collected 48 items
 
 kanban/tests/issues/test_proof.py::test_proof_positive_validation PASSED [  2%]
 kanban/tests/issues/test_proof.py::test_proof_traversal_double_slash_rejected PASSED [  4%]
@@ -13,38 +13,39 @@ kanban/tests/issues/test_proof.py::test_proof_ticket_key_mismatch_detection PASS
 kanban/tests/issues/test_proof.py::test_reality_checker_grade_and_verdict_bounds PASSED [ 10%]
 kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_positive PASSED [ 12%]
 kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_out_of_order_headings PASSED [ 14%]
-kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_needs_work_when_ready_omitted PASSED [ 17%]
-kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_failed_marker PASSED [ 19%]
-kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_non_ready PASSED [ 21%]
-kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_grade_a_without_ready PASSED [ 23%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_needs_work_when_ready_omitted PASSED [ 16%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_failed_marker PASSED [ 18%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_non_ready PASSED [ 20%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_grade_a_without_ready PASSED [ 22%]
 kanban/tests/issues/test_proof_validation.py::test_verification_proof_optional_reality_checker_and_anti_smuggling PASSED [ 25%]
 kanban/tests/issues/test_proof_validation.py::test_verify_committed_verification_proof_decoupled_and_strict PASSED [ 27%]
 kanban/tests/issues/test_workflow_complete_work.py::test_render_proof_table_pending_gate_and_dual_gate PASSED [ 29%]
 kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_standalone_agent_gated_allows_null_reality_checker PASSED [ 31%]
-kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_ungated_board_rejects_missing_reality_checker PASSED [ 34%]
-kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_rejects_smuggled_report_and_lone_surrogate PASSED [ 36%]
-kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_dual_gate_populated_reality_checker_backward_compatible PASSED [ 38%]
-kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_service_acquire_and_renew PASSED [ 40%]
-kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_service_heartbeat_and_release PASSED [ 42%]
-kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_expiry_sweeper_and_activity PASSED [ 44%]
-kanban/tests/issues/test_issue_leases_and_fencing.py::test_api_workflow_lease_lifecycle PASSED [ 46%]
-kanban/tests/issues/test_issue_leases_and_fencing.py::test_update_issue_row_version_cas_and_lease_check PASSED [ 48%]
-kanban/tests/issues/test_issue_workpad.py::test_workpad_service_crud_and_cas PASSED [ 51%]
-kanban/tests/issues/test_issue_workpad.py::test_workpad_service_surrogate_rejection_and_bounds PASSED [ 53%]
-kanban/tests/issues/test_issue_workpad.py::test_workpad_api_endpoints_and_silence PASSED [ 55%]
-kanban/tests/issues/test_issue_workpad.py::test_begin_work_with_use_workpad PASSED [ 57%]
-mcp/tests/agent/test_complete_work.py::test_mcp_verification_proof_schema_makes_reality_checker_optional PASSED [ 59%]
-mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_omitted_reality_checker_pending_gate PASSED [ 61%]
-mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_completed_without_gate_block PASSED [ 63%]
-mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_rejects_smuggled_reality_checker_report PASSED [ 65%]
-mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_dual_gate_backward_compatible PASSED [ 68%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_ungated_board_rejects_missing_reality_checker PASSED [ 33%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_rejects_smuggled_report_and_lone_surrogate PASSED [ 35%]
+kanban/tests/issues/test_workflow_complete_work.py::test_complete_work_dual_gate_populated_reality_checker_backward_compatible PASSED [ 37%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_service_acquire_and_renew PASSED [ 39%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_service_heartbeat_and_release PASSED [ 41%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_lease_expiry_sweeper_and_activity PASSED [ 43%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_api_workflow_lease_lifecycle PASSED [ 45%]
+kanban/tests/issues/test_issue_leases_and_fencing.py::test_update_issue_row_version_cas_and_lease_check PASSED [ 47%]
+kanban/tests/issues/test_issue_workpad.py::test_workpad_service_crud_and_cas PASSED [ 50%]
+kanban/tests/issues/test_issue_workpad.py::test_workpad_service_surrogate_rejection_and_bounds PASSED [ 52%]
+kanban/tests/issues/test_issue_workpad.py::test_workpad_api_endpoints_and_silence PASSED [ 54%]
+kanban/tests/issues/test_issue_workpad.py::test_begin_work_with_use_workpad PASSED [ 56%]
+mcp/tests/agent/test_complete_work.py::test_mcp_verification_proof_schema_makes_reality_checker_optional PASSED [ 58%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_omitted_reality_checker_pending_gate PASSED [ 60%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_completed_without_gate_block PASSED [ 62%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_rejects_smuggled_reality_checker_report PASSED [ 64%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_dual_gate_backward_compatible PASSED [ 66%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_null_rc PASSED [ 68%]
 mcp/tests/agent/test_workflow_argument_validation.py::test_begin_work_argument_validation PASSED [ 70%]
 mcp/tests/agent/test_workflow_argument_validation.py::test_transition_ticket_argument_validation PASSED [ 72%]
-mcp/tests/agent/test_workflow_argument_validation.py::test_complete_work_argument_validation PASSED [ 74%]
-mcp/tests/agent/test_workflow_argument_validation.py::test_tool_invocations_without_client PASSED [ 76%]
-mcp/tests/agent/test_workflow_argument_validation.py::test_mocked_upstream_responses PASSED [ 78%]
-mcp/tests/agent/test_workflow_argument_validation.py::test_schema_contracts_and_proof_definitions PASSED [ 80%]
-mcp/tests/agent/test_workflow_tools.py::test_begin_work_help PASSED      [ 82%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_complete_work_argument_validation PASSED [ 75%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_tool_invocations_without_client PASSED [ 77%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_mocked_upstream_responses PASSED [ 79%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_schema_contracts_and_proof_definitions PASSED [ 81%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_help PASSED      [ 83%]
 mcp/tests/agent/test_workflow_tools.py::test_begin_work_validation_errors PASSED [ 85%]
 mcp/tests/agent/test_workflow_tools.py::test_begin_work_positive_execution PASSED [ 87%]
 mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_help_and_guards PASSED [ 89%]
@@ -356,7 +357,7 @@ kanban/security/headers.py                                              299    2
 kanban/security/keys.py                                                 149    100     56      5    26%   43-54, 58, 63-78, 83-112, 117-142, 157-158, 163-189, 206-214, 235, 239, 257-261, 264-265
 kanban/security/mcp_keys.py                                             549    476    308      0     9%   124-182, 187, 197-207, 212-214, 219-223, 230-256, 284-667, 677-709, 721-1180, 1216-1332
 kanban/security/permissions.py                                          113     54     46     10    45%   88->87, 111-128, 137-146, 155-181, 210, 219, 223, 229, 254, 261-262, 265, 284, 287-308
-kanban/security/push_protection.py                                      249    163    134     18    28%   131-141, 146-190, 210-222, 226, 235-241, 248-254, 259-267, 275-278, 283-287, 292, 297-302, 315, 321-323, 337-339, 353-355, 369-371, 385-387, 401-403, 417-419, 433-435, 449-457, 471-473, 487-489, 503-505, 519-538, 552-560, 575-583, 599-612, 617-628, 652-682
+kanban/security/push_protection.py                                      249    155    134     21    31%   131-141, 146-190, 210-222, 226, 235-241, 248-254, 259-267, 277-278, 285-287, 292, 297-302, 315, 321-323, 337-339, 353-355, 369-371, 385-387, 401-403, 417-419, 433-435, 449-457, 471-473, 487-489, 503-505, 519-538, 552-560, 577, 583, 599-612, 617-628, 652-682
 kanban/security/ratelimit/__init__.py                                    17      0      0      0   100%
 kanban/security/ratelimit/base.py                                        57     10     12      5    78%   35-36, 39-43, 46-50, 53-54, 103-105
 kanban/security/ratelimit/decorator.py                                   66     18     24      7    68%   46, 56->59, 66-79, 112, 117->122, 120, 129-139, 147
@@ -601,7 +602,7 @@ kanban/tests/issues/__init__.py                                           0     
 kanban/tests/issues/test_issue_leases_and_fencing.py                    196      0      0      0   100%
 kanban/tests/issues/test_issue_workpad.py                               101      0      0      0   100%
 kanban/tests/issues/test_proof.py                                        53      0      0      0   100%
-kanban/tests/issues/test_proof_validation.py                             65      0      0      0   100%
+kanban/tests/issues/test_proof_validation.py                             66      0      2      0   100%
 kanban/tests/issues/test_workflow_complete_work.py                      107      0      0      0   100%
 kanban/tests/jobs/__init__.py                                             0      0      0      0   100%
 kanban/tests/jobs/conftest.py                                             3      3      0      0     0%   3-14
@@ -833,7 +834,7 @@ mcp/surfaces/admin/override_ticket_provenance.py                         99     
 mcp/surfaces/agent/__init__.py                                           26      0      0      0   100%
 mcp/surfaces/agent/add_comment.py                                        91     78     38      0    10%   52-112, 117-199
 mcp/surfaces/agent/begin_work.py                                        112     21     60     12    77%   92-102, 105-108, 111-114, 136, 146, 148, 150, 152, 189, 191, 193, 221
-mcp/surfaces/agent/complete_work.py                                     174     52     88     11    67%   111-112, 134-135, 159-162, 165-168, 179-204, 216, 222-254, 281, 294, 296, 318, 375->378
+mcp/surfaces/agent/complete_work.py                                     176     52     88     11    67%   111-112, 149-150, 162-165, 168-171, 182-207, 219, 225-257, 284, 297, 299, 321, 378->381
 mcp/surfaces/agent/create_ticket.py                                     133    105     66      0    14%   171-174, 179-183, 188-248, 255-275, 284-295, 300-319, 324-387
 mcp/surfaces/agent/link_objects.py                                      124    110     68      0     7%   57-105, 110-117, 122-257
 mcp/surfaces/agent/proof.py                                               5      0      0      0   100%
@@ -872,7 +873,7 @@ mcp/tests/admin/test_override_ticket_provenance.py                      294    2
 mcp/tests/agent/__init__.py                                               0      0      0      0   100%
 mcp/tests/agent/conftest.py                                             125      0      6      0   100%
 mcp/tests/agent/test_add_comment.py                                     171    171      4      0     0%   6-459
-mcp/tests/agent/test_complete_work.py                                    41      0      0      0   100%
+mcp/tests/agent/test_complete_work.py                                    51      0      0      0   100%
 mcp/tests/agent/test_create_ticket.py                                   299    299      6      0     0%   6-721
 mcp/tests/agent/test_gate_wait_seam.py                                   35     35      2      0     0%   5-92
 mcp/tests/agent/test_kan537_low_context.py                              107    107      8      0     0%   7-220
@@ -921,8 +922,8 @@ mcp/tests/test_workload_jwt_auth.py                                     153    1
 mcp/tests/test_yaml_out.py                                               67     67      0      0     0%   4-182
 mcp/yaml_out.py                                                          82     10     40      6    85%   41, 72->70, 123-125, 148, 153-155, 158, 160
 -----------------------------------------------------------------------------------------------------------------
-TOTAL                                                                144592 124258  24180    833    13%
-============================= 47 passed in 44.73s ==============================
+TOTAL                                                                144605 124250  24182    836    13%
+============================= 48 passed in 45.22s ==============================
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan616-456030c7/.venv/bin/python
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan616-456030c7
@@ -933,4 +934,4 @@ collecting ... collected 18 items / 17 deselected / 1 selected
 
 agent/tests/harnesses/test_in_app_sdk.py::test_kan616_verify_repo_proof_decoupled_and_anti_anchoring_preamble PASSED [100%]
 
-======================= 1 passed, 17 deselected in 2.12s =======================
+======================= 1 passed, 17 deselected in 2.13s =======================

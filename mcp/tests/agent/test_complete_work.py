@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock
 
+import jsonschema
 import pytest
 
 from mcp.errors import KbMcpError, McpErrorCode
@@ -43,6 +44,10 @@ def test_mcp_verification_proof_schema_makes_reality_checker_optional() -> None:
     assert VERIFICATION_PROOF_SCHEMA["required"] == ["qa_dir", "artifacts", "ci_run_url"]
     assert VERIFICATION_PROOF_SCHEMA["additionalProperties"] is False
     assert "reality_checker" in VERIFICATION_PROOF_SCHEMA["properties"]
+    assert VERIFICATION_PROOF_SCHEMA["properties"]["reality_checker"]["type"] == [
+        "object",
+        "null",
+    ]
     assert COMPLETE_WORK_SCHEMA["properties"]["verification_proof"] == VERIFICATION_PROOF_SCHEMA
 
 
@@ -164,3 +169,37 @@ async def test_mcp_complete_work_dual_gate_backward_compatible() -> None:
     )
     assert res["status"] == "completed"
     assert res["proof"]["verdict"] == "READY"
+
+
+async def test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_null_rc() -> None:
+    """KAN-616: normal summaries with FAILED/NEEDS_WORK and explicit reality_checker=None work."""
+    mock_client = AsyncMock()
+    mock_client.request = AsyncMock(
+        return_value={
+            "status": "pending_agent_gate",
+            "key": "KAN-616",
+            "execution_id": "0196ed40-7b2a-7000-8000-112233445566",
+            "active_agent": "reality-checker",
+            "from_state": {"name": "In Progress"},
+            "to_state": {"name": "Done"},
+        }
+    )
+
+    proof_with_null_rc: dict[str, Any] = {
+        "qa_dir": "docs/qa/KAN-616/",
+        "artifacts": ["docs/qa/KAN-616/unit-test-results.txt"],
+        "reality_checker": None,
+        "ci_run_url": "https://dash.hackedyour.info/runs/616",
+    }
+    jsonschema.validate(instance=proof_with_null_rc, schema=VERIFICATION_PROOF_SCHEMA)
+
+    res = await complete_work(
+        {
+            "identifier": "KAN-616",
+            "summary_markdown": "Resolved VALIDATION_FAILED and NEEDS_WORK regressions; 47 passed.",
+            "verification_proof": proof_with_null_rc,
+        },
+        client=mock_client,
+    )
+    assert res["status"] == "pending_agent_gate"
+    assert res["key"] == "KAN-616"

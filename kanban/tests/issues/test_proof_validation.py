@@ -124,18 +124,22 @@ def test_verification_proof_optional_reality_checker_and_anti_smuggling() -> Non
     assert proof.reality_checker is None
     validate_proof_ticket_key(proof, "KAN-616")
 
-    # 2. Smuggling reality-checker-report.md in artifacts[] when reality_checker is None fails
-    with pytest.raises(ValidationError, match="cannot be included in artifacts"):
-        VerificationProof.model_validate(
-            {
-                "qa_dir": "docs/qa/KAN-616/",
-                "artifacts": [
-                    "docs/qa/KAN-616/unit-test-results.txt",
-                    "docs/qa/KAN-616/reality-checker-report.md",
-                ],
-                "ci_run_url": "https://dash.hackedyour.info/runs/616",
-            }
-        )
+    # 2. Smuggling reality-checker-report.md (including case variants) when rc is None fails
+    for smuggled in (
+        "docs/qa/KAN-616/reality-checker-report.md",
+        "docs/qa/KAN-616/Reality-Checker-Report.md",
+    ):
+        with pytest.raises(ValidationError, match="cannot be included in artifacts"):
+            VerificationProof.model_validate(
+                {
+                    "qa_dir": "docs/qa/KAN-616/",
+                    "artifacts": [
+                        "docs/qa/KAN-616/unit-test-results.txt",
+                        smuggled,
+                    ],
+                    "ci_run_url": "https://dash.hackedyour.info/runs/616",
+                }
+            )
 
     # 3. Dual-Gate mode with reality_checker populated still allows report in artifacts[]
     dual = VerificationProof.model_validate(

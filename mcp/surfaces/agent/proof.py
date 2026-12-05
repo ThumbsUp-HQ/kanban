@@ -48,7 +48,7 @@ VERIFICATION_PROOF_SCHEMA: Final[dict[str, Any]] = {
             },
         },
         "reality_checker": {
-            "type": "object",
+            "type": ["object", "null"],
             "properties": {
                 "verdict": {
                     "type": "string",

@@ -16,7 +16,10 @@
         }
       },
       "reality_checker": {
-        "type": "object",
+        "type": [
+          "object",
+          "null"
+        ],
         "properties": {
           "verdict": {
             "type": "string",
