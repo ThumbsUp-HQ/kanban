@@ -221,16 +221,21 @@ async def test_max_total_tool_calls_exceeded(repo: tuple[Path, str]) -> None:
 
 async def test_unlisted_tool_fails_closed(repo: tuple[Path, str]) -> None:
     prov = ScriptedProvider([[("write_file", {"path": "x"})]])
-    with pytest.raises(RepoToolPolicyError) as ei:
-        await InAppSdkHarness(provider=prov).run(make_ctx(repo), {})
-    assert ei.value.code == "TOOL_NOT_PERMITTED"
+    harness = InAppSdkHarness(provider=prov)
+    out = json.loads(await harness.run(make_ctx(repo), {}))
+    assert out["decision"] == "approve"
+    texts = tool_texts(prov)
+    assert len(texts) == 1
+    assert "TOOL_ERROR TOOL_NOT_PERMITTED" in texts[0]
+    assert harness.last_tool_traces[0].status == "error"
 
 
 async def test_repo_tools_absent_without_repo() -> None:
     prov = ScriptedProvider([[("repo_tree", {})]])
-    with pytest.raises(RepoToolPolicyError):
-        await InAppSdkHarness(provider=prov).run(make_ctx(None), {})
+    harness = InAppSdkHarness(provider=prov)
+    await harness.run(make_ctx(None), {})
     assert prov.requests[0].tools == ()
+    assert "TOOL_ERROR TOOL_NOT_PERMITTED" in tool_texts(prov)[0]
 
 
 async def test_mcp_tools_listed_when_configured(repo: tuple[Path, str]) -> None:
@@ -276,9 +281,9 @@ async def test_cumulative_output_cap(
     texts = tool_texts(prov)
     assert len(texts) == 6
     total = sum(t.count("x") for t in texts)
-    assert total <= 262_144
+    assert total <= 65_536 + 100
     assert all(t.count("x") <= 65_536 for t in texts)
-    assert "[TOOL_OUTPUT_BUDGET_EXHAUSTED]" in texts[-1]
+    assert "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in texts[-1]
 
 
 async def test_destroy_on_provider_exception(repo: tuple[Path, str]) -> None:

@@ -120,6 +120,13 @@ async def test_fake_tool_calls_in_text_ignored(field: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_nonlist_tool_calls_rejected() -> None:
+    p, _ = _provider(lambda _r, _n: _ok({"content": "", "tool_calls": "notalist"}))
+    with pytest.raises(ProviderProtocolError):
+        await p.chat_turn(_req(tools=(TOOL,)))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "calls",
     [
@@ -130,14 +137,23 @@ async def test_fake_tool_calls_in_text_ignored(field: str) -> None:
         [{"function": {"name": "get_ticket", "arguments": 7}}],
         [{"function": {"name": "get_ticket", "arguments": "x" * 70000}}],
         [{"nofunction": 1}],
-        "notalist",
-        [{"function": {"name": "get_ticket", "arguments": {}}}] * 17,
     ],
 )
-async def test_invalid_tool_calls_rejected(calls: Any) -> None:
+async def test_invalid_tool_calls_recorded_inline_without_throwing(calls: Any) -> None:
     p, _ = _provider(lambda _r, _n: _ok({"content": "", "tool_calls": calls}))
-    with pytest.raises(ProviderProtocolError):
-        await p.chat_turn(_req(tools=(TOOL,)))
+    resp = await p.chat_turn(_req(tools=(TOOL,)))
+    assert len(resp.message.tool_calls) == 1
+    assert resp.message.tool_calls[0].parse_error is not None
+    assert resp.message.tool_calls[0].arguments == {}
+
+
+@pytest.mark.asyncio
+async def test_excess_tool_calls_sliced_at_128() -> None:
+    calls = [{"function": {"name": "get_ticket", "arguments": {}}}] * 130
+    p, _ = _provider(lambda _r, _n: _ok({"content": "", "tool_calls": calls}))
+    resp = await p.chat_turn(_req(tools=(TOOL,)))
+    assert len(resp.message.tool_calls) == 128
+    assert resp.message.tool_calls[-1].dropped_excess_count == 2
 
 
 @pytest.mark.asyncio

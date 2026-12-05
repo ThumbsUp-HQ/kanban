@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictInt, model_val
 from agent.providers.base import (
     MAX_PROBE_TOOL_CALLS,
     MAX_TOOL_CALLS_PER_TURN,
+    MAX_WIRE_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -41,6 +42,7 @@ from agent.providers.base import (
     ToolCallRequest,
     ToolProbeResult,
     ToolProbingProvider,
+    build_wire_tool_call,
 )
 from agent.providers.errors import (
     ProviderHTTPError,
@@ -51,7 +53,11 @@ from agent.providers.errors import (
     ProviderUnavailable,
 )
 from agent.providers.net_guard import Resolver, resolve_and_pin
-from agent.providers.schema_utils import clean_ollama_schema, strip_think_tags
+from agent.providers.schema_utils import (
+    clean_ollama_schema,
+    extract_first_json_object,
+    strip_think_tags,
+)
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
@@ -224,45 +230,40 @@ def _safe_body(response: httpx.Response) -> str:
     return scrub_text(response.text[:_MAX_ERROR_BODY_CHARS])
 
 
-def _parse_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:  # noqa: C901
-    """Strictly validate structured tool_calls against the declared allowlist."""
+def _parse_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
+    """Deserialize structured tool_calls without throwing on per-call schema or policy errors."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
         msg = "Ollama tool_calls is not a list"
         raise ProviderProtocolError(msg)
-    if len(raw) > _MAX_TOOL_CALLS:
-        msg = f"Ollama returned {len(raw)} tool calls (max {_MAX_TOOL_CALLS})"
-        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+    dropped = max(0, len(raw) - MAX_WIRE_TOOL_CALLS_PER_TURN)
+    items = raw[:MAX_WIRE_TOOL_CALLS_PER_TURN]
     calls: list[ChatToolCall] = []
-    for item in raw:
+    for idx, item in enumerate(items):
+        excess = dropped if idx == len(items) - 1 else 0
+        call_id = item.get("id") if isinstance(item, dict) else None
+        norm_id = call_id if isinstance(call_id, str) else None
         fn = item.get("function") if isinstance(item, dict) else None
         if not isinstance(fn, dict):
-            msg = "Ollama tool call missing function object"
-            raise ProviderProtocolError(msg)
-        name = fn.get("name")
-        if not isinstance(name, str) or name not in allowed:
-            msg = "Ollama tool call names an undeclared tool"
-            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
-        args = fn.get("arguments", {})
-        if isinstance(args, str):
-            if len(args.encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
-                msg = "Ollama tool call arguments too large"
-                raise ProviderProtocolError(msg)
-            try:
-                args = json.loads(args)
-            except json.JSONDecodeError as err:
-                msg = "Ollama tool call arguments are malformed JSON"
-                raise ProviderProtocolError(msg) from err
-        if not isinstance(args, dict):
-            msg = "Ollama tool call arguments are not an object"
-            raise ProviderProtocolError(msg)
-        call_id = item.get("id")
+            calls.append(
+                ChatToolCall(
+                    id=norm_id,
+                    name="__invalid_tool_name__",
+                    arguments={},
+                    parse_error="PROTOCOL_ERROR: Ollama tool call missing function object",
+                    dropped_excess_count=excess,
+                )
+            )
+            continue
         calls.append(
-            ChatToolCall(
-                id=call_id if isinstance(call_id, str) else None,
-                name=name,
-                arguments=args,
+            build_wire_tool_call(
+                call_id=norm_id,
+                raw_name=fn.get("name"),
+                raw_args=fn.get("arguments", {}),
+                allowed=allowed,
+                provider_label="Ollama",
+                dropped_excess_count=excess,
             )
         )
     return tuple(calls)
@@ -911,7 +912,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             msg = f"Ollama HTTP request failed: {err}"
             raise ProviderProtocolError(msg) from err
 
-    async def generate_structured(  # noqa: C901, PLR0915
+    async def generate_structured(  # noqa: C901, PLR0912, PLR0915
         self,
         req: StructuredRequest[T],
     ) -> StructuredResponse[T]:
@@ -976,18 +977,24 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             cleaned_content = strip_think_tags(content_str)
             done_reason = data.get("done_reason")
 
+            parsed_json: dict[str, Any] | None = None
             try:
-                parsed_json = json.loads(cleaned_content)
-            except json.JSONDecodeError as err:
+                loaded = json.loads(cleaned_content)
+                if isinstance(loaded, dict):
+                    parsed_json = loaded
+            except json.JSONDecodeError:
+                parsed_json = extract_first_json_object(content_str)
+
+            if parsed_json is None:
                 if done_reason == "length":
                     msg = (
                         f"Ollama structured output truncated: done_reason=length "
                         f"(truncated at num_predict={budget}, "
                         f"thinking_chars={len(str(msg_obj.get('thinking', '')))}): {content_str!r}"
                     )
-                    raise ProviderSchemaError(msg) from err
+                    raise ProviderSchemaError(msg)
                 msg = f"Ollama message content is not valid JSON: {content_str!r}"
-                raise ProviderSchemaError(msg) from err
+                raise ProviderSchemaError(msg)
 
             try:
                 parsed_model = req.response_model.model_validate(parsed_json)

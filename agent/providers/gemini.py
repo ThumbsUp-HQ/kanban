@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_val
 from agent.providers.base import (
     MAX_PROBE_TOOL_CALLS,
     MAX_TOOL_CALLS_PER_TURN,
+    MAX_WIRE_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -35,6 +36,7 @@ from agent.providers.base import (
     ToolCallRequest,
     ToolProbeResult,
     ToolProbingProvider,
+    build_wire_tool_call,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -46,7 +48,11 @@ from agent.providers.errors import (
     ProviderTimeout,
 )
 from agent.providers.openai_provider import enforce_response_cap
-from agent.providers.schema_utils import clean_gemini_schema, strip_think_tags
+from agent.providers.schema_utils import (
+    clean_gemini_schema,
+    extract_first_json_object,
+    strip_think_tags,
+)
 from kanban.ai_config.net_guard import (
     is_hard_denied,
     is_local_or_private_ip,
@@ -161,21 +167,24 @@ def _contents_from_messages(  # noqa: C901
 
 
 def _extract_function_calls(parts: list[types.Part], allowed: frozenset[str]) -> list[ChatToolCall]:
-    """Extract structured function_call parts only, enforcing count, allowlist and size caps."""
+    """Extract structured function_call parts without throwing on per-call schema/policy errors."""
     found = [p.function_call for p in parts if p.function_call is not None]
-    if len(found) > _MAX_TOOL_CALLS:
-        msg = f"Gemini returned {len(found)} tool calls (max {_MAX_TOOL_CALLS})"
-        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+    dropped = max(0, len(found) - MAX_WIRE_TOOL_CALLS_PER_TURN)
+    items = found[:MAX_WIRE_TOOL_CALLS_PER_TURN]
     calls: list[ChatToolCall] = []
-    for fc in found:
-        if not fc.name or fc.name not in allowed:
-            msg = "Gemini tool call names an undeclared tool"
-            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
-        args = fc.args if fc.args is not None else {}
-        if len(json.dumps(args).encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
-            msg = "Gemini tool call arguments too large"
-            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
-        calls.append(ChatToolCall(id=fc.id, name=fc.name, arguments=args))
+    for idx, fc in enumerate(items):
+        excess = dropped if idx == len(items) - 1 else 0
+        raw_args = fc.args if fc.args is not None else {}
+        calls.append(
+            build_wire_tool_call(
+                call_id=fc.id if isinstance(fc.id, str) else None,
+                raw_name=fc.name,
+                raw_args=raw_args,
+                allowed=allowed,
+                provider_label="Gemini",
+                dropped_excess_count=excess,
+            )
+        )
     return calls
 
 
@@ -574,6 +583,9 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             raw_json = resp.text or ""
 
         raw_json = strip_think_tags(raw_json)
+        extracted = extract_first_json_object(raw_json)
+        if extracted is not None:
+            raw_json = json.dumps(extracted)
 
         try:
             parsed_model = req.response_model.model_validate_json(raw_json)

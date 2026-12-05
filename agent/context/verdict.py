@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent.providers.schema_utils import extract_json_objects
 from kanban.workflows.gate_types import GateDecision, LinkSpec
 
 if TYPE_CHECKING:
@@ -121,51 +122,11 @@ def canonical_verdict_sha256(verdict: TransitionVerdict) -> tuple[bytes, str]:
     return digest, digest.hex()
 
 
-def _extract_candidates(text: str) -> list[dict[str, Any]]:  # noqa: C901
+def _extract_candidates(text: str) -> list[dict[str, Any]]:
     """Extract candidate verdict JSON objects from raw agent stdout."""
-    candidates: list[dict[str, Any]] = []
-    seen_texts: set[str] = set()
-
-    # 1. Whole text JSON attempt
-    stripped = text.strip()
-    if stripped.startswith("{") and stripped.endswith("}"):
-        try:
-            parsed = json.loads(stripped)
-            if isinstance(parsed, dict) and parsed.get("schema") == "kb-transition-verdict/v1":
-                candidates.append(parsed)
-                seen_texts.add(json.dumps(parsed, sort_keys=True))
-        except (ValueError, TypeError):
-            pass
-
-    # 2. Markdown fenced code blocks: ```json ... ```
-    re_code_block = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
-    for match in re_code_block.finditer(text):
-        raw_block = match.group(1).strip()
-        try:
-            parsed = json.loads(raw_block)
-            if isinstance(parsed, dict) and parsed.get("schema") == "kb-transition-verdict/v1":
-                canon = json.dumps(parsed, sort_keys=True)
-                if canon not in seen_texts:
-                    candidates.append(parsed)
-                    seen_texts.add(canon)
-        except (ValueError, TypeError):
-            pass
-
-    # 3. Line by line scanning for JSON objects containing schema
-    for line in text.splitlines():
-        line_s = line.strip()
-        if line_s.startswith("{") and line_s.endswith("}"):
-            try:
-                parsed = json.loads(line_s)
-                if isinstance(parsed, dict) and parsed.get("schema") == "kb-transition-verdict/v1":
-                    canon = json.dumps(parsed, sort_keys=True)
-                    if canon not in seen_texts:
-                        candidates.append(parsed)
-                        seen_texts.add(canon)
-            except (ValueError, TypeError):
-                pass
-
-    return candidates
+    return [
+        obj for obj in extract_json_objects(text) if obj.get("schema") == "kb-transition-verdict/v1"
+    ]
 
 
 def parse_verdict_output(raw: bytes, ctx: RenderedContext) -> VerdictResult:  # noqa: C901

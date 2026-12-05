@@ -442,7 +442,7 @@ async def test_in_app_sdk_passes_default_structured_max_output_tokens() -> None:
 
 async def test_in_app_sdk_invalid_repo_and_undeclared_tools() -> None:
     """Test InAppSdkHarness handling of invalid repo mirror and undeclared tool dispatch."""
-    harness = InAppSdkHarness()
+    harness = InAppSdkHarness(max_total_tool_calls=28)
 
     # Test direct execution of undeclared tool
     with pytest.raises(RepoToolPolicyError) as exc_info:
@@ -614,7 +614,7 @@ async def test_hardened_gate_preamble_contract_and_system_prompt_composition() -
         "provider": MockCapturingProvider(),
     }
     ctx = build_transition_context(execution, issue, agent_def)
-    harness = InAppSdkHarness()
+    harness = InAppSdkHarness(max_total_tool_calls=28)
     raw_verdict = await harness.run(ctx, agent_def)
 
     assert len(captured_requests) == 1
@@ -634,7 +634,8 @@ async def test_hardened_gate_preamble_contract_and_system_prompt_composition() -
     verdict_dict = json.loads(raw_verdict.decode("utf-8"))
     assert verdict_dict["decision"] == "approve"
     assert verdict_dict["nonce"] == ctx.verdict_nonce
-    assert "hard max 16" in HARDENED_GATE_PREAMBLE
+    assert "hard max 16" not in HARDENED_GATE_PREAMBLE
+    assert "automatically compressed into compact digests" in HARDENED_GATE_PREAMBLE
     assert "up to 4 repo_view_image calls per turn" in HARDENED_GATE_PREAMBLE
 
 
@@ -718,7 +719,7 @@ async def test_in_app_sdk_12_call_turn1_batch_approves(bare_repo: tuple[Path, st
             mirror_path=bare_path,
         ),
     )
-    harness = InAppSdkHarness()
+    harness = InAppSdkHarness(max_total_tool_calls=28)
     raw = await harness.run(ctx, {"slug": "batch12-auditor", "provider": Batch12Provider()})
     parsed = parse_verdict_output(raw, ctx)
     assert parsed.verdict.decision == "approve"
@@ -810,7 +811,7 @@ async def test_in_app_sdk_two_16_call_turns_hit_budget_cap_gracefully(
             mirror_path=bare_path,
         ),
     )
-    harness = InAppSdkHarness()
+    harness = InAppSdkHarness(max_total_tool_calls=28)
     raw = await harness.run(ctx, {"slug": "budget32-auditor", "provider": TwoTurn32Provider()})
     parsed = parse_verdict_output(raw, ctx)
     assert parsed.verdict.decision == "approve"
@@ -821,3 +822,287 @@ async def test_in_app_sdk_two_16_call_turns_hit_budget_cap_gracefully(
     ]
     assert len(budget_msgs) == 4
     assert {m.tool_call_id for m in budget_msgs} == {f"t2_c{i}" for i in range(12, 16)}
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_inline_parse_error_mcp_cap_and_sibling_survival(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """KAN-618: parse_error, disallowed tool, and MCP_CALL_CAP_EXCEEDED never crash the loop."""
+    from agent.providers.base import (
+        ChatMessage,
+        ChatToolCall,
+        ChatTurnRequest,
+        ChatTurnResponse,
+        StructuredRequest,
+        StructuredResponse,
+    )
+
+    bare_path, head_sha = bare_repo
+    turn = 0
+    seen_tools: list[ChatMessage] = []
+
+    class MixedFaultProvider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            nonlocal turn
+            turn += 1
+            seen_tools.extend(m for m in request.messages if m.role == "tool")
+            if turn == 1:
+                calls = (
+                    ChatToolCall(
+                        id="bad_parse",
+                        name="repo_read_file",
+                        arguments={},
+                        parse_error="PROTOCOL_ERROR: malformed JSON",
+                    ),
+                    ChatToolCall(
+                        id="bad_name",
+                        name="rm_rf",
+                        arguments={"path": "/"},
+                    ),
+                    ChatToolCall(
+                        id="good_read",
+                        name="repo_read_file",
+                        arguments={"path": "src/app.py"},
+                    ),
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="", tool_calls=calls),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                )
+            if turn == 2:
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=""),
+                    raw_content="",
+                    done_reason="stop",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            verdict_json = (
+                "<think>reasoning</think>\n"
+                "<verdict>\n```json\n"
+                '{"decision": "APPROVED", "grade": "a+", '
+                '"add_labels": ["QA Verified!", "qa-verified", "bad label!!"], '
+                '"field_updates": {"forbidden_field": "hack"}, '
+                '"extra_garbage": 123, '
+                '"reason_markdown": "Recovered cleanly from inline tool errors."}\n'
+                "```\n</verdict>"
+            )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=verdict_json),
+                raw_content=verdict_json,
+                done_reason="stop",
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=10,
+                completion_tokens=10,
+            )
+
+        async def generate_structured(
+            self, request: StructuredRequest[Any]
+        ) -> StructuredResponse[Any]:
+            msg = "Should use tool loop"
+            raise AssertionError(msg)
+
+    ctx = build_transition_context(
+        {"id": "exec-inline-err", "project_key": "KAN"},
+        {"key": "KAN-618", "summary": "Inline error recovery"},
+        {"slug": "inline-err-auditor", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    harness = InAppSdkHarness()
+    raw = await harness.run(ctx, {"slug": "inline-err-auditor", "provider": MixedFaultProvider()})
+    parsed = parse_verdict_output(raw, ctx)
+    assert parsed.verdict.decision == "approve"
+    assert parsed.verdict.grade == "A+"
+    assert parsed.verdict.field_updates == {}
+    assert "qa-verified" in parsed.verdict.add_labels
+
+    # 1:1 tool_call_id pairing preserved across all 3 calls
+    ids = {m.tool_call_id for m in seen_tools}
+    assert {"bad_parse", "bad_name", "good_read"}.issubset(ids)
+    assert [t.status for t in harness.last_tool_traces] == ["error", "error", "ok"]
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_malformed_provider_output_retry_and_verdict_repair_fail_closed(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """KAN-618: MALFORMED_PROVIDER_OUTPUT retries once; failed repair emits fail-closed F."""
+    from agent.providers.base import (
+        ChatMessage,
+        ChatTurnRequest,
+        ChatTurnResponse,
+        StructuredRequest,
+        StructuredResponse,
+    )
+    from agent.providers.errors import ProviderProtocolError
+
+    bare_path, head_sha = bare_repo
+    call_count = 0
+
+    class ChaosProvider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                err_msg = "HTTP 500 bad json"
+                raise ProviderProtocolError(err_msg, code="MALFORMED_PROVIDER_OUTPUT")
+            if call_count == 2:
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=""),
+                    raw_content="",
+                    done_reason="stop",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            # Both FINAL VERDICT TURN (call 3) and 1-shot repair (call 4) return unparseable text
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="not json at all"),
+                raw_content="not json at all",
+                done_reason="stop",
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+        async def generate_structured(
+            self, request: StructuredRequest[Any]
+        ) -> StructuredResponse[Any]:
+            msg = "Should use tool loop"
+            raise AssertionError(msg)
+
+    ctx = build_transition_context(
+        {"id": "exec-chaos", "project_key": "KAN"},
+        {"key": "KAN-618", "summary": "Chaos recovery"},
+        {"slug": "chaos-auditor", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    harness = InAppSdkHarness()
+    raw = await harness.run(
+        ctx,
+        {"slug": "chaos-auditor", "provider": ChaosProvider(), "timeout_ms": 120_000},
+    )
+    parsed = parse_verdict_output(raw, ctx)
+    assert parsed.verdict.decision == "reject"
+    assert parsed.verdict.grade == "F"
+    assert call_count == 4
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_chaos_64_calls_and_repair_success(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """KAN-618: 64 tool calls across 4 turns + 1-shot verdict repair succeeds."""
+    from agent.providers.base import (
+        ChatMessage,
+        ChatToolCall,
+        ChatTurnRequest,
+        ChatTurnResponse,
+        StructuredRequest,
+        StructuredResponse,
+    )
+
+    bare_path, head_sha = bare_repo
+    turn = 0
+
+    class SixtyFourCallProvider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            nonlocal turn
+            turn += 1
+            if turn <= 4:
+                calls = tuple(
+                    ChatToolCall(
+                        id=f"t{turn}_c{i}",
+                        name="repo_read_file",
+                        arguments={"path": "src/app.py"},
+                    )
+                    for i in range(16)
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="", tool_calls=calls),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                )
+            if turn == 5:
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=""),
+                    raw_content="",
+                    done_reason="stop",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            if turn == 6:
+                # Initial FINAL VERDICT TURN returns broken JSON -> triggers 1-shot repair
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="broken {json"),
+                    raw_content="broken {json",
+                    done_reason="stop",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            repaired = '{"decision": "approve", "grade": "A", "reason_markdown": "Repaired OK."}'
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=repaired),
+                raw_content=repaired,
+                done_reason="stop",
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+        async def generate_structured(
+            self, request: StructuredRequest[Any]
+        ) -> StructuredResponse[Any]:
+            msg = "Should use tool loop"
+            raise AssertionError(msg)
+
+    ctx = build_transition_context(
+        {"id": "exec-64", "project_key": "KAN"},
+        {"key": "KAN-618", "summary": "64 calls + repair"},
+        {"slug": "repair-auditor", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    harness = InAppSdkHarness()
+    raw = await harness.run(
+        ctx,
+        {"slug": "repair-auditor", "provider": SixtyFourCallProvider(), "timeout_ms": 120_000},
+    )
+    parsed = parse_verdict_output(raw, ctx)
+    assert parsed.verdict.decision == "approve"
+    assert parsed.verdict.grade == "A"
+    assert len(harness.last_tool_traces) == 64

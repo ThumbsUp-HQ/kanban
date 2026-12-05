@@ -18,6 +18,7 @@ from pydantic import BaseModel, SecretStr
 from agent.context.transition_context import McpAccess, RepoContext, build_transition_context
 from agent.harnesses.in_app_sdk import InAppSdkHarness
 from agent.providers.base import (
+    MAX_WIRE_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -196,16 +197,18 @@ async def test_fake_tool_call_in_free_text_ignored() -> None:
 
 
 async def test_disallowed_tool() -> None:
-    with pytest.raises(ProviderProtocolError) as ei:
-        await _fixed(_completion(None, [_tc(name="rm_rf")])).chat_turn(_req())
-    assert ei.value.code == "TOOL_NOT_ALLOWED"
+    resp = await _fixed(_completion(None, [_tc(name="rm_rf")])).chat_turn(_req())
+    assert len(resp.message.tool_calls) == 1
+    assert resp.message.tool_calls[0].parse_error is not None
+    assert "TOOL_NOT_ALLOWED" in resp.message.tool_calls[0].parse_error
+    assert resp.message.tool_calls[0].arguments == {}
 
 
-async def test_too_many_tool_calls() -> None:
-    calls = [_tc(cid=f"c{i}") for i in range(17)]
-    with pytest.raises(ProviderProtocolError) as ei:
-        await _fixed(_completion(None, calls)).chat_turn(_req())
-    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
+async def test_too_many_tool_calls_sliced_at_128() -> None:
+    calls = [_tc(cid=f"c{i}") for i in range(MAX_WIRE_TOOL_CALLS_PER_TURN + 5)]
+    resp = await _fixed(_completion(None, calls)).chat_turn(_req())
+    assert len(resp.message.tool_calls) == MAX_WIRE_TOOL_CALLS_PER_TURN
+    assert resp.message.tool_calls[-1].dropped_excess_count == 5
 
 
 @pytest.mark.parametrize("count", [8, 9, 16])
@@ -216,12 +219,19 @@ async def test_parallel_tool_calls_up_to_16_allowed(count: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "args",
-    [json.dumps({"pattern": "x" * (64 * 1024)}), "{not json", "[1,2]"],
+    ("args", "expected_code"),
+    [
+        (json.dumps({"pattern": "x" * (64 * 1024)}), "TOOL_ARGS_TOO_LARGE"),
+        ("{not json", "PROTOCOL_ERROR"),
+        ("[1,2]", "PROTOCOL_ERROR"),
+    ],
 )
-async def test_bad_tool_arguments(args: str) -> None:
-    with pytest.raises(ProviderProtocolError):
-        await _fixed(_completion(None, [_tc(args=args)])).chat_turn(_req())
+async def test_bad_tool_arguments(args: str, expected_code: str) -> None:
+    resp = await _fixed(_completion(None, [_tc(args=args)])).chat_turn(_req())
+    assert len(resp.message.tool_calls) == 1
+    assert resp.message.tool_calls[0].parse_error is not None
+    assert expected_code in resp.message.tool_calls[0].parse_error
+    assert resp.message.tool_calls[0].arguments == {}
 
 
 async def test_empty_choices_and_refusal() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -47,6 +48,7 @@ __all__ = [
     "MAX_IMAGE_BASE64_CHARS",
     "MAX_PROBE_TOOL_CALLS",
     "MAX_TOOL_CALLS_PER_TURN",
+    "MAX_WIRE_TOOL_CALLS_PER_TURN",
     "AllProvidersUnavailable",
     "CLIRunRequest",
     "CLIRunResult",
@@ -80,6 +82,7 @@ __all__ = [
     "ToolDefinition",
     "ToolProbeResult",
     "ToolProbingProvider",
+    "build_wire_tool_call",
 ]
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -87,6 +90,7 @@ TModel = TypeVar("TModel", bound=BaseModel)
 MAX_IMAGE_BASE64_CHARS: Final[int] = 2_800_000
 MAX_CHAT_IMAGES: Final[int] = 8
 MAX_TOOL_CALLS_PER_TURN: Final[int] = 16
+MAX_WIRE_TOOL_CALLS_PER_TURN: Final[int] = 128
 MAX_PROBE_TOOL_CALLS: Final[int] = 8
 _MAX_TOTAL_IMAGE_BASE64_CHARS: Final[int] = 12_000_000
 _MAX_BATCH_INPUTS: int = 64
@@ -277,6 +281,88 @@ class ChatToolCall(BaseModel):
     id: str | None = None
     name: str
     arguments: dict[str, Any]
+    parse_error: str | None = None
+    dropped_excess_count: int = 0
+
+
+_MAX_WIRE_TOOL_NAME_CHARS: Final[int] = 128
+_MAX_WIRE_TOOL_ARGS_BYTES: Final[int] = 64 * 1024
+
+
+def build_wire_tool_call(  # noqa: PLR0911, PLR0913
+    *,
+    call_id: str | None,
+    raw_name: object,
+    raw_args: object,
+    allowed: frozenset[str],
+    provider_label: str,
+    dropped_excess_count: int = 0,
+) -> ChatToolCall:
+    """Deserialize one wire tool call without raising on per-call schema or policy errors."""
+    if not isinstance(raw_name, str) or not raw_name:
+        return ChatToolCall(
+            id=call_id,
+            name="__invalid_tool_name__",
+            arguments={},
+            parse_error=f"PROTOCOL_ERROR: {provider_label} tool call missing tool name",
+            dropped_excess_count=dropped_excess_count,
+        )
+    name = raw_name[:_MAX_WIRE_TOOL_NAME_CHARS]
+    if name not in allowed:
+        return ChatToolCall(
+            id=call_id,
+            name=name,
+            arguments={},
+            parse_error=f"TOOL_NOT_ALLOWED: {provider_label} tool call '{name}' is not declared",
+            dropped_excess_count=dropped_excess_count,
+        )
+    args_obj: object = raw_args
+    if isinstance(args_obj, str):
+        if len(args_obj.encode("utf-8")) > _MAX_WIRE_TOOL_ARGS_BYTES:
+            return ChatToolCall(
+                id=call_id,
+                name=name,
+                arguments={},
+                parse_error=(
+                    f"TOOL_ARGS_TOO_LARGE: {provider_label} tool call arguments exceed 64 KiB"
+                ),
+                dropped_excess_count=dropped_excess_count,
+            )
+        try:
+            args_obj = json.loads(args_obj) if args_obj.strip() else {}
+        except json.JSONDecodeError:
+            return ChatToolCall(
+                id=call_id,
+                name=name,
+                arguments={},
+                parse_error=(
+                    f"PROTOCOL_ERROR: {provider_label} tool call arguments are malformed JSON"
+                ),
+                dropped_excess_count=dropped_excess_count,
+            )
+    if not isinstance(args_obj, dict):
+        return ChatToolCall(
+            id=call_id,
+            name=name,
+            arguments={},
+            parse_error=f"PROTOCOL_ERROR: {provider_label} tool call arguments are not an object",
+            dropped_excess_count=dropped_excess_count,
+        )
+    if len(json.dumps(args_obj).encode("utf-8")) > _MAX_WIRE_TOOL_ARGS_BYTES:
+        return ChatToolCall(
+            id=call_id,
+            name=name,
+            arguments={},
+            parse_error=f"TOOL_ARGS_TOO_LARGE: {provider_label} tool call arguments exceed 64 KiB",
+            dropped_excess_count=dropped_excess_count,
+        )
+    return ChatToolCall(
+        id=call_id,
+        name=name,
+        arguments=args_obj,
+        parse_error=None,
+        dropped_excess_count=dropped_excess_count,
+    )
 
 
 class ChatImage(BaseModel):

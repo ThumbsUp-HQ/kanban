@@ -389,3 +389,25 @@ def test_invalid_json_lines_and_blocks_ignored() -> None:
     result = parse_verdict_output(mixed.encode("utf-8"), ctx)
     assert result.decision.decision == "approve"
     assert result.decision.reason_markdown == "Survived bad blocks"
+
+
+def test_xml_and_think_wrapped_verdict_extracted() -> None:
+    """KAN-618: XML tags and <think> blocks around balanced JSON are stripped cleanly."""
+    ctx = _make_context()
+    payload_json = json.dumps(
+        {
+            "schema": "kb-transition-verdict/v1",
+            "nonce": ctx.verdict_nonce,
+            "decision": "approve",
+            "reason_markdown": "Extracted from XML + think wrapper",
+            "field_updates": {},
+            "add_labels": [],
+            "add_links": [],
+        }
+    )
+    wrapped = (
+        f"<think>internal reasoning {{not json}}</think>\n<verdict>\n{payload_json}\n</verdict>"
+    )
+    result = parse_verdict_output(wrapped.encode("utf-8"), ctx)
+    assert result.decision.decision == "approve"
+    assert result.decision.reason_markdown == "Extracted from XML + think wrapper"

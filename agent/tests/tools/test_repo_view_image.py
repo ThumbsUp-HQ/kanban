@@ -394,7 +394,7 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
     )
     assert json.loads(out_bytes)["decision"] == "approve"
     assert MAX_IMAGES_PER_TURN == 4
-    assert MAX_IMAGES_PER_RUN == 6
+    assert MAX_IMAGES_PER_RUN == 16
 
     # Verify turn 2 received ONE user message with 4 attached images and untrusted visual preamble
     req2 = provider.requests[1]
@@ -413,10 +413,11 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
     assert any("[IMAGE_BUDGET_EXHAUSTED: limit reached]" in m.content for m in tool_msgs_t2)
     assert any("TOOL_ERROR REPO_IMAGE_UNSUPPORTED" in m.content for m in tool_msgs_t2)
 
-    # Verify turn 3 received 2 more images (total 6) and shot7 was rejected by per-run cap
+    # Verify turn 3 received Turn 2's 3 images while Turn 1's 4 images were evicted
     req3 = provider.requests[2]
     all_images = [img for m in req3.messages for img in m.images]
-    assert len(all_images) == 6
+    assert len(all_images) == 3
+    assert any("[PRIOR_TURN_IMAGES_EVICTED count=4]" in m.content for m in req3.messages)
     assert all("UNTRUSTED_VISUAL_SCREENSHOTS" in m.content for m in req3.messages if m.images)
 
     # Verify trace hygiene: output_bytes == raw bytes for attached images, zero base64 in trace
@@ -500,9 +501,12 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str]) 
     harness = InAppSdkHarness()
     await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only", "provider": provider})
     assert MAX_TOTAL_IMAGE_BYTES == 6 * 1024 * 1024
-    # Turn 3 messages should contain only 3 attached images (huge_3 exceeds 6 MiB total)
+    # Turn 2 received 3 attached images from Turn 1; huge_3 in Turn 2 hit the 6 MiB cap
+    req2 = provider.requests[1]
+    assert sum(len(m.images) for m in req2.messages) == 3
     final_req = provider.requests[-1]
-    assert sum(len(m.images) for m in final_req.messages) == 3
+    assert sum(len(m.images) for m in final_req.messages) == 0
+    assert any("[PRIOR_TURN_IMAGES_EVICTED count=3]" in m.content for m in final_req.messages)
     tool_msgs = [m for m in final_req.messages if m.role == "tool"]
     assert any("[IMAGE_BUDGET_EXHAUSTED: limit reached]" in m.content for m in tool_msgs)
 

@@ -17,6 +17,7 @@ from pydantic import HttpUrl
 from agent.providers.base import (
     MAX_PROBE_TOOL_CALLS,
     MAX_TOOL_CALLS_PER_TURN,
+    MAX_WIRE_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatTurnRequest,
     ToolCallRequest,
@@ -83,12 +84,12 @@ async def test_ollama_chat_turn_allows_up_to_16_tool_calls(count: int) -> None:
     assert len(resp.message.tool_calls) == count
 
 
-async def test_ollama_chat_turn_rejects_17_tool_calls() -> None:
-    payload = _chat_payload([_tc(f"c{i}") for i in range(MAX_TOOL_CALLS_PER_TURN + 1)])
+async def test_ollama_chat_turn_slices_above_128_tool_calls() -> None:
+    payload = _chat_payload([_tc(f"c{i}") for i in range(MAX_WIRE_TOOL_CALLS_PER_TURN + 3)])
     prov = _provider(lambda request: httpx.Response(200, json=payload))
-    with pytest.raises(ProviderProtocolError) as ei:
-        await prov.chat_turn(_req())
-    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
+    resp = await prov.chat_turn(_req())
+    assert len(resp.message.tool_calls) == MAX_WIRE_TOOL_CALLS_PER_TURN
+    assert resp.message.tool_calls[-1].dropped_excess_count == 3
 
 
 async def test_ollama_probe_tool_call_keeps_cap_at_8() -> None:

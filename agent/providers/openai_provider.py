@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_val
 
 from agent.providers.base import (
     MAX_TOOL_CALLS_PER_TURN,
+    MAX_WIRE_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -33,6 +34,7 @@ from agent.providers.base import (
     ToolCallRequest,
     ToolProbeResult,
     ToolProbingProvider,
+    build_wire_tool_call,
 )
 from agent.providers.errors import (
     ProviderError,
@@ -46,6 +48,7 @@ from agent.providers.errors import (
 )
 from agent.providers.schema_utils import (
     dereference_json_schema,
+    extract_first_json_object,
     make_strict_json_schema,
     strip_think_tags,
 )
@@ -98,39 +101,29 @@ async def enforce_response_cap(response: httpx.Response) -> None:
 
 
 def _parse_openai_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
-    """Validate structured tool_calls against allowlist, count and size caps."""
+    """Deserialize structured tool_calls without throwing on per-call schema or policy errors."""
     if not raw:
         return ()
-    items = list(raw) if isinstance(raw, (list, tuple)) else []
-    if len(items) > _MAX_TOOL_CALLS:
-        msg = f"OpenAI returned {len(items)} tool calls (max {_MAX_TOOL_CALLS})"
-        raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
+    all_items = list(raw) if isinstance(raw, (list, tuple)) else []
+    dropped = max(0, len(all_items) - MAX_WIRE_TOOL_CALLS_PER_TURN)
+    items = all_items[:MAX_WIRE_TOOL_CALLS_PER_TURN]
     calls: list[ChatToolCall] = []
-    for item in items:
+    for idx, item in enumerate(items):
+        excess = dropped if idx == len(items) - 1 else 0
         fn = getattr(item, "function", None)
-        name = getattr(fn, "name", None)
-        if not isinstance(name, str) or name not in allowed:
-            msg = "OpenAI tool call names an undeclared tool"
-            raise ProviderProtocolError(msg, code="TOOL_NOT_ALLOWED")
-        raw_args = getattr(fn, "arguments", "") or ""
-        if not isinstance(raw_args, str):
-            msg = "OpenAI tool call arguments are not a JSON string"
-            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
-        if len(raw_args.encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:
-            msg = "OpenAI tool call arguments too large"
-            raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
-        try:
-            args = json.loads(raw_args) if raw_args.strip() else {}
-        except json.JSONDecodeError as err:
-            msg = "OpenAI tool call arguments are malformed JSON"
-            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR") from err
-        if not isinstance(args, dict):
-            msg = "OpenAI tool call arguments are not an object"
-            raise ProviderProtocolError(msg, code="PROTOCOL_ERROR")
         call_id = getattr(item, "id", None)
+        norm_id = call_id if isinstance(call_id, str) else None
+        raw_args = getattr(fn, "arguments", "")
+        if raw_args is None:
+            raw_args = ""
         calls.append(
-            ChatToolCall(
-                id=call_id if isinstance(call_id, str) else None, name=name, arguments=args
+            build_wire_tool_call(
+                call_id=norm_id,
+                raw_name=getattr(fn, "name", None),
+                raw_args=raw_args,
+                allowed=allowed,
+                provider_label="OpenAI",
+                dropped_excess_count=excess,
             )
         )
     return tuple(calls)
@@ -465,7 +458,11 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         content = choice.message.content or ""
         cleaned_content = strip_think_tags(content)
         try:
-            raw_data = json.loads(cleaned_content)
+            raw_data = extract_first_json_object(content)
+            if raw_data is None:
+                raw_data = json.loads(cleaned_content)
+            else:
+                cleaned_content = json.dumps(raw_data)
             parsed = req.response_model.model_validate(raw_data)
         except Exception as exc:
             msg = f"Output validation failed against schema {req.response_model.__name__}: {exc}"

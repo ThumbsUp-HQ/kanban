@@ -18,6 +18,7 @@ from pydantic import BaseModel, HttpUrl, SecretStr
 from agent.context.transition_context import McpAccess, RepoContext, build_transition_context
 from agent.harnesses.in_app_sdk import InAppSdkHarness
 from agent.providers.base import (
+    MAX_WIRE_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -216,15 +217,19 @@ async def test_fake_tool_call_in_free_text_ignored() -> None:
 
 
 async def test_disallowed_tool() -> None:
-    with pytest.raises(ProviderProtocolError) as ei:
-        await _fixed(_resp([_fc(name="rm_rf")])).chat_turn(_req())
-    assert ei.value.code == "TOOL_NOT_ALLOWED"
+    resp = await _fixed(_resp([_fc(name="rm_rf")])).chat_turn(_req())
+    assert len(resp.message.tool_calls) == 1
+    assert resp.message.tool_calls[0].parse_error is not None
+    assert "TOOL_NOT_ALLOWED" in resp.message.tool_calls[0].parse_error
+    assert resp.message.tool_calls[0].arguments == {}
 
 
-async def test_too_many_tool_calls() -> None:
-    with pytest.raises(ProviderProtocolError) as ei:
-        await _fixed(_resp([_fc() for _ in range(17)])).chat_turn(_req())
-    assert ei.value.code == "TOO_MANY_TOOL_CALLS"
+async def test_too_many_tool_calls_sliced_at_128() -> None:
+    resp = await _fixed(_resp([_fc() for _ in range(MAX_WIRE_TOOL_CALLS_PER_TURN + 2)])).chat_turn(
+        _req()
+    )
+    assert len(resp.message.tool_calls) == MAX_WIRE_TOOL_CALLS_PER_TURN
+    assert resp.message.tool_calls[-1].dropped_excess_count == 2
 
 
 @pytest.mark.parametrize("count", [9, 16])
@@ -234,9 +239,11 @@ async def test_parallel_tool_calls_up_to_16_allowed(count: int) -> None:
 
 
 async def test_tool_args_too_large() -> None:
-    with pytest.raises(ProviderProtocolError) as ei:
-        await _fixed(_resp([_fc(args={"pattern": "x" * (64 * 1024)})])).chat_turn(_req())
-    assert ei.value.code == "TOOL_ARGS_TOO_LARGE"
+    resp = await _fixed(_resp([_fc(args={"pattern": "x" * (64 * 1024)})])).chat_turn(_req())
+    assert len(resp.message.tool_calls) == 1
+    assert resp.message.tool_calls[0].parse_error is not None
+    assert "TOOL_ARGS_TOO_LARGE" in resp.message.tool_calls[0].parse_error
+    assert resp.message.tool_calls[0].arguments == {}
 
 
 async def test_safety_block() -> None:

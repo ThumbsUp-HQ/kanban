@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -15,11 +16,17 @@ __all__ = [
     "clean_gemini_schema",
     "clean_ollama_schema",
     "dereference_json_schema",
+    "extract_first_json_object",
+    "extract_json_objects",
     "make_strict_json_schema",
     "strip_think_tags",
 ]
 
 _RE_THINK_TAGS: re.Pattern[str] = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_RE_CODE_FENCE: re.Pattern[str] = re.compile(
+    r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE
+)
+_RE_XML_TAG: re.Pattern[str] = re.compile(r"</?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s+[^>]*)?>")
 
 
 def strip_think_tags(text: str) -> str:
@@ -27,6 +34,72 @@ def strip_think_tags(text: str) -> str:
     if "<think" not in text.lower():
         return text.strip()
     return _RE_THINK_TAGS.sub("", text).strip()
+
+
+def _scan_balanced_json_dicts(text: str) -> list[dict[str, Any]]:
+    """Scan text for balanced JSON objects using json.JSONDecoder().raw_decode."""
+    decoder = json.JSONDecoder()
+    results: list[dict[str, Any]] = []
+    idx = 0
+    length = len(text)
+    while idx < length:
+        brace_idx = text.find("{", idx)
+        if brace_idx == -1:
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(text, brace_idx)
+        except json.JSONDecodeError:
+            idx = brace_idx + 1
+            continue
+        if isinstance(obj, dict):
+            results.append(obj)
+            idx = end_idx
+        else:
+            idx = brace_idx + 1
+    return results
+
+
+def extract_json_objects(text: str) -> list[dict[str, Any]]:
+    """Extract balanced JSON dict objects after stripping think tags, fences, and XML."""
+    cleaned = strip_think_tags(text)
+    if not cleaned:
+        return []
+
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(obj: dict[str, Any]) -> None:
+        canon = json.dumps(obj, sort_keys=True)
+        if canon not in seen:
+            seen.add(canon)
+            found.append(obj)
+
+    # Stage 1: direct parse of cleaned text
+    if cleaned.startswith("{") and cleaned.endswith("}"):
+        try:
+            direct = json.loads(cleaned)
+            if isinstance(direct, dict):
+                _add(direct)
+        except (ValueError, TypeError):
+            pass
+
+    # Stage 2: markdown code fences
+    for match in _RE_CODE_FENCE.finditer(cleaned):
+        for obj in _scan_balanced_json_dicts(match.group(1)):
+            _add(obj)
+
+    # Stage 3: XML wrapper stripping + balanced raw_decode scan
+    unwrapped = _RE_XML_TAG.sub("\n", cleaned)
+    for obj in _scan_balanced_json_dicts(unwrapped):
+        _add(obj)
+
+    return found
+
+
+def extract_first_json_object(text: str) -> dict[str, Any] | None:
+    """Return the first balanced JSON dict extracted from text, or None."""
+    objs = extract_json_objects(text)
+    return objs[0] if objs else None
 
 
 def dereference_json_schema(schema: dict[str, Any]) -> dict[str, Any]:  # noqa: C901
