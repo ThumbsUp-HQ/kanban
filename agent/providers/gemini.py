@@ -9,7 +9,7 @@ import contextlib
 import ipaddress
 import json
 import time
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar, cast
 
 import httpx
 from google import genai
@@ -17,6 +17,8 @@ from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
 
 from agent.providers.base import (
+    MAX_PROBE_TOOL_CALLS,
+    MAX_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -68,7 +70,7 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 _MAX_BATCH_SIZE: int = 64
 _MAX_INPUT_CHARS: int = 8192
-_MAX_TOOL_CALLS: int = 8
+_MAX_TOOL_CALLS: Final[int] = MAX_TOOL_CALLS_PER_TURN
 _MAX_TOOL_ARGS_BYTES: int = 64 * 1024
 _MAX_ERROR_CHARS: int = 512
 _HTTP_REDIRECT_MIN: int = 300
@@ -735,8 +737,8 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                                 raw_content_parts.append(part.text)
                             fc = getattr(part, "function_call", None)
                             if fc is not None:
-                                if len(emitted) >= _MAX_TOOL_CALLS:
-                                    msg = f"Gemini returned > {_MAX_TOOL_CALLS} tool calls"
+                                if len(emitted) >= MAX_PROBE_TOOL_CALLS:
+                                    msg = f"Gemini returned > {MAX_PROBE_TOOL_CALLS} tool calls"
                                     raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
                                 args = dict(fc.args) if fc.args is not None else {}
                                 if len(json.dumps(args).encode("utf-8")) > _MAX_TOOL_ARGS_BYTES:

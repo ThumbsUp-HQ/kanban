@@ -223,8 +223,14 @@ async def test_disallowed_tool() -> None:
 
 async def test_too_many_tool_calls() -> None:
     with pytest.raises(ProviderProtocolError) as ei:
-        await _fixed(_resp([_fc() for _ in range(9)])).chat_turn(_req())
+        await _fixed(_resp([_fc() for _ in range(17)])).chat_turn(_req())
     assert ei.value.code == "TOO_MANY_TOOL_CALLS"
+
+
+@pytest.mark.parametrize("count", [9, 16])
+async def test_parallel_tool_calls_up_to_16_allowed(count: int) -> None:
+    resp = await _fixed(_resp([_fc(cid=f"c{i}") for i in range(count)])).chat_turn(_req())
+    assert len(resp.message.tool_calls) == count
 
 
 async def test_tool_args_too_large() -> None:

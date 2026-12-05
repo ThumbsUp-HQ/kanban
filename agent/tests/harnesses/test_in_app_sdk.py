@@ -634,3 +634,190 @@ async def test_hardened_gate_preamble_contract_and_system_prompt_composition() -
     verdict_dict = json.loads(raw_verdict.decode("utf-8"))
     assert verdict_dict["decision"] == "approve"
     assert verdict_dict["nonce"] == ctx.verdict_nonce
+    assert "hard max 16" in HARDENED_GATE_PREAMBLE
+    assert "up to 4 repo_view_image calls per turn" in HARDENED_GATE_PREAMBLE
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_12_call_turn1_batch_approves(bare_repo: tuple[Path, str]) -> None:
+    """Positive: InAppSdkHarness executes a 12-call Turn-1 batch cleanly to approve."""
+    from agent.providers.base import (
+        ChatMessage,
+        ChatToolCall,
+        ChatTurnRequest,
+        ChatTurnResponse,
+        StructuredRequest,
+        StructuredResponse,
+    )
+
+    bare_path, head_sha = bare_repo
+    turn_idx = 0
+
+    class Batch12Provider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            nonlocal turn_idx
+            turn_idx += 1
+            if turn_idx == 1:
+                calls = tuple(
+                    ChatToolCall(
+                        id=f"c{i}",
+                        name="repo_read_file",
+                        arguments={"path": "src/app.py"},
+                    )
+                    for i in range(12)
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="", tool_calls=calls),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=20,
+                    completion_tokens=20,
+                )
+            verdict_json = (
+                '{"decision":"approve",'
+                '"reason_markdown":"12-call batch verified src/app.py cleanly."}'
+            )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=verdict_json),
+                raw_content=verdict_json,
+                done_reason="stop",
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=20,
+                completion_tokens=10,
+            )
+
+        async def generate_structured(
+            self, request: StructuredRequest[Any]
+        ) -> StructuredResponse[Any]:
+            from agent.harnesses.in_app_sdk import StrictVerdictSchema
+
+            verdict = StrictVerdictSchema(
+                decision="approve",
+                reason_markdown="12-call batch verified src/app.py cleanly.",
+            )
+            return StructuredResponse[StrictVerdictSchema](
+                parsed=verdict,
+                raw_json='{"decision":"approve","reason_markdown":"ok"}',
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    ctx = build_transition_context(
+        {"id": "exec-batch12", "project_key": "KAN"},
+        {"key": "KAN-615", "summary": "Parallel tool cap 16"},
+        {"slug": "batch12-auditor", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    harness = InAppSdkHarness()
+    raw = await harness.run(ctx, {"slug": "batch12-auditor", "provider": Batch12Provider()})
+    parsed = parse_verdict_output(raw, ctx)
+    assert parsed.verdict.decision == "approve"
+    assert harness.last_report is not None
+    assert len(harness.last_report.tool_traces) == 12
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_two_16_call_turns_hit_budget_cap_gracefully(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """Boundary: Two 16-call turns (32 > 28) emit [TOOL_BUDGET_REACHED] on calls 29..32."""
+    from agent.providers.base import (
+        ChatMessage,
+        ChatToolCall,
+        ChatTurnRequest,
+        ChatTurnResponse,
+        StructuredRequest,
+        StructuredResponse,
+    )
+
+    bare_path, head_sha = bare_repo
+    turn_idx = 0
+    seen_tool_messages: list[ChatMessage] = []
+
+    class TwoTurn32Provider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            nonlocal turn_idx
+            turn_idx += 1
+            seen_tool_messages.extend(m for m in request.messages if m.role == "tool")
+            if turn_idx <= 2:
+                calls = tuple(
+                    ChatToolCall(
+                        id=f"t{turn_idx}_c{i}",
+                        name="repo_read_file",
+                        arguments={"path": "src/app.py"},
+                    )
+                    for i in range(16)
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="", tool_calls=calls),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=5.0,
+                    total_latency_ms=10.0,
+                    prompt_tokens=20,
+                    completion_tokens=20,
+                )
+            verdict_json = (
+                '{"decision":"approve",'
+                '"reason_markdown":"Completed despite hitting tool budget on calls 29..32."}'
+            )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=verdict_json),
+                raw_content=verdict_json,
+                done_reason="stop",
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=20,
+                completion_tokens=10,
+            )
+
+        async def generate_structured(
+            self, request: StructuredRequest[Any]
+        ) -> StructuredResponse[Any]:
+            from agent.harnesses.in_app_sdk import StrictVerdictSchema
+
+            verdict = StrictVerdictSchema(
+                decision="approve",
+                reason_markdown="Completed despite hitting tool budget on calls 29..32.",
+            )
+            return StructuredResponse[StrictVerdictSchema](
+                parsed=verdict,
+                raw_json='{"decision":"approve","reason_markdown":"ok"}',
+                ttft_ms=5.0,
+                total_latency_ms=10.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    ctx = build_transition_context(
+        {"id": "exec-budget32", "project_key": "KAN"},
+        {"key": "KAN-615", "summary": "Two 16-call turns"},
+        {"slug": "budget32-auditor", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    harness = InAppSdkHarness()
+    raw = await harness.run(ctx, {"slug": "budget32-auditor", "provider": TwoTurn32Provider()})
+    parsed = parse_verdict_output(raw, ctx)
+    assert parsed.verdict.decision == "approve"
+    assert harness.last_report is not None
+    assert len(harness.last_report.tool_traces) == 28
+    budget_msgs = [
+        m for m in seen_tool_messages if "[TOOL_BUDGET_REACHED: call not executed]" in m.content
+    ]
+    assert len(budget_msgs) == 4
+    assert {m.tool_call_id for m in budget_msgs} == {f"t2_c{i}" for i in range(12, 16)}

@@ -8,7 +8,7 @@ import contextlib
 import ipaddress
 import json
 import time
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar
+from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, TypeVar
 
 import httpx
 import openai
@@ -16,6 +16,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
 
 from agent.providers.base import (
+    MAX_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -71,7 +72,7 @@ _HTTP_REDIRECT_MAX: int = 400
 _HTTP_TOO_MANY_REQUESTS: int = 429
 _HTTP_SERVER_ERROR_MIN: int = 500
 _MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024
-_MAX_TOOL_CALLS: int = 8
+_MAX_TOOL_CALLS: Final[int] = MAX_TOOL_CALLS_PER_TURN
 _MAX_TOOL_ARGS_BYTES: int = 64 * 1024
 _MAX_ERROR_CHARS: int = 512
 

@@ -1,0 +1,68 @@
+=== uv run kanban-agent validate-transition --help ===
+usage: kanban-agent validate-transition [-h] --agent-config AGENT_CONFIG
+                                        --ticket-file TICKET_FILE
+                                        [--repo-path REPO_PATH]
+                                        [--head-ref HEAD_REF] --from-state
+                                        FROM_STATE --to-state TO_STATE
+                                        [--print-stdin-context]
+                                        [--verbose-tools]
+                                        [--provider {ollama,gemini,openai,fixture}]
+                                        [--cassette CASSETTE]
+                                        [--http-cassette HTTP_CASSETTE]
+                                        [--record-http-cassette RECORD_HTTP_CASSETTE]
+                                        [--base-url BASE_URL] [--model MODEL]
+                                        [--num-ctx NUM_CTX]
+                                        [--mcp-fixture MCP_FIXTURE]
+                                        [--remote-loopback]
+                                        [--report {text,json}]
+                                        [--require-approve]
+
+options:
+  -h, --help            show this help message and exit
+  --agent-config AGENT_CONFIG
+                        Path to YAML/JSON AgentDefinition config file.
+  --ticket-file TICKET_FILE
+                        Path to YAML/JSON or Markdown ticket file.
+  --repo-path REPO_PATH
+                        Path to Git repository checkout or bare .git
+                        directory.
+  --head-ref HEAD_REF   Target Git reference (branch, tag, or SHA). Defaults
+                        to HEAD.
+  --from-state FROM_STATE
+                        Initial ticket state before transition (e.g. 'In
+                        Review').
+  --to-state TO_STATE   Destination ticket state for transition (e.g. 'Done').
+  --print-stdin-context
+                        Print full scrubbed kb-transition-context/v1 YAML in
+                        Section 1.
+  --verbose-tools       Print verbose JSON arguments and results for executed
+                        tool steps.
+  --provider {ollama,gemini,openai,fixture}
+                        LLM provider kind override.
+  --cassette CASSETTE   Path to YAML fixture cassette for offline replay.
+  --http-cassette HTTP_CASSETTE
+                        Path to HTTP cassette for network replay.
+  --record-http-cassette RECORD_HTTP_CASSETTE
+                        Write a scrubbed HTTP cassette of live provider
+                        exchanges to this path.
+  --base-url BASE_URL   Provider base URL (ollama); defaults to agent config
+                        base_url.
+  --model MODEL         Provider model name; defaults to agent config
+                        model_id.
+  --num-ctx NUM_CTX     Ollama context window size (num_ctx, 2048..262144;
+                        defaults to 65536).
+  --mcp-fixture MCP_FIXTURE
+                        Path to YAML file mapping canned read-only MCP
+                        responses.
+  --remote-loopback     Spin up in-process TLS 1.3 mTLS RunnerWssHub +
+                        RunnerDaemon for remote_runner.
+  --report {text,json}  Output report serialization format.
+  --require-approve     Require decision to be 'approve'; exits with code 2 on
+                        'reject'.
+
+=== Deterministic FixtureLLMProvider 12-call Turn-1 InAppSdkHarness trace ===
+MAX_TOOL_CALLS_PER_TURN=16
+MAX_PROBE_TOOL_CALLS=8
+HARDENED_GATE_PREAMBLE_HAS_HARD_MAX_16=True
+VERDICT_DECISION=approve
+TOOL_TRACES_COUNT=12

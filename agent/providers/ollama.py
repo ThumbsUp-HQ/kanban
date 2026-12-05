@@ -23,6 +23,8 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictInt, model_validator
 
 from agent.providers.base import (
+    MAX_PROBE_TOOL_CALLS,
+    MAX_TOOL_CALLS_PER_TURN,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
@@ -83,7 +85,7 @@ _IPV6_VERSION: int = 6
 
 
 _HTTP_BAD_REQUEST = 400
-_MAX_TOOL_CALLS: int = 8
+_MAX_TOOL_CALLS: Final[int] = MAX_TOOL_CALLS_PER_TURN
 _MAX_TOOL_ARGS_BYTES: int = 64 * 1024
 _MAX_ERROR_BODY_CHARS: int = 512
 
@@ -294,8 +296,8 @@ def _parse_probe_tool_calls(raw: object) -> tuple[EmittedToolCall, ...]:  # noqa
     if not isinstance(raw, list):
         msg = "Ollama tool_calls is not a list"
         raise ProviderProtocolError(msg)
-    if len(raw) > _MAX_TOOL_CALLS:
-        msg = f"Ollama returned {len(raw)} tool calls (max {_MAX_TOOL_CALLS})"
+    if len(raw) > MAX_PROBE_TOOL_CALLS:
+        msg = f"Ollama returned {len(raw)} tool calls (max {MAX_PROBE_TOOL_CALLS})"
         raise ProviderProtocolError(msg, code="TOO_MANY_TOOL_CALLS")
     calls: list[EmittedToolCall] = []
     for item in raw:

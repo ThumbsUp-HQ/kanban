@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_CHAT_IMAGES",
     "MAX_IMAGE_BASE64_CHARS",
+    "MAX_PROBE_TOOL_CALLS",
+    "MAX_TOOL_CALLS_PER_TURN",
     "AllProvidersUnavailable",
     "CLIRunRequest",
     "CLIRunResult",
@@ -84,6 +86,8 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 MAX_IMAGE_BASE64_CHARS: Final[int] = 2_800_000
 MAX_CHAT_IMAGES: Final[int] = 8
+MAX_TOOL_CALLS_PER_TURN: Final[int] = 16
+MAX_PROBE_TOOL_CALLS: Final[int] = 8
 _MAX_TOTAL_IMAGE_BASE64_CHARS: Final[int] = 12_000_000
 _MAX_BATCH_INPUTS: int = 64
 _MAX_INPUT_CHARS: int = 8192
