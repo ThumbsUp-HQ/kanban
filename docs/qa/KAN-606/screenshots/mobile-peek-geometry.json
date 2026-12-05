@@ -2,6 +2,7 @@
   "viewports": {
     "360x800": {
       "noHorizontalOverflow": true,
+      "colCount": 6,
       "colWidth": 295.671875,
       "visibleColsRatio": 1.218,
       "scrollSnapType": "x mandatory",
@@ -24,6 +25,7 @@
     },
     "375x844": {
       "noHorizontalOverflow": true,
+      "colCount": 6,
       "colWidth": 308.875,
       "visibleColsRatio": 1.214,
       "scrollSnapType": "x mandatory",
@@ -46,6 +48,7 @@
     },
     "390x844": {
       "noHorizontalOverflow": true,
+      "colCount": 6,
       "colWidth": 322.078125,
       "visibleColsRatio": 1.211,
       "scrollSnapType": "x mandatory",
@@ -68,6 +71,7 @@
     },
     "412x844": {
       "noHorizontalOverflow": true,
+      "colCount": 6,
       "colWidth": 341.4375,
       "visibleColsRatio": 1.207,
       "scrollSnapType": "x mandatory",
@@ -90,6 +94,7 @@
     },
     "430x844": {
       "noHorizontalOverflow": true,
+      "colCount": 6,
       "colWidth": 357.265625,
       "visibleColsRatio": 1.204,
       "scrollSnapType": "x mandatory",
