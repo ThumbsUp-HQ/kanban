@@ -26,3 +26,5 @@
 - `changed-files-manifest.txt`
 - `message-to-reality-checker.md`
 - `reality-checker-report.md`
+
+Note: `agent/AGENTS.md` (`5,689 <= 24,000` bytes), `README.md` (`417` schemas), and `in_app_sdk.py` reflect the combined `main` wave HEAD (`KAN-620` + `KAN-621` + `KAN-616` + `KAN-619`).

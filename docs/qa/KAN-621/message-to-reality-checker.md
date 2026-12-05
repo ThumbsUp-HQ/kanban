@@ -21,3 +21,5 @@ Implemented `KAN-621` (`[KB-README-GETTING-STARTED-LLMS-TXT]`) on branch `feat/K
 - `build-check.txt`: `make check` (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check-migrations --static-only`) exited `0`.
 - `reality-checker-report.md`: Canonical 6-section `# Integration Agent Reality-Based Report` (`Overall Quality Rating: A`, `Production Readiness Assessment: READY`).
 - `git-diff.patch` and `changed-files-manifest.txt`: Full diff and SHA-256 verification manifest (`sha256sum -c` verified OK).
+
+Note: `agent/AGENTS.md` (`5,689 <= 24,000` bytes), `README.md` (`417` schemas), and `in_app_sdk.py` reflect the combined `main` wave HEAD (`KAN-620` + `KAN-621` + `KAN-616` + `KAN-619`).

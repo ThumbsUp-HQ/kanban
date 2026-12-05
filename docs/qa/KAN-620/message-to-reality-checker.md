@@ -8,3 +8,5 @@
   - `symlink-and-size-proof.txt`: Verified regular-file `AGENTS.md` (`<= 24,000` UTF-8 bytes), relative POSIX symlink `CLAUDE.md -> AGENTS.md`, absence of `GEMINI.md` across root and all 4 modules (`agent`, `database`, `kanban`, `mcp`), and presence of `docs/AGENT_RUNTIME_REFERENCE.md`.
   - `git-diff.patch`: Full diff `main..HEAD` on branch `feat/KAN-620`.
   - `changed-files-manifest.txt`: `sha256sum` manifest covering all changed files and QA artifacts.
+
+Note: `agent/AGENTS.md` (`5,689 <= 24,000` bytes), `README.md` (`417` schemas), and `in_app_sdk.py` reflect the combined `main` wave HEAD (`KAN-620` + `KAN-621` + `KAN-616` + `KAN-619`).
