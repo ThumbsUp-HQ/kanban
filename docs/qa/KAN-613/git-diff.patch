@@ -1,0 +1,1008 @@
+diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
+index b23d3ca8..c7d52ebc 100644
+--- a/deploy/caddy/Caddyfile
++++ b/deploy/caddy/Caddyfile
+@@ -10,7 +10,7 @@
+ 	}
+ 
+ 	header {
+-		?Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
++		?Content-Security-Policy "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://{$KB_DOMAIN:localhost}; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;"
+ 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+ 		X-Content-Type-Options "nosniff"
+ 		Referrer-Policy "no-referrer"
+diff --git a/deploy/compose/docker-compose.yml b/deploy/compose/docker-compose.yml
+index 3b0103eb..ca67087d 100644
+--- a/deploy/compose/docker-compose.yml
++++ b/deploy/compose/docker-compose.yml
+@@ -29,6 +29,7 @@ services:
+       - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+     environment:
+       KB_DOMAIN: "${KB_DOMAIN:-localhost}"
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+ 
+   kanban-api:
+     build:
+@@ -73,6 +74,7 @@ services:
+       kanban-migrate:
+         condition: service_completed_successfully
+     environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}"
+       KB_DATA_DIR: "/var/lib/kanban/data"
+       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
+@@ -118,6 +120,8 @@ services:
+     mem_limit: 512m
+     tmpfs:
+       - /tmp
++    environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+     command:
+       - "uvicorn"
+       - "mcp.app:create_mcp_app"
+diff --git a/docker-compose.yml b/docker-compose.yml
+index f5115724..fdd4b74b 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -28,6 +28,7 @@ services:
+       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+     environment:
+       KB_DOMAIN: "${KB_DOMAIN:-localhost}"
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+ 
+   kanban-api:
+     build:
+@@ -54,6 +55,7 @@ services:
+       - backups_data:/var/lib/kanban/data/backups
+       - imports_data:/var/lib/kanban/data/imports
+     environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+       KB_DATA_DIR: "/var/lib/kanban/data"
+       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+@@ -116,6 +118,8 @@ services:
+     mem_limit: 512m
+     tmpfs:
+       - /tmp
++    environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+     command:
+       - "uvicorn"
+       - "mcp.app:create_mcp_app"
+diff --git a/docs/qa/KAN-307/contract-sample.json b/docs/qa/KAN-307/contract-sample.json
+index b9c01652..3d1d7279 100644
+--- a/docs/qa/KAN-307/contract-sample.json
++++ b/docs/qa/KAN-307/contract-sample.json
+@@ -10,12 +10,12 @@
+       "in_container": false,
+       "container_runtime": "bare_metal",
+       "container_id_short": null,
+-      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
++      "os_platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+       "python_version": "3.12.7",
+       "process_uid": 1000,
+       "process_gid": 126,
+       "is_non_root": true,
+-      "uptime_seconds": 46.3,
++      "uptime_seconds": 40.5,
+       "cgroup_version": "v2",
+       "memory_limit_bytes": null,
+       "memory_current_bytes": null,
+@@ -28,7 +28,7 @@
+       "data_mount_point": "/var/lib/kanban/data",
+       "data_mount_fstype": "ext4",
+       "attachments_backend": "local",
+-      "sri_manifest_present": true,
++      "sri_manifest_present": false,
+       "directories": [
+         {
+           "name": "attachments",
+@@ -48,7 +48,7 @@
+         },
+         {
+           "name": "git_mirrors",
+-          "path": "/var/lib/kanban/data/git_mirrors",
++          "path": "/var/lib/kanban/data/git-mirrors",
+           "exists": false,
+           "writable": false,
+           "free_bytes": 0,
+@@ -74,28 +74,28 @@
+     },
+     "database": {
+       "connected": true,
+-      "latency_ms": 0.32,
++      "latency_ms": 0.64,
+       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+       "active_role_non_bypass": false,
+       "force_rls_verified": true,
+       "alembic_head_current": true,
+       "code_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_34_configurable_feature_toggles"
+       ],
+       "db_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_34_configurable_feature_toggles"
+       ],
+       "pool": {
+         "size": 2,
+-        "checked_in": 1,
++        "checked_in": 0,
+         "checked_out": 1,
+-        "overflow": 0
++        "overflow": -1
+       },
+       "sanitized_dsn_target": {
+         "dialect": "postgresql+asyncpg",
+         "host": null,
+         "port": null,
+-        "database": "kanban_test_gw3",
++        "database": "kanban_test_master",
+         "is_unix_socket": false
+       }
+     },
+@@ -331,12 +331,12 @@
+       }
+     ],
+     "build": {
+-      "version": "0.2.1322",
+-      "git_commit": "e65b511f9a1e",
++      "version": "0.2.2567",
++      "git_commit": "175bb19f7a5e",
+       "build_timestamp": null,
+-      "openapi_version": "0.2.1322",
+-      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
+-      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
++      "openapi_version": "0.2.2567",
++      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
++      "frontend_bundle_hash": null
+     },
+     "subsystems": {
+       "postgresql_rls": {
+@@ -345,7 +345,7 @@
+         "status": "healthy",
+         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+         "details": {
+-          "latency_ms": 0.32,
++          "latency_ms": 0.64,
+           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+           "active_role_non_bypass": false,
+           "force_rls_verified": true,
+@@ -422,7 +422,7 @@
+       "status": "healthy",
+       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+       "details": {
+-        "latency_ms": 0.32,
++        "latency_ms": 0.64,
+         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+         "active_role_non_bypass": false,
+         "force_rls_verified": true,
+@@ -500,12 +500,12 @@
+       "in_container": false,
+       "container_runtime": "bare_metal",
+       "container_id_short": null,
+-      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
++      "os_platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+       "python_version": "3.12.7",
+       "process_uid": 1000,
+       "process_gid": 126,
+       "is_non_root": true,
+-      "uptime_seconds": 47.8,
++      "uptime_seconds": 46.4,
+       "cgroup_version": "v2",
+       "memory_limit_bytes": null,
+       "memory_current_bytes": null,
+@@ -518,7 +518,7 @@
+       "data_mount_point": null,
+       "data_mount_fstype": null,
+       "attachments_backend": "local",
+-      "sri_manifest_present": true,
++      "sri_manifest_present": false,
+       "directories": [
+         {
+           "name": "attachments",
+@@ -564,22 +564,22 @@
+     },
+     "database": {
+       "connected": true,
+-      "latency_ms": 0.26,
++      "latency_ms": 0.39,
+       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+       "active_role_non_bypass": false,
+       "force_rls_verified": true,
+       "alembic_head_current": true,
+       "code_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_34_configurable_feature_toggles"
+       ],
+       "db_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_34_configurable_feature_toggles"
+       ],
+       "pool": {
+         "size": 2,
+-        "checked_in": 1,
++        "checked_in": 0,
+         "checked_out": 1,
+-        "overflow": 0
++        "overflow": -1
+       },
+       "sanitized_dsn_target": null
+     },
+@@ -815,12 +815,12 @@
+       }
+     ],
+     "build": {
+-      "version": "0.2.1322",
+-      "git_commit": "e65b511f9a1e",
++      "version": "0.2.2567",
++      "git_commit": "175bb19f7a5e",
+       "build_timestamp": null,
+-      "openapi_version": "0.2.1322",
+-      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
+-      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
++      "openapi_version": "0.2.2567",
++      "openapi_bundle_hash": "c0ca5b7aca91ba97524328d5db93e1562738d0076481f4d10c5392dd442aa123",
++      "frontend_bundle_hash": null
+     },
+     "subsystems": {
+       "postgresql_rls": {
+@@ -829,7 +829,7 @@
+         "status": "healthy",
+         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+         "details": {
+-          "latency_ms": 0.26,
++          "latency_ms": 0.39,
+           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+           "active_role_non_bypass": false,
+           "force_rls_verified": true,
+@@ -906,7 +906,7 @@
+       "status": "healthy",
+       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+       "details": {
+-        "latency_ms": 0.26,
++        "latency_ms": 0.39,
+         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+         "active_role_non_bypass": false,
+         "force_rls_verified": true,
+@@ -979,10 +979,10 @@
+   },
+   "realtime_probe_sample": {
+     "success": true,
+-    "db_latency_ms": 0.23,
++    "db_latency_ms": 0.34,
+     "notify_rtt_ms": 0.85,
+-    "channel": "kb_diag_a72aed7a7dd6",
+-    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_a72aed7a7dd6 (RTT: 0.85ms)"
++    "channel": "kb_diag_349b7728c559",
++    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_349b7728c559 (RTT: 0.85ms)"
+   },
+   "ws_ping_pong_frame_sample": {
+     "inbound_client_frame": {
+diff --git a/kanban/api/v1/admin/diagnostics.py b/kanban/api/v1/admin/diagnostics.py
+index 7088adb2..f47597fa 100644
+--- a/kanban/api/v1/admin/diagnostics.py
++++ b/kanban/api/v1/admin/diagnostics.py
+@@ -30,8 +30,9 @@ from kanban.auth.mfa.policy import require_admin_aal2
+ from kanban.runners.hub import get_global_hub
+ from kanban.sandbox.probe import probe_nsjail_userns
+ from kanban.sandbox.wasm_runner import TierAWasmRunner
++from kanban.security.headers import build_csp_policy
+ from kanban.security.ratelimit.valkey import ValkeyRateLimiter
+-from kanban.settings import Settings
++from kanban.settings import Settings, resolve_air_gap_mode
+ 
+ _PROCESS_START_TIME = time.time()
+ 
+@@ -692,8 +693,10 @@ def _build_sanitized_config(
+     _add(
+         "air_gap_mode",
+         "AI & Agents",
+-        bool(getattr(settings, "air_gap_mode", False)),
+-        "env" if os.environ.get("KANBAN_AIR_GAP_MODE") else "default",
++        resolve_air_gap_mode(settings),
++        "env"
++        if (os.environ.get("KB_AIR_GAP_MODE") or os.environ.get("KANBAN_AIR_GAP_MODE"))
++        else "default",
+         False,
+         "Air-gap restriction blocking outbound AI endpoints",
+     )
+@@ -961,6 +964,7 @@ async def get_admin_diagnostics_endpoint(
+ 
+         client_host = request.client.host if request.client else None
+         forwarded_proto = "x-forwarded-proto" in request.headers
++        csp_policy = build_csp_policy(settings)
+         proxy_check_info = RequestProxyCheckInfo(
+             detected_scheme=request.url.scheme,
+             is_https=request.url.scheme == "https",
+@@ -970,7 +974,7 @@ async def get_admin_diagnostics_endpoint(
+             origin_header=origin,
+             origin_allowed_for_ws=ws_origin_ok,
+             trusted_proxies_configured=bool(getattr(settings, "trusted_proxies", None)),
+-            csp_connect_src_allows_wss=True,
++            csp_connect_src_allows_wss=("wss:" in csp_policy or "wss://" in csp_policy),
+             warnings=warnings,
+         )
+ 
+@@ -1176,7 +1180,7 @@ async def get_admin_diagnostics_endpoint(
+             details={
+                 "total_providers": services_info.ai_providers.total,
+                 "enabled_providers": services_info.ai_providers.enabled,
+-                "air_gap_mode": bool(getattr(settings, "air_gap_mode", False)),
++                "air_gap_mode": resolve_air_gap_mode(settings),
+             },
+         )
+ 
+diff --git a/kanban/ops/compose_export.py b/kanban/ops/compose_export.py
+index 55b5be88..a38e5d52 100644
+--- a/kanban/ops/compose_export.py
++++ b/kanban/ops/compose_export.py
+@@ -13,6 +13,9 @@ import os
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Final
+ 
++from kanban.security.headers import build_csp_policy
++from kanban.settings import Settings
++
+ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+@@ -30,13 +33,7 @@ CADDY_IMAGE: Final[str] = (
+     "caddy:2.8-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17"
+ )
+ 
+-CSP_VALUE: Final[str] = (
+-    "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; "
+-    "img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; "
+-    "connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; "
+-    "form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; "
+-    "trusted-types kanban-sanitizer dompurify;"
+-)
++CSP_VALUE: Final[str] = build_csp_policy()
+ 
+ 
+ def _get_compose_template() -> str:
+@@ -71,6 +68,7 @@ def _get_compose_template() -> str:
+       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+     environment:
+       KB_DOMAIN: "${{KB_DOMAIN}}"
++      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+ 
+   kanban-api:
+     image: kanban:runtime-slim
+@@ -94,6 +92,7 @@ def _get_compose_template() -> str:
+       - backups_data:/var/lib/kanban/data/backups
+       - imports_data:/var/lib/kanban/data/imports
+     environment:
++      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+       KB_DATA_DIR: "/var/lib/kanban/data"
+       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+@@ -155,6 +154,8 @@ def _get_compose_template() -> str:
+     mem_limit: 512m
+     tmpfs:
+       - /tmp
++    environment:
++      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+     command:
+       - "uvicorn"
+       - "mcp.app:create_mcp_app"
+@@ -305,8 +306,10 @@ volumes:
+ """
+ 
+ 
+-def _get_caddyfile_content(domain: str) -> str:
++def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> str:
+     """Return formatted Caddyfile for domain terminating TLS 1.3."""
++    origin = (public_origin or f"https://{domain}").strip().rstrip("/")
++    csp_value = build_csp_policy(Settings(deployment_mode="production", public_origin=origin))
+     return f"""{{
+ 	servers {{
+ 		protocols h1 h2 h3
+@@ -319,7 +322,7 @@ def _get_caddyfile_content(domain: str) -> str:
+ 	}}
+ 
+ 	header {{
+-		Content-Security-Policy "{CSP_VALUE}"
++		Content-Security-Policy "{csp_value}"
+ 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+ 		X-Content-Type-Options "nosniff"
+ 		Referrer-Policy "no-referrer"
+@@ -444,6 +447,7 @@ def export_production_bundle(
+ 
+     env_lines = [
+         f"KB_DOMAIN={domain}",
++        f"KB_PUBLIC_ORIGIN=https://{domain}",
+         f"KB_MASTER_KEK_B64={master_kek_b64}",
+         f"KB_AUTH_PEPPER_B64={pepper_b64}",
+         f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
+diff --git a/kanban/security/__init__.py b/kanban/security/__init__.py
+index 7b3ba3c1..cfe5433b 100644
+--- a/kanban/security/__init__.py
++++ b/kanban/security/__init__.py
+@@ -25,7 +25,7 @@ from kanban.security.envelope import (
+     rewrap_dek,
+     seal_card_secret,
+ )
+-from kanban.security.headers import CSP_POLICY, SecurityHeadersMiddleware
++from kanban.security.headers import CSP_POLICY, SecurityHeadersMiddleware, build_csp_policy
+ from kanban.security.permissions import (
+     SCOPE_CAPABILITY_MAP,
+     Capability,
+@@ -91,6 +91,7 @@ __all__ = [
+     "StaticKekProvider",
+     "UnknownKekError",
+     "build_access_manifest",
++    "build_csp_policy",
+     "calculate_shannon_entropy",
+     "capabilities_to_names",
+     "derive_subkey",
+diff --git a/kanban/security/headers.py b/kanban/security/headers.py
+index 472cf1f1..2c7aab94 100644
+--- a/kanban/security/headers.py
++++ b/kanban/security/headers.py
+@@ -14,6 +14,7 @@ import json
+ import os
+ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+ from typing import TYPE_CHECKING, Any, Final
++from urllib.parse import urlparse
+ 
+ from starlette.datastructures import Headers
+ 
+@@ -44,6 +45,94 @@ CSP_POLICY: Final[str] = (
+     "trusted-types kanban-sanitizer dompurify;"
+ )
+ 
++
++_ASCII_SPACE_ORD: Final[int] = 0x20
++_ASCII_DEL_ORD: Final[int] = 0x7F
++_MAX_TCP_PORT: Final[int] = 65535
++
++
++def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
++    """Validate and IDNA-normalize (scheme, host[:port]) from a public origin URL."""
++    cleaned = raw_origin.strip()
++    if any(
++        ch.isspace() or ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in cleaned
++    ):
++        msg = f"Invalid whitespace or control character in origin: {raw_origin!r}"
++        raise ValueError(msg)
++
++    parsed = urlparse(cleaned)
++    scheme = parsed.scheme.lower()
++    if scheme not in ("http", "https"):
++        msg = f"Unsupported origin scheme {scheme!r} for CSP"
++        raise ValueError(msg)
++
++    netloc = parsed.netloc
++    if not netloc:
++        msg = f"Missing authority in origin: {raw_origin!r}"
++        raise ValueError(msg)
++
++    forbidden = ("@", "/", "?", "#", "*", ";", '"', "'")
++    if any(ch in netloc for ch in forbidden):
++        msg = f"Forbidden character in origin authority: {netloc!r}"
++        raise ValueError(msg)
++
++    try:
++        port = parsed.port
++    except ValueError as err:
++        msg = f"Invalid port in origin authority: {netloc!r}"
++        raise ValueError(msg) from err
++
++    if port is not None and not (1 <= port <= _MAX_TCP_PORT):
++        msg = f"Port out of range in origin authority: {port}"
++        raise ValueError(msg)
++
++    hostname = parsed.hostname
++    if not hostname:
++        msg = f"Missing hostname in origin authority: {netloc!r}"
++        raise ValueError(msg)
++
++    try:
++        ip_obj = ipaddress.ip_address(hostname)
++        norm_host = (
++            f"[{ip_obj.compressed}]" if isinstance(ip_obj, IPv6Address) else ip_obj.compressed
++        )
++    except ValueError:
++        try:
++            norm_host = hostname.strip().lower().encode("idna").decode("ascii")
++        except UnicodeError as err:
++            msg = f"Invalid IDNA hostname in origin: {hostname!r}"
++            raise ValueError(msg) from err
++
++    authority = f"{norm_host}:{port}" if port is not None else norm_host
++    return scheme, authority
++
++
++def build_csp_policy(settings: Settings | None = None) -> str:
++    """Build Content-Security-Policy header value tailored to deployment mode and public origin."""
++    if settings is None:
++        return CSP_POLICY
++
++    raw_origin = getattr(settings, "public_origin", None)
++    origin = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else None
++    if origin is None:
++        raw_base = getattr(settings, "public_base_url", None)
++        if isinstance(raw_base, str):
++            candidate = raw_base.strip()
++            if candidate and candidate.rstrip("/") != "https://kanban.example":
++                origin = candidate
++
++    if origin is None:
++        return CSP_POLICY
++
++    scheme, authority = _normalize_csp_authority(origin)
++    connect_sources = ["'self'", f"wss://{authority}"]
++    if scheme == "http":
++        connect_sources.append(f"ws://{authority}")
++
++    connect_directive = f"connect-src {' '.join(connect_sources)};"
++    return CSP_POLICY.replace("connect-src 'self' wss:;", connect_directive, 1)
++
++
+ _SECURITY_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
+     {
+         b"content-security-policy",
+@@ -309,6 +398,7 @@ class SecurityHeadersMiddleware:
+         """Initialize middleware with inner ASGI application and settings."""
+         self.app = app
+         self.settings = settings
++        self._default_csp_bytes = build_csp_policy(settings).encode("latin1")
+ 
+     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+         """Process incoming ASGI HTTP request and enforce security headers."""
+@@ -403,7 +493,7 @@ class SecurityHeadersMiddleware:
+             elif lname not in _SECURITY_HEADER_NAMES:
+                 raw_headers.append((name, value))
+ 
+-        csp_val = custom_csp if custom_csp is not None else CSP_POLICY.encode("latin1")
++        csp_val = custom_csp if custom_csp is not None else self._default_csp_bytes
+         raw_headers.append((b"content-security-policy", csp_val))
+         raw_headers.append((b"x-content-type-options", b"nosniff"))
+         raw_headers.append((b"referrer-policy", b"no-referrer"))
+@@ -452,7 +542,7 @@ class SecurityHeadersMiddleware:
+         raw_headers: list[tuple[bytes, bytes]] = [
+             (b"content-type", b"application/problem+json"),
+             (b"content-length", str(len(body)).encode("ascii")),
+-            (b"content-security-policy", CSP_POLICY.encode("latin1")),
++            (b"content-security-policy", self._default_csp_bytes),
+             (b"x-content-type-options", b"nosniff"),
+             (b"referrer-policy", b"no-referrer"),
+             (b"x-frame-options", b"DENY"),
+diff --git a/kanban/settings.py b/kanban/settings.py
+index a2c461c3..1bc4e1a8 100644
+--- a/kanban/settings.py
++++ b/kanban/settings.py
+@@ -5,6 +5,7 @@
+ from __future__ import annotations
+ 
+ import json
++import os
+ from functools import lru_cache
+ from pathlib import Path
+ from typing import Annotated, Final, Literal, Self
+@@ -13,7 +14,13 @@ from urllib.parse import urlparse
+ from pydantic import AliasChoices, Field, field_validator, model_validator
+ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+ 
+-__all__ = ["MAX_TRASH_RETENTION_DAYS", "Settings", "get_settings"]
++__all__ = [
++    "MAX_TRASH_RETENTION_DAYS",
++    "Settings",
++    "get_settings",
++    "is_air_gap_env_enabled",
++    "resolve_air_gap_mode",
++]
+ 
+ MAX_TRASH_RETENTION_DAYS: Final[int] = 365
+ 
+@@ -374,3 +381,18 @@ class Settings(BaseSettings):
+ def get_settings() -> Settings:
+     """Return cached platform Settings instance."""
+     return Settings()
++
++
++def is_air_gap_env_enabled() -> bool:
++    """Return True (fail-closed) when either KB_AIR_GAP_MODE or KANBAN_AIR_GAP_MODE is truthy."""
++    for env_name in ("KB_AIR_GAP_MODE", "KANBAN_AIR_GAP_MODE"):
++        if os.environ.get(env_name, "").strip().lower() in ("true", "1", "yes", "on"):
++            return True
++    return False
++
++
++def resolve_air_gap_mode(settings: Settings | None = None) -> bool:
++    """Fail-closed air-gap check across settings and KB_AIR_GAP_MODE / KANBAN_AIR_GAP_MODE."""
++    if settings is not None and bool(getattr(settings, "air_gap_mode", False)):
++        return True
++    return is_air_gap_env_enabled()
+diff --git a/kanban/standalone/compose_export.py b/kanban/standalone/compose_export.py
+index 3a305197..d9bda917 100644
+--- a/kanban/standalone/compose_export.py
++++ b/kanban/standalone/compose_export.py
+@@ -14,6 +14,9 @@ import os
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Final
+ 
++from kanban.security.headers import build_csp_policy
++from kanban.settings import Settings
++
+ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+@@ -31,13 +34,7 @@ CADDY_IMAGE: Final[str] = (
+     "caddy:2.8-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17"
+ )
+ 
+-CSP_VALUE: Final[str] = (
+-    "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; "
+-    "img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; "
+-    "connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; "
+-    "form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; "
+-    "trusted-types kanban-sanitizer dompurify;"
+-)
++CSP_VALUE: Final[str] = build_csp_policy()
+ 
+ 
+ def _get_compose_template() -> str:
+@@ -73,6 +70,7 @@ def _get_compose_template() -> str:
+       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+     environment:
+       KB_DOMAIN: "${{KB_DOMAIN}}"
++      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+ 
+   kanban-api:
+     image: kanban:runtime-slim
+@@ -114,6 +112,7 @@ def _get_compose_template() -> str:
+       kanban-migrate:
+         condition: service_completed_successfully
+     environment:
++      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}}"
+       KB_DATA_DIR: "/var/lib/kanban/data"
+       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
+@@ -158,6 +157,8 @@ def _get_compose_template() -> str:
+     mem_limit: 512m
+     tmpfs:
+       - /tmp
++    environment:
++      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+     command:
+       - "uvicorn"
+       - "mcp.app:create_mcp_app"
+@@ -311,8 +312,10 @@ volumes:
+ """
+ 
+ 
+-def _get_caddyfile_content(domain: str) -> str:
++def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> str:
+     """Return formatted Caddyfile for domain terminating TLS 1.3."""
++    origin = (public_origin or f"https://{domain}").strip().rstrip("/")
++    csp_value = build_csp_policy(Settings(deployment_mode="production", public_origin=origin))
+     return f"""{{
+ 	servers {{
+ 		protocols h1 h2 h3
+@@ -325,7 +328,7 @@ def _get_caddyfile_content(domain: str) -> str:
+ 	}}
+ 
+ 	header {{
+-		Content-Security-Policy "{CSP_VALUE}"
++		Content-Security-Policy "{csp_value}"
+ 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+ 		X-Content-Type-Options "nosniff"
+ 		Referrer-Policy "no-referrer"
+@@ -528,6 +531,7 @@ def export_production_bundle(
+ 
+     env_lines = [
+         f"KB_DOMAIN={domain}",
++        f"KB_PUBLIC_ORIGIN=https://{domain}",
+         f"KB_MASTER_KEK_B64={master_kek_b64}",
+         f"KB_AUTH_PEPPER_B64={pepper_b64}",
+         f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
+diff --git a/kanban/standalone/export_service.py b/kanban/standalone/export_service.py
+index c3304dc6..1f8b68a0 100644
+--- a/kanban/standalone/export_service.py
++++ b/kanban/standalone/export_service.py
+@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+ from sqlalchemy.engine.url import make_url
+ 
+ from deploy.standalone.storage_probe import probe
++from kanban.settings import resolve_air_gap_mode
+ 
+ if TYPE_CHECKING:
+     from kanban.settings import Settings
+@@ -70,7 +71,7 @@ class ComposeExportPayload:
+     single_container_compose_yaml: str = ""
+ 
+ 
+-def get_standalone_status(  # noqa: C901
++def get_standalone_status(
+     status_path: Path | None = None,
+     settings: Settings | None = None,
+ ) -> dict[str, Any]:
+@@ -84,11 +85,7 @@ def get_standalone_status(  # noqa: C901
+         env_path = os.environ.get("KB_STANDALONE_STATUS_PATH")
+         path = Path(env_path) if env_path else DEFAULT_STATUS_PATH
+ 
+-    air_gap = False
+-    if settings is not None:
+-        air_gap = bool(getattr(settings, "air_gap_mode", False))
+-    elif os.environ.get("KANBAN_AIR_GAP_MODE", "").lower() in ("true", "1", "yes"):
+-        air_gap = True
++    air_gap = resolve_air_gap_mode(settings)
+ 
+     local_llm_host = os.environ.get("KANBAN_LOCAL_LLM_HOST") or os.environ.get("LOCAL_LLM_HOST")
+ 
+@@ -113,7 +110,7 @@ def get_standalone_status(  # noqa: C901
+                     "data_mount_point": data.get("data_mount_point"),
+                     "data_mount_fstype": data.get("data_mount_fstype"),
+                     "tier_b_sandbox_available": bool(data.get("tier_b_sandbox_available", False)),
+-                    "air_gap_mode": bool(data.get("air_gap_mode", air_gap)),
++                    "air_gap_mode": bool(data.get("air_gap_mode", False)) or air_gap,
+                     "local_llm_endpoint_host": data.get("local_llm_endpoint_host", local_llm_host),
+                 }
+         except Exception:
+diff --git a/kanban/tests/api/test_admin_diagnostics.py b/kanban/tests/api/test_admin_diagnostics.py
+index da65d967..af057fa6 100644
+--- a/kanban/tests/api/test_admin_diagnostics.py
++++ b/kanban/tests/api/test_admin_diagnostics.py
+@@ -900,3 +900,25 @@ async def test_realtime_probe_with_pg_url(
+             assert res_fail.status_code == 200
+             data_fail = res_fail.json()
+             assert data_fail["notify_rtt_ms"] is None
++
++
++def test_diagnostics_air_gap_mode_fail_closed_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify _build_sanitized_config evaluates KB_AIR_GAP_MODE & KANBAN_AIR_GAP_MODE fail-closed."""
++    from kanban.api.v1.admin.diagnostics import _build_sanitized_config
++
++    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
++    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
++
++    # Default false
++    items_default = _build_sanitized_config(Settings(air_gap_mode=False), is_server_admin=True)
++    ag_default = next(i for i in items_default if i.key == "air_gap_mode")
++    assert ag_default.value is False
++    assert ag_default.source == "default"
++
++    # KB_AIR_GAP_MODE=true even if KANBAN_AIR_GAP_MODE=false and settings.air_gap_mode=False
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
++    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "false")
++    items_kb = _build_sanitized_config(Settings(air_gap_mode=False), is_server_admin=True)
++    ag_kb = next(i for i in items_kb if i.key == "air_gap_mode")
++    assert ag_kb.value is True
++    assert ag_kb.source == "env"
+diff --git a/kanban/tests/ops/test_compose_export.py b/kanban/tests/ops/test_compose_export.py
+index 9a764687..5528201d 100644
+--- a/kanban/tests/ops/test_compose_export.py
++++ b/kanban/tests/ops/test_compose_export.py
+@@ -151,3 +151,19 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
+     assert "KB_MASTER_KEK_B64=" in env_content
+     assert "KB_AUTH_PEPPER_B64=" in env_content
+     assert "KB_SESSION_HMAC_KEY_B64=" in env_content
++    assert "KB_PUBLIC_ORIGIN=https://fresh.kanban.local" in env_content
++
++
++def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> None:
++    """Verify KB_PUBLIC_ORIGIN and manifest-src/wss CSP pinning in exported bundle."""
++    out_dir = tmp_path / "csp_bundle"
++    domain = "board.example.org"
++    summary = export_production_bundle(out_dir=out_dir, domain=domain)
++
++    compose_data = yaml.safe_load(summary.compose_path.read_text(encoding="utf-8"))
++    for svc in ("reverse-proxy", "kanban-api", "mcp-server"):
++        assert "KB_PUBLIC_ORIGIN" in compose_data["services"][svc]["environment"]
++
++    caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
++    assert "manifest-src 'self';" in caddy_text
++    assert f"connect-src 'self' wss://{domain};" in caddy_text
+diff --git a/kanban/tests/ops/test_ops_coverage.py b/kanban/tests/ops/test_ops_coverage.py
+index 0bc14b0c..aa219215 100644
+--- a/kanban/tests/ops/test_ops_coverage.py
++++ b/kanban/tests/ops/test_ops_coverage.py
+@@ -874,3 +874,38 @@ async def test_export_service_edge_cases(tmp_path: Path) -> None:
+         assert "-p" in args
+         assert "5433" in args
+         assert call_args[1]["env"]["PGPASSWORD"] == "custom_pass"
++
++
++def test_get_standalone_status_air_gap_fail_closed(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Verify KB_AIR_GAP_MODE and KANBAN_AIR_GAP_MODE fail closed independently."""
++    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
++    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
++
++    status_file = tmp_path / "status.json"
++    status_file.write_text(
++        json.dumps({"mode": "standalone", "air_gap_mode": False}), encoding="utf-8"
++    )
++    fake_settings = SimpleNamespace(air_gap_mode=False)
++
++    # 1. KB_AIR_GAP_MODE=true overrides false status file & false KANBAN_AIR_GAP_MODE
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
++    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "false")
++    res1 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
++    assert res1["air_gap_mode"] is True
++
++    # 2. KANBAN_AIR_GAP_MODE=1 overrides false KB_AIR_GAP_MODE
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "false")
++    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "1")
++    res2 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
++    assert res2["air_gap_mode"] is True
++
++    # 3. Status file air_gap_mode=true overrides false env vars
++    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
++    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
++    status_file.write_text(
++        json.dumps({"mode": "standalone", "air_gap_mode": True}), encoding="utf-8"
++    )
++    res3 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
++    assert res3["air_gap_mode"] is True
+diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
+index d751f73b..22c84335 100644
+--- a/kanban/tests/security/test_headers.py
++++ b/kanban/tests/security/test_headers.py
+@@ -5,6 +5,7 @@ Validates CSP manifest-src, HSTS, host punycode, and standalone cleartext blocki
+ 
+ from __future__ import annotations
+ 
++from types import SimpleNamespace
+ from typing import TYPE_CHECKING
+ 
+ import httpx
+@@ -23,6 +24,7 @@ from kanban.security.headers import (
+     _is_https_request,
+     _normalize_host_idna,
+     _parse_trusted_networks,
++    build_csp_policy,
+ )
+ from kanban.settings import Settings
+ 
+@@ -250,3 +252,94 @@ def test_uvicorn_command_building(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
+     cmd = build_uvicorn_command()
+     assert "--forwarded-allow-ips=" in cmd
++
++
++def test_build_csp_policy_variants_and_idna() -> None:
++    """Verify build_csp_policy pins wss/ws authority and normalizes IDNA/IPv6 hosts."""
++    # 1. None or default production placeholder -> exact CSP_POLICY
++    assert build_csp_policy(None) == CSP_POLICY
++    assert build_csp_policy(Settings(deployment_mode="production")) == CSP_POLICY
++
++    # 2. Explicit HTTPS public_origin
++    https_csp = build_csp_policy(
++        Settings(deployment_mode="production", public_origin="https://kanban.example.com:8443")
++    )
++    assert "connect-src 'self' wss://kanban.example.com:8443;" in https_csp
++    assert "ws://" not in https_csp
++
++    # 3. Explicit HTTP standalone public_origin emits both wss:// and ws://
++    http_csp = build_csp_policy(
++        Settings(deployment_mode="standalone", public_origin="http://localhost:8080")
++    )
++    assert "connect-src 'self' wss://localhost:8080 ws://localhost:8080;" in http_csp
++
++    # 4. IPv6 authority support
++    ipv6_csp = build_csp_policy(
++        Settings(
++            deployment_mode="standalone",
++            block_cleartext_http=False,
++            public_origin="http://[::1]:8443",
++        )
++    )
++    assert "connect-src 'self' wss://[::1]:8443 ws://[::1]:8443;" in ipv6_csp
++
++    # 5. IDNA/Punycode normalization
++    idna_csp = build_csp_policy(
++        Settings(deployment_mode="production", public_origin="https://👍kanban.example.com")
++    )
++    assert "connect-src 'self' wss://xn--kanban-2e54e.example.com;" in idna_csp
++
++    # 6. Non-placeholder public_base_url fallback
++    base_url_csp = build_csp_policy(
++        Settings(deployment_mode="production", public_base_url="https://board.corp.internal")
++    )
++    assert "connect-src 'self' wss://board.corp.internal;" in base_url_csp
++
++
++@pytest.mark.parametrize(
++    "bad_origin",
++    [
++        "ftp://kanban.example.com",
++        "https://user@kanban.example.com",
++        "https://kanban.example.com:99999",
++        "https://kanban.example.com:0",
++        "https://kanban.example.com;script-src",
++        "https://kanban.example.com/path with spaces",
++        "https://kanban.example.com\nX-Inject: 1",
++        "https://*",
++        "https://",
++        "https://:8443",
++        "https://invalid..idna",
++    ],
++)
++def test_build_csp_policy_rejects_malformed_origins(bad_origin: str) -> None:
++    """Verify build_csp_policy rejects unsafe characters, schemes, and invalid ports."""
++    fake_settings = SimpleNamespace(
++        public_origin=bad_origin, public_base_url="https://kanban.example"
++    )
++    with pytest.raises(ValueError, match=r".+"):
++        build_csp_policy(fake_settings)  # type: ignore[arg-type]
++
++
++@pytest.mark.asyncio
++async def test_middleware_emits_dynamic_csp_on_ok_and_problem(dummy_dist: Path) -> None:
++    """Verify SecurityHeadersMiddleware emits built CSP on normal and _send_problem responses."""
++    settings = Settings(
++        web_dist=dummy_dist,
++        deployment_mode="standalone",
++        block_cleartext_http=True,
++        public_origin="http://localhost:8080",
++    )
++    app = create_app(settings)
++    expected_csp = build_csp_policy(settings)
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
++    ) as client:
++        ok_resp = await client.get("/api/v1/health", headers={"Host": "localhost:8080"})
++        assert ok_resp.status_code == 200
++        assert ok_resp.headers.get("content-security-policy") == expected_csp
++
++        err_resp = await client.get("/api/v1/health", headers={"Host": "public.example.com"})
++        assert err_resp.status_code == 403
++        assert err_resp.headers.get("content-security-policy") == expected_csp
+diff --git a/kanban/tests/standalone/test_compose_export.py b/kanban/tests/standalone/test_compose_export.py
+index e2756173..573e8c69 100644
+--- a/kanban/tests/standalone/test_compose_export.py
++++ b/kanban/tests/standalone/test_compose_export.py
+@@ -4,15 +4,12 @@ from __future__ import annotations
+ 
+ import json
+ import stat
+-from typing import TYPE_CHECKING
++from pathlib import Path
+ 
+ import yaml
+ 
+ from kanban.standalone.compose_export import export_production_bundle
+ 
+-if TYPE_CHECKING:
+-    from pathlib import Path
+-
+ 
+ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa: PLR0915
+     """Test exporting compose bundle carrying over MASTER_KEK and KB_AUTH_PEPPER."""
+@@ -217,3 +214,30 @@ def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
+         domain="localhost",
+     )
+     assert summary4.carried_over_secrets is False
++
++
++def test_standalone_compose_export_and_repo_caddyfile_public_origin(tmp_path: Path) -> None:
++    """Verify KB_PUBLIC_ORIGIN and pinned wss CSP in standalone compose_export and repo files."""
++    out_dir = tmp_path / "standalone_prod"
++    domain = "kanban.corp.local"
++    summary = export_production_bundle(out_dir=out_dir, domain=domain)
++
++    compose_data = yaml.safe_load(summary.compose_path.read_text(encoding="utf-8"))
++    for svc in ("reverse-proxy", "kanban-api", "mcp-server"):
++        assert "KB_PUBLIC_ORIGIN" in compose_data["services"][svc]["environment"]
++
++    caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
++    assert "manifest-src 'self';" in caddy_text
++    assert f"connect-src 'self' wss://{domain};" in caddy_text
++
++    env_text = summary.env_path.read_text(encoding="utf-8")
++    assert f"KB_PUBLIC_ORIGIN=https://{domain}" in env_text
++
++    repo_root = Path(__file__).resolve().parent.parent.parent.parent
++    for rel in ("docker-compose.yml", "deploy/compose/docker-compose.yml"):
++        repo_compose = yaml.safe_load((repo_root / rel).read_text(encoding="utf-8"))
++        for svc in ("reverse-proxy", "kanban-api", "mcp-server"):
++            assert "KB_PUBLIC_ORIGIN" in repo_compose["services"][svc]["environment"]
++
++    repo_caddy = (repo_root / "deploy" / "caddy" / "Caddyfile").read_text(encoding="utf-8")
++    assert "connect-src 'self' wss://{$KB_DOMAIN:localhost};" in repo_caddy

@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import json
 import stat
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import yaml
 
 from kanban.standalone.compose_export import export_production_bundle
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa: PLR0915
@@ -217,3 +214,30 @@ def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
         domain="localhost",
     )
     assert summary4.carried_over_secrets is False
+
+
+def test_standalone_compose_export_and_repo_caddyfile_public_origin(tmp_path: Path) -> None:
+    """Verify KB_PUBLIC_ORIGIN and pinned wss CSP in standalone compose_export and repo files."""
+    out_dir = tmp_path / "standalone_prod"
+    domain = "kanban.corp.local"
+    summary = export_production_bundle(out_dir=out_dir, domain=domain)
+
+    compose_data = yaml.safe_load(summary.compose_path.read_text(encoding="utf-8"))
+    for svc in ("reverse-proxy", "kanban-api", "mcp-server"):
+        assert "KB_PUBLIC_ORIGIN" in compose_data["services"][svc]["environment"]
+
+    caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
+    assert "manifest-src 'self';" in caddy_text
+    assert f"connect-src 'self' wss://{domain};" in caddy_text
+
+    env_text = summary.env_path.read_text(encoding="utf-8")
+    assert f"KB_PUBLIC_ORIGIN=https://{domain}" in env_text
+
+    repo_root = Path(__file__).resolve().parent.parent.parent.parent
+    for rel in ("docker-compose.yml", "deploy/compose/docker-compose.yml"):
+        repo_compose = yaml.safe_load((repo_root / rel).read_text(encoding="utf-8"))
+        for svc in ("reverse-proxy", "kanban-api", "mcp-server"):
+            assert "KB_PUBLIC_ORIGIN" in repo_compose["services"][svc]["environment"]
+
+    repo_caddy = (repo_root / "deploy" / "caddy" / "Caddyfile").read_text(encoding="utf-8")
+    assert "connect-src 'self' wss://{$KB_DOMAIN:localhost};" in repo_caddy

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
@@ -13,7 +14,13 @@ from urllib.parse import urlparse
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-__all__ = ["MAX_TRASH_RETENTION_DAYS", "Settings", "get_settings"]
+__all__ = [
+    "MAX_TRASH_RETENTION_DAYS",
+    "Settings",
+    "get_settings",
+    "is_air_gap_env_enabled",
+    "resolve_air_gap_mode",
+]
 
 MAX_TRASH_RETENTION_DAYS: Final[int] = 365
 
@@ -374,3 +381,18 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached platform Settings instance."""
     return Settings()
+
+
+def is_air_gap_env_enabled() -> bool:
+    """Return True (fail-closed) when either KB_AIR_GAP_MODE or KANBAN_AIR_GAP_MODE is truthy."""
+    for env_name in ("KB_AIR_GAP_MODE", "KANBAN_AIR_GAP_MODE"):
+        if os.environ.get(env_name, "").strip().lower() in ("true", "1", "yes", "on"):
+            return True
+    return False
+
+
+def resolve_air_gap_mode(settings: Settings | None = None) -> bool:
+    """Fail-closed air-gap check across settings and KB_AIR_GAP_MODE / KANBAN_AIR_GAP_MODE."""
+    if settings is not None and bool(getattr(settings, "air_gap_mode", False)):
+        return True
+    return is_air_gap_env_enabled()

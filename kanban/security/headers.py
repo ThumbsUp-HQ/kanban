@@ -14,6 +14,7 @@ import json
 import os
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlparse
 
 from starlette.datastructures import Headers
 
@@ -43,6 +44,94 @@ CSP_POLICY: Final[str] = (
     "require-trusted-types-for 'script'; "
     "trusted-types kanban-sanitizer dompurify;"
 )
+
+
+_ASCII_SPACE_ORD: Final[int] = 0x20
+_ASCII_DEL_ORD: Final[int] = 0x7F
+_MAX_TCP_PORT: Final[int] = 65535
+
+
+def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
+    """Validate and IDNA-normalize (scheme, host[:port]) from a public origin URL."""
+    cleaned = raw_origin.strip()
+    if any(
+        ch.isspace() or ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in cleaned
+    ):
+        msg = f"Invalid whitespace or control character in origin: {raw_origin!r}"
+        raise ValueError(msg)
+
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        msg = f"Unsupported origin scheme {scheme!r} for CSP"
+        raise ValueError(msg)
+
+    netloc = parsed.netloc
+    if not netloc:
+        msg = f"Missing authority in origin: {raw_origin!r}"
+        raise ValueError(msg)
+
+    forbidden = ("@", "/", "?", "#", "*", ";", '"', "'")
+    if any(ch in netloc for ch in forbidden):
+        msg = f"Forbidden character in origin authority: {netloc!r}"
+        raise ValueError(msg)
+
+    try:
+        port = parsed.port
+    except ValueError as err:
+        msg = f"Invalid port in origin authority: {netloc!r}"
+        raise ValueError(msg) from err
+
+    if port is not None and not (1 <= port <= _MAX_TCP_PORT):
+        msg = f"Port out of range in origin authority: {port}"
+        raise ValueError(msg)
+
+    hostname = parsed.hostname
+    if not hostname:
+        msg = f"Missing hostname in origin authority: {netloc!r}"
+        raise ValueError(msg)
+
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+        norm_host = (
+            f"[{ip_obj.compressed}]" if isinstance(ip_obj, IPv6Address) else ip_obj.compressed
+        )
+    except ValueError:
+        try:
+            norm_host = hostname.strip().lower().encode("idna").decode("ascii")
+        except UnicodeError as err:
+            msg = f"Invalid IDNA hostname in origin: {hostname!r}"
+            raise ValueError(msg) from err
+
+    authority = f"{norm_host}:{port}" if port is not None else norm_host
+    return scheme, authority
+
+
+def build_csp_policy(settings: Settings | None = None) -> str:
+    """Build Content-Security-Policy header value tailored to deployment mode and public origin."""
+    if settings is None:
+        return CSP_POLICY
+
+    raw_origin = getattr(settings, "public_origin", None)
+    origin = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else None
+    if origin is None:
+        raw_base = getattr(settings, "public_base_url", None)
+        if isinstance(raw_base, str):
+            candidate = raw_base.strip()
+            if candidate and candidate.rstrip("/") != "https://kanban.example":
+                origin = candidate
+
+    if origin is None:
+        return CSP_POLICY
+
+    scheme, authority = _normalize_csp_authority(origin)
+    connect_sources = ["'self'", f"wss://{authority}"]
+    if scheme == "http":
+        connect_sources.append(f"ws://{authority}")
+
+    connect_directive = f"connect-src {' '.join(connect_sources)};"
+    return CSP_POLICY.replace("connect-src 'self' wss:;", connect_directive, 1)
+
 
 _SECURITY_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
     {
@@ -309,6 +398,7 @@ class SecurityHeadersMiddleware:
         """Initialize middleware with inner ASGI application and settings."""
         self.app = app
         self.settings = settings
+        self._default_csp_bytes = build_csp_policy(settings).encode("latin1")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Process incoming ASGI HTTP request and enforce security headers."""
@@ -403,7 +493,7 @@ class SecurityHeadersMiddleware:
             elif lname not in _SECURITY_HEADER_NAMES:
                 raw_headers.append((name, value))
 
-        csp_val = custom_csp if custom_csp is not None else CSP_POLICY.encode("latin1")
+        csp_val = custom_csp if custom_csp is not None else self._default_csp_bytes
         raw_headers.append((b"content-security-policy", csp_val))
         raw_headers.append((b"x-content-type-options", b"nosniff"))
         raw_headers.append((b"referrer-policy", b"no-referrer"))
@@ -452,7 +542,7 @@ class SecurityHeadersMiddleware:
         raw_headers: list[tuple[bytes, bytes]] = [
             (b"content-type", b"application/problem+json"),
             (b"content-length", str(len(body)).encode("ascii")),
-            (b"content-security-policy", CSP_POLICY.encode("latin1")),
+            (b"content-security-policy", self._default_csp_bytes),
             (b"x-content-type-options", b"nosniff"),
             (b"referrer-policy", b"no-referrer"),
             (b"x-frame-options", b"DENY"),

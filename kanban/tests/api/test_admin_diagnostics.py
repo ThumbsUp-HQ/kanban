@@ -900,3 +900,25 @@ async def test_realtime_probe_with_pg_url(
             assert res_fail.status_code == 200
             data_fail = res_fail.json()
             assert data_fail["notify_rtt_ms"] is None
+
+
+def test_diagnostics_air_gap_mode_fail_closed_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify _build_sanitized_config evaluates KB_AIR_GAP_MODE & KANBAN_AIR_GAP_MODE fail-closed."""
+    from kanban.api.v1.admin.diagnostics import _build_sanitized_config
+
+    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
+
+    # Default false
+    items_default = _build_sanitized_config(Settings(air_gap_mode=False), is_server_admin=True)
+    ag_default = next(i for i in items_default if i.key == "air_gap_mode")
+    assert ag_default.value is False
+    assert ag_default.source == "default"
+
+    # KB_AIR_GAP_MODE=true even if KANBAN_AIR_GAP_MODE=false and settings.air_gap_mode=False
+    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
+    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "false")
+    items_kb = _build_sanitized_config(Settings(air_gap_mode=False), is_server_admin=True)
+    ag_kb = next(i for i in items_kb if i.key == "air_gap_mode")
+    assert ag_kb.value is True
+    assert ag_kb.source == "env"
