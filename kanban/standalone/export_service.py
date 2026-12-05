@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from sqlalchemy.engine.url import make_url
 
 from deploy.standalone.storage_probe import probe
+from kanban.settings import resolve_air_gap_mode
 
 if TYPE_CHECKING:
     from kanban.settings import Settings
@@ -70,7 +71,7 @@ class ComposeExportPayload:
     single_container_compose_yaml: str = ""
 
 
-def get_standalone_status(  # noqa: C901
+def get_standalone_status(
     status_path: Path | None = None,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
@@ -84,11 +85,7 @@ def get_standalone_status(  # noqa: C901
         env_path = os.environ.get("KB_STANDALONE_STATUS_PATH")
         path = Path(env_path) if env_path else DEFAULT_STATUS_PATH
 
-    air_gap = False
-    if settings is not None:
-        air_gap = bool(getattr(settings, "air_gap_mode", False))
-    elif os.environ.get("KANBAN_AIR_GAP_MODE", "").lower() in ("true", "1", "yes"):
-        air_gap = True
+    air_gap = resolve_air_gap_mode(settings)
 
     local_llm_host = os.environ.get("KANBAN_LOCAL_LLM_HOST") or os.environ.get("LOCAL_LLM_HOST")
 
@@ -113,7 +110,7 @@ def get_standalone_status(  # noqa: C901
                     "data_mount_point": data.get("data_mount_point"),
                     "data_mount_fstype": data.get("data_mount_fstype"),
                     "tier_b_sandbox_available": bool(data.get("tier_b_sandbox_available", False)),
-                    "air_gap_mode": bool(data.get("air_gap_mode", air_gap)),
+                    "air_gap_mode": bool(data.get("air_gap_mode", False)) or air_gap,
                     "local_llm_endpoint_host": data.get("local_llm_endpoint_host", local_llm_host),
                 }
         except Exception:

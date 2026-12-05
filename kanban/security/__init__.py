@@ -25,7 +25,7 @@ from kanban.security.envelope import (
     rewrap_dek,
     seal_card_secret,
 )
-from kanban.security.headers import CSP_POLICY, SecurityHeadersMiddleware
+from kanban.security.headers import CSP_POLICY, SecurityHeadersMiddleware, build_csp_policy
 from kanban.security.permissions import (
     SCOPE_CAPABILITY_MAP,
     Capability,
@@ -91,6 +91,7 @@ __all__ = [
     "StaticKekProvider",
     "UnknownKekError",
     "build_access_manifest",
+    "build_csp_policy",
     "calculate_shannon_entropy",
     "capabilities_to_names",
     "derive_subkey",

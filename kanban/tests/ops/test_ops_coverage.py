@@ -874,3 +874,38 @@ async def test_export_service_edge_cases(tmp_path: Path) -> None:
         assert "-p" in args
         assert "5433" in args
         assert call_args[1]["env"]["PGPASSWORD"] == "custom_pass"
+
+
+def test_get_standalone_status_air_gap_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify KB_AIR_GAP_MODE and KANBAN_AIR_GAP_MODE fail closed independently."""
+    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
+
+    status_file = tmp_path / "status.json"
+    status_file.write_text(
+        json.dumps({"mode": "standalone", "air_gap_mode": False}), encoding="utf-8"
+    )
+    fake_settings = SimpleNamespace(air_gap_mode=False)
+
+    # 1. KB_AIR_GAP_MODE=true overrides false status file & false KANBAN_AIR_GAP_MODE
+    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
+    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "false")
+    res1 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
+    assert res1["air_gap_mode"] is True
+
+    # 2. KANBAN_AIR_GAP_MODE=1 overrides false KB_AIR_GAP_MODE
+    monkeypatch.setenv("KB_AIR_GAP_MODE", "false")
+    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "1")
+    res2 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
+    assert res2["air_gap_mode"] is True
+
+    # 3. Status file air_gap_mode=true overrides false env vars
+    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
+    status_file.write_text(
+        json.dumps({"mode": "standalone", "air_gap_mode": True}), encoding="utf-8"
+    )
+    res3 = get_standalone_status(status_path=status_file, settings=fake_settings)  # type: ignore[arg-type]
+    assert res3["air_gap_mode"] is True

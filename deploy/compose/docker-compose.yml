@@ -29,6 +29,7 @@ services:
       - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
       KB_DOMAIN: "${KB_DOMAIN:-localhost}"
+      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
 
   kanban-api:
     build:
@@ -73,6 +74,7 @@ services:
       kanban-migrate:
         condition: service_completed_successfully
     environment:
+      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
@@ -118,6 +120,8 @@ services:
     mem_limit: 512m
     tmpfs:
       - /tmp
+    environment:
+      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
     command:
       - "uvicorn"
       - "mcp.app:create_mcp_app"

@@ -14,6 +14,9 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from kanban.security.headers import build_csp_policy
+from kanban.settings import Settings
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -31,13 +34,7 @@ CADDY_IMAGE: Final[str] = (
     "caddy:2.8-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17"
 )
 
-CSP_VALUE: Final[str] = (
-    "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; "
-    "img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; "
-    "connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; "
-    "form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; "
-    "trusted-types kanban-sanitizer dompurify;"
-)
+CSP_VALUE: Final[str] = build_csp_policy()
 
 
 def _get_compose_template() -> str:
@@ -73,6 +70,7 @@ def _get_compose_template() -> str:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
       KB_DOMAIN: "${{KB_DOMAIN}}"
+      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
 
   kanban-api:
     image: kanban:runtime-slim
@@ -114,6 +112,7 @@ def _get_compose_template() -> str:
       kanban-migrate:
         condition: service_completed_successfully
     environment:
+      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}}"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
@@ -158,6 +157,8 @@ def _get_compose_template() -> str:
     mem_limit: 512m
     tmpfs:
       - /tmp
+    environment:
+      KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
     command:
       - "uvicorn"
       - "mcp.app:create_mcp_app"
@@ -311,8 +312,10 @@ volumes:
 """
 
 
-def _get_caddyfile_content(domain: str) -> str:
+def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> str:
     """Return formatted Caddyfile for domain terminating TLS 1.3."""
+    origin = (public_origin or f"https://{domain}").strip().rstrip("/")
+    csp_value = build_csp_policy(Settings(deployment_mode="production", public_origin=origin))
     return f"""{{
 	servers {{
 		protocols h1 h2 h3
@@ -325,7 +328,7 @@ def _get_caddyfile_content(domain: str) -> str:
 	}}
 
 	header {{
-		Content-Security-Policy "{CSP_VALUE}"
+		Content-Security-Policy "{csp_value}"
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
@@ -528,6 +531,7 @@ def export_production_bundle(
 
     env_lines = [
         f"KB_DOMAIN={domain}",
+        f"KB_PUBLIC_ORIGIN=https://{domain}",
         f"KB_MASTER_KEK_B64={master_kek_b64}",
         f"KB_AUTH_PEPPER_B64={pepper_b64}",
         f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",

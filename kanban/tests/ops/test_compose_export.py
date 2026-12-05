@@ -151,3 +151,19 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
     assert "KB_MASTER_KEK_B64=" in env_content
     assert "KB_AUTH_PEPPER_B64=" in env_content
     assert "KB_SESSION_HMAC_KEY_B64=" in env_content
+    assert "KB_PUBLIC_ORIGIN=https://fresh.kanban.local" in env_content
+
+
+def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> None:
+    """Verify KB_PUBLIC_ORIGIN and manifest-src/wss CSP pinning in exported bundle."""
+    out_dir = tmp_path / "csp_bundle"
+    domain = "board.example.org"
+    summary = export_production_bundle(out_dir=out_dir, domain=domain)
+
+    compose_data = yaml.safe_load(summary.compose_path.read_text(encoding="utf-8"))
+    for svc in ("reverse-proxy", "kanban-api", "mcp-server"):
+        assert "KB_PUBLIC_ORIGIN" in compose_data["services"][svc]["environment"]
+
+    caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
+    assert "manifest-src 'self';" in caddy_text
+    assert f"connect-src 'self' wss://{domain};" in caddy_text

@@ -30,8 +30,9 @@ from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.runners.hub import get_global_hub
 from kanban.sandbox.probe import probe_nsjail_userns
 from kanban.sandbox.wasm_runner import TierAWasmRunner
+from kanban.security.headers import build_csp_policy
 from kanban.security.ratelimit.valkey import ValkeyRateLimiter
-from kanban.settings import Settings
+from kanban.settings import Settings, resolve_air_gap_mode
 
 _PROCESS_START_TIME = time.time()
 
@@ -692,8 +693,10 @@ def _build_sanitized_config(
     _add(
         "air_gap_mode",
         "AI & Agents",
-        bool(getattr(settings, "air_gap_mode", False)),
-        "env" if os.environ.get("KANBAN_AIR_GAP_MODE") else "default",
+        resolve_air_gap_mode(settings),
+        "env"
+        if (os.environ.get("KB_AIR_GAP_MODE") or os.environ.get("KANBAN_AIR_GAP_MODE"))
+        else "default",
         False,
         "Air-gap restriction blocking outbound AI endpoints",
     )
@@ -961,6 +964,7 @@ async def get_admin_diagnostics_endpoint(
 
         client_host = request.client.host if request.client else None
         forwarded_proto = "x-forwarded-proto" in request.headers
+        csp_policy = build_csp_policy(settings)
         proxy_check_info = RequestProxyCheckInfo(
             detected_scheme=request.url.scheme,
             is_https=request.url.scheme == "https",
@@ -970,7 +974,7 @@ async def get_admin_diagnostics_endpoint(
             origin_header=origin,
             origin_allowed_for_ws=ws_origin_ok,
             trusted_proxies_configured=bool(getattr(settings, "trusted_proxies", None)),
-            csp_connect_src_allows_wss=True,
+            csp_connect_src_allows_wss=("wss:" in csp_policy or "wss://" in csp_policy),
             warnings=warnings,
         )
 
@@ -1176,7 +1180,7 @@ async def get_admin_diagnostics_endpoint(
             details={
                 "total_providers": services_info.ai_providers.total,
                 "enabled_providers": services_info.ai_providers.enabled,
-                "air_gap_mode": bool(getattr(settings, "air_gap_mode", False)),
+                "air_gap_mode": resolve_air_gap_mode(settings),
             },
         )
 

@@ -5,6 +5,7 @@ Validates CSP manifest-src, HSTS, host punycode, and standalone cleartext blocki
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import httpx
@@ -23,6 +24,7 @@ from kanban.security.headers import (
     _is_https_request,
     _normalize_host_idna,
     _parse_trusted_networks,
+    build_csp_policy,
 )
 from kanban.settings import Settings
 
@@ -250,3 +252,94 @@ def test_uvicorn_command_building(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
     cmd = build_uvicorn_command()
     assert "--forwarded-allow-ips=" in cmd
+
+
+def test_build_csp_policy_variants_and_idna() -> None:
+    """Verify build_csp_policy pins wss/ws authority and normalizes IDNA/IPv6 hosts."""
+    # 1. None or default production placeholder -> exact CSP_POLICY
+    assert build_csp_policy(None) == CSP_POLICY
+    assert build_csp_policy(Settings(deployment_mode="production")) == CSP_POLICY
+
+    # 2. Explicit HTTPS public_origin
+    https_csp = build_csp_policy(
+        Settings(deployment_mode="production", public_origin="https://kanban.example.com:8443")
+    )
+    assert "connect-src 'self' wss://kanban.example.com:8443;" in https_csp
+    assert "ws://" not in https_csp
+
+    # 3. Explicit HTTP standalone public_origin emits both wss:// and ws://
+    http_csp = build_csp_policy(
+        Settings(deployment_mode="standalone", public_origin="http://localhost:8080")
+    )
+    assert "connect-src 'self' wss://localhost:8080 ws://localhost:8080;" in http_csp
+
+    # 4. IPv6 authority support
+    ipv6_csp = build_csp_policy(
+        Settings(
+            deployment_mode="standalone",
+            block_cleartext_http=False,
+            public_origin="http://[::1]:8443",
+        )
+    )
+    assert "connect-src 'self' wss://[::1]:8443 ws://[::1]:8443;" in ipv6_csp
+
+    # 5. IDNA/Punycode normalization
+    idna_csp = build_csp_policy(
+        Settings(deployment_mode="production", public_origin="https://👍kanban.example.com")
+    )
+    assert "connect-src 'self' wss://xn--kanban-2e54e.example.com;" in idna_csp
+
+    # 6. Non-placeholder public_base_url fallback
+    base_url_csp = build_csp_policy(
+        Settings(deployment_mode="production", public_base_url="https://board.corp.internal")
+    )
+    assert "connect-src 'self' wss://board.corp.internal;" in base_url_csp
+
+
+@pytest.mark.parametrize(
+    "bad_origin",
+    [
+        "ftp://kanban.example.com",
+        "https://user@kanban.example.com",
+        "https://kanban.example.com:99999",
+        "https://kanban.example.com:0",
+        "https://kanban.example.com;script-src",
+        "https://kanban.example.com/path with spaces",
+        "https://kanban.example.com\nX-Inject: 1",
+        "https://*",
+        "https://",
+        "https://:8443",
+        "https://invalid..idna",
+    ],
+)
+def test_build_csp_policy_rejects_malformed_origins(bad_origin: str) -> None:
+    """Verify build_csp_policy rejects unsafe characters, schemes, and invalid ports."""
+    fake_settings = SimpleNamespace(
+        public_origin=bad_origin, public_base_url="https://kanban.example"
+    )
+    with pytest.raises(ValueError, match=r".+"):
+        build_csp_policy(fake_settings)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_middleware_emits_dynamic_csp_on_ok_and_problem(dummy_dist: Path) -> None:
+    """Verify SecurityHeadersMiddleware emits built CSP on normal and _send_problem responses."""
+    settings = Settings(
+        web_dist=dummy_dist,
+        deployment_mode="standalone",
+        block_cleartext_http=True,
+        public_origin="http://localhost:8080",
+    )
+    app = create_app(settings)
+    expected_csp = build_csp_policy(settings)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
+    ) as client:
+        ok_resp = await client.get("/api/v1/health", headers={"Host": "localhost:8080"})
+        assert ok_resp.status_code == 200
+        assert ok_resp.headers.get("content-security-policy") == expected_csp
+
+        err_resp = await client.get("/api/v1/health", headers={"Host": "public.example.com"})
+        assert err_resp.status_code == 403
+        assert err_resp.headers.get("content-security-policy") == expected_csp

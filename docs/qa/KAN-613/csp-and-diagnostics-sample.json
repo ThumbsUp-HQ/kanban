@@ -1,0 +1,28 @@
+{
+  "csp_default_production": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+  "csp_https_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://kanban.example.com:8443; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+  "csp_http_standalone_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://localhost:8080 ws://localhost:8080; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+  "csp_idna_punycode_origin": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://xn--kanban-2e54e.example.com; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+  "air_gap_fail_closed": {
+    "env_kb_air_gap_mode": "true",
+    "env_kanban_air_gap_mode": "false",
+    "resolved_air_gap_mode": true,
+    "standalone_status": {
+      "deployment_mode": "standalone_embedded_pg",
+      "persistent_volume": false,
+      "data_mount_point": null,
+      "data_mount_fstype": null,
+      "tier_b_sandbox_available": false,
+      "air_gap_mode": true,
+      "local_llm_endpoint_host": null
+    },
+    "diagnostics_effective_config_air_gap_mode": {
+      "key": "air_gap_mode",
+      "subsystem": "AI & Agents",
+      "value": true,
+      "source": "env",
+      "redacted": false,
+      "notes": "Air-gap restriction blocking outbound AI endpoints"
+    }
+  }
+}
