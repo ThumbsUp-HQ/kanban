@@ -14,13 +14,14 @@ fc41e4a4358ec30ee76271c224df35f034c4b39b2b03acd9e9b2c5c4f18b9c9a  kanban/tests/o
 fcce1ba3e45becb4b2efd6b2da58ce8bc5c718b6428848af4c44190bc5b9004c  kanban/tests/security/test_headers.py
 9c4f90a2c2675d5c6b0ece0f592f3a7f1d467c4313a9647d45cf497fcd96bbed  kanban/tests/standalone/test_compose_export.py
 b5c15c288665333a0592fecafe1fbeb0f5a1e8ab160a4a0a8faa1560b3266749  kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+104f102c982f5085bd6bd5e98288f4a28221343995eecb293920832fc9e90aac  tests/deploy/test_caddyfile.py
 ce760927797969de3d36843bc8efa2fd7f96911993c29928dc03ffecae9cbed5  docs/qa/KAN-613/api-specialist-review.md
 dd1ec3b1850d108d7080dce794d5ee26cf4bd899f1dfef8d320607c96c2b3c7e  docs/qa/KAN-613/build-check.txt
 362576e6a0de6fecbf04c0807eab940277243d7e0c09e70efc0800c266120f02  docs/qa/KAN-613/csp-and-diagnostics-sample.json
-f2448d56f80ad2f057cf7bca9c5aba0c5e2bd2771e9c8f7e7a5c5a7b1f425959  docs/qa/KAN-613/git-diff.patch
+8b449b7259cf37cf07678e023165b4bd4b7cea4889dff50d02b7d7b7605d310a  docs/qa/KAN-613/git-diff.patch
 ae790d1da03478fa882f020ece35863812533dfc5a7092e2da34a937024cd992  docs/qa/KAN-613/reality-checker-report.md
 7bdc369cd50be413fe182eef1b52f86c5eb38d1aa12d45b6d9ab522389a1a48f  docs/qa/KAN-613/ui-specialist-review.md
-d5781a992df583d4106e1ceb2f18db95c86c03c5e6a4fc7194ba3d3076c55b61  docs/qa/KAN-613/unit-test-results.txt
+b640653a992a108cac141165878e8134c69516cbee05f18913268fbdd93afa02  docs/qa/KAN-613/unit-test-results.txt
 d7d0d6a8337af517e6fb15007f056aad92c3685db0c5be55cbc0fcdbaf448396  docs/qa/KAN-613/screenshots/01-board-ws-csp-1440x900-light.png
 8b26d36002a4b37a351d072306ee5e8e39ca6fcb98e513b51fa2ecb13e57e23b  docs/qa/KAN-613/screenshots/02-board-ws-csp-1440x900-dark.png
 901ee347d26e3e1c69ae6290f59dc8307daf02fa878fa1f62e7a5ec2a29ab4e6  docs/qa/KAN-613/screenshots/03-board-ws-csp-390x844-mobile.png

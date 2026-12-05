@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from kanban.security.headers import CSP_POLICY
+from kanban.security.headers import build_csp_policy
+from kanban.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CADDYFILE_PATH = REPO_ROOT / "deploy" / "caddy" / "Caddyfile"
@@ -62,17 +63,19 @@ def test_precompressed_static_serving() -> None:
 
 
 def test_csp_policy_matches_codebase() -> None:
-    """Test Case 5d: Verify Caddy CSP matches kanban.security.headers.CSP_POLICY."""
+    """Test Case 5d: Verify Caddy CSP matches kanban.security.headers.build_csp_policy."""
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
 
     csp_match = re.search(r'Content-Security-Policy\s+"([^"]+)"', content)
     assert csp_match is not None, "Content-Security-Policy header directive not found in Caddyfile"
 
     caddy_csp = csp_match.group(1)
-    assert caddy_csp == CSP_POLICY, (
-        f"Caddyfile CSP does not match kanban.security.headers.CSP_POLICY.\n"
+    assert "wss://{$KB_DOMAIN:localhost}" in caddy_csp
+    expected_csp = build_csp_policy(Settings(public_origin="https://localhost"))
+    assert caddy_csp.replace("{$KB_DOMAIN:localhost}", "localhost") == expected_csp, (
+        f"Caddyfile CSP does not match build_csp_policy.\n"
         f"Caddy: {caddy_csp}\n"
-        f"Python: {CSP_POLICY}"
+        f"Expected: {expected_csp}"
     )
 
 
