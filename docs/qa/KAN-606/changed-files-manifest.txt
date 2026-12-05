@@ -5,8 +5,9 @@ ee234ae566cc2d278fe29716991f7451f5e31801b8e9fcb48bb5b6f6745fded9  kanban/web/src
 1c810d1669ab690df0f906a0261c8a924a9f5a2f82b72bcca7de567463619bbf  docs/qa/KAN-606/build-check.txt
 7a91d2cd0b8649e29ab164d6c322bab9e3c273874b0674ecee12bf59630eaf86  docs/qa/KAN-606/git-diff.patch
 f13264ff9fc6d881fb6b154026dd00453f4c9ff11f976767508d4ec4df557682  docs/qa/KAN-606/mobile-peek-geometry.json
-8fd55b23f4fa80012565e2b257a9dedfafd23f2f9a7357a001043ad124581934  docs/qa/KAN-606/unit-test-results.txt
+ac24cd1da70fca65cdcae977cca159c6007141507395ca0fef49c4b7d64eaa97  docs/qa/KAN-606/reality-checker-report.md
 fed365f70855b3b55d947fcf8223d4b2b3e5452ca8414f34077a6ba15ff8459c  docs/qa/KAN-606/ui-specialist-review.md
+8fd55b23f4fa80012565e2b257a9dedfafd23f2f9a7357a001043ad124581934  docs/qa/KAN-606/unit-test-results.txt
 00c418f57ac30065ebc93113db612039326992892cc6fddc4bbc2dc06d7ad114  docs/qa/KAN-606/screenshots/01-mobile-390x844-light-col1-start.png
 e9c0c6047b349483b61fddb61d868dbdd0359edeca4549565acc687a6b10e1a0  docs/qa/KAN-606/screenshots/02-mobile-390x844-light-col2-center.png
 ecd977433b410479dca38c73e59bfd95848867d290ac9cf4074e2a3569d53e0b  docs/qa/KAN-606/screenshots/03-mobile-390x844-light-last-end.png

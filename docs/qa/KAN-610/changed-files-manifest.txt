@@ -5,4 +5,5 @@ acf7a443f784afef43beede80b2bceddf1bf4faa82adb84bfcbafe72d9eb3993  kanban/tests/i
 ad8baa97368edf3816edb3c2a55273a32f70180dad902980ae7a792aa78c67f6  docs/qa/KAN-610/build-check.txt
 942e3decdc580da14abd5706eabf29df39bd3176182b1aa2044adcb16035bdb9  docs/qa/KAN-610/git-diff.patch
 022b984b437e9f94bfcd58617a6e398f1852635b8d06b44c7056bbe00cfa0dfa  docs/qa/KAN-610/message-to-reality-checker.md
+7d097a5d5edc1f9a02f938bfd14f79eda663d3c0047f4a419a1788af3a5eac97  docs/qa/KAN-610/reality-checker-report.md
 6d0682afbfe92a54cbb54fe7f260a0a6bd4f7e48274d4a6796be7a0cafb39ad2  docs/qa/KAN-610/unit-test-results.txt
