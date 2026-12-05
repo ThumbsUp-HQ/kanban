@@ -23,7 +23,7 @@ include = ["*.py", "**/*.py", "**/*.sql", "**/*.ini", "**/*.mako"]
 exclude = [
     "tests",
     "pyproject.toml",
-    "GEMINI.md",
+    "CLAUDE.md",
     "AGENTS.md",
 ]
 dev-mode-dirs = [".."]

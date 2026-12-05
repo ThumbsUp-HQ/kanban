@@ -545,14 +545,14 @@ def test_cascading_contract_annotations_and_docs_invariants() -> None:
         f"Missing # CASCADING CONTRACT markers for: {sorted(ALL_CONTRACT_IDS - discovered_ids)}"
     )
 
-    root_gemini = (REPO_ROOT / "GEMINI.md").read_text(encoding="utf-8")
-    assert "7. **Cascading Storage, Persisted URI & Key-Derivation Contracts" in root_gemini
+    root_agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert "7. **Cascading Storage, Persisted URI & Key-Derivation Contracts" in root_agents
 
     for mod_manifest in (
-        REPO_ROOT / "kanban" / "GEMINI.md",
-        REPO_ROOT / "database" / "GEMINI.md",
-        REPO_ROOT / "agent" / "GEMINI.md",
-        REPO_ROOT / "mcp" / "GEMINI.md",
+        REPO_ROOT / "kanban" / "AGENTS.md",
+        REPO_ROOT / "database" / "AGENTS.md",
+        REPO_ROOT / "agent" / "AGENTS.md",
+        REPO_ROOT / "mcp" / "AGENTS.md",
     ):
         m_text = mod_manifest.read_text(encoding="utf-8")
         assert any(cid in m_text for cid in ("STOR-", "URI-", "CRYP-")), (

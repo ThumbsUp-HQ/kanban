@@ -254,10 +254,14 @@ def test_negative_synthetic_manifests_rejected(bad_manifest: str, expected_error
 
 
 def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() -> None:
-    """Verify GEMINI.md, AGENTS.md, SKILL.md, and manifests have no stale refs or dashes."""
+    """Verify AGENTS.md, reference doc, SKILL.md, and manifests have no stale refs or dashes."""
     instruction_files = [
-        REPO_ROOT / "GEMINI.md",
         REPO_ROOT / "AGENTS.md",
+        REPO_ROOT / "agent" / "AGENTS.md",
+        REPO_ROOT / "database" / "AGENTS.md",
+        REPO_ROOT / "kanban" / "AGENTS.md",
+        REPO_ROOT / "mcp" / "AGENTS.md",
+        REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md",
         REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
     ]
     manifest_files = [AGENTS_DIR / f"{name}.md" for name in EXPECTED_AGENT_NAMES]

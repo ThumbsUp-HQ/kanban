@@ -1,34 +1,6 @@
-# Agent Runtime Module Manifest (`kanban-agent`)
+# Agent Runtime Reference (`kanban-agent`)
 
-## Responsibility
-Multi-provider LLM and autonomous agent runtime supporting OpenAI, Ollama, and Gemini providers, as well as zero-shell CLI pipe harnesses (agy -p, codex exec -s read-only -) and outbound mTLS remote repository runners. Powers scripted workflow transition helpers, permission-filtered inline cursor completions, sticky-to-doc synthesis, and semantic search.
-
-## Depends On
-- `mcp` (`kanban-mcp` package for invoking platform MCP tools and resources).
-
-## Depended On By
-Top-level platform orchestration and workflow triggers (highest layer in workspace hierarchy).
-
-## Inbound Contracts
-- Workflow transition events, inline completion requests, and autonomous agent task triggers.
-- Pluggable deterministic AI Response Fixtures (FixtureLLMProvider, FixtureCLIRunner) for fast offline test isolation.
-- **Protected Pre-Production Instance Boundary (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`):** Do not treat the live `👍kanban` instance at `k.hackedyour.info` / `192.168.1.101` / `inferrence1` ("test kanban") as a destructive test bed for agent runs or CLI validations. It is actively used by the user via human interfaces to validate progression and will become our production `👍kanban` instance. Only non-destructive validation (e.g., creating an isolated test workspace, project, ticket, list, view, cycle, module, doc, or sticky) or explicitly requested operator actions (e.g., catastrophic database problems, login troubleshooting, or live issue examples) are permitted against it.
-
-## Outbound Contracts
-- Structured prompts and tool calls dispatched to configured LLM backends and CLI harnesses.
-- Model Context Protocol tool execution requests dispatched to kanban-mcp using on-behalf-of (OBO) user context.
-- Cascading storage contracts (`STOR-03`, `STOR-08`): `agent-runtime` shares the persistent `git_mirrors_data` bare git mirror volume (`/var/lib/kanban/data/git-mirrors`, `KANBAN_REPO_MIRROR_DIR` / `KANBAN_GIT_MIRRORS_DIR`) with `kanban-api` so workflow gate runners inspect exact repository commits without path drift (`STOR-03`), and `agent-runner` (`HOME=/nonexistent`) persists enrolled mTLS client keypairs and `runner.toml` in `KB_RUNNER_STATE_DIR=/var/lib/kanban-runner` (`VOLUME /var/lib/kanban-runner`, mode `0700`, `STOR-08`).
-
-## Performance Budgets
-- Inline cursor Sparkle completion FIM latency < 150ms.
-- Offline fixture-based agent test execution < 10ms per scenario.
-- CLI runner subprocess execution timeout default 30 seconds.
-
-## Failure Modes
-- Upstream provider rate limiting (HTTP 429) triggering exponential backoff retry.
-- Provider authentication failure halting transition pipeline.
-- CLI runner subprocess failure or timeout marking transition gate failed.
-- Model output schema validation error failing closed.
+Detailed CLI subcommand, provider adapter wire contracts, Sparkle FIM pipeline, token budget enforcement, sticky-to-doc structuring, and transition harness reference for the [`agent/`](../agent/AGENTS.md) module.
 
 ## CLI Framework Contract (`kanban-agent`)
 
@@ -421,12 +393,3 @@ The in-app SDK transition harness (`agent/harnesses/in_app_sdk.py`) and provider
 - **3-Stage Verdict Extraction, 1-Shot Repair & Fail-Closed Sealing:**
   - `extract_json_objects` / `extract_first_json_object` (`agent/providers/schema_utils.py`) scan balanced `{...}` objects via `json.JSONDecoder().raw_decode` after stripping `<think>` tags and markdown fences, falling back to space-replaced XML tag stripping only if needed.
   - `_normalize_and_validate_verdict` normalizes recoverable case/label/field/link quirks (rejecting empty `reason_markdown` on `approve`), runs 1 bounded repair `chat_turn` if `>= 5_000ms` remain, and falls back to `_build_fail_closed_verdict` (`decision="reject"`, `grade="F"`, `kb-transition-verdict/v1` with `ctx.verdict_nonce`).
-
-
-
-
-
-
-
-
-

@@ -1,0 +1,6 @@
+root: AGENTS.md(is_file=True, islink=False, byte_size=13791, le_24000=True) | CLAUDE.md(islink=True, readlink=AGENTS.md) | GEMINI.md(exists=False, islink=False)
+agent: AGENTS.md(is_file=True, islink=False, byte_size=4927, le_24000=True) | CLAUDE.md(islink=True, readlink=AGENTS.md) | GEMINI.md(exists=False, islink=False)
+database: AGENTS.md(is_file=True, islink=False, byte_size=11316, le_24000=True) | CLAUDE.md(islink=True, readlink=AGENTS.md) | GEMINI.md(exists=False, islink=False)
+kanban: AGENTS.md(is_file=True, islink=False, byte_size=12828, le_24000=True) | CLAUDE.md(islink=True, readlink=AGENTS.md) | GEMINI.md(exists=False, islink=False)
+mcp: AGENTS.md(is_file=True, islink=False, byte_size=6617, le_24000=True) | CLAUDE.md(islink=True, readlink=AGENTS.md) | GEMINI.md(exists=False, islink=False)
+docs/AGENT_RUNTIME_REFERENCE.md: is_file=True, byte_size=39110

@@ -38,6 +38,9 @@ def test_member_packages_importable_and_version() -> None:
         )
 
 
+MAX_AGENTS_MD_BYTES = 24_000
+
+
 def test_workspace_layout_and_manifests() -> None:
     """Test Case 2: Positive check of module files, 7 manifest headings, and symlinks."""
     for module_name in MEMBER_MODULES:
@@ -51,22 +54,44 @@ def test_workspace_layout_and_manifests() -> None:
         assert init_path.is_file(), f"Missing __init__.py in {module_name}"
 
         gemini_path = module_dir / "GEMINI.md"
-        assert gemini_path.is_file(), f"Missing GEMINI.md in {module_name}"
+        assert not gemini_path.exists(), f"Legacy {gemini_path} must not exist"
+        assert not os.path.islink(gemini_path), (  # noqa: PTH114
+            f"Legacy {gemini_path} symlink must not exist"
+        )
 
-        gemini_content = gemini_path.read_text(encoding="utf-8")
+        agents_path = module_dir / "AGENTS.md"
+        assert agents_path.is_file(), f"Missing AGENTS.md in {module_name}"
+        assert not os.path.islink(agents_path), (  # noqa: PTH114
+            f"Expected {agents_path} to be a regular file, not a symlink"
+        )
+
+        agents_content = agents_path.read_text(encoding="utf-8")
+        assert len(agents_content.encode("utf-8")) <= MAX_AGENTS_MD_BYTES, (
+            f"{agents_path} exceeds {MAX_AGENTS_MD_BYTES} UTF-8 bytes"
+        )
         for heading in REQUIRED_HEADINGS:
-            assert heading in gemini_content, f"Heading '{heading}' missing from {gemini_path}"
+            assert heading in agents_content, f"Heading '{heading}' missing from {agents_path}"
 
-        agents_link = module_dir / "AGENTS.md"
-        assert os.path.islink(agents_link), (  # noqa: PTH114  # literal specification compliance with KB-P0-01.md
-            f"Expected {agents_link} to be a symlink"
+        claude_link = module_dir / "CLAUDE.md"
+        assert os.path.islink(claude_link), (  # noqa: PTH114
+            f"Expected {claude_link} to be a symlink"
         )
-        readlink_val = os.readlink(agents_link)  # noqa: PTH115  # literal specification compliance with KB-P0-01.md
-        assert readlink_val == "GEMINI.md", (
-            f"Symlink {agents_link} targets {readlink_val}, expected GEMINI.md"
+        readlink_val = os.readlink(claude_link)  # noqa: PTH115
+        assert readlink_val == "AGENTS.md", (
+            f"Symlink {claude_link} targets {readlink_val}, expected AGENTS.md"
         )
 
-    # Root workspace instruction symlinks
+    # Root workspace instruction files and symlinks
+    root_agents = REPO_ROOT / "AGENTS.md"
+    assert root_agents.is_file(), "Missing root AGENTS.md"
+    assert not os.path.islink(root_agents), (  # noqa: PTH114
+        "Expected root AGENTS.md to be a regular file, not a symlink"
+    )
+    root_agents_bytes = len(root_agents.read_text(encoding="utf-8").encode("utf-8"))
+    assert root_agents_bytes <= MAX_AGENTS_MD_BYTES, (
+        f"Root AGENTS.md exceeds {MAX_AGENTS_MD_BYTES} UTF-8 bytes ({root_agents_bytes})"
+    )
+
     root_claude = REPO_ROOT / "CLAUDE.md"
     assert os.path.islink(root_claude), (  # noqa: PTH114
         f"Expected {root_claude} to be a symlink"
@@ -77,13 +102,13 @@ def test_workspace_layout_and_manifests() -> None:
     )
 
     root_gemini = REPO_ROOT / "GEMINI.md"
-    assert os.path.islink(root_gemini), (  # noqa: PTH114
-        f"Expected {root_gemini} to be a symlink"
+    assert not root_gemini.exists(), f"Legacy {root_gemini} must not exist"
+    assert not os.path.islink(root_gemini), (  # noqa: PTH114
+        f"Legacy {root_gemini} symlink must not exist"
     )
-    readlink_gemini = os.readlink(root_gemini)  # noqa: PTH115
-    assert readlink_gemini == "AGENTS.md", (
-        f"Symlink {root_gemini} targets {readlink_gemini}, expected AGENTS.md"
-    )
+
+    agent_ref_doc = REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md"
+    assert agent_ref_doc.is_file(), "Missing docs/AGENT_RUNTIME_REFERENCE.md"
 
 
 def test_import_linter_negative_contract_violation(tmp_path: Path) -> None:
