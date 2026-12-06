@@ -924,3 +924,1075 @@ async def test_provider_builders_and_verify_delivery_full_branches(
     verified_2, mismatches_2 = await _verify_tool_delivery(large_calls, repo_ctx)
     assert verified_2 == 8
     assert len(mismatches_2) >= 5
+
+
+def _init_custom_repo(repo_dir: Path, files: dict[str, bytes | str]) -> Path:
+    """Create a temporary committed Git repository containing the given files."""
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "main", str(repo_dir)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.name", "Tester"], cwd=repo_dir, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "tester@example.com"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+    )
+    for relpath, content in files.items():
+        target = repo_dir / relpath
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "Initial commit"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+    )
+    return repo_dir
+
+
+def _chat_turn(
+    content: str,
+    *,
+    tool_calls: tuple[ChatToolCall, ...] = (),
+    done_reason: str = "stop",
+    prompt_tokens: int = 50,
+    completion_tokens: int = 20,
+) -> ChatTurnResponse:
+    """Construct a ChatTurnResponse with default latency and token metrics."""
+    return ChatTurnResponse(
+        message=ChatMessage(role="assistant", content=content, tool_calls=tool_calls),
+        raw_content=content,
+        done_reason=done_reason,
+        ttft_ms=5.0,
+        total_latency_ms=10.0,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+
+
+def _valid_rc_report_md() -> str:
+    """Return a canonical Reality-Checker report satisfying validate_reality_checker_report."""
+    return (
+        "# Integration Agent Reality-Based Report\n\n"
+        "## Reality Check Validation\n"
+        "- Inspected committed artifacts.\n\n"
+        "## Complete System Evidence\n"
+        "- Evidence verified at HEAD.\n\n"
+        "## Integration Testing Results\n"
+        "- All unit and CLI tests passed.\n\n"
+        "## Comprehensive Issue Assessment\n"
+        "- Zero gaps found.\n\n"
+        "## Realistic Quality Certification\n"
+        "- Grade: A\n\n"
+        "## Deployment Readiness Assessment\n"
+        "- Status: READY\n"
+    )
+
+
+async def test_comments_and_verification_proof_preloop_pass_and_reject(
+    tmp_path: Path,
+) -> None:
+    """Comments + verification_proof wire into build_transition_context and pre-loop _verify_repo_proof."""
+    repo_dir = _init_custom_repo(
+        tmp_path / "proof_repo",
+        {
+            "README.md": "# Proof Repo\n",
+            "docs/qa/KAN-628/reality-checker-report.md": _valid_rc_report_md(),
+            "docs/qa/KAN-628/evidence.txt": "All 97 tests passed.\n",
+        },
+    )
+    agent_cfg = tmp_path / "sdk_agent.yaml"
+    agent_cfg.write_text(
+        """slug: forensics-checker
+harness_kind: in_app_sdk
+provider: openai
+model_id: gpt-4o-mini
+repo_access_mode: bare_git_tools
+allowed_mutable_fields: [labels, priority]
+timeout_ms: 60000
+""",
+        encoding="utf-8",
+    )
+
+    class _FailIfCalledProvider(_FakeToolCallingProvider):
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            msg = "LLM must not be invoked when pre-loop proof verification rejects"
+            raise AssertionError(msg)
+
+    # 1. Missing artifact in verification_proof -> pre-loop rejects on * -> Done without LLM call
+    ticket_reject = tmp_path / "ticket_reject.yaml"
+    ticket_reject.write_text(
+        """id: KAN-628
+title: Pre-loop proof reject test
+priority: High
+labels: [qa]
+description_markdown: Verify pre-loop proof enforcement.
+comments:
+  - author: "@builder"
+    provenance_tier: trusted_member
+    body: "Pre-loop comment body visible in context."
+  - "String comment entry"
+verification_proof:
+  qa_dir: docs/qa/KAN-628
+  artifacts:
+    - docs/qa/KAN-628/missing-artifact.txt
+  ci_run_url: https://ci.example.com/runs/100
+  reality_checker:
+    verdict: READY
+    grade: A
+    report_path: docs/qa/KAN-628/reality-checker-report.md
+""",
+        encoding="utf-8",
+    )
+    args_reject = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(ticket_reject),
+        repo_path=str(repo_dir),
+        head_ref="HEAD",
+        from_state="In Review",
+        to_state="Done",
+        provider="openai",
+        print_stdin_context=True,
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FailIfCalledProvider([]), None),
+    ):
+        rep_rej, code_rej = await handle_validate_transition(args_reject)
+
+    assert code_rej == 0, rep_rej.schema_status.detail
+    jsonschema.validate(rep_rej.model_dump(mode="json"), _REPORT_SCHEMA)
+    assert "comments:" in rep_rej.rendered_context
+    assert "Pre-loop comment body visible in context." in rep_rej.rendered_context
+    assert "String comment entry" in rep_rej.rendered_context
+    assert rep_rej.transition_details is not None
+    assert rep_rej.transition_details["verdict"]["decision"] == "reject"
+    assert rep_rej.transition_details["verdict"]["grade"] == "F"
+    assert (
+        "docs/qa/KAN-628/missing-artifact.txt"
+        in rep_rej.transition_details["verdict"]["cited_files"]
+    )
+    assert rep_rej.tool_trace[0].tool == "pre_loop_proof_verify"
+
+    # 2. Valid committed verification_proof -> pre-loop passes and LLM approves (with empty cited_files)
+    ticket_pass = tmp_path / "ticket_pass.yaml"
+    ticket_pass.write_text(
+        """id: KAN-628
+title: Pre-loop proof pass test
+priority: High
+description_markdown: Valid proof packet.
+comments:
+  - author: "@builder"
+    body: "Committed proof ready."
+verification_proof:
+  qa_dir: docs/qa/KAN-628
+  artifacts:
+    - docs/qa/KAN-628/evidence.txt
+  ci_run_url: https://ci.example.com/runs/101
+  reality_checker:
+    verdict: READY
+    grade: A
+    report_path: docs/qa/KAN-628/reality-checker-report.md
+""",
+        encoding="utf-8",
+    )
+    pre_final_turn = _chat_turn("Pre-loop verified; ready for final verdict.")
+    approve_turn = _chat_turn(
+        json.dumps(
+            {
+                "schema": "kb-transition-verdict/v1",
+                "decision": "approve",
+                "grade": "A",
+                "reason_markdown": "All committed proof artifacts verified.",
+            }
+        ),
+        prompt_tokens=80,
+        completion_tokens=25,
+    )
+    args_pass = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(ticket_pass),
+        repo_path=str(repo_dir),
+        head_ref="HEAD",
+        from_state="In Review",
+        to_state="Done",
+        provider="openai",
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider([pre_final_turn, approve_turn]), None),
+    ):
+        rep_pass, code_pass = await handle_validate_transition(args_pass)
+
+    assert code_pass == 0, rep_pass.schema_status.detail
+    dumped_pass = rep_pass.model_dump(mode="json")
+    jsonschema.validate(dumped_pass, _REPORT_SCHEMA)
+    assert dumped_pass["transition_details"]["verdict"]["decision"] == "approve"
+    assert dumped_pass["transition_details"]["verdict"]["cited_files"] == []
+
+    # 3. Non-Done transition does not trigger pre-loop Done proof rejection
+    args_non_done = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(ticket_reject),
+        repo_path=str(repo_dir),
+        head_ref="HEAD",
+        from_state="In Progress",
+        to_state="In Review",
+        provider="openai",
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider([pre_final_turn, approve_turn]), None),
+    ):
+        rep_nd, code_nd = await handle_validate_transition(args_non_done)
+    assert code_nd == 0
+    assert rep_nd.transition_details is not None
+    assert rep_nd.transition_details["verdict"]["decision"] == "approve"
+
+
+def test_unconditional_cited_files_schema_enforcement() -> None:
+    """Report JSON schema allows empty cited_files=[] and rejects omitted cited_files."""
+    base_report: dict[str, Any] = {
+        "schema_version": "kb-validate-transition-report/v1",
+        "command": "validate-transition",
+        "rendered_context": "# Summary",
+        "tool_trace": [],
+        "metrics": {
+            "total_latency_ms": 1.0,
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "route_trace": [],
+        },
+        "schema_status": {"valid": True, "status": "passed"},
+        "transition_details": {
+            "harness": "in_app_sdk",
+            "verdict": {
+                "decision": "approve",
+                "reason_markdown": "ok",
+                "verdict_sha256": "a" * 64,
+                "forged_candidates": 0,
+                "field_updates": {},
+                "add_labels": [],
+                "cited_files": [],
+            },
+        },
+    }
+    jsonschema.validate(base_report, _REPORT_SCHEMA)
+    del base_report["transition_details"]["verdict"]["cited_files"]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(base_report, _REPORT_SCHEMA)
+
+
+async def test_bom_and_zwj_parity_direct_tool_and_verify_delivery(
+    tmp_path: Path,
+) -> None:
+    """UTF-8 BOM and ZWJ stripping matches between --direct-tool and InAppSdkHarness."""
+    repo_dir = _init_custom_repo(
+        tmp_path / "bom_repo",
+        {
+            "bom_zwj.txt": "\ufeff# BOM Header\nHello\u200dWorld\u200b!\n",
+        },
+    )
+    rep_dt_obj, code_dt = await handle_validate_transition(
+        argparse.Namespace(
+            direct_tool="repo_read_file",
+            tool_args='{"path":"bom_zwj.txt","start_line":1,"end_line":10}',
+            repo_path=str(repo_dir),
+            report="json",
+        )
+    )
+    assert code_dt == 0
+    rep_dt = rep_dt_obj.model_dump(mode="json")
+    jsonschema.validate(rep_dt, _REPORT_SCHEMA)
+    td_dt = rep_dt["transition_details"]
+    assert "\ufeff" not in td_dt["delivered_output"]
+    assert "\u200d" not in td_dt["delivered_output"]
+    assert "\u200b" not in td_dt["delivered_output"]
+    assert td_dt["truncated"] is False
+    assert td_dt["delivered_bytes"] == len(td_dt["delivered_output"].encode("utf-8"))
+    assert (
+        td_dt["delivered_sha256"]
+        == hashlib.sha256(td_dt["delivered_output"].encode("utf-8")).hexdigest()
+    )
+
+    agent_cfg = tmp_path / "sdk_agent.yaml"
+    agent_cfg.write_text(
+        """slug: bom-checker
+harness_kind: in_app_sdk
+provider: openai
+model_id: gpt-4o-mini
+repo_access_mode: bare_git_tools
+""",
+        encoding="utf-8",
+    )
+    turns = [
+        _chat_turn(
+            "",
+            tool_calls=(
+                ChatToolCall(
+                    id="bom-1",
+                    name="repo_read_file",
+                    arguments={"path": "bom_zwj.txt", "start_line": 1, "end_line": 10},
+                ),
+            ),
+            done_reason="tool_calls",
+        ),
+        _chat_turn("Done."),
+        _chat_turn(
+            json.dumps(
+                {
+                    "schema": "kb-transition-verdict/v1",
+                    "decision": "approve",
+                    "grade": "A",
+                    "cited_files": ["bom_zwj.txt"],
+                    "reason_markdown": "Checked BOM file.",
+                }
+            ),
+        ),
+    ]
+    args = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+        repo_path=str(repo_dir),
+        head_ref="HEAD",
+        from_state="In Review",
+        to_state="Done",
+        provider="openai",
+        verify_tool_delivery=True,
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider(turns), None),
+    ):
+        rep_sdk, code_sdk = await handle_validate_transition(args)
+
+    assert code_sdk == 0, rep_sdk.schema_status.detail
+    assert rep_sdk.transition_details is not None
+    assert rep_sdk.transition_details["delivery_verification"] == {
+        "verified_calls": 1,
+        "mismatches": [],
+    }
+    assert isinstance(rep_sdk.tool_trace[0].result, dict)
+    assert rep_sdk.tool_trace[0].result["delivered_sha256"] == td_dt["delivered_sha256"]
+
+
+async def test_mixed_image_and_read_file_64kib_turn_cap_and_image_budgets(
+    tmp_path: Path,
+) -> None:
+    """_verify_tool_delivery tracks repo_view_image text bytes against 64 KiB turn cap and image caps."""
+    from agent.cli_commands.validate_transition import _resolve_head_commit, _verify_tool_delivery
+    from agent.context.transition_context import RepoContext
+
+    png_bytes = _make_1x1_png()
+    # Two slices of ~32,720 bytes each leave ~96 bytes (< len(IMAGE_ATTACHED ...)) in turn 1
+    part_lines = [f"L{i:04d} " + ("a" * 120) for i in range(600)]
+    repo_dir = _init_custom_repo(
+        tmp_path / "turn_cap_repo",
+        {
+            "big.txt": "\n".join(part_lines) + "\n",
+            "assets/a.png": png_bytes,
+            "assets/b.png": png_bytes,
+            "assets/c.png": png_bytes,
+            "assets/d.png": png_bytes,
+            "assets/e.png": png_bytes,
+        },
+    )
+    agent_cfg = tmp_path / "sdk_agent.yaml"
+    agent_cfg.write_text(
+        """slug: cap-checker
+harness_kind: in_app_sdk
+provider: openai
+model_id: gpt-4o-mini
+repo_access_mode: bare_git_tools
+""",
+        encoding="utf-8",
+    )
+    dump_path = tmp_path / "cap_transcript.json"
+    turns = [
+        _chat_turn(
+            "",
+            tool_calls=(
+                ChatToolCall(
+                    id="t1-read-1",
+                    name="repo_read_file",
+                    arguments={"path": "big.txt", "start_line": 1, "end_line": 240},
+                ),
+                ChatToolCall(
+                    id="t1-read-2",
+                    name="repo_read_file",
+                    arguments={"path": "big.txt", "start_line": 241, "end_line": 480},
+                ),
+                ChatToolCall(
+                    id="t1-img-cap",
+                    name="repo_view_image",
+                    arguments={"path": "assets/a.png"},
+                ),
+                ChatToolCall(
+                    id="t1-read-exhaust",
+                    name="repo_read_file",
+                    arguments={"path": "big.txt", "start_line": 481, "end_line": 500},
+                ),
+            ),
+            done_reason="tool_calls",
+        ),
+        _chat_turn(
+            "",
+            tool_calls=(
+                ChatToolCall(
+                    id="t2-img-dup",
+                    name="repo_view_image",
+                    arguments={"path": "assets/a.png"},
+                ),
+                ChatToolCall(
+                    id="t2-img-b",
+                    name="repo_view_image",
+                    arguments={"path": "assets/b.png"},
+                ),
+                ChatToolCall(
+                    id="t2-img-c",
+                    name="repo_view_image",
+                    arguments={"path": "assets/c.png"},
+                ),
+                ChatToolCall(
+                    id="t2-img-d",
+                    name="repo_view_image",
+                    arguments={"path": "assets/d.png"},
+                ),
+                ChatToolCall(
+                    id="t2-img-e-over-turn-cap",
+                    name="repo_view_image",
+                    arguments={"path": "assets/e.png"},
+                ),
+                ChatToolCall(
+                    id="t2-img-f-over-turn-cap-2",
+                    name="repo_view_image",
+                    arguments={"path": "assets/e.png"},
+                ),
+            ),
+            done_reason="tool_calls",
+        ),
+        _chat_turn("Done."),
+        _chat_turn(
+            json.dumps(
+                {
+                    "schema": "kb-transition-verdict/v1",
+                    "decision": "approve",
+                    "grade": "A",
+                    "cited_files": ["big.txt", "assets/a.png"],
+                    "reason_markdown": "Verified turn cap and image caps.",
+                }
+            ),
+        ),
+    ]
+    args = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+        repo_path=str(repo_dir),
+        head_ref="HEAD",
+        from_state="In Review",
+        to_state="Done",
+        provider="openai",
+        dump_transcript=str(dump_path),
+        verify_tool_delivery=True,
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider(turns), None),
+    ):
+        rep, code = await handle_validate_transition(args)
+
+    assert code == 0, rep.schema_status.detail
+    assert rep.transition_details is not None
+    assert rep.transition_details["delivery_verification"] == {
+        "verified_calls": 10,
+        "mismatches": [],
+    }
+
+    # Verify independent detection when IMAGE_ATTACHED delivered_sha256 is tampered (with valid image_sha256)
+    dumped = json.loads(dump_path.read_text(encoding="utf-8"))
+    repo_ctx = RepoContext(
+        mount_path=str(repo_dir),
+        mirror_path=str(repo_dir / ".git"),
+        head_commit=_resolve_head_commit(repo_dir, "HEAD"),
+    )
+    img_call = dict(dumped["tool_calls"][5])  # assets/b.png (attached)
+    img_call["delivered_sha256"] = "1" * 64
+    v_txt, mm_txt = await _verify_tool_delivery([img_call], repo_ctx)
+    assert v_txt == 1
+    assert len(mm_txt) == 1
+    assert mm_txt[0]["actual_sha256"] == "1" * 64
+
+    # Both image_sha256 and delivered_sha256 tampered -> 1 combined mismatch dict
+    img_call_both = dict(img_call)
+    img_call_both["image_sha256"] = "2" * 64
+    v_both, mm_both = await _verify_tool_delivery([img_call_both], repo_ctx)
+    assert v_both == 1
+    assert len(mm_both) == 1
+    assert mm_both[0]["actual_sha256"] == "2" * 64
+    assert mm_both[0]["text_actual_sha256"] == "1" * 64
+
+
+async def test_ephemeral_token_and_verdict_nonce_scrubbing_parity(
+    tmp_path: Path,
+) -> None:
+    """_verify_tool_delivery receives ephemeral_token + verdict_nonce + delimiter before zeroization."""
+    from agent.cli_commands.validate_transition import _resolve_head_commit, _verify_tool_delivery
+    from agent.context.transition_context import RepoContext
+
+    repo_dir = _init_custom_repo(
+        tmp_path / "secret_repo",
+        {
+            "leak.txt": (
+                "ephemeral=kb_agt_eph_sample_token_for_cli_demo\n"
+                "nonce=custom_verdict_nonce_998877\n"
+                "delim=<<<CUSTOM_DELIM_ABC>>>\n"
+            ),
+        },
+    )
+    agent_cfg = tmp_path / "sdk_agent.yaml"
+    agent_cfg.write_text(
+        """slug: scrub-checker
+harness_kind: in_app_sdk
+provider: openai
+model_id: gpt-4o-mini
+repo_access_mode: bare_git_tools
+""",
+        encoding="utf-8",
+    )
+    dump_path = tmp_path / "scrub_transcript.json"
+    turns = [
+        _chat_turn(
+            "",
+            tool_calls=(
+                ChatToolCall(
+                    id="leak-1",
+                    name="repo_read_file",
+                    arguments={"path": "leak.txt", "start_line": 1, "end_line": 10},
+                ),
+            ),
+            done_reason="tool_calls",
+        ),
+        _chat_turn("Done."),
+        _chat_turn(
+            json.dumps(
+                {
+                    "schema": "kb-transition-verdict/v1",
+                    "decision": "approve",
+                    "grade": "A",
+                    "cited_files": ["leak.txt"],
+                    "reason_markdown": "Verified secret scrubbing.",
+                }
+            ),
+        ),
+    ]
+    args = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+        repo_path=str(repo_dir),
+        head_ref="HEAD",
+        from_state="In Review",
+        to_state="Done",
+        provider="openai",
+        dump_transcript=str(dump_path),
+        verify_tool_delivery=True,
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider(turns), None),
+    ):
+        rep, code = await handle_validate_transition(args)
+
+    assert code == 0, rep.schema_status.detail
+    assert rep.transition_details is not None
+    assert rep.transition_details["delivery_verification"] == {
+        "verified_calls": 1,
+        "mismatches": [],
+    }
+    dumped_raw = dump_path.read_text(encoding="utf-8")
+    assert "kb_agt_eph_sample_token_for_cli_demo" not in dumped_raw
+    assert "[REDACTED:TRANSCRIPT_SECRET]" in dumped_raw
+
+    # Direct _verify_tool_delivery parity with verdict_nonce + delimiter replacement
+    from agent.harnesses.in_app_sdk import InAppSdkHarness
+    from agent.tools.repo_tools import BareGitRepoToolkit
+    from kanban.security.scrubber import scrub_transcript_text
+
+    head_sha = _resolve_head_commit(repo_dir, "HEAD")
+    repo_ctx = RepoContext(
+        mount_path=str(repo_dir),
+        mirror_path=str(repo_dir / ".git"),
+        head_commit=head_sha,
+    )
+    tk = BareGitRepoToolkit(mirror_path=repo_dir / ".git", head_commit=head_sha)
+    raw_slice = await tk.repo_read_file(path="leak.txt", start_line=1, end_line=10)
+    custom_delim = "<<<CUSTOM_DELIM_ABC>>>"
+    custom_nonce = "custom_verdict_nonce_998877"
+    custom_eph = "kb_agt_eph_sample_token_for_cli_demo"
+    expected_inner = raw_slice.replace(custom_delim, "[DELIMITER_REDACTED]")
+    expected_scrubbed = scrub_transcript_text(
+        expected_inner, extra_secrets=(custom_eph, custom_nonce)
+    )
+    expected_sha = hashlib.sha256(expected_scrubbed.encode("utf-8")).hexdigest()
+    assert InAppSdkHarness is not None
+    v_cnt, mm_cnt = await _verify_tool_delivery(
+        [
+            {
+                "call_id": "nonce-delim-1",
+                "turn_index": 1,
+                "tool_name": "repo_read_file",
+                "args_redacted": {"path": "leak.txt", "start_line": 1, "end_line": 10},
+                "delivered_sha256": expected_sha,
+                "output_preview": expected_scrubbed,
+                "status": "ok",
+            }
+        ],
+        repo_ctx,
+        extra_secrets=(custom_eph, custom_nonce),
+        delimiter=custom_delim,
+    )
+    assert v_cnt == 1
+    assert mm_cnt == []
+
+
+async def test_repo_tool_policy_error_and_synthetic_calls_delivery_parity(
+    forensics_git_repo: Path,
+    tmp_path: Path,
+) -> None:
+    """_verify_tool_delivery verifies TOOL_ERROR calls and synthetic short-circuit/budget entries."""
+    from agent.cli_commands.validate_transition import _resolve_head_commit, _verify_tool_delivery
+    from agent.context.transition_context import RepoContext
+
+    agent_cfg = tmp_path / "sdk_agent.yaml"
+    agent_cfg.write_text(
+        """slug: err-checker
+harness_kind: in_app_sdk
+provider: openai
+model_id: gpt-4o-mini
+repo_access_mode: bare_git_tools
+""",
+        encoding="utf-8",
+    )
+    turns = [
+        _chat_turn(
+            "",
+            tool_calls=(
+                ChatToolCall(
+                    id="err-not-found",
+                    name="repo_read_file",
+                    arguments={"path": "does_not_exist.py", "start_line": 1, "end_line": 5},
+                ),
+                ChatToolCall(
+                    id="err-line-range",
+                    name="repo_read_file",
+                    arguments={"path": "README.md", "start_line": 10, "end_line": 2},
+                ),
+                ChatToolCall(
+                    id="err-img-missing",
+                    name="repo_view_image",
+                    arguments={"path": "assets/missing.png"},
+                ),
+                ChatToolCall(
+                    id="ok-readme",
+                    name="repo_read_file",
+                    arguments={"path": "README.md", "start_line": 1, "end_line": 5},
+                ),
+            ),
+            done_reason="tool_calls",
+        ),
+        _chat_turn("Done."),
+        _chat_turn(
+            json.dumps(
+                {
+                    "schema": "kb-transition-verdict/v1",
+                    "decision": "approve",
+                    "grade": "A",
+                    "cited_files": ["README.md"],
+                    "reason_markdown": "Verified error-call delivery parity.",
+                }
+            ),
+        ),
+    ]
+    args = argparse.Namespace(
+        agent_config=str(agent_cfg),
+        ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+        repo_path=str(forensics_git_repo),
+        head_ref="HEAD",
+        from_state="In Review",
+        to_state="Done",
+        provider="openai",
+        verify_tool_delivery=True,
+        report="json",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider(turns), None),
+    ):
+        rep, code = await handle_validate_transition(args)
+
+    assert code == 0, rep.schema_status.detail
+    assert rep.transition_details is not None
+    assert rep.transition_details["delivery_verification"] == {
+        "verified_calls": 4,
+        "mismatches": [],
+    }
+
+    # Synthetic short-circuit, call_budget_exhausted, and error status mismatch branches
+    repo_ctx = RepoContext(
+        mount_path=str(forensics_git_repo),
+        mirror_path=str(forensics_git_repo / ".git"),
+        head_commit=_resolve_head_commit(forensics_git_repo, "HEAD"),
+    )
+    dup_msg = (
+        "[DUPLICATE_TOOL_CALL_SKIPPED: identical call already succeeded in turn 1 "
+        "(call_id=c1) and its full output is above in your context.]"
+    )
+    budget_msg = "[TOOL_BUDGET_REACHED: call not executed]"
+    synth_calls = [
+        {
+            "call_id": "dup-ok",
+            "turn_index": 2,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+            "output_preview": dup_msg,
+            "delivered_sha256": hashlib.sha256(dup_msg.encode("utf-8")).hexdigest(),
+            "truncation_reason": "duplicate_call_short_circuit",
+            "status": "ok",
+        },
+        {
+            "call_id": "budget-ok",
+            "turn_index": 2,
+            "tool_name": "repo_tree",
+            "args_redacted": {"path": "", "max_depth": 2},
+            "output_preview": budget_msg,
+            "delivered_sha256": hashlib.sha256(budget_msg.encode("utf-8")).hexdigest(),
+            "truncation_reason": "call_budget_exhausted",
+            "status": "error",
+        },
+    ]
+    v_synth, mm_synth = await _verify_tool_delivery(synth_calls, repo_ctx)
+    assert v_synth == 2
+    assert mm_synth == []
+
+    bad_synth = [
+        {
+            "call_id": "dup-bad-sha",
+            "turn_index": 2,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+            "output_preview": dup_msg,
+            "delivered_sha256": "f" * 64,
+            "truncation_reason": "duplicate_call_short_circuit",
+            "status": "ok",
+        },
+        {
+            "call_id": "dup-bad-status",
+            "turn_index": 2,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+            "output_preview": dup_msg,
+            "truncation_reason": "duplicate_call_short_circuit",
+            "status": "error",
+        },
+        {
+            "call_id": "dup-bad-preview",
+            "turn_index": 2,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+            "output_preview": "not a skip banner",
+            "truncation_reason": "duplicate_call_short_circuit",
+            "status": "ok",
+        },
+        {
+            "call_id": "budget-bad-status",
+            "turn_index": 2,
+            "tool_name": "repo_tree",
+            "args_redacted": {"path": "", "max_depth": 2},
+            "output_preview": budget_msg,
+            "truncation_reason": "call_budget_exhausted",
+            "status": "ok",
+        },
+        {
+            "call_id": "budget-bad-sha",
+            "turn_index": 2,
+            "tool_name": "repo_tree",
+            "args_redacted": {"path": "", "max_depth": 2},
+            "output_preview": budget_msg,
+            "delivered_sha256": "e" * 64,
+            "truncation_reason": "call_budget_exhausted",
+            "status": "error",
+        },
+        {
+            "call_id": "err-recorded-but-ok",
+            "turn_index": 2,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+            "status": "error",
+        },
+        {
+            "call_id": "err-img-unexpected-sha",
+            "turn_index": 2,
+            "tool_name": "repo_view_image",
+            "args_redacted": {"path": "assets/missing.png"},
+            "image_sha256": "a" * 64,
+            "delivered_sha256": "b" * 64,
+            "status": "error",
+        },
+        {
+            "call_id": "img-only-sha-mismatch",
+            "turn_index": 2,
+            "tool_name": "repo_view_image",
+            "args_redacted": {"path": "assets/pixel.png"},
+            "image_sha256": "c" * 64,
+            "output_preview": "",
+            "status": "ok",
+        },
+    ]
+    v_bad, mm_bad = await _verify_tool_delivery(bad_synth, repo_ctx)
+    assert v_bad == 8
+    assert len(mm_bad) == 8
+
+    # Also test delivered_bytes fallback mismatch on a fresh repo_view_image replay
+    v_img_bytes, mm_img_bytes = await _verify_tool_delivery(
+        [
+            {
+                "call_id": "img-bytes-fallback-mismatch",
+                "turn_index": 2,
+                "tool_name": "repo_view_image",
+                "args_redacted": {"path": "assets/pixel.png"},
+                "output_preview": "",
+                "delivered_bytes": 99999,
+                "status": "ok",
+            }
+        ],
+        repo_ctx,
+    )
+    assert v_img_bytes == 1
+    assert len(mm_img_bytes) == 1
+
+    # Also verify exact delivered_bytes fallback match (no delivered_sha256, no output_preview)
+    from agent.harnesses.in_app_sdk import InAppSdkHarness
+    from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
+    from agent.tools.repo_tools import BareGitRepoToolkit
+
+    tk = BareGitRepoToolkit(
+        mirror_path=forensics_git_repo / ".git",
+        head_commit=_resolve_head_commit(forensics_git_repo, "HEAD"),
+    )
+    _st, readme_len, _txt = await InAppSdkHarness()._execute_single_tool(  # noqa: SLF001
+        "repo_read_file",
+        {"path": "README.md", "start_line": 1, "end_line": 5},
+        tk,
+        EphemeralMcpReadToolkit(None, None, allowed_tools=frozenset()),
+    )
+    v_bytes_ok, mm_bytes_ok = await _verify_tool_delivery(
+        [
+            {
+                "call_id": "bytes-match",
+                "turn_index": 1,
+                "tool_name": "repo_read_file",
+                "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+                "output_preview": "",
+                "delivered_bytes": readme_len,
+                "status": "ok",
+            }
+        ],
+        repo_ctx,
+    )
+    assert v_bytes_ok == 1
+    assert mm_bytes_ok == []
+
+
+async def test_ollama_builder_dispatch_and_exception_transcript_dump(
+    forensics_git_repo: Path,
+    tmp_path: Path,
+) -> None:
+    """Cover _build_ollama_provider branches, provider dispatch modes, dict tool_args, and exception dump."""
+    from agent.cli_commands.validate_transition import _build_ollama_provider
+
+    # 1. _build_ollama_provider missing base_url/model, agent_config ctx fallback, http_cassette, record_http_cassette
+    with pytest.raises(ValueError, match="requires --base-url and --model"):
+        _build_ollama_provider(argparse.Namespace(), {})
+
+    cas_file = tmp_path / "ollama_http.yaml"
+    cas_file.write_text("cassette_version: 1\nhttp_exchanges: []\n", encoding="utf-8")
+    prov_cas, rec_none = _build_ollama_provider(
+        argparse.Namespace(http_cassette=str(cas_file)),
+        {
+            "base_url": "http://127.0.0.1:11434",
+            "model_id": "qwen2.5-coder:7b",
+            "num_ctx": 16384,
+            "max_context_tokens": 32768,
+        },
+    )
+    assert prov_cas is not None
+    assert rec_none is None
+
+    prov_rec, rec_obj = _build_ollama_provider(
+        argparse.Namespace(record_http_cassette=str(tmp_path / "rec_ollama.yaml")),
+        {
+            "base_url": "http://127.0.0.1:11434",
+            "model_id": "qwen2.5-coder:7b",
+        },
+    )
+    assert prov_rec is not None
+    assert rec_obj is not None
+
+    # 2. _handle_direct_tool with dict tool_args
+    rep_dict_args, code_dict_args = await handle_validate_transition(
+        argparse.Namespace(
+            direct_tool="repo_read_file",
+            tool_args={"path": "README.md", "start_line": 1, "end_line": 3},
+            repo_path=str(forensics_git_repo),
+            report="json",
+        )
+    )
+    assert code_dict_args == 0
+    assert rep_dict_args.transition_details is not None
+    assert rep_dict_args.transition_details["status"] == "ok"
+
+    # 3. handle_validate_transition num_ctx/max_context_tokens, ollama/gemini dispatch, record_http_cassette
+    agent_cfg = tmp_path / "sdk_dispatch.yaml"
+    agent_cfg.write_text(
+        """slug: dispatch-checker
+harness_kind: in_app_sdk
+model_id: qwen2.5-coder:7b
+repo_access_mode: bare_git_tools
+""",
+        encoding="utf-8",
+    )
+    approve_turns = [
+        _chat_turn("Ready."),
+        _chat_turn(
+            json.dumps(
+                {
+                    "schema": "kb-transition-verdict/v1",
+                    "decision": "approve",
+                    "grade": "A",
+                    "cited_files": [],
+                    "reason_markdown": "Approved.",
+                }
+            )
+        ),
+    ]
+    mock_rec = MagicMock()
+    rec_out = tmp_path / "saved_http.yaml"
+    with patch(
+        "agent.cli_commands.validate_transition._build_ollama_provider",
+        return_value=(_FakeToolCallingProvider(approve_turns), mock_rec),
+    ):
+        rep_oll, code_oll = await handle_validate_transition(
+            argparse.Namespace(
+                agent_config=str(agent_cfg),
+                ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+                repo_path=str(forensics_git_repo),
+                head_ref="HEAD",
+                from_state="In Review",
+                to_state="Done",
+                provider="ollama",
+                num_ctx=16384,
+                max_context_tokens=32768,
+                record_http_cassette=str(rec_out),
+                report="json",
+            )
+        )
+    assert code_oll == 0
+    assert rep_oll.transition_details is not None
+    mock_rec.save.assert_called_once_with(str(rec_out))
+
+    with patch(
+        "agent.cli_commands.validate_transition._build_gemini_provider",
+        return_value=(_FakeToolCallingProvider(approve_turns), None),
+    ):
+        rep_gem, code_gem = await handle_validate_transition(
+            argparse.Namespace(
+                agent_config=str(agent_cfg),
+                ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+                repo_path=str(forensics_git_repo),
+                head_ref="HEAD",
+                from_state="In Review",
+                to_state="Done",
+                provider="gemini",
+                report="json",
+            )
+        )
+    assert code_gem == 0
+    assert rep_gem.transition_details is not None
+
+    # 4. provider_kind='openai' in agent_config (args.provider=None) + fixture cassette fallback
+    openai_cfg = tmp_path / "openai_kind.yaml"
+    openai_cfg.write_text(
+        """slug: oai-kind
+harness_kind: in_app_sdk
+provider_kind: openai
+model_id: gpt-4o-mini
+repo_access_mode: bare_git_tools
+""",
+        encoding="utf-8",
+    )
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(_FakeToolCallingProvider(approve_turns), None),
+    ):
+        _rep_oai, code_oai = await handle_validate_transition(
+            argparse.Namespace(
+                agent_config=str(openai_cfg),
+                ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+                repo_path=str(forensics_git_repo),
+                head_ref="HEAD",
+                from_state="In Review",
+                to_state="Done",
+                provider=None,
+                report="json",
+            )
+        )
+    assert code_oai == 0
+
+    cassette_path = _REPO_ROOT / "tests" / "fixtures" / "ai" / "transition_rls_veto.yaml"
+    _rep_cas, code_cas = await handle_validate_transition(
+        argparse.Namespace(
+            agent_config=str(_EXAMPLES_AGENTS / "ollama-gate.yaml"),
+            ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+            repo_path=str(forensics_git_repo),
+            head_ref="HEAD",
+            from_state="In Review",
+            to_state="Done",
+            provider="unknown_fallback",
+            cassette=str(cassette_path),
+            report="json",
+        )
+    )
+    assert code_cas == 0
+
+    # 5. --dump-transcript when harness raises RuntimeError
+    err_dump = tmp_path / "runtime_err_transcript.json"
+    with patch("agent.cli_commands.validate_transition.InAppSdkHarness") as mock_h:
+        mock_h.return_value.run = AsyncMock(side_effect=RuntimeError("boom"))
+        rep_err, code_err = await handle_validate_transition(
+            argparse.Namespace(
+                agent_config=str(agent_cfg),
+                ticket_file=str(_EXAMPLES_TICKETS / "kan-142.yaml"),
+                repo_path=str(forensics_git_repo),
+                head_ref="HEAD",
+                from_state="In Review",
+                to_state="Done",
+                provider="fixture",
+                dump_transcript=str(err_dump),
+                report="json",
+            )
+        )
+    assert code_err == 1
+    assert rep_err.schema_status.error_code == "RuntimeError"
+    assert err_dump.exists()
+    assert json.loads(err_dump.read_text(encoding="utf-8"))["outcome_status"] == "error"

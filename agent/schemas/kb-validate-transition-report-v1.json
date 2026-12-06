@@ -125,6 +125,15 @@
         },
         "verdict": {
           "type": ["object", "null"],
+          "required": [
+            "decision",
+            "reason_markdown",
+            "verdict_sha256",
+            "forged_candidates",
+            "field_updates",
+            "add_labels",
+            "cited_files"
+          ],
           "additionalProperties": false,
           "properties": {
             "decision": {

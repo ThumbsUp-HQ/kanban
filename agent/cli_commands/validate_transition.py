@@ -46,6 +46,7 @@ from agent.context.verdict import (
     parse_verdict_output,
 )
 from agent.harnesses.in_app_sdk import (
+    _INVISIBLE_CHARS_RE,
     MAX_TURN_TOOL_OUTPUT_BYTES,
     InAppSdkHarness,
     _redact_args,
@@ -63,7 +64,7 @@ from agent.testing.fixtures import (
     load_cassette,
 )
 from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
-from agent.tools.repo_path_guard import RepoToolPolicyError
+from agent.tools.repo_path_guard import RepoToolPolicyError, normalize_repo_relpath
 from agent.tools.repo_tools import BareGitRepoToolkit
 from agent.tools.schemas import validate_tool_args
 from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
@@ -77,6 +78,7 @@ from kanban.workflows.transcript_collector import MAX_PREVIEW_CHARS
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Sequence
 
     import httpx
 
@@ -490,6 +492,20 @@ def _parse_ticket_file(ticket_path: Path) -> dict[str, Any]:
 
     actor = str(ticket_data.get("actor") or "@agent")
 
+    raw_comments = ticket_data.get("comments")
+    comments: list[dict[str, Any]] = []
+    if isinstance(raw_comments, list):
+        for item in raw_comments:
+            if isinstance(item, dict):
+                comments.append(dict(item))
+            elif item is not None:
+                comments.append({"body": str(item)})
+
+    raw_proof = ticket_data.get("verification_proof")
+    verification_proof: dict[str, Any] | None = (
+        dict(raw_proof) if isinstance(raw_proof, dict) else None
+    )
+
     return {
         "key": ticket_id,
         "summary": summary,
@@ -497,6 +513,8 @@ def _parse_ticket_file(ticket_path: Path) -> dict[str, Any]:
         "labels": labels,
         "description_markdown": desc,
         "actor": actor,
+        "comments": comments,
+        "verification_proof": verification_proof,
     }
 
 
@@ -765,6 +783,8 @@ def _capture_collector(
     *,
     fallback_outcome: str,
     error_code: str | None = None,
+    ephemeral_token: str | bytes | bytearray | None = None,
+    verdict_nonce: str | None = None,
 ) -> dict[str, Any]:
     """Capture scrubbed TranscriptCollector fields before ctx.destroy() zeroizes secrets."""
     tc = getattr(ctx, "transcript_collector", None)
@@ -776,10 +796,12 @@ def _capture_collector(
             is_partial=fallback_outcome in {"error", "timed_out"},
             error_code=error_code,
         )
+    eff_token = ephemeral_token if ephemeral_token is not None else ctx.ephemeral_token
+    eff_nonce = verdict_nonce if verdict_nonce is not None else ctx.verdict_nonce
     return dict(
         tc.to_persisted_fields(
-            ephemeral_token=ctx.ephemeral_token,
-            verdict_nonce=ctx.verdict_nonce,
+            ephemeral_token=eff_token,
+            verdict_nonce=eff_nonce,
         )
     )
 
@@ -801,6 +823,7 @@ def _enrich_transcript_tool_calls(
                     "raw_output_bytes",
                     "delivered_sha256",
                     "truncated",
+                    "truncation_reason",
                     "image_sha256",
                     "image_dims",
                 ):
@@ -929,8 +952,11 @@ def _write_transcript_dump(  # noqa: PLR0913
 async def _verify_tool_delivery(
     tool_calls: list[dict[str, Any]],
     repo_ctx: RepoContext | None,
+    *,
+    extra_secrets: Sequence[str] = (),
+    delimiter: str | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
-    """Re-execute status=='ok' repo tool calls outside the LLM loop and verify SHA-256 parity."""
+    """Re-execute repo tool calls outside the LLM loop and verify SHA-256 parity."""
     if repo_ctx is None or not repo_ctx.mirror_path:
         return 0, []
     toolkit = BareGitRepoToolkit(
@@ -940,13 +966,86 @@ async def _verify_tool_delivery(
     harness = InAppSdkHarness()
     empty_mcp = EphemeralMcpReadToolkit(None, None, allowed_tools=frozenset())
     turn_bytes: dict[int, int] = {}
+    seen_images: set[str] = set()
+    images_loaded = 0
+    total_image_bytes = 0
+    turn_images_map: dict[int, list[Any]] = {}
     verified_calls = 0
     mismatches: list[dict[str, Any]] = []
+
+    def _sanitize_and_scrub(raw_text: str) -> str:
+        sanitized = _INVISIBLE_CHARS_RE.sub("", raw_text)
+        if delimiter:
+            sanitized = sanitized.replace(delimiter, "[DELIMITER_REDACTED]")
+        return scrub_transcript_text(sanitized, extra_secrets=extra_secrets)
+
+    def _apply_turn_budget(turn_idx: int, raw_text: str) -> str:
+        text_len = len(raw_text.encode("utf-8"))
+        used_turn_bytes = turn_bytes.get(turn_idx, 0)
+        remaining = MAX_TURN_TOOL_OUTPUT_BYTES - used_turn_bytes
+        if remaining <= 0:
+            capped_text = (
+                "[TURN_TOOL_OUTPUT_BUDGET_REACHED - narrow path/lines or continue next turn]"
+            )
+        elif text_len > remaining:
+            capped_text = raw_text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
+            capped_text += "\n[TRUNCATED - narrow your path or pattern]"
+        else:
+            capped_text = raw_text
+        turn_bytes[turn_idx] = used_turn_bytes + min(text_len, max(remaining, 0))
+        return capped_text
+
+    def _check_text_delivery(
+        call_id: str,
+        tool_name: str,
+        expected_text: str,
+        entry: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        recorded_sha = entry.get("delivered_sha256")
+        preview = str(entry.get("output_preview") or "")
+        recorded_bytes_raw = entry.get("delivered_bytes") or entry.get("output_bytes")
+        expected_sha = hashlib.sha256(expected_text.encode("utf-8", errors="replace")).hexdigest()
+        if recorded_sha:
+            if str(recorded_sha) != expected_sha:
+                return {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "expected_sha256": expected_sha,
+                    "actual_sha256": str(recorded_sha),
+                }
+            return None
+        if preview:
+            if preview.endswith("\n...[truncated]") and len(expected_text) > MAX_PREVIEW_CHARS:
+                bounded_expected = expected_text[:MAX_PREVIEW_CHARS] + "\n...[truncated]"
+                expected_sha_cmp = hashlib.sha256(bounded_expected.encode("utf-8")).hexdigest()
+            else:
+                expected_sha_cmp = expected_sha
+            actual_sha = hashlib.sha256(preview.encode("utf-8")).hexdigest()
+            if actual_sha != expected_sha_cmp:
+                return {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "expected_sha256": expected_sha_cmp,
+                    "actual_sha256": actual_sha,
+                }
+            return None
+        expected_bytes = len(expected_text.encode("utf-8"))
+        recorded_bytes = (
+            int(recorded_bytes_raw or 0) if isinstance(recorded_bytes_raw, (int, float, str)) else 0
+        )
+        if recorded_bytes != expected_bytes:
+            return {
+                "call_id": call_id,
+                "tool_name": tool_name,
+                "expected_bytes": expected_bytes,
+                "actual_bytes": recorded_bytes,
+            }
+        return None
 
     for idx, entry in enumerate(tool_calls):
         tool_name = str(entry.get("tool_name") or entry.get("tool") or "")
         status = str(entry.get("status") or "")
-        if status != "ok" or tool_name not in _DIRECT_REPO_TOOLS:
+        if tool_name not in _DIRECT_REPO_TOOLS or status not in {"ok", "error"}:
             continue
         verified_calls += 1
         call_id = str(entry.get("call_id") or f"call-{idx + 1}")
@@ -956,13 +1055,97 @@ async def _verify_tool_delivery(
         preview = str(entry.get("output_preview") or "")
         recorded_sha = entry.get("delivered_sha256")
         recorded_img_sha = entry.get("image_sha256")
+        trunc_reason = entry.get("truncation_reason")
+
+        if trunc_reason == "call_budget_exhausted":
+            if status != "error":
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "reason": (
+                            f"expected status='error' for call_budget_exhausted, got '{status}'"
+                        ),
+                    }
+                )
+                continue
+            expected_budget_text = _sanitize_and_scrub("[TOOL_BUDGET_REACHED: call not executed]")
+            mm = _check_text_delivery(call_id, tool_name, expected_budget_text, entry)
+            if mm is not None:
+                mismatches.append(mm)
+            continue
+
+        if trunc_reason == "duplicate_call_short_circuit":
+            if status != "ok":
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "reason": (
+                            f"expected status='ok' for duplicate_call_short_circuit, got '{status}'"
+                        ),
+                    }
+                )
+                continue
+            if preview and not preview.startswith("[DUPLICATE_TOOL_CALL_SKIPPED:"):
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "reason": "unexpected output_preview for duplicate_call_short_circuit",
+                    }
+                )
+                continue
+            if preview and recorded_sha and not preview.endswith("\n...[truncated]"):
+                expected_dup = _sanitize_and_scrub(preview)
+                expected_dup_sha = hashlib.sha256(
+                    expected_dup.encode("utf-8", errors="replace")
+                ).hexdigest()
+                if str(recorded_sha) != expected_dup_sha:
+                    mismatches.append(
+                        {
+                            "call_id": call_id,
+                            "tool_name": tool_name,
+                            "expected_sha256": expected_dup_sha,
+                            "actual_sha256": str(recorded_sha),
+                        }
+                    )
+            continue
 
         if tool_name == "repo_view_image":
-            if preview.startswith(("[IMAGE_ALREADY_ATTACHED", "[IMAGE_BUDGET_EXHAUSTED")):
-                continue
+            # Preserve compatibility with legacy synthetic unit-test stubs lacking delivery telemetry
+            if (
+                status == "ok"
+                and entry.get("image_delivery_status") is None
+                and recorded_sha is None
+                and recorded_img_sha is None
+                and preview.startswith(("[IMAGE_ALREADY_ATTACHED", "[IMAGE_BUDGET_EXHAUSTED"))
+            ):
+                cand_path = ""
+                with contextlib.suppress(RepoToolPolicyError):
+                    cand_path = normalize_repo_relpath(str(args.get("path") or ""))
+                if not cand_path or cand_path not in seen_images:
+                    continue
+
+            turn_images = turn_images_map.setdefault(turn_index, [])
             try:
-                clean = validate_tool_args("repo_view_image", args)
-                img_res = await toolkit.repo_view_image(**clean)
+                (
+                    reexec_status,
+                    _out_len,
+                    text,
+                    attached_bytes,
+                    img_sha,
+                    _img_dims,
+                    _img_mime,
+                    _img_status,
+                ) = await harness._execute_view_image_call_detailed(  # noqa: SLF001
+                    args,
+                    toolkit,
+                    seen_image_paths=seen_images,
+                    images_loaded=images_loaded,
+                    total_image_bytes=total_image_bytes,
+                    turn_images=turn_images,
+                )
             except RepoToolPolicyError as exc:
                 mismatches.append(
                     {
@@ -972,104 +1155,119 @@ async def _verify_tool_delivery(
                     }
                 )
                 continue
-            expected_img_sha = img_res.sha256
-            actual_sha = recorded_img_sha or recorded_sha
-            if actual_sha:
-                if actual_sha != expected_img_sha:
-                    mismatches.append(
-                        {
-                            "call_id": call_id,
-                            "tool_name": tool_name,
-                            "expected_sha256": expected_img_sha,
-                            "actual_sha256": str(actual_sha),
-                        }
-                    )
-            elif preview:
-                meta_text = scrub_transcript_text(
-                    f"IMAGE_ATTACHED path={img_res.path} mime={img_res.mime_type} "
-                    f"dims={img_res.width}x{img_res.height} bytes={len(img_res.data)} "
-                    f"sha256={img_res.sha256}"
-                )
-                stub_preview = f"[image path={img_res.path} bytes={len(img_res.data)}]"
-                if preview not in {meta_text, stub_preview} and expected_img_sha not in preview:
-                    mismatches.append(
-                        {
-                            "call_id": call_id,
-                            "tool_name": tool_name,
-                            "expected_sha256": expected_img_sha,
-                            "actual_sha256": hashlib.sha256(preview.encode("utf-8")).hexdigest(),
-                        }
-                    )
-            continue
 
-        try:
-            _st, text_len, text = await harness._execute_single_tool(  # noqa: SLF001
-                tool_name, args, toolkit, empty_mcp
-            )
-        except RepoToolPolicyError as exc:
-            mismatches.append(
-                {
-                    "call_id": call_id,
-                    "tool_name": tool_name,
-                    "reason": f"re-execution failed: {exc.code}: {exc.message}",
-                }
-            )
-            continue
-
-        used_turn_bytes = turn_bytes.get(turn_index, 0)
-        remaining = MAX_TURN_TOOL_OUTPUT_BYTES - used_turn_bytes
-        if remaining <= 0:
-            capped_text = (
-                "[TURN_TOOL_OUTPUT_BUDGET_REACHED - narrow path/lines or continue next turn]"
-            )
-        elif text_len > remaining:
-            capped_text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
-            capped_text += "\n[TRUNCATED - narrow your path or pattern]"
-        else:
-            capped_text = text
-        turn_bytes[turn_index] = used_turn_bytes + min(text_len, max(remaining, 0))
-
-        expected_text = scrub_transcript_text(capped_text)
-        expected_sha = hashlib.sha256(expected_text.encode("utf-8")).hexdigest()
-
-        if recorded_sha:
-            if str(recorded_sha) != expected_sha:
+            if reexec_status != status:
                 mismatches.append(
                     {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "reason": (
+                            f"status mismatch: recorded '{status}', "
+                            f"re-execution '{reexec_status}' ({text})"
+                        ),
+                    }
+                )
+                continue
+
+            if attached_bytes is not None:
+                images_loaded += 1
+                total_image_bytes += attached_bytes
+
+            capped_text = _apply_turn_budget(turn_index, text)
+            expected_text = _sanitize_and_scrub(capped_text)
+            expected_sha = hashlib.sha256(
+                expected_text.encode("utf-8", errors="replace")
+            ).hexdigest()
+
+            img_mismatch: dict[str, Any] | None = None
+            if (
+                recorded_img_sha is not None
+                and img_sha is not None
+                and str(recorded_img_sha) != img_sha
+            ):
+                img_mismatch = {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "expected_sha256": img_sha,
+                    "actual_sha256": str(recorded_img_sha),
+                }
+            elif recorded_img_sha is not None and img_sha is None and reexec_status == "error":
+                img_mismatch = {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "reason": "unexpected image_sha256 on error",
+                    "actual_sha256": str(recorded_img_sha),
+                }
+
+            text_mismatch: dict[str, Any] | None = None
+            if recorded_sha is not None:
+                if str(recorded_sha) != expected_sha:
+                    text_mismatch = {
                         "call_id": call_id,
                         "tool_name": tool_name,
                         "expected_sha256": expected_sha,
                         "actual_sha256": str(recorded_sha),
                     }
+            elif preview:
+                cand_norm = ""
+                with contextlib.suppress(RepoToolPolicyError):
+                    cand_norm = normalize_repo_relpath(str(args.get("path") or ""))
+                stub_preview = (
+                    f"[image path={cand_norm} bytes={attached_bytes}]"
+                    if attached_bytes is not None and cand_norm
+                    else None
                 )
-        elif preview:
-            if preview.endswith("\n...[truncated]") and len(expected_text) > MAX_PREVIEW_CHARS:
-                bounded_expected = expected_text[:MAX_PREVIEW_CHARS] + "\n...[truncated]"
-                expected_sha_cmp = hashlib.sha256(bounded_expected.encode("utf-8")).hexdigest()
+                if stub_preview is None or preview != stub_preview:
+                    text_mismatch = _check_text_delivery(call_id, tool_name, expected_text, entry)
+            elif recorded_img_sha is None or entry.get("delivered_bytes") is not None:
+                text_mismatch = _check_text_delivery(call_id, tool_name, expected_text, entry)
+
+            if img_mismatch is not None and text_mismatch is not None:
+                img_mismatch["text_expected_sha256"] = text_mismatch.get("expected_sha256")
+                img_mismatch["text_actual_sha256"] = text_mismatch.get("actual_sha256")
+                mismatches.append(img_mismatch)
+            elif img_mismatch is not None:
+                mismatches.append(img_mismatch)
+            elif text_mismatch is not None:
+                mismatches.append(text_mismatch)
+            continue
+
+        try:
+            reexec_status, _text_len, text = await harness._execute_single_tool(  # noqa: SLF001
+                tool_name, args, toolkit, empty_mcp
+            )
+        except RepoToolPolicyError as exc:
+            if status == "error":
+                reexec_status = "error"
+                text = f"TOOL_ERROR {exc.code}: {exc.message}"
             else:
-                expected_sha_cmp = expected_sha
-            actual_sha = hashlib.sha256(preview.encode("utf-8")).hexdigest()
-            if actual_sha != expected_sha_cmp:
                 mismatches.append(
                     {
                         "call_id": call_id,
                         "tool_name": tool_name,
-                        "expected_sha256": expected_sha_cmp,
-                        "actual_sha256": actual_sha,
+                        "reason": f"re-execution failed: {exc.code}: {exc.message}",
                     }
                 )
-        else:
-            expected_bytes = len(expected_text.encode("utf-8"))
-            recorded_bytes = int(entry.get("delivered_bytes") or entry.get("output_bytes") or 0)
-            if recorded_bytes != expected_bytes:
-                mismatches.append(
-                    {
-                        "call_id": call_id,
-                        "tool_name": tool_name,
-                        "expected_bytes": expected_bytes,
-                        "actual_bytes": recorded_bytes,
-                    }
-                )
+                continue
+
+        if reexec_status != status:
+            mismatches.append(
+                {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "reason": (
+                        f"status mismatch: recorded '{status}', "
+                        f"re-execution '{reexec_status}' ({text})"
+                    ),
+                }
+            )
+            continue
+
+        capped_text = _apply_turn_budget(turn_index, text)
+        expected_text = _sanitize_and_scrub(capped_text)
+        mm = _check_text_delivery(call_id, tool_name, expected_text, entry)
+        if mm is not None:
+            mismatches.append(mm)
 
     return verified_calls, mismatches
 
@@ -1192,6 +1390,7 @@ async def _handle_direct_tool(
     raw_output_bytes = 0
 
     t_tool_start = time.perf_counter()
+    tool_capped = False
     try:
         clean_args = validate_tool_args(direct_tool, parsed_args)
         if direct_tool == "repo_view_image":
@@ -1203,7 +1402,13 @@ async def _handle_direct_tool(
         else:
             raw_res = str(await getattr(toolkit, direct_tool)(**clean_args))
             raw_output_bytes = len(raw_res.encode("utf-8"))
-        status, _out_len, delivered_raw = await harness._execute_single_tool(  # noqa: SLF001
+        (
+            status,
+            _raw_len,
+            _raw_text,
+            delivered_raw,
+            tool_capped,
+        ) = await harness._execute_single_tool_with_raw(  # noqa: SLF001
             direct_tool, parsed_args, toolkit, empty_mcp
         )
     except RepoToolPolicyError as exc:
@@ -1212,16 +1417,17 @@ async def _handle_direct_tool(
         raw_output_bytes = len(delivered_raw.encode("utf-8"))
 
     tool_duration_ms = (time.perf_counter() - t_tool_start) * 1000.0
-    delivered_text = scrub_transcript_text(delivered_raw)
-    framed_text = scrub_transcript_text(
-        InAppSdkHarness._frame_tool_output(probe_ctx, direct_tool, delivered_text)  # noqa: SLF001
+    delivered_inner, framed_raw, _framing_ok = InAppSdkHarness._sanitize_and_frame_tool_output(  # noqa: SLF001
+        probe_ctx, direct_tool, delivered_raw
     )
+    delivered_text = scrub_transcript_text(delivered_inner)
+    framed_text = scrub_transcript_text(framed_raw)
     delivered_bytes = len(delivered_text.encode("utf-8"))
-    delivered_sha256 = hashlib.sha256(delivered_text.encode("utf-8")).hexdigest()
-    truncated = (
-        "[TRUNCATED" in delivered_text
+    delivered_sha256 = hashlib.sha256(delivered_text.encode("utf-8", errors="replace")).hexdigest()
+    truncated = bool(
+        tool_capped
+        or "[TRUNCATED" in delivered_text
         or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in delivered_text
-        or (direct_tool != "repo_view_image" and raw_output_bytes > delivered_bytes)
     )
 
     step_result: dict[str, Any] = {
@@ -1519,7 +1725,7 @@ async def handle_validate_transition(
     project_key = ticket_id.split("-", maxsplit=1)[0] if "-" in ticket_id else "KAN"
     allowed_fields = list(agent_config.get("allowed_mutable_fields") or ["labels", "priority"])
 
-    execution = {
+    execution: dict[str, Any] = {
         "id": "0196ed40-7b2a-7000-8000-112233445566",
         "project_key": project_key,
         "from_state": getattr(args, "from_state", "In Review"),
@@ -1527,13 +1733,17 @@ async def handle_validate_transition(
         "actor": ticket_data["actor"],
         "allowed_mutable_fields": allowed_fields,
     }
-    issue = {
+    issue: dict[str, Any] = {
         "key": ticket_id,
         "summary": ticket_data["summary"],
         "priority": ticket_data["priority"],
         "labels": ticket_data["labels"],
         "description_markdown": ticket_data["description_markdown"],
+        "comments": list(ticket_data.get("comments") or []),
     }
+    verification_proof = ticket_data.get("verification_proof")
+    if isinstance(verification_proof, dict):
+        execution["verification_proof"] = dict(verification_proof)
     mcp_urls = {
         "agent_url": "https://kanban.internal/mcp/agent",
         "docs_url": "https://kanban.internal/mcp/docs",
@@ -1585,313 +1795,351 @@ async def handle_validate_transition(
             verdict_nonce=ctx.verdict_nonce,
         )
 
+    eph_buf = bytearray(ctx.ephemeral_token)
+    nonce_str = ctx.verdict_nonce
+    delim_str = ctx.delimiter
+
     try:
-        if harness_kind == "in_app_sdk":
-            provider_inst: Any = None
-            recorder: Any = None
-            explicit_provider = getattr(args, "provider", None)
-            if getattr(args, "cassette", None) and explicit_provider in (None, "fixture"):
-                cas = load_cassette(args.cassette)
-                provider_inst = ExplicitFixtureLLMProvider([cas])
-                ttft_ms = cas.simulated_ttft_ms
-            else:
-                provider_kind = explicit_provider or agent_config.get("provider")
-                if provider_kind is None and agent_config.get("provider_kind") in (
-                    "openai",
-                    "gemini",
-                ):
-                    provider_kind = agent_config.get("provider_kind")
-                if provider_kind == "ollama":
-                    provider_inst, recorder = _build_ollama_provider(args, agent_config)
-                elif provider_kind == "openai":
-                    provider_inst, recorder = _build_openai_provider(args, agent_config)
-                elif provider_kind == "gemini":
-                    provider_inst, recorder = _build_gemini_provider(args, agent_config)
-                elif getattr(args, "cassette", None):
+        try:
+            if harness_kind == "in_app_sdk":
+                provider_inst: Any = None
+                recorder: Any = None
+                explicit_provider = getattr(args, "provider", None)
+                if getattr(args, "cassette", None) and explicit_provider in (None, "fixture"):
                     cas = load_cassette(args.cassette)
                     provider_inst = ExplicitFixtureLLMProvider([cas])
                     ttft_ms = cas.simulated_ttft_ms
+                else:
+                    provider_kind = explicit_provider or agent_config.get("provider")
+                    if provider_kind is None and agent_config.get("provider_kind") in (
+                        "openai",
+                        "gemini",
+                    ):
+                        provider_kind = agent_config.get("provider_kind")
+                    if provider_kind == "ollama":
+                        provider_inst, recorder = _build_ollama_provider(args, agent_config)
+                    elif provider_kind == "openai":
+                        provider_inst, recorder = _build_openai_provider(args, agent_config)
+                    elif provider_kind == "gemini":
+                        provider_inst, recorder = _build_gemini_provider(args, agent_config)
+                    elif getattr(args, "cassette", None):
+                        cas = load_cassette(args.cassette)
+                        provider_inst = ExplicitFixtureLLMProvider([cas])
+                        ttft_ms = cas.simulated_ttft_ms
 
-            mcp_transport: Any = None
-            if getattr(args, "mcp_fixture", None):
-                mcp_data = _load_yaml_or_json(Path(args.mcp_fixture))
-                mcp_transport = _build_mcp_fixture_transport(mcp_data)
+                mcp_transport: Any = None
+                if getattr(args, "mcp_fixture", None):
+                    mcp_data = _load_yaml_or_json(Path(args.mcp_fixture))
+                    mcp_transport = _build_mcp_fixture_transport(mcp_data)
 
-            run_agent_config = dict(agent_config)
-            if isinstance(run_agent_config.get("provider"), str):
-                run_agent_config.setdefault("provider_kind", run_agent_config.pop("provider"))
+                run_agent_config = dict(agent_config)
+                if isinstance(run_agent_config.get("provider"), str):
+                    run_agent_config.setdefault("provider_kind", run_agent_config.pop("provider"))
+                run_agent_config.setdefault("to_state", execution["to_state"])
+                if isinstance(verification_proof, dict):
+                    run_agent_config["verification_proof"] = dict(verification_proof)
 
-            in_app_harness = InAppSdkHarness(
-                provider=provider_inst,
-                mcp_transport=mcp_transport,
-            )
-            try:
-                raw_bytes = await in_app_harness.run(ctx, run_agent_config)
-            finally:
-                if recorder is not None and getattr(args, "record_http_cassette", None):
-                    recorder.save(args.record_http_cassette)
-
-            last_tool_traces = list(in_app_harness.last_tool_traces)
-            collector_fields = _capture_collector(ctx, fallback_outcome="approved")
-            tc_entries = list(collector_fields.get("tool_calls_json") or [])
-
-            for idx, t in enumerate(last_tool_traces):
-                tc_entry = (
-                    tc_entries[idx]
-                    if idx < len(tc_entries) and isinstance(tc_entries[idx], dict)
-                    else {}
+                in_app_harness = InAppSdkHarness(
+                    provider=provider_inst,
+                    mcp_transport=mcp_transport,
                 )
-                delivered_bytes = (
-                    getattr(t, "delivered_bytes", None)
-                    or tc_entry.get("delivered_bytes")
-                    or t.output_bytes
-                )
-                raw_output_bytes = (
-                    getattr(t, "raw_output_bytes", None)
-                    if getattr(t, "raw_output_bytes", None) is not None
-                    else tc_entry.get("raw_output_bytes")
-                )
-                if raw_output_bytes is None:
-                    raw_output_bytes = t.output_bytes
-                output_preview = str(tc_entry.get("output_preview") or "")
-                delivered_sha256 = getattr(t, "delivered_sha256", None) or tc_entry.get(
-                    "delivered_sha256"
-                )
-                if delivered_sha256 is None and output_preview:
-                    delivered_sha256 = hashlib.sha256(output_preview.encode("utf-8")).hexdigest()
-                truncated = bool(
-                    getattr(t, "truncated", None)
-                    or tc_entry.get("truncated")
-                    or "[TRUNCATED" in output_preview
-                    or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in output_preview
-                )
-                image_sha256 = getattr(t, "image_sha256", None) or tc_entry.get("image_sha256")
-                image_dims = getattr(t, "image_dims", None) or tc_entry.get("image_dims")
+                try:
+                    raw_bytes = await in_app_harness.run(ctx, run_agent_config)
+                finally:
+                    if recorder is not None and getattr(args, "record_http_cassette", None):
+                        recorder.save(args.record_http_cassette)
 
-                step_result: dict[str, Any] = {
-                    "status": t.status,
-                    "duration_ms": t.duration_ms,
-                    "output_bytes": t.output_bytes,
-                    "delivered_bytes": delivered_bytes,
-                    "raw_output_bytes": raw_output_bytes,
-                    "delivered_sha256": delivered_sha256,
-                    "truncated": truncated,
-                    "image_sha256": image_sha256,
-                    "image_dims": image_dims,
-                }
-                if verbose_tools:
-                    step_result["output_preview"] = output_preview
-
-                tool_steps.append(
-                    ToolCallStep(
-                        tool=t.tool_name,
-                        args=t.args_redacted,
-                        result=step_result,
-                    )
-                )
-
-                raw_entry: dict[str, Any] = {
-                    "tool": t.tool_name,
-                    "args": t.args_redacted,
-                    "duration_ms": t.duration_ms,
-                    "status": t.status,
-                    "output_bytes": t.output_bytes,
-                }
-                if forensics_requested:
-                    raw_entry.update(
-                        {
-                            "delivered_bytes": delivered_bytes,
-                            "raw_output_bytes": raw_output_bytes,
-                            "delivered_sha256": delivered_sha256,
-                            "truncated": truncated,
-                            "image_sha256": image_sha256,
-                            "image_dims": image_dims,
-                        }
-                    )
-                    if verbose_tools:
-                        raw_entry["output_preview"] = output_preview
-                tool_trace_raw.append(raw_entry)
-
-            if in_app_harness.last_report:
-                prompt_tokens = in_app_harness.last_report.prompt_tokens
-                completion_tokens = in_app_harness.last_report.completion_tokens
-
-        elif harness_kind == "cli_pipe":
-            runner: Any = None
-            if getattr(args, "cassette", None):
-                cas = load_cassette(args.cassette)
-                runner = ExplicitFixtureCLIRunner(cas)
-                ttft_ms = cas.simulated_ttft_ms
-
-            cli_harness = CliPipeHarness(runner=runner)
-            raw_bytes = await cli_harness.run(ctx, agent_config, repo_context=repo_ctx)
-
-        elif harness_kind == "remote_runner":
-            if getattr(args, "remote_loopback", False):
-                raw_bytes = await _run_remote_loopback(
+                last_tool_traces = list(in_app_harness.last_tool_traces)
+                collector_fields = _capture_collector(
                     ctx,
-                    agent_config,
-                    repo_path=repo_path,
-                    cassette=getattr(args, "cassette", None),
+                    fallback_outcome="approved",
+                    ephemeral_token=eph_buf,
+                    verdict_nonce=nonce_str,
                 )
+                tc_entries = list(collector_fields.get("tool_calls_json") or [])
+
+                for idx, t in enumerate(last_tool_traces):
+                    tc_entry = (
+                        tc_entries[idx]
+                        if idx < len(tc_entries) and isinstance(tc_entries[idx], dict)
+                        else {}
+                    )
+                    delivered_bytes = (
+                        getattr(t, "delivered_bytes", None)
+                        or tc_entry.get("delivered_bytes")
+                        or t.output_bytes
+                    )
+                    raw_output_bytes = (
+                        getattr(t, "raw_output_bytes", None)
+                        if getattr(t, "raw_output_bytes", None) is not None
+                        else tc_entry.get("raw_output_bytes")
+                    )
+                    if raw_output_bytes is None:
+                        raw_output_bytes = t.output_bytes
+                    output_preview = str(tc_entry.get("output_preview") or "")
+                    delivered_sha256 = getattr(t, "delivered_sha256", None) or tc_entry.get(
+                        "delivered_sha256"
+                    )
+                    if delivered_sha256 is None and output_preview:
+                        delivered_sha256 = hashlib.sha256(
+                            output_preview.encode("utf-8")
+                        ).hexdigest()
+                    truncated = bool(
+                        getattr(t, "truncated", None)
+                        or tc_entry.get("truncated")
+                        or "[TRUNCATED" in output_preview
+                        or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in output_preview
+                    )
+                    image_sha256 = getattr(t, "image_sha256", None) or tc_entry.get("image_sha256")
+                    image_dims = getattr(t, "image_dims", None) or tc_entry.get("image_dims")
+
+                    step_result: dict[str, Any] = {
+                        "status": t.status,
+                        "duration_ms": t.duration_ms,
+                        "output_bytes": t.output_bytes,
+                        "delivered_bytes": delivered_bytes,
+                        "raw_output_bytes": raw_output_bytes,
+                        "delivered_sha256": delivered_sha256,
+                        "truncated": truncated,
+                        "image_sha256": image_sha256,
+                        "image_dims": image_dims,
+                    }
+                    if verbose_tools:
+                        step_result["output_preview"] = output_preview
+
+                    tool_steps.append(
+                        ToolCallStep(
+                            tool=t.tool_name,
+                            args=t.args_redacted,
+                            result=step_result,
+                        )
+                    )
+
+                    raw_entry: dict[str, Any] = {
+                        "tool": t.tool_name,
+                        "args": t.args_redacted,
+                        "duration_ms": t.duration_ms,
+                        "status": t.status,
+                        "output_bytes": t.output_bytes,
+                    }
+                    if forensics_requested:
+                        raw_entry.update(
+                            {
+                                "delivered_bytes": delivered_bytes,
+                                "raw_output_bytes": raw_output_bytes,
+                                "delivered_sha256": delivered_sha256,
+                                "truncated": truncated,
+                                "image_sha256": image_sha256,
+                                "image_dims": image_dims,
+                            }
+                        )
+                        if verbose_tools:
+                            raw_entry["output_preview"] = output_preview
+                    tool_trace_raw.append(raw_entry)
+
+                if in_app_harness.last_report:
+                    prompt_tokens = in_app_harness.last_report.prompt_tokens
+                    completion_tokens = in_app_harness.last_report.completion_tokens
+
+            elif harness_kind == "cli_pipe":
+                runner: Any = None
+                if getattr(args, "cassette", None):
+                    cas = load_cassette(args.cassette)
+                    runner = ExplicitFixtureCLIRunner(cas)
+                    ttft_ms = cas.simulated_ttft_ms
+
+                cli_harness = CliPipeHarness(runner=runner)
+                raw_bytes = await cli_harness.run(ctx, agent_config, repo_context=repo_ctx)
+
+            elif harness_kind == "remote_runner":
+                if getattr(args, "remote_loopback", False):
+                    raw_bytes = await _run_remote_loopback(
+                        ctx,
+                        agent_config,
+                        repo_path=repo_path,
+                        cassette=getattr(args, "cassette", None),
+                    )
+                else:
+                    remote_harness = RemoteRunnerHarness()
+                    raw_bytes = await remote_harness.run(ctx, agent_config)
             else:
-                remote_harness = RemoteRunnerHarness()
-                raw_bytes = await remote_harness.run(ctx, agent_config)
-        else:
+                total_ms = (time.perf_counter() - t0) * 1000.0
+                return ValidationReport(
+                    schema_version="kb-validate-transition-report/v1",
+                    command="validate-transition",
+                    rendered_context=rendered_context,
+                    tool_trace=(),
+                    metrics=ReportMetrics(total_latency_ms=total_ms),
+                    schema_status=SchemaStatus(
+                        valid=False,
+                        status="failed",
+                        error_code="UNKNOWN_HARNESS",
+                        detail=f"Unknown harness kind: {harness_kind}",
+                    ),
+                ), ExitCode.RUNTIME_ERROR
+
+            # 7. Parse verdict output (KB-P5-19a)
+            verdict_res = parse_verdict_output(raw_bytes, ctx)
+            if not collector_fields:
+                collector_fields = _capture_collector(
+                    ctx,
+                    fallback_outcome=(
+                        "approved" if verdict_res.decision.decision == "approve" else "rejected"
+                    ),
+                    ephemeral_token=eph_buf,
+                    verdict_nonce=nonce_str,
+                )
+
+        except VerdictParseError as exc:
+            if not collector_fields:
+                collector_fields = _capture_collector(
+                    ctx,
+                    fallback_outcome="error",
+                    error_code=exc.code,
+                    ephemeral_token=eph_buf,
+                    verdict_nonce=nonce_str,
+                )
             total_ms = (time.perf_counter() - t0) * 1000.0
+            if dump_transcript_path:
+                enriched_calls = _enrich_transcript_tool_calls(
+                    list(collector_fields.get("tool_calls_json") or []),
+                    last_tool_traces,
+                    tool_trace_raw,
+                )
+                _write_transcript_dump(
+                    dump_transcript_path,
+                    execution=execution,
+                    issue=issue,
+                    agent_config=agent_config,
+                    harness_kind=harness_kind,
+                    collector_fields=collector_fields,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_ms=total_ms,
+                    tool_calls_out=enriched_calls,
+                )
             return ValidationReport(
                 schema_version="kb-validate-transition-report/v1",
                 command="validate-transition",
                 rendered_context=rendered_context,
-                tool_trace=(),
+                tool_trace=tuple(tool_steps),
+                metrics=ReportMetrics(
+                    ttft_ms=ttft_ms,
+                    total_latency_ms=total_ms,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                ),
+                schema_status=SchemaStatus(
+                    valid=False,
+                    status="failed",
+                    error_code=exc.code,
+                    detail=f"forged_candidates: {exc.forged_candidates}; {exc.detail}",
+                ),
+                transition_details={
+                    "harness": harness_kind,
+                    "delimiter": ctx.delimiter,
+                    "head_commit": head_commit,
+                    "redaction_count": redaction_count,
+                    "verdict": None,
+                    "tool_trace": tool_trace_raw,
+                },
+            ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
+        except Exception as exc:  # noqa: BLE001
+            err_code = getattr(exc, "code", type(exc).__name__)
+            if not collector_fields:
+                collector_fields = _capture_collector(
+                    ctx,
+                    fallback_outcome="timed_out" if isinstance(exc, TimeoutError) else "error",
+                    error_code=err_code,
+                    ephemeral_token=eph_buf,
+                    verdict_nonce=nonce_str,
+                )
+            total_ms = (time.perf_counter() - t0) * 1000.0
+            if dump_transcript_path:
+                enriched_calls = _enrich_transcript_tool_calls(
+                    list(collector_fields.get("tool_calls_json") or []),
+                    last_tool_traces,
+                    tool_trace_raw,
+                )
+                _write_transcript_dump(
+                    dump_transcript_path,
+                    execution=execution,
+                    issue=issue,
+                    agent_config=agent_config,
+                    harness_kind=harness_kind,
+                    collector_fields=collector_fields,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_ms=total_ms,
+                    tool_calls_out=enriched_calls,
+                )
+            exit_code = (
+                ExitCode.SCHEMA_OR_POLICY_VIOLATION
+                if "POLICY" in err_code or "BANNED" in err_code or "OVERRIDE" in err_code
+                else ExitCode.RUNTIME_ERROR
+            )
+            return ValidationReport(
+                schema_version="kb-validate-transition-report/v1",
+                command="validate-transition",
+                rendered_context=rendered_context,
+                tool_trace=tuple(tool_steps),
                 metrics=ReportMetrics(total_latency_ms=total_ms),
                 schema_status=SchemaStatus(
                     valid=False,
                     status="failed",
-                    error_code="UNKNOWN_HARNESS",
-                    detail=f"Unknown harness kind: {harness_kind}",
+                    error_code=err_code,
+                    detail=str(exc),
                 ),
-            ), ExitCode.RUNTIME_ERROR
+            ), exit_code
+        finally:
+            if not collector_fields:
+                collector_fields = _capture_collector(
+                    ctx,
+                    fallback_outcome="error",
+                    ephemeral_token=eph_buf,
+                    verdict_nonce=nonce_str,
+                )
+            ctx.destroy()
 
-        # 7. Parse verdict output (KB-P5-19a)
-        verdict_res = parse_verdict_output(raw_bytes, ctx)
-        if not collector_fields:
-            collector_fields = _capture_collector(
-                ctx,
-                fallback_outcome=(
-                    "approved" if verdict_res.decision.decision == "approve" else "rejected"
-                ),
-            )
-
-    except VerdictParseError as exc:
-        if not collector_fields:
-            collector_fields = _capture_collector(
-                ctx, fallback_outcome="error", error_code=exc.code
-            )
-        total_ms = (time.perf_counter() - t0) * 1000.0
-        if dump_transcript_path:
-            enriched_calls = _enrich_transcript_tool_calls(
-                list(collector_fields.get("tool_calls_json") or []),
-                last_tool_traces,
-                tool_trace_raw,
-            )
-            _write_transcript_dump(
-                dump_transcript_path,
-                execution=execution,
-                issue=issue,
-                agent_config=agent_config,
-                harness_kind=harness_kind,
-                collector_fields=collector_fields,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                total_ms=total_ms,
-                tool_calls_out=enriched_calls,
-            )
-        return ValidationReport(
-            schema_version="kb-validate-transition-report/v1",
-            command="validate-transition",
-            rendered_context=rendered_context,
-            tool_trace=tuple(tool_steps),
-            metrics=ReportMetrics(
-                ttft_ms=ttft_ms,
-                total_latency_ms=total_ms,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-            ),
-            schema_status=SchemaStatus(
-                valid=False,
-                status="failed",
-                error_code=exc.code,
-                detail=f"forged_candidates: {exc.forged_candidates}; {exc.detail}",
-            ),
-            transition_details={
-                "harness": harness_kind,
-                "delimiter": ctx.delimiter,
-                "head_commit": head_commit,
-                "redaction_count": redaction_count,
-                "verdict": None,
-                "tool_trace": tool_trace_raw,
-            },
-        ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
-    except Exception as exc:  # noqa: BLE001
-        err_code = getattr(exc, "code", type(exc).__name__)
-        if not collector_fields:
-            collector_fields = _capture_collector(
-                ctx,
-                fallback_outcome="timed_out" if isinstance(exc, TimeoutError) else "error",
-                error_code=err_code,
-            )
-        total_ms = (time.perf_counter() - t0) * 1000.0
-        if dump_transcript_path:
-            enriched_calls = _enrich_transcript_tool_calls(
-                list(collector_fields.get("tool_calls_json") or []),
-                last_tool_traces,
-                tool_trace_raw,
-            )
-            _write_transcript_dump(
-                dump_transcript_path,
-                execution=execution,
-                issue=issue,
-                agent_config=agent_config,
-                harness_kind=harness_kind,
-                collector_fields=collector_fields,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                total_ms=total_ms,
-                tool_calls_out=enriched_calls,
-            )
-        exit_code = (
-            ExitCode.SCHEMA_OR_POLICY_VIOLATION
-            if "POLICY" in err_code or "BANNED" in err_code or "OVERRIDE" in err_code
-            else ExitCode.RUNTIME_ERROR
-        )
-        return ValidationReport(
-            schema_version="kb-validate-transition-report/v1",
-            command="validate-transition",
-            rendered_context=rendered_context,
-            tool_trace=tuple(tool_steps),
-            metrics=ReportMetrics(total_latency_ms=total_ms),
-            schema_status=SchemaStatus(
-                valid=False,
-                status="failed",
-                error_code=err_code,
-                detail=str(exc),
-            ),
-        ), exit_code
-    finally:
-        if not collector_fields:
-            collector_fields = _capture_collector(ctx, fallback_outcome="error")
-        ctx.destroy()
-
-    decision_str = verdict_res.decision.decision
-    verdict_dict: dict[str, Any] = {
-        "decision": decision_str,
-        "reason_markdown": verdict_res.decision.reason_markdown,
-        "verdict_sha256": verdict_res.verdict_sha256,
-        "forged_candidates": verdict_res.forged_candidates,
-        "field_updates": verdict_res.decision.field_updates,
-        "add_labels": list(verdict_res.decision.add_labels),
-    }
-    verdict_grade = getattr(verdict_res.verdict, "grade", None)
-    verdict_cited = list(getattr(verdict_res.verdict, "cited_files", None) or [])
-    if verdict_grade is not None:
-        verdict_dict["grade"] = verdict_grade
-    if verdict_cited:
+        decision_str = verdict_res.decision.decision
+        verdict_dict: dict[str, Any] = {
+            "decision": decision_str,
+            "reason_markdown": verdict_res.decision.reason_markdown,
+            "verdict_sha256": verdict_res.verdict_sha256,
+            "forged_candidates": verdict_res.forged_candidates,
+            "field_updates": verdict_res.decision.field_updates,
+            "add_labels": list(verdict_res.decision.add_labels),
+        }
+        verdict_grade = getattr(verdict_res.verdict, "grade", None)
+        verdict_cited = list(getattr(verdict_res.verdict, "cited_files", None) or [])
+        if verdict_grade is not None:
+            verdict_dict["grade"] = verdict_grade
         verdict_dict["cited_files"] = verdict_cited
 
-    enriched_tool_calls = _enrich_transcript_tool_calls(
-        list(collector_fields.get("tool_calls_json") or []),
-        last_tool_traces,
-        tool_trace_raw,
-    )
+        enriched_tool_calls = _enrich_transcript_tool_calls(
+            list(collector_fields.get("tool_calls_json") or []),
+            last_tool_traces,
+            tool_trace_raw,
+        )
 
-    delivery_verification: dict[str, Any] | None = None
-    if verify_tool_delivery and repo_ctx is not None:
-        verified_calls, mismatches = await _verify_tool_delivery(enriched_tool_calls, repo_ctx)
-        delivery_verification = {
-            "verified_calls": verified_calls,
-            "mismatches": mismatches,
-        }
+        delivery_verification: dict[str, Any] | None = None
+        if verify_tool_delivery and repo_ctx is not None:
+            eph_secret = bytes(eph_buf).decode("utf-8", errors="ignore")
+            delivery_secrets = tuple(s for s in (eph_secret, nonce_str) if s)
+            verified_calls, mismatches = await _verify_tool_delivery(
+                enriched_tool_calls,
+                repo_ctx,
+                extra_secrets=delivery_secrets,
+                delimiter=delim_str,
+            )
+            delivery_verification = {
+                "verified_calls": verified_calls,
+                "mismatches": mismatches,
+            }
+    finally:
+        for i in range(len(eph_buf)):
+            eph_buf[i] = 0
+        del eph_buf[:]
 
     total_ms = (time.perf_counter() - t0) * 1000.0
     if dump_transcript_path:
