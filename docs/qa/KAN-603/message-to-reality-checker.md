@@ -5,11 +5,11 @@
 
 ## Implemented Changes
 1. **Database Migration & ORM Parity (`database/`):**
-   - Scaffolded linear migration `p6_35_drop_workspace_settings_display_name` (revises `p6_34_configurable_feature_toggles`) via `uv run kanban-ctl db new-migration`.
-   - `database/migrations/sql/p6_35_drop_workspace_settings_display_name.up.sql`: updated `initialize_workspace_settings()` trigger function to stop inserting `display_name` and executed `ALTER TABLE workspace_settings DROP COLUMN display_name;`.
-   - `database/migrations/sql/p6_35_drop_workspace_settings_display_name.down.sql`: reversible rollback re-adding `display_name`, backfilling `substring(w.name FROM 1 FOR 80)`, restoring `NOT NULL` + `workspace_settings_display_name_check` (`1..80` chars), and restoring `initialize_workspace_settings()`.
+   - Scaffolded linear migration `p6_36_drop_workspace_settings_display_name` (linearized on `main` to revise `p6_35_project_public_shares`) via `uv run kanban-ctl db new-migration`.
+   - `database/migrations/sql/p6_36_drop_workspace_settings_display_name.up.sql`: updated `initialize_workspace_settings()` trigger function to stop inserting `display_name` and executed `ALTER TABLE workspace_settings DROP COLUMN display_name;`.
+   - `database/migrations/sql/p6_36_drop_workspace_settings_display_name.down.sql`: reversible rollback re-adding `display_name`, backfilling `substring(w.name FROM 1 FOR 80)`, restoring `NOT NULL` + `workspace_settings_display_name_check` (`1..80` chars), and restoring `initialize_workspace_settings()`.
    - `database/models/workspace_settings.py`: removed `WorkspaceSettings.display_name` column and `workspace_settings_display_name_check` constraint to maintain strict ORM parity.
-   - `database/tests/migrations/test_p6_35_drop_workspace_settings_display_name_migration.py`: verified upgrade, post-upgrade workspace insert trigger, downgrade backfill + constraint + trigger restoration, and re-upgrade to head.
+   - `database/tests/migrations/test_p6_36_drop_workspace_settings_display_name_migration.py`: verified upgrade, post-upgrade workspace insert trigger, downgrade backfill + constraint + trigger restoration, and re-upgrade to `p6_36_drop_workspace_settings_display_name`.
 
 2. **Backend REST & MCP Consolidation (`kanban/` + `mcp/`):**
    - `kanban/api/v1/admin/workspace_settings.py` & `kanban/api/v1/workspaces.py`: consolidated workspace name writes to `workspaces.name` (`1..200` chars) across `PATCH /api/v1/workspaces/{id}`, `PATCH /api/v1/admin/workspace-settings`, and `PATCH /api/v1/workspaces/{ref}/settings`.
@@ -23,7 +23,7 @@
 
 ## Proof Artifacts in `docs/qa/KAN-603/`
 - `git-diff.patch`: Full unified diff of all code, migration, OpenAPI/schema, and test changes on branch `feat/KAN-603`.
-- `migration-and-orm-check.txt`: Raw unedited output of `uv run kanban-ctl db check-migrations --static-only` (98 migrations valid, single head `p6_35_drop_workspace_settings_display_name`) and Pytest (`test_p6_35_drop_workspace_settings_display_name_migration.py`, `test_p1_17_models.py`, `test_p1_14_rls_catalog.py`: 11/11 passed).
+- `migration-and-orm-check.txt`: Raw unedited post-linearization output on `main` of `uv run kanban-ctl db check-migrations --static-only` (100 migrations valid, single head `p6_37_user_project_order`, with `p6_36_drop_workspace_settings_display_name` revising `p6_35_project_public_shares`) and Pytest (`test_p6_36_drop_workspace_settings_display_name_migration.py`, `test_p1_17_models.py`, `test_p1_14_rls_catalog.py`: 11/11 passed; `test_feature_comparison_parity.py`: 10/10 passed).
 - `unit-test-results.txt`: Raw unedited Pytest + Coverage + Vitest output:
   - Backend REST + Entity Icons + Feature Toggles: all passed.
   - MCP `configure_workspace`: 10/10 passed (including `81..200`-char names via both `name` and `display_name`).

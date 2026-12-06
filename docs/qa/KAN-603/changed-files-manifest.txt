@@ -18,10 +18,10 @@ a1ede354e024de78db24b736e3a4389f1829a245fffcbd45c83b3344b12d036d  kanban/tests/a
 78db7210d6c295da4377c67f7c24322faf39223fb3fc73e86982b12038c542b4  mcp/surfaces/admin/configure_workspace.py
 3b0a323a59f7bcbabdd370bef11380d9e972c7b7e303c4396f9ce77e58608dcc  mcp/tests/admin/test_configure_workspace.py
 4ea6aae043e302904b44efe046e3c2ce68b1a5da206c4ae7dfd9956fe853a954  docs/qa/KAN-603/git-diff.patch
-b2e70bbb22ce73954a30478ef773b216c68995f130bba42dfde3d61321c88366  docs/qa/KAN-603/migration-and-orm-check.txt
+969d9cabfe0627d0cae68b5034a17346c558d6b187aae4e21ec4bc984b58d073  docs/qa/KAN-603/migration-and-orm-check.txt
 abc796ecfc8a2ee908c2b76eeec64005fab59171a03946f20ec65cfa2638a9e5  docs/qa/KAN-603/unit-test-results.txt
-68f5a7dd6ed55a3cf0a5946bf0df8775148997fce441d2531a70acc3a2adfe0c  docs/qa/KAN-603/build-check.txt
-fc4a4b9b74cece5626e19a4bb230542ad2d872b4c7924d953048f097583abfd2  docs/qa/KAN-603/message-to-reality-checker.md
+32e61eeef876d964a2c7cb789e783de8e6a9114ca4ac466d9ec6874eb4cda852  docs/qa/KAN-603/build-check.txt
+a14ca63248f22210e0070dd64405c0ab843e8a335d147c04b0d39ae04d4ea276  docs/qa/KAN-603/message-to-reality-checker.md
 8763858a4a2ba731b998fed27f21632a2bc668032b9d1d3d2ad92cffd5f0612b  docs/qa/KAN-603/api-specialist-review.md
 f3fc2628108f18983dbf55491ead1d3fe77fdb5de8410f0e793e646916dfbe95  docs/qa/KAN-603/ui-specialist-review.md
 aaeee97fe69f697901c550b6f1e1717706c162af766bf102f4843b788dd5d596  docs/qa/KAN-603/screenshots/workspace-settings-desktop-light-1440x900.png
