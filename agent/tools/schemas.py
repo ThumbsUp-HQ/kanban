@@ -11,7 +11,15 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Final
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    model_validator,
+)
 
 from agent.providers.base import ToolDefinition
 from agent.providers.schema_utils import clean_ollama_schema
@@ -41,7 +49,13 @@ class _RepoReadFileArgs(BaseModel):
     model_config = _STRICT
     path: _Str
     start_line: Annotated[StrictInt, Field(ge=1, le=10_000_000)] = 1
-    end_line: Annotated[StrictInt, Field(ge=1, le=10_000_000)] = 800
+    end_line: Annotated[StrictInt, Field(ge=1, le=10_000_000)] | None = None
+
+    @model_validator(mode="after")
+    def _resolve_default_end_line(self) -> _RepoReadFileArgs:
+        if self.end_line is None:
+            self.end_line = min(10_000_000, self.start_line + 799)
+        return self
 
 
 class _RepoGrepArgs(BaseModel):

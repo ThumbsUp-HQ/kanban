@@ -525,7 +525,9 @@ class BareGitRepoToolkit:
             sha256=digest,
         )
 
-    async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 800) -> str:
+    async def repo_read_file(
+        self, path: str, start_line: int = 1, end_line: int | None = None
+    ) -> str:
         """Read a slice of lines from a commit-pinned file in the repository."""
         norm_path = normalize_repo_relpath(path)
         if not norm_path:
@@ -537,7 +539,7 @@ class BareGitRepoToolkit:
             raise RepoToolPolicyError(CODE_REPO_SECRET_PATH_DENIED, msg)
 
         start = int(start_line)
-        end = int(end_line)
+        end = (start + MAX_FILE_READ_LINES_SPAN - 1) if end_line is None else int(end_line)
         if start < 1 or end < start:
             msg = f"Invalid line range (start={start}, end={end}): must satisfy 1 <= start <= end"
             raise RepoToolPolicyError(CODE_REPO_LINE_RANGE_INVALID, msg)

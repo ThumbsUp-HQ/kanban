@@ -159,14 +159,29 @@ async def test_800_line_repo_read_file_clamping_and_fallback_pagination(tmp_path
         "start_line": 1,
         "end_line": 800,
     }
+    assert validate_tool_args("repo_read_file", {"path": "src/big.py", "start_line": 801}) == {
+        "path": "src/big.py",
+        "start_line": 801,
+        "end_line": 1600,
+    }
+    assert validate_tool_args(
+        "repo_read_file", {"path": "src/big.py", "start_line": 801, "end_line": 850}
+    ) == {
+        "path": "src/big.py",
+        "start_line": 801,
+        "end_line": 850,
+    }
     read_def = next(d for d in REPO_TOOL_DEFINITIONS if d.name == "repo_read_file")
     assert "(default 1..800, max 800 lines per call)" in read_def.description
 
-    # Default read returns lines 1-800 and hints up to 850
+    # Default read returns lines 1-800 and hints up to 850; start_line=801 with omitted end_line works!
     default_out = await tk.repo_read_file("src/big.py")
     assert "[File: src/big.py | Showing lines 1-800 of 850]" in default_out
     assert " 800 | line_800" in default_out
     assert "start_line=801, end_line=850" in default_out
+    page2_out = await tk.repo_read_file("src/big.py", start_line=801)
+    assert "[File: src/big.py | Showing lines 801-850 of 850]" in page2_out
+    assert " 850 | line_850" in page2_out
 
     # Wide range (1..1500) clamps gracefully to 800 lines without raising
     clamped_out = await tk.repo_read_file("src/big.py", start_line=1, end_line=1500)
