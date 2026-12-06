@@ -16,6 +16,7 @@ import pytest
 from agent.context.transition_context import RenderedContext, RepoContext
 from agent.harnesses.in_app_sdk import (
     InAppSdkHarness,
+    StrictRcVerdictSchema,
     StrictVerdictSchema,
     TransitionVerdictPayload,
     load_reality_checker_guidance,
@@ -164,7 +165,8 @@ async def test_multiturn_approve_with_grade(repo: tuple[Path, str]) -> None:
     final = prov.requests[-1]
     assert final.tools == ()
     assert final.think is False
-    assert final.response_model is StrictVerdictSchema
+    assert final.response_model is StrictRcVerdictSchema
+    assert issubclass(final.response_model, StrictVerdictSchema)
     assert NONCE in final.messages[-1].content
     # Reality checker persona in system prompt.
     assert "Reality Checker" in prov.requests[0].messages[0].content

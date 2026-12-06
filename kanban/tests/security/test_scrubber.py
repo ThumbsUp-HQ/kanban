@@ -12,6 +12,11 @@ from kanban.security import (
     outbound_secret_scrubber,
     scrub_text,
 )
+from kanban.security.scrubber import (
+    contains_lone_surrogates,
+    scrub_transcript_payload,
+    scrub_transcript_text,
+)
 
 
 @pytest.fixture
@@ -404,3 +409,131 @@ def test_edge_cases_and_branch_coverage() -> None:
     res_mixed = outbound_secret_scrubber(mixed_sk)
     assert res_mixed.redacted is True
     assert res_mixed.text == "[REDACTED:API_KEY]"
+
+
+def test_signed_url_secret_peeling_markdown_delimiters_and_prose_punctuation() -> None:
+    """KAN-629: Signed URL secret peeling preserves unmatched delimiters and punctuation."""
+    # 1. Markdown link wrapping signed URL preserves closing ')'
+    md_link = "[artifact](https://s3.example.com/file?X-Amz-Signature=deadbeef123456)"
+    assert (
+        scrub_transcript_text(md_link)
+        == "[artifact](https://s3.example.com/file?X-Amz-Signature=[REDACTED:SIGNED_URL_SECRET])"
+    )
+
+    # 2. Balanced parentheses inside value stay redacted while outer unmatched ')' is peeled
+    md_balanced = "[link](https://example.com/obj?token=abc(123)def)"
+    assert (
+        scrub_transcript_text(md_balanced)
+        == "[link](https://example.com/obj?token=[REDACTED:SIGNED_URL_SECRET])"
+    )
+    standalone_balanced = "https://example.com/obj?token=abc(123)"
+    assert (
+        scrub_transcript_text(standalone_balanced)
+        == "https://example.com/obj?token=[REDACTED:SIGNED_URL_SECRET]"
+    )
+
+    # 3. Unmatched trailing ']' vs balanced '[]' in value
+    bracketed = "[https://example.com/dl?api_key=secret_xyz]"
+    assert (
+        scrub_transcript_text(bracketed)
+        == "[https://example.com/dl?api_key=[REDACTED:SIGNED_URL_SECRET]]"
+    )
+    balanced_brackets = "https://example.com/dl?token=val[0]"
+    assert (
+        scrub_transcript_text(balanced_brackets)
+        == "https://example.com/dl?token=[REDACTED:SIGNED_URL_SECRET]"
+    )
+
+    # 4. Backticks and angle brackets terminate value immediately without leaking delimiters
+    assert (
+        scrub_transcript_text("`https://example.com/a?API_KEY=demo_secret_123`")
+        == "`https://example.com/a?API_KEY=[REDACTED:SIGNED_URL_SECRET]`"
+    )
+    assert (
+        scrub_transcript_text("<https://example.com/a?sig=secret99>")
+        == "<https://example.com/a?sig=[REDACTED:SIGNED_URL_SECRET]>"
+    )
+
+    # 5. Trailing prose punctuation (.,;:) and combined ').' peeled while keeping len(val) > 1
+    assert (
+        scrub_transcript_text("See https://example.com/a?token=sec123.")
+        == "See https://example.com/a?token=[REDACTED:SIGNED_URL_SECRET]."
+    )
+    assert (
+        scrub_transcript_text(
+            "(See https://example.com/a?token=sec123; also https://example.com/b?auth=xyz:)."
+        )
+        == "(See https://example.com/a?token=[REDACTED:SIGNED_URL_SECRET]; "
+        "also https://example.com/b?auth=[REDACTED:SIGNED_URL_SECRET]:)."
+    )
+    assert (
+        scrub_transcript_text("https://example.com/a?token=sec123, next")
+        == "https://example.com/a?token=[REDACTED:SIGNED_URL_SECRET], next"
+    )
+    # Single-char value '.' is redacted rather than emptied
+    assert (
+        scrub_transcript_text("https://example.com/a?token=.")
+        == "https://example.com/a?token=[REDACTED:SIGNED_URL_SECRET]"
+    )
+
+    # 6. Query '&' and '#' preserved, and second pass is idempotent
+    with_query = "https://example.com/a?password=my_secret_pw&ok=1#frag"
+    scrubbed_once = scrub_transcript_text(with_query)
+    assert scrubbed_once == "https://example.com/a?password=[REDACTED:SIGNED_URL_SECRET]&ok=1#frag"
+    assert scrub_transcript_text(scrubbed_once) == scrubbed_once
+
+    # 7. Recursive payload scrubbing preserves the same peeling semantics
+    payload = {"notes": ["Check [doc](https://example.com/a?secret=tok999)."]}
+    assert scrub_transcript_payload(payload) == {
+        "notes": ["Check [doc](https://example.com/a?secret=[REDACTED:SIGNED_URL_SECRET])."]
+    }
+
+    # 8. Transcript payload edge cases (empty, bytes, tuple, data_base64, data_url, surrogates)
+    assert scrub_transcript_text("") == ""
+    assert scrub_transcript_text("keep short abc", extra_secrets=("abc", "ephemeral-secret-1")) == (
+        "keep short abc"
+    )
+    assert "[REDACTED:TRANSCRIPT_SECRET]" in scrub_transcript_text(
+        "leak=ephemeral-secret-1", extra_secrets=("abc", "ephemeral-secret-1")
+    )
+    b64_png = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+        "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    rich_payload = {
+        "empty": None,
+        "flag": True,
+        "raw_bytes": b"https://x.test?token=byte_secret!",
+        "tuple_vals": ("x", "https://x.test?api_key=tup_secret)"),
+        "img_obj": {
+            "path": "shot.png",
+            "mime_type": "image/png",
+            "width": 1,
+            "height": 1,
+            "data_base64": b64_png,
+        },
+        "data_url_obj": {
+            "path": "shot2.png",
+            "data_url": f"data:image/png;base64,{b64_png}",
+        },
+        "inline_data": f"img data:image/png;base64,{b64_png} end",
+        "custom_obj": object(),
+    }
+    scrubbed_rich = scrub_transcript_payload(
+        rich_payload,
+        ephemeral_token=b"byte-ephemeral-tok",
+        verdict_nonce="nonce-val-99",
+    )
+    assert scrubbed_rich["empty"] is None
+    assert scrubbed_rich["flag"] is True
+    assert "byte_secret" not in scrubbed_rich["raw_bytes"]
+    assert scrubbed_rich["tuple_vals"][1] == "https://x.test?api_key=[REDACTED:SIGNED_URL_SECRET])"
+    assert "data_base64" not in scrubbed_rich["img_obj"]
+    assert scrubbed_rich["img_obj"]["bytes"] > 0
+    assert "data_url" not in scrubbed_rich["data_url_obj"]
+    assert scrubbed_rich["data_url_obj"]["bytes"] > 0
+    assert "[REDACTED:IMAGE_BASE64" in scrubbed_rich["inline_data"]
+    assert isinstance(scrubbed_rich["custom_obj"], str)
+
+    assert contains_lone_surrogates(["ok", "\ud800"]) is True
+    assert contains_lone_surrogates({"k": ("a", 1)}) is False

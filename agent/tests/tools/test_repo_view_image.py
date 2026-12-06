@@ -413,11 +413,10 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
     assert any("[IMAGE_BUDGET_EXHAUSTED: limit reached]" in m.content for m in tool_msgs_t2)
     assert any("TOOL_ERROR REPO_IMAGE_UNSUPPORTED" in m.content for m in tool_msgs_t2)
 
-    # Verify turn 3 received Turn 2's 3 images while Turn 1's 4 images were evicted
+    # Verify turn 3 retains Turn 1's 4 images and Turn 2's 3 images (7 <= 8) under watermark
     req3 = provider.requests[2]
     all_images = [img for m in req3.messages for img in m.images]
-    assert len(all_images) == 3
-    assert any("[PRIOR_TURN_IMAGES_EVICTED count=4]" in m.content for m in req3.messages)
+    assert len(all_images) == 7
     assert all("UNTRUSTED_VISUAL_SCREENSHOTS" in m.content for m in req3.messages if m.images)
 
     # Verify trace hygiene: output_bytes == raw bytes for attached images, zero base64 in trace

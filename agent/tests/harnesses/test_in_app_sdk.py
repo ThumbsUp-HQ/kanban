@@ -1035,7 +1035,11 @@ async def test_in_app_sdk_chaos_64_calls_and_repair_success(
                     ChatToolCall(
                         id=f"t{turn}_c{i}",
                         name="repo_read_file",
-                        arguments={"path": "src/app.py"},
+                        arguments={
+                            "path": "src/app.py",
+                            "start_line": 1,
+                            "end_line": (turn - 1) * 16 + i + 1,
+                        },
                     )
                     for i in range(16)
                 )

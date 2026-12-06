@@ -8,15 +8,24 @@ import asyncio
 import dataclasses
 import inspect
 import time
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Protocol, get_args, runtime_checkable
 
 from agent.context.transition_context import (
     RenderedContext,
     RepoContext,
     build_transition_context,
 )
-from agent.context.verdict import VerdictParseError, parse_verdict_output
+from agent.context.verdict import (
+    MAX_REASON_CHARS,
+    TransitionVerdict,
+    VerdictGrade,
+    VerdictParseError,
+    VerdictResult,
+    canonical_verdict_sha256,
+    parse_verdict_output,
+)
 from agent.providers.errors import ProviderTimeout
+from kanban.issues.proof import PASSING_PROOF_GRADES
 from kanban.security.scrubber import scrub_text
 from kanban.workflows.gate_types import GateDecision, resolve_effective_gate_timeout_ms
 
@@ -40,6 +49,87 @@ _PRESERVED_FAILURE_CODES: frozenset[str] = frozenset(
         "REDIRECT_REFUSED",
     }
 )
+_RC_AGENT_SLUGS: Final[frozenset[str]] = frozenset(
+    {
+        "reality-checker",
+        "agency-reality-checker",
+        "agency-reality-checker-done-gate",
+    }
+)
+_VALID_VERDICT_GRADES: Final[frozenset[str]] = frozenset(get_args(VerdictGrade))
+_MAX_VERDICT_LABELS: Final[int] = 10
+
+
+def _is_reality_checker_agent(agent_def: object) -> bool:
+    """Return True when agent_def represents a Reality-Checker gate agent."""
+    raw_slug = (
+        agent_def.get("slug") if isinstance(agent_def, dict) else getattr(agent_def, "slug", None)
+    )
+    slug_norm = str(raw_slug or "").strip().lower()
+    is_rc_flag = (
+        agent_def.get("reality_checker", False)
+        if isinstance(agent_def, dict)
+        else getattr(agent_def, "reality_checker", False)
+    )
+    return bool(is_rc_flag or slug_norm in _RC_AGENT_SLUGS)
+
+
+def _enforce_rc_passing_grade(result: VerdictResult, *, agent_def: object) -> GateDecision:
+    """Defense-in-depth: downgrade Reality-Checker approve without A+/A/A- grade to reject."""
+    decision = result.decision
+    if not _is_reality_checker_agent(agent_def):
+        return decision
+    verdict = getattr(result, "verdict", None)
+    eff_decision = verdict.decision if verdict is not None else decision.decision
+    eff_grade = verdict.grade if verdict is not None else decision.grade
+    if eff_decision != "approve" or (
+        isinstance(eff_grade, str) and eff_grade in PASSING_PROOF_GRADES
+    ):
+        return decision
+
+    coerced_grade: VerdictGrade = (
+        eff_grade  # type: ignore[assignment]
+        if isinstance(eff_grade, str) and eff_grade in _VALID_VERDICT_GRADES
+        else "F"
+    )
+    labels_list = list(decision.add_labels)
+    if "qa-needs-work" not in labels_list:
+        if len(labels_list) < _MAX_VERDICT_LABELS:
+            labels_list.append("qa-needs-work")
+        else:
+            labels_list[-1] = "qa-needs-work"
+    grade_label = eff_grade if eff_grade is not None else "missing/None"
+    downgrade_note = (
+        f"\n\n[Gate policy: grade {grade_label} is below passing threshold A-; "
+        "downgraded approve -> reject]"
+    )
+    max_base = max(0, MAX_REASON_CHARS - len(downgrade_note))
+    coerced_reason = decision.reason_markdown[:max_base] + downgrade_note
+
+    sha_bytes = decision.verdict_sha256
+    if isinstance(verdict, TransitionVerdict):
+        coerced_verdict = verdict.model_copy(
+            update={
+                "decision": "reject",
+                "grade": coerced_grade,
+                "reason_markdown": coerced_reason,
+                "field_updates": {},
+                "add_labels": labels_list,
+                "add_links": [],
+            }
+        )
+        sha_bytes, _ = canonical_verdict_sha256(coerced_verdict)
+
+    return dataclasses.replace(
+        decision,
+        decision="reject",
+        reason_markdown=coerced_reason,
+        field_updates={},
+        add_labels=tuple(labels_list),
+        add_links=(),
+        grade=coerced_grade,
+        verdict_sha256=sha_bytes,
+    )
 
 
 @runtime_checkable
@@ -430,7 +520,8 @@ class GateWorker:
             elapsed_run_ms = max(1, round((time.perf_counter() - t_run_start) * 1000.0))
             try:
                 result = parse_verdict_output(raw_output, ctx)
-                decision = _with_effective_latency(result.decision, ctx, elapsed_run_ms)
+                enforced_decision = _enforce_rc_passing_grade(result, agent_def=agent_def)
+                decision = _with_effective_latency(enforced_decision, ctx, elapsed_run_ms)
                 outcome_label = (
                     "approved" if getattr(decision, "decision", None) == "approve" else "rejected"
                 )

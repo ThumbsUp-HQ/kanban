@@ -137,6 +137,7 @@ class EphemeralOllamaServer:
         verdict_content = json.dumps(
             {
                 "decision": self.decision,
+                "grade": "A" if self.decision == "approve" else "F",
                 "reason_markdown": self.reason,
                 "add_labels": ["qa-approved"] if self.decision == "approve" else ["qa-rejected"],
                 "cited_files": ["tests/test_gate.py"],

@@ -358,8 +358,30 @@ _RE_COOKIE_KV: Final[re.Pattern[str]] = re.compile(
 _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
     r"(?i)([?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|"
     r"X-Goog-Signature|sig|signature|token|access_token|secret|api_key|apikey|"
-    r"key|password|passwd|auth)=)([^&#\s\"']+)"
+    r"key|password|passwd|auth)=)([^&#\s\"'`<>]+)"
 )
+
+
+def _replace_signed_url_secret(match: re.Match[str]) -> str:
+    """Redact signed URL secret value while peeling trailing unmatched delimiters."""
+    prefix = match.group(1)
+    val = match.group(2)
+    trailing_chars: list[str] = []
+    while len(val) > 1:
+        last = val[-1]
+        if (
+            last in ".,;:"
+            or (last == ")" and val.count(")") > val.count("("))
+            or (last == "]" and val.count("]") > val.count("["))
+        ):
+            trailing_chars.append(last)
+            val = val[:-1]
+        else:
+            break
+    trailing = "".join(reversed(trailing_chars))
+    return f"{prefix}[REDACTED:SIGNED_URL_SECRET]{trailing}"
+
+
 _RE_ENV_SECRET: Final[re.Pattern[str]] = re.compile(
     r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|"
     r"API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|AUTH_KEY|CLIENT_SECRET|"
@@ -460,7 +482,7 @@ def scrub_transcript_text(
     cleaned = _RE_BASIC_AUTH.sub(r"\1 [REDACTED:BASIC_AUTH]", cleaned)
     cleaned = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", cleaned)
     cleaned = _RE_COOKIE_KV.sub(r"\1=[REDACTED:COOKIE]", cleaned)
-    cleaned = _RE_SIGNED_URL_SECRET.sub(r"\1[REDACTED:SIGNED_URL_SECRET]", cleaned)
+    cleaned = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, cleaned)
     return _RE_ENV_SECRET.sub(r"\1[REDACTED:ENV_SECRET]", cleaned)
 
 
