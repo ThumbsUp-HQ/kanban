@@ -16,16 +16,18 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.responses import JSONResponse
 
 from database.session import RLSContext
 from kanban.achievements.evaluator import evaluate_profile_completion
-from kanban.api.deps import PrincipalContext, get_principal
+from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException
+from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
 from kanban.attachments.raster import sanitize_and_reencode_avatar
 from kanban.attachments.sniff import sniff_media_type
 from kanban.attachments.storage import LocalFilesystemBlobStore
@@ -53,6 +55,9 @@ router = APIRouter(tags=["user-settings"])
 
 MAX_AVATAR_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB exact
 MAX_DISPLAY_NAME_LENGTH: Final[int] = 120
+MAX_PROJECT_ORDER_KEYS: Final[int] = 500
+MAX_PROJECT_ORDER_INPUT_KEYS: Final[int] = 2000
+_PROJECT_KEY_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
 AAL2_REQUIRED_LEVEL: Final[int] = 2
 ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
 USER_MIN_PASSWORD_LENGTH: Final[int] = 12
@@ -1411,3 +1416,80 @@ async def update_user_preferences(  # noqa: C901
         pinned_achievement_ids=updated_pinned_ids,
         focus_mute_until=_format_focus_mute_until(updated_focus_mute_dt),
     )
+
+
+class ProjectOrderPutRequest(BaseModel):
+    """Payload for PUT /api/v1/users/me/project-order (KAN-623)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_keys: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_PROJECT_ORDER_INPUT_KEYS,
+        description=(
+            "Ordered list of project identifier keys "
+            "(validated against IDENTIFIER_PATTERN, deduplicated preserving order, capped at 500)"
+        ),
+    )
+
+    @field_validator("project_keys")
+    @classmethod
+    def _validate_and_normalize_project_keys(cls, value: list[str]) -> list[str]:
+        """Validate every key against IDENTIFIER_PATTERN, dedupe preserving order, cap at 500."""
+        seen: set[str] = set()
+        normalized: list[str] = []
+        for raw_key in value:
+            if not _PROJECT_KEY_RE.fullmatch(raw_key):
+                msg = f"Invalid project identifier: {raw_key!r}"
+                raise ValueError(msg)
+            if raw_key not in seen:
+                seen.add(raw_key)
+                normalized.append(raw_key)
+        return normalized[:MAX_PROJECT_ORDER_KEYS]
+
+
+class ProjectOrderResponse(BaseModel):
+    """Response for PUT /api/v1/users/me/project-order (KAN-623)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_keys: list[str] = Field(
+        default_factory=list,
+        description="Normalized ordered project identifier keys persisted for the caller",
+    )
+
+
+@router.put(
+    "/users/me/project-order",
+    response_model=ProjectOrderResponse,
+    summary="Update Current User Project Order",
+    description=(
+        "Persist per-user project display order in user_preferences.project_order_json "
+        "under FORCE RLS (available to any authenticated workspace user at standard AAL1)."
+    ),
+)
+async def put_user_project_order(
+    body: ProjectOrderPutRequest,
+    principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> ProjectOrderResponse:
+    """Upsert (caller.principal_id, caller.workspace_id) project_order_json and return list."""
+    normalized_keys = body.project_keys
+    await session.execute(
+        text(
+            "INSERT INTO public.user_preferences ("
+            "  principal_id, workspace_id, project_order_json, updated_at"
+            ") VALUES ("
+            "  :p_id, :ws_id, CAST(:order_json AS jsonb), clock_timestamp()"
+            ") ON CONFLICT (principal_id) DO UPDATE SET "
+            "  project_order_json = EXCLUDED.project_order_json, "
+            "  updated_at = clock_timestamp()"
+        ),
+        {
+            "p_id": principal.principal_id,
+            "ws_id": principal.workspace_id,
+            "order_json": json.dumps(normalized_keys),
+        },
+    )
+    await session.commit()
+    return ProjectOrderResponse(project_keys=normalized_keys)

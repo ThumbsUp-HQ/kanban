@@ -22,7 +22,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy import BigInteger, and_, delete, func, literal, or_, select, text, true, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from database.models import (
@@ -31,6 +31,7 @@ from database.models import (
     ObjectRecord,
     Project,
     ProjectModuleDefault,
+    UserPreference,
     Workspace,
     WorkspaceSettings,
 )
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.selectable import CTE
 
     from kanban.api.deps import PrincipalContext
     from kanban.api.v1.schemas.features import WorkspaceFeatures
@@ -79,6 +81,30 @@ if TYPE_CHECKING:
 MAX_DESCRIPTION_BYTES: Final[int] = 524288
 _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
 _UNIQUE_VIOLATION: Final[str] = "23505"
+_UNRANKED_PROJECT_RANK: Final[int] = 9223372036854775807
+
+
+def _user_project_order_cte(caller: PrincipalContext) -> CTE:
+    """Build a per-caller CTE mapping project_key -> 1-based sort_rank from user_preferences."""
+    order_elems = (
+        func.jsonb_array_elements_text(UserPreference.project_order_json)
+        .table_valued("value", with_ordinality="ordinality")
+        .lateral("pref_order")
+    )
+    return (
+        select(
+            order_elems.c.value.label("project_key"),
+            func.min(order_elems.c.ordinality).label("sort_rank"),
+        )
+        .select_from(UserPreference)
+        .join(order_elems, true())
+        .where(
+            UserPreference.principal_id == caller.principal_id,
+            UserPreference.workspace_id == caller.workspace_id,
+        )
+        .group_by(order_elems.c.value)
+        .cte("user_project_order")
+    )
 
 
 def _sha256_hex(value: str) -> str:
@@ -375,12 +401,37 @@ async def create_project(
 async def list_projects(
     session: AsyncSession, caller: PrincipalContext, *, cursor: str | None, limit: int
 ) -> ProjectList:
-    """List RLS-visible projects in identifier order using keyset pagination."""
-    stmt = select(Project).where(Project.workspace_id == caller.workspace_id)
+    """List RLS-visible projects in caller's preferred order using keyset pagination."""
+    order_cte = _user_project_order_cte(caller)
+    unranked_lit = literal(_UNRANKED_PROJECT_RANK, BigInteger)
+    effective_rank = func.coalesce(order_cte.c.sort_rank, unranked_lit)
+    stmt = (
+        select(Project)
+        .outerjoin(order_cte, order_cte.c.project_key == Project.identifier)
+        .where(Project.workspace_id == caller.workspace_id)
+    )
     if cursor is not None:
-        stmt = stmt.where(Project.identifier > decode_cursor(cursor))
+        cursor_id = decode_cursor(cursor)
+        cursor_rank = func.coalesce(
+            select(order_cte.c.sort_rank)
+            .where(order_cte.c.project_key == cursor_id)
+            .scalar_subquery(),
+            unranked_lit,
+        )
+        stmt = stmt.where(
+            tuple_(effective_rank, Project.identifier) > tuple_(cursor_rank, literal(cursor_id))
+        )
     rows: Sequence[Project] = (
-        (await session.execute(stmt.order_by(Project.identifier).limit(limit + 1))).scalars().all()
+        (
+            await session.execute(
+                stmt.order_by(
+                    order_cte.c.sort_rank.asc().nulls_last(),
+                    Project.identifier.asc(),
+                ).limit(limit + 1)
+            )
+        )
+        .scalars()
+        .all()
     )
     page = list(rows[:limit])
     workspace = (
@@ -419,6 +470,7 @@ async def autocomplete_projects(
     )
     can_admin_scope = token_allows_admin and boundary_allows_admin
 
+    order_cte = _user_project_order_cte(caller)
     total_count_col = func.count().over().label("total_count")
     is_project_admin_col = func.coalesce(
         func.app_has_object_capability(Project.id, int(Capability.ADMIN)),
@@ -445,6 +497,7 @@ async def autocomplete_projects(
                 ObjectRecord.object_type == ObjectKind.PROJECT,
             ),
         )
+        .outerjoin(order_cte, order_cte.c.project_key == Project.identifier)
         .where(
             Project.workspace_id == caller.workspace_id,
             ObjectRecord.deleted_at.is_(None),
@@ -465,9 +518,12 @@ async def autocomplete_projects(
             )
         )
 
-    stmt = stmt.order_by(Project.name.asc(), Project.identifier.asc(), Project.id.asc()).limit(
-        limit
-    )
+    stmt = stmt.order_by(
+        order_cte.c.sort_rank.asc().nulls_last(),
+        Project.name.asc(),
+        Project.identifier.asc(),
+        Project.id.asc(),
+    ).limit(limit)
 
     rows = (await session.execute(stmt)).all()
     if not rows:

@@ -619,7 +619,8 @@ describe('routesDeepCoverage', () => {
       await waitFor(() => {
         expect(screen.getByText(/Core Kanban/)).toBeDefined();
       });
-      expect(screen.getByText('Custom Fields')).toBeDefined();
+      expect(screen.getByText('Settings')).toBeDefined();
+      expect(screen.queryByText('Custom Fields')).toBeNull();
       u2();
     });
 

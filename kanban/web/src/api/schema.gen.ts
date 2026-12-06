@@ -4810,6 +4810,114 @@ export interface paths {
         patch: operations["patch_priority_api_v1_projects__project_ref__priorities__priority_id__patch"];
         trace?: never;
     };
+    "/api/v1/projects/{project_ref}/public-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List project public share presets
+         * @description List public share presets (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN at AAL1).
+         */
+        get: operations["list_public_shares_api_v1_projects__project_ref__public_shares_get"];
+        put?: never;
+        /**
+         * Create a public project share preset
+         * @description Create a hardened public share link (WORKSPACE_ADMIN or SERVER_ADMIN + AAL2 required).
+         */
+        post: operations["create_public_share_api_v1_projects__project_ref__public_shares_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_ref}/public-shares/revoke-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke all active public shares on a project
+         * @description Permanently revoke every active public share on a project (PROJECT_ADMIN+ at AAL1).
+         */
+        post: operations["revoke_all_public_shares_api_v1_projects__project_ref__public_shares_revoke_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_ref}/public-shares/{share_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a project public share preset
+         * @description Retrieve one public share preset (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN).
+         */
+        get: operations["get_public_share_api_v1_projects__project_ref__public_shares__share_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update an active project public share preset
+         * @description Update an active public share preset (WORKSPACE_ADMIN or SERVER_ADMIN + AAL2 required).
+         */
+        patch: operations["update_public_share_api_v1_projects__project_ref__public_shares__share_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_ref}/public-shares/{share_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Permanently revoke a project public share
+         * @description Permanently revoke a public share preset (PROJECT_ADMIN+ at AAL1).
+         */
+        post: operations["revoke_public_share_api_v1_projects__project_ref__public_shares__share_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_ref}/public-shares/{share_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the bearer token on an active public share
+         * @description Rotate token on an active public share (WORKSPACE_ADMIN or SERVER_ADMIN + AAL2 required).
+         */
+        post: operations["rotate_public_share_api_v1_projects__project_ref__public_shares__share_id__rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_ref}/reports/generate": {
         parameters: {
             query?: never;
@@ -5208,6 +5316,266 @@ export interface paths {
          *     Does not overwrite existing hooks. Requires PROJECT_ADMIN or WORKFLOW_EDIT and AAL2.
          */
         post: operations["sync_default_workflow_hooks_api_v1_projects__project__workflow_hooks_sync_defaults_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get public project share bootstrap manifest
+         * @description Return unauthenticated bootstrap manifest intersected with live project feature toggles.
+         */
+        get: operations["get_public_share_manifest_api_v1_public_shares__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compute flow analytics on a public shared project
+         * @description Compute allowlisted flow telemetry (returns 404 if analytics view is disabled).
+         */
+        get: operations["get_public_share_analytics_api_v1_public_shares__token__analytics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve an active project attachment via public share
+         * @description Serve active project attachment with strict sandbox CSP when show_attachments=True.
+         */
+        get: operations["get_public_share_attachment_api_v1_public_shares__token__attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List cycles on a public shared project
+         * @description List allowlisted project cycles (returns 404 if cycles view is disabled).
+         */
+        get: operations["list_public_share_cycles_api_v1_public_shares__token__cycles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List docs and pages on a public shared project
+         * @description List allowlisted project docs (returns 404 if project_docs view is disabled).
+         */
+        get: operations["list_public_share_docs_api_v1_public_shares__token__docs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve shared project icon image bytes
+         * @description Serve sanitized project icon bytes under public share containment.
+         */
+        get: operations["get_public_share_icon_api_v1_public_shares__token__icon_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List public shared project issues
+         * @description List allowlisted active issues under FORCE RLS containment.
+         */
+        get: operations["list_public_share_issues_api_v1_public_shares__token__issues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/issues/{issue_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one public shared project issue
+         * @description Retrieve one allowlisted issue by key under FORCE RLS containment.
+         */
+        get: operations["get_public_share_issue_api_v1_public_shares__token__issues__issue_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/issues/{issue_key}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List comments on a public shared issue
+         * @description List allowlisted comments (returns 404 if show_comments=False).
+         */
+        get: operations["list_public_share_issue_comments_api_v1_public_shares__token__issues__issue_key__comments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/issues/{issue_key}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List allowlisted history events on a public shared issue
+         * @description List positive-allowlisted scrubbed issue history (returns 404 if show_history=False).
+         */
+        get: operations["list_public_share_issue_history_api_v1_public_shares__token__issues__issue_key__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List modules on a public shared project
+         * @description List allowlisted project modules (returns 404 if modules view is disabled).
+         */
+        get: operations["list_public_share_modules_api_v1_public_shares__token__modules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/stickies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List stickies on a public shared project
+         * @description List allowlisted project stickies (returns 404 if project_stickies view is disabled).
+         */
+        get: operations["list_public_share_stickies_api_v1_public_shares__token__stickies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{token}/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List non-private saved views on a public shared project
+         * @description List allowlisted non-private saved views (returns 404 if saved_views is disabled).
+         */
+        get: operations["list_public_share_views_api_v1_public_shares__token__views_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5754,6 +6122,26 @@ export interface paths {
          * @description Update per-user preferences including agent onboarding and Meatloaf achievement settings under FORCE RLS.
          */
         patch: operations["update_user_preferences_api_v1_users_me_preferences_patch"];
+        trace?: never;
+    };
+    "/api/v1/users/me/project-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Current User Project Order
+         * @description Persist per-user project display order in user_preferences.project_order_json under FORCE RLS (available to any authenticated workspace user at standard AAL1).
+         */
+        put: operations["put_user_project_order_api_v1_users_me_project_order_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/users/{principal_id}/avatar": {
@@ -14288,6 +14676,28 @@ export interface components {
             role: string;
         };
         /**
+         * ProjectOrderPutRequest
+         * @description Payload for PUT /api/v1/users/me/project-order (KAN-623).
+         */
+        ProjectOrderPutRequest: {
+            /**
+             * Project Keys
+             * @description Ordered list of project identifier keys (validated against IDENTIFIER_PATTERN, deduplicated preserving order, capped at 500)
+             */
+            project_keys?: string[];
+        };
+        /**
+         * ProjectOrderResponse
+         * @description Response for PUT /api/v1/users/me/project-order (KAN-623).
+         */
+        ProjectOrderResponse: {
+            /**
+             * Project Keys
+             * @description Normalized ordered project identifier keys persisted for the caller
+             */
+            project_keys?: string[];
+        };
+        /**
          * ProjectPatch
          * @description Body of ``PATCH /api/v1/projects/{project_ref}`` (omitted keys are unchanged).
          */
@@ -14822,6 +15232,765 @@ export interface components {
              * @enum {string}
              */
             type: "USER" | "GROUP" | "AGENT";
+        };
+        /**
+         * PublicShareAdminListResponse
+         * @description List response for project public shares returned to authorized admins.
+         */
+        PublicShareAdminListResponse: {
+            /** Active Count */
+            active_count: number;
+            /** Items */
+            items: components["schemas"]["PublicShareAdminResponse"][];
+            /**
+             * Max Active Shares
+             * @default 25
+             */
+            max_active_shares: number;
+        };
+        /**
+         * PublicShareAdminResponse
+         * @description Administrative representation of a project public share preset.
+         */
+        PublicShareAdminResponse: {
+            /**
+             * Acknowledged At
+             * Format: date-time
+             */
+            acknowledged_at: string;
+            /**
+             * Acknowledged By Id
+             * Format: uuid
+             */
+            acknowledged_by_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By Id
+             * Format: uuid
+             */
+            created_by_id: string;
+            /**
+             * Default View
+             * @enum {string}
+             */
+            default_view: "list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views";
+            /** Description */
+            description?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Revoked */
+            is_revoked: boolean;
+            metadata_policy: components["schemas"]["PublicShareMetadataPolicy"];
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Revoked By Id */
+            revoked_by_id?: string | null;
+            /**
+             * Share Path
+             * @description Relative public share path (populated ONLY for active shares).
+             */
+            share_path?: string | null;
+            /**
+             * Share Url
+             * @description Unsealed public share URL (populated ONLY for active shares).
+             */
+            share_url?: string | null;
+            /** Shared Views */
+            shared_views: ("list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views")[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PublicShareAgingWipIssue
+         * @description Allowlisted aging WIP item without internal issue UUID.
+         */
+        PublicShareAgingWipIssue: {
+            /** Age In Current State Hours */
+            age_in_current_state_hours: number;
+            /** First Started At */
+            first_started_at: string;
+            /** Issue Key */
+            issue_key: string;
+            /** State Color Hex */
+            state_color_hex: string;
+            /** State Entered At */
+            state_entered_at: string;
+            /** State Name */
+            state_name: string;
+            /** Title */
+            title: string;
+            /** Total Wip Hours */
+            total_wip_hours: number;
+        };
+        /**
+         * PublicShareAgingWipMetrics
+         * @description Allowlisted aging WIP metrics.
+         */
+        PublicShareAgingWipMetrics: {
+            /** Active Issues */
+            active_issues: components["schemas"]["PublicShareAgingWipIssue"][];
+            /** Column Thresholds */
+            column_thresholds: {
+                [key: string]: components["schemas"]["ColumnAgingThresholds"];
+            };
+            /** Total Active Wip */
+            total_active_wip: number;
+        };
+        /**
+         * PublicShareAnalyticsResponse
+         * @description Allowlisted flow telemetry response for public analytics view.
+         */
+        PublicShareAnalyticsResponse: {
+            aging_wip: components["schemas"]["PublicShareAgingWipMetrics"];
+            cfd: components["schemas"]["CfdSeries"];
+            cycle_lead_time: components["schemas"]["PublicShareCycleLeadMetrics"];
+            monte_carlo: components["schemas"]["MonteCarloForecast"];
+            /** Project Key */
+            project_key: string;
+            /** Window Days */
+            window_days: number;
+        };
+        /**
+         * PublicShareAssignee
+         * @description Allowlisted assignee summary without principal UUIDs, emails, or OAuth subjects.
+         */
+        PublicShareAssignee: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "member" | "external";
+        };
+        /**
+         * PublicShareComment
+         * @description Allowlisted public issue comment.
+         */
+        PublicShareComment: {
+            /** Author Display Name */
+            author_display_name: string;
+            /** Body Markdown */
+            body_markdown: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Edited At */
+            edited_at?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Parent Comment Id */
+            parent_comment_id?: string | null;
+            /** Reactions */
+            reactions?: components["schemas"]["PublicShareReactionCount"][];
+        };
+        /**
+         * PublicShareCommentListResponse
+         * @description List of allowlisted comments for a public shared issue.
+         */
+        PublicShareCommentListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareComment"][];
+        };
+        /**
+         * PublicShareCreateRequest
+         * @description Workspace-Admin AAL2 payload to create a new public project share preset.
+         */
+        PublicShareCreateRequest: {
+            /**
+             * Acknowledged Public Exposure
+             * @description Explicit administrator acknowledgement of unauthenticated public access.
+             * @constant
+             */
+            acknowledged_public_exposure: true;
+            /**
+             * Default View
+             * @description Initial landing view; must be included in shared_views.
+             * @enum {string}
+             */
+            default_view: "list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views";
+            /**
+             * Description
+             * @description Optional internal admin note (never exposed on public endpoints).
+             */
+            description?: string | null;
+            /** @description Metadata disclosure policy toggles. */
+            metadata_policy?: components["schemas"]["PublicShareMetadataPolicy"];
+            /**
+             * Name
+             * @description Unique active share preset label (1-80 chars).
+             */
+            name: string;
+            /**
+             * Shared Views
+             * @description Non-empty list of project views enabled for this share preset.
+             */
+            shared_views: ("list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views")[];
+        };
+        /**
+         * PublicShareCustomFieldValue
+         * @description Static editable custom field value exposed when show_fields=True.
+         */
+        PublicShareCustomFieldValue: {
+            /** Name */
+            name: string;
+            /** Output Format */
+            output_format: string;
+            /** Slug */
+            slug: string;
+            /** Value */
+            value: unknown;
+        };
+        /**
+         * PublicShareCycle
+         * @description Allowlisted cycle summary for public share view.
+         */
+        PublicShareCycle: {
+            /**
+             * Completed Count
+             * @default 0
+             */
+            completed_count: number;
+            /** End Date */
+            end_date?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Issue Count
+             * @default 0
+             */
+            issue_count: number;
+            /** Name */
+            name: string;
+            /** Start Date */
+            start_date?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
+         * PublicShareCycleLeadMetrics
+         * @description Allowlisted cycle/lead time metrics.
+         */
+        PublicShareCycleLeadMetrics: {
+            cycle_time_percentiles: components["schemas"]["PercentileValues"];
+            lead_time_percentiles: components["schemas"]["PercentileValues"];
+            /** Points */
+            points: components["schemas"]["PublicShareCycleLeadPoint"][];
+            /** Total Completed In Window */
+            total_completed_in_window: number;
+        };
+        /**
+         * PublicShareCycleLeadPoint
+         * @description Allowlisted cycle/lead time scatterplot point without internal UUIDs.
+         */
+        PublicShareCycleLeadPoint: {
+            /** Completed At */
+            completed_at: string;
+            /** Cycle Time Days */
+            cycle_time_days: number;
+            /** Issue Key */
+            issue_key: string;
+            /** Lead Time Days */
+            lead_time_days: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * PublicShareCycleListResponse
+         * @description List of allowlisted project cycles.
+         */
+        PublicShareCycleListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareCycle"][];
+        };
+        /**
+         * PublicShareDoc
+         * @description Allowlisted project document with its non-deleted pages.
+         */
+        PublicShareDoc: {
+            /** Body Markdown */
+            body_markdown: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Pages */
+            pages?: components["schemas"]["PublicSharePage"][];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PublicShareDocListResponse
+         * @description List of allowlisted project docs.
+         */
+        PublicShareDocListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareDoc"][];
+        };
+        /**
+         * PublicShareHistoryItem
+         * @description Allowlisted, scrubbed issue history event.
+         */
+        PublicShareHistoryItem: {
+            /** Actor Display Name */
+            actor_display_name: string;
+            /** Event Type */
+            event_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Summary Fields */
+            summary_fields?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * PublicShareHistoryListResponse
+         * @description List of allowlisted history events for a public shared issue.
+         */
+        PublicShareHistoryListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareHistoryItem"][];
+        };
+        /**
+         * PublicShareIssueListResponse
+         * @description Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues.
+         */
+        PublicShareIssueListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareIssueSummary"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * PublicShareIssueSummary
+         * @description Allowlisted issue representation for public list/board/table/calendar/timeline views.
+         */
+        PublicShareIssueSummary: {
+            /** Assignees */
+            assignees?: components["schemas"]["PublicShareAssignee"][];
+            /** Board Rank */
+            board_rank: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Custom Fields */
+            custom_fields?: components["schemas"]["PublicShareCustomFieldValue"][];
+            /** Cycle Id */
+            cycle_id?: string | null;
+            /** Cycle Name */
+            cycle_name?: string | null;
+            /** Description Markdown */
+            description_markdown?: string | null;
+            /** Due Date */
+            due_date?: string | null;
+            /** Key */
+            key: string;
+            /** Labels */
+            labels?: components["schemas"]["PublicShareLabel"][];
+            /** Module Ids */
+            module_ids?: string[];
+            /** Module Names */
+            module_names?: string[];
+            /** Parent Issue Key */
+            parent_issue_key?: string | null;
+            priority: components["schemas"]["PublicSharePriority"];
+            /** Sequence Id */
+            sequence_id: number;
+            /** Start Date */
+            start_date?: string | null;
+            state: components["schemas"]["PublicShareWorkflowState"];
+            /** Summary */
+            summary: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PublicShareLabel
+         * @description Allowlisted label metadata exposed on a public share.
+         */
+        PublicShareLabel: {
+            /** Color Hex */
+            color_hex: string;
+            /** Exclusive Group */
+            exclusive_group?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * PublicShareManifestResponse
+         * @description Bootstrap manifest returned by GET /api/v1/public/shares/{token}.
+         */
+        PublicShareManifestResponse: {
+            /**
+             * Default View
+             * @enum {string}
+             */
+            default_view: "list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views";
+            metadata_policy: components["schemas"]["PublicShareMetadataPolicy"];
+            project: components["schemas"]["PublicShareProjectMeta"];
+            /** Share Name */
+            share_name: string;
+            /** Shared Views */
+            shared_views: ("list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views")[];
+        };
+        /**
+         * PublicShareMetadataPolicy
+         * @description Granular metadata disclosure toggles for a public project share link.
+         */
+        PublicShareMetadataPolicy: {
+            /**
+             * Show Assignees
+             * @description Expose display names of assignees and actors (never emails or UUIDs).
+             * @default false
+             */
+            show_assignees: boolean;
+            /**
+             * Show Attachments
+             * @description Allow serving active project attachments and retain inline attachment URIs.
+             * @default false
+             */
+            show_attachments: boolean;
+            /**
+             * Show Comments
+             * @description Expose read-only issue comments endpoint.
+             * @default false
+             */
+            show_comments: boolean;
+            /**
+             * Show Descriptions
+             * @description Expose canonical Markdown descriptions on project, issues, and modules.
+             * @default true
+             */
+            show_descriptions: boolean;
+            /**
+             * Show Fields
+             * @description Expose static editable custom field values (never scripted fields).
+             * @default true
+             */
+            show_fields: boolean;
+            /**
+             * Show History
+             * @description Expose allowlisted issue history events (never gates or system events).
+             * @default false
+             */
+            show_history: boolean;
+            /**
+             * Show Reactions
+             * @description Expose aggregate emoji reaction counts on comments (requires show_comments).
+             * @default false
+             */
+            show_reactions: boolean;
+        };
+        /**
+         * PublicShareMetadataPolicyPatch
+         * @description Partial update payload for public share metadata disclosure toggles.
+         */
+        PublicShareMetadataPolicyPatch: {
+            /** Show Assignees */
+            show_assignees?: boolean | null;
+            /** Show Attachments */
+            show_attachments?: boolean | null;
+            /** Show Comments */
+            show_comments?: boolean | null;
+            /** Show Descriptions */
+            show_descriptions?: boolean | null;
+            /** Show Fields */
+            show_fields?: boolean | null;
+            /** Show History */
+            show_history?: boolean | null;
+            /** Show Reactions */
+            show_reactions?: boolean | null;
+        };
+        /**
+         * PublicShareModule
+         * @description Allowlisted module summary for public share view.
+         */
+        PublicShareModule: {
+            /**
+             * Completed Count
+             * @default 0
+             */
+            completed_count: number;
+            /** Description Markdown */
+            description_markdown?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Issue Count
+             * @default 0
+             */
+            issue_count: number;
+            /** Lead Display Name */
+            lead_display_name?: string | null;
+            /** Name */
+            name: string;
+            /** Start Date */
+            start_date?: string | null;
+            /** Status */
+            status: string;
+            /** Target Date */
+            target_date?: string | null;
+        };
+        /**
+         * PublicShareModuleListResponse
+         * @description List of allowlisted project modules.
+         */
+        PublicShareModuleListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareModule"][];
+        };
+        /**
+         * PublicSharePage
+         * @description Allowlisted page inside a public project doc.
+         */
+        PublicSharePage: {
+            /** Body Markdown */
+            body_markdown: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Parent Page Id */
+            parent_page_id?: string | null;
+            /** Sort Rank */
+            sort_rank: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PublicSharePriority
+         * @description Allowlisted priority metadata exposed on a public share.
+         */
+        PublicSharePriority: {
+            /** Color Hex */
+            color_hex: string;
+            /** Emoji */
+            emoji?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Label */
+            label: string;
+            /** Slug */
+            slug: string;
+            /** Sort Order */
+            sort_order: number;
+        };
+        /**
+         * PublicShareProjectMeta
+         * @description Allowlisted project metadata exposed in the public bootstrap manifest.
+         */
+        PublicShareProjectMeta: {
+            /** Description Markdown */
+            description_markdown?: string | null;
+            /** Icon Emoji */
+            icon_emoji?: string | null;
+            /**
+             * Icon Type
+             * @enum {string}
+             */
+            icon_type: "letters" | "emoji" | "image";
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Identifier */
+            identifier: string;
+            /** Labels */
+            labels: components["schemas"]["PublicShareLabel"][];
+            /** Name */
+            name: string;
+            /** Priorities */
+            priorities: components["schemas"]["PublicSharePriority"][];
+            /** Workflow States */
+            workflow_states: components["schemas"]["PublicShareWorkflowState"][];
+        };
+        /**
+         * PublicShareReactionCount
+         * @description Aggregated reaction count without disclosing individual reacting principals.
+         */
+        PublicShareReactionCount: {
+            /** Count */
+            count: number;
+            /** Emoji */
+            emoji: string;
+        };
+        /**
+         * PublicShareRevokeAllResponse
+         * @description Summary returned after bulk revoking active public shares on a project.
+         */
+        PublicShareRevokeAllResponse: {
+            /** Revoked Count */
+            revoked_count: number;
+        };
+        /**
+         * PublicShareSavedView
+         * @description Allowlisted non-private saved view definition.
+         */
+        PublicShareSavedView: {
+            /** Display Props */
+            display_props?: {
+                [key: string]: unknown;
+            };
+            /** Filters */
+            filters?: {
+                [key: string]: unknown;
+            };
+            /** Group By */
+            group_by?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Layout */
+            layout: string;
+            /** Name */
+            name: string;
+            /** Sort Rank */
+            sort_rank: string;
+            /** Sub Group By */
+            sub_group_by?: string | null;
+            /** Summary Markdown */
+            summary_markdown?: string | null;
+        };
+        /**
+         * PublicShareSavedViewListResponse
+         * @description List of allowlisted project saved views.
+         */
+        PublicShareSavedViewListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareSavedView"][];
+        };
+        /**
+         * PublicShareSticky
+         * @description Allowlisted project sticky note.
+         */
+        PublicShareSticky: {
+            /** Body Markdown */
+            body_markdown: string;
+            /** Color Token */
+            color_token: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sort Rank */
+            sort_rank: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PublicShareStickyListResponse
+         * @description List of allowlisted project stickies.
+         */
+        PublicShareStickyListResponse: {
+            /** Items */
+            items: components["schemas"]["PublicShareSticky"][];
+        };
+        /**
+         * PublicShareUpdateRequest
+         * @description Workspace-Admin AAL2 payload to update an active public project share preset.
+         */
+        PublicShareUpdateRequest: {
+            /** Default View */
+            default_view?: ("list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views") | null;
+            /** Description */
+            description?: string | null;
+            metadata_policy?: components["schemas"]["PublicShareMetadataPolicyPatch"] | null;
+            /** Name */
+            name?: string | null;
+            /** Shared Views */
+            shared_views?: ("list" | "board" | "table" | "calendar" | "timeline" | "cycles" | "modules" | "project_docs" | "project_stickies" | "analytics" | "saved_views")[] | null;
+        };
+        /**
+         * PublicShareWorkflowState
+         * @description Allowlisted workflow state metadata exposed on a public share.
+         */
+        PublicShareWorkflowState: {
+            /** Color Hex */
+            color_hex: string;
+            /** Emoji */
+            emoji?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /** Sort Order */
+            sort_order: number;
+            /** State Group */
+            state_group: string;
         };
         /**
          * PutIssueWorkpadRequest
@@ -30783,6 +31952,301 @@ export interface operations {
             };
         };
     };
+    list_public_shares_api_v1_projects__project_ref__public_shares_get: {
+        parameters: {
+            query?: {
+                /** @description Include permanently revoked shares */
+                include_revoked?: boolean;
+            };
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAdminListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_public_share_api_v1_projects__project_ref__public_shares_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicShareCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAdminResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_all_public_shares_api_v1_projects__project_ref__public_shares_revoke_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareRevokeAllResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_share_api_v1_projects__project_ref__public_shares__share_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAdminResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_public_share_api_v1_projects__project_ref__public_shares__share_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicShareUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAdminResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_public_share_api_v1_projects__project_ref__public_shares__share_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAdminResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_public_share_api_v1_projects__project_ref__public_shares__share_id__rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAdminResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     generate_project_report_api_v1_projects__project_ref__reports_generate_post: {
         parameters: {
             query?: never;
@@ -31951,6 +33415,552 @@ export interface operations {
             };
         };
     };
+    get_public_share_manifest_api_v1_public_shares__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareManifestResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_share_analytics_api_v1_public_shares__token__analytics_get: {
+        parameters: {
+            query?: {
+                window_days?: number;
+                horizon_days?: number;
+                target_items?: number;
+                trials?: number;
+                seed?: number | null;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareAnalyticsResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_share_attachment_api_v1_public_shares__token__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too Many Requests - rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    list_public_share_cycles_api_v1_public_shares__token__cycles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareCycleListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_docs_api_v1_public_shares__token__docs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareDocListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_share_icon_api_v1_public_shares__token__icon_get: {
+        parameters: {
+            query?: {
+                v?: string | null;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_issues_api_v1_public_shares__token__issues_get: {
+        parameters: {
+            query?: {
+                state_id?: string | null;
+                cycle_id?: string | null;
+                module_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareIssueListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_share_issue_api_v1_public_shares__token__issues__issue_key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                issue_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareIssueSummary"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_issue_comments_api_v1_public_shares__token__issues__issue_key__comments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                issue_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareCommentListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_issue_history_api_v1_public_shares__token__issues__issue_key__history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                issue_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareHistoryListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_modules_api_v1_public_shares__token__modules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareModuleListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_stickies_api_v1_public_shares__token__stickies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareStickyListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_share_views_api_v1_public_shares__token__views_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareSavedViewListResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_repo_binding_api_v1_repo_bindings__binding_id__delete: {
         parameters: {
             query?: never;
@@ -33064,6 +35074,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserPreferencesResponse"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_user_project_order_api_v1_users_me_project_order_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectOrderPutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOrderResponse"];
                 };
             };
             /** @description Unauthorized - authentication required */

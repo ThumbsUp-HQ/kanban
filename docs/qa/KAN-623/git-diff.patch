@@ -1,0 +1,2501 @@
+diff --git a/README.md b/README.md
+index d6b17741..caa63d1b 100644
+--- a/README.md
++++ b/README.md
+@@ -194,8 +194,8 @@ flowchart LR
+ 
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+-| **`database/`** | 98 SQLAlchemy 2.0 models, 99 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+-| **`kanban/`** | FastAPI app (`327` paths, `434` operations, `454` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
++| **`database/`** | 98 SQLAlchemy 2.0 models, 100 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`kanban/`** | FastAPI app (`328` paths, `435` operations, `456` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
+ 
+diff --git a/database/migrations/sql/p6_37_user_project_order.down.sql b/database/migrations/sql/p6_37_user_project_order.down.sql
+new file mode 100644
+index 00000000..2ffba424
+--- /dev/null
++++ b/database/migrations/sql/p6_37_user_project_order.down.sql
+@@ -0,0 +1,9 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Migration p6_37_user_project_order (DOWN)
++
++ALTER TABLE public.user_preferences
++    DROP CONSTRAINT IF EXISTS user_preferences_project_order_json_check;
++
++ALTER TABLE public.user_preferences
++    DROP COLUMN IF EXISTS project_order_json;
+diff --git a/database/migrations/sql/p6_37_user_project_order.up.sql b/database/migrations/sql/p6_37_user_project_order.up.sql
+new file mode 100644
+index 00000000..b428edfd
+--- /dev/null
++++ b/database/migrations/sql/p6_37_user_project_order.up.sql
+@@ -0,0 +1,23 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Migration p6_37_user_project_order (UP)
++-- Add per-user project_order_json column and CHECK constraint to public.user_preferences (KAN-623).
++
++ALTER TABLE public.user_preferences
++    ADD COLUMN IF NOT EXISTS project_order_json JSONB NOT NULL DEFAULT '[]'::jsonb;
++
++DO $$
++BEGIN
++    IF NOT EXISTS (
++        SELECT 1
++        FROM pg_constraint
++        WHERE conname = 'user_preferences_project_order_json_check'
++    ) THEN
++        ALTER TABLE public.user_preferences
++            ADD CONSTRAINT user_preferences_project_order_json_check
++            CHECK (
++                jsonb_typeof(project_order_json) = 'array'
++                AND jsonb_array_length(project_order_json) <= 500
++            );
++    END IF;
++END $$;
+diff --git a/database/migrations/versions/p6_37_user_project_order.py b/database/migrations/versions/p6_37_user_project_order.py
+new file mode 100644
+index 00000000..58305ba2
+--- /dev/null
++++ b/database/migrations/versions/p6_37_user_project_order.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add per-user project_order_json to user_preferences (KAN-623).
++
++Revision ID: p6_37_user_project_order
++Revises: p6_36_drop_workspace_settings_display_name
++Create Date: 2026-12-06 22:09:02.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_37_user_project_order"
++down_revision: str | None = "p6_36_drop_workspace_settings_display_name"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_37_user_project_order migration."""
++    execute_sql_file("p6_37_user_project_order.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_37_user_project_order migration."""
++    execute_sql_file("p6_37_user_project_order.down.sql")
+diff --git a/database/models/principals.py b/database/models/principals.py
+index 28a1228a..45431aaf 100644
+--- a/database/models/principals.py
++++ b/database/models/principals.py
+@@ -246,6 +246,9 @@ class UserPreference(Base):
+     pinned_achievement_ids: Mapped[list[str]] = mapped_column(
+         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+     )
++    project_order_json: Mapped[list[str]] = mapped_column(
++        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
++    )
+     achievement_focus_mute_until: Mapped[datetime | None] = mapped_column(
+         DateTime(timezone=True), nullable=True
+     )
+diff --git a/database/tests/migrations/test_p6_37_user_project_order_migration.py b/database/tests/migrations/test_p6_37_user_project_order_migration.py
+new file mode 100644
+index 00000000..ae79742d
+--- /dev/null
++++ b/database/tests/migrations/test_p6_37_user_project_order_migration.py
+@@ -0,0 +1,131 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and CHECK constraint tests for p6_37_user_project_order (KAN-623)."""
++
++from __future__ import annotations
++
++import json
++import uuid
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_37_user_project_order_migration_lifecycle() -> None:
++    """Verify p6_37_user_project_order adds column, enforces CHECK bounds, and reverts cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_37_user_project_order")
++        assert prev_rev == "p6_36_drop_workspace_settings_display_name"
++
++        # 1. Upgrade to previous revision and seed a user preference row
++        await harness.upgrade(prev_rev)
++
++        ws_id = uuid.uuid4()
++        uid = uuid.uuid4()
++        await harness.execute(
++            "INSERT INTO workspaces (id, slug, name) VALUES ($1, $2, 'Order WS')",
++            ws_id,
++            f"ws-{ws_id.hex[:10]}",
++        )
++        await harness.execute(
++            "SELECT register_object('user'::object_kind, $1, NULL, $2, 'User', $3, $3)",
++            ws_id,
++            f"usr-{uid.hex[:10]}",
++            uid,
++        )
++        await harness.execute(
++            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
++            "VALUES ($1, 'USER', $2, 'User', 'ACTIVE')",
++            uid,
++            ws_id,
++        )
++        await harness.execute(
++            "INSERT INTO users (id, object_type, principal_type, workspace_id, email) "
++            "VALUES ($1, 'user', 'USER', $2, $3)",
++            uid,
++            ws_id,
++            f"{uid.hex[:8]}@example.com",
++        )
++        await harness.execute(
++            "INSERT INTO public.user_preferences (principal_id, workspace_id) VALUES ($1, $2)",
++            uid,
++            ws_id,
++        )
++
++        # 2. Upgrade to p6_37_user_project_order
++        await harness.upgrade("p6_37_user_project_order")
++
++        # Default value is empty JSON array
++        raw_default = str(
++            await harness.fetchval(
++                "SELECT project_order_json::text FROM public.user_preferences "
++                "WHERE principal_id = $1",
++                uid,
++            )
++        )
++        assert json.loads(raw_default) == []
++
++        # Valid JSON array up to 500 items succeeds
++        valid_keys = [f"P{i:03d}" for i in range(500)]
++        await harness.execute(
++            "UPDATE public.user_preferences SET project_order_json = $1::jsonb "
++            "WHERE principal_id = $2",
++            json.dumps(valid_keys),
++            uid,
++        )
++        stored = json.loads(
++            str(
++                await harness.fetchval(
++                    "SELECT project_order_json::text FROM public.user_preferences "
++                    "WHERE principal_id = $1",
++                    uid,
++                )
++            )
++        )
++        assert len(stored) == 500
++        assert stored[0] == "P000"
++
++        # Non-array JSONB violates CHECK constraint
++        with pytest.raises(asyncpg.CheckViolationError):
++            await harness.execute(
++                "UPDATE public.user_preferences SET project_order_json = '{}'::jsonb "
++                "WHERE principal_id = $1",
++                uid,
++            )
++
++        # Array with 501 items violates CHECK constraint
++        too_many = [f"P{i:03d}" for i in range(501)]
++        with pytest.raises(asyncpg.CheckViolationError):
++            await harness.execute(
++                "UPDATE public.user_preferences SET project_order_json = $1::jsonb "
++                "WHERE principal_id = $2",
++                json.dumps(too_many),
++                uid,
++            )
++
++        # 3. Downgrade to previous revision removes column cleanly
++        await harness.downgrade(prev_rev)
++        col_exists = await harness.fetchval(
++            "SELECT EXISTS ("
++            "  SELECT 1 FROM information_schema.columns "
++            "  WHERE table_schema = 'public' "
++            "    AND table_name = 'user_preferences' "
++            "    AND column_name = 'project_order_json'"
++            ")"
++        )
++        assert col_exists is False
++
++        # 4. Upgrade back to head
++        await harness.upgrade("p6_37_user_project_order")
++        col_exists_after = await harness.fetchval(
++            "SELECT EXISTS ("
++            "  SELECT 1 FROM information_schema.columns "
++            "  WHERE table_schema = 'public' "
++            "    AND table_name = 'user_preferences' "
++            "    AND column_name = 'project_order_json'"
++            ")"
++        )
++        assert col_exists_after is True
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 6f3b8c31..a1ecb396 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -16,16 +16,18 @@ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
+ 
+ from fastapi import APIRouter, Depends, Response
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, field_validator
+ from sqlalchemy import text
+ from sqlalchemy.exc import SQLAlchemyError
++from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.responses import JSONResponse
+ 
+ from database.session import RLSContext
+ from kanban.achievements.evaluator import evaluate_profile_completion
+-from kanban.api.deps import PrincipalContext, get_principal
++from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException
++from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
+ from kanban.attachments.raster import sanitize_and_reencode_avatar
+ from kanban.attachments.sniff import sniff_media_type
+ from kanban.attachments.storage import LocalFilesystemBlobStore
+@@ -53,6 +55,9 @@ router = APIRouter(tags=["user-settings"])
+ 
+ MAX_AVATAR_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB exact
+ MAX_DISPLAY_NAME_LENGTH: Final[int] = 120
++MAX_PROJECT_ORDER_KEYS: Final[int] = 500
++MAX_PROJECT_ORDER_INPUT_KEYS: Final[int] = 2000
++_PROJECT_KEY_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
+ AAL2_REQUIRED_LEVEL: Final[int] = 2
+ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
+ USER_MIN_PASSWORD_LENGTH: Final[int] = 12
+@@ -1411,3 +1416,80 @@ async def update_user_preferences(  # noqa: C901
+         pinned_achievement_ids=updated_pinned_ids,
+         focus_mute_until=_format_focus_mute_until(updated_focus_mute_dt),
+     )
++
++
++class ProjectOrderPutRequest(BaseModel):
++    """Payload for PUT /api/v1/users/me/project-order (KAN-623)."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    project_keys: list[str] = Field(
++        default_factory=list,
++        max_length=MAX_PROJECT_ORDER_INPUT_KEYS,
++        description=(
++            "Ordered list of project identifier keys "
++            "(validated against IDENTIFIER_PATTERN, deduplicated preserving order, capped at 500)"
++        ),
++    )
++
++    @field_validator("project_keys")
++    @classmethod
++    def _validate_and_normalize_project_keys(cls, value: list[str]) -> list[str]:
++        """Validate every key against IDENTIFIER_PATTERN, dedupe preserving order, cap at 500."""
++        seen: set[str] = set()
++        normalized: list[str] = []
++        for raw_key in value:
++            if not _PROJECT_KEY_RE.fullmatch(raw_key):
++                msg = f"Invalid project identifier: {raw_key!r}"
++                raise ValueError(msg)
++            if raw_key not in seen:
++                seen.add(raw_key)
++                normalized.append(raw_key)
++        return normalized[:MAX_PROJECT_ORDER_KEYS]
++
++
++class ProjectOrderResponse(BaseModel):
++    """Response for PUT /api/v1/users/me/project-order (KAN-623)."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    project_keys: list[str] = Field(
++        default_factory=list,
++        description="Normalized ordered project identifier keys persisted for the caller",
++    )
++
++
++@router.put(
++    "/users/me/project-order",
++    response_model=ProjectOrderResponse,
++    summary="Update Current User Project Order",
++    description=(
++        "Persist per-user project display order in user_preferences.project_order_json "
++        "under FORCE RLS (available to any authenticated workspace user at standard AAL1)."
++    ),
++)
++async def put_user_project_order(
++    body: ProjectOrderPutRequest,
++    principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession, Depends(get_rls_session)],
++) -> ProjectOrderResponse:
++    """Upsert (caller.principal_id, caller.workspace_id) project_order_json and return list."""
++    normalized_keys = body.project_keys
++    await session.execute(
++        text(
++            "INSERT INTO public.user_preferences ("
++            "  principal_id, workspace_id, project_order_json, updated_at"
++            ") VALUES ("
++            "  :p_id, :ws_id, CAST(:order_json AS jsonb), clock_timestamp()"
++            ") ON CONFLICT (principal_id) DO UPDATE SET "
++            "  project_order_json = EXCLUDED.project_order_json, "
++            "  updated_at = clock_timestamp()"
++        ),
++        {
++            "p_id": principal.principal_id,
++            "ws_id": principal.workspace_id,
++            "order_json": json.dumps(normalized_keys),
++        },
++    )
++    await session.commit()
++    return ProjectOrderResponse(project_keys=normalized_keys)
+diff --git a/kanban/services/projects.py b/kanban/services/projects.py
+index 908bf5fe..fa60a1a7 100644
+--- a/kanban/services/projects.py
++++ b/kanban/services/projects.py
+@@ -22,7 +22,7 @@ import uuid
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Final
+ 
+-from sqlalchemy import and_, delete, func, or_, select, text
++from sqlalchemy import BigInteger, and_, delete, func, literal, or_, select, text, true, tuple_
+ from sqlalchemy.exc import IntegrityError
+ 
+ from database.models import (
+@@ -31,6 +31,7 @@ from database.models import (
+     ObjectRecord,
+     Project,
+     ProjectModuleDefault,
++    UserPreference,
+     Workspace,
+     WorkspaceSettings,
+ )
+@@ -71,6 +72,7 @@ if TYPE_CHECKING:
+     from collections.abc import Sequence
+ 
+     from sqlalchemy.ext.asyncio import AsyncSession
++    from sqlalchemy.sql.selectable import CTE
+ 
+     from kanban.api.deps import PrincipalContext
+     from kanban.api.v1.schemas.features import WorkspaceFeatures
+@@ -79,6 +81,30 @@ if TYPE_CHECKING:
+ MAX_DESCRIPTION_BYTES: Final[int] = 524288
+ _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
+ _UNIQUE_VIOLATION: Final[str] = "23505"
++_UNRANKED_PROJECT_RANK: Final[int] = 9223372036854775807
++
++
++def _user_project_order_cte(caller: PrincipalContext) -> CTE:
++    """Build a per-caller CTE mapping project_key -> 1-based sort_rank from user_preferences."""
++    order_elems = (
++        func.jsonb_array_elements_text(UserPreference.project_order_json)
++        .table_valued("value", with_ordinality="ordinality")
++        .lateral("pref_order")
++    )
++    return (
++        select(
++            order_elems.c.value.label("project_key"),
++            func.min(order_elems.c.ordinality).label("sort_rank"),
++        )
++        .select_from(UserPreference)
++        .join(order_elems, true())
++        .where(
++            UserPreference.principal_id == caller.principal_id,
++            UserPreference.workspace_id == caller.workspace_id,
++        )
++        .group_by(order_elems.c.value)
++        .cte("user_project_order")
++    )
+ 
+ 
+ def _sha256_hex(value: str) -> str:
+@@ -375,12 +401,37 @@ async def create_project(
+ async def list_projects(
+     session: AsyncSession, caller: PrincipalContext, *, cursor: str | None, limit: int
+ ) -> ProjectList:
+-    """List RLS-visible projects in identifier order using keyset pagination."""
+-    stmt = select(Project).where(Project.workspace_id == caller.workspace_id)
++    """List RLS-visible projects in caller's preferred order using keyset pagination."""
++    order_cte = _user_project_order_cte(caller)
++    unranked_lit = literal(_UNRANKED_PROJECT_RANK, BigInteger)
++    effective_rank = func.coalesce(order_cte.c.sort_rank, unranked_lit)
++    stmt = (
++        select(Project)
++        .outerjoin(order_cte, order_cte.c.project_key == Project.identifier)
++        .where(Project.workspace_id == caller.workspace_id)
++    )
+     if cursor is not None:
+-        stmt = stmt.where(Project.identifier > decode_cursor(cursor))
++        cursor_id = decode_cursor(cursor)
++        cursor_rank = func.coalesce(
++            select(order_cte.c.sort_rank)
++            .where(order_cte.c.project_key == cursor_id)
++            .scalar_subquery(),
++            unranked_lit,
++        )
++        stmt = stmt.where(
++            tuple_(effective_rank, Project.identifier) > tuple_(cursor_rank, literal(cursor_id))
++        )
+     rows: Sequence[Project] = (
+-        (await session.execute(stmt.order_by(Project.identifier).limit(limit + 1))).scalars().all()
++        (
++            await session.execute(
++                stmt.order_by(
++                    order_cte.c.sort_rank.asc().nulls_last(),
++                    Project.identifier.asc(),
++                ).limit(limit + 1)
++            )
++        )
++        .scalars()
++        .all()
+     )
+     page = list(rows[:limit])
+     workspace = (
+@@ -419,6 +470,7 @@ async def autocomplete_projects(
+     )
+     can_admin_scope = token_allows_admin and boundary_allows_admin
+ 
++    order_cte = _user_project_order_cte(caller)
+     total_count_col = func.count().over().label("total_count")
+     is_project_admin_col = func.coalesce(
+         func.app_has_object_capability(Project.id, int(Capability.ADMIN)),
+@@ -445,6 +497,7 @@ async def autocomplete_projects(
+                 ObjectRecord.object_type == ObjectKind.PROJECT,
+             ),
+         )
++        .outerjoin(order_cte, order_cte.c.project_key == Project.identifier)
+         .where(
+             Project.workspace_id == caller.workspace_id,
+             ObjectRecord.deleted_at.is_(None),
+@@ -465,9 +518,12 @@ async def autocomplete_projects(
+             )
+         )
+ 
+-    stmt = stmt.order_by(Project.name.asc(), Project.identifier.asc(), Project.id.asc()).limit(
+-        limit
+-    )
++    stmt = stmt.order_by(
++        order_cte.c.sort_rank.asc().nulls_last(),
++        Project.name.asc(),
++        Project.identifier.asc(),
++        Project.id.asc(),
++    ).limit(limit)
+ 
+     rows = (await session.execute(stmt)).all()
+     if not rows:
+diff --git a/kanban/tests/api/test_user_project_order.py b/kanban/tests/api/test_user_project_order.py
+new file mode 100644
+index 00000000..67cf6563
+--- /dev/null
++++ b/kanban/tests/api/test_user_project_order.py
+@@ -0,0 +1,225 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Per-user project order persistence, RLS isolation, and unified sorting tests (KAN-623)."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def test_put_project_order_validation_dedupe_cap_and_aal1_access(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Any authenticated AAL1 user can save normalized project order; invalid payloads fail 422."""
++    # 1. Unauthenticated caller fails 401
++    api_env.resolver.principal = None
++    unauth = await api_env.client.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": ["KAN"]},
++    )
++    assert unauth.status_code == 401
++
++    # 2. Standard AAL1 non-admin VIEWER/MEMBER succeeds
++    viewer = await make_user("viewer_order", workspace_role="WORKSPACE_GUEST")
++    viewer_client = as_principal(viewer, aal_level=1)
++
++    deduped = await viewer_client.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": ["KAN", "GATELAB", "KAN", "ALPHA", "GATELAB"]},
++    )
++    assert deduped.status_code == 200, deduped.text
++    assert deduped.json() == {"project_keys": ["KAN", "GATELAB", "ALPHA"]}
++
++    # 3. Invalid identifiers and extra fields rejected with 422
++    for bad_payload in (
++        {"project_keys": ["kan"]},
++        {"project_keys": ["K"]},
++        {"project_keys": ["TOOLONGKEY123"]},
++        {"project_keys": ["KAN-1"]},
++        {"project_keys": [""]},
++        {"project_keys": ["KAN"], "extra_field": True},
++        {"project_keys": [f"K{i:04d}" for i in range(2001)]},
++    ):
++        resp = await viewer_client.put("/api/v1/users/me/project-order", json=bad_payload)
++        assert resp.status_code == 422, f"Expected 422 for {bad_payload}, got {resp.status_code}"
++
++    # 4. More than 500 unique valid keys is capped at 500 preserving order
++    many_keys = [f"P{i:04d}" for i in range(525)]
++    capped = await viewer_client.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": many_keys},
++    )
++    assert capped.status_code == 200, capped.text
++    capped_keys = capped.json()["project_keys"]
++    assert len(capped_keys) == 500
++    assert capped_keys == many_keys[:500]
++
++    # 5. Empty list resets order cleanly
++    reset = await viewer_client.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": []},
++    )
++    assert reset.status_code == 200
++    assert reset.json() == {"project_keys": []}
++
++
++async def test_per_user_rls_isolation_sorting_and_cursor_pagination(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """User A and User B keep independent project orders across list, autocomplete, and cursors."""
++    from kanban.tests.security.helpers import (  # noqa: PLC0415
++        add_role_binding,
++        create_project,
++        rebuild_era,
++    )
++
++    user_a = await make_user("order_user_a", workspace_role="WORKSPACE_ADMIN")
++    user_b = await make_user("order_user_b", workspace_role="WORKSPACE_MEMBER")
++
++    # Seed projects where name order and identifier order differ slightly for fallback verification
++    seeded = [
++        ("AAA", "Delta Project"),
++        ("GATELAB", "Alpha Gate Lab"),
++        ("KAN", "Kanban Platform"),
++        ("ZZZ", "Beta Zeta"),
++    ]
++    project_ids = []
++    for ident, name in seeded:
++        pid = await create_project(
++            api_env.seed,
++            api_env.workspace_id,
++            identifier=ident,
++            name=name,
++            created_by_id=user_a.id,
++        )
++        project_ids.append(pid)
++        await add_role_binding(
++            api_env.seed,
++            api_env.workspace_id,
++            user_b.id,
++            role="VIEWER",
++            scope_type="project",
++            project_id=pid,
++        )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # Pre-seed user_a timezone to verify upsert preserves other user_preferences columns
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO public.user_preferences (principal_id, workspace_id, timezone) "
++            "VALUES (:pid, :ws, 'America/Chicago')"
++        ),
++        {"pid": user_a.id, "ws": api_env.workspace_id},
++    )
++    await api_env.seed.commit()
++
++    # 1. Default ordering before custom order
++    client_a = as_principal(user_a)
++    list_default = (await client_a.get("/api/v1/projects")).json()
++    assert [p["identifier"] for p in list_default["items"]] == ["AAA", "GATELAB", "KAN", "ZZZ"]
++
++    auto_default = (await client_a.get("/api/v1/projects/autocomplete")).json()
++    # Fallback on autocomplete is name ASC, identifier ASC: Alpha Gate Lab, Beta Zeta, Delta, Kanban
++    assert [p["identifier"] for p in auto_default["items"]] == ["GATELAB", "ZZZ", "AAA", "KAN"]
++
++    # 2. User A puts KAN #1, ZZZ #2 (plus a stale/nonexistent key GHOST that must be ignored)
++    put_a = await client_a.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": ["GHOST", "KAN", "ZZZ"]},
++    )
++    assert put_a.status_code == 200
++    assert put_a.json() == {"project_keys": ["GHOST", "KAN", "ZZZ"]}
++
++    # Verify timezone was preserved on upsert
++    tz_val = (
++        await api_env.seed.execute(
++            text("SELECT timezone FROM public.user_preferences WHERE principal_id = :pid"),
++            {"pid": user_a.id},
++        )
++    ).scalar_one()
++    assert tz_val == "America/Chicago"
++
++    # 3. User B puts GATELAB #1, AAA #2
++    client_b = as_principal(user_b)
++    put_b = await client_b.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": ["GATELAB", "AAA"]},
++    )
++    assert put_b.status_code == 200
++    assert put_b.json() == {"project_keys": ["GATELAB", "AAA"]}
++
++    # 4. User A sees KAN, ZZZ first, then unranked NULLS LAST in fallback order
++    client_a = as_principal(user_a)
++    list_a = (await client_a.get("/api/v1/projects")).json()
++    assert [p["identifier"] for p in list_a["items"]] == ["KAN", "ZZZ", "AAA", "GATELAB"]
++
++    auto_a = (await client_a.get("/api/v1/projects/autocomplete")).json()
++    # Ranked: KAN, ZZZ; Unranked by name ASC: Alpha Gate Lab (GATELAB), Delta Project (AAA)
++    assert [p["identifier"] for p in auto_a["items"]] == ["KAN", "ZZZ", "GATELAB", "AAA"]
++
++    # 5. User B sees GATELAB, AAA first, completely isolated from User A
++    client_b = as_principal(user_b)
++    list_b = (await client_b.get("/api/v1/projects")).json()
++    assert [p["identifier"] for p in list_b["items"]] == ["GATELAB", "AAA", "KAN", "ZZZ"]
++
++    auto_b = (await client_b.get("/api/v1/projects/autocomplete")).json()
++    # Ranked: GATELAB, AAA; Unranked by name ASC: Beta Zeta (ZZZ), Kanban Platform (KAN)
++    assert [p["identifier"] for p in auto_b["items"]] == ["GATELAB", "AAA", "ZZZ", "KAN"]
++
++    # 6. Newly created project appears NULLS LAST in fallback order
++    client_a = as_principal(user_a)
++    created_new = await client_a.post(
++        "/api/v1/projects",
++        json={"identifier": "MID1", "name": "Middle Project"},
++    )
++    assert created_new.status_code == 201
++
++    list_a_with_new = (await client_a.get("/api/v1/projects")).json()
++    assert [p["identifier"] for p in list_a_with_new["items"]] == [
++        "KAN",
++        "ZZZ",
++        "AAA",
++        "GATELAB",
++        "MID1",
++    ]
++
++    # 7. Backward-compatible keyset cursor pagination traverses custom order cleanly across pages
++    collected: list[str] = []
++    cursor: str | None = None
++    pages = 0
++    while True:
++        params: dict[str, str | int] = {"limit": 2}
++        if cursor is not None:
++            params["cursor"] = cursor
++        page = (await client_a.get("/api/v1/projects", params=params)).json()
++        collected.extend(p["identifier"] for p in page["items"])
++        cursor = page["next_cursor"]
++        pages += 1
++        if cursor is None:
++            break
++    assert pages == 3
++    assert collected == ["KAN", "ZZZ", "AAA", "GATELAB", "MID1"]
++
++    # 8. Autocomplete search filter respects caller's custom order among matching projects
++    auto_a_filtered = (
++        await client_a.get("/api/v1/projects/autocomplete", params={"q": "a"})
++    ).json()
++    # Matching 'a': KAN (Kanban), ZZZ (Beta Zeta), GATELAB (Alpha Gate Lab), AAA (Delta)
++    assert [p["identifier"] for p in auto_a_filtered["items"]] == ["KAN", "ZZZ", "GATELAB", "AAA"]
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index d178134d..83bffe9b 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -325,16 +325,16 @@ def test_codebase_metrics_parity() -> None:
+     )
+     schemas_count = len(openapi.get("components", {}).get("schemas", {}))
+ 
+-    assert paths_count == 327
+-    assert ops_count == 434
+-    assert schemas_count == 454
++    assert paths_count == 328
++    assert ops_count == 435
++    assert schemas_count == 456
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "98 SQLAlchemy 2.0 models" in readme_text
+-    assert "99 Alembic single-head migrations" in readme_text
+-    assert "327" in readme_text
+-    assert "434" in readme_text
+-    assert "454" in readme_text
++    assert "100 Alembic single-head migrations" in readme_text
++    assert "328" in readme_text
++    assert "435" in readme_text
++    assert "456" in readme_text
+ 
+ 
+ def test_wiki_manifest_synchronization() -> None:
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index bc037530..a6316496 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -250,6 +250,105 @@
+   outline-offset: 2px;
+ }
+ 
++.kb-project-card--dragging {
++  opacity: 0.55;
++  border-color: var(--accent-primary);
++  box-shadow: var(--shadow-md);
++  cursor: grabbing;
++}
++
++.kb-project-card--drop-before {
++  border-color: var(--accent-primary);
++  box-shadow: inset 3px 0 0 0 var(--accent-primary), 0 0 0 2px var(--border-accent-subtle);
++}
++
++.kb-project-card--drop-after {
++  border-color: var(--accent-primary);
++  box-shadow: inset -3px 0 0 0 var(--accent-primary), 0 0 0 2px var(--border-accent-subtle);
++}
++
++.kb-project-card-drag-handle {
++  position: relative;
++  z-index: 2;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 28px;
++  height: 28px;
++  padding: 0;
++  border: 1px solid transparent;
++  border-radius: var(--radius-sm);
++  background: transparent;
++  color: var(--fg-muted);
++  cursor: grab;
++  flex-shrink: 0;
++  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
++}
++
++.kb-project-card-drag-handle:hover,
++.kb-project-card-drag-handle:focus-visible {
++  color: var(--fg-primary);
++  background-color: var(--bg-hover);
++  border-color: var(--border-subtle);
++}
++
++.kb-project-card-drag-handle:focus-visible {
++  outline: var(--focus-ring-w) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.kb-project-card-drag-handle:active {
++  cursor: grabbing;
++}
++
++.kb-project-card-touch-reorder {
++  display: none;
++  flex-wrap: wrap;
++  gap: 6px;
++  position: relative;
++  z-index: 2;
++}
++
++.kb-project-card-touch-btn {
++  position: relative;
++  z-index: 2;
++  min-height: 44px;
++  padding: 6px 10px;
++  border-radius: var(--radius-sm);
++  border: 1px solid var(--border-subtle);
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  font-size: 12px;
++  font-weight: 600;
++  cursor: pointer;
++  transition: background-color 0.15s ease, border-color 0.15s ease;
++}
++
++.kb-project-card-touch-btn:hover:not(:disabled) {
++  background-color: var(--bg-hover);
++  border-color: var(--border-strong);
++}
++
++.kb-project-card-touch-btn:focus-visible {
++  outline: var(--focus-ring-w) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.kb-project-card-touch-btn:disabled {
++  opacity: 0.45;
++  cursor: not-allowed;
++}
++
++.kb-workspace-reorder-error {
++  margin-bottom: 12px;
++  padding: 10px 14px;
++  border-radius: var(--radius-sm);
++  background: var(--danger-bg);
++  color: var(--danger-fg);
++  border: 1px solid var(--border-danger);
++  font-size: 13px;
++}
++
+ .kb-project-card-header {
+   display: flex;
+   align-items: center;
+@@ -348,6 +447,25 @@
+     display: inline-flex;
+     align-items: center;
+   }
++
++  .kb-project-card-drag-handle {
++    min-width: 44px;
++    min-height: 44px;
++    width: 44px;
++    height: 44px;
++  }
++
++  .kb-project-card-touch-reorder {
++    display: flex;
++  }
++
++  .kb-project-card--drop-before {
++    box-shadow: inset 0 3px 0 0 var(--accent-primary), 0 0 0 2px var(--border-accent-subtle);
++  }
++
++  .kb-project-card--drop-after {
++    box-shadow: inset 0 -3px 0 0 var(--accent-primary), 0 0 0 2px var(--border-accent-subtle);
++  }
+ }
+ 
+ .kb-views-links-row {
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index f3c938ef..7f2dd095 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -43,6 +43,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../api/queryKeys';
+ import { apiFetch } from '../api/client';
+ import { fetchProjectsForSwitcher } from '../components/entity/switcherApi';
++import { applyProjectOrder, PROJECTS_REORDERED_EVENT } from './workspaceProjectOrder';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+ import {
+   BRAND_TITLE,
+@@ -287,12 +288,32 @@ export function AppShell({
+   });
+ 
+   useEffect(() => {
+-    const handleProjectCreated = (): void => {
++    const handleProjectChanged = (): void => {
+       void queryClient.invalidateQueries({ queryKey: qk.projects() });
+     };
+-    window.addEventListener('kb:project-created', handleProjectCreated);
++    const handleProjectsReordered = (e: Event): void => {
++      const detail = (
++        e as CustomEvent<{ project_keys?: unknown } | null | undefined>
++      ).detail;
++      const rawKeys = detail?.project_keys;
++      if (!Array.isArray(rawKeys)) {
++        return;
++      }
++      const keys = rawKeys.filter((k): k is string => typeof k === 'string');
++      if (keys.length === 0) {
++        return;
++      }
++      queryClient.setQueryData<
++        (BreadcrumbProjectItem & { id?: string | undefined; capabilities?: string[] | undefined })[]
++      >(qk.projects(), (prev) => (Array.isArray(prev) ? applyProjectOrder(prev, keys) : prev));
++    };
++    window.addEventListener('kb:project-created', handleProjectChanged);
++    window.addEventListener('kb:project-updated', handleProjectChanged);
++    window.addEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
+     return () => {
+-      window.removeEventListener('kb:project-created', handleProjectCreated);
++      window.removeEventListener('kb:project-created', handleProjectChanged);
++      window.removeEventListener('kb:project-updated', handleProjectChanged);
++      window.removeEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
+     };
+   }, [queryClient]);
+ 
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index ae0c339c..7125d2dd 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -54,6 +54,7 @@ import {
+   useBackdropDismiss,
+ } from '../hooks/useBackdropDismiss';
+ import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
++import { applyProjectOrder, PROJECTS_REORDERED_EVENT } from './workspaceProjectOrder';
+ import './Sidebar.css';
+ 
+ export interface WorkspaceNavData {
+@@ -297,6 +298,10 @@ export function Sidebar({
+   const currentPath = activePathProp ?? locationPathname;
+   const cleanCurrentPath = useMemo(() => currentPath.split(/[?#]/)[0] ?? '', [currentPath]);
+   const focusedProjectKey = useMemo(() => extractProjectKeyFromPath(currentPath), [currentPath]);
++  const focusedProjectKeyRef = useRef<string | null>(focusedProjectKey);
++  useEffect(() => {
++    focusedProjectKeyRef.current = focusedProjectKey;
++  }, [focusedProjectKey]);
+ 
+   // Stored desktop collapse state (fallback when unmanaged)
+   const [localCollapsed, setLocalCollapsed] = useState<'open' | 'collapsed'>(() => {
+@@ -536,17 +541,40 @@ export function Sidebar({
+     const handleProjectUpdated = (): void => {
+       refresh();
+     };
++    const handleProjectsReordered = (e: Event): void => {
++      const detail = (
++        e as CustomEvent<{ project_keys?: unknown } | null | undefined>
++      ).detail;
++      const rawKeys = detail?.project_keys;
++      if (!Array.isArray(rawKeys)) {
++        return;
++      }
++      const keys = rawKeys.filter((k): k is string => typeof k === 'string');
++      if (keys.length === 0) {
++        return;
++      }
++      setFetchedProjects((prev) => applyProjectOrder(prev, keys));
++      const topKey = keys[0];
++      if (topKey && !focusedProjectKeyRef.current) {
++        setExpandedProjects((prev) => ({
++          ...prev,
++          [topKey]: true,
++        }));
++      }
++    };
+     const handleOpenCreateProject = (): void => {
+       setCreateProjectOpen(true);
+     };
+ 
+     window.addEventListener('kb:project-created', handleProjectCreated);
+     window.addEventListener('kb:project-updated', handleProjectUpdated);
++    window.addEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
+     window.addEventListener('kb:open-create-project', handleOpenCreateProject);
+     return () => {
+       active = false;
+       window.removeEventListener('kb:project-created', handleProjectCreated);
+       window.removeEventListener('kb:project-updated', handleProjectUpdated);
++      window.removeEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
+       window.removeEventListener('kb:open-create-project', handleOpenCreateProject);
+     };
+   }, []);
+diff --git a/kanban/web/src/app/WorkspaceProjectCard.tsx b/kanban/web/src/app/WorkspaceProjectCard.tsx
+new file mode 100644
+index 00000000..48b15b6c
+--- /dev/null
++++ b/kanban/web/src/app/WorkspaceProjectCard.tsx
+@@ -0,0 +1,327 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/**
++ * Draggable, keyboard- and touch-reorderable Workspace Home Project Card (KAN-623).
++ * Uses @atlaskit/pragmatic-drag-and-drop/element/adapter with an isolated 6-dot grip handle
++ * that never triggers stretched-link navigation.
++ */
++
++import React, { useEffect, useRef, type JSX } from 'react';
++import { Link } from 'react-router';
++import {
++  draggable,
++  dropTargetForElements,
++} from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
++import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
++import type { CreatedProject } from '../features/projects/CreateProjectModal';
++import type { ProjectEffectiveFeatures } from '../features/feature-toggles/featureToggles';
++import type { ProjectDropEdge, ProjectMoveAction } from './workspaceProjectOrder';
++
++export type WorkspaceHomeProject = CreatedProject & {
++  readonly icon_type?: EntityIconType | null | undefined;
++  readonly icon_emoji?: string | null | undefined;
++  readonly icon_url?: string | null | undefined;
++};
++
++export const WORKSPACE_PROJECT_CARD_DND_TYPE = 'workspace-project-card';
++
++export interface WorkspaceProjectCardProps {
++  proj: WorkspaceHomeProject;
++  index: number;
++  total: number;
++  projEffective: ProjectEffectiveFeatures;
++  defaultRoute: string;
++  canSeeSettings: boolean;
++  isDragging: boolean;
++  dropEdge: ProjectDropEdge | null;
++  onDropEdgeChange: (projectKey: string, edge: ProjectDropEdge | null) => void;
++  onMoveAction: (projectKey: string, action: ProjectMoveAction) => void;
++  registerHandleRef: (projectKey: string, el: HTMLButtonElement | null) => void;
++  draggableFactory?: typeof draggable | undefined;
++  dropTargetFactory?: typeof dropTargetForElements | undefined;
++}
++
++/**
++ * Determine whether pointer coordinates fall on the 'before' or 'after' half of a card.
++ * Switches automatically between vertical axis (single-column / narrow) and horizontal axis (grid).
++ */
++export function computeProjectCardDropEdge(
++  element: Element,
++  clientX: number,
++  clientY: number,
++): ProjectDropEdge {
++  const rect = element.getBoundingClientRect();
++  const parentRect = element.parentElement?.getBoundingClientRect();
++  const isSingleColumn =
++    (typeof window !== 'undefined' && window.innerWidth <= 767) ||
++    (parentRect !== undefined && parentRect.width > 0 && parentRect.width - rect.width < 64);
++  if (isSingleColumn) {
++    return clientY < rect.top + rect.height / 2 ? 'before' : 'after';
++  }
++  return clientX < rect.left + rect.width / 2 ? 'before' : 'after';
++}
++
++export function WorkspaceProjectCard({
++  proj,
++  index,
++  total,
++  projEffective,
++  defaultRoute,
++  canSeeSettings,
++  isDragging,
++  dropEdge,
++  onDropEdgeChange,
++  onMoveAction,
++  registerHandleRef,
++  draggableFactory = draggable,
++  dropTargetFactory = dropTargetForElements,
++}: WorkspaceProjectCardProps): JSX.Element {
++  const cardRef = useRef<HTMLElement | null>(null);
++  const handleRef = useRef<HTMLButtonElement | null>(null);
++
++  useEffect(() => {
++    const cardEl = cardRef.current;
++    const handleEl = handleRef.current;
++    /* v8 ignore start */
++    if (!cardEl || !handleEl) {
++      return undefined;
++    }
++    /* v8 ignore stop */
++
++    const cleanupDraggable = draggableFactory({
++      element: cardEl,
++      dragHandle: handleEl,
++      getInitialData: () => ({
++        type: WORKSPACE_PROJECT_CARD_DND_TYPE,
++        projectKey: proj.identifier,
++        index,
++      }),
++    });
++
++    const cleanupDropTarget = dropTargetFactory({
++      element: cardEl,
++      canDrop: ({ source }) =>
++        source.data.type === WORKSPACE_PROJECT_CARD_DND_TYPE &&
++        source.data.projectKey !== proj.identifier,
++      getData: ({ input, element }) => ({
++        type: WORKSPACE_PROJECT_CARD_DND_TYPE,
++        projectKey: proj.identifier,
++        edge: computeProjectCardDropEdge(element, input.clientX, input.clientY),
++      }),
++      onDragEnter: ({ self }) => {
++        const edge = self.data.edge === 'after' ? 'after' : 'before';
++        onDropEdgeChange(proj.identifier, edge);
++      },
++      onDrag: ({ self }) => {
++        const edge = self.data.edge === 'after' ? 'after' : 'before';
++        onDropEdgeChange(proj.identifier, edge);
++      },
++      onDragLeave: () => {
++        onDropEdgeChange(proj.identifier, null);
++      },
++      onDrop: () => {
++        onDropEdgeChange(proj.identifier, null);
++      },
++    });
++
++    return () => {
++      cleanupDraggable();
++      cleanupDropTarget();
++    };
++  }, [proj.identifier, index, onDropEdgeChange, draggableFactory, dropTargetFactory]);
++
++  const cardClasses = [
++    'kb-project-card',
++    isDragging ? 'kb-project-card--dragging' : '',
++    dropEdge === 'before' ? 'kb-project-card--drop-before' : '',
++    dropEdge === 'after' ? 'kb-project-card--drop-after' : '',
++  ]
++    .filter(Boolean)
++    .join(' ');
++
++  return (
++    <article
++      ref={cardRef}
++      data-testid={`project-card-${proj.identifier}`}
++      data-project-key={proj.identifier}
++      className={cardClasses}
++    >
++      <div>
++        <div className="kb-project-card-header">
++          <div className="kb-project-card-identity">
++            <button
++              ref={(el) => {
++                handleRef.current = el;
++                registerHandleRef(proj.identifier, el);
++              }}
++              type="button"
++              className="kb-project-card-drag-handle"
++              data-testid={`project-card-drag-handle-${proj.identifier}`}
++              aria-label={`Reorder ${proj.name}, position ${String(index + 1)} of ${String(total)}. Use Arrow keys or Home to move.`}
++              title="Drag to reorder or use Arrow keys / Home"
++              onClick={(e) => {
++                e.preventDefault();
++                e.stopPropagation();
++              }}
++              onMouseDown={(e) => {
++                e.stopPropagation();
++              }}
++              onPointerDown={(e) => {
++                e.stopPropagation();
++              }}
++              onKeyDown={(e) => {
++                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
++                  e.preventDefault();
++                  e.stopPropagation();
++                  onMoveAction(proj.identifier, 'earlier');
++                } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
++                  e.preventDefault();
++                  e.stopPropagation();
++                  onMoveAction(proj.identifier, 'later');
++                } else if (e.key === 'Home') {
++                  e.preventDefault();
++                  e.stopPropagation();
++                  onMoveAction(proj.identifier, 'top');
++                } else if (e.key === 'End') {
++                  e.preventDefault();
++                  e.stopPropagation();
++                  onMoveAction(proj.identifier, 'bottom');
++                }
++              }}
++            >
++              <svg
++                aria-hidden="true"
++                width="14"
++                height="14"
++                viewBox="0 0 14 14"
++                fill="currentColor"
++              >
++                <circle cx="4.5" cy="3" r="1.25" />
++                <circle cx="9.5" cy="3" r="1.25" />
++                <circle cx="4.5" cy="7" r="1.25" />
++                <circle cx="9.5" cy="7" r="1.25" />
++                <circle cx="4.5" cy="11" r="1.25" />
++                <circle cx="9.5" cy="11" r="1.25" />
++              </svg>
++            </button>
++            <EntityAvatar
++              name={proj.name}
++              identifier={proj.identifier}
++              iconType={proj.icon_type}
++              iconEmoji={proj.icon_emoji}
++              iconUrl={proj.icon_url}
++              size="md"
++              testId={`project-card-avatar-${proj.identifier}`}
++            />
++            <h2 className="kb-project-card-title">
++              <Link
++                to={defaultRoute}
++                className="kb-project-card-stretched-link"
++              >
++                {proj.name}
++              </Link>
++            </h2>
++          </div>
++          <span className="kb-project-card-key">
++            {proj.identifier}
++          </span>
++        </div>
++        <p className="kb-project-card-desc">
++          {proj.description_markdown && proj.description_markdown.length > 0
++            ? proj.description_markdown
++            : 'Project workspace for issues, cycles, and docs.'}
++        </p>
++      </div>
++
++      {total > 1 && (
++        <div
++          className="kb-project-card-touch-reorder"
++          role="group"
++          aria-label={`Reorder ${proj.name}`}
++          data-testid={`project-card-touch-reorder-${proj.identifier}`}
++        >
++          <button
++            type="button"
++            className="kb-project-card-touch-btn"
++            data-testid={`project-card-move-top-${proj.identifier}`}
++            disabled={index === 0}
++            onClick={(e) => {
++              e.preventDefault();
++              e.stopPropagation();
++              onMoveAction(proj.identifier, 'top');
++            }}
++          >
++            Move to top
++          </button>
++          <button
++            type="button"
++            className="kb-project-card-touch-btn"
++            data-testid={`project-card-move-earlier-${proj.identifier}`}
++            disabled={index === 0}
++            onClick={(e) => {
++              e.preventDefault();
++              e.stopPropagation();
++              onMoveAction(proj.identifier, 'earlier');
++            }}
++          >
++            Move earlier
++          </button>
++          <button
++            type="button"
++            className="kb-project-card-touch-btn"
++            data-testid={`project-card-move-later-${proj.identifier}`}
++            disabled={index === total - 1}
++            onClick={(e) => {
++              e.preventDefault();
++              e.stopPropagation();
++              onMoveAction(proj.identifier, 'later');
++            }}
++          >
++            Move later
++          </button>
++        </div>
++      )}
++
++      <div className="kb-project-card-links">
++        <Link
++          to={`/projects/${proj.identifier}/issues`}
++          className="kb-project-card-primary-link"
++        >
++          Work Items →
++        </Link>
++        {projEffective.board && (
++          <Link
++            to={`/projects/${proj.identifier}/board`}
++            className="kb-project-card-secondary-link"
++          >
++            Board
++          </Link>
++        )}
++        {projEffective.project_stickies && (
++          <Link
++            to={`/projects/${proj.identifier}/overview`}
++            className="kb-project-card-secondary-link"
++          >
++            Stickies
++          </Link>
++        )}
++        {projEffective.project_docs && (
++          <Link
++            to={`/projects/${proj.identifier}/docs`}
++            className="kb-project-card-secondary-link"
++          >
++            Docs
++          </Link>
++        )}
++        {canSeeSettings && (
++          <Link
++            to={`/projects/${proj.identifier}/settings`}
++            className="kb-project-card-secondary-link"
++          >
++            Settings
++          </Link>
++        )}
++      </div>
++    </article>
++  );
++}
+diff --git a/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx b/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
+index 808053ce..37d3d617 100644
+--- a/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
++++ b/kanban/web/src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx
+@@ -151,7 +151,7 @@ describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
+     expect(screen.queryByTestId('topbar-workspace-settings-link')).toBeNull();
+   });
+ 
+-  it('WorkspaceHomeView renders Settings and Custom Fields links for WORKSPACE_ADMIN and respects explicit deny', async () => {
++  it('WorkspaceHomeView renders Settings link (and omits retired Custom Fields link) for WORKSPACE_ADMIN and respects explicit deny', async () => {
+     global.fetch = vi.fn((input: RequestInfo | URL) => {
+       const url = requestUrl(input);
+       if (url.includes('/api/v1/auth/me')) {
+@@ -202,9 +202,7 @@ describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
+     expect(settingsLinks).toHaveLength(1);
+     expect(settingsLinks[0]?.getAttribute('href')).toBe('/projects/KAN/settings');
+ 
+-    const cfLinks = screen.getAllByText('Custom Fields');
+-    expect(cfLinks).toHaveLength(1);
+-    expect(cfLinks[0]?.getAttribute('href')).toBe('/projects/KAN/settings/custom-fields');
++    expect(screen.queryByText('Custom Fields')).toBeNull();
+   });
+ 
+   it('ProjectSettingsPage allows WORKSPACE_ADMIN (is_project_admin=true) and blocks plain MEMBER', async () => {
+diff --git a/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx b/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
+new file mode 100644
+index 00000000..d728ff9b
+--- /dev/null
++++ b/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
+@@ -0,0 +1,554 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/**
++ * Unit tests for KAN-623 Workspace Home drag-handle project reordering,
++ * keyboard/touch accessibility, optimistic persistence & rollback, and live Sidebar sync.
++ */
++
++import React from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
++import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { WorkspaceHomeView } from '../routes';
++import { Sidebar } from '../Sidebar';
++import { RealtimeStatus } from '../../api/RealtimeStatus';
++import {
++  applyProjectOrder,
++  areKeyOrdersEqual,
++  dispatchProjectOrderSaved,
++  dispatchProjectsReordered,
++  moveProjectKey,
++  persistProjectOrder,
++  PROJECTS_REORDERED_EVENT,
++  reorderProjectKeys,
++} from '../workspaceProjectOrder';
++import {
++  computeProjectCardDropEdge,
++  WorkspaceProjectCard,
++  WORKSPACE_PROJECT_CARD_DND_TYPE,
++} from '../WorkspaceProjectCard';
++import { setCsrfToken } from '../../api/client';
++import { DEFAULT_PROJECT_EFFECTIVE_FEATURES } from '../../features/feature-toggles/featureToggles';
++
++function jsonResponse(body: unknown, status = 200): Response {
++  return new Response(JSON.stringify(body), {
++    status,
++    headers: { 'Content-Type': 'application/json' },
++  });
++}
++
++function LocationProbe() {
++  const loc = useLocation();
++  return <div data-testid="location-probe">{loc.pathname + loc.search}</div>;
++}
++
++const PROJECT_GATELAB = {
++  id: 'p-gate',
++  identifier: 'GATELAB',
++  name: 'Gate Lab',
++  description_markdown: 'Gate validation project',
++  is_project_admin: true,
++  capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++  modules_enabled: true,
++};
++
++const PROJECT_KAN = {
++  id: 'p-kan',
++  identifier: 'KAN',
++  name: 'Kanban Platform',
++  description_markdown: 'Main Kanban board',
++  is_project_admin: true,
++  capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++  modules_enabled: true,
++};
++
++const PROJECT_OPS = {
++  id: 'p-ops',
++  identifier: 'OPS',
++  name: 'Operations',
++  description_markdown: 'Infra and ops',
++  is_project_admin: false,
++  capabilities: ['VIEW', 'EDIT'],
++  modules_enabled: false,
++};
++
++const SAMPLE_PROJECTS = [PROJECT_GATELAB, PROJECT_KAN, PROJECT_OPS];
++
++describe('workspaceProjectOrder helpers (KAN-623)', () => {
++  afterEach(() => {
++    vi.restoreAllMocks();
++    setCsrfToken(null);
++  });
++
++  it('reorders keys before and after target and ignores invalid moves', () => {
++    expect(reorderProjectKeys(['A', 'B', 'C'], 'C', 'A', 'before')).toEqual(['C', 'A', 'B']);
++    expect(reorderProjectKeys(['A', 'B', 'C'], 'A', 'B', 'after')).toEqual(['B', 'A', 'C']);
++    expect(reorderProjectKeys(['A', 'B', 'C'], 'A', 'A', 'before')).toEqual(['A', 'B', 'C']);
++    expect(reorderProjectKeys(['A', 'B', 'C'], 'MISSING', 'A', 'before')).toEqual(['A', 'B', 'C']);
++  });
++
++  it('moves keys earlier, later, top, and bottom cleanly', () => {
++    expect(moveProjectKey(['A', 'B', 'C'], 'B', 'earlier')).toEqual(['B', 'A', 'C']);
++    expect(moveProjectKey(['A', 'B', 'C'], 'A', 'earlier')).toEqual(['A', 'B', 'C']);
++    expect(moveProjectKey(['A', 'B', 'C'], 'B', 'later')).toEqual(['A', 'C', 'B']);
++    expect(moveProjectKey(['A', 'B', 'C'], 'C', 'later')).toEqual(['A', 'B', 'C']);
++    expect(moveProjectKey(['A', 'B', 'C'], 'C', 'top')).toEqual(['C', 'A', 'B']);
++    expect(moveProjectKey(['A', 'B', 'C'], 'A', 'bottom')).toEqual(['B', 'C', 'A']);
++    expect(moveProjectKey(['A'], 'A', 'top')).toEqual(['A']);
++    expect(moveProjectKey(['A', 'B'], 'NOPE', 'top')).toEqual(['A', 'B']);
++  });
++
++  it('applies custom order with unranked items trailing in relative order', () => {
++    const items = [
++      { identifier: 'A', name: 'Alpha' },
++      { identifier: 'B', name: 'Beta' },
++      { identifier: 'C', name: 'Gamma' },
++      { key: 'D', name: 'Delta' },
++    ];
++    const ordered = applyProjectOrder(items, ['C', 'C', 'A']);
++    expect(ordered.map((x) => x.identifier ?? x.key)).toEqual(['C', 'A', 'B', 'D']);
++    expect(applyProjectOrder(items, [])).toEqual(items);
++    expect(applyProjectOrder([{ identifier: 'ONLY' }], ['ONLY'])).toEqual([{ identifier: 'ONLY' }]);
++  });
++
++  it('compares key orders accurately', () => {
++    expect(areKeyOrdersEqual(['A', 'B'], ['A', 'B'])).toBe(true);
++    expect(areKeyOrdersEqual(['A', 'B'], ['B', 'A'])).toBe(false);
++    expect(areKeyOrdersEqual(['A'], ['A', 'B'])).toBe(false);
++  });
++
++  it('persists project order with CSRF header, optional signal, and throws on HTTP error', async () => {
++    setCsrfToken('test-csrf-123');
++    const controller = new AbortController();
++    const fetchSpy = vi.spyOn(window, 'fetch').mockResolvedValueOnce(
++      jsonResponse({ project_keys: ['KAN', 'GATELAB'] }),
++    );
++    const saved = await persistProjectOrder(['KAN', 'GATELAB'], controller.signal);
++    expect(saved).toEqual(['KAN', 'GATELAB']);
++    expect(fetchSpy).toHaveBeenCalledWith(
++      '/api/v1/users/me/project-order',
++      expect.objectContaining({
++        method: 'PUT',
++        credentials: 'same-origin',
++        signal: controller.signal,
++        body: JSON.stringify({ project_keys: ['KAN', 'GATELAB'] }),
++      }),
++    );
++
++    // Works without CSRF token and falls back when response lacks project_keys array
++    setCsrfToken(null);
++    fetchSpy.mockResolvedValueOnce(jsonResponse({ authenticated: true }));
++    fetchSpy.mockResolvedValueOnce(jsonResponse({}));
++    expect(await persistProjectOrder(['OPS'])).toEqual(['OPS']);
++
++    // HTTP failure throws
++    setCsrfToken('test-csrf-123');
++    fetchSpy.mockResolvedValueOnce(jsonResponse({ detail: 'boom' }, 500));
++    await expect(persistProjectOrder(['KAN'])).rejects.toThrow('HTTP 500');
++  });
++
++  it('dispatches kb:projects-reordered and kb:project-updated events', () => {
++    const reorderedSpy = vi.fn();
++    const updatedSpy = vi.fn();
++    window.addEventListener(PROJECTS_REORDERED_EVENT, reorderedSpy);
++    window.addEventListener('kb:project-updated', updatedSpy);
++
++    dispatchProjectsReordered(['KAN', 'GATELAB']);
++    dispatchProjectOrderSaved(['KAN', 'GATELAB']);
++
++    expect(reorderedSpy).toHaveBeenCalledTimes(1);
++    expect(updatedSpy).toHaveBeenCalledTimes(1);
++
++    window.removeEventListener(PROJECTS_REORDERED_EVENT, reorderedSpy);
++    window.removeEventListener('kb:project-updated', updatedSpy);
++  });
++});
++
++describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch controls (KAN-623)', () => {
++  afterEach(() => {
++    cleanup();
++    vi.restoreAllMocks();
++  });
++
++  it('computes before/after drop edge horizontally on desktop and vertically on single-column', () => {
++    const parent = document.createElement('div');
++    const child = document.createElement('article');
++    parent.appendChild(child);
++
++    vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue({
++      left: 0,
++      top: 0,
++      right: 900,
++      bottom: 400,
++      width: 900,
++      height: 400,
++      x: 0,
++      y: 0,
++      toJSON: () => ({}),
++    });
++    vi.spyOn(child, 'getBoundingClientRect').mockReturnValue({
++      left: 100,
++      top: 100,
++      right: 400,
++      bottom: 260,
++      width: 300,
++      height: 160,
++      x: 100,
++      y: 100,
++      toJSON: () => ({}),
++    });
++
++    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
++    expect(computeProjectCardDropEdge(child, 150, 200)).toBe('before');
++    expect(computeProjectCardDropEdge(child, 350, 120)).toBe('after');
++
++    // Single column / narrow mobile uses vertical midpoint
++    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
++    expect(computeProjectCardDropEdge(child, 350, 120)).toBe('before');
++    expect(computeProjectCardDropEdge(child, 120, 240)).toBe('after');
++  });
++
++  it('wires pragmatic drag handle without triggering navigation, applies drop classes, and omits Custom Fields', () => {
++    const onMoveAction = vi.fn();
++    const onDropEdgeChange = vi.fn();
++    const registerHandleRef = vi.fn();
++
++    type DragCfg = Parameters<
++      NonNullable<React.ComponentProps<typeof WorkspaceProjectCard>['draggableFactory']>
++    >[0];
++    type DropCfg = Parameters<
++      NonNullable<React.ComponentProps<typeof WorkspaceProjectCard>['dropTargetFactory']>
++    >[0];
++    const captured: { drag?: DragCfg; drop?: DropCfg } = {};
++
++    const draggableFactory = vi.fn((cfg: DragCfg) => {
++      captured.drag = cfg;
++      return vi.fn();
++    });
++    const dropTargetFactory = vi.fn((cfg: DropCfg) => {
++      captured.drop = cfg;
++      return vi.fn();
++    });
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <Routes>
++          <Route
++            path="/"
++            element={
++              <>
++                <LocationProbe />
++                <WorkspaceProjectCard
++                  proj={PROJECT_KAN}
++                  index={1}
++                  total={3}
++                  projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++                  defaultRoute="/projects/KAN/board"
++                  canSeeSettings={true}
++                  isDragging={true}
++                  dropEdge="before"
++                  onDropEdgeChange={onDropEdgeChange}
++                  onMoveAction={onMoveAction}
++                  registerHandleRef={registerHandleRef}
++                  draggableFactory={draggableFactory as never}
++                  dropTargetFactory={dropTargetFactory as never}
++                />
++              </>
++            }
++          />
++          <Route path="/projects/:key/*" element={<LocationProbe />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    const card = screen.getByTestId('project-card-KAN');
++    expect(card.className).toContain('kb-project-card--dragging');
++    expect(card.className).toContain('kb-project-card--drop-before');
++    expect(screen.queryByText('Custom Fields')).toBeNull();
++    expect(screen.getByText('Settings')).toBeDefined();
++
++    // Drag handle click/mousedown/pointerdown must NOT navigate
++    const handle = screen.getByTestId('project-card-drag-handle-KAN');
++    fireEvent.pointerDown(handle);
++    fireEvent.mouseDown(handle);
++    fireEvent.click(handle);
++    expect(screen.getByTestId('location-probe').textContent).toBe('/');
++
++    // Keyboard reorder actions
++    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
++    fireEvent.keyDown(handle, { key: 'ArrowUp' });
++    fireEvent.keyDown(handle, { key: 'ArrowRight' });
++    fireEvent.keyDown(handle, { key: 'ArrowDown' });
++    fireEvent.keyDown(handle, { key: 'Home' });
++    fireEvent.keyDown(handle, { key: 'End' });
++    expect(onMoveAction).toHaveBeenNthCalledWith(1, 'KAN', 'earlier');
++    expect(onMoveAction).toHaveBeenNthCalledWith(2, 'KAN', 'earlier');
++    expect(onMoveAction).toHaveBeenNthCalledWith(3, 'KAN', 'later');
++    expect(onMoveAction).toHaveBeenNthCalledWith(4, 'KAN', 'later');
++    expect(onMoveAction).toHaveBeenNthCalledWith(5, 'KAN', 'top');
++    expect(onMoveAction).toHaveBeenNthCalledWith(6, 'KAN', 'bottom');
++
++    // 1-tap touch reorder buttons must NOT navigate
++    fireEvent.click(screen.getByTestId('project-card-move-top-KAN'));
++    fireEvent.click(screen.getByTestId('project-card-move-earlier-KAN'));
++    fireEvent.click(screen.getByTestId('project-card-move-later-KAN'));
++    expect(onMoveAction).toHaveBeenNthCalledWith(7, 'KAN', 'top');
++    expect(onMoveAction).toHaveBeenNthCalledWith(8, 'KAN', 'earlier');
++    expect(onMoveAction).toHaveBeenNthCalledWith(9, 'KAN', 'later');
++    expect(screen.getByTestId('location-probe').textContent).toBe('/');
++
++    // Exercise pragmatic DnD callbacks
++    expect(captured.drag?.getInitialData?.({} as never)).toEqual({
++      type: WORKSPACE_PROJECT_CARD_DND_TYPE,
++      projectKey: 'KAN',
++      index: 1,
++    });
++    expect(
++      captured.drop?.canDrop?.({
++        source: { data: { type: WORKSPACE_PROJECT_CARD_DND_TYPE, projectKey: 'GATELAB' } },
++      } as never),
++    ).toBe(true);
++    expect(
++      captured.drop?.canDrop?.({
++        source: { data: { type: WORKSPACE_PROJECT_CARD_DND_TYPE, projectKey: 'KAN' } },
++      } as never),
++    ).toBe(false);
++
++    captured.drop?.onDragEnter?.({ self: { data: { edge: 'after' } } } as never);
++    expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'after');
++    captured.drop?.onDragEnter?.({ self: { data: { edge: 'before' } } } as never);
++    expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'before');
++    captured.drop?.onDrag?.({ self: { data: { edge: 'after' } } } as never);
++    expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'after');
++    captured.drop?.onDrag?.({ self: { data: { edge: 'before' } } } as never);
++    expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'before');
++    captured.drop?.onDragLeave?.({} as never);
++    expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
++    captured.drop?.onDrop?.({} as never);
++    expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
++    const dropData = captured.drop?.getData?.({
++      input: { clientX: 50, clientY: 50 },
++      element: card,
++    } as never);
++    expect(dropData).toMatchObject({
++      type: WORKSPACE_PROJECT_CARD_DND_TYPE,
++      projectKey: 'KAN',
++    });
++  });
++
++  it('renders drop-after class and hides touch controls for single-project workspace', () => {
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <WorkspaceProjectCard
++          proj={{ ...PROJECT_GATELAB, description_markdown: '' }}
++          index={0}
++          total={1}
++          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++          defaultRoute="/projects/GATELAB/board"
++          canSeeSettings={false}
++          isDragging={false}
++          dropEdge="after"
++          onDropEdgeChange={vi.fn()}
++          onMoveAction={vi.fn()}
++          registerHandleRef={vi.fn()}
++          draggableFactory={vi.fn(() => vi.fn()) as never}
++          dropTargetFactory={vi.fn(() => vi.fn()) as never}
++        />
++      </MemoryRouter>,
++    );
++    const card = screen.getByTestId('project-card-GATELAB');
++    expect(card.className).toContain('kb-project-card--drop-after');
++    expect(screen.queryByTestId('project-card-touch-reorder-GATELAB')).toBeNull();
++    expect(screen.queryByText('Settings')).toBeNull();
++  });
++});
++
++describe('WorkspaceHomeView + Sidebar live reorder sync & rollback (KAN-623)', () => {
++  beforeEach(() => {
++    setCsrfToken('csrf-token-kan623');
++  });
++
++  afterEach(() => {
++    cleanup();
++    vi.restoreAllMocks();
++    setCsrfToken(null);
++  });
++
++  it('reorders via keyboard Home, announces, updates Sidebar PROJECTS + New Work Item, and persists', async () => {
++    let serverOrder = ['GATELAB', 'KAN', 'OPS'];
++    const putCalls: string[][] = [];
++
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/auth/me')) {
++        return Promise.resolve(
++          jsonResponse({
++            id: 'u-1',
++            is_workspace_admin: true,
++            workspace_role: 'WORKSPACE_ADMIN',
++          }),
++        );
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve(jsonResponse({ authenticated: true, csrf_token: 'csrf-token-kan623' }));
++      }
++      if (url.includes('/api/v1/users/me/project-order') && init?.method === 'PUT') {
++        const rawBody = typeof init.body === 'string' ? init.body : '{}';
++        const parsed = JSON.parse(rawBody) as { project_keys: string[] };
++        serverOrder = parsed.project_keys;
++        putCalls.push(parsed.project_keys);
++        return Promise.resolve(jsonResponse({ project_keys: serverOrder }));
++      }
++      if (url.includes('/api/v1/projects/autocomplete')) {
++        const ordered = applyProjectOrder(SAMPLE_PROJECTS, serverOrder);
++        return Promise.resolve(
++          jsonResponse({ items: ordered, has_more: false, total_count: ordered.length }),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        const ordered = applyProjectOrder(SAMPLE_PROJECTS, serverOrder);
++        return Promise.resolve(jsonResponse({ items: ordered }));
++      }
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(jsonResponse([{ id: 'ws-1', name: 'General', slug: 'default', is_current: true }]));
++      }
++      return Promise.resolve(jsonResponse({}));
++    });
++
++    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter initialEntries={['/']}>
++          <Routes>
++            <Route
++              path="/"
++              element={
++                <>
++                  <RealtimeStatus state="open" />
++                  <LocationProbe />
++                  <Sidebar activePath="/" />
++                  <WorkspaceHomeView />
++                </>
++              }
++            />
++            <Route path="/projects/:key/issues" element={<LocationProbe />} />
++          </Routes>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('project-card-GATELAB')).toBeDefined();
++      expect(screen.getByTestId('sidebar-project-tree-GATELAB')).toBeDefined();
++    });
++
++    const grid = screen.getByTestId('workspace-projects-grid');
++    const initialCards = Array.from(grid.querySelectorAll('article')).map((el) =>
++      el.getAttribute('data-project-key'),
++    );
++    expect(initialCards).toEqual(['GATELAB', 'KAN', 'OPS']);
++
++    // Press Home on Kanban Platform drag handle to move it to #1
++    const kanHandle = screen.getByTestId('project-card-drag-handle-KAN');
++    kanHandle.focus();
++    fireEvent.keyDown(kanHandle, { key: 'Home' });
++
++    // Workspace Home grid updates immediately
++    await waitFor(() => {
++      const updatedCards = Array.from(grid.querySelectorAll('article')).map((el) =>
++        el.getAttribute('data-project-key'),
++      );
++      expect(updatedCards).toEqual(['KAN', 'GATELAB', 'OPS']);
++    });
++
++    // Live region announced the move
++    expect(screen.getByRole('status').textContent).toContain(
++      'Kanban Platform moved to position 1 of 3',
++    );
++
++    // Sidebar PROJECTS list immediately reordered with KAN #1 and expanded
++    const sidebarNav = screen.getByRole('navigation', { name: 'Projects navigation' });
++    const sidebarProjectNames = Array.from(
++      sidebarNav.querySelectorAll('.kb-project-expand-name'),
++    ).map((el) => el.textContent);
++    expect(sidebarProjectNames).toEqual(['Kanban Platform', 'Gate Lab', 'Operations']);
++    expect(
++      screen.getByRole('button', { name: 'Project: Kanban Platform' }).getAttribute('aria-expanded'),
++    ).toBe('true');
++
++    // PUT /api/v1/users/me/project-order persisted the new order
++    await waitFor(() => {
++      expect(putCalls).toEqual([['KAN', 'GATELAB', 'OPS']]);
++    });
++
++    // Clicking + New Work Item targets the new #1 project (KAN)
++    fireEvent.click(screen.getByTestId('home-create-issue-btn'));
++    await waitFor(() => {
++      expect(screen.getByTestId('location-probe').textContent).toBe('/projects/KAN/issues?create=1');
++    });
++  });
++
++  it('rolls back Workspace Home and Sidebar order when PUT /api/v1/users/me/project-order fails', async () => {
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/auth/me')) {
++        return Promise.resolve(jsonResponse({ id: 'u-1', workspace_role: 'WORKSPACE_MEMBER' }));
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve(jsonResponse({ authenticated: true, csrf_token: 'csrf-token-kan623' }));
++      }
++      if (url.includes('/api/v1/users/me/project-order') && init?.method === 'PUT') {
++        return Promise.resolve(jsonResponse({ code: 'INTERNAL_ERROR' }, 500));
++      }
++      if (url.includes('/api/v1/projects/autocomplete')) {
++        return Promise.resolve(
++          jsonResponse({ items: SAMPLE_PROJECTS, has_more: false, total_count: 3 }),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(jsonResponse({ items: SAMPLE_PROJECTS }));
++      }
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(jsonResponse([{ id: 'ws-1', name: 'General', slug: 'default', is_current: true }]));
++      }
++      return Promise.resolve(jsonResponse({}));
++    });
++
++    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter initialEntries={['/']}>
++          <RealtimeStatus state="open" />
++          <Sidebar activePath="/" />
++          <WorkspaceHomeView />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('project-card-KAN')).toBeDefined();
++    });
++
++    fireEvent.click(screen.getByTestId('project-card-move-top-KAN'));
++
++    // Error alert appears and order rolls back to GATELAB, KAN, OPS
++    await waitFor(() => {
++      expect(screen.getByTestId('workspace-project-reorder-error')).toBeDefined();
++    });
++
++    const grid = screen.getByTestId('workspace-projects-grid');
++    const restoredCards = Array.from(grid.querySelectorAll('article')).map((el) =>
++      el.getAttribute('data-project-key'),
++    );
++    expect(restoredCards).toEqual(['GATELAB', 'KAN', 'OPS']);
++
++    const sidebarNav = screen.getByRole('navigation', { name: 'Projects navigation' });
++    const sidebarProjectNames = Array.from(
++      sidebarNav.querySelectorAll('.kb-project-expand-name'),
++    ).map((el) => el.textContent);
++    expect(sidebarProjectNames).toEqual(['Gate Lab', 'Kanban Platform', 'Operations']);
++  });
++});
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index e9d9dfc3..75e7cd41 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -8,11 +8,30 @@ import React, {
+   useCallback,
+   useContext,
+   useEffect,
++  useRef,
+   useState,
+   type JSX,
+ } from 'react';
+ import { useQuery, useMutation, useQueryClient, QueryClientContext } from '@tanstack/react-query';
++import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { qk } from '../api/queryKeys';
++import { announce } from '../api/RealtimeStatus';
++import {
++  WorkspaceProjectCard,
++  WORKSPACE_PROJECT_CARD_DND_TYPE,
++  type WorkspaceHomeProject,
++} from './WorkspaceProjectCard';
++import {
++  applyProjectOrder,
++  areKeyOrdersEqual,
++  dispatchProjectOrderSaved,
++  dispatchProjectsReordered,
++  moveProjectKey,
++  persistProjectOrder,
++  reorderProjectKeys,
++  type ProjectDropEdge,
++  type ProjectMoveAction,
++} from './workspaceProjectOrder';
+ import {
+   IssuesWorkspaceRoute,
+   type IssuesWorkspaceRouteProps,
+@@ -50,7 +69,7 @@ import { DocsWorkspaceView } from '../features/docs/DocsWorkspaceView';
+ import { StickiesStory } from '../dev/StickiesStory';
+ import { IconStory } from '../dev/IconStory';
+ import { EntityStory } from '../dev/EntityStory';
+-import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
++import { type EntityIconType } from '../components/entity/EntityAvatar';
+ import { ProjectOverviewView } from '../features/stickies/ProjectOverviewView';
+ import { WorkspaceStickiesView } from '../features/stickies/WorkspaceStickiesView';
+ import { apiClient, apiFetch } from '../api/client';
+@@ -75,7 +94,7 @@ import { AboutPage } from '../features/about/AboutPage';
+ import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
+ import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
+ import { DocsCenterPage } from '../features/docs-center/DocsCenterPage';
+-import { CreateProjectModal, type CreatedProject } from '../features/projects/CreateProjectModal';
++import { CreateProjectModal } from '../features/projects/CreateProjectModal';
+ import { ProjectSavedViewsView } from '../features/views/ProjectSavedViewsView';
+ import { useSessionGuard } from '../features/auth/useSessionGuard';
+ import { useDrafts, deleteDraft, type IssueDraft } from '../features/drafts/draftsStore';
+@@ -323,31 +342,169 @@ export function ProjectIssuesRoute({
+   );
+ }
+ 
+-type WorkspaceHomeProject = CreatedProject & {
+-  readonly icon_type?: EntityIconType | null | undefined;
+-  readonly icon_emoji?: string | null | undefined;
+-  readonly icon_url?: string | null | undefined;
+-};
+-
+ /**
+- * Workspace Root Home View (`/` - KANBA-170, KANBA-166).
++ * Workspace Root Home View (`/` - KANBA-170, KANBA-166, KAN-623).
+  * Verifies initialization/authentication via `useSessionGuard`, loads projects from
+- * `GET /api/v1/projects`, and provides 1-click project & work item creation.
++ * `GET /api/v1/projects`, supports drag-handle / keyboard / touch per-user reordering,
++ * and provides 1-click project & work item creation.
+  */
+ function WorkspaceHomeInner({
+   currentUser,
++  monitorFactory = monitorForElements,
+ }: {
+   currentUser: {
+     workspace_role?: string;
+     is_server_admin?: boolean;
+     is_workspace_admin?: boolean;
+   } | null;
++  monitorFactory?: typeof monitorForElements | undefined;
+ }): JSX.Element {
+   useSessionGuard();
+   const navigate = useNavigate();
++  const queryClient = useContext(QueryClientContext);
+   const { features: wsFeatures } = useCurrentWorkspaceFeatures();
+   const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
+   const [createOpen, setCreateOpen] = useState(false);
++  const [draggingKey, setDraggingKey] = useState<string | null>(null);
++  const [dropTarget, setDropTarget] = useState<{
++    projectKey: string;
++    edge: ProjectDropEdge;
++  } | null>(null);
++  const [reorderError, setReorderError] = useState<string | null>(null);
++
++  const projectsRef = useRef<WorkspaceHomeProject[]>(projects);
++  useEffect(() => {
++    projectsRef.current = projects;
++  }, [projects]);
++  const handleRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
++  const reorderSeqRef = useRef(0);
++
++  const registerHandleRef = useCallback(
++    (projectKey: string, el: HTMLButtonElement | null): void => {
++      if (el) {
++        handleRefs.current.set(projectKey, el);
++      } else {
++        handleRefs.current.delete(projectKey);
++      }
++    },
++    [],
++  );
++
++  const handleDropEdgeChange = useCallback(
++    (projectKey: string, edge: ProjectDropEdge | null): void => {
++      setDropTarget((prev) => {
++        if (edge === null) {
++          return prev?.projectKey === projectKey ? null : prev;
++        }
++        if (prev?.projectKey === projectKey && prev.edge === edge) {
++          return prev;
++        }
++        return { projectKey, edge };
++      });
++    },
++    [],
++  );
++
++  const commitReorder = useCallback(
++    (nextKeys: readonly string[], movedKey: string, restoreFocus: boolean): void => {
++      const prevProjects = projectsRef.current;
++      const prevKeys = prevProjects.map((p) => p.identifier);
++      if (areKeyOrdersEqual(prevKeys, nextKeys)) {
++        return;
++      }
++
++      const nextProjects = applyProjectOrder(prevProjects, nextKeys);
++      const nextIndex = nextProjects.findIndex((p) => p.identifier === movedKey);
++      const movedProj = nextIndex >= 0 ? nextProjects[nextIndex] : undefined;
++
++      setReorderError(null);
++      setProjects(nextProjects);
++      dispatchProjectsReordered(nextKeys);
++
++      if (movedProj) {
++        announce(
++          `${movedProj.name} moved to position ${String(nextIndex + 1)} of ${String(nextProjects.length)}`,
++        );
++      }
++
++      if (restoreFocus) {
++        const focusHandle = (): void => {
++          handleRefs.current.get(movedKey)?.focus();
++        };
++        if (typeof requestAnimationFrame === 'function') {
++          requestAnimationFrame(focusHandle);
++        } else {
++          focusHandle();
++        }
++      }
++
++      const seq = reorderSeqRef.current + 1;
++      reorderSeqRef.current = seq;
++
++      void persistProjectOrder(nextKeys)
++        .then((savedKeys) => {
++          if (seq !== reorderSeqRef.current) {
++            return;
++          }
++          if (queryClient) {
++            void queryClient.invalidateQueries({ queryKey: qk.projects() });
++          }
++          dispatchProjectOrderSaved(savedKeys);
++        })
++        .catch(() => {
++          if (seq !== reorderSeqRef.current) {
++            return;
++          }
++          setProjects(prevProjects);
++          dispatchProjectsReordered(prevKeys);
++          if (queryClient) {
++            void queryClient.invalidateQueries({ queryKey: qk.projects() });
++          }
++          const msg = 'Could not save project order. Restored previous order.';
++          setReorderError(msg);
++          announce(msg);
++        });
++    },
++    [queryClient],
++  );
++
++  const handleMoveAction = useCallback(
++    (projectKey: string, action: ProjectMoveAction): void => {
++      const currentKeys = projectsRef.current.map((p) => p.identifier);
++      const nextKeys = moveProjectKey(currentKeys, projectKey, action);
++      commitReorder(nextKeys, projectKey, true);
++    },
++    [commitReorder],
++  );
++
++  useEffect(() => {
++    return monitorFactory({
++      canMonitor: ({ source }) => source.data.type === WORKSPACE_PROJECT_CARD_DND_TYPE,
++      onDragStart: ({ source }) => {
++        const key = typeof source.data.projectKey === 'string' ? source.data.projectKey : null;
++        setDraggingKey(key);
++      },
++      onDrop: ({ source, location }) => {
++        setDraggingKey(null);
++        setDropTarget(null);
++        const target = location.current.dropTargets[0];
++        if (!target) {
++          return;
++        }
++        const sourceKey =
++          typeof source.data.projectKey === 'string' ? source.data.projectKey : null;
++        const targetKey =
++          typeof target.data.projectKey === 'string' ? target.data.projectKey : null;
++        if (!sourceKey || !targetKey || sourceKey === targetKey) {
++          return;
++        }
++        const edge: ProjectDropEdge = target.data.edge === 'after' ? 'after' : 'before';
++        const currentKeys = projectsRef.current.map((p) => p.identifier);
++        const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
++        commitReorder(nextKeys, sourceKey, false);
++      },
++    });
++  }, [monitorFactory, commitReorder]);
+ 
+   useEffect(() => {
+     let active = true;
+@@ -457,6 +614,16 @@ function WorkspaceHomeInner({
+         </div>
+       </div>
+ 
++      {reorderError && (
++        <div
++          role="alert"
++          data-testid="workspace-project-reorder-error"
++          className="kb-workspace-reorder-error"
++        >
++          {reorderError}
++        </div>
++      )}
++
+       {displayProjects.length === 0 ? (
+         <div data-testid="no-accessible-projects" className="kb-workspace-no-projects">
+           No accessible projects
+@@ -466,7 +633,7 @@ function WorkspaceHomeInner({
+           data-testid="workspace-projects-grid"
+           className="kb-workspace-projects-grid"
+         >
+-          {displayProjects.map((proj) => {
++          {displayProjects.map((proj, index) => {
+             const projEffective = computeEffectiveProjectFeatures({
+               workspaceFeatures: wsFeatures,
+               featureOverrides: proj.feature_overrides,
+@@ -474,98 +641,28 @@ function WorkspaceHomeInner({
+               modulesEnabled: proj.modules_enabled,
+             });
+             const defaultRoute = getDefaultProjectRoute(proj.identifier, projEffective);
++            const canSeeSettings =
++              proj.is_project_admin === true ||
++              proj.capabilities?.includes('ADMIN') === true ||
++              proj.capabilities?.includes('PROJECT_ADMIN') === true ||
++              (proj.is_project_admin === undefined &&
++                (currentUser?.is_workspace_admin === true ||
++                  currentUser?.is_server_admin === true));
+             return (
+-              <article
++              <WorkspaceProjectCard
+                 key={proj.identifier}
+-                data-testid={`project-card-${proj.identifier}`}
+-                className="kb-project-card"
+-              >
+-                <div>
+-                  <div className="kb-project-card-header">
+-                    <div className="kb-project-card-identity">
+-                      <EntityAvatar
+-                        name={proj.name}
+-                        identifier={proj.identifier}
+-                        iconType={proj.icon_type}
+-                        iconEmoji={proj.icon_emoji}
+-                        iconUrl={proj.icon_url}
+-                        size="md"
+-                        testId={`project-card-avatar-${proj.identifier}`}
+-                      />
+-                      <h2 className="kb-project-card-title">
+-                        <Link
+-                          to={defaultRoute}
+-                          className="kb-project-card-stretched-link"
+-                        >
+-                          {proj.name}
+-                        </Link>
+-                      </h2>
+-                    </div>
+-                    <span className="kb-project-card-key">
+-                      {proj.identifier}
+-                    </span>
+-                  </div>
+-                  <p className="kb-project-card-desc">
+-                    {proj.description_markdown && proj.description_markdown.length > 0
+-                      ? proj.description_markdown
+-                      : 'Project workspace for issues, cycles, and docs.'}
+-                  </p>
+-                </div>
+-
+-                <div className="kb-project-card-links">
+-                  <Link
+-                    to={`/projects/${proj.identifier}/issues`}
+-                    className="kb-project-card-primary-link"
+-                  >
+-                    Work Items →
+-                  </Link>
+-                  {projEffective.board && (
+-                    <Link
+-                      to={`/projects/${proj.identifier}/board`}
+-                      className="kb-project-card-secondary-link"
+-                    >
+-                      Board
+-                    </Link>
+-                  )}
+-                  {projEffective.project_stickies && (
+-                    <Link
+-                      to={`/projects/${proj.identifier}/overview`}
+-                      className="kb-project-card-secondary-link"
+-                    >
+-                      Stickies
+-                    </Link>
+-                  )}
+-                  {projEffective.project_docs && (
+-                    <Link
+-                      to={`/projects/${proj.identifier}/docs`}
+-                      className="kb-project-card-secondary-link"
+-                    >
+-                      Docs
+-                    </Link>
+-                  )}
+-                  {(proj.is_project_admin === true ||
+-                    proj.capabilities?.includes('ADMIN') === true ||
+-                    proj.capabilities?.includes('PROJECT_ADMIN') === true ||
+-                    (proj.is_project_admin === undefined &&
+-                      (currentUser?.is_workspace_admin === true ||
+-                        currentUser?.is_server_admin === true))) && (
+-                    <>
+-                      <Link
+-                        to={`/projects/${proj.identifier}/settings`}
+-                        className="kb-project-card-secondary-link"
+-                      >
+-                        Settings
+-                      </Link>
+-                      <Link
+-                        to={`/projects/${proj.identifier}/settings/custom-fields`}
+-                        className="kb-project-card-secondary-link"
+-                      >
+-                        Custom Fields
+-                      </Link>
+-                    </>
+-                  )}
+-                </div>
+-              </article>
++                proj={proj}
++                index={index}
++                total={displayProjects.length}
++                projEffective={projEffective}
++                defaultRoute={defaultRoute}
++                canSeeSettings={canSeeSettings}
++                isDragging={draggingKey === proj.identifier}
++                dropEdge={dropTarget?.projectKey === proj.identifier ? dropTarget.edge : null}
++                onDropEdgeChange={handleDropEdgeChange}
++                onMoveAction={handleMoveAction}
++                registerHandleRef={registerHandleRef}
++              />
+             );
+           })}
+         </div>
+diff --git a/kanban/web/src/app/routesDeepCoverage.test.tsx b/kanban/web/src/app/routesDeepCoverage.test.tsx
+index 9f8565ac..a5459b77 100644
+--- a/kanban/web/src/app/routesDeepCoverage.test.tsx
++++ b/kanban/web/src/app/routesDeepCoverage.test.tsx
+@@ -619,7 +619,8 @@ describe('routesDeepCoverage', () => {
+       await waitFor(() => {
+         expect(screen.getByText(/Core Kanban/)).toBeDefined();
+       });
+-      expect(screen.getByText('Custom Fields')).toBeDefined();
++      expect(screen.getByText('Settings')).toBeDefined();
++      expect(screen.queryByText('Custom Fields')).toBeNull();
+       u2();
+     });
+ 
+diff --git a/kanban/web/src/app/workspaceProjectOrder.ts b/kanban/web/src/app/workspaceProjectOrder.ts
+new file mode 100644
+index 00000000..d5a9978f
+--- /dev/null
++++ b/kanban/web/src/app/workspaceProjectOrder.ts
+@@ -0,0 +1,187 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/**
++ * Per-user Workspace Home project ordering helpers and cross-surface event sync (KAN-623).
++ */
++
++import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
++
++export type ProjectDropEdge = 'before' | 'after';
++export type ProjectMoveAction = 'earlier' | 'later' | 'top' | 'bottom';
++
++export const PROJECTS_REORDERED_EVENT = 'kb:projects-reordered';
++export const PROJECT_UPDATED_EVENT = 'kb:project-updated';
++
++/**
++ * Reorder a list of project keys by moving `sourceKey` before or after `targetKey`.
++ * Returns a new array (or a shallow copy of `keys` if the move is a no-op or invalid).
++ */
++export function reorderProjectKeys(
++  keys: readonly string[],
++  sourceKey: string,
++  targetKey: string,
++  edge: ProjectDropEdge,
++): string[] {
++  if (sourceKey === targetKey) {
++    return [...keys];
++  }
++  const sourceIdx = keys.indexOf(sourceKey);
++  const targetIdx = keys.indexOf(targetKey);
++  if (sourceIdx === -1 || targetIdx === -1) {
++    return [...keys];
++  }
++  const withoutSource = keys.filter((k) => k !== sourceKey);
++  const adjustedTargetIdx = withoutSource.indexOf(targetKey);
++  const insertAt = edge === 'before' ? adjustedTargetIdx : adjustedTargetIdx + 1;
++  return [
++    ...withoutSource.slice(0, insertAt),
++    sourceKey,
++    ...withoutSource.slice(insertAt),
++  ];
++}
++
++/**
++ * Compute a new ordered project key list after a keyboard or 1-tap touch move action.
++ */
++export function moveProjectKey(
++  keys: readonly string[],
++  projectKey: string,
++  action: ProjectMoveAction,
++): string[] {
++  const idx = keys.indexOf(projectKey);
++  if (idx === -1 || keys.length <= 1) {
++    return [...keys];
++  }
++  let targetIdx = idx;
++  if (action === 'earlier') {
++    targetIdx = Math.max(0, idx - 1);
++  } else if (action === 'later') {
++    targetIdx = Math.min(keys.length - 1, idx + 1);
++  } else if (action === 'top') {
++    targetIdx = 0;
++  } else {
++    targetIdx = keys.length - 1;
++  }
++  if (targetIdx === idx) {
++    return [...keys];
++  }
++  const next = [...keys];
++  next.splice(idx, 1);
++  next.splice(targetIdx, 0, projectKey);
++  return next;
++}
++
++/**
++ * Order a list of project records according to `orderKeys`, keeping any unranked items
++ * at the end in their existing relative order.
++ */
++export function applyProjectOrder<T extends { identifier?: string | undefined; key?: string | undefined }>(
++  items: readonly T[],
++  orderKeys: readonly string[],
++): T[] {
++  if (items.length <= 1 || orderKeys.length === 0) {
++    return [...items];
++  }
++  const rankByKey = new Map<string, number>();
++  orderKeys.forEach((k, i) => {
++    if (!rankByKey.has(k)) {
++      rankByKey.set(k, i);
++    }
++  });
++  return [...items]
++    .map((item, originalIndex) => {
++      const k = item.identifier ?? item.key ?? '';
++      const rank = rankByKey.get(k);
++      return {
++        item,
++        originalIndex,
++        rank: rank ?? Number.MAX_SAFE_INTEGER,
++      };
++    })
++    .sort((a, b) => {
++      if (a.rank !== b.rank) {
++        return a.rank - b.rank;
++      }
++      return a.originalIndex - b.originalIndex;
++    })
++    .map((entry) => entry.item);
++}
++
++/**
++ * Check whether two key arrays have identical elements in the same order.
++ */
++export function areKeyOrdersEqual(a: readonly string[], b: readonly string[]): boolean {
++  if (a.length !== b.length) {
++    return false;
++  }
++  for (let i = 0; i < a.length; i += 1) {
++    if (a[i] !== b[i]) {
++      return false;
++    }
++  }
++  return true;
++}
++
++/**
++ * Persist the authenticated user's custom project order via PUT /api/v1/users/me/project-order.
++ */
++export async function persistProjectOrder(
++  projectKeys: readonly string[],
++  signal?: AbortSignal,
++): Promise<string[]> {
++  const csrfToken = await ensureSessionCsrfToken();
++  const headers: Record<string, string> = {
++    Accept: 'application/json',
++    'Content-Type': 'application/json',
++  };
++  if (csrfToken) {
++    headers['X-CSRF-Token'] = csrfToken;
++  }
++  const res = await fetch('/api/v1/users/me/project-order', {
++    method: 'PUT',
++    headers,
++    credentials: 'same-origin',
++    body: JSON.stringify({ project_keys: [...projectKeys] }),
++    ...(signal ? { signal } : {}),
++  });
++  if (!res.ok) {
++    throw new Error(`Failed to persist project order (HTTP ${String(res.status)})`);
++  }
++  const data = (await res.json()) as { project_keys?: unknown };
++  if (Array.isArray(data.project_keys)) {
++    return data.project_keys.filter((k): k is string => typeof k === 'string');
++  }
++  return [...projectKeys];
++}
++
++/**
++ * Notify Sidebar, Topbar switcher, and other surfaces of an immediate project order change.
++ */
++export function dispatchProjectsReordered(projectKeys: readonly string[]): void {
++  /* v8 ignore start */
++  if (typeof window === 'undefined') {
++    return;
++  }
++  /* v8 ignore stop */
++  window.dispatchEvent(
++    new CustomEvent(PROJECTS_REORDERED_EVENT, {
++      detail: { project_keys: [...projectKeys] },
++    }),
++  );
++}
++
++/**
++ * Notify all project-listening surfaces that server state has been updated.
++ */
++export function dispatchProjectOrderSaved(projectKeys: readonly string[]): void {
++  /* v8 ignore start */
++  if (typeof window === 'undefined') {
++    return;
++  }
++  /* v8 ignore stop */
++  window.dispatchEvent(
++    new CustomEvent(PROJECT_UPDATED_EVENT, {
++      detail: { project_keys: [...projectKeys] },
++    }),
++  );
++}

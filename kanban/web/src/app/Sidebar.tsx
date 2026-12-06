@@ -54,6 +54,7 @@ import {
   useBackdropDismiss,
 } from '../hooks/useBackdropDismiss';
 import { useOutsideClickDismiss } from '../hooks/useOutsideClickDismiss';
+import { applyProjectOrder, PROJECTS_REORDERED_EVENT } from './workspaceProjectOrder';
 import './Sidebar.css';
 
 export interface WorkspaceNavData {
@@ -297,6 +298,10 @@ export function Sidebar({
   const currentPath = activePathProp ?? locationPathname;
   const cleanCurrentPath = useMemo(() => currentPath.split(/[?#]/)[0] ?? '', [currentPath]);
   const focusedProjectKey = useMemo(() => extractProjectKeyFromPath(currentPath), [currentPath]);
+  const focusedProjectKeyRef = useRef<string | null>(focusedProjectKey);
+  useEffect(() => {
+    focusedProjectKeyRef.current = focusedProjectKey;
+  }, [focusedProjectKey]);
 
   // Stored desktop collapse state (fallback when unmanaged)
   const [localCollapsed, setLocalCollapsed] = useState<'open' | 'collapsed'>(() => {
@@ -536,17 +541,40 @@ export function Sidebar({
     const handleProjectUpdated = (): void => {
       refresh();
     };
+    const handleProjectsReordered = (e: Event): void => {
+      const detail = (
+        e as CustomEvent<{ project_keys?: unknown } | null | undefined>
+      ).detail;
+      const rawKeys = detail?.project_keys;
+      if (!Array.isArray(rawKeys)) {
+        return;
+      }
+      const keys = rawKeys.filter((k): k is string => typeof k === 'string');
+      if (keys.length === 0) {
+        return;
+      }
+      setFetchedProjects((prev) => applyProjectOrder(prev, keys));
+      const topKey = keys[0];
+      if (topKey && !focusedProjectKeyRef.current) {
+        setExpandedProjects((prev) => ({
+          ...prev,
+          [topKey]: true,
+        }));
+      }
+    };
     const handleOpenCreateProject = (): void => {
       setCreateProjectOpen(true);
     };
 
     window.addEventListener('kb:project-created', handleProjectCreated);
     window.addEventListener('kb:project-updated', handleProjectUpdated);
+    window.addEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
     window.addEventListener('kb:open-create-project', handleOpenCreateProject);
     return () => {
       active = false;
       window.removeEventListener('kb:project-created', handleProjectCreated);
       window.removeEventListener('kb:project-updated', handleProjectUpdated);
+      window.removeEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
       window.removeEventListener('kb:open-create-project', handleOpenCreateProject);
     };
   }, []);

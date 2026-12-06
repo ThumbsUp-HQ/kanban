@@ -151,7 +151,7 @@ describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
     expect(screen.queryByTestId('topbar-workspace-settings-link')).toBeNull();
   });
 
-  it('WorkspaceHomeView renders Settings and Custom Fields links for WORKSPACE_ADMIN and respects explicit deny', async () => {
+  it('WorkspaceHomeView renders Settings link (and omits retired Custom Fields link) for WORKSPACE_ADMIN and respects explicit deny', async () => {
     global.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = requestUrl(input);
       if (url.includes('/api/v1/auth/me')) {
@@ -202,9 +202,7 @@ describe('KAN-595 WORKSPACE_ADMIN Project Settings RBAC', () => {
     expect(settingsLinks).toHaveLength(1);
     expect(settingsLinks[0]?.getAttribute('href')).toBe('/projects/KAN/settings');
 
-    const cfLinks = screen.getAllByText('Custom Fields');
-    expect(cfLinks).toHaveLength(1);
-    expect(cfLinks[0]?.getAttribute('href')).toBe('/projects/KAN/settings/custom-fields');
+    expect(screen.queryByText('Custom Fields')).toBeNull();
   });
 
   it('ProjectSettingsPage allows WORKSPACE_ADMIN (is_project_admin=true) and blocks plain MEMBER', async () => {

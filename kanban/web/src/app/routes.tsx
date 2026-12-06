@@ -8,11 +8,30 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type JSX,
 } from 'react';
 import { useQuery, useMutation, useQueryClient, QueryClientContext } from '@tanstack/react-query';
+import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { qk } from '../api/queryKeys';
+import { announce } from '../api/RealtimeStatus';
+import {
+  WorkspaceProjectCard,
+  WORKSPACE_PROJECT_CARD_DND_TYPE,
+  type WorkspaceHomeProject,
+} from './WorkspaceProjectCard';
+import {
+  applyProjectOrder,
+  areKeyOrdersEqual,
+  dispatchProjectOrderSaved,
+  dispatchProjectsReordered,
+  moveProjectKey,
+  persistProjectOrder,
+  reorderProjectKeys,
+  type ProjectDropEdge,
+  type ProjectMoveAction,
+} from './workspaceProjectOrder';
 import {
   IssuesWorkspaceRoute,
   type IssuesWorkspaceRouteProps,
@@ -50,7 +69,7 @@ import { DocsWorkspaceView } from '../features/docs/DocsWorkspaceView';
 import { StickiesStory } from '../dev/StickiesStory';
 import { IconStory } from '../dev/IconStory';
 import { EntityStory } from '../dev/EntityStory';
-import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+import { type EntityIconType } from '../components/entity/EntityAvatar';
 import { ProjectOverviewView } from '../features/stickies/ProjectOverviewView';
 import { WorkspaceStickiesView } from '../features/stickies/WorkspaceStickiesView';
 import { apiClient, apiFetch } from '../api/client';
@@ -75,7 +94,7 @@ import { AboutPage } from '../features/about/AboutPage';
 import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
 import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
 import { DocsCenterPage } from '../features/docs-center/DocsCenterPage';
-import { CreateProjectModal, type CreatedProject } from '../features/projects/CreateProjectModal';
+import { CreateProjectModal } from '../features/projects/CreateProjectModal';
 import { ProjectSavedViewsView } from '../features/views/ProjectSavedViewsView';
 import { useSessionGuard } from '../features/auth/useSessionGuard';
 import { useDrafts, deleteDraft, type IssueDraft } from '../features/drafts/draftsStore';
@@ -323,31 +342,169 @@ export function ProjectIssuesRoute({
   );
 }
 
-type WorkspaceHomeProject = CreatedProject & {
-  readonly icon_type?: EntityIconType | null | undefined;
-  readonly icon_emoji?: string | null | undefined;
-  readonly icon_url?: string | null | undefined;
-};
-
 /**
- * Workspace Root Home View (`/` - KANBA-170, KANBA-166).
+ * Workspace Root Home View (`/` - KANBA-170, KANBA-166, KAN-623).
  * Verifies initialization/authentication via `useSessionGuard`, loads projects from
- * `GET /api/v1/projects`, and provides 1-click project & work item creation.
+ * `GET /api/v1/projects`, supports drag-handle / keyboard / touch per-user reordering,
+ * and provides 1-click project & work item creation.
  */
 function WorkspaceHomeInner({
   currentUser,
+  monitorFactory = monitorForElements,
 }: {
   currentUser: {
     workspace_role?: string;
     is_server_admin?: boolean;
     is_workspace_admin?: boolean;
   } | null;
+  monitorFactory?: typeof monitorForElements | undefined;
 }): JSX.Element {
   useSessionGuard();
   const navigate = useNavigate();
+  const queryClient = useContext(QueryClientContext);
   const { features: wsFeatures } = useCurrentWorkspaceFeatures();
   const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    projectKey: string;
+    edge: ProjectDropEdge;
+  } | null>(null);
+  const [reorderError, setReorderError] = useState<string | null>(null);
+
+  const projectsRef = useRef<WorkspaceHomeProject[]>(projects);
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
+  const handleRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const reorderSeqRef = useRef(0);
+
+  const registerHandleRef = useCallback(
+    (projectKey: string, el: HTMLButtonElement | null): void => {
+      if (el) {
+        handleRefs.current.set(projectKey, el);
+      } else {
+        handleRefs.current.delete(projectKey);
+      }
+    },
+    [],
+  );
+
+  const handleDropEdgeChange = useCallback(
+    (projectKey: string, edge: ProjectDropEdge | null): void => {
+      setDropTarget((prev) => {
+        if (edge === null) {
+          return prev?.projectKey === projectKey ? null : prev;
+        }
+        if (prev?.projectKey === projectKey && prev.edge === edge) {
+          return prev;
+        }
+        return { projectKey, edge };
+      });
+    },
+    [],
+  );
+
+  const commitReorder = useCallback(
+    (nextKeys: readonly string[], movedKey: string, restoreFocus: boolean): void => {
+      const prevProjects = projectsRef.current;
+      const prevKeys = prevProjects.map((p) => p.identifier);
+      if (areKeyOrdersEqual(prevKeys, nextKeys)) {
+        return;
+      }
+
+      const nextProjects = applyProjectOrder(prevProjects, nextKeys);
+      const nextIndex = nextProjects.findIndex((p) => p.identifier === movedKey);
+      const movedProj = nextIndex >= 0 ? nextProjects[nextIndex] : undefined;
+
+      setReorderError(null);
+      setProjects(nextProjects);
+      dispatchProjectsReordered(nextKeys);
+
+      if (movedProj) {
+        announce(
+          `${movedProj.name} moved to position ${String(nextIndex + 1)} of ${String(nextProjects.length)}`,
+        );
+      }
+
+      if (restoreFocus) {
+        const focusHandle = (): void => {
+          handleRefs.current.get(movedKey)?.focus();
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(focusHandle);
+        } else {
+          focusHandle();
+        }
+      }
+
+      const seq = reorderSeqRef.current + 1;
+      reorderSeqRef.current = seq;
+
+      void persistProjectOrder(nextKeys)
+        .then((savedKeys) => {
+          if (seq !== reorderSeqRef.current) {
+            return;
+          }
+          if (queryClient) {
+            void queryClient.invalidateQueries({ queryKey: qk.projects() });
+          }
+          dispatchProjectOrderSaved(savedKeys);
+        })
+        .catch(() => {
+          if (seq !== reorderSeqRef.current) {
+            return;
+          }
+          setProjects(prevProjects);
+          dispatchProjectsReordered(prevKeys);
+          if (queryClient) {
+            void queryClient.invalidateQueries({ queryKey: qk.projects() });
+          }
+          const msg = 'Could not save project order. Restored previous order.';
+          setReorderError(msg);
+          announce(msg);
+        });
+    },
+    [queryClient],
+  );
+
+  const handleMoveAction = useCallback(
+    (projectKey: string, action: ProjectMoveAction): void => {
+      const currentKeys = projectsRef.current.map((p) => p.identifier);
+      const nextKeys = moveProjectKey(currentKeys, projectKey, action);
+      commitReorder(nextKeys, projectKey, true);
+    },
+    [commitReorder],
+  );
+
+  useEffect(() => {
+    return monitorFactory({
+      canMonitor: ({ source }) => source.data.type === WORKSPACE_PROJECT_CARD_DND_TYPE,
+      onDragStart: ({ source }) => {
+        const key = typeof source.data.projectKey === 'string' ? source.data.projectKey : null;
+        setDraggingKey(key);
+      },
+      onDrop: ({ source, location }) => {
+        setDraggingKey(null);
+        setDropTarget(null);
+        const target = location.current.dropTargets[0];
+        if (!target) {
+          return;
+        }
+        const sourceKey =
+          typeof source.data.projectKey === 'string' ? source.data.projectKey : null;
+        const targetKey =
+          typeof target.data.projectKey === 'string' ? target.data.projectKey : null;
+        if (!sourceKey || !targetKey || sourceKey === targetKey) {
+          return;
+        }
+        const edge: ProjectDropEdge = target.data.edge === 'after' ? 'after' : 'before';
+        const currentKeys = projectsRef.current.map((p) => p.identifier);
+        const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
+        commitReorder(nextKeys, sourceKey, false);
+      },
+    });
+  }, [monitorFactory, commitReorder]);
 
   useEffect(() => {
     let active = true;
@@ -457,6 +614,16 @@ function WorkspaceHomeInner({
         </div>
       </div>
 
+      {reorderError && (
+        <div
+          role="alert"
+          data-testid="workspace-project-reorder-error"
+          className="kb-workspace-reorder-error"
+        >
+          {reorderError}
+        </div>
+      )}
+
       {displayProjects.length === 0 ? (
         <div data-testid="no-accessible-projects" className="kb-workspace-no-projects">
           No accessible projects
@@ -466,7 +633,7 @@ function WorkspaceHomeInner({
           data-testid="workspace-projects-grid"
           className="kb-workspace-projects-grid"
         >
-          {displayProjects.map((proj) => {
+          {displayProjects.map((proj, index) => {
             const projEffective = computeEffectiveProjectFeatures({
               workspaceFeatures: wsFeatures,
               featureOverrides: proj.feature_overrides,
@@ -474,98 +641,28 @@ function WorkspaceHomeInner({
               modulesEnabled: proj.modules_enabled,
             });
             const defaultRoute = getDefaultProjectRoute(proj.identifier, projEffective);
+            const canSeeSettings =
+              proj.is_project_admin === true ||
+              proj.capabilities?.includes('ADMIN') === true ||
+              proj.capabilities?.includes('PROJECT_ADMIN') === true ||
+              (proj.is_project_admin === undefined &&
+                (currentUser?.is_workspace_admin === true ||
+                  currentUser?.is_server_admin === true));
             return (
-              <article
+              <WorkspaceProjectCard
                 key={proj.identifier}
-                data-testid={`project-card-${proj.identifier}`}
-                className="kb-project-card"
-              >
-                <div>
-                  <div className="kb-project-card-header">
-                    <div className="kb-project-card-identity">
-                      <EntityAvatar
-                        name={proj.name}
-                        identifier={proj.identifier}
-                        iconType={proj.icon_type}
-                        iconEmoji={proj.icon_emoji}
-                        iconUrl={proj.icon_url}
-                        size="md"
-                        testId={`project-card-avatar-${proj.identifier}`}
-                      />
-                      <h2 className="kb-project-card-title">
-                        <Link
-                          to={defaultRoute}
-                          className="kb-project-card-stretched-link"
-                        >
-                          {proj.name}
-                        </Link>
-                      </h2>
-                    </div>
-                    <span className="kb-project-card-key">
-                      {proj.identifier}
-                    </span>
-                  </div>
-                  <p className="kb-project-card-desc">
-                    {proj.description_markdown && proj.description_markdown.length > 0
-                      ? proj.description_markdown
-                      : 'Project workspace for issues, cycles, and docs.'}
-                  </p>
-                </div>
-
-                <div className="kb-project-card-links">
-                  <Link
-                    to={`/projects/${proj.identifier}/issues`}
-                    className="kb-project-card-primary-link"
-                  >
-                    Work Items →
-                  </Link>
-                  {projEffective.board && (
-                    <Link
-                      to={`/projects/${proj.identifier}/board`}
-                      className="kb-project-card-secondary-link"
-                    >
-                      Board
-                    </Link>
-                  )}
-                  {projEffective.project_stickies && (
-                    <Link
-                      to={`/projects/${proj.identifier}/overview`}
-                      className="kb-project-card-secondary-link"
-                    >
-                      Stickies
-                    </Link>
-                  )}
-                  {projEffective.project_docs && (
-                    <Link
-                      to={`/projects/${proj.identifier}/docs`}
-                      className="kb-project-card-secondary-link"
-                    >
-                      Docs
-                    </Link>
-                  )}
-                  {(proj.is_project_admin === true ||
-                    proj.capabilities?.includes('ADMIN') === true ||
-                    proj.capabilities?.includes('PROJECT_ADMIN') === true ||
-                    (proj.is_project_admin === undefined &&
-                      (currentUser?.is_workspace_admin === true ||
-                        currentUser?.is_server_admin === true))) && (
-                    <>
-                      <Link
-                        to={`/projects/${proj.identifier}/settings`}
-                        className="kb-project-card-secondary-link"
-                      >
-                        Settings
-                      </Link>
-                      <Link
-                        to={`/projects/${proj.identifier}/settings/custom-fields`}
-                        className="kb-project-card-secondary-link"
-                      >
-                        Custom Fields
-                      </Link>
-                    </>
-                  )}
-                </div>
-              </article>
+                proj={proj}
+                index={index}
+                total={displayProjects.length}
+                projEffective={projEffective}
+                defaultRoute={defaultRoute}
+                canSeeSettings={canSeeSettings}
+                isDragging={draggingKey === proj.identifier}
+                dropEdge={dropTarget?.projectKey === proj.identifier ? dropTarget.edge : null}
+                onDropEdgeChange={handleDropEdgeChange}
+                onMoveAction={handleMoveAction}
+                registerHandleRef={registerHandleRef}
+              />
             );
           })}
         </div>
