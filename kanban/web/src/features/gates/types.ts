@@ -129,6 +129,18 @@ export interface GateTranscriptToolCall {
   output_bytes: number;
   duration_ms: number;
   status: string;
+  delivered_bytes?: number | undefined;
+  raw_output_bytes?: number | undefined;
+  delivered_sha256?: string | undefined;
+  raw_sha256?: string | undefined;
+  truncated?: boolean | undefined;
+  truncation_reason?: string | undefined;
+  framing_verified?: boolean | undefined;
+  image_sha256?: string | undefined;
+  image_dims?: string | undefined;
+  image_mime?: string | undefined;
+  image_delivery_status?: string | undefined;
+  compressed_in_later_turn?: boolean | undefined;
 }
 
 export interface GateTranscriptMessage {
@@ -137,6 +149,45 @@ export interface GateTranscriptMessage {
   content: string;
   recorded_at?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
+}
+
+export interface GateContextBudgetMetadata {
+  effective_num_ctx?: number | undefined;
+  effective_ctx_tokens?: number | undefined;
+  effective_max_output_tokens?: number | undefined;
+  prompt_budget_tokens?: number | undefined;
+  watermark_tokens?: number | undefined;
+  watermark_ratio?: number | undefined;
+  [key: string]: unknown;
+}
+
+export interface GateCompressionEvent {
+  turn_index?: number | undefined;
+  compressed_messages?: number | undefined;
+  evicted_images?: number | undefined;
+  bytes_before?: number | undefined;
+  bytes_after?: number | undefined;
+  [key: string]: unknown;
+}
+
+export interface GateVerdictSnapshot {
+  decision?: string | undefined;
+  grade?: string | undefined;
+  reason_markdown?: string | undefined;
+  cited_files?: string[] | undefined;
+  [key: string]: unknown;
+}
+
+export interface GateHarnessBudgetMetadata {
+  llm_turn_count?: number | undefined;
+  llm_turns?: number | undefined;
+  context_budget?: GateContextBudgetMetadata | undefined;
+  compression_events?: GateCompressionEvent[] | undefined;
+  compression_passes?: number | undefined;
+  pre_final_verdict?: GateVerdictSnapshot | undefined;
+  final_verdict?: GateVerdictSnapshot | undefined;
+  legacy_turn_cap_stripped?: boolean | undefined;
+  [key: string]: unknown;
 }
 
 export interface GateTranscriptData {
@@ -159,7 +210,7 @@ export interface GateTranscriptData {
   turn_count: number;
   tool_call_count: number;
   duration_ms?: number | null | undefined;
-  harness_metadata: Record<string, unknown>;
+  harness_metadata: GateHarnessBudgetMetadata;
   messages: GateTranscriptMessage[];
   tool_calls: GateTranscriptToolCall[];
   transcript_sha256?: string | null | undefined;

@@ -1,0 +1,2776 @@
+diff --git a/agent/cli_commands/validate_transition.py b/agent/cli_commands/validate_transition.py
+index 696ddd7d..e5d83731 100644
+--- a/agent/cli_commands/validate_transition.py
++++ b/agent/cli_commands/validate_transition.py
+@@ -8,6 +8,7 @@ from __future__ import annotations
+ import asyncio
+ import contextlib
+ import datetime as dt
++import hashlib
+ import ipaddress
+ import json
+ import logging
+@@ -36,6 +37,7 @@ from agent.cli_report import (
+     ValidationReport,
+ )
+ from agent.context.transition_context import (
++    RenderedContext,
+     RepoContext,
+     build_transition_context,
+ )
+@@ -43,7 +45,11 @@ from agent.context.verdict import (
+     VerdictParseError,
+     parse_verdict_output,
+ )
+-from agent.harnesses.in_app_sdk import InAppSdkHarness
++from agent.harnesses.in_app_sdk import (
++    MAX_TURN_TOOL_OUTPUT_BYTES,
++    InAppSdkHarness,
++    _redact_args,
++)
+ from agent.harnesses.remote_runner import RemoteRunnerHarness
+ from agent.providers.base import ToolCallStep
+ from agent.remote_runner.config import RunnerConfig
+@@ -56,12 +62,18 @@ from agent.testing.fixtures import (
+     FixtureLLMProvider,
+     load_cassette,
+ )
++from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
++from agent.tools.repo_path_guard import RepoToolPolicyError
++from agent.tools.repo_tools import BareGitRepoToolkit
++from agent.tools.schemas import validate_tool_args
+ from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
+ from kanban.runners.hub import (
+     HelloAckFrame,
+     HelloFrame,
+     RunnerWssHub,
+ )
++from kanban.security.scrubber import scrub_transcript_text
++from kanban.workflows.transcript_collector import MAX_PREVIEW_CHARS
+ 
+ if TYPE_CHECKING:
+     import argparse
+@@ -124,6 +136,108 @@ def _build_ollama_provider(
+     return OllamaProvider(settings, transport=transport), recorder
+ 
+ 
++def _build_openai_provider(
++    args: argparse.Namespace,
++    agent_config: dict[str, Any],
++) -> tuple[Any, RecordingTransport | None]:
++    """Build an OpenAIProvider wired to replay, record, or live transport."""
++    from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
++
++    from agent.providers.openai_provider import OpenAIProvider, OpenAISettings  # noqa: PLC0415
++    from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
++
++    model = getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
++    if not model:
++        msg = "--provider openai requires --model (or agent config model_id)"
++        raise ValueError(msg)
++    agent_config["model"] = str(model)
++    base_url_raw = getattr(args, "base_url", None) or agent_config.get("base_url")
++    api_key_raw = agent_config.get("api_key") or os.environ.get("OPENAI_API_KEY")
++    if not api_key_raw and getattr(args, "http_cassette", None) and not base_url_raw:
++        api_key_raw = "test-cassette-openai-key"
++    timeout_s = min(max(float(agent_config.get("timeout_ms") or 60_000) / 1000.0, 1.0), 600.0)
++    openai_kwargs: dict[str, Any] = {
++        "model_allowlist": (str(model),),
++        "timeout_s": timeout_s,
++        "base_url_kind": str(agent_config.get("base_url_kind") or "openai"),
++    }
++    if base_url_raw:
++        openai_kwargs["base_url"] = HttpUrl(str(base_url_raw))
++    if isinstance(api_key_raw, str) and api_key_raw.strip():
++        openai_kwargs["api_key"] = SecretStr(api_key_raw.strip())
++    raw_max_ctx = getattr(args, "max_context_tokens", None)
++    if raw_max_ctx is None:
++        raw_max_ctx = agent_config.get("max_context_tokens")
++    if raw_max_ctx is not None:
++        agent_config["max_context_tokens"] = int(raw_max_ctx)
++        openai_kwargs["max_context_tokens"] = int(raw_max_ctx)
++    settings = OpenAISettings(**openai_kwargs)
++    recorder: RecordingTransport | None = None
++    transport: httpx.AsyncBaseTransport | None = None
++    if getattr(args, "http_cassette", None):
++        transport = CassetteTransport(Path(args.http_cassette))
++    elif getattr(args, "record_http_cassette", None):
++        recorder = RecordingTransport()
++        transport = recorder
++    return OpenAIProvider(settings, transport=transport), recorder
++
++
++def _build_gemini_provider(
++    args: argparse.Namespace,
++    agent_config: dict[str, Any],
++) -> tuple[Any, RecordingTransport | None]:
++    """Build a GeminiProvider wired to replay, record, or live transport."""
++    from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
++
++    from agent.providers.gemini import GeminiProvider, GeminiSettings  # noqa: PLC0415
++    from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
++
++    model = getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
++    if not model:
++        msg = "--provider gemini requires --model (or agent config model_id)"
++        raise ValueError(msg)
++    agent_config["model"] = str(model)
++    base_url_raw = getattr(args, "base_url", None) or agent_config.get("base_url")
++    api_key_raw = agent_config.get("api_key") or os.environ.get("GEMINI_API_KEY")
++    if not api_key_raw and getattr(args, "http_cassette", None):
++        api_key_raw = "dummy-gemini-key-00000000000000000000"
++    mode = agent_config.get("mode")
++    if not mode:
++        if (
++            isinstance(api_key_raw, str)
++            and api_key_raw.startswith("AQ.")
++            and "aiplatform.googleapis.com" in str(base_url_raw or "").lower()
++        ):
++            mode = "vertex_express"
++        else:
++            mode = "ai_studio_paid"
++    timeout_s = min(max(float(agent_config.get("timeout_ms") or 60_000) / 1000.0, 1.0), 600.0)
++    gemini_kwargs: dict[str, Any] = {
++        "mode": str(mode),
++        "model_allowlist": (str(model),),
++        "timeout_s": timeout_s,
++    }
++    if base_url_raw:
++        gemini_kwargs["base_url"] = HttpUrl(str(base_url_raw))
++    if isinstance(api_key_raw, str) and api_key_raw.strip():
++        gemini_kwargs["api_key"] = SecretStr(api_key_raw.strip())
++    raw_max_ctx = getattr(args, "max_context_tokens", None)
++    if raw_max_ctx is None:
++        raw_max_ctx = agent_config.get("max_context_tokens")
++    if raw_max_ctx is not None:
++        agent_config["max_context_tokens"] = int(raw_max_ctx)
++        gemini_kwargs["max_context_tokens"] = int(raw_max_ctx)
++    settings = GeminiSettings(**gemini_kwargs)
++    recorder: RecordingTransport | None = None
++    transport: httpx.AsyncBaseTransport | None = None
++    if getattr(args, "http_cassette", None):
++        transport = CassetteTransport(Path(args.http_cassette))
++    elif getattr(args, "record_http_cassette", None):
++        recorder = RecordingTransport()
++        transport = recorder
++    return GeminiProvider(settings, transport=transport), recorder
++
++
+ class ExplicitFixtureLLMProvider(FixtureLLMProvider):
+     """Fixture LLM provider that replays explicit single cassette without slug mismatch."""
+ 
+@@ -157,6 +271,16 @@ logger = logging.getLogger(__name__)
+ 
+ _DEFAULT_TIMEOUT_MS: Final[int] = 60_000
+ _MIN_FRONTMATTER_PARTS: Final[int] = 3
++_DIRECT_REPO_TOOLS: Final[frozenset[str]] = frozenset(
++    {
++        "repo_tree",
++        "repo_read_file",
++        "repo_grep",
++        "repo_git_log",
++        "repo_git_diff",
++        "repo_view_image",
++    }
++)
+ 
+ 
+ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> None:
+@@ -164,13 +288,15 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
+     parser.add_argument(
+         "--agent-config",
+         type=str,
+-        required=True,
++        required=False,
++        default=None,
+         help="Path to YAML/JSON AgentDefinition config file.",
+     )
+     parser.add_argument(
+         "--ticket-file",
+         type=str,
+-        required=True,
++        required=False,
++        default=None,
+         help="Path to YAML/JSON or Markdown ticket file.",
+     )
+     parser.add_argument(
+@@ -188,13 +314,15 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
+     parser.add_argument(
+         "--from-state",
+         type=str,
+-        required=True,
++        required=False,
++        default=None,
+         help="Initial ticket state before transition (e.g. 'In Review').",
+     )
+     parser.add_argument(
+         "--to-state",
+         type=str,
+-        required=True,
++        required=False,
++        default=None,
+         help="Destination ticket state for transition (e.g. 'Done').",
+     )
+     parser.add_argument(
+@@ -281,6 +409,30 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
+         default=False,
+         help="Require decision to be 'approve'; exits with code 2 on 'reject'.",
+     )
++    parser.add_argument(
++        "--direct-tool",
++        type=str,
++        default=None,
++        help="Execute a single read-only repo tool directly (repo_tree, repo_read_file, repo_grep, repo_git_log, repo_git_diff, repo_view_image) with zero LLM call.",
++    )
++    parser.add_argument(
++        "--tool-args",
++        type=str,
++        default="{}",
++        help="JSON object string of arguments for --direct-tool (default '{}').",
++    )
++    parser.add_argument(
++        "--dump-transcript",
++        type=str,
++        default=None,
++        help="Write a scrubbed GateTranscriptData JSON file to this path.",
++    )
++    parser.add_argument(
++        "--verify-tool-delivery",
++        action="store_true",
++        default=False,
++        help="Re-execute ok repo tool calls outside the harness and verify delivered SHA-256 parity.",
++    )
+ 
+ 
+ def _load_yaml_or_json(path: Path) -> dict[str, Any]:
+@@ -594,6 +746,550 @@ async def _run_remote_loopback(
+             await server.wait_closed()
+ 
+ 
++def _extract_tool_error_code(text: str) -> str:
++    """Extract policy/tool error code from a TOOL_ERROR <CODE>: ... string."""
++    if text.startswith("TOOL_ERROR "):
++        rest = text[len("TOOL_ERROR ") :]
++        code = rest.split(":", 1)[0].split(" ", 1)[0].strip()
++        if code:
++            return code
++    return "TOOL_EXECUTION_ERROR"
++
++
++def _capture_collector(
++    ctx: RenderedContext,
++    *,
++    fallback_outcome: str,
++    error_code: str | None = None,
++) -> dict[str, Any]:
++    """Capture scrubbed TranscriptCollector fields before ctx.destroy() zeroizes secrets."""
++    tc = getattr(ctx, "transcript_collector", None)
++    if tc is None:
++        return {}
++    if getattr(tc, "outcome_status", None) == "running":
++        tc.set_outcome(
++            fallback_outcome,
++            is_partial=fallback_outcome in {"error", "timed_out"},
++            error_code=error_code,
++        )
++    return dict(
++        tc.to_persisted_fields(
++            ephemeral_token=ctx.ephemeral_token,
++            verdict_nonce=ctx.verdict_nonce,
++        )
++    )
++
++
++def _enrich_transcript_tool_calls(
++    collector_tool_calls: list[dict[str, Any]],
++    last_tool_traces: list[Any],
++    tool_trace_raw: list[dict[str, Any]],
++) -> list[dict[str, Any]]:
++    """Merge forensic ToolCallTrace fields into serialized GateTranscriptToolCall items."""
++    if collector_tool_calls:
++        merged: list[dict[str, Any]] = []
++        for idx, entry in enumerate(collector_tool_calls):
++            item = dict(entry)
++            if idx < len(last_tool_traces):
++                trace = last_tool_traces[idx]
++                for field_name in (
++                    "delivered_bytes",
++                    "raw_output_bytes",
++                    "delivered_sha256",
++                    "truncated",
++                    "image_sha256",
++                    "image_dims",
++                ):
++                    if item.get(field_name) is None:
++                        val = getattr(trace, field_name, None)
++                        if val is not None:
++                            item[field_name] = val
++            merged.append(item)
++        return merged
++
++    fallback: list[dict[str, Any]] = []
++    for idx, raw in enumerate(tool_trace_raw):
++        entry = {
++            "call_id": f"call-{idx + 1}",
++            "turn_index": 0,
++            "tool_name": raw.get("tool", ""),
++            "args_redacted": raw.get("args", {}),
++            "output_preview": raw.get("output_preview", ""),
++            "output_bytes": int(raw.get("output_bytes", 0) or 0),
++            "duration_ms": round(float(raw.get("duration_ms", 0.0) or 0.0)),
++            "status": raw.get("status", "ok"),
++        }
++        for opt in (
++            "delivered_bytes",
++            "raw_output_bytes",
++            "delivered_sha256",
++            "truncated",
++            "image_sha256",
++            "image_dims",
++        ):
++            if opt in raw and raw[opt] is not None:
++                entry[opt] = raw[opt]
++        fallback.append(entry)
++    return fallback
++
++
++def _write_transcript_dump(  # noqa: PLR0913
++    dump_path_str: str,
++    *,
++    execution: dict[str, Any],
++    issue: dict[str, Any],
++    agent_config: dict[str, Any],
++    harness_kind: str,
++    collector_fields: dict[str, Any],
++    prompt_tokens: int,
++    completion_tokens: int,
++    total_ms: float,
++    tool_calls_out: list[dict[str, Any]],
++) -> None:
++    """Write a scrubbed GateTranscriptData JSON file to dump_path_str."""
++    dump_path = Path(dump_path_str)
++    dump_path.parent.mkdir(parents=True, exist_ok=True)
++
++    raw_sha = collector_fields.get("transcript_sha256")
++    if isinstance(raw_sha, (bytes, bytearray)):
++        sha_hex = bytes(raw_sha).hex()
++    elif isinstance(raw_sha, str):
++        sha_hex = raw_sha
++    else:
++        sha_hex = None
++
++    started_at = collector_fields.get("started_at")
++    completed_at = collector_fields.get("completed_at")
++    started_iso = (
++        started_at.isoformat()
++        if isinstance(started_at, dt.datetime)
++        else (str(started_at) if started_at else dt.datetime.now(dt.UTC).isoformat())
++    )
++    completed_iso = (
++        completed_at.isoformat()
++        if isinstance(completed_at, dt.datetime)
++        else (str(completed_at) if completed_at else None)
++    )
++
++    provider_kind = (
++        collector_fields.get("provider_kind")
++        or agent_config.get("provider")
++        or agent_config.get("provider_kind")
++    )
++    model_id = (
++        collector_fields.get("model_id")
++        or agent_config.get("model_id")
++        or agent_config.get("model")
++    )
++    harness_label = (
++        collector_fields.get("harness_label")
++        or f"{harness_kind} ({provider_kind or 'unknown'}/{model_id or 'default'})"
++    )
++    messages_out = list(collector_fields.get("messages_json") or [])
++    p_tok = collector_fields.get("prompt_tokens")
++    c_tok = collector_fields.get("completion_tokens")
++    dur = collector_fields.get("duration_ms")
++
++    payload: dict[str, Any] = {
++        "execution_id": str(execution.get("id") or ""),
++        "issue_id": str(execution.get("id") or ""),
++        "issue_key": str(issue.get("key") or ""),
++        "project_id": str(execution.get("project_key") or ""),
++        "hook_name": str(
++            agent_config.get("display_name") or agent_config.get("slug") or "validate-transition"
++        ),
++        "hook_kind": str(agent_config.get("hook_kind") or "agent_interceptor"),
++        "harness_kind": str(collector_fields.get("harness_kind") or harness_kind),
++        "harness_label": str(harness_label),
++        "provider_kind": str(provider_kind) if provider_kind is not None else None,
++        "model_id": str(model_id) if model_id is not None else None,
++        "outcome_status": str(collector_fields.get("outcome_status") or "error"),
++        "is_partial": bool(collector_fields.get("is_partial", False)),
++        "error_code": collector_fields.get("error_code"),
++        "prompt_tokens": int(p_tok) if p_tok is not None else int(prompt_tokens),
++        "completion_tokens": int(c_tok) if c_tok is not None else int(completion_tokens),
++        "turn_count": int(collector_fields.get("turn_count") or len(messages_out)),
++        "tool_call_count": int(collector_fields.get("tool_call_count") or len(tool_calls_out)),
++        "duration_ms": int(dur) if dur is not None else max(0, round(total_ms)),
++        "harness_metadata": dict(collector_fields.get("harness_metadata") or {}),
++        "messages": messages_out,
++        "tool_calls": tool_calls_out,
++        "transcript_sha256": sha_hex,
++        "started_at": started_iso,
++        "completed_at": completed_iso,
++        "created_at": started_iso,
++    }
++    dump_path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
++
++
++async def _verify_tool_delivery(
++    tool_calls: list[dict[str, Any]],
++    repo_ctx: RepoContext | None,
++) -> tuple[int, list[dict[str, Any]]]:
++    """Re-execute status=='ok' repo tool calls outside the LLM loop and verify SHA-256 parity."""
++    if repo_ctx is None or not repo_ctx.mirror_path:
++        return 0, []
++    toolkit = BareGitRepoToolkit(
++        mirror_path=repo_ctx.mirror_path,
++        head_commit=repo_ctx.head_commit,
++    )
++    harness = InAppSdkHarness()
++    empty_mcp = EphemeralMcpReadToolkit(None, None, allowed_tools=frozenset())
++    turn_bytes: dict[int, int] = {}
++    verified_calls = 0
++    mismatches: list[dict[str, Any]] = []
++
++    for idx, entry in enumerate(tool_calls):
++        tool_name = str(entry.get("tool_name") or entry.get("tool") or "")
++        status = str(entry.get("status") or "")
++        if status != "ok" or tool_name not in _DIRECT_REPO_TOOLS:
++            continue
++        verified_calls += 1
++        call_id = str(entry.get("call_id") or f"call-{idx + 1}")
++        turn_index = int(entry.get("turn_index") or 0)
++        raw_args = entry.get("args_redacted") if "args_redacted" in entry else entry.get("args")
++        args = dict(raw_args) if isinstance(raw_args, dict) else {}
++        preview = str(entry.get("output_preview") or "")
++        recorded_sha = entry.get("delivered_sha256")
++        recorded_img_sha = entry.get("image_sha256")
++
++        if tool_name == "repo_view_image":
++            if preview.startswith(("[IMAGE_ALREADY_ATTACHED", "[IMAGE_BUDGET_EXHAUSTED")):
++                continue
++            try:
++                clean = validate_tool_args("repo_view_image", args)
++                img_res = await toolkit.repo_view_image(**clean)
++            except RepoToolPolicyError as exc:
++                mismatches.append(
++                    {
++                        "call_id": call_id,
++                        "tool_name": tool_name,
++                        "reason": f"re-execution failed: {exc.code}: {exc.message}",
++                    }
++                )
++                continue
++            expected_img_sha = img_res.sha256
++            actual_sha = recorded_img_sha or recorded_sha
++            if actual_sha:
++                if actual_sha != expected_img_sha:
++                    mismatches.append(
++                        {
++                            "call_id": call_id,
++                            "tool_name": tool_name,
++                            "expected_sha256": expected_img_sha,
++                            "actual_sha256": str(actual_sha),
++                        }
++                    )
++            elif preview:
++                meta_text = scrub_transcript_text(
++                    f"IMAGE_ATTACHED path={img_res.path} mime={img_res.mime_type} "
++                    f"dims={img_res.width}x{img_res.height} bytes={len(img_res.data)} "
++                    f"sha256={img_res.sha256}"
++                )
++                stub_preview = f"[image path={img_res.path} bytes={len(img_res.data)}]"
++                if preview not in {meta_text, stub_preview} and expected_img_sha not in preview:
++                    mismatches.append(
++                        {
++                            "call_id": call_id,
++                            "tool_name": tool_name,
++                            "expected_sha256": expected_img_sha,
++                            "actual_sha256": hashlib.sha256(preview.encode("utf-8")).hexdigest(),
++                        }
++                    )
++            continue
++
++        try:
++            _st, text_len, text = await harness._execute_single_tool(  # noqa: SLF001
++                tool_name, args, toolkit, empty_mcp
++            )
++        except RepoToolPolicyError as exc:
++            mismatches.append(
++                {
++                    "call_id": call_id,
++                    "tool_name": tool_name,
++                    "reason": f"re-execution failed: {exc.code}: {exc.message}",
++                }
++            )
++            continue
++
++        used_turn_bytes = turn_bytes.get(turn_index, 0)
++        remaining = MAX_TURN_TOOL_OUTPUT_BYTES - used_turn_bytes
++        if remaining <= 0:
++            capped_text = (
++                "[TURN_TOOL_OUTPUT_BUDGET_REACHED - "
++                "narrow path/lines or continue next turn]"
++            )
++        elif text_len > remaining:
++            capped_text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
++            capped_text += "\n[TRUNCATED - narrow your path or pattern]"
++        else:
++            capped_text = text
++        turn_bytes[turn_index] = used_turn_bytes + min(text_len, max(remaining, 0))
++
++        expected_text = scrub_transcript_text(capped_text)
++        expected_sha = hashlib.sha256(expected_text.encode("utf-8")).hexdigest()
++
++        if recorded_sha:
++            if str(recorded_sha) != expected_sha:
++                mismatches.append(
++                    {
++                        "call_id": call_id,
++                        "tool_name": tool_name,
++                        "expected_sha256": expected_sha,
++                        "actual_sha256": str(recorded_sha),
++                    }
++                )
++        elif preview:
++            if preview.endswith("\n...[truncated]") and len(expected_text) > MAX_PREVIEW_CHARS:
++                bounded_expected = expected_text[:MAX_PREVIEW_CHARS] + "\n...[truncated]"
++                expected_sha_cmp = hashlib.sha256(bounded_expected.encode("utf-8")).hexdigest()
++            else:
++                expected_sha_cmp = expected_sha
++            actual_sha = hashlib.sha256(preview.encode("utf-8")).hexdigest()
++            if actual_sha != expected_sha_cmp:
++                mismatches.append(
++                    {
++                        "call_id": call_id,
++                        "tool_name": tool_name,
++                        "expected_sha256": expected_sha_cmp,
++                        "actual_sha256": actual_sha,
++                    }
++                )
++        else:
++            expected_bytes = len(expected_text.encode("utf-8"))
++            recorded_bytes = int(entry.get("delivered_bytes") or entry.get("output_bytes") or 0)
++            if recorded_bytes != expected_bytes:
++                mismatches.append(
++                    {
++                        "call_id": call_id,
++                        "tool_name": tool_name,
++                        "expected_bytes": expected_bytes,
++                        "actual_bytes": recorded_bytes,
++                    }
++                )
++
++    return verified_calls, mismatches
++
++
++async def _handle_direct_tool(
++    args: argparse.Namespace,
++    *,
++    t0: float,
++) -> tuple[ValidationReport, ExitCode]:
++    """Execute a single read-only repo tool directly outside the LLM loop (<50ms)."""
++    direct_tool = str(getattr(args, "direct_tool", "") or "").strip()
++    if direct_tool not in _DIRECT_REPO_TOOLS:
++        total_ms = (time.perf_counter() - t0) * 1000.0
++        return ValidationReport(
++            schema_version="kb-validate-transition-report/v1",
++            command="validate-transition",
++            rendered_context="N/A",
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=total_ms),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="failed",
++                error_code="TOOL_NOT_PERMITTED",
++                detail=(
++                    f"Tool '{direct_tool}' is not permitted in --direct-tool mode. "
++                    f"Allowed: {sorted(_DIRECT_REPO_TOOLS)}"
++                ),
++            ),
++        ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
++
++    raw_tool_args = getattr(args, "tool_args", "{}")
++    if isinstance(raw_tool_args, dict):
++        parsed_args = dict(raw_tool_args)
++    else:
++        try:
++            loaded_args = json.loads(str(raw_tool_args or "{}"))
++        except json.JSONDecodeError as exc:
++            total_ms = (time.perf_counter() - t0) * 1000.0
++            return ValidationReport(
++                schema_version="kb-validate-transition-report/v1",
++                command="validate-transition",
++                rendered_context="N/A",
++                tool_trace=(),
++                metrics=ReportMetrics(total_latency_ms=total_ms),
++                schema_status=SchemaStatus(
++                    valid=False,
++                    status="failed",
++                    error_code="INVALID_ARGUMENTS",
++                    detail=f"Invalid JSON for --tool-args: {exc}",
++                ),
++            ), ExitCode.RUNTIME_ERROR
++        if not isinstance(loaded_args, dict):
++            total_ms = (time.perf_counter() - t0) * 1000.0
++            return ValidationReport(
++                schema_version="kb-validate-transition-report/v1",
++                command="validate-transition",
++                rendered_context="N/A",
++                tool_trace=(),
++                metrics=ReportMetrics(total_latency_ms=total_ms),
++                schema_status=SchemaStatus(
++                    valid=False,
++                    status="failed",
++                    error_code="INVALID_ARGUMENTS",
++                    detail="Flag --tool-args must decode to a JSON object.",
++                ),
++            ), ExitCode.RUNTIME_ERROR
++        parsed_args = loaded_args
++
++    if not getattr(args, "repo_path", None):
++        total_ms = (time.perf_counter() - t0) * 1000.0
++        return ValidationReport(
++            schema_version="kb-validate-transition-report/v1",
++            command="validate-transition",
++            rendered_context="N/A",
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=total_ms),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="failed",
++                error_code="REPO_PATH_REQUIRED",
++                detail="--repo-path is required when using --direct-tool.",
++            ),
++        ), ExitCode.RUNTIME_ERROR
++
++    repo_path = Path(args.repo_path)
++    if not repo_path.exists():
++        total_ms = (time.perf_counter() - t0) * 1000.0
++        return ValidationReport(
++            schema_version="kb-validate-transition-report/v1",
++            command="validate-transition",
++            rendered_context="N/A",
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=total_ms),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="failed",
++                error_code="FILE_NOT_FOUND",
++                detail=f"Repo path does not exist: {repo_path}",
++            ),
++        ), ExitCode.RUNTIME_ERROR
++
++    git_dir = repo_path / ".git" if (repo_path / ".git").exists() else repo_path
++    head_commit = _resolve_head_commit(repo_path, getattr(args, "head_ref", "HEAD") or "HEAD")
++    toolkit = BareGitRepoToolkit(mirror_path=git_dir, head_commit=head_commit)
++    harness = InAppSdkHarness()
++    empty_mcp = EphemeralMcpReadToolkit(None, None, allowed_tools=frozenset())
++    probe_ctx = RenderedContext(
++        yaml_bytes=b"",
++        sha256="0" * 64,
++        delimiter=f"<<<KB_DIRECT_{uuid.uuid4().hex[:12]}>>>",
++        verdict_nonce="direct_tool_probe_nonce_0000",
++        ephemeral_token=bytearray(),
++        allowed_mutable_fields=frozenset(),
++    )
++
++    redacted_args = _redact_args(parsed_args)
++    image_sha256: str | None = None
++    image_dims: str | None = None
++    image_mime: str | None = None
++    raw_output_bytes = 0
++
++    t_tool_start = time.perf_counter()
++    try:
++        clean_args = validate_tool_args(direct_tool, parsed_args)
++        if direct_tool == "repo_view_image":
++            img_res = await toolkit.repo_view_image(**clean_args)
++            raw_output_bytes = len(img_res.data)
++            image_sha256 = img_res.sha256
++            image_dims = f"{img_res.width}x{img_res.height}"
++            image_mime = img_res.mime_type
++        else:
++            raw_res = str(await getattr(toolkit, direct_tool)(**clean_args))
++            raw_output_bytes = len(raw_res.encode("utf-8"))
++        status, _out_len, delivered_raw = await harness._execute_single_tool(  # noqa: SLF001
++            direct_tool, parsed_args, toolkit, empty_mcp
++        )
++    except RepoToolPolicyError as exc:
++        status = "error"
++        delivered_raw = f"TOOL_ERROR {exc.code}: {exc.message}"
++        raw_output_bytes = len(delivered_raw.encode("utf-8"))
++
++    tool_duration_ms = (time.perf_counter() - t_tool_start) * 1000.0
++    delivered_text = scrub_transcript_text(delivered_raw)
++    framed_text = scrub_transcript_text(
++        InAppSdkHarness._frame_tool_output(probe_ctx, direct_tool, delivered_text)  # noqa: SLF001
++    )
++    delivered_bytes = len(delivered_text.encode("utf-8"))
++    delivered_sha256 = hashlib.sha256(delivered_text.encode("utf-8")).hexdigest()
++    truncated = (
++        "[TRUNCATED" in delivered_text
++        or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in delivered_text
++        or (direct_tool != "repo_view_image" and raw_output_bytes > delivered_bytes)
++    )
++
++    step_result: dict[str, Any] = {
++        "status": status,
++        "duration_ms": round(tool_duration_ms, 3),
++        "raw_output_bytes": raw_output_bytes,
++        "delivered_bytes": delivered_bytes,
++        "delivered_sha256": delivered_sha256,
++        "truncated": truncated,
++    }
++    if image_sha256 is not None:
++        step_result["image_sha256"] = image_sha256
++        step_result["image_dims"] = image_dims
++        step_result["image_mime"] = image_mime
++    if getattr(args, "verbose_tools", False):
++        step_result["delivered_output"] = delivered_text
++
++    transition_details: dict[str, Any] = {
++        "mode": "direct_tool",
++        "tool": direct_tool,
++        "args": redacted_args,
++        "head_commit": head_commit,
++        "status": status,
++        "raw_output_bytes": raw_output_bytes,
++        "delivered_bytes": delivered_bytes,
++        "delivered_sha256": delivered_sha256,
++        "truncated": truncated,
++        "delivered_output": delivered_text,
++        "framed_output": framed_text,
++    }
++    if image_sha256 is not None:
++        transition_details["image_sha256"] = image_sha256
++        transition_details["image_dims"] = image_dims
++        transition_details["image_mime"] = image_mime
++
++    total_ms = (time.perf_counter() - t0) * 1000.0
++    if status == "error":
++        err_code = _extract_tool_error_code(delivered_text)
++        exit_code = (
++            ExitCode.SCHEMA_OR_POLICY_VIOLATION
++            if err_code in {"REPO_SECRET_PATH_DENIED", "TOOL_NOT_PERMITTED", "REPO_PATH_INVALID"}
++            else ExitCode.RUNTIME_ERROR
++        )
++        schema_status = SchemaStatus(
++            valid=False,
++            status="failed",
++            error_code=err_code,
++            detail=delivered_text,
++        )
++    else:
++        exit_code = ExitCode.OK
++        schema_status = SchemaStatus(
++            valid=True,
++            status="passed",
++            detail=(
++                f"mode: direct_tool, tool: {direct_tool}, "
++                f"delivered_bytes: {delivered_bytes}, delivered_sha256: {delivered_sha256}"
++            ),
++        )
++
++    return ValidationReport(
++        schema_version="kb-validate-transition-report/v1",
++        command="validate-transition",
++        rendered_context=f"# Direct tool probe: {direct_tool} | Head commit: {head_commit}",
++        tool_trace=(ToolCallStep(tool=direct_tool, args=redacted_args, result=step_result),),
++        metrics=ReportMetrics(total_latency_ms=total_ms),
++        schema_status=schema_status,
++        transition_details=transition_details,
++    ), exit_code
++
++
+ async def handle_validate_transition(
+     args: argparse.Namespace,
+     *,
+@@ -602,6 +1298,9 @@ async def handle_validate_transition(
+     """Execute validate-transition CLI command across in_app_sdk, cli_pipe or remote_runner."""
+     t0 = time.perf_counter()
+ 
++    if getattr(args, "direct_tool", None):
++        return await _handle_direct_tool(args, t0=t0)
++
+     # 1. Validate & load --agent-config
+     if not getattr(args, "agent_config", None):
+         total_ms = (time.perf_counter() - t0) * 1000.0
+@@ -696,6 +1395,38 @@ async def handle_validate_transition(
+             ),
+         ), ExitCode.RUNTIME_ERROR
+ 
++    if not getattr(args, "from_state", None):
++        total_ms = (time.perf_counter() - t0) * 1000.0
++        return ValidationReport(
++            schema_version="kb-validate-transition-report/v1",
++            command="validate-transition",
++            rendered_context="N/A",
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=total_ms),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="failed",
++                error_code="INVALID_ARGUMENTS",
++                detail="Flag --from-state is required.",
++            ),
++        ), ExitCode.RUNTIME_ERROR
++
++    if not getattr(args, "to_state", None):
++        total_ms = (time.perf_counter() - t0) * 1000.0
++        return ValidationReport(
++            schema_version="kb-validate-transition-report/v1",
++            command="validate-transition",
++            rendered_context="N/A",
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=total_ms),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="failed",
++                error_code="INVALID_ARGUMENTS",
++                detail="Flag --to-state is required.",
++            ),
++        ), ExitCode.RUNTIME_ERROR
++
+     ticket_path = Path(args.ticket_file)
+     if not ticket_path.exists() or ticket_path.is_dir():
+         total_ms = (time.perf_counter() - t0) * 1000.0
+@@ -838,55 +1569,145 @@ async def handle_validate_transition(
+     prompt_tokens = 0
+     completion_tokens = 0
+     ttft_ms: float | None = None
++    collector_fields: dict[str, Any] = {}
++    last_tool_traces: list[Any] = []
++    verbose_tools = bool(getattr(args, "verbose_tools", False))
++    dump_transcript_path = getattr(args, "dump_transcript", None)
++    verify_tool_delivery = bool(getattr(args, "verify_tool_delivery", False))
++    forensics_requested = bool(verbose_tools or dump_transcript_path or verify_tool_delivery)
++
++    if getattr(ctx, "transcript_collector", None) is not None:
++        ctx.transcript_collector.bind_secrets(
++            ephemeral_token=ctx.ephemeral_token,
++            verdict_nonce=ctx.verdict_nonce,
++        )
+ 
+     try:
+         if harness_kind == "in_app_sdk":
+             provider_inst: Any = None
+             recorder: Any = None
+-            provider_kind = getattr(args, "provider", None) or agent_config.get("provider")
+-            if provider_kind == "ollama":
+-                provider_inst, recorder = _build_ollama_provider(args, agent_config)
+-            elif getattr(args, "cassette", None):
++            explicit_provider = getattr(args, "provider", None)
++            if getattr(args, "cassette", None) and explicit_provider in (None, "fixture"):
+                 cas = load_cassette(args.cassette)
+                 provider_inst = ExplicitFixtureLLMProvider([cas])
+                 ttft_ms = cas.simulated_ttft_ms
++            else:
++                provider_kind = explicit_provider or agent_config.get("provider")
++                if provider_kind is None and agent_config.get("provider_kind") in (
++                    "openai",
++                    "gemini",
++                ):
++                    provider_kind = agent_config.get("provider_kind")
++                if provider_kind == "ollama":
++                    provider_inst, recorder = _build_ollama_provider(args, agent_config)
++                elif provider_kind == "openai":
++                    provider_inst, recorder = _build_openai_provider(args, agent_config)
++                elif provider_kind == "gemini":
++                    provider_inst, recorder = _build_gemini_provider(args, agent_config)
++                elif getattr(args, "cassette", None):
++                    cas = load_cassette(args.cassette)
++                    provider_inst = ExplicitFixtureLLMProvider([cas])
++                    ttft_ms = cas.simulated_ttft_ms
+ 
+             mcp_transport: Any = None
+             if getattr(args, "mcp_fixture", None):
+                 mcp_data = _load_yaml_or_json(Path(args.mcp_fixture))
+                 mcp_transport = _build_mcp_fixture_transport(mcp_data)
+ 
++            run_agent_config = dict(agent_config)
++            if isinstance(run_agent_config.get("provider"), str):
++                run_agent_config.setdefault("provider_kind", run_agent_config.pop("provider"))
++
+             in_app_harness = InAppSdkHarness(
+                 provider=provider_inst,
+                 mcp_transport=mcp_transport,
+             )
+             try:
+-                raw_bytes = await in_app_harness.run(ctx, agent_config)
++                raw_bytes = await in_app_harness.run(ctx, run_agent_config)
+             finally:
+                 if recorder is not None and getattr(args, "record_http_cassette", None):
+                     recorder.save(args.record_http_cassette)
+ 
+-            for t in in_app_harness.last_tool_traces:
++            last_tool_traces = list(in_app_harness.last_tool_traces)
++            collector_fields = _capture_collector(ctx, fallback_outcome="approved")
++            tc_entries = list(collector_fields.get("tool_calls_json") or [])
++
++            for idx, t in enumerate(last_tool_traces):
++                tc_entry = (
++                    tc_entries[idx]
++                    if idx < len(tc_entries) and isinstance(tc_entries[idx], dict)
++                    else {}
++                )
++                delivered_bytes = (
++                    getattr(t, "delivered_bytes", None)
++                    or tc_entry.get("delivered_bytes")
++                    or t.output_bytes
++                )
++                raw_output_bytes = (
++                    getattr(t, "raw_output_bytes", None)
++                    if getattr(t, "raw_output_bytes", None) is not None
++                    else tc_entry.get("raw_output_bytes")
++                )
++                if raw_output_bytes is None:
++                    raw_output_bytes = t.output_bytes
++                output_preview = str(tc_entry.get("output_preview") or "")
++                delivered_sha256 = (
++                    getattr(t, "delivered_sha256", None) or tc_entry.get("delivered_sha256")
++                )
++                if delivered_sha256 is None and output_preview:
++                    delivered_sha256 = hashlib.sha256(output_preview.encode("utf-8")).hexdigest()
++                truncated = bool(
++                    getattr(t, "truncated", None)
++                    or tc_entry.get("truncated")
++                    or "[TRUNCATED" in output_preview
++                    or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in output_preview
++                )
++                image_sha256 = getattr(t, "image_sha256", None) or tc_entry.get("image_sha256")
++                image_dims = getattr(t, "image_dims", None) or tc_entry.get("image_dims")
++
++                step_result: dict[str, Any] = {
++                    "status": t.status,
++                    "duration_ms": t.duration_ms,
++                    "output_bytes": t.output_bytes,
++                    "delivered_bytes": delivered_bytes,
++                    "raw_output_bytes": raw_output_bytes,
++                    "delivered_sha256": delivered_sha256,
++                    "truncated": truncated,
++                    "image_sha256": image_sha256,
++                    "image_dims": image_dims,
++                }
++                if verbose_tools:
++                    step_result["output_preview"] = output_preview
++
+                 tool_steps.append(
+                     ToolCallStep(
+                         tool=t.tool_name,
+                         args=t.args_redacted,
+-                        result={
+-                            "status": t.status,
+-                            "duration_ms": t.duration_ms,
+-                            "output_bytes": t.output_bytes,
+-                        },
++                        result=step_result,
+                     )
+                 )
+-                tool_trace_raw.append(
+-                    {
+-                        "tool": t.tool_name,
+-                        "args": t.args_redacted,
+-                        "duration_ms": t.duration_ms,
+-                        "status": t.status,
+-                        "output_bytes": t.output_bytes,
+-                    }
+-                )
++
++                raw_entry: dict[str, Any] = {
++                    "tool": t.tool_name,
++                    "args": t.args_redacted,
++                    "duration_ms": t.duration_ms,
++                    "status": t.status,
++                    "output_bytes": t.output_bytes,
++                }
++                if forensics_requested:
++                    raw_entry.update(
++                        {
++                            "delivered_bytes": delivered_bytes,
++                            "raw_output_bytes": raw_output_bytes,
++                            "delivered_sha256": delivered_sha256,
++                            "truncated": truncated,
++                            "image_sha256": image_sha256,
++                            "image_dims": image_dims,
++                        }
++                    )
++                    if verbose_tools:
++                        raw_entry["output_preview"] = output_preview
++                tool_trace_raw.append(raw_entry)
+ 
+             if in_app_harness.last_report:
+                 prompt_tokens = in_app_harness.last_report.prompt_tokens
+@@ -931,9 +1752,38 @@ async def handle_validate_transition(
+ 
+         # 7. Parse verdict output (KB-P5-19a)
+         verdict_res = parse_verdict_output(raw_bytes, ctx)
++        if not collector_fields:
++            collector_fields = _capture_collector(
++                ctx,
++                fallback_outcome=(
++                    "approved" if verdict_res.decision.decision == "approve" else "rejected"
++                ),
++            )
+ 
+     except VerdictParseError as exc:
++        if not collector_fields:
++            collector_fields = _capture_collector(
++                ctx, fallback_outcome="error", error_code=exc.code
++            )
+         total_ms = (time.perf_counter() - t0) * 1000.0
++        if dump_transcript_path:
++            enriched_calls = _enrich_transcript_tool_calls(
++                list(collector_fields.get("tool_calls_json") or []),
++                last_tool_traces,
++                tool_trace_raw,
++            )
++            _write_transcript_dump(
++                dump_transcript_path,
++                execution=execution,
++                issue=issue,
++                agent_config=agent_config,
++                harness_kind=harness_kind,
++                collector_fields=collector_fields,
++                prompt_tokens=prompt_tokens,
++                completion_tokens=completion_tokens,
++                total_ms=total_ms,
++                tool_calls_out=enriched_calls,
++            )
+         return ValidationReport(
+             schema_version="kb-validate-transition-report/v1",
+             command="validate-transition",
+@@ -961,11 +1811,35 @@ async def handle_validate_transition(
+             },
+         ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
+     except Exception as exc:  # noqa: BLE001
++        err_code = getattr(exc, "code", type(exc).__name__)
++        if not collector_fields:
++            collector_fields = _capture_collector(
++                ctx,
++                fallback_outcome="timed_out" if isinstance(exc, TimeoutError) else "error",
++                error_code=err_code,
++            )
+         total_ms = (time.perf_counter() - t0) * 1000.0
+-        code = getattr(exc, "code", type(exc).__name__)
++        if dump_transcript_path:
++            enriched_calls = _enrich_transcript_tool_calls(
++                list(collector_fields.get("tool_calls_json") or []),
++                last_tool_traces,
++                tool_trace_raw,
++            )
++            _write_transcript_dump(
++                dump_transcript_path,
++                execution=execution,
++                issue=issue,
++                agent_config=agent_config,
++                harness_kind=harness_kind,
++                collector_fields=collector_fields,
++                prompt_tokens=prompt_tokens,
++                completion_tokens=completion_tokens,
++                total_ms=total_ms,
++                tool_calls_out=enriched_calls,
++            )
+         exit_code = (
+             ExitCode.SCHEMA_OR_POLICY_VIOLATION
+-            if "POLICY" in code or "BANNED" in code or "OVERRIDE" in code
++            if "POLICY" in err_code or "BANNED" in err_code or "OVERRIDE" in err_code
+             else ExitCode.RUNTIME_ERROR
+         )
+         return ValidationReport(
+@@ -977,15 +1851,17 @@ async def handle_validate_transition(
+             schema_status=SchemaStatus(
+                 valid=False,
+                 status="failed",
+-                error_code=code,
++                error_code=err_code,
+                 detail=str(exc),
+             ),
+         ), exit_code
+     finally:
++        if not collector_fields:
++            collector_fields = _capture_collector(ctx, fallback_outcome="error")
+         ctx.destroy()
+ 
+     decision_str = verdict_res.decision.decision
+-    verdict_dict = {
++    verdict_dict: dict[str, Any] = {
+         "decision": decision_str,
+         "reason_markdown": verdict_res.decision.reason_markdown,
+         "verdict_sha256": verdict_res.verdict_sha256,
+@@ -993,8 +1869,42 @@ async def handle_validate_transition(
+         "field_updates": verdict_res.decision.field_updates,
+         "add_labels": list(verdict_res.decision.add_labels),
+     }
++    verdict_grade = getattr(verdict_res.verdict, "grade", None)
++    verdict_cited = list(getattr(verdict_res.verdict, "cited_files", None) or [])
++    if verdict_grade is not None:
++        verdict_dict["grade"] = verdict_grade
++    if verdict_cited:
++        verdict_dict["cited_files"] = verdict_cited
++
++    enriched_tool_calls = _enrich_transcript_tool_calls(
++        list(collector_fields.get("tool_calls_json") or []),
++        last_tool_traces,
++        tool_trace_raw,
++    )
++
++    delivery_verification: dict[str, Any] | None = None
++    if verify_tool_delivery and repo_ctx is not None:
++        verified_calls, mismatches = await _verify_tool_delivery(enriched_tool_calls, repo_ctx)
++        delivery_verification = {
++            "verified_calls": verified_calls,
++            "mismatches": mismatches,
++        }
+ 
+     total_ms = (time.perf_counter() - t0) * 1000.0
++    if dump_transcript_path:
++        _write_transcript_dump(
++            dump_transcript_path,
++            execution=execution,
++            issue=issue,
++            agent_config=agent_config,
++            harness_kind=harness_kind,
++            collector_fields=collector_fields,
++            prompt_tokens=prompt_tokens,
++            completion_tokens=completion_tokens,
++            total_ms=total_ms,
++            tool_calls_out=enriched_tool_calls,
++        )
++
+     metrics = ReportMetrics(
+         ttft_ms=ttft_ms,
+         total_latency_ms=total_ms,
+@@ -1002,8 +1912,19 @@ async def handle_validate_transition(
+         completion_tokens=completion_tokens,
+     )
+ 
+-    # 8. Check --require-approve policy
+-    if decision_str == "reject" and getattr(args, "require_approve", False):
++    # 8. Check --verify-tool-delivery and --require-approve policy
++    if delivery_verification is not None and delivery_verification["mismatches"]:
++        schema_status = SchemaStatus(
++            valid=False,
++            status="failed",
++            error_code="TOOL_DELIVERY_MISMATCH",
++            detail=(
++                f"Tool delivery verification failed with "
++                f"{len(delivery_verification['mismatches'])} mismatch(es)."
++            ),
++        )
++        exit_code = ExitCode.SCHEMA_OR_POLICY_VIOLATION
++    elif decision_str == "reject" and getattr(args, "require_approve", False):
+         schema_status = SchemaStatus(
+             valid=False,
+             status="failed",
+@@ -1022,6 +1943,29 @@ async def handle_validate_transition(
+         )
+         exit_code = ExitCode.OK
+ 
++    transition_details_out: dict[str, Any] = {
++        "harness": harness_kind,
++        "delimiter": ctx.delimiter,
++        "head_commit": head_commit,
++        "redaction_count": redaction_count,
++        "verdict": verdict_dict,
++        "tool_trace": tool_trace_raw,
++    }
++    raw_hm = dict(collector_fields.get("harness_metadata") or {})
++    hm_out = (
++        raw_hm
++        if forensics_requested and raw_hm
++        else {
++            k: raw_hm[k]
++            for k in ("context_budget", "compression_events", "llm_turn_count")
++            if k in raw_hm
++        }
++    )
++    if hm_out:
++        transition_details_out["harness_metadata"] = hm_out
++    if delivery_verification is not None:
++        transition_details_out["delivery_verification"] = delivery_verification
++
+     report = ValidationReport(
+         schema_version="kb-validate-transition-report/v1",
+         command="validate-transition",
+@@ -1029,14 +1973,7 @@ async def handle_validate_transition(
+         tool_trace=tuple(tool_steps),
+         metrics=metrics,
+         schema_status=schema_status,
+-        transition_details={
+-            "harness": harness_kind,
+-            "delimiter": ctx.delimiter,
+-            "head_commit": head_commit,
+-            "redaction_count": redaction_count,
+-            "verdict": verdict_dict,
+-            "tool_trace": tool_trace_raw,
+-        },
++        transition_details=transition_details_out,
+     )
+ 
+     return report, exit_code
+diff --git a/kanban/web/src/features/gates/GateTranscriptModal.tsx b/kanban/web/src/features/gates/GateTranscriptModal.tsx
+index 8d882ad6..c9eb412a 100644
+--- a/kanban/web/src/features/gates/GateTranscriptModal.tsx
++++ b/kanban/web/src/features/gates/GateTranscriptModal.tsx
+@@ -1,9 +1,15 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { useCallback, useEffect, useRef, useState, type JSX } from 'react';
++import React, { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
++import { createPortal } from 'react-dom';
+ import { apiClient } from '../../api/client';
+-import type { GateTranscriptData, GateTranscriptToolCall } from './types';
++import type {
++  GateCompressionEvent,
++  GateTranscriptData,
++  GateTranscriptMessage,
++  GateTranscriptToolCall,
++} from './types';
+ import './gates.css';
+ 
+ export interface GateTranscriptModalProps {
+@@ -12,7 +18,146 @@ export interface GateTranscriptModalProps {
+   onClose: () => void;
+ }
+ 
++type TranscriptViewTab = 'all' | 'timeline' | 'errors';
++
++const ERROR_CODE_EXPLANATIONS: Record<string, string> = {
++  GATE_TIMEOUT:
++    'Gate execution exceeded the configured timeout before completing a final verdict.',
++  TIMEOUT:
++    'Provider request timed out before completing a final verdict.',
++  MODEL_INELIGIBLE_FOR_TASK:
++    'The configured model is ineligible for transition gate evaluation (missing tool-calling/structured output support or insufficient context window).',
++  TOOL_LOOP_LIMIT_EXCEEDED:
++    'The agent reached the maximum turn or tool-call loop budget without emitting a final verdict.',
++  MCP_CALL_CAP_EXCEEDED:
++    'The agent exceeded the maximum per-execution read-only MCP tool call cap.',
++  TOOL_NOT_PERMITTED:
++    'The agent attempted to invoke a tool outside its read-only permission boundary.',
++  REPO_SECRET_PATH_DENIED:
++    'Access to a sensitive or secret repository path (.env, keys, or credentials) was blocked by policy.',
++  MCP_TRANSPORT_UNAVAILABLE:
++    'The internal read-only MCP transport was unavailable during gate execution.',
++  HARNESS_ERROR:
++    'The transition gate harness encountered an unexpected runtime error.',
++  VERDICT_MALFORMED:
++    'The agent output did not contain a valid kb-transition-verdict/v1 JSON payload.',
++  VERDICT_NONCE_MISMATCH:
++    'The verdict nonce did not match the anti-forgery nonce issued for this transition.',
++  VERDICT_FIELD_NOT_ALLOWED:
++    'The verdict attempted to mutate an issue field outside allowed_mutable_fields.',
++  VERDICT_AMBIGUOUS:
++    'Multiple conflicting verdict decisions were emitted in the same gate output.',
++  TOOL_DELIVERY_MISMATCH:
++    'Re-executed tool output SHA-256 did not match the recorded transcript delivery hash.',
++};
++
++export function describeGateErrorCode(
++  errorCode: string | null | undefined,
++  outcomeStatus?: string | null,
++  isPartial?: boolean
++): string {
++  const normalizedCode = errorCode ? errorCode.trim().toUpperCase() : '';
++  const base = normalizedCode ? ERROR_CODE_EXPLANATIONS[normalizedCode] : undefined;
++  if (base) {
++    return isPartial ? `${base} Partial transcript captured prior to interruption.` : base;
++  }
++  if (normalizedCode) {
++    const suffix = isPartial ? ' Partial transcript captured prior to interruption.' : '';
++    return `Gate execution stopped with diagnostic code ${normalizedCode}.${suffix}`;
++  }
++  if (outcomeStatus === 'timed_out') {
++    return 'Gate execution timed out before finalizing a verdict.';
++  }
++  if (outcomeStatus === 'error') {
++    return 'Gate execution failed with an unspecified harness error.';
++  }
++  if (outcomeStatus === 'cancelled') {
++    return 'Gate execution was cancelled before completion.';
++  }
++  if (outcomeStatus === 'aborted_stale') {
++    return 'Gate execution was aborted because the issue state changed before completion.';
++  }
++  if (isPartial) {
++    return 'Partial transcript captured before gate execution completed.';
++  }
++  return '';
++}
++
++function isCallTruncated(call: GateTranscriptToolCall): boolean {
++  return (
++    (call.truncated ?? false) ||
++    call.output_preview.includes('[TRUNCATED') ||
++    call.output_preview.includes('[TURN_TOOL_OUTPUT_BUDGET_REACHED')
++  );
++}
++
++function extractPrimaryTarget(args: Record<string, unknown>): string | null {
++  const pathVal = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : null;
++  if (pathVal) {
++    const start = typeof args.start_line === 'number' ? args.start_line : null;
++    const end = typeof args.end_line === 'number' ? args.end_line : null;
++    if (start !== null && end !== null) {
++      return `${pathVal}:${String(start)}-${String(end)}`;
++    }
++    return pathVal;
++  }
++  if (typeof args.pattern === 'string' && args.pattern.trim()) {
++    const pat = args.pattern.trim();
++    return pat.length > 36 ? `pattern="${pat.slice(0, 33)}..."` : `pattern="${pat}"`;
++  }
++  if (typeof args.identifier === 'string' && args.identifier.trim()) {
++    return args.identifier.trim();
++  }
++  if (typeof args.slug === 'string' && args.slug.trim()) {
++    return args.slug.trim();
++  }
++  if (typeof args.query === 'string' && args.query.trim()) {
++    const q = args.query.trim();
++    return q.length > 36 ? `query="${q.slice(0, 33)}..."` : `query="${q}"`;
++  }
++  if (typeof args.base_ref === 'string' && args.base_ref.trim()) {
++    return `base=${args.base_ref.trim()}`;
++  }
++  return null;
++}
++
++function summarizeCompression(data: GateTranscriptData): {
++  hasCompression: boolean;
++  compressedMessages: number;
++  evictedImages: number;
++  passes: number;
++} {
++  const meta = data.harness_metadata;
++  const events: GateCompressionEvent[] = Array.isArray(meta.compression_events)
++    ? meta.compression_events
++    : [];
++  const passes = typeof meta.compression_passes === 'number' ? meta.compression_passes : events.length;
++  let compressedMessages = 0;
++  let evictedImages = 0;
++  for (const ev of events) {
++    if (typeof ev.compressed_messages === 'number') {
++      compressedMessages += ev.compressed_messages;
++    }
++    if (typeof ev.evicted_images === 'number') {
++      evictedImages += ev.evicted_images;
++    }
++  }
++  return {
++    hasCompression: events.length > 0 || passes > 0,
++    compressedMessages,
++    evictedImages,
++    passes,
++  };
++}
++
+ export function formatTranscriptMarkdown(data: GateTranscriptData): string {
++  const llmTurns =
++    typeof data.harness_metadata.llm_turn_count === 'number'
++      ? data.harness_metadata.llm_turn_count
++      : typeof data.harness_metadata.llm_turns === 'number'
++        ? data.harness_metadata.llm_turns
++        : null;
++
+   const lines: string[] = [
+     `# Gate Transcript: ${data.hook_name || data.hook_kind}`,
+     '',
+@@ -21,11 +166,30 @@ export function formatTranscriptMarkdown(data: GateTranscriptData): string {
+     `- **Harness:** \`${data.harness_label || data.harness_kind}\``,
+     `- **Duration:** ${data.duration_ms !== null && data.duration_ms !== undefined ? `${String(data.duration_ms)} ms` : 'N/A'}`,
+     `- **Tool Calls:** ${String(data.tool_call_count)}`,
+-    `- **Turns:** ${String(data.turn_count)}`,
++    `- **Turns:** ${llmTurns !== null ? `${String(llmTurns)} LLM turns (${String(data.messages.length)} msgs)` : String(data.turn_count)}`,
+   ];
++
++  const budget = data.harness_metadata.context_budget;
++  if (budget) {
++    const effCtx = budget.effective_num_ctx ?? budget.effective_ctx_tokens;
++    const effOut = budget.effective_max_output_tokens;
++    const watermark = budget.watermark_tokens;
++    const parts: string[] = [];
++    if (typeof effCtx === 'number') parts.push(`ctx=${String(effCtx)}`);
++    if (typeof effOut === 'number') parts.push(`max_out=${String(effOut)}`);
++    if (typeof watermark === 'number') parts.push(`watermark=${String(watermark)}`);
++    if (parts.length > 0) {
++      lines.push(`- **Context Budget:** ${parts.join(', ')}`);
++    }
++  }
++
+   if (data.error_code) {
+     lines.push(`- **Error Code:** \`${data.error_code}\``);
+   }
++  const explanation = describeGateErrorCode(data.error_code, data.outcome_status, data.is_partial);
++  if (explanation) {
++    lines.push(`- **Diagnostic:** ${explanation}`);
++  }
+   if (data.transcript_sha256) {
+     lines.push(`- **SHA-256:** \`${data.transcript_sha256}\``);
+   }
+@@ -34,9 +198,21 @@ export function formatTranscriptMarkdown(data: GateTranscriptData): string {
+   if (data.tool_calls.length > 0) {
+     lines.push('## Tool Calls', '');
+     for (const tc of data.tool_calls) {
++      const deliveredBytes = tc.delivered_bytes ?? tc.output_bytes;
++      const truncatedFlag = isCallTruncated(tc);
++      lines.push(
++        `### [${String(tc.turn_index)}] ${tc.tool_name} (${tc.status}, ${String(tc.duration_ms)} ms, delivered=${String(deliveredBytes)} B${tc.raw_output_bytes !== undefined && tc.raw_output_bytes > deliveredBytes ? ` / raw=${String(tc.raw_output_bytes)} B` : ''}${truncatedFlag ? ', TRUNCATED' : ''})`,
++        ''
++      );
++      if (tc.delivered_sha256) {
++        lines.push(`- **Delivered SHA-256:** \`${tc.delivered_sha256}\``);
++      }
++      if (tc.image_dims) {
++        lines.push(
++          `- **Image:** ${tc.image_dims}${tc.image_mime ? ` (${tc.image_mime})` : ''}`
++        );
++      }
+       lines.push(
+-        `### [${String(tc.turn_index)}] ${tc.tool_name} (${tc.status}, ${String(tc.duration_ms)} ms)`,
+-        '',
+         '**Args:**',
+         '```json',
+         JSON.stringify(tc.args_redacted, null, 2),
+@@ -82,13 +258,30 @@ function triggerDownload(filename: string, content: string, mimeType: string): v
+ 
+ function ToolCallCard({
+   call,
+-  index,
++  expanded,
++  onToggle,
+ }: {
+   readonly call: GateTranscriptToolCall;
+-  readonly index: number;
++  readonly expanded: boolean;
++  readonly onToggle: () => void;
+ }): JSX.Element {
+-  const [expanded, setExpanded] = useState(index === 0);
++  const [shaCopied, setShaCopied] = useState(false);
+   const argsText = JSON.stringify(call.args_redacted, null, 2);
++  const deliveredBytes = call.delivered_bytes ?? call.output_bytes;
++  const showRawRatio =
++    call.raw_output_bytes !== undefined && call.raw_output_bytes > deliveredBytes;
++  const truncated = isCallTruncated(call);
++  const targetChip = extractPrimaryTarget(call.args_redacted);
++  const shaToDisplay = call.delivered_sha256 ?? call.image_sha256;
++
++  const handleCopySha = (): void => {
++    if (!shaToDisplay) return;
++    void navigator.clipboard.writeText(shaToDisplay);
++    setShaCopied(true);
++    setTimeout(() => {
++      setShaCopied(false);
++    }, 2000);
++  };
+ 
+   return (
+     <div
+@@ -99,13 +292,34 @@ function ToolCallCard({
+         type="button"
+         className="gate-transcript-tool-card__summary"
+         aria-expanded={expanded}
+-        onClick={() => {
+-          setExpanded((prev) => !prev);
+-        }}
++        onClick={onToggle}
+       >
+-        <span className="gate-transcript-tool-card__name">{call.tool_name}</span>
++        <span className="gate-transcript-tool-card__title-group">
++          <span className="gate-transcript-tool-card__name">{call.tool_name}</span>
++          {targetChip && <code className="gate-transcript-target-chip">{targetChip}</code>}
++        </span>
+         <span className="gate-transcript-tool-card__meta">
+-          Turn {call.turn_index} | {call.duration_ms} ms | {call.output_bytes} B |{' '}
++          Turn {call.turn_index} | {call.duration_ms} ms |{' '}
++          {showRawRatio
++            ? `${String(deliveredBytes)} / ${String(call.raw_output_bytes)} B`
++            : `${String(deliveredBytes)} B`}
++          {truncated && (
++            <>
++              {' '}
++              <span className="gate-transcript-badge gate-transcript-badge--truncated">
++                TRUNCATED
++              </span>
++            </>
++          )}
++          {(call.image_dims ?? call.image_mime) && (
++            <>
++              {' '}
++              <span className="gate-transcript-badge gate-transcript-badge--info">
++                {[call.image_dims, call.image_mime].filter(Boolean).join(' ')}
++              </span>
++            </>
++          )}{' '}
++          |{' '}
+           <span
+             className={`gate-transcript-badge gate-transcript-badge--${call.status === 'ok' ? 'approved' : 'rejected'}`}
+           >
+@@ -115,7 +329,42 @@ function ToolCallCard({
+       </button>
+       {expanded && (
+         <div className="gate-transcript-tool-card__body">
+-          <div className="gate-transcript-tool-card__label">Call ID: {call.call_id}</div>
++          <div className="gate-transcript-tool-card__meta-row">
++            <span className="gate-transcript-tool-card__label">Call ID: {call.call_id}</span>
++            {call.framing_verified && (
++              <span className="gate-transcript-badge gate-transcript-badge--ok">
++                framing verified
++              </span>
++            )}
++            {call.compressed_in_later_turn && (
++              <span className="gate-transcript-badge gate-transcript-badge--partial">
++                compressed in later turn
++              </span>
++            )}
++            {call.truncation_reason && (
++              <span className="gate-transcript-badge gate-transcript-badge--warning">
++                {call.truncation_reason}
++              </span>
++            )}
++          </div>
++          {shaToDisplay && (
++            <div
++              className="gate-transcript-sha-row"
++              data-testid={`transcript-tool-sha-${call.call_id}`}
++            >
++              <code className="gate-transcript-hash">
++                sha256: {shaToDisplay.slice(0, 12)}
++              </code>
++              <button
++                type="button"
++                className="gate-transcript-copy-sha-btn"
++                data-testid={`transcript-copy-sha-${call.call_id}`}
++                onClick={handleCopySha}
++              >
++                {shaCopied ? 'Copied SHA' : 'Copy SHA'}
++              </button>
++            </div>
++          )}
+           <div className="gate-transcript-tool-card__label">Arguments (scrubbed)</div>
+           <pre className="gate-transcript-pre">
+             <code>{argsText}</code>
+@@ -130,6 +379,29 @@ function ToolCallCard({
+   );
+ }
+ 
++function MessageCard({
++  msg,
++  idx,
++}: {
++  readonly msg: GateTranscriptMessage;
++  readonly idx: number;
++}): JSX.Element {
++  return (
++    <div
++      className={`gate-transcript-msg gate-transcript-msg--${msg.role}`}
++      data-testid={`transcript-msg-${String(idx)}`}
++    >
++      <div className="gate-transcript-msg__header">
++        <span className="gate-transcript-msg__role">{msg.role}</span>
++        <span className="gate-transcript-msg__turn">Turn {msg.turn_index}</span>
++      </div>
++      <pre className="gate-transcript-pre">
++        <code>{msg.content}</code>
++      </pre>
++    </div>
++  );
++}
++
+ export function GateTranscriptModal({
+   executionId,
+   issueKey,
+@@ -141,7 +413,10 @@ export function GateTranscriptModal({
+     errorMsg: string | null;
+   } | null>(null);
+   const [copyFeedback, setCopyFeedback] = useState<'json' | 'md' | null>(null);
++  const [activeTab, setActiveTab] = useState<TranscriptViewTab>('all');
++  const [expandedByKey, setExpandedByKey] = useState<Record<string, boolean>>({});
+   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
++  const modalRef = useRef<HTMLDivElement | null>(null);
+ 
+   useEffect(() => {
+     if (!executionId) {
+@@ -174,6 +449,12 @@ export function GateTranscriptModal({
+     void (fetchTranscript as unknown as Promise<GateTranscriptData>)
+       .then((res: GateTranscriptData) => {
+         if (!cancelled) {
++          const initialExpanded: Record<string, boolean> = {};
++          res.tool_calls.forEach((tc, idx) => {
++            initialExpanded[`${tc.call_id}-${String(idx)}`] = idx === 0;
++          });
++          setExpandedByKey(initialExpanded);
++          setActiveTab('all');
+           setFetchState({ forId: executionId, data: res, errorMsg: null });
+         }
+       })
+@@ -196,7 +477,7 @@ export function GateTranscriptModal({
+   const data = fetchState?.forId === executionId ? fetchState.data : null;
+   const errorMsg = fetchState?.forId === executionId ? fetchState.errorMsg : null;
+ 
+-  // Layered Escape: capture phase closes modal without dismissing underlying Peek Drawer
++  // Layered Escape + Tab focus trap inside dialog
+   useEffect(() => {
+     if (!executionId) {
+       return undefined;
+@@ -206,6 +487,24 @@ export function GateTranscriptModal({
+         e.preventDefault();
+         e.stopPropagation();
+         onClose();
++        return;
++      }
++      if (e.key === 'Tab' && modalRef.current) {
++        const focusables = Array.from(
++          modalRef.current.querySelectorAll<HTMLElement>(
++            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
++          )
++        );
++        if (focusables.length === 0) return;
++        const first = focusables[0];
++        const last = focusables[focusables.length - 1];
++        if (e.shiftKey && document.activeElement === first) {
++          e.preventDefault();
++          last?.focus();
++        } else if (!e.shiftKey && document.activeElement === last) {
++          e.preventDefault();
++          first?.focus();
++        }
+       }
+     };
+     window.addEventListener('keydown', handleKeyDown, true);
+@@ -232,11 +531,89 @@ export function GateTranscriptModal({
+     }, 2000);
+   }, [data]);
+ 
++  const allExpanded = useMemo(() => {
++    if (!data || data.tool_calls.length === 0) return false;
++    return data.tool_calls.every((tc, idx) => Boolean(expandedByKey[`${tc.call_id}-${String(idx)}`]));
++  }, [data, expandedByKey]);
++
++  const toggleAllCalls = useCallback(() => {
++    if (!data) return;
++    const nextState = !allExpanded;
++    const nextMap: Record<string, boolean> = {};
++    data.tool_calls.forEach((tc, idx) => {
++      nextMap[`${tc.call_id}-${String(idx)}`] = nextState;
++    });
++    setExpandedByKey(nextMap);
++  }, [allExpanded, data]);
++
++  const timelineItems = useMemo(() => {
++    if (!data) return [];
++    const items: (
++      | { kind: 'msg'; turn: number; order: number; msg: GateTranscriptMessage; idx: number }
++      | { kind: 'tool'; turn: number; order: number; call: GateTranscriptToolCall; idx: number }
++    )[] = [];
++    data.messages.forEach((msg, idx) => {
++      items.push({ kind: 'msg', turn: msg.turn_index, order: 0, msg, idx });
++    });
++    data.tool_calls.forEach((call, idx) => {
++      items.push({ kind: 'tool', turn: call.turn_index, order: 1, call, idx });
++    });
++    items.sort((a, b) => a.turn - b.turn || a.order - b.order || a.idx - b.idx);
++    return items;
++  }, [data]);
++
++  const filteredErrors = useMemo(() => {
++    if (!data) return { tools: [], msgs: [] };
++    const tools = data.tool_calls
++      .map((call, idx) => ({ call, idx }))
++      .filter(({ call }) => call.status !== 'ok' || isCallTruncated(call));
++    const msgs = data.messages
++      .map((msg, idx) => ({ msg, idx }))
++      .filter(
++        ({ msg }) =>
++          msg.role === 'stderr' ||
++          msg.role === 'error' ||
++          Boolean(msg.metadata?.is_partial) ||
++          msg.content.includes('TOOL_ERROR') ||
++          msg.content.includes('[TRUNCATED')
++      );
++    return { tools, msgs };
++  }, [data]);
++
+   if (!executionId) {
+     return null;
+   }
+ 
+-  return (
++  const diagnosticText = data
++    ? describeGateErrorCode(data.error_code, data.outcome_status, data.is_partial)
++    : '';
++  const showDiagnosticBanner = Boolean(
++    data &&
++      (data.outcome_status === 'error' ||
++        data.outcome_status === 'timed_out' ||
++        data.outcome_status === 'cancelled' ||
++        data.outcome_status === 'aborted_stale' ||
++        data.is_partial ||
++        data.error_code)
++  );
++  const preVerdict = data?.harness_metadata.pre_final_verdict;
++  const finalVerdict = data?.harness_metadata.final_verdict;
++  const showVerdictDiff = Boolean(
++    preVerdict &&
++      finalVerdict &&
++      (preVerdict.grade !== finalVerdict.grade || preVerdict.decision !== finalVerdict.decision)
++  );
++
++  const llmTurnsRaw =
++    data?.harness_metadata.llm_turn_count ?? data?.harness_metadata.llm_turns;
++  const llmTurns = typeof llmTurnsRaw === 'number' ? llmTurnsRaw : null;
++  const budget = data?.harness_metadata.context_budget;
++  const effCtx = budget?.effective_num_ctx ?? budget?.effective_ctx_tokens;
++  const effOut = budget?.effective_max_output_tokens;
++  const watermark = budget?.watermark_tokens;
++  const compression = data ? summarizeCompression(data) : null;
++
++  const modalNode = (
+     <div
+       className="gate-transcript-backdrop"
+       data-testid="gate-transcript-modal-backdrop"
+@@ -247,6 +624,7 @@ export function GateTranscriptModal({
+       }}
+     >
+       <div
++        ref={modalRef}
+         className="gate-transcript-modal"
+         role="dialog"
+         aria-modal="true"
+@@ -279,13 +657,50 @@ export function GateTranscriptModal({
+         )}
+ 
+         {!isLoading && errorMsg && (
+-          <div className="gate-transcript-modal__state gate-transcript-modal__state--error" data-testid="gate-transcript-error">
++          <div
++            className="gate-transcript-modal__state gate-transcript-modal__state--error"
++            data-testid="gate-transcript-error"
++          >
+             {errorMsg}
+           </div>
+         )}
+ 
+         {!isLoading && !errorMsg && data && (
+           <div className="gate-transcript-modal__body">
++            {showDiagnosticBanner && (
++              <div
++                className={`gate-transcript-diagnostic-banner gate-transcript-diagnostic-banner--${
++                  data.outcome_status === 'error' || data.outcome_status === 'timed_out'
++                    ? 'error'
++                    : 'warning'
++                }`}
++                data-testid="gate-transcript-diagnostic-banner"
++                role="status"
++              >
++                <strong>
++                  {data.error_code
++                    ? `Diagnostic (${data.error_code}):`
++                    : `Outcome (${data.outcome_status}${data.is_partial ? ', partial' : ''}):`}
++                </strong>{' '}
++                <span>{diagnosticText}</span>
++              </div>
++            )}
++
++            {showVerdictDiff && preVerdict && finalVerdict && (
++              <div
++                className="gate-transcript-verdict-diff"
++                data-testid="gate-transcript-verdict-diff"
++              >
++                <strong>Verdict Shift:</strong>{' '}
++                <span>
++                  Pre-final {preVerdict.decision ?? 'unknown'}
++                  {preVerdict.grade ? ` (Grade ${preVerdict.grade})` : ''} -&gt; Final{' '}
++                  {finalVerdict.decision ?? 'unknown'}
++                  {finalVerdict.grade ? ` (Grade ${finalVerdict.grade})` : ''}
++                </span>
++              </div>
++            )}
++
+             <div className="gate-transcript-summary-grid">
+               <div className="gate-transcript-summary-item">
+                 <span className="gate-transcript-summary-item__label">Outcome</span>
+@@ -312,7 +727,10 @@ export function GateTranscriptModal({
+               <div className="gate-transcript-summary-item">
+                 <span className="gate-transcript-summary-item__label">Tool Calls / Turns</span>
+                 <span>
+-                  {data.tool_call_count} calls / {data.turn_count} turns
++                  {data.tool_call_count} calls /{' '}
++                  {llmTurns !== null
++                    ? `${String(llmTurns)} LLM turns (${String(data.messages.length)} msgs)`
++                    : `${String(data.turn_count)} turns`}
+                 </span>
+               </div>
+               {(data.prompt_tokens !== null || data.completion_tokens !== null) && (
+@@ -337,88 +755,264 @@ export function GateTranscriptModal({
+               )}
+             </div>
+ 
+-            <div className="gate-transcript-actions">
+-              <button
+-                type="button"
+-                className="gate-transcript-action-btn"
+-                data-testid="transcript-copy-json-btn"
+-                onClick={handleCopyJson}
+-              >
+-                {copyFeedback === 'json' ? 'Copied JSON' : 'Copy JSON'}
+-              </button>
+-              <button
+-                type="button"
+-                className="gate-transcript-action-btn"
+-                data-testid="transcript-copy-md-btn"
+-                onClick={handleCopyMarkdown}
+-              >
+-                {copyFeedback === 'md' ? 'Copied Markdown' : 'Copy Markdown'}
+-              </button>
+-              <button
+-                type="button"
+-                className="gate-transcript-action-btn"
+-                data-testid="transcript-download-json-btn"
+-                onClick={() => {
+-                  triggerDownload(
+-                    `gate-transcript-${data.execution_id}.json`,
+-                    JSON.stringify(data, null, 2),
+-                    'application/json'
+-                  );
+-                }}
+-              >
+-                Download JSON
+-              </button>
+-              <button
+-                type="button"
+-                className="gate-transcript-action-btn"
+-                data-testid="transcript-download-md-btn"
+-                onClick={() => {
+-                  triggerDownload(
+-                    `gate-transcript-${data.execution_id}.md`,
+-                    formatTranscriptMarkdown(data),
+-                    'text/markdown'
+-                  );
+-                }}
+-              >
+-                Download Markdown
+-              </button>
++            <div
++              className="gate-transcript-budget-header"
++              data-testid="gate-transcript-budget-header"
++            >
++              <span className="gate-transcript-budget-pill">
++                {llmTurns !== null
++                  ? `${String(llmTurns)} LLM turns / ${String(data.messages.length)} msgs`
++                  : `${String(data.turn_count)} turns / ${String(data.messages.length)} msgs`}
++              </span>
++              {typeof effCtx === 'number' && (
++                <span className="gate-transcript-budget-pill">
++                  Ctx Window: {effCtx.toLocaleString()}
++                </span>
++              )}
++              {typeof effOut === 'number' && (
++                <span className="gate-transcript-budget-pill">
++                  Max Output: {effOut.toLocaleString()}
++                </span>
++              )}
++              {typeof watermark === 'number' && (
++                <span className="gate-transcript-budget-pill">
++                  Watermark: {watermark.toLocaleString()}
++                </span>
++              )}
++              {compression?.hasCompression && (
++                <span className="gate-transcript-budget-pill gate-transcript-budget-pill--warn">
++                  Compressed {compression.compressedMessages} msgs / Evicted{' '}
++                  {compression.evictedImages} images
++                </span>
++              )}
++              {data.harness_metadata.legacy_turn_cap_stripped && (
++                <span className="gate-transcript-budget-pill">Legacy turn cap stripped</span>
++              )}
++            </div>
++
++            <div className="gate-transcript-toolbar">
++              <div className="gate-transcript-tabs" role="tablist" aria-label="Transcript views">
++                <button
++                  type="button"
++                  role="tab"
++                  aria-selected={activeTab === 'all'}
++                  className={`gate-transcript-tab${activeTab === 'all' ? ' gate-transcript-tab--active' : ''}`}
++                  data-testid="transcript-tab-all"
++                  onClick={() => {
++                    setActiveTab('all');
++                  }}
++                >
++                  All
++                </button>
++                <button
++                  type="button"
++                  role="tab"
++                  aria-selected={activeTab === 'timeline'}
++                  className={`gate-transcript-tab${activeTab === 'timeline' ? ' gate-transcript-tab--active' : ''}`}
++                  data-testid="transcript-tab-timeline"
++                  onClick={() => {
++                    setActiveTab('timeline');
++                  }}
++                >
++                  Timeline
++                </button>
++                <button
++                  type="button"
++                  role="tab"
++                  aria-selected={activeTab === 'errors'}
++                  className={`gate-transcript-tab${activeTab === 'errors' ? ' gate-transcript-tab--active' : ''}`}
++                  data-testid="transcript-tab-errors"
++                  onClick={() => {
++                    setActiveTab('errors');
++                  }}
++                >
++                  Errors / Truncated ({filteredErrors.tools.length + filteredErrors.msgs.length})
++                </button>
++              </div>
++
++              <div className="gate-transcript-actions">
++                {data.tool_calls.length > 0 && (
++                  <button
++                    type="button"
++                    className="gate-transcript-action-btn"
++                    data-testid="transcript-expand-all-btn"
++                    onClick={toggleAllCalls}
++                  >
++                    {allExpanded ? 'Collapse All' : 'Expand All'}
++                  </button>
++                )}
++                <button
++                  type="button"
++                  className="gate-transcript-action-btn"
++                  data-testid="transcript-copy-json-btn"
++                  onClick={handleCopyJson}
++                >
++                  {copyFeedback === 'json' ? 'Copied JSON' : 'Copy JSON'}
++                </button>
++                <button
++                  type="button"
++                  className="gate-transcript-action-btn"
++                  data-testid="transcript-copy-md-btn"
++                  onClick={handleCopyMarkdown}
++                >
++                  {copyFeedback === 'md' ? 'Copied Markdown' : 'Copy Markdown'}
++                </button>
++                <button
++                  type="button"
++                  className="gate-transcript-action-btn"
++                  data-testid="transcript-download-json-btn"
++                  onClick={() => {
++                    triggerDownload(
++                      `gate-transcript-${data.execution_id}.json`,
++                      JSON.stringify(data, null, 2),
++                      'application/json'
++                    );
++                  }}
++                >
++                  Download JSON
++                </button>
++                <button
++                  type="button"
++                  className="gate-transcript-action-btn"
++                  data-testid="transcript-download-md-btn"
++                  onClick={() => {
++                    triggerDownload(
++                      `gate-transcript-${data.execution_id}.md`,
++                      formatTranscriptMarkdown(data),
++                      'text/markdown'
++                    );
++                  }}
++                >
++                  Download Markdown
++                </button>
++              </div>
+             </div>
+ 
+-            {data.tool_calls.length > 0 && (
+-              <section className="gate-transcript-section">
++            {activeTab === 'all' && (
++              <>
++                {data.tool_calls.length > 0 && (
++                  <section className="gate-transcript-section">
++                    <h3 className="gate-transcript-section__title">
++                      Tool Calls ({data.tool_calls.length})
++                    </h3>
++                    <div className="gate-transcript-tool-list">
++                      {data.tool_calls.map((tc, idx) => {
++                        const key = `${tc.call_id}-${String(idx)}`;
++                        return (
++                          <ToolCallCard
++                            key={key}
++                            call={tc}
++                            expanded={Boolean(expandedByKey[key])}
++                            onToggle={() => {
++                              setExpandedByKey((prev) => ({
++                                ...prev,
++                                [key]: !prev[key],
++                              }));
++                            }}
++                          />
++                        );
++                      })}
++                    </div>
++                  </section>
++                )}
++
++                {data.messages.length > 0 && (
++                  <section className="gate-transcript-section">
++                    <h3 className="gate-transcript-section__title">
++                      Turns &amp; Streams ({data.messages.length})
++                    </h3>
++                    <div className="gate-transcript-message-list">
++                      {data.messages.map((msg, idx) => (
++                        <MessageCard
++                          key={`${msg.role}-${String(msg.turn_index)}-${String(idx)}`}
++                          msg={msg}
++                          idx={idx}
++                        />
++                      ))}
++                    </div>
++                  </section>
++                )}
++              </>
++            )}
++
++            {activeTab === 'timeline' && (
++              <section className="gate-transcript-section" data-testid="transcript-timeline-view">
+                 <h3 className="gate-transcript-section__title">
+-                  Tool Calls ({data.tool_calls.length})
++                  Chronological Timeline ({timelineItems.length})
+                 </h3>
+-                <div className="gate-transcript-tool-list">
+-                  {data.tool_calls.map((tc, idx) => (
+-                    <ToolCallCard key={`${tc.call_id}-${String(idx)}`} call={tc} index={idx} />
+-                  ))}
+-                </div>
++                {timelineItems.length === 0 ? (
++                  <div className="gate-transcript-empty-filter">
++                    No turns or tool calls recorded.
++                  </div>
++                ) : (
++                  <div className="gate-transcript-tool-list">
++                    {timelineItems.map((item) => {
++                      if (item.kind === 'msg') {
++                        return (
++                          <MessageCard
++                            key={`tl-msg-${String(item.idx)}`}
++                            msg={item.msg}
++                            idx={item.idx}
++                          />
++                        );
++                      }
++                      const key = `${item.call.call_id}-${String(item.idx)}`;
++                      return (
++                        <ToolCallCard
++                          key={`tl-tool-${key}`}
++                          call={item.call}
++                          expanded={Boolean(expandedByKey[key])}
++                          onToggle={() => {
++                            setExpandedByKey((prev) => ({
++                              ...prev,
++                              [key]: !prev[key],
++                            }));
++                          }}
++                        />
++                      );
++                    })}
++                  </div>
++                )}
+               </section>
+             )}
+ 
+-            {data.messages.length > 0 && (
+-              <section className="gate-transcript-section">
++            {activeTab === 'errors' && (
++              <section className="gate-transcript-section" data-testid="transcript-errors-view">
+                 <h3 className="gate-transcript-section__title">
+-                  Turns &amp; Streams ({data.messages.length})
++                  Errors &amp; Truncated Outputs (
++                  {filteredErrors.tools.length + filteredErrors.msgs.length})
+                 </h3>
+-                <div className="gate-transcript-message-list">
+-                  {data.messages.map((msg, idx) => (
+-                    <div
+-                      key={`${msg.role}-${String(msg.turn_index)}-${String(idx)}`}
+-                      className={`gate-transcript-msg gate-transcript-msg--${msg.role}`}
+-                      data-testid={`transcript-msg-${String(idx)}`}
+-                    >
+-                      <div className="gate-transcript-msg__header">
+-                        <span className="gate-transcript-msg__role">{msg.role}</span>
+-                        <span className="gate-transcript-msg__turn">Turn {msg.turn_index}</span>
+-                      </div>
+-                      <pre className="gate-transcript-pre">
+-                        <code>{msg.content}</code>
+-                      </pre>
+-                    </div>
+-                  ))}
+-                </div>
++                {filteredErrors.tools.length === 0 && filteredErrors.msgs.length === 0 ? (
++                  <div className="gate-transcript-empty-filter">
++                    No errors or truncated tool outputs recorded.
++                  </div>
++                ) : (
++                  <div className="gate-transcript-tool-list">
++                    {filteredErrors.tools.map(({ call, idx }) => {
++                      const key = `${call.call_id}-${String(idx)}`;
++                      return (
++                        <ToolCallCard
++                          key={`err-tool-${key}`}
++                          call={call}
++                          expanded={Boolean(expandedByKey[key])}
++                          onToggle={() => {
++                            setExpandedByKey((prev) => ({
++                              ...prev,
++                              [key]: !prev[key],
++                            }));
++                          }}
++                        />
++                      );
++                    })}
++                    {filteredErrors.msgs.map(({ msg, idx }) => (
++                      <MessageCard
++                        key={`err-msg-${String(idx)}`}
++                        msg={msg}
++                        idx={idx}
++                      />
++                    ))}
++                  </div>
++                )}
+               </section>
+             )}
+           </div>
+@@ -426,4 +1020,6 @@ export function GateTranscriptModal({
+       </div>
+     </div>
+   );
++
++  return createPortal(modalNode, document.body);
+ }
+diff --git a/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx b/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
+index 1bdce202..d26741f9 100644
+--- a/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
++++ b/kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
+@@ -4,7 +4,11 @@
+ import React from 'react';
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+-import { GateTranscriptModal, formatTranscriptMarkdown } from '../GateTranscriptModal';
++import {
++  GateTranscriptModal,
++  describeGateErrorCode,
++  formatTranscriptMarkdown,
++} from '../GateTranscriptModal';
+ import { GateActivityRow } from '../GateActivityRow';
+ import { GateStatusPill } from '../GateStatusPill';
+ import { ActivityEventRow, formatEventSummary } from '../../activity/ActivityEventRow';
+@@ -695,3 +699,243 @@ describe('ActivityEventRow gate events and transcript links', () => {
+       activeSpy.mockRestore();
+     });
+   });
++
++describe('KAN-626 GateTranscriptModal forensics, diagnostics, budget strip, tabs, and SHA copy', () => {
++  it('describeGateErrorCode maps known codes, unknown codes, outcomes, and partial flags', () => {
++    expect(describeGateErrorCode('GATE_TIMEOUT', 'timed_out', true)).toContain('timeout');
++    expect(describeGateErrorCode('GATE_TIMEOUT', 'timed_out', true)).toContain('Partial transcript');
++    expect(describeGateErrorCode('MODEL_INELIGIBLE_FOR_TASK')).toContain('ineligible');
++    expect(describeGateErrorCode('TOOL_LOOP_LIMIT_EXCEEDED')).toContain('loop budget');
++    expect(describeGateErrorCode('MCP_CALL_CAP_EXCEEDED')).toContain('MCP tool call cap');
++    expect(describeGateErrorCode('TOOL_NOT_PERMITTED')).toContain('permission boundary');
++    expect(describeGateErrorCode('REPO_SECRET_PATH_DENIED')).toContain('secret repository path');
++    expect(describeGateErrorCode('MCP_TRANSPORT_UNAVAILABLE')).toContain('MCP transport');
++    expect(describeGateErrorCode('HARNESS_ERROR')).toContain('unexpected runtime error');
++    expect(describeGateErrorCode('TOOL_DELIVERY_MISMATCH')).toContain('SHA-256');
++    expect(describeGateErrorCode('CUSTOM_UNKNOWN_CODE', 'error', true)).toContain('CUSTOM_UNKNOWN_CODE');
++    expect(describeGateErrorCode('CUSTOM_UNKNOWN_CODE', 'error', false)).toContain('CUSTOM_UNKNOWN_CODE');
++    expect(describeGateErrorCode(null, 'timed_out', false)).toContain('timed out');
++    expect(describeGateErrorCode(null, 'error', false)).toContain('unspecified harness error');
++    expect(describeGateErrorCode(null, 'cancelled', false)).toContain('cancelled');
++    expect(describeGateErrorCode(null, 'aborted_stale', false)).toContain('state changed');
++    expect(describeGateErrorCode(null, 'running', true)).toContain('Partial transcript');
++    expect(describeGateErrorCode(null, 'approved', false)).toBe('');
++  });
++
++  it('renders diagnostic banner, verdict shift diff, budget strip, tabs, expand/collapse all, SHA copy, and Tab focus trap', async () => {
++    const richTranscript: GateTranscriptData = {
++      ...SAMPLE_TRANSCRIPT,
++      execution_id: 'exec-kan626-rich',
++      outcome_status: 'timed_out',
++      is_partial: true,
++      error_code: 'MODEL_INELIGIBLE_FOR_TASK',
++      harness_metadata: {
++        llm_turn_count: 3,
++        context_budget: {
++          effective_num_ctx: 65536,
++          effective_max_output_tokens: 8192,
++          watermark_tokens: 44743,
++        },
++        compression_events: [
++          { turn_index: 2, compressed_messages: 4, evicted_images: 2 },
++        ],
++        pre_final_verdict: { decision: 'approve', grade: 'B+' },
++        final_verdict: { decision: 'reject', grade: 'C' },
++        legacy_turn_cap_stripped: true,
++      },
++      messages: [
++        { turn_index: 0, role: 'system', content: 'System prompt' },
++        { turn_index: 1, role: 'assistant', content: 'Inspecting files' },
++        {
++          turn_index: 2,
++          role: 'stderr',
++          content: 'TOOL_ERROR REPO_SECRET_PATH_DENIED: blocked',
++          metadata: { is_partial: true },
++        },
++      ],
++      tool_calls: [
++        {
++          call_id: 'tc-read',
++          turn_index: 1,
++          tool_name: 'repo_read_file',
++          args_redacted: { path: 'agent/harnesses/in_app_sdk.py', start_line: 1, end_line: 120 },
++          output_preview: 'truncated content\n[TRUNCATED - narrow your path or pattern]',
++          output_bytes: 32768,
++          delivered_bytes: 32768,
++          raw_output_bytes: 49152,
++          delivered_sha256: 'deadbeef'.repeat(8),
++          truncated: true,
++          truncation_reason: 'MAX_TOOL_OUTPUT_BYTES',
++          framing_verified: true,
++          compressed_in_later_turn: true,
++          duration_ms: 18,
++          status: 'ok',
++        },
++        {
++          call_id: 'tc-img',
++          turn_index: 1,
++          tool_name: 'repo_view_image',
++          args_redacted: { path: 'docs/qa/KAN-626/screenshots/01.png' },
++          output_preview: 'IMAGE_ATTACHED path=docs/qa/KAN-626/screenshots/01.png',
++          output_bytes: 120,
++          delivered_bytes: 120,
++          image_sha256: 'cafebabe'.repeat(8),
++          image_dims: '1440x900',
++          image_mime: 'image/png',
++          duration_ms: 9,
++          status: 'ok',
++        },
++        {
++          call_id: 'tc-grep',
++          turn_index: 2,
++          tool_name: 'repo_grep',
++          args_redacted: { pattern: 'very_long_search_pattern_exceeding_thirty_six_characters_limit' },
++          output_preview: 'TOOL_ERROR REPO_SECRET_PATH_DENIED',
++          output_bytes: 34,
++          duration_ms: 4,
++          status: 'error',
++        },
++        {
++          call_id: 'tc-ticket',
++          turn_index: 2,
++          tool_name: 'read_ticket',
++          args_redacted: { identifier: 'KAN-626' },
++          output_preview: 'ok',
++          output_bytes: 2,
++          duration_ms: 3,
++          status: 'ok',
++        },
++        {
++          call_id: 'tc-doc',
++          turn_index: 2,
++          tool_name: 'read_doc',
++          args_redacted: { slug: 'architecture-spec' },
++          output_preview: 'doc',
++          output_bytes: 3,
++          duration_ms: 2,
++          status: 'ok',
++        },
++        {
++          call_id: 'tc-search',
++          turn_index: 2,
++          tool_name: 'search_knowledge',
++          args_redacted: { query: 'a_very_long_search_query_exceeding_thirty_six_characters_here' },
++          output_preview: 'hits',
++          output_bytes: 4,
++          duration_ms: 2,
++          status: 'ok',
++        },
++        {
++          call_id: 'tc-diff',
++          turn_index: 2,
++          tool_name: 'repo_git_diff',
++          args_redacted: { base_ref: 'main' },
++          output_preview: 'diff',
++          output_bytes: 4,
++          duration_ms: 2,
++          status: 'ok',
++        },
++      ],
++    };
++
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    Object.assign(navigator, { clipboard: { writeText } });
++    vi.mocked(apiClient.get).mockResolvedValueOnce(richTranscript);
++
++    render(<GateTranscriptModal executionId="exec-kan626-rich" issueKey="KAN-626" onClose={vi.fn()} />);
++
++    await waitFor(() => {
++      expect(screen.getByTestId('gate-transcript-diagnostic-banner')).toBeTruthy();
++    });
++
++    expect(screen.getByTestId('gate-transcript-diagnostic-banner').textContent).toContain('ineligible');
++    expect(screen.getByTestId('gate-transcript-verdict-diff').textContent).toContain('Grade B+');
++    expect(screen.getByTestId('gate-transcript-verdict-diff').textContent).toContain('Grade C');
++
++    const budgetHeader = screen.getByTestId('gate-transcript-budget-header');
++    expect(budgetHeader.textContent).toContain('3 LLM turns / 3 msgs');
++    expect(budgetHeader.textContent).toContain('65,536');
++    expect(budgetHeader.textContent).toContain('8,192');
++    expect(budgetHeader.textContent).toContain('44,743');
++    expect(budgetHeader.textContent).toContain('Compressed 4 msgs / Evicted 2 images');
++    expect(budgetHeader.textContent).toContain('Legacy turn cap stripped');
++
++    // Target chips, raw ratio, TRUNCATED, image dims, framing_verified, SHA copy
++    const firstCard = screen.getByTestId('transcript-tool-card-tc-read');
++    expect(firstCard.textContent).toContain('agent/harnesses/in_app_sdk.py:1-120');
++    expect(firstCard.textContent).toContain('32768 / 49152 B');
++    expect(firstCard.textContent).toContain('TRUNCATED');
++    expect(firstCard.textContent).toContain('framing verified');
++    expect(firstCard.textContent).toContain('compressed in later turn');
++    expect(firstCard.textContent).toContain('MAX_TOOL_OUTPUT_BYTES');
++
++    expect(screen.getByTestId('transcript-tool-card-tc-img').textContent).toContain('1440x900 image/png');
++
++    fireEvent.click(screen.getByTestId('transcript-copy-sha-tc-read'));
++    expect(writeText).toHaveBeenCalledWith('deadbeef'.repeat(8));
++    expect(screen.getByTestId('transcript-copy-sha-tc-read').textContent).toBe('Copied SHA');
++
++    // Expand All / Collapse All
++    const expandAllBtn = screen.getByTestId('transcript-expand-all-btn');
++    expect(expandAllBtn.textContent).toBe('Expand All');
++    fireEvent.click(expandAllBtn);
++    expect(expandAllBtn.textContent).toBe('Collapse All');
++    fireEvent.click(expandAllBtn);
++    expect(expandAllBtn.textContent).toBe('Expand All');
++
++    // Timeline tab
++    fireEvent.click(screen.getByTestId('transcript-tab-timeline'));
++    expect(screen.getByTestId('transcript-timeline-view')).toBeTruthy();
++
++    // Errors / Truncated tab
++    fireEvent.click(screen.getByTestId('transcript-tab-errors'));
++    const errorsView = screen.getByTestId('transcript-errors-view');
++    expect(errorsView.querySelector('[data-testid="transcript-tool-card-tc-read"]')).toBeTruthy();
++    expect(errorsView.querySelector('[data-testid="transcript-tool-card-tc-grep"]')).toBeTruthy();
++
++    // Switch back to All
++    fireEvent.click(screen.getByTestId('transcript-tab-all'));
++    expect(screen.getByTestId('transcript-tool-card-tc-doc')).toBeTruthy();
++
++    // Tab focus trap wraps forward and backward
++    const modal = screen.getByTestId('gate-transcript-modal');
++    const buttons = modal.querySelectorAll('button');
++    const firstBtn = buttons[0];
++    const lastBtn = buttons[buttons.length - 1];
++    lastBtn?.focus();
++    fireEvent.keyDown(window, { key: 'Tab' });
++    expect(document.activeElement).toBe(firstBtn);
++    firstBtn?.focus();
++    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
++    expect(document.activeElement).toBe(lastBtn);
++
++    // Markdown export contains enriched forensics
++    const md = formatTranscriptMarkdown(richTranscript);
++    expect(md).toContain('Delivered SHA-256');
++    expect(md).toContain('Context Budget');
++    expect(md).toContain('1440x900 (image/png)');
++    expect(md).toContain('TRUNCATED');
++  });
++
++  it('renders clean empty states on Timeline and Errors tabs when transcript has no messages/errors', async () => {
++    vi.mocked(apiClient.get).mockResolvedValueOnce({
++      ...SAMPLE_TRANSCRIPT,
++      execution_id: 'exec-clean-empty',
++      messages: [],
++      tool_calls: [],
++      harness_metadata: { llm_turns: 1 },
++    });
++    render(<GateTranscriptModal executionId="exec-clean-empty" issueKey="KAN-626" onClose={vi.fn()} />);
++
++    await waitFor(() => {
++      expect(screen.getByTestId('gate-transcript-budget-header')).toBeTruthy();
++    });
++    expect(screen.getByTestId('gate-transcript-budget-header').textContent).toContain('1 LLM turns / 0 msgs');
++
++    fireEvent.click(screen.getByTestId('transcript-tab-timeline'));
++    expect(screen.getByText('No turns or tool calls recorded.')).toBeTruthy();
++
++    fireEvent.click(screen.getByTestId('transcript-tab-errors'));
++    expect(screen.getByText('No errors or truncated tool outputs recorded.')).toBeTruthy();
++  });
++});
+diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
+index d5acfdb6..343f0c52 100644
+--- a/kanban/web/src/features/gates/gates.css
++++ b/kanban/web/src/features/gates/gates.css
+@@ -293,7 +293,7 @@
+ .gate-transcript-modal {
+   display: flex;
+   flex-direction: column;
+-  width: min(920px, 100%);
++  width: min(1040px, 100%);
+   max-height: 88vh;
+   overflow: hidden;
+   border: 1px solid var(--border-subtle, #cbd5e1);
+@@ -353,6 +353,38 @@
+   color: var(--danger-fg, #dc2626);
+ }
+ 
++.gate-transcript-diagnostic-banner {
++  padding: var(--space-3, 12px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--border-danger, #d1d5db);
++  background: var(--callout-danger-bg, #fff1f2);
++  color: var(--callout-danger-fg, #881337);
++  font-size: 0.8125rem;
++  line-height: 1.45;
++}
++
++.gate-transcript-diagnostic-banner--warning {
++  border-color: var(--callout-warning-border, #fde68a);
++  background: var(--callout-warning-bg, #fffbeb);
++  color: var(--callout-warning-fg, #78350f);
++}
++
++.gate-transcript-diagnostic-banner--error {
++  border-color: var(--callout-danger-border, #fecdd3);
++  background: var(--callout-danger-bg, #fff1f2);
++  color: var(--callout-danger-fg, #881337);
++}
++
++.gate-transcript-verdict-diff {
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--callout-important-border, #ddd6fe);
++  background: var(--callout-important-bg, #f5f3ff);
++  color: var(--callout-important-fg, #4c1d95);
++  font-size: 0.8125rem;
++  line-height: 1.45;
++}
++
+ .gate-transcript-summary-grid {
+   display: grid;
+   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+@@ -375,6 +407,36 @@
+   color: var(--fg-secondary, #475569);
+ }
+ 
++.gate-transcript-budget-header {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  border: 1px solid var(--border-subtle, #e5e7eb);
++  border-radius: var(--radius-md, 8px);
++  background: var(--surface-well, #f1f5f9);
++}
++
++.gate-transcript-budget-pill {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 8px;
++  border-radius: var(--radius-full, 9999px);
++  background: var(--bg-surface, #ffffff);
++  border: 1px solid var(--border-subtle, #e5e7eb);
++  color: var(--fg-primary, #111827);
++  font-family: var(--font-mono, monospace);
++  font-size: 0.75rem;
++  font-weight: 500;
++}
++
++.gate-transcript-budget-pill--warn {
++  background: var(--warn-bg, #fef3c7);
++  border-color: var(--callout-warning-border, #fde68a);
++  color: var(--warn-fg, #78350f);
++}
++
+ .gate-transcript-badge {
+   display: inline-block;
+   width: fit-content;
+@@ -384,7 +446,8 @@
+   font-weight: 600;
+ }
+ 
+-.gate-transcript-badge--approved {
++.gate-transcript-badge--approved,
++.gate-transcript-badge--ok {
+   background: var(--bg-success-subtle, #f0fdf4);
+   color: var(--text-success, #047857);
+ }
+@@ -396,13 +459,70 @@
+   color: var(--danger-fg, #b91c1c);
+ }
+ 
++.gate-transcript-badge--warning,
++.gate-transcript-badge--truncated,
++.gate-transcript-badge--fail_open_warn {
++  background: var(--warn-bg, #fef3c7);
++  color: var(--warn-fg, #78350f);
++}
++
++.gate-transcript-badge--partial {
++  background: var(--callout-important-bg, #f5f3ff);
++  color: var(--callout-important-fg, #4c1d95);
++}
++
++.gate-transcript-badge--running,
++.gate-transcript-badge--info {
++  background: var(--badge-bg, rgba(59, 130, 246, 0.12));
++  color: var(--badge-fg, #1d4ed8);
++}
++
++.gate-transcript-badge--cancelled,
++.gate-transcript-badge--aborted_stale {
++  background: var(--bg-secondary, #f1f3f5);
++  color: var(--fg-secondary, #4b5563);
++}
++
++.gate-transcript-toolbar {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++}
++
++.gate-transcript-tabs {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-1, 4px);
++}
++
++.gate-transcript-tab {
++  padding: var(--space-1, 4px) var(--space-3, 12px);
++  border: 1px solid var(--border-subtle, #e5e7eb);
++  border-radius: var(--radius-sm, 6px);
++  background: var(--bg-surface, #ffffff);
++  color: var(--fg-secondary, #4b5563);
++  font-size: 0.8125rem;
++  font-weight: 500;
++  cursor: pointer;
++}
++
++.gate-transcript-tab--active {
++  background: var(--bg-accent-subtle, #eff6ff);
++  border-color: var(--border-accent-subtle, #bfdbfe);
++  color: var(--accent-primary, #1d4ed8);
++  font-weight: 600;
++}
++
+ .gate-transcript-actions {
+   display: flex;
+   flex-wrap: wrap;
+   gap: var(--space-2, 8px);
+ }
+ 
+-.gate-transcript-action-btn {
++.gate-transcript-action-btn,
++.gate-transcript-copy-sha-btn {
+   padding: var(--space-1, 4px) var(--space-3, 12px);
+   border: 1px solid var(--border-subtle, #cbd5e1);
+   border-radius: var(--radius-sm, 6px);
+@@ -436,6 +556,7 @@
+ .gate-transcript-msg__header {
+   display: flex;
+   width: 100%;
++  flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
+   gap: var(--space-2, 8px);
+@@ -451,6 +572,36 @@
+   cursor: pointer;
+ }
+ 
++.gate-transcript-tool-card__title-group {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  min-width: 0;
++}
++
++.gate-transcript-tool-card__name {
++  font-weight: 600;
++}
++
++.gate-transcript-target-chip {
++  padding: 2px 6px;
++  border-radius: var(--radius-sm, 4px);
++  background: var(--surface-well, #f1f5f9);
++  color: var(--fg-secondary, #4b5563);
++  font-family: var(--font-mono, monospace);
++  font-size: 0.75rem;
++  word-break: break-all;
++}
++
++.gate-transcript-tool-card__meta {
++  display: inline-flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-1, 4px);
++  color: var(--fg-secondary, #4b5563);
++}
++
+ .gate-transcript-tool-card__body {
+   padding: var(--space-3, 12px);
+   display: flex;
+@@ -458,6 +609,24 @@
+   gap: var(--space-2, 8px);
+ }
+ 
++.gate-transcript-tool-card__meta-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-2, 8px);
++}
++
++.gate-transcript-sha-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  padding: var(--space-1, 4px) var(--space-2, 8px);
++  border-radius: var(--radius-sm, 4px);
++  background: var(--surface-well, #f1f5f9);
++  border: 1px solid var(--border-subtle, #e5e7eb);
++}
++
+ .gate-transcript-tool-card__label {
+   font-size: 0.75rem;
+   color: var(--fg-secondary, #475569);
+@@ -473,12 +642,36 @@
+   line-height: 1.45;
+   white-space: pre-wrap;
+   word-break: break-word;
+-  background: var(--bg-surface-raised, #f1f5f9);
++  background: var(--surface-well, #f1f5f9);
+   color: var(--fg-primary, #0f172a);
+   border-radius: var(--radius-sm, 6px);
+ }
+ 
+ .gate-transcript-hash {
++  font-family: var(--font-mono, monospace);
+   font-size: 0.75rem;
+   word-break: break-all;
+ }
++
++.gate-transcript-empty-filter {
++  padding: var(--space-4, 16px);
++  border: 1px dashed var(--border-subtle, #e5e7eb);
++  border-radius: var(--radius-md, 8px);
++  color: var(--fg-secondary, #4b5563);
++  text-align: center;
++  font-size: 0.8125rem;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .gate-transcript-modal {
++    max-height: calc(100dvh - 16px);
++  }
++
++  .gate-transcript-modal__close,
++  .gate-transcript-action-btn,
++  .gate-transcript-tab,
++  .gate-transcript-copy-sha-btn,
++  .gate-transcript-tool-card__summary {
++    min-height: var(--tap-min, 44px);
++  }
++}
+diff --git a/kanban/web/src/features/gates/types.ts b/kanban/web/src/features/gates/types.ts
+index ff7468a1..3a4589a5 100644
+--- a/kanban/web/src/features/gates/types.ts
++++ b/kanban/web/src/features/gates/types.ts
+@@ -129,6 +129,18 @@ export interface GateTranscriptToolCall {
+   output_bytes: number;
+   duration_ms: number;
+   status: string;
++  delivered_bytes?: number | undefined;
++  raw_output_bytes?: number | undefined;
++  delivered_sha256?: string | undefined;
++  raw_sha256?: string | undefined;
++  truncated?: boolean | undefined;
++  truncation_reason?: string | undefined;
++  framing_verified?: boolean | undefined;
++  image_sha256?: string | undefined;
++  image_dims?: string | undefined;
++  image_mime?: string | undefined;
++  image_delivery_status?: string | undefined;
++  compressed_in_later_turn?: boolean | undefined;
+ }
+ 
+ export interface GateTranscriptMessage {
+@@ -139,6 +151,45 @@ export interface GateTranscriptMessage {
+   metadata?: Record<string, unknown> | undefined;
+ }
+ 
++export interface GateContextBudgetMetadata {
++  effective_num_ctx?: number | undefined;
++  effective_ctx_tokens?: number | undefined;
++  effective_max_output_tokens?: number | undefined;
++  prompt_budget_tokens?: number | undefined;
++  watermark_tokens?: number | undefined;
++  watermark_ratio?: number | undefined;
++  [key: string]: unknown;
++}
++
++export interface GateCompressionEvent {
++  turn_index?: number | undefined;
++  compressed_messages?: number | undefined;
++  evicted_images?: number | undefined;
++  bytes_before?: number | undefined;
++  bytes_after?: number | undefined;
++  [key: string]: unknown;
++}
++
++export interface GateVerdictSnapshot {
++  decision?: string | undefined;
++  grade?: string | undefined;
++  reason_markdown?: string | undefined;
++  cited_files?: string[] | undefined;
++  [key: string]: unknown;
++}
++
++export interface GateHarnessBudgetMetadata {
++  llm_turn_count?: number | undefined;
++  llm_turns?: number | undefined;
++  context_budget?: GateContextBudgetMetadata | undefined;
++  compression_events?: GateCompressionEvent[] | undefined;
++  compression_passes?: number | undefined;
++  pre_final_verdict?: GateVerdictSnapshot | undefined;
++  final_verdict?: GateVerdictSnapshot | undefined;
++  legacy_turn_cap_stripped?: boolean | undefined;
++  [key: string]: unknown;
++}
++
+ export interface GateTranscriptData {
+   execution_id: string;
+   issue_id: string;
+@@ -159,7 +210,7 @@ export interface GateTranscriptData {
+   turn_count: number;
+   tool_call_count: number;
+   duration_ms?: number | null | undefined;
+-  harness_metadata: Record<string, unknown>;
++  harness_metadata: GateHarnessBudgetMetadata;
+   messages: GateTranscriptMessage[];
+   tool_calls: GateTranscriptToolCall[];
+   transcript_sha256?: string | null | undefined;
