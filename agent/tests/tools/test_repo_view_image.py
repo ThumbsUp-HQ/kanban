@@ -505,8 +505,9 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str]) 
     req2 = provider.requests[1]
     assert sum(len(m.images) for m in req2.messages) == 3
     final_req = provider.requests[-1]
-    assert sum(len(m.images) for m in final_req.messages) == 0
-    assert any("[PRIOR_TURN_IMAGES_EVICTED count=3]" in m.content for m in final_req.messages)
+    # KAN-624: FINAL VERDICT TURN retains the most recent image turn (3 images) instead of blindfolding
+    assert sum(len(m.images) for m in final_req.messages) == 3
+    assert not any("[PRIOR_TURN_IMAGES_EVICTED" in m.content for m in final_req.messages)
     tool_msgs = [m for m in final_req.messages if m.role == "tool"]
     assert any("[IMAGE_BUDGET_EXHAUSTED: limit reached]" in m.content for m in tool_msgs)
 

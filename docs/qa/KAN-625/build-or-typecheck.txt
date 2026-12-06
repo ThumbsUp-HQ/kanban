@@ -1,0 +1,6 @@
+$ uv run ruff check agent kanban
+All checks passed!
+$ uv run ruff format --check agent kanban
+902 files already formatted
+$ uv run mypy agent kanban
+Success: no issues found in 898 source files

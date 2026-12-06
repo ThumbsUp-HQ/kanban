@@ -116,18 +116,79 @@ class TranscriptCollector:
         output_bytes: int,
         duration_ms: float,
         status: str,
+        raw_output: str | None = None,
+        raw_output_bytes: int | None = None,
+        delivered_output: str | None = None,
+        delivered_bytes: int | None = None,
+        raw_sha256: str | None = None,
+        delivered_sha256: str | None = None,
+        truncated: bool = False,
+        truncation_reason: str | None = None,
+        framing_verified: bool = True,
+        image_sha256: str | None = None,
+        image_dims: str | None = None,
+        image_mime: str | None = None,
+        image_delivery_status: str | None = None,
     ) -> None:
-        """Append a scrubbed tool call invocation record."""
+        """Append a scrubbed tool call invocation record with post-scrub delivery digests."""
+        source_delivered = delivered_output if delivered_output is not None else output_preview
+        scrubbed_delivered = self._scrub_str(source_delivered)
+        eff_preview = _bound_text(scrubbed_delivered)
+        eff_delivered_bytes = (
+            max(0, int(delivered_bytes))
+            if delivered_bytes is not None
+            else (
+                len(scrubbed_delivered.encode("utf-8", errors="replace"))
+                if delivered_output is not None
+                else max(0, int(output_bytes))
+            )
+        )
+        eff_delivered_sha256 = (
+            delivered_sha256
+            or hashlib.sha256(scrubbed_delivered.encode("utf-8", errors="replace")).hexdigest()
+        )
+        eff_raw_bytes = (
+            max(0, int(raw_output_bytes))
+            if raw_output_bytes is not None
+            else max(0, int(output_bytes))
+        )
+        if raw_sha256 is not None:
+            eff_raw_sha256: str | None = raw_sha256
+        elif raw_output is not None:
+            scrubbed_raw = self._scrub_str(raw_output)
+            eff_raw_sha256 = hashlib.sha256(
+                scrubbed_raw.encode("utf-8", errors="replace")
+            ).hexdigest()
+        elif not truncated:
+            eff_raw_sha256 = eff_delivered_sha256
+        else:
+            eff_raw_sha256 = None
+
         entry: dict[str, Any] = {
             "call_id": call_id,
             "turn_index": int(turn_index),
             "tool_name": tool_name,
             "args_redacted": self._scrub(args),
-            "output_preview": _bound_text(self._scrub_str(output_preview)),
+            "output_preview": eff_preview,
             "output_bytes": max(0, int(output_bytes)),
+            "raw_output_bytes": eff_raw_bytes,
+            "delivered_bytes": eff_delivered_bytes,
+            "raw_sha256": eff_raw_sha256,
+            "delivered_sha256": eff_delivered_sha256,
+            "truncated": bool(truncated),
+            "truncation_reason": truncation_reason,
+            "framing_verified": bool(framing_verified),
             "duration_ms": max(0, round(float(duration_ms))),
             "status": status,
         }
+        if image_sha256 is not None:
+            entry["image_sha256"] = image_sha256
+        if image_dims is not None:
+            entry["image_dims"] = image_dims
+        if image_mime is not None:
+            entry["image_mime"] = image_mime
+        if image_delivery_status is not None:
+            entry["image_delivery_status"] = image_delivery_status
         self.tool_calls.append(entry)
 
     def record_stream(
@@ -201,6 +262,14 @@ class TranscriptCollector:
             scrubbed_messages.pop(0)
             scrubbed_meta["messages_truncated"] = True
 
+        # Compact tool output_preview to 512 chars before FIFO dropping tool call entries.
+        if len(json.dumps(scrubbed_tools).encode("utf-8")) > MAX_SERIALIZED_ARRAY_BYTES:
+            for t_entry in scrubbed_tools:
+                preview_val = t_entry.get("output_preview")
+                if isinstance(preview_val, str) and len(preview_val) > 512:  # noqa: PLR2004
+                    t_entry["output_preview"] = preview_val[:512]
+                    scrubbed_meta["tool_previews_compacted"] = True
+
         while (
             len(scrubbed_tools) > 1
             and len(json.dumps(scrubbed_tools).encode("utf-8")) > MAX_SERIALIZED_ARRAY_BYTES
@@ -210,6 +279,13 @@ class TranscriptCollector:
 
         if len(json.dumps(scrubbed_meta).encode("utf-8")) > MAX_HARNESS_METADATA_BYTES:
             scrubbed_meta = {"truncated": True}
+
+        raw_llm_turns = scrubbed_meta.get("llm_turn_count")
+        if isinstance(raw_llm_turns, int) and not isinstance(raw_llm_turns, bool):
+            eff_turn_count = raw_llm_turns
+        else:
+            assistant_turns = sum(1 for m in scrubbed_messages if m.get("role") == "assistant")
+            eff_turn_count = assistant_turns if assistant_turns > 0 else len(scrubbed_messages)
 
         elapsed_ms = self.duration_ms
         if elapsed_ms is None:
@@ -239,7 +315,7 @@ class TranscriptCollector:
             "error_code": self.error_code,
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
-            "turn_count": len(scrubbed_messages),
+            "turn_count": eff_turn_count,
             "tool_call_count": len(scrubbed_tools),
             "duration_ms": elapsed_ms,
             "harness_metadata": scrubbed_meta,

@@ -20,6 +20,7 @@ from database.models.principals import Principal
 from database.models.projects import Project, ProjectLabel, WorkflowState
 from database.models.spine import ObjectLink
 from database.models.workflow import (
+    WorkflowGateTranscript,
     WorkflowHookInvocation,
     WorkflowTransitionExecution,
     WorkflowTransitionHook,
@@ -53,6 +54,31 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 logger = logging.getLogger(__name__)
+
+
+async def _resolve_transcript_activity_stats(
+    session: AsyncSession,
+    execution_id: uuid.UUID,
+) -> tuple[int, bool]:
+    """Return (total_tool_call_count, has_transcript) from persisted gate transcripts."""
+    try:
+        res = await session.execute(
+            select(WorkflowGateTranscript.tool_call_count).where(
+                WorkflowGateTranscript.execution_id == execution_id
+            )
+        )
+        counts = list(res.scalars().all())
+    except ProgrammingError:
+        return 0, False
+    if not counts:
+        return 0, False
+    total = 0
+    for item in counts:
+        raw_item: object = item
+        if isinstance(raw_item, int) and not isinstance(raw_item, bool):
+            total += max(0, raw_item)
+    return total, True
+
 
 MAX_VETO_COMMENT_BYTES: Final[int] = 16384
 MAX_APPROVE_COMMENT_BYTES: Final[int] = 65536
@@ -630,6 +656,9 @@ class GateCoordinator:
                     )
 
             # Record GATE_REJECTED activity
+            tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+                session, execution.id
+            )
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
@@ -645,8 +674,8 @@ class GateCoordinator:
                     "latency_ms": decision.latency_ms,
                     "reason_preview": reason_preview,
                     "execution_id": str(execution.id),
-                    "tool_call_count": 0,
-                    "has_transcript": True,
+                    "tool_call_count": tool_call_count,
+                    "has_transcript": has_transcript,
                     "transcript_url": build_transcript_api_url(issue.id, execution.id),
                 },
             )
@@ -794,6 +823,9 @@ class GateCoordinator:
             issue.pending_transition_exec_id = None
 
             # Record GATE_ABORTED_STALE activity
+            tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+                session, execution.id
+            )
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
@@ -804,8 +836,8 @@ class GateCoordinator:
                     "hook_name": hook.name,
                     "reason": "STALE_SNAPSHOT",
                     "execution_id": str(execution.id),
-                    "tool_call_count": 0,
-                    "has_transcript": True,
+                    "tool_call_count": tool_call_count,
+                    "has_transcript": has_transcript,
                     "transcript_url": build_transcript_api_url(issue.id, execution.id),
                 },
             )
@@ -992,6 +1024,9 @@ class GateCoordinator:
         )
 
         # Record GATE_APPROVED and ISSUE_STATE_CHANGED activities
+        tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+            session, execution.id
+        )
         await record_activity(
             session=session,
             workspace_id=execution.workspace_id,
@@ -1006,8 +1041,8 @@ class GateCoordinator:
                 "verdict_sha256": verdict_hex,
                 "latency_ms": decision.latency_ms,
                 "execution_id": str(execution.id),
-                "tool_call_count": 0,
-                "has_transcript": True,
+                "tool_call_count": tool_call_count,
+                "has_transcript": has_transcript,
                 "transcript_url": build_transcript_api_url(issue.id, execution.id),
             },
         )
@@ -1169,6 +1204,9 @@ class GateCoordinator:
             invocation.error_code = effective_code
             invocation.completed_at = now
 
+            tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+                session, execution.id
+            )
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
@@ -1181,8 +1219,8 @@ class GateCoordinator:
                     "hook_name": hook.name,
                     "error": effective_code,
                     "execution_id": str(execution.id),
-                    "tool_call_count": 0,
-                    "has_transcript": True,
+                    "tool_call_count": tool_call_count,
+                    "has_transcript": has_transcript,
                     "transcript_url": build_transcript_api_url(issue.id, execution.id),
                 },
             )
@@ -1369,6 +1407,9 @@ class GateCoordinator:
         act_type = (
             ActivityEventType.GATE_TIMED_OUT if is_timeout else ActivityEventType.GATE_REJECTED
         )
+        tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+            session, execution.id
+        )
         await record_activity(
             session=session,
             workspace_id=execution.workspace_id,
@@ -1382,8 +1423,8 @@ class GateCoordinator:
                 "harness_label": harness_label,
                 "error": effective_code,
                 "execution_id": str(execution.id),
-                "tool_call_count": 0,
-                "has_transcript": True,
+                "tool_call_count": tool_call_count,
+                "has_transcript": has_transcript,
                 "transcript_url": build_transcript_api_url(issue.id, execution.id),
             },
         )
@@ -1473,6 +1514,9 @@ class GateCoordinator:
         if issue.pending_transition_exec_id == execution.id:
             issue.pending_transition_exec_id = None
 
+        tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+            session, execution.id
+        )
         await record_activity(
             session=session,
             workspace_id=execution.workspace_id,
@@ -1482,8 +1526,8 @@ class GateCoordinator:
             payload={
                 "transition_execution_id": str(execution.id),
                 "execution_id": str(execution.id),
-                "tool_call_count": 0,
-                "has_transcript": True,
+                "tool_call_count": tool_call_count,
+                "has_transcript": has_transcript,
                 "transcript_url": build_transcript_api_url(issue.id, execution.id),
             },
         )

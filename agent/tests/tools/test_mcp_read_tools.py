@@ -193,11 +193,22 @@ async def test_mcp_read_tools_http_client_and_bearer_types() -> None:
     )
     assert tk_none._get_bearer_header() == "Bearer "
 
-    # Test default fallback response when no transport or http_client
+    # Unconfigured toolkit fails closed with MCP_TRANSPORT_UNAVAILABLE unless allow_simulated_fallback=True
     tk_default = EphemeralMcpReadToolkit(
         mcp_access=None, ephemeral_token="tok", allowed_tools=["read_doc"]
     )
-    doc_res = await tk_default.read_doc(slug="my-doc")
+    assert tk_default.is_configured is False
+    with pytest.raises(RepoToolPolicyError) as exc_unconf:
+        await tk_default.read_doc(slug="my-doc")
+    assert exc_unconf.value.code == "MCP_TRANSPORT_UNAVAILABLE"
+
+    tk_sim = EphemeralMcpReadToolkit(
+        mcp_access=None,
+        ephemeral_token="tok",
+        allowed_tools=["read_doc"],
+        allow_simulated_fallback=True,
+    )
+    doc_res = await tk_sim.read_doc(slug="my-doc")
     assert isinstance(doc_res, dict)
     assert doc_res["tool"] == "read_doc"
     assert doc_res["status"] == "ok"
