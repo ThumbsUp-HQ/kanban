@@ -10,7 +10,7 @@ from kanban.security.scrubber import scrub_text
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
-from mcp.lod import _compact_access_manifest, extract_issue_sequence, project_issue
+from mcp.lod import Lod, _compact_access_manifest, extract_issue_sequence, parse_lod, project_issue
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -38,7 +38,7 @@ READ_TICKET_SCHEMA: Final[dict[str, Any]] = {
         },
         "lod": {
             "type": "string",
-            "enum": ["summary", "standard", "full"],
+            "enum": ["low", "summary", "standard", "full"],
             "default": "standard",
             "description": "LOD tier",
         },
@@ -77,8 +77,8 @@ def _validate_read_arguments(arguments: dict[str, Any]) -> None:
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     lod = arguments.get("lod")
-    if lod is not None and lod not in ("summary", "standard", "full"):
-        msg = f"Invalid lod '{lod}'. Expected 'summary', 'standard', or 'full'"
+    if lod is not None and lod not in ("low", "summary", "standard", "full"):
+        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', 'standard', or 'full'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     comments_limit = arguments.get("comments_limit")
@@ -439,6 +439,7 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
 
     identifier = arguments["identifier"].strip()
     lod = arguments.get("lod", "standard")
+    tier = parse_lod(lod)
     comments_limit = arguments.get("comments_limit", 20)
 
     ctx = get_current_mcp_context()
@@ -467,18 +468,23 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
     state_str = (
         str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
     )
+    stage_str = (
+        str(state_val.get("state_group") or state_val.get("group") or "")
+        if isinstance(state_val, dict)
+        else str(issue_data.get("stage") or "")
+    ) or None
 
     pri_val = issue_data.get("priority")
     pri_str = str(pri_val.get("slug", "")) if isinstance(pri_val, dict) else str(pri_val or "")
 
     links: dict[str, Any] | None = None
-    if lod in ("standard", "full"):
+    if tier in (Lod.STANDARD, Lod.FULL):
         links = await _load_links(issue_key, ctx)
 
     comments: list[Any] | None = None
     activity: list[Any] | None = None
     workpad: dict[str, Any] | None = None
-    if lod == "full":
+    if tier == Lod.FULL:
         comments = await _load_comments(issue_key, comments_limit, ctx)
         activity = await _load_activity(issue_key, ctx)
         workpad = await _load_workpad(issue_key, ctx)
@@ -503,6 +509,7 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
         "workspace": issue_data.get("workspace"),
         "summary": issue_data.get("summary", ""),
         "state": state_str,
+        "stage": stage_str,
         "priority": pri_str,
         "assignees": _format_assignees(issue_data.get("assignees", [])),
         "description_markdown": (
@@ -528,4 +535,4 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
     if children_list is not None:
         normalized_issue["children"] = children_list
 
-    return project_issue(normalized_issue, lod)
+    return project_issue(normalized_issue, tier)

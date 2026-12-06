@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
-from mcp.lod import project_issue
+from mcp.lod import Lod, parse_lod, project_issue
 from mcp.resolver import EntityResolver
 
 if TYPE_CHECKING:
@@ -22,86 +22,46 @@ __all__ = [
 _MIN_LIMIT: Final[int] = 1
 _MAX_LIMIT: Final[int] = 50
 _MAX_ARRAY_ITEMS: Final[int] = 20
+_MAX_STATE_GROUPS: Final[int] = 5
 _MAX_QUERY_LEN: Final[int] = 500
 _MAX_CURSOR_LEN: Final[int] = 200
+_STANDARD_MULTI_DESC_PREVIEW_CHARS: Final[int] = 400
+_VALID_STATE_GROUPS: Final[frozenset[str]] = frozenset(
+    {"started", "unstarted", "backlog", "completed", "cancelled"}
+)
+_NEXT_READ_TICKET_HINT: Final[str] = (
+    "Inspect one ticket at a time via read_ticket(identifier='<key>') "
+    "in order: started -> unstarted -> backlog."
+)
 
 SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "query": {
-            "type": "string",
-            "maxLength": 500,
-            "description": "Search query",
-        },
-        "workspace": {
-            "type": "string",
-            "description": "Workspace slug",
-        },
-        "project": {
-            "type": "string",
-            "description": "Project ref",
-        },
-        "states": {
-            "type": "array",
+        "query": {"type": "string", "maxLength": 500},
+        "workspace": {"type": "string"},
+        "project": {"type": "string"},
+        "states": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+        "state_groups": {
+            "type": ["array", "string"],
             "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "State filters",
+            "maxItems": 5,
+            "description": "Stages or 'open'",
         },
-        "assignees": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "Assignee filters",
-        },
-        "cycle": {
-            "type": "string",
-            "description": "Cycle filter",
-        },
-        "modules": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "Module filters",
-        },
-        "labels": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "Label filters",
-        },
-        "blocked": {
-            "type": "boolean",
-            "description": "Blocked filter",
-        },
-        "gate_status": {
-            "type": "string",
-            "enum": ["pending", "approved", "rejected"],
-            "description": "Gate status filter",
-        },
-        "mode": {
-            "type": "string",
-            "enum": ["lexical", "hybrid"],
-            "default": "lexical",
-            "description": "Search mode",
-        },
+        "include_closed": {"type": "boolean"},
+        "assignees": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+        "cycle": {"type": "string"},
+        "modules": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+        "labels": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+        "blocked": {"type": "boolean"},
+        "gate_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
+        "mode": {"type": "string", "enum": ["lexical", "hybrid"], "default": "lexical"},
         "lod": {
             "type": "string",
-            "enum": ["summary", "standard"],
-            "default": "summary",
-            "description": "LOD tier",
+            "enum": ["low", "summary", "standard"],
+            "default": "low",
         },
-        "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 50,
-            "default": 20,
-            "description": "Max results",
-        },
-        "cursor": {
-            "type": "string",
-            "maxLength": 200,
-            "description": "Cursor",
-        },
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+        "cursor": {"type": "string", "maxLength": 200},
     },
     "additionalProperties": False,
 }
@@ -151,8 +111,8 @@ def _validate_paging_and_text(arguments: dict[str, Any]) -> None:
 def _validate_enums(arguments: dict[str, Any]) -> None:
     """Validate lod, mode, and gate_status enum constraints."""
     lod = arguments.get("lod")
-    if lod is not None and lod not in ("summary", "standard"):
-        msg = f"Invalid lod '{lod}'. Expected 'summary' or 'standard'"
+    if lod is not None and lod not in ("low", "summary", "standard"):
+        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', or 'standard'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     mode = arguments.get("mode")
@@ -164,6 +124,32 @@ def _validate_enums(arguments: dict[str, Any]) -> None:
     if gate_status is not None and gate_status not in ("pending", "approved", "rejected"):
         msg = f"Invalid gate_status '{gate_status}'. Expected 'pending', 'approved', or 'rejected'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+
+def _validate_state_groups(state_groups: object) -> None:
+    """Validate optional state_groups filter ('open' or list of valid stage names)."""
+    if state_groups is None:
+        return
+    if isinstance(state_groups, str):
+        if state_groups != "open":
+            msg = (
+                f"Invalid state_groups '{state_groups}'. Expected 'open' or an array of stage names"
+            )
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        return
+    if not isinstance(state_groups, list):
+        msg = "state_groups must be 'open' or an array of stage names"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    if len(state_groups) > _MAX_STATE_GROUPS:
+        msg = f"state_groups exceeds maximum of {_MAX_STATE_GROUPS} items"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    for item in state_groups:
+        if not isinstance(item, str) or item not in _VALID_STATE_GROUPS:
+            msg = (
+                f"Invalid state_groups item '{item}'. Expected one of: "
+                "started, unstarted, backlog, completed, cancelled"
+            )
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
 
 def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
@@ -187,6 +173,13 @@ def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
     if blocked is not None and not isinstance(blocked, bool):
         msg = "blocked must be a boolean"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+    include_closed = arguments.get("include_closed")
+    if include_closed is not None and not isinstance(include_closed, bool):
+        msg = "include_closed must be a boolean"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+    _validate_state_groups(arguments.get("state_groups"))
 
 
 def _validate_search_arguments(arguments: dict[str, Any]) -> None:
@@ -297,9 +290,20 @@ async def _execute_search_request(
     total = int(res.get("total", 0))
     next_cursor = res.get("next_cursor")
 
+    tier = parse_lod(lod)
+    raw_list = raw_items if isinstance(raw_items, list) else []
+    cap_multi_standard = tier == Lod.STANDARD and len(raw_list) > 1
     projected_items: list[dict[str, Any]] = []
-    for it in raw_items if isinstance(raw_items, list) else []:
-        proj = project_issue(it, lod)
+    for it in raw_list:
+        proj = project_issue(it, tier)
+        if cap_multi_standard and isinstance(proj.get("description_markdown"), str):
+            desc = proj["description_markdown"]
+            if len(desc) > _STANDARD_MULTI_DESC_PREVIEW_CHARS:
+                key_hint = proj.get("key") or "<key>"
+                proj["description_markdown"] = (
+                    desc[:_STANDARD_MULTI_DESC_PREVIEW_CHARS].rstrip()
+                    + f"... [truncated; call read_ticket(identifier='{key_hint}') for full body]"
+                )
         if isinstance(it, dict) and it.get("match_reason"):
             proj["match_reason"] = it["match_reason"]
         projected_items.append(proj)
@@ -313,6 +317,8 @@ async def _execute_search_request(
     }
     if next_cursor:
         out["next_cursor"] = next_cursor
+    if tier == Lod.SUMMARY:
+        out["next"] = _NEXT_READ_TICKET_HINT
     return out
 
 
@@ -355,7 +361,7 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
     limit = arguments.get("limit", 20)
     cursor = arguments.get("cursor")
     query = arguments.get("query", "")
-    lod = arguments.get("lod", "summary")
+    lod = arguments.get("lod", "low")
     mode = arguments.get("mode", "lexical")
 
     payload: dict[str, Any] = {
@@ -369,6 +375,10 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
         payload["project"] = project_key
     if filters:
         payload["filters"] = filters
+    if arguments.get("state_groups") is not None:
+        payload["state_groups"] = arguments["state_groups"]
+    if arguments.get("include_closed") is not None:
+        payload["include_closed"] = arguments["include_closed"]
     if cursor:
         payload["cursor"] = cursor
 

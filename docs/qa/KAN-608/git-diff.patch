@@ -1,0 +1,1371 @@
+diff --git a/.agents/skills/kanban-agent-manager/SKILL.md b/.agents/skills/kanban-agent-manager/SKILL.md
+index 2c5c1ea1..15e681d7 100644
+--- a/.agents/skills/kanban-agent-manager/SKILL.md
++++ b/.agents/skills/kanban-agent-manager/SKILL.md
+@@ -15,8 +15,9 @@ All tickets managed under this workflow should conform to the companion [`kanban
+ 
+ ## Core Duties of the Agent Manager
+ 
+-1. **Ticket Deduplication & Creation Boundaries**:
+-   - **Search Before Creating (`search_tickets`)**: Always search existing `Backlog`, `Todo`, and `In Progress` tickets before creating new ones. If an upcoming or open ticket already covers the same subsystem or feature, **update that ticket in-place (`update_ticket`)** rather than creating a duplicate ticket.
++1. **Ticket Deduplication, Progressive Triage & Creation Boundaries**:
++   - **2-Step Progressive Board Triage (`search_tickets` -> `read_ticket`)**: When scanning or triaging a board, first call `search_tickets(project="<KEY>", lod="low")` (default compact open-only scan returning `started -> unstarted -> backlog` with canonical `stage`, excluding `completed` and `cancelled`), then inspect individual tickets one at a time via `read_ticket(identifier="<KEY-N>")`. Avoid bulk `lod="standard"` searches.
++   - **Search Before Creating (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating new ones. If an upcoming or open ticket already covers the same subsystem or feature, **update that ticket in-place (`update_ticket`)** rather than creating a duplicate ticket.
+    - **Parallel Specialist Consultation**: Before authoring tickets or designing implementations, consult relevant domain specialists (e.g., UX/Frontend Architect, Backend Architect, Security Engineer) **in parallel** to validate architecture, UX ergonomics, and security invariants.
+    - **Do Not Start Implementation Unprompted**: When the user asks to create, refine, or add tickets, stop after creating/updating the tickets and wait for explicit instruction before starting implementation (`begin_work`).
+ 2. **Use Gemini 4 Hydrogen (Default) and Gemini 4 Carbon (Non-Hydrogen Roles)**:
+diff --git a/.agents/skills/kanban-ticket/SKILL.md b/.agents/skills/kanban-ticket/SKILL.md
+index 204524e3..f7cc25ad 100644
+--- a/.agents/skills/kanban-ticket/SKILL.md
++++ b/.agents/skills/kanban-ticket/SKILL.md
+@@ -15,8 +15,9 @@ Use this skill together with [`kanban-agent-manager`](../kanban-agent-manager/SK
+ 
+ ## Core Principles for Scoped Tickets
+ 
+-0. **Deduplicate & Consult Specialists Before Creating Tickets**:
+-   - **Search First (`search_tickets`)**: Always search `Backlog`, `Todo`, and `In Progress` before creating a new ticket. If an existing ticket already covers the target area or upcoming feature, **update that ticket in-place (`update_ticket`)** instead of creating a duplicate.
++0. **Deduplicate, Progressive Triage & Consult Specialists Before Creating Tickets**:
++   - **2-Step Progressive Board Triage (`search_tickets` -> `read_ticket`)**: Scan open boards via `search_tickets(project="<KEY>", lod="low")` (defaults to compact open items ordered `started -> unstarted -> backlog`, excluding `completed` and `cancelled`), then inspect individual tickets one at a time via `read_ticket(identifier="<KEY-N>")` before updating or authoring; avoid bulk `lod="standard"` searches.
++   - **Search First (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating a new ticket. If an existing ticket already covers the target area or upcoming feature, **update that ticket in-place (`update_ticket`)** instead of creating a duplicate.
+    - **Consult Domain Specialists in Parallel**: Consult relevant specialists (UX/Frontend, Backend, Security) on Gemini 4 Hydrogen (or Gemini 4 Carbon for non-Hydrogen roles; using `Model="inherit"` on Carbon/Hydrogen or `Model="flash"` only as the legacy `invoke_subagent` enum alias if mapped to Hydrogen) before finalizing ticket specifications.
+    - **Do Not Auto-Start Implementation**: When asked to create or update tickets, stop once the tickets are created/updated and wait for explicit instruction to begin implementation.
+ 1. **Single-Ticket Boundary (No Cross-Ticket Bleed)**:
+diff --git a/kanban/api/v1/schemas/search.py b/kanban/api/v1/schemas/search.py
+index da8205d6..79e3d734 100644
+--- a/kanban/api/v1/schemas/search.py
++++ b/kanban/api/v1/schemas/search.py
+@@ -13,6 +13,7 @@ from kanban.api.v1.schemas.views import FilterSpec  # noqa: TC001  # Required at
+ 
+ SearchKind = Literal["issue", "doc", "page", "sticky"]
+ SearchMode = Literal["lexical", "hybrid"]
++StateGroupName = Literal["started", "unstarted", "backlog", "completed", "cancelled"]
+ 
+ 
+ class SearchItem(BaseModel):
+@@ -61,6 +62,7 @@ class IssueSearchItem(BaseModel):
+     match_spans: list[tuple[int, int]] = Field(default_factory=list)
+     score: float
+     state: str | None = None
++    stage: str | None = None
+     priority: str | None = None
+     assignees: list[str] = Field(default_factory=list)
+     description_markdown: str | None = None
+@@ -76,6 +78,8 @@ class IssueSearchRequest(BaseModel):
+     project: str | None = None
+     workspace: str | None = None
+     filters: FilterSpec | None = None
++    state_groups: list[StateGroupName] | Literal["open"] | None = None
++    include_closed: bool | None = None
+     mode: SearchMode = "lexical"
+     limit: int = Field(default=20, ge=1, le=50)
+     cursor: str | None = None
+diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
+index 6fe3ac41..4c3ca4aa 100644
+--- a/kanban/ops/llms_txt.py
++++ b/kanban/ops/llms_txt.py
+@@ -51,7 +51,7 @@ ALLOWED_SKILL_SLUGS: Final[frozenset[str]] = frozenset(
+ ONBOARDING_PROMPT_TEMPLATE: Final[str] = (
+     "Read {origin}/llms.txt, learn 👍kanban's ticket workflow, "
+     "interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), "
+-    "Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), "
++    "Model/Quota Strategy (Quota-Sipping Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), "
+     "and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - "
+     "do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) "
+     "unless I explicitly request global installation."
+@@ -142,8 +142,8 @@ Present the 4 preference axes to the user with explicit Pros, Cons, Speed, and T
+ - [1C] Multi-Agent Swarm (Parallel Worktree Builders + Persistent Roster): Coordinator acts purely as a state machine on the shared board with parallel worktree builders (b-<ticket>, workspace: "share"), persistent waiting reviewers (api-spec, ui-spec, merge-ci, monitor costing 0 tokens while asleep), reusable live full-stack verifiers, and clean-room reality-checker auditors. Pros: Maximum wave velocity across 5-50+ tickets, strict branch isolation. Cons: Highest coordination and merge-gate surface; overkill for a single small fix.
+ 
+ #### Axis 2 - Token Budget & Model Tier Strategy
+-- [2A] Quota-Sipping / Cost-Optimized Tier [Recommended]: Flagship Coordinator (Gemini Argon/Pro, Claude Opus/Sonnet, Codex) + fast/lightweight workers (Gemini 3.8 Flash, Claude Haiku, GPT-4o-mini / Codex fast tier) + persistent context-cached conversations. Pros: 2x-4x+ effective quota runway, fastest per-turn latency. Cons: Requires literal, tightly scoped kanban-ticket definitions.
+-- [2B] Balanced Hybrid Tier: Mid/flagship coding models (Claude Sonnet, Gemini Argon/Hydrogen, GPT-4o) for architecture and complex implementation diffs + fast models (Flash, Haiku, Codex fast) for unit test expansion, linting, and reality-checker audits. Pros: Strong zero-shot depth on complex refactors while saving 50-70% of QA/test tokens. Cons: Moderate token burn on large implementation diffs.
++- [2A] Quota-Sipping / Cost-Optimized Tier [Recommended]: Flagship Coordinator (Gemini 4 Carbon/Pro, Claude Opus/Sonnet, Codex) + fast/lightweight workers (Gemini 4 Hydrogen, Claude Haiku, GPT-4o-mini / Codex fast tier) + persistent context-cached conversations. Pros: 2x-4x+ effective quota runway, fastest per-turn latency. Cons: Requires literal, tightly scoped kanban-ticket definitions.
++- [2B] Balanced Hybrid Tier: Mid/flagship coding models (Claude Sonnet, Gemini 4 Carbon, GPT-4o) for architecture and complex implementation diffs + fast models (Gemini 4 Hydrogen, Haiku, Codex fast) for unit test expansion, linting, and reality-checker audits. Pros: Strong zero-shot depth on complex refactors while saving 50-70% of QA/test tokens. Cons: Moderate token burn on large implementation diffs.
+ - [2C] Unconstrained / Max-Compute Tier ("Spare No Expense"): User has abundant token budget and wants frontier flagship models (OpenAI Sol MAX, Claude Ultra / Opus, or Gemini Carbon / Neon) to execute all planning, coding, testing, and verification end-to-end (either single-threaded or across every sub-agent/swarm worker). Pros: Maximum reasoning depth on novel cryptography, concurrency, or ambiguous greenfield architecture without model-tier handoffs. Cons: Highest token consumption (4x-5x+ vs. fast tier), slower per-turn generation latency, and faster rate-limit/quota depletion.
+ 
+ #### Axis 3 - QA, Coverage & CI Rigor
+@@ -226,7 +226,7 @@ This skill defines the Agent Manager orchestration workflow for coordinating tic
+    - Delegate implementation to builder sub-agents with dedicated workspace shares or branches.
+    - Maintain clean coordinator context; reuse conversationIds where supported.
+ 4. Passive Forensic Reality-Checker Gate:
+-   - When implementation is complete and docs/qa/<TICKET_ID>/ is fully populated, invoke the reality-checker sub-agent on a fast model (Gemini 3.8 Flash, Claude Haiku, Codex fast).
++   - When implementation is complete and docs/qa/<TICKET_ID>/ is fully populated, invoke the reality-checker sub-agent on a fast model (Gemini 4 Hydrogen, Claude Haiku, Codex fast).
+    - reality-checker operates strictly in Passive Forensic Verification Mode: zero test execution, zero shell commands, zero browser actions.
+    - Only a Grade-A READY certification permits closing the ticket.
+ 5. Closing Work (complete_work):
+@@ -291,7 +291,9 @@ Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs
+ 
+ ### 1b. Low-Context Agent Workflow
+ 
+-read_ticket -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)
++search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)
++
++- Triage boards in 2 steps: scan open items with search_tickets(project="KEY", lod="low") (defaults to open stages ordered started -> unstarted -> backlog), then inspect one ticket at a time via read_ticket(identifier="KEY-N"); avoid bulk standard searches.
+ 
+ - Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
+ - The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
+@@ -331,7 +333,7 @@ Before writing any agent skills or changing project configs, you MUST complete:
+ - Phase 1: Read-only inspection of the local repository (AGENTS.md and .agents/skills/) unless the user explicitly requests global workstation inspection.
+ - Phase 2: Interactive user interview across the 4 core preference axes:
+   - Axis 1 (Execution Topology): [1A] Single-Threaded Agent (Solo Execution), [1B] Teamwork (Coordinator + Sub-Agents) [Recommended], [1C] Multi-Agent Swarm (Parallel Worktree Builders).
+-  - Axis 2 (Token Budget & Model Tier): [2A] Quota-Sipping Flash 3.8 / Haiku [Recommended], [2B] Balanced Hybrid (Sonnet / Argon + Flash / Haiku), [2C] Unconstrained Sol MAX / Claude Ultra / Gemini Carbon.
++  - Axis 2 (Token Budget & Model Tier): [2A] Quota-Sipping Gemini 4 Hydrogen / Haiku [Recommended], [2B] Balanced Hybrid (Sonnet / Carbon + Gemini 4 Hydrogen / Haiku), [2C] Unconstrained Sol MAX / Claude Ultra / Gemini Carbon.
+   - Axis 3 (QA, Coverage & CI Rigor): [3A] Pragmatic Baseline (>=80%), [3B] Clean-Room Forensic reality-checker + >=95% Coverage [Recommended].
+   - Axis 4 (Persistence Scope): [4A] Local Project Folder Only (.agents/skills/ and AGENTS.md) [Default / Recommended], [4B] Global User Workstation, [4C] Both Project & Global.
+ - Phase 3: Persist confirmed selections to .agents/skills/ and AGENTS.md with cross-harness symlinks.
+diff --git a/kanban/services/search.py b/kanban/services/search.py
+index 4464a1f7..23b57356 100644
+--- a/kanban/services/search.py
++++ b/kanban/services/search.py
+@@ -32,6 +32,7 @@ from sqlalchemy import (
+     or_,
+     select,
+     text,
++    tuple_,
+     union_all,
+ )
+ 
+@@ -103,6 +104,21 @@ _RANK_NORMALIZATION: Final[int] = 32
+ _MAX_QUERY_CHARS: Final[int] = 500
+ _MAX_LIMIT: Final[int] = 50
+ _TARGET_DIMENSION: Final[int] = 384
++_OPEN_STATE_GROUPS: Final[tuple[str, ...]] = ("started", "unstarted", "backlog")
++_STAGE_RANK_MAP: Final[dict[str, int]] = {
++    "started": 1,
++    "unstarted": 2,
++    "backlog": 3,
++    "completed": 4,
++    "cancelled": 5,
++}
++_PRIORITY_RANK_MAP: Final[dict[str, int]] = {
++    "urgent": 0,
++    "high": 1,
++    "medium": 2,
++    "low": 3,
++    "none": 4,
++}
+ 
+ 
+ def _get_signing_key() -> str:
+@@ -238,6 +254,134 @@ def decode_search_cursor(cursor: str, expected_q_hash: str) -> tuple[float, uuid
+     return score_val, item_uuid
+ 
+ 
++def _encode_board_scan_cursor(
++    sort_key: tuple[int, int, int, str, int],
++    item_id: uuid.UUID,
++    q_hash: str,
++) -> str:
++    """Encode an HMAC-signed keyset cursor for deterministic board-triage ordering."""
++    key = _get_signing_key()
++    id_str = item_id.hex
++    sort_list = list(sort_key)
++    sort_json = json.dumps(sort_list, separators=(",", ":"))
++    raw = f"{sort_json}|{id_str}|{q_hash}"
++    sig = (
++        base64.urlsafe_b64encode(hmac.new(key.encode(), raw.encode(), hashlib.sha256).digest()[:16])
++        .decode("ascii")
++        .rstrip("=")
++    )
++    packet = {
++        "k": sort_list,
++        "i": id_str,
++        "q": q_hash,
++        "s": sig,
++    }
++    dumped = json.dumps(packet, separators=(",", ":")).encode()
++    return base64.urlsafe_b64encode(dumped).decode("ascii").rstrip("=")
++
++
++def _decode_board_scan_cursor(
++    cursor: str, expected_q_hash: str
++) -> tuple[int, int, int, str, int, uuid.UUID]:
++    """Decode and verify an HMAC-signed keyset cursor for board-triage ordering."""
++    key = _get_signing_key()
++    try:
++        padded = cursor + "=" * (-len(cursor) % 4)
++        raw_bytes = base64.urlsafe_b64decode(padded)
++        packet = json.loads(raw_bytes.decode())
++        sort_key = packet["k"]
++        id_str = str(packet["i"])
++        q_hash = str(packet["q"])
++        sig = str(packet["s"])
++        item_uuid = uuid.UUID(id_str)
++    except (ValueError, KeyError, TypeError) as exc:
++        raise ProblemException(
++            code="INVALID_CURSOR",
++            status=422,
++            title="Invalid Cursor",
++            detail="The provided pagination cursor is invalid.",
++        ) from exc
++
++    if not isinstance(sort_key, list) or len(sort_key) != 5:  # noqa: PLR2004
++        raise ProblemException(
++            code="INVALID_CURSOR",
++            status=422,
++            title="Invalid Cursor",
++            detail="The provided pagination cursor is invalid.",
++        )
++
++    try:
++        stage_rank = int(sort_key[0])
++        neg_state_order = int(sort_key[1])
++        priority_rank = int(sort_key[2])
++        board_rank = str(sort_key[3])
++        sequence_id = int(sort_key[4])
++    except (ValueError, TypeError) as exc:
++        raise ProblemException(
++            code="INVALID_CURSOR",
++            status=422,
++            title="Invalid Cursor",
++            detail="The provided pagination cursor is invalid.",
++        ) from exc
++
++    sort_json = json.dumps(
++        [stage_rank, neg_state_order, priority_rank, board_rank, sequence_id],
++        separators=(",", ":"),
++    )
++    expected_sig = (
++        base64.urlsafe_b64encode(
++            hmac.new(
++                key.encode(),
++                f"{sort_json}|{id_str}|{q_hash}".encode(),
++                hashlib.sha256,
++            ).digest()[:16]
++        )
++        .decode("ascii")
++        .rstrip("=")
++    )
++    if not hmac.compare_digest(sig, expected_sig):
++        raise ProblemException(
++            code="INVALID_CURSOR",
++            status=422,
++            title="Invalid Cursor",
++            detail="Cursor signature verification failed.",
++        )
++    if q_hash != expected_q_hash:
++        raise ProblemException(
++            code="INVALID_CURSOR",
++            status=422,
++            title="Invalid Cursor",
++            detail="Cursor was issued for a different query.",
++        )
++    return (stage_rank, neg_state_order, priority_rank, board_rank, sequence_id, item_uuid)
++
++
++def _resolve_issue_state_group_policy(
++    request: IssueSearchRequest,
++    clean_query: str,
++) -> tuple[list[str] | None, bool]:
++    """Determine effective state_group filter and whether to use board-triage ordering."""
++    has_explicit_states = bool(request.filters and request.filters.state_ids)
++    has_filter_groups = bool(request.filters and request.filters.state_groups)
++
++    target_groups: list[str] | None = None
++    if request.state_groups is not None:
++        if request.state_groups == "open":
++            target_groups = list(_OPEN_STATE_GROUPS)
++        else:
++            target_groups = list(dict.fromkeys(request.state_groups))
++    elif request.include_closed is False or (
++        not clean_query
++        and not has_explicit_states
++        and not has_filter_groups
++        and request.include_closed is not True
++    ):
++        target_groups = list(_OPEN_STATE_GROUPS)
++
++    use_board_triage_sort = not clean_query
++    return target_groups, use_board_triage_sort
++
++
+ def _build_issue_query(
+     clean_query: str,
+     project_id: uuid.UUID | None,
+@@ -289,7 +433,11 @@ def _build_issue_query(
+         select_cols.extend(
+             [
+                 WorkflowState.name.label("state_name"),
++                WorkflowState.state_group.label("state_group"),
++                WorkflowState.sort_order.label("state_sort_order"),
+                 ProjectPriority.slug.label("priority_slug"),
++                Issue.board_rank.label("board_rank"),
++                Issue.sequence_id.label("sequence_id"),
+                 Workspace.slug.label("workspace_slug"),
+             ]
+         )
+@@ -485,6 +633,7 @@ class _HydratedCandidate:
+     score: float
+     match_reason: str
+     state_name: str | None = None
++    state_group: str | None = None
+     priority_slug: str | None = None
+     workspace_slug: str | None = None
+ 
+@@ -598,6 +747,7 @@ async def _hydrate_object_candidates(
+         "  pg.body_markdown AS page_body, "
+         "  st.body_markdown AS sticky_body, "
+         "  ws.name AS state_name, "
++        "  ws.state_group AS state_group, "
+         "  pp.slug AS priority_slug, "
+         "  w.slug AS workspace_slug "
+         "FROM objects o "
+@@ -643,8 +793,9 @@ async def _hydrate_object_candidates(
+         page_b = str(r[8]) if r[8] else None
+         sticky_b = str(r[9]) if r[9] else None
+         state_n = str(r[10]) if r[10] else None
+-        prio_s = str(r[11]) if r[11] else None
+-        ws_slug = str(r[12]) if r[12] else None
++        state_g = str(r[11]) if r[11] else None
++        prio_s = str(r[12]) if r[12] else None
++        ws_slug = str(r[13]) if r[13] else None
+ 
+         body = issue_b or doc_b or page_b or sticky_b or ""
+         summary = issue_sum or (title if kind == "issue" else None)
+@@ -660,6 +811,7 @@ async def _hydrate_object_candidates(
+             score=0.0,
+             match_reason="Lexical match",
+             state_name=state_n,
++            state_group=state_g,
+             priority_slug=prio_s,
+             workspace_slug=ws_slug,
+         )
+@@ -730,6 +882,7 @@ async def _execute_hybrid_search_core(  # noqa: C901, PLR0912, PLR0913, PLR0915,
+             score=float(r.score),
+             match_reason="Lexical match",
+             state_name=getattr(r, "state_name", None),
++            state_group=getattr(r, "state_group", None),
+             priority_slug=getattr(r, "priority_slug", None),
+             workspace_slug=getattr(r, "workspace_slug", None),
+         )
+@@ -1053,11 +1206,26 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+         session, caller, request.project, request.filters, request.workspace
+     )
+ 
+-    q_hash = _compute_query_hash(clean_query, ["issue"], request.project)
++    target_state_groups, use_board_triage_sort = _resolve_issue_state_group_policy(
++        request, clean_query
++    )
++    if target_state_groups is not None:
++        extra_predicates.append(WorkflowState.state_group.in_(target_state_groups))
++
++    q_hash_scope = request.project or ""
++    if use_board_triage_sort or target_state_groups is not None:
++        groups_sig = ",".join(sorted(target_state_groups)) if target_state_groups else "all"
++        q_hash_scope = f"{q_hash_scope}|triage={int(use_board_triage_sort)}|sg={groups_sig}"
++    q_hash = _compute_query_hash(clean_query, ["issue"], q_hash_scope or None)
++
+     cursor_score: float | None = None
+     cursor_id: uuid.UUID | None = None
++    board_cursor: tuple[int, int, int, str, int, uuid.UUID] | None = None
+     if request.cursor:
+-        cursor_score, cursor_id = decode_search_cursor(request.cursor, q_hash)
++        if use_board_triage_sort:
++            board_cursor = _decode_board_scan_cursor(request.cursor, q_hash)
++        else:
++            cursor_score, cursor_id = decode_search_cursor(request.cursor, q_hash)
+ 
+     key_match_tuple = _extract_key_match_tuple(clean_query)
+ 
+@@ -1164,6 +1332,7 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+                         match_spans=snippet_result.match_spans,
+                         score=float(cand.score),
+                         state=cand.state_name,
++                        stage=cand.state_group,
+                         priority=cand.priority_slug,
+                         assignees=assignees_by_id.get(cand.id, []),
+                         description_markdown=body,
+@@ -1189,18 +1358,66 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+     total_count = (await session.execute(count_stmt)).scalar() or 0
+ 
+     paged_stmt = select(issue_query)
+-    if cursor_score is not None and cursor_id is not None:
+-        paged_stmt = paged_stmt.where(
+-            or_(
+-                issue_query.c.score < cursor_score,
+-                and_(issue_query.c.score == cursor_score, issue_query.c.id < cursor_id),
+-            )
++    if use_board_triage_sort:
++        stage_rank_expr = case(
++            (issue_query.c.state_group == "started", 1),
++            (issue_query.c.state_group == "unstarted", 2),
++            (issue_query.c.state_group == "backlog", 3),
++            (issue_query.c.state_group == "completed", 4),
++            (issue_query.c.state_group == "cancelled", 5),
++            else_=6,
++        )
++        neg_state_order_expr = -func.coalesce(issue_query.c.state_sort_order, -1)
++        priority_rank_expr = case(
++            (func.lower(issue_query.c.priority_slug) == "urgent", 0),
++            (func.lower(issue_query.c.priority_slug) == "high", 1),
++            (func.lower(issue_query.c.priority_slug) == "medium", 2),
++            (func.lower(issue_query.c.priority_slug) == "low", 3),
++            (func.lower(issue_query.c.priority_slug) == "none", 4),
++            else_=5,
+         )
++        board_rank_expr = func.coalesce(issue_query.c.board_rank, "")
++        seq_expr = func.coalesce(issue_query.c.sequence_id, 0)
++        if board_cursor is not None:
++            paged_stmt = paged_stmt.where(
++                tuple_(
++                    stage_rank_expr,
++                    neg_state_order_expr,
++                    priority_rank_expr,
++                    board_rank_expr,
++                    seq_expr,
++                    issue_query.c.id,
++                )
++                > tuple_(
++                    literal(board_cursor[0]),
++                    literal(board_cursor[1]),
++                    literal(board_cursor[2]),
++                    literal(board_cursor[3]),
++                    literal(board_cursor[4]),
++                    literal(board_cursor[5]),
++                )
++            )
++        paged_stmt = paged_stmt.order_by(
++            stage_rank_expr.asc(),
++            neg_state_order_expr.asc(),
++            priority_rank_expr.asc(),
++            board_rank_expr.asc(),
++            seq_expr.asc(),
++            issue_query.c.id.asc(),
++        ).limit(valid_limit + 1)
++    else:
++        if cursor_score is not None and cursor_id is not None:
++            paged_stmt = paged_stmt.where(
++                or_(
++                    issue_query.c.score < cursor_score,
++                    and_(issue_query.c.score == cursor_score, issue_query.c.id < cursor_id),
++                )
++            )
+ 
+-    paged_stmt = paged_stmt.order_by(
+-        issue_query.c.score.desc(),
+-        issue_query.c.id.desc(),
+-    ).limit(valid_limit + 1)
++        paged_stmt = paged_stmt.order_by(
++            issue_query.c.score.desc(),
++            issue_query.c.id.desc(),
++        ).limit(valid_limit + 1)
+ 
+     rows = (await session.execute(paged_stmt)).all()
+ 
+@@ -1244,6 +1461,7 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+                 match_spans=snippet_result.match_spans,
+                 score=float(r.score),
+                 state=getattr(r, "state_name", None),
++                stage=getattr(r, "state_group", None),
+                 priority=getattr(r, "priority_slug", None),
+                 assignees=assignees_by_id.get(r.id, []),
+                 description_markdown=body,
+@@ -1254,7 +1472,28 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+     next_cursor = None
+     if has_more and page_rows:
+         last_lex_item = page_rows[-1]
+-        next_cursor = encode_search_cursor(last_lex_item.score, last_lex_item.id, q_hash)
++        if use_board_triage_sort:
++            last_stage_group = getattr(last_lex_item, "state_group", None) or ""
++            last_stage_rank = _STAGE_RANK_MAP.get(last_stage_group, 6)
++            last_state_order = getattr(last_lex_item, "state_sort_order", None)
++            last_neg_state_order = -(int(last_state_order) if last_state_order is not None else -1)
++            last_pri_slug = (getattr(last_lex_item, "priority_slug", None) or "").lower()
++            last_pri_rank = _PRIORITY_RANK_MAP.get(last_pri_slug, 5)
++            last_board_rank = str(getattr(last_lex_item, "board_rank", None) or "")
++            last_seq = int(getattr(last_lex_item, "sequence_id", None) or 0)
++            next_cursor = _encode_board_scan_cursor(
++                (
++                    last_stage_rank,
++                    last_neg_state_order,
++                    last_pri_rank,
++                    last_board_rank,
++                    last_seq,
++                ),
++                last_lex_item.id,
++                q_hash,
++            )
++        else:
++            next_cursor = encode_search_cursor(last_lex_item.score, last_lex_item.id, q_hash)
+ 
+     return IssueSearchResponse(
+         total=total_count,
+diff --git a/kanban/tests/api/test_llms_txt.py b/kanban/tests/api/test_llms_txt.py
+index 3a0be804..b0f87ce7 100644
+--- a/kanban/tests/api/test_llms_txt.py
++++ b/kanban/tests/api/test_llms_txt.py
+@@ -111,7 +111,9 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
+ 
+         assert "Axis 2 (Token Budget & Model Tier)" in body_text
+         assert "[2A] Quota-Sipping" in body_text
+-        assert "Flash 3.8" in body_text
++        assert "Gemini 4 Hydrogen" in body_text
++        assert "Flash 3.8" not in body_text
++        assert 'search_tickets(project, lod="low")' in body_text
+         assert "[2B] Balanced Hybrid" in body_text
+         assert "[2C] Unconstrained" in body_text
+         assert "Sol MAX" in body_text
+diff --git a/mcp/lod.py b/mcp/lod.py
+index 07375636..a1ea00e7 100644
+--- a/mcp/lod.py
++++ b/mcp/lod.py
+@@ -37,14 +37,16 @@ def parse_lod(value: str | Lod | None) -> Lod:
+         return value
+     if isinstance(value, str):
+         val_lower = value.strip().lower()
++        if val_lower == "low":
++            return Lod.SUMMARY
+         for tier in Lod:
+             if tier.value == val_lower:
+                 return tier
+-    msg = f"Unknown lod '{value}'. Must be one of: summary, standard, full"
++    msg = f"Unknown lod '{value}'. Must be one of: low, summary, standard, full"
+     raise KbMcpError(
+         McpErrorCode.VALIDATION_FAILED,
+         msg,
+-        hint="Pass lod='summary', lod='standard', or lod='full'",
++        hint="Pass lod='low' (or 'summary'), lod='standard', or lod='full'",
+     )
+ 
+ 
+@@ -54,6 +56,7 @@ _SUMMARY_ISSUE_KEYS: Final[tuple[str, ...]] = (
+     "sequence_number",
+     "summary",
+     "state",
++    "stage",
+     "priority",
+     "assignees",
+ )
+@@ -153,7 +156,7 @@ def _project_issue_summary(raw: dict[str, Any]) -> dict[str, Any]:
+     raw_norm = _normalize_issue_data(raw)
+     result: dict[str, Any] = {}
+     for k in _SUMMARY_ISSUE_KEYS:
+-        if k in raw_norm:
++        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
+             result[k] = raw_norm[k]
+     if raw_norm.get("workspace"):
+         result["workspace"] = raw_norm["workspace"]
+@@ -171,7 +174,7 @@ def _project_issue_standard(raw: dict[str, Any]) -> dict[str, Any]:
+     raw_norm = _normalize_issue_data(raw)
+     result: dict[str, Any] = {}
+     for k in _STANDARD_ISSUE_KEYS:
+-        if k in raw_norm:
++        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
+             result[k] = raw_norm[k]
+     if raw_norm.get("workspace"):
+         result["workspace"] = raw_norm["workspace"]
+@@ -333,7 +336,7 @@ def _project_issue_full_field(k: str, raw: dict[str, Any], result: dict[str, Any
+         prov = _extract_provenance(raw)
+         if prov is not None:
+             result["provenance"] = prov
+-    elif k in raw:
++    elif k in raw and (k != "stage" or raw[k] is not None):
+         result[k] = raw[k]
+ 
+ 
+diff --git a/mcp/protocol.py b/mcp/protocol.py
+index 9313a93d..b1625732 100644
+--- a/mcp/protocol.py
++++ b/mcp/protocol.py
+@@ -869,7 +869,11 @@ class McpProtocolHandler:
+                 "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' "
+                 "(or project='help' on create_ticket) for live project options. "
+                 "On create_ticket, set 'project' and optional 'parent' on the root object only; "
+-                "omit 'project' and 'parent' inside children[]."
++                "omit 'project' and 'parent' inside children[]. "
++                "Triage boards with search_tickets(project='KEY') "
++                "(returns compact open items ordered started -> unstarted -> backlog), "
++                "then inspect individual tickets with read_ticket(identifier='KEY-N'); "
++                "avoid bulk standard searches."
+             )
+         return JSONResponse(
+             {"jsonrpc": "2.0", "id": req_id, "result": result},
+diff --git a/mcp/surfaces/agent/read_ticket.py b/mcp/surfaces/agent/read_ticket.py
+index 0472602a..60453e52 100644
+--- a/mcp/surfaces/agent/read_ticket.py
++++ b/mcp/surfaces/agent/read_ticket.py
+@@ -10,7 +10,7 @@ from kanban.security.scrubber import scrub_text
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
+-from mcp.lod import _compact_access_manifest, extract_issue_sequence, project_issue
++from mcp.lod import Lod, _compact_access_manifest, extract_issue_sequence, parse_lod, project_issue
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -38,7 +38,7 @@ READ_TICKET_SCHEMA: Final[dict[str, Any]] = {
+         },
+         "lod": {
+             "type": "string",
+-            "enum": ["summary", "standard", "full"],
++            "enum": ["low", "summary", "standard", "full"],
+             "default": "standard",
+             "description": "LOD tier",
+         },
+@@ -77,8 +77,8 @@ def _validate_read_arguments(arguments: dict[str, Any]) -> None:
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+     lod = arguments.get("lod")
+-    if lod is not None and lod not in ("summary", "standard", "full"):
+-        msg = f"Invalid lod '{lod}'. Expected 'summary', 'standard', or 'full'"
++    if lod is not None and lod not in ("low", "summary", "standard", "full"):
++        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', 'standard', or 'full'"
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+     comments_limit = arguments.get("comments_limit")
+@@ -439,6 +439,7 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+ 
+     identifier = arguments["identifier"].strip()
+     lod = arguments.get("lod", "standard")
++    tier = parse_lod(lod)
+     comments_limit = arguments.get("comments_limit", 20)
+ 
+     ctx = get_current_mcp_context()
+@@ -467,18 +468,23 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+     state_str = (
+         str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
+     )
++    stage_str = (
++        str(state_val.get("state_group") or state_val.get("group") or "")
++        if isinstance(state_val, dict)
++        else str(issue_data.get("stage") or "")
++    ) or None
+ 
+     pri_val = issue_data.get("priority")
+     pri_str = str(pri_val.get("slug", "")) if isinstance(pri_val, dict) else str(pri_val or "")
+ 
+     links: dict[str, Any] | None = None
+-    if lod in ("standard", "full"):
++    if tier in (Lod.STANDARD, Lod.FULL):
+         links = await _load_links(issue_key, ctx)
+ 
+     comments: list[Any] | None = None
+     activity: list[Any] | None = None
+     workpad: dict[str, Any] | None = None
+-    if lod == "full":
++    if tier == Lod.FULL:
+         comments = await _load_comments(issue_key, comments_limit, ctx)
+         activity = await _load_activity(issue_key, ctx)
+         workpad = await _load_workpad(issue_key, ctx)
+@@ -503,6 +509,7 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+         "workspace": issue_data.get("workspace"),
+         "summary": issue_data.get("summary", ""),
+         "state": state_str,
++        "stage": stage_str,
+         "priority": pri_str,
+         "assignees": _format_assignees(issue_data.get("assignees", [])),
+         "description_markdown": (
+@@ -528,4 +535,4 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+     if children_list is not None:
+         normalized_issue["children"] = children_list
+ 
+-    return project_issue(normalized_issue, lod)
++    return project_issue(normalized_issue, tier)
+diff --git a/mcp/surfaces/agent/search_tickets.py b/mcp/surfaces/agent/search_tickets.py
+index 6038f13f..abed697b 100644
+--- a/mcp/surfaces/agent/search_tickets.py
++++ b/mcp/surfaces/agent/search_tickets.py
+@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
+ 
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+-from mcp.lod import project_issue
++from mcp.lod import Lod, parse_lod, project_issue
+ from mcp.resolver import EntityResolver
+ 
+ if TYPE_CHECKING:
+@@ -22,86 +22,46 @@ __all__ = [
+ _MIN_LIMIT: Final[int] = 1
+ _MAX_LIMIT: Final[int] = 50
+ _MAX_ARRAY_ITEMS: Final[int] = 20
++_MAX_STATE_GROUPS: Final[int] = 5
+ _MAX_QUERY_LEN: Final[int] = 500
+ _MAX_CURSOR_LEN: Final[int] = 200
++_STANDARD_MULTI_DESC_PREVIEW_CHARS: Final[int] = 400
++_VALID_STATE_GROUPS: Final[frozenset[str]] = frozenset(
++    {"started", "unstarted", "backlog", "completed", "cancelled"}
++)
++_NEXT_READ_TICKET_HINT: Final[str] = (
++    "Inspect one ticket at a time via read_ticket(identifier='<key>') "
++    "in order: started -> unstarted -> backlog."
++)
+ 
+ SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
+     "type": "object",
+     "properties": {
+-        "query": {
+-            "type": "string",
+-            "maxLength": 500,
+-            "description": "Search query",
+-        },
+-        "workspace": {
+-            "type": "string",
+-            "description": "Workspace slug",
+-        },
+-        "project": {
+-            "type": "string",
+-            "description": "Project ref",
+-        },
+-        "states": {
+-            "type": "array",
+-            "items": {"type": "string"},
+-            "maxItems": 20,
+-            "description": "State filters",
+-        },
+-        "assignees": {
+-            "type": "array",
++        "query": {"type": "string", "maxLength": 500},
++        "workspace": {"type": "string"},
++        "project": {"type": "string"},
++        "states": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
++        "state_groups": {
++            "type": ["array", "string"],
+             "items": {"type": "string"},
+-            "maxItems": 20,
+-            "description": "Assignee filters",
+-        },
+-        "cycle": {
+-            "type": "string",
+-            "description": "Cycle filter",
+-        },
+-        "modules": {
+-            "type": "array",
+-            "items": {"type": "string"},
+-            "maxItems": 20,
+-            "description": "Module filters",
+-        },
+-        "labels": {
+-            "type": "array",
+-            "items": {"type": "string"},
+-            "maxItems": 20,
+-            "description": "Label filters",
+-        },
+-        "blocked": {
+-            "type": "boolean",
+-            "description": "Blocked filter",
+-        },
+-        "gate_status": {
+-            "type": "string",
+-            "enum": ["pending", "approved", "rejected"],
+-            "description": "Gate status filter",
+-        },
+-        "mode": {
+-            "type": "string",
+-            "enum": ["lexical", "hybrid"],
+-            "default": "lexical",
+-            "description": "Search mode",
++            "maxItems": 5,
++            "description": "Stages or 'open'",
+         },
++        "include_closed": {"type": "boolean"},
++        "assignees": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
++        "cycle": {"type": "string"},
++        "modules": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
++        "labels": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
++        "blocked": {"type": "boolean"},
++        "gate_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
++        "mode": {"type": "string", "enum": ["lexical", "hybrid"], "default": "lexical"},
+         "lod": {
+             "type": "string",
+-            "enum": ["summary", "standard"],
+-            "default": "summary",
+-            "description": "LOD tier",
+-        },
+-        "limit": {
+-            "type": "integer",
+-            "minimum": 1,
+-            "maximum": 50,
+-            "default": 20,
+-            "description": "Max results",
+-        },
+-        "cursor": {
+-            "type": "string",
+-            "maxLength": 200,
+-            "description": "Cursor",
++            "enum": ["low", "summary", "standard"],
++            "default": "low",
+         },
++        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
++        "cursor": {"type": "string", "maxLength": 200},
+     },
+     "additionalProperties": False,
+ }
+@@ -151,8 +111,8 @@ def _validate_paging_and_text(arguments: dict[str, Any]) -> None:
+ def _validate_enums(arguments: dict[str, Any]) -> None:
+     """Validate lod, mode, and gate_status enum constraints."""
+     lod = arguments.get("lod")
+-    if lod is not None and lod not in ("summary", "standard"):
+-        msg = f"Invalid lod '{lod}'. Expected 'summary' or 'standard'"
++    if lod is not None and lod not in ("low", "summary", "standard"):
++        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', or 'standard'"
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+     mode = arguments.get("mode")
+@@ -166,6 +126,32 @@ def _validate_enums(arguments: dict[str, Any]) -> None:
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+ 
++def _validate_state_groups(state_groups: object) -> None:
++    """Validate optional state_groups filter ('open' or list of valid stage names)."""
++    if state_groups is None:
++        return
++    if isinstance(state_groups, str):
++        if state_groups != "open":
++            msg = (
++                f"Invalid state_groups '{state_groups}'. Expected 'open' or an array of stage names"
++            )
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++        return
++    if not isinstance(state_groups, list):
++        msg = "state_groups must be 'open' or an array of stage names"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++    if len(state_groups) > _MAX_STATE_GROUPS:
++        msg = f"state_groups exceeds maximum of {_MAX_STATE_GROUPS} items"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++    for item in state_groups:
++        if not isinstance(item, str) or item not in _VALID_STATE_GROUPS:
++            msg = (
++                f"Invalid state_groups item '{item}'. Expected one of: "
++                "started, unstarted, backlog, completed, cancelled"
++            )
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++
++
+ def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
+     """Validate array items and boolean flags."""
+     for arr_field in ("states", "assignees", "modules", "labels"):
+@@ -188,6 +174,13 @@ def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
+         msg = "blocked must be a boolean"
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
++    include_closed = arguments.get("include_closed")
++    if include_closed is not None and not isinstance(include_closed, bool):
++        msg = "include_closed must be a boolean"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++
++    _validate_state_groups(arguments.get("state_groups"))
++
+ 
+ def _validate_search_arguments(arguments: dict[str, Any]) -> None:
+     """Strictly validate input arguments against schema constraints."""
+@@ -297,9 +290,20 @@ async def _execute_search_request(
+     total = int(res.get("total", 0))
+     next_cursor = res.get("next_cursor")
+ 
++    tier = parse_lod(lod)
++    raw_list = raw_items if isinstance(raw_items, list) else []
++    cap_multi_standard = tier == Lod.STANDARD and len(raw_list) > 1
+     projected_items: list[dict[str, Any]] = []
+-    for it in raw_items if isinstance(raw_items, list) else []:
+-        proj = project_issue(it, lod)
++    for it in raw_list:
++        proj = project_issue(it, tier)
++        if cap_multi_standard and isinstance(proj.get("description_markdown"), str):
++            desc = proj["description_markdown"]
++            if len(desc) > _STANDARD_MULTI_DESC_PREVIEW_CHARS:
++                key_hint = proj.get("key") or "<key>"
++                proj["description_markdown"] = (
++                    desc[:_STANDARD_MULTI_DESC_PREVIEW_CHARS].rstrip()
++                    + f"... [truncated; call read_ticket(identifier='{key_hint}') for full body]"
++                )
+         if isinstance(it, dict) and it.get("match_reason"):
+             proj["match_reason"] = it["match_reason"]
+         projected_items.append(proj)
+@@ -313,6 +317,8 @@ async def _execute_search_request(
+     }
+     if next_cursor:
+         out["next_cursor"] = next_cursor
++    if tier == Lod.SUMMARY:
++        out["next"] = _NEXT_READ_TICKET_HINT
+     return out
+ 
+ 
+@@ -355,7 +361,7 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
+     limit = arguments.get("limit", 20)
+     cursor = arguments.get("cursor")
+     query = arguments.get("query", "")
+-    lod = arguments.get("lod", "summary")
++    lod = arguments.get("lod", "low")
+     mode = arguments.get("mode", "lexical")
+ 
+     payload: dict[str, Any] = {
+@@ -369,6 +375,10 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
+         payload["project"] = project_key
+     if filters:
+         payload["filters"] = filters
++    if arguments.get("state_groups") is not None:
++        payload["state_groups"] = arguments["state_groups"]
++    if arguments.get("include_closed") is not None:
++        payload["include_closed"] = arguments["include_closed"]
+     if cursor:
+         payload["cursor"] = cursor
+ 
+diff --git a/mcp/tests/agent/test_search_tickets.py b/mcp/tests/agent/test_search_tickets.py
+index 84df5940..6106e75c 100644
+--- a/mcp/tests/agent/test_search_tickets.py
++++ b/mcp/tests/agent/test_search_tickets.py
+@@ -4,17 +4,25 @@
+ 
+ from __future__ import annotations
+ 
++import base64
++import json
++import uuid
+ from typing import TYPE_CHECKING, Any, cast
+ from unittest.mock import AsyncMock
+ 
+ import pytest
+ import yaml
++from sqlalchemy import text
+ 
++from kanban.api.problems import ProblemException
++from kanban.services.search import _decode_board_scan_cursor, _encode_board_scan_cursor
++from kanban.tests.security.helpers import add_role_binding, create_project, rebuild_era
+ from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.registry import Surface
+ from mcp.resolver import EntityResolver
+ from mcp.surfaces.agent.search_tickets import (
++    _NEXT_READ_TICKET_HINT,
+     _compose_search_filters,
+     _execute_search_request,
+     _resolve_assignees,
+@@ -23,6 +31,7 @@ from mcp.surfaces.agent.search_tickets import (
+     _validate_search_arguments,
+     search_tickets,
+ )
++from mcp.tests.agent.conftest import _seed_issue
+ 
+ if TYPE_CHECKING:
+     from mcp.tests.agent.conftest import AgentTestEnv
+@@ -521,3 +530,388 @@ async def test_search_tickets_filters_and_missing_project(
+         assert res_empty["total"] == 0
+     finally:
+         reset_current_mcp_context(token)
++
++
++async def _seed_custom_states_project(env: AgentTestEnv) -> None:
++    """Seed CUSTOM project with non-default workflow states across all 5 canonical groups."""
++    session = env.seed_session
++    ws_id = env.workspace_id
++    proj_id = await create_project(
++        session,
++        ws_id,
++        identifier="CUSTOM",
++        name="Custom States Board",
++        created_by_id=env.admin_user.id,
++    )
++    await add_role_binding(
++        session,
++        ws_id,
++        env.adam_user.id,
++        role="MEMBER",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    # Insert custom states first (keeping In Progress), then delete replaced defaults
++    # so the LAST_TERMINAL_STATE_REQUIRED DB trigger stays satisfied.
++    custom_state_defs = [
++        ("Active Review", "started", "#10B981", 3, False),
++        ("Crazy_Ideas", "started", "#8B5CF6", 0, False),
++        ("Queued", "unstarted", "#3B82F6", 1, False),
++        ("Icebox", "backlog", "#A3A3A3", 0, False),
++        ("Shipped", "completed", "#16A34A", 4, False),
++        ("Dropped", "cancelled", "#DC2626", 5, False),
++    ]
++    state_ids: dict[str, uuid.UUID] = {}
++    for name, group, color, sort_order, is_def in custom_state_defs:
++        st_id = uuid.uuid4()
++        await session.execute(
++            text(
++                "INSERT INTO workflow_states "
++                "(id, workspace_id, project_id, name, state_group, color_hex, "
++                "sort_order, is_default) "
++                "VALUES (:id, :ws, :p, :name, :grp, :col, :ord, :is_def)"
++            ),
++            {
++                "id": st_id,
++                "ws": ws_id,
++                "p": proj_id,
++                "name": name,
++                "grp": group,
++                "col": color,
++                "ord": sort_order,
++                "is_def": is_def,
++            },
++        )
++        state_ids[name] = st_id
++
++    await session.execute(
++        text(
++            "DELETE FROM workflow_states "
++            "WHERE project_id = :p AND name IN ('Backlog', 'Todo', 'Done', 'Cancelled')"
++        ),
++        {"p": proj_id},
++    )
++    in_prog_id = (
++        await session.execute(
++            text("SELECT id FROM workflow_states WHERE project_id = :p AND name = 'In Progress'"),
++            {"p": proj_id},
++        )
++    ).scalar_one()
++    state_ids["In Progress"] = in_prog_id
++
++    pri_ids: dict[str, uuid.UUID] = {
++        row[0]: row[1]
++        for row in (
++            await session.execute(
++                text("SELECT slug, id FROM project_priorities WHERE project_id = :p"),
++                {"p": proj_id},
++            )
++        ).all()
++    }
++    seed_rows = [
++        (1, "Shipped release milestone", "Shipped", "urgent", "0|a00001:"),
++        (2, "Dropped duplicate experiment", "Dropped", "high", "0|a00002:"),
++        (3, "Icebox long-term refactor", "Icebox", "high", "0|a00003:"),
++        (4, "Queued medium task B", "Queued", "medium", "0|a00005:"),
++        (5, "Queued medium task A", "Queued", "medium", "0|a00004:"),
++        (6, "Queued high priority task", "Queued", "high", "0|a00006:"),
++        (7, "Crazy idea parking ticket", "Crazy_Ideas", "urgent", "0|a00007:"),
++        (8, "In Progress low priority", "In Progress", "low", "0|a00008:"),
++        (9, "In Progress urgent fix", "In Progress", "urgent", "0|a00009:"),
++        (10, "Active Review ready to merge", "Active Review", "medium", "0|a00010:"),
++    ]
++    for seq, title, st_name, pri_slug, rank in seed_rows:
++        await _seed_issue(
++            session,
++            ws_id,
++            proj_id,
++            "CUSTOM",
++            seq=seq,
++            summary=title,
++            description=f"Full body for {title}.",
++            user_id=env.admin_user.id,
++            state_id=state_ids[st_name],
++            priority_id=pri_ids[pri_slug],
++            board_rank=rank,
++        )
++    await rebuild_era(session, ws_id)
++    await session.commit()
++
++
++@pytest.mark.asyncio
++async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
++    agent_test_env: AgentTestEnv,
++) -> None:
++    """KAN-608: Zero-instruction open board scan with custom state names, stage, and next hint."""
++    env = agent_test_env
++    await _seed_custom_states_project(env)
++
++    # 1. Generic board scan: search_tickets(project="CUSTOM")
++    res_scan = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM"},
++        subject_token=env.token_adam,
++    )
++    assert res_scan["isError"] is False
++    raw_yaml = res_scan["content"][0]["text"]
++    parsed = yaml.safe_load(raw_yaml)
++
++    # Excludes Shipped (completed) and Dropped (cancelled)
++    assert parsed["total"] == 8
++    keys = [it["key"] for it in parsed["items"]]
++    assert keys == [
++        "CUSTOM-10",  # Active Review (started, sort_order=3)
++        "CUSTOM-9",  # In Progress (started, sort_order=2, urgent)
++        "CUSTOM-8",  # In Progress (started, sort_order=2, low)
++        "CUSTOM-7",  # Crazy_Ideas (started, sort_order=0 - pushed after active started)
++        "CUSTOM-6",  # Queued (unstarted, high)
++        "CUSTOM-5",  # Queued (unstarted, medium, board_rank 0|a00004:)
++        "CUSTOM-4",  # Queued (unstarted, medium, board_rank 0|a00005:)
++        "CUSTOM-3",  # Icebox (backlog)
++    ]
++    stages = [it["stage"] for it in parsed["items"]]
++    assert stages == [
++        "started",
++        "started",
++        "started",
++        "started",
++        "unstarted",
++        "unstarted",
++        "unstarted",
++        "backlog",
++    ]
++    for it in parsed["items"]:
++        assert "description_markdown" not in it
++
++    # Trailing 'next' affordance at the bottom of YAML output
++    assert parsed["next"] == _NEXT_READ_TICKET_HINT
++    assert raw_yaml.strip().splitlines()[-1].startswith("next:")
++
++    # 2. Explicit lod="low" alias matches default compact output
++    res_low = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "lod": "low"},
++        subject_token=env.token_adam,
++    )
++    assert res_low["isError"] is False
++    parsed_low = yaml.safe_load(res_low["content"][0]["text"])
++    assert [it["key"] for it in parsed_low["items"]] == keys
++    assert parsed_low["next"] == _NEXT_READ_TICKET_HINT
++
++    # 3. Board-scan cursor pagination preserves exact deterministic triage order
++    res_p1 = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "limit": 3},
++        subject_token=env.token_adam,
++    )
++    p1 = yaml.safe_load(res_p1["content"][0]["text"])
++    assert [it["key"] for it in p1["items"]] == keys[:3]
++    assert p1.get("next_cursor")
++
++    res_p2 = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "limit": 5, "cursor": p1["next_cursor"]},
++        subject_token=env.token_adam,
++    )
++    p2 = yaml.safe_load(res_p2["content"][0]["text"])
++    assert [it["key"] for it in p2["items"]] == keys[3:]
++    assert "next_cursor" not in p2
++
++
++@pytest.mark.asyncio
++async def test_kan608_state_groups_filters_and_read_ticket_low(
++    agent_test_env: AgentTestEnv,
++) -> None:
++    """KAN-608: Verify state_groups, include_closed, backward-compat, and read_ticket lod='low'."""
++    env = agent_test_env
++    await _seed_custom_states_project(env)
++    keys = [
++        "CUSTOM-10",
++        "CUSTOM-9",
++        "CUSTOM-8",
++        "CUSTOM-7",
++        "CUSTOM-6",
++        "CUSTOM-5",
++        "CUSTOM-4",
++        "CUSTOM-3",
++    ]
++
++    # 1. include_closed=True includes completed & cancelled at the end
++    res_all = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "include_closed": True},
++        subject_token=env.token_adam,
++    )
++    parsed_all = yaml.safe_load(res_all["content"][0]["text"])
++    assert parsed_all["total"] == 10
++    assert [it["key"] for it in parsed_all["items"]][-2:] == ["CUSTOM-1", "CUSTOM-2"]
++
++    # 2. state_groups=["completed"] returns only Shipped
++    res_comp = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "state_groups": ["completed"]},
++        subject_token=env.token_adam,
++    )
++    parsed_comp = yaml.safe_load(res_comp["content"][0]["text"])
++    assert [it["key"] for it in parsed_comp["items"]] == ["CUSTOM-1"]
++    assert parsed_comp["items"][0]["stage"] == "completed"
++
++    # 3. state_groups="open" returns open actionable stages only
++    res_open = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "state_groups": "open"},
++        subject_token=env.token_adam,
++    )
++    parsed_open = yaml.safe_load(res_open["content"][0]["text"])
++    assert [it["key"] for it in parsed_open["items"]] == keys
++
++    # 4. Backward compatibility: keyword search finds Shipped even without include_closed
++    res_kw = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "query": "milestone"},
++        subject_token=env.token_adam,
++    )
++    parsed_kw = yaml.safe_load(res_kw["content"][0]["text"])
++    assert [it["key"] for it in parsed_kw["items"]] == ["CUSTOM-1"]
++
++    # 5. Backward compatibility: explicit states=["Shipped"] finds Shipped even with empty query
++    res_explicit = await _call_search_tickets(
++        env,
++        {"project": "CUSTOM", "states": ["Shipped"]},
++        subject_token=env.token_adam,
++    )
++    parsed_explicit = yaml.safe_load(res_explicit["content"][0]["text"])
++    assert [it["key"] for it in parsed_explicit["items"]] == ["CUSTOM-1"]
++
++    # 6. read_ticket accepts lod="low" as first-class alias for summary
++    init_resp = await env.mcp_client.post(
++        "/mcp/agent",
++        json={
++            "jsonrpc": "2.0",
++            "id": 99,
++            "method": "initialize",
++            "params": {
++                "protocolVersion": "2025-06-18",
++                "capabilities": {},
++                "clientInfo": {"name": "test-agent", "version": "1.0"},
++            },
++        },
++        headers={"X-KB-Subject-Token": env.token_adam},
++    )
++    sid = init_resp.headers["mcp-session-id"]
++    rt_resp = await env.mcp_client.post(
++        "/mcp/agent",
++        json={
++            "jsonrpc": "2.0",
++            "id": 100,
++            "method": "tools/call",
++            "params": {
++                "name": "read_ticket",
++                "arguments": {"identifier": "CUSTOM-10", "lod": "low"},
++            },
++        },
++        headers={"mcp-session-id": sid, "X-KB-Subject-Token": env.token_adam},
++    )
++    assert rt_resp.status_code == 200
++    rt_result = rt_resp.json()["result"]
++    assert rt_result["isError"] is False
++    rt_parsed = yaml.safe_load(rt_result["content"][0]["text"])
++    assert rt_parsed["key"] == "CUSTOM-10"
++    assert rt_parsed["state"] == "Active Review"
++    assert rt_parsed["stage"] == "started"
++    assert "description_markdown" not in rt_parsed
++
++
++@pytest.mark.asyncio
++async def test_kan608_search_tickets_validation_and_standard_preview_cap() -> None:
++    """KAN-608: Validate state_groups, include_closed, and multi-item standard preview cap."""
++    # Invalid include_closed
++    with pytest.raises(KbMcpError) as exc_ic:
++        _validate_search_arguments({"include_closed": "yes"})
++    assert exc_ic.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Invalid state_groups string (not 'open')
++    with pytest.raises(KbMcpError) as exc_sg_str:
++        _validate_search_arguments({"state_groups": "closed"})
++    assert exc_sg_str.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Invalid state_groups type
++    with pytest.raises(KbMcpError) as exc_sg_type:
++        _validate_search_arguments({"state_groups": 123})
++    assert exc_sg_type.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Too many state_groups
++    with pytest.raises(KbMcpError) as exc_sg_many:
++        _validate_search_arguments({"state_groups": ["started"] * 6})
++    assert exc_sg_many.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Invalid state_groups item
++    with pytest.raises(KbMcpError) as exc_sg_item:
++        _validate_search_arguments({"state_groups": ["invalid_stage"]})
++    assert exc_sg_item.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Valid state_groups and include_closed pass validation
++    _validate_search_arguments({"state_groups": "open", "include_closed": False, "lod": "low"})
++    _validate_search_arguments({"state_groups": ["started", "unstarted"], "include_closed": True})
++
++    # Multi-item standard LOD caps oversized description_markdown previews and omits 'next'
++    mock_client = AsyncMock()
++    client_ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
++    long_body = "A" * 600
++    mock_client.request.return_value = {
++        "items": [
++            {"key": "KAN-1", "sequence_number": 1, "description_markdown": long_body},
++            {"key": "KAN-2", "sequence_number": 2, "description_markdown": "Short body"},
++        ],
++        "total": 2,
++    }
++    res_std = await _execute_search_request(client_ctx, {"mode": "lexical"}, "standard")
++    assert "next" not in res_std
++    truncated_desc = res_std["items"][0]["description_markdown"]
++    assert "truncated; call read_ticket(identifier='KAN-1')" in truncated_desc
++    assert res_std["items"][1]["description_markdown"] == "Short body"
++
++    # Compact low LOD includes trailing 'next' hint
++    res_low = await _execute_search_request(client_ctx, {"mode": "lexical"}, "low")
++    assert res_low["next"] == _NEXT_READ_TICKET_HINT
++    assert "description_markdown" not in res_low["items"][0]
++
++    # Board-scan cursor tamper / malformed / mismatch rejections
++    uid = uuid.uuid4()
++    valid_cur = _encode_board_scan_cursor((1, -2, 0, "0|a:", 1), uid, "qhash1")
++    decoded = _decode_board_scan_cursor(valid_cur, "qhash1")
++    assert decoded == (1, -2, 0, "0|a:", 1, uid)
++
++    with pytest.raises(ProblemException):
++        _decode_board_scan_cursor("not-valid-b64!!!", "qhash1")
++    with pytest.raises(ProblemException):
++        _decode_board_scan_cursor(valid_cur, "wrong-qhash")
++    bad_len = (
++        base64.urlsafe_b64encode(
++            json.dumps({"k": [1, 2], "i": uid.hex, "q": "qhash1", "s": "x"}).encode()
++        )
++        .decode()
++        .rstrip("=")
++    )
++    with pytest.raises(ProblemException):
++        _decode_board_scan_cursor(bad_len, "qhash1")
++    bad_int = (
++        base64.urlsafe_b64encode(
++            json.dumps({"k": ["x", 0, 0, "a", 1], "i": uid.hex, "q": "qhash1", "s": "x"}).encode()
++        )
++        .decode()
++        .rstrip("=")
++    )
++    with pytest.raises(ProblemException):
++        _decode_board_scan_cursor(bad_int, "qhash1")
++    bad_sig = (
++        base64.urlsafe_b64encode(
++            json.dumps(
++                {"k": [1, -2, 0, "0|a:", 1], "i": uid.hex, "q": "qhash1", "s": "bad"}
++            ).encode()
++        )
++        .decode()
++        .rstrip("=")
++    )
++    with pytest.raises(ProblemException):
++        _decode_board_scan_cursor(bad_sig, "qhash1")
+diff --git a/mcp/tests/test_lod_help.py b/mcp/tests/test_lod_help.py
+index b1800fe6..e1b41988 100644
+--- a/mcp/tests/test_lod_help.py
++++ b/mcp/tests/test_lod_help.py
+@@ -32,6 +32,8 @@ def test_parse_lod_valid_and_invalid() -> None:
+     """Verify parse_lod handles valid values and rejects unknown strings with VALIDATION_FAILED."""
+     assert parse_lod(None) == Lod.SUMMARY
+     assert parse_lod(Lod.FULL) == Lod.FULL
++    assert parse_lod("low") == Lod.SUMMARY
++    assert parse_lod(" LOW ") == Lod.SUMMARY
+     assert parse_lod("summary") == Lod.SUMMARY
+     assert parse_lod("STANDARD") == Lod.STANDARD
+     assert parse_lod("full") == Lod.FULL
+@@ -77,6 +79,12 @@ def test_issue_summary_projection_keys() -> None:
+     assert "access_manifest" not in summary
+     assert "gate" not in summary  # Gate omitted because not pending
+ 
++    # Verify canonical stage is preserved on summary/low when provided
++    raw_with_stage = {**raw_issue, "stage": "started"}
++    summary_low = project_issue(raw_with_stage, "low")
++    assert summary_low["stage"] == "started"
++    assert "description_markdown" not in summary_low
++
+ 
+ def test_issue_summary_gate_included_only_when_pending() -> None:
+     """Verify pending gate is preserved in summary projection."""
+diff --git a/mcp/tests/test_protocol.py b/mcp/tests/test_protocol.py
+index cd2dd297..87e2b514 100644
+--- a/mcp/tests/test_protocol.py
++++ b/mcp/tests/test_protocol.py
+@@ -112,7 +112,11 @@ async def test_case_1_positive_initialize_and_tools_list(
+                 "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' "
+                 "(or project='help' on create_ticket) for live project options. "
+                 "On create_ticket, set 'project' and optional 'parent' on the root object only; "
+-                "omit 'project' and 'parent' inside children[]."
++                "omit 'project' and 'parent' inside children[]. "
++                "Triage boards with search_tickets(project='KEY') "
++                "(returns compact open items ordered started -> unstarted -> backlog), "
++                "then inspect individual tickets with read_ticket(identifier='KEY-N'); "
++                "avoid bulk standard searches."
+             )
+         else:
+             assert "instructions" not in result

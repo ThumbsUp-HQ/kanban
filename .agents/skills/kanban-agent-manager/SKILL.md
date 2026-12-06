@@ -15,8 +15,9 @@ All tickets managed under this workflow should conform to the companion [`kanban
 
 ## Core Duties of the Agent Manager
 
-1. **Ticket Deduplication & Creation Boundaries**:
-   - **Search Before Creating (`search_tickets`)**: Always search existing `Backlog`, `Todo`, and `In Progress` tickets before creating new ones. If an upcoming or open ticket already covers the same subsystem or feature, **update that ticket in-place (`update_ticket`)** rather than creating a duplicate ticket.
+1. **Ticket Deduplication, Progressive Triage & Creation Boundaries**:
+   - **2-Step Progressive Board Triage (`search_tickets` -> `read_ticket`)**: When scanning or triaging a board, first call `search_tickets(project="<KEY>", lod="low")` (default compact open-only scan returning `started -> unstarted -> backlog` with canonical `stage`, excluding `completed` and `cancelled`), then inspect individual tickets one at a time via `read_ticket(identifier="<KEY-N>")`. Avoid bulk `lod="standard"` searches.
+   - **Search Before Creating (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating new ones. If an upcoming or open ticket already covers the same subsystem or feature, **update that ticket in-place (`update_ticket`)** rather than creating a duplicate ticket.
    - **Parallel Specialist Consultation**: Before authoring tickets or designing implementations, consult relevant domain specialists (e.g., UX/Frontend Architect, Backend Architect, Security Engineer) **in parallel** to validate architecture, UX ergonomics, and security invariants.
    - **Do Not Start Implementation Unprompted**: When the user asks to create, refine, or add tickets, stop after creating/updating the tickets and wait for explicit instruction before starting implementation (`begin_work`).
 2. **Use Gemini 4 Hydrogen (Default) and Gemini 4 Carbon (Non-Hydrogen Roles)**:

@@ -32,6 +32,8 @@ def test_parse_lod_valid_and_invalid() -> None:
     """Verify parse_lod handles valid values and rejects unknown strings with VALIDATION_FAILED."""
     assert parse_lod(None) == Lod.SUMMARY
     assert parse_lod(Lod.FULL) == Lod.FULL
+    assert parse_lod("low") == Lod.SUMMARY
+    assert parse_lod(" LOW ") == Lod.SUMMARY
     assert parse_lod("summary") == Lod.SUMMARY
     assert parse_lod("STANDARD") == Lod.STANDARD
     assert parse_lod("full") == Lod.FULL
@@ -76,6 +78,12 @@ def test_issue_summary_projection_keys() -> None:
     assert "description_markdown" not in summary
     assert "access_manifest" not in summary
     assert "gate" not in summary  # Gate omitted because not pending
+
+    # Verify canonical stage is preserved on summary/low when provided
+    raw_with_stage = {**raw_issue, "stage": "started"}
+    summary_low = project_issue(raw_with_stage, "low")
+    assert summary_low["stage"] == "started"
+    assert "description_markdown" not in summary_low
 
 
 def test_issue_summary_gate_included_only_when_pending() -> None:

@@ -37,14 +37,16 @@ def parse_lod(value: str | Lod | None) -> Lod:
         return value
     if isinstance(value, str):
         val_lower = value.strip().lower()
+        if val_lower == "low":
+            return Lod.SUMMARY
         for tier in Lod:
             if tier.value == val_lower:
                 return tier
-    msg = f"Unknown lod '{value}'. Must be one of: summary, standard, full"
+    msg = f"Unknown lod '{value}'. Must be one of: low, summary, standard, full"
     raise KbMcpError(
         McpErrorCode.VALIDATION_FAILED,
         msg,
-        hint="Pass lod='summary', lod='standard', or lod='full'",
+        hint="Pass lod='low' (or 'summary'), lod='standard', or lod='full'",
     )
 
 
@@ -54,6 +56,7 @@ _SUMMARY_ISSUE_KEYS: Final[tuple[str, ...]] = (
     "sequence_number",
     "summary",
     "state",
+    "stage",
     "priority",
     "assignees",
 )
@@ -153,7 +156,7 @@ def _project_issue_summary(raw: dict[str, Any]) -> dict[str, Any]:
     raw_norm = _normalize_issue_data(raw)
     result: dict[str, Any] = {}
     for k in _SUMMARY_ISSUE_KEYS:
-        if k in raw_norm:
+        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
             result[k] = raw_norm[k]
     if raw_norm.get("workspace"):
         result["workspace"] = raw_norm["workspace"]
@@ -171,7 +174,7 @@ def _project_issue_standard(raw: dict[str, Any]) -> dict[str, Any]:
     raw_norm = _normalize_issue_data(raw)
     result: dict[str, Any] = {}
     for k in _STANDARD_ISSUE_KEYS:
-        if k in raw_norm:
+        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
             result[k] = raw_norm[k]
     if raw_norm.get("workspace"):
         result["workspace"] = raw_norm["workspace"]
@@ -333,7 +336,7 @@ def _project_issue_full_field(k: str, raw: dict[str, Any], result: dict[str, Any
         prov = _extract_provenance(raw)
         if prov is not None:
             result["provenance"] = prov
-    elif k in raw:
+    elif k in raw and (k != "stage" or raw[k] is not None):
         result[k] = raw[k]
 
 
