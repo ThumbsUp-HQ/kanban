@@ -798,7 +798,10 @@ def test_openapi_schema_count_parity_preserved(app: FastAPI) -> None:
     desc_props = schemas["LlmsSkillDescriptor"]["properties"]
     for field in ("signing_alg", "key_id", "public_key_ed25519", "signature_ed25519"):
         assert field in desc_props
+        assert "$ref" not in desc_props[field]
     cat_props = schemas["LlmsSkillsCatalogResponse"]["properties"]
     for field in ("signing_alg", "key_id", "public_key_ed25519"):
         assert field in cat_props
-    assert len(schemas) == 417
+        assert "$ref" not in cat_props[field]
+    llms_schemas = {name for name in schemas if name.startswith("Llms")}
+    assert llms_schemas == {"LlmsSkillDescriptor", "LlmsSkillsCatalogResponse"}
