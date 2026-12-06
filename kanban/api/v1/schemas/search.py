@@ -13,6 +13,7 @@ from kanban.api.v1.schemas.views import FilterSpec  # noqa: TC001  # Required at
 
 SearchKind = Literal["issue", "doc", "page", "sticky"]
 SearchMode = Literal["lexical", "hybrid"]
+StateGroupName = Literal["started", "unstarted", "backlog", "completed", "cancelled"]
 
 
 class SearchItem(BaseModel):
@@ -61,6 +62,7 @@ class IssueSearchItem(BaseModel):
     match_spans: list[tuple[int, int]] = Field(default_factory=list)
     score: float
     state: str | None = None
+    stage: str | None = None
     priority: str | None = None
     assignees: list[str] = Field(default_factory=list)
     description_markdown: str | None = None
@@ -76,6 +78,8 @@ class IssueSearchRequest(BaseModel):
     project: str | None = None
     workspace: str | None = None
     filters: FilterSpec | None = None
+    state_groups: list[StateGroupName] | Literal["open"] | None = None
+    include_closed: bool | None = None
     mode: SearchMode = "lexical"
     limit: int = Field(default=20, ge=1, le=50)
     cursor: str | None = None

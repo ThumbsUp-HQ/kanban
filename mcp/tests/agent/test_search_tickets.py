@@ -4,17 +4,25 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import uuid
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
 import yaml
+from sqlalchemy import text
 
+from kanban.api.problems import ProblemException
+from kanban.services.search import _decode_board_scan_cursor, _encode_board_scan_cursor
+from kanban.tests.security.helpers import add_role_binding, create_project, rebuild_era
 from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.registry import Surface
 from mcp.resolver import EntityResolver
 from mcp.surfaces.agent.search_tickets import (
+    _NEXT_READ_TICKET_HINT,
     _compose_search_filters,
     _execute_search_request,
     _resolve_assignees,
@@ -23,6 +31,7 @@ from mcp.surfaces.agent.search_tickets import (
     _validate_search_arguments,
     search_tickets,
 )
+from mcp.tests.agent.conftest import _seed_issue
 
 if TYPE_CHECKING:
     from mcp.tests.agent.conftest import AgentTestEnv
@@ -521,3 +530,388 @@ async def test_search_tickets_filters_and_missing_project(
         assert res_empty["total"] == 0
     finally:
         reset_current_mcp_context(token)
+
+
+async def _seed_custom_states_project(env: AgentTestEnv) -> None:
+    """Seed CUSTOM project with non-default workflow states across all 5 canonical groups."""
+    session = env.seed_session
+    ws_id = env.workspace_id
+    proj_id = await create_project(
+        session,
+        ws_id,
+        identifier="CUSTOM",
+        name="Custom States Board",
+        created_by_id=env.admin_user.id,
+    )
+    await add_role_binding(
+        session,
+        ws_id,
+        env.adam_user.id,
+        role="MEMBER",
+        scope_type="project",
+        project_id=proj_id,
+    )
+    # Insert custom states first (keeping In Progress), then delete replaced defaults
+    # so the LAST_TERMINAL_STATE_REQUIRED DB trigger stays satisfied.
+    custom_state_defs = [
+        ("Active Review", "started", "#10B981", 3, False),
+        ("Crazy_Ideas", "started", "#8B5CF6", 0, False),
+        ("Queued", "unstarted", "#3B82F6", 1, False),
+        ("Icebox", "backlog", "#A3A3A3", 0, False),
+        ("Shipped", "completed", "#16A34A", 4, False),
+        ("Dropped", "cancelled", "#DC2626", 5, False),
+    ]
+    state_ids: dict[str, uuid.UUID] = {}
+    for name, group, color, sort_order, is_def in custom_state_defs:
+        st_id = uuid.uuid4()
+        await session.execute(
+            text(
+                "INSERT INTO workflow_states "
+                "(id, workspace_id, project_id, name, state_group, color_hex, "
+                "sort_order, is_default) "
+                "VALUES (:id, :ws, :p, :name, :grp, :col, :ord, :is_def)"
+            ),
+            {
+                "id": st_id,
+                "ws": ws_id,
+                "p": proj_id,
+                "name": name,
+                "grp": group,
+                "col": color,
+                "ord": sort_order,
+                "is_def": is_def,
+            },
+        )
+        state_ids[name] = st_id
+
+    await session.execute(
+        text(
+            "DELETE FROM workflow_states "
+            "WHERE project_id = :p AND name IN ('Backlog', 'Todo', 'Done', 'Cancelled')"
+        ),
+        {"p": proj_id},
+    )
+    in_prog_id = (
+        await session.execute(
+            text("SELECT id FROM workflow_states WHERE project_id = :p AND name = 'In Progress'"),
+            {"p": proj_id},
+        )
+    ).scalar_one()
+    state_ids["In Progress"] = in_prog_id
+
+    pri_ids: dict[str, uuid.UUID] = {
+        row[0]: row[1]
+        for row in (
+            await session.execute(
+                text("SELECT slug, id FROM project_priorities WHERE project_id = :p"),
+                {"p": proj_id},
+            )
+        ).all()
+    }
+    seed_rows = [
+        (1, "Shipped release milestone", "Shipped", "urgent", "0|a00001:"),
+        (2, "Dropped duplicate experiment", "Dropped", "high", "0|a00002:"),
+        (3, "Icebox long-term refactor", "Icebox", "high", "0|a00003:"),
+        (4, "Queued medium task B", "Queued", "medium", "0|a00005:"),
+        (5, "Queued medium task A", "Queued", "medium", "0|a00004:"),
+        (6, "Queued high priority task", "Queued", "high", "0|a00006:"),
+        (7, "Crazy idea parking ticket", "Crazy_Ideas", "urgent", "0|a00007:"),
+        (8, "In Progress low priority", "In Progress", "low", "0|a00008:"),
+        (9, "In Progress urgent fix", "In Progress", "urgent", "0|a00009:"),
+        (10, "Active Review ready to merge", "Active Review", "medium", "0|a00010:"),
+    ]
+    for seq, title, st_name, pri_slug, rank in seed_rows:
+        await _seed_issue(
+            session,
+            ws_id,
+            proj_id,
+            "CUSTOM",
+            seq=seq,
+            summary=title,
+            description=f"Full body for {title}.",
+            user_id=env.admin_user.id,
+            state_id=state_ids[st_name],
+            priority_id=pri_ids[pri_slug],
+            board_rank=rank,
+        )
+    await rebuild_era(session, ws_id)
+    await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
+    agent_test_env: AgentTestEnv,
+) -> None:
+    """KAN-608: Zero-instruction open board scan with custom state names, stage, and next hint."""
+    env = agent_test_env
+    await _seed_custom_states_project(env)
+
+    # 1. Generic board scan: search_tickets(project="CUSTOM")
+    res_scan = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM"},
+        subject_token=env.token_adam,
+    )
+    assert res_scan["isError"] is False
+    raw_yaml = res_scan["content"][0]["text"]
+    parsed = yaml.safe_load(raw_yaml)
+
+    # Excludes Shipped (completed) and Dropped (cancelled)
+    assert parsed["total"] == 8
+    keys = [it["key"] for it in parsed["items"]]
+    assert keys == [
+        "CUSTOM-10",  # Active Review (started, sort_order=3)
+        "CUSTOM-9",  # In Progress (started, sort_order=2, urgent)
+        "CUSTOM-8",  # In Progress (started, sort_order=2, low)
+        "CUSTOM-7",  # Crazy_Ideas (started, sort_order=0 - pushed after active started)
+        "CUSTOM-6",  # Queued (unstarted, high)
+        "CUSTOM-5",  # Queued (unstarted, medium, board_rank 0|a00004:)
+        "CUSTOM-4",  # Queued (unstarted, medium, board_rank 0|a00005:)
+        "CUSTOM-3",  # Icebox (backlog)
+    ]
+    stages = [it["stage"] for it in parsed["items"]]
+    assert stages == [
+        "started",
+        "started",
+        "started",
+        "started",
+        "unstarted",
+        "unstarted",
+        "unstarted",
+        "backlog",
+    ]
+    for it in parsed["items"]:
+        assert "description_markdown" not in it
+
+    # Trailing 'next' affordance at the bottom of YAML output
+    assert parsed["next"] == _NEXT_READ_TICKET_HINT
+    assert raw_yaml.strip().splitlines()[-1].startswith("next:")
+
+    # 2. Explicit lod="low" alias matches default compact output
+    res_low = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "lod": "low"},
+        subject_token=env.token_adam,
+    )
+    assert res_low["isError"] is False
+    parsed_low = yaml.safe_load(res_low["content"][0]["text"])
+    assert [it["key"] for it in parsed_low["items"]] == keys
+    assert parsed_low["next"] == _NEXT_READ_TICKET_HINT
+
+    # 3. Board-scan cursor pagination preserves exact deterministic triage order
+    res_p1 = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "limit": 3},
+        subject_token=env.token_adam,
+    )
+    p1 = yaml.safe_load(res_p1["content"][0]["text"])
+    assert [it["key"] for it in p1["items"]] == keys[:3]
+    assert p1.get("next_cursor")
+
+    res_p2 = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "limit": 5, "cursor": p1["next_cursor"]},
+        subject_token=env.token_adam,
+    )
+    p2 = yaml.safe_load(res_p2["content"][0]["text"])
+    assert [it["key"] for it in p2["items"]] == keys[3:]
+    assert "next_cursor" not in p2
+
+
+@pytest.mark.asyncio
+async def test_kan608_state_groups_filters_and_read_ticket_low(
+    agent_test_env: AgentTestEnv,
+) -> None:
+    """KAN-608: Verify state_groups, include_closed, backward-compat, and read_ticket lod='low'."""
+    env = agent_test_env
+    await _seed_custom_states_project(env)
+    keys = [
+        "CUSTOM-10",
+        "CUSTOM-9",
+        "CUSTOM-8",
+        "CUSTOM-7",
+        "CUSTOM-6",
+        "CUSTOM-5",
+        "CUSTOM-4",
+        "CUSTOM-3",
+    ]
+
+    # 1. include_closed=True includes completed & cancelled at the end
+    res_all = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "include_closed": True},
+        subject_token=env.token_adam,
+    )
+    parsed_all = yaml.safe_load(res_all["content"][0]["text"])
+    assert parsed_all["total"] == 10
+    assert [it["key"] for it in parsed_all["items"]][-2:] == ["CUSTOM-1", "CUSTOM-2"]
+
+    # 2. state_groups=["completed"] returns only Shipped
+    res_comp = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "state_groups": ["completed"]},
+        subject_token=env.token_adam,
+    )
+    parsed_comp = yaml.safe_load(res_comp["content"][0]["text"])
+    assert [it["key"] for it in parsed_comp["items"]] == ["CUSTOM-1"]
+    assert parsed_comp["items"][0]["stage"] == "completed"
+
+    # 3. state_groups="open" returns open actionable stages only
+    res_open = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "state_groups": "open"},
+        subject_token=env.token_adam,
+    )
+    parsed_open = yaml.safe_load(res_open["content"][0]["text"])
+    assert [it["key"] for it in parsed_open["items"]] == keys
+
+    # 4. Backward compatibility: keyword search finds Shipped even without include_closed
+    res_kw = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "query": "milestone"},
+        subject_token=env.token_adam,
+    )
+    parsed_kw = yaml.safe_load(res_kw["content"][0]["text"])
+    assert [it["key"] for it in parsed_kw["items"]] == ["CUSTOM-1"]
+
+    # 5. Backward compatibility: explicit states=["Shipped"] finds Shipped even with empty query
+    res_explicit = await _call_search_tickets(
+        env,
+        {"project": "CUSTOM", "states": ["Shipped"]},
+        subject_token=env.token_adam,
+    )
+    parsed_explicit = yaml.safe_load(res_explicit["content"][0]["text"])
+    assert [it["key"] for it in parsed_explicit["items"]] == ["CUSTOM-1"]
+
+    # 6. read_ticket accepts lod="low" as first-class alias for summary
+    init_resp = await env.mcp_client.post(
+        "/mcp/agent",
+        json={
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test-agent", "version": "1.0"},
+            },
+        },
+        headers={"X-KB-Subject-Token": env.token_adam},
+    )
+    sid = init_resp.headers["mcp-session-id"]
+    rt_resp = await env.mcp_client.post(
+        "/mcp/agent",
+        json={
+            "jsonrpc": "2.0",
+            "id": 100,
+            "method": "tools/call",
+            "params": {
+                "name": "read_ticket",
+                "arguments": {"identifier": "CUSTOM-10", "lod": "low"},
+            },
+        },
+        headers={"mcp-session-id": sid, "X-KB-Subject-Token": env.token_adam},
+    )
+    assert rt_resp.status_code == 200
+    rt_result = rt_resp.json()["result"]
+    assert rt_result["isError"] is False
+    rt_parsed = yaml.safe_load(rt_result["content"][0]["text"])
+    assert rt_parsed["key"] == "CUSTOM-10"
+    assert rt_parsed["state"] == "Active Review"
+    assert rt_parsed["stage"] == "started"
+    assert "description_markdown" not in rt_parsed
+
+
+@pytest.mark.asyncio
+async def test_kan608_search_tickets_validation_and_standard_preview_cap() -> None:
+    """KAN-608: Validate state_groups, include_closed, and multi-item standard preview cap."""
+    # Invalid include_closed
+    with pytest.raises(KbMcpError) as exc_ic:
+        _validate_search_arguments({"include_closed": "yes"})
+    assert exc_ic.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # Invalid state_groups string (not 'open')
+    with pytest.raises(KbMcpError) as exc_sg_str:
+        _validate_search_arguments({"state_groups": "closed"})
+    assert exc_sg_str.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # Invalid state_groups type
+    with pytest.raises(KbMcpError) as exc_sg_type:
+        _validate_search_arguments({"state_groups": 123})
+    assert exc_sg_type.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # Too many state_groups
+    with pytest.raises(KbMcpError) as exc_sg_many:
+        _validate_search_arguments({"state_groups": ["started"] * 6})
+    assert exc_sg_many.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # Invalid state_groups item
+    with pytest.raises(KbMcpError) as exc_sg_item:
+        _validate_search_arguments({"state_groups": ["invalid_stage"]})
+    assert exc_sg_item.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # Valid state_groups and include_closed pass validation
+    _validate_search_arguments({"state_groups": "open", "include_closed": False, "lod": "low"})
+    _validate_search_arguments({"state_groups": ["started", "unstarted"], "include_closed": True})
+
+    # Multi-item standard LOD caps oversized description_markdown previews and omits 'next'
+    mock_client = AsyncMock()
+    client_ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
+    long_body = "A" * 600
+    mock_client.request.return_value = {
+        "items": [
+            {"key": "KAN-1", "sequence_number": 1, "description_markdown": long_body},
+            {"key": "KAN-2", "sequence_number": 2, "description_markdown": "Short body"},
+        ],
+        "total": 2,
+    }
+    res_std = await _execute_search_request(client_ctx, {"mode": "lexical"}, "standard")
+    assert "next" not in res_std
+    truncated_desc = res_std["items"][0]["description_markdown"]
+    assert "truncated; call read_ticket(identifier='KAN-1')" in truncated_desc
+    assert res_std["items"][1]["description_markdown"] == "Short body"
+
+    # Compact low LOD includes trailing 'next' hint
+    res_low = await _execute_search_request(client_ctx, {"mode": "lexical"}, "low")
+    assert res_low["next"] == _NEXT_READ_TICKET_HINT
+    assert "description_markdown" not in res_low["items"][0]
+
+    # Board-scan cursor tamper / malformed / mismatch rejections
+    uid = uuid.uuid4()
+    valid_cur = _encode_board_scan_cursor((1, -2, 0, "0|a:", 1), uid, "qhash1")
+    decoded = _decode_board_scan_cursor(valid_cur, "qhash1")
+    assert decoded == (1, -2, 0, "0|a:", 1, uid)
+
+    with pytest.raises(ProblemException):
+        _decode_board_scan_cursor("not-valid-b64!!!", "qhash1")
+    with pytest.raises(ProblemException):
+        _decode_board_scan_cursor(valid_cur, "wrong-qhash")
+    bad_len = (
+        base64.urlsafe_b64encode(
+            json.dumps({"k": [1, 2], "i": uid.hex, "q": "qhash1", "s": "x"}).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    with pytest.raises(ProblemException):
+        _decode_board_scan_cursor(bad_len, "qhash1")
+    bad_int = (
+        base64.urlsafe_b64encode(
+            json.dumps({"k": ["x", 0, 0, "a", 1], "i": uid.hex, "q": "qhash1", "s": "x"}).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    with pytest.raises(ProblemException):
+        _decode_board_scan_cursor(bad_int, "qhash1")
+    bad_sig = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {"k": [1, -2, 0, "0|a:", 1], "i": uid.hex, "q": "qhash1", "s": "bad"}
+            ).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    with pytest.raises(ProblemException):
+        _decode_board_scan_cursor(bad_sig, "qhash1")

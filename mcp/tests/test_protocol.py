@@ -112,7 +112,11 @@ async def test_case_1_positive_initialize_and_tools_list(
                 "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' "
                 "(or project='help' on create_ticket) for live project options. "
                 "On create_ticket, set 'project' and optional 'parent' on the root object only; "
-                "omit 'project' and 'parent' inside children[]."
+                "omit 'project' and 'parent' inside children[]. "
+                "Triage boards with search_tickets(project='KEY') "
+                "(returns compact open items ordered started -> unstarted -> backlog), "
+                "then inspect individual tickets with read_ticket(identifier='KEY-N'); "
+                "avoid bulk standard searches."
             )
         else:
             assert "instructions" not in result

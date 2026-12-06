@@ -111,7 +111,9 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
 
         assert "Axis 2 (Token Budget & Model Tier)" in body_text
         assert "[2A] Quota-Sipping" in body_text
-        assert "Flash 3.8" in body_text
+        assert "Gemini 4 Hydrogen" in body_text
+        assert "Flash 3.8" not in body_text
+        assert 'search_tickets(project, lod="low")' in body_text
         assert "[2B] Balanced Hybrid" in body_text
         assert "[2C] Unconstrained" in body_text
         assert "Sol MAX" in body_text

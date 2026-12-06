@@ -1,0 +1,14 @@
+=== RUFF CHECK ===
+All checks passed!
+EXIT CODE: 0
+
+=== RUFF FORMAT CHECK ===
+12 files already formatted
+EXIT CODE: 0
+
+=== MYPY ===
+Success: no issues found in 7 source files
+EXIT CODE: 0
+
+=== CHECK NO DASHES ===
+EXIT CODE: 0

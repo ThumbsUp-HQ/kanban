@@ -15,8 +15,9 @@ Use this skill together with [`kanban-agent-manager`](../kanban-agent-manager/SK
 
 ## Core Principles for Scoped Tickets
 
-0. **Deduplicate & Consult Specialists Before Creating Tickets**:
-   - **Search First (`search_tickets`)**: Always search `Backlog`, `Todo`, and `In Progress` before creating a new ticket. If an existing ticket already covers the target area or upcoming feature, **update that ticket in-place (`update_ticket`)** instead of creating a duplicate.
+0. **Deduplicate, Progressive Triage & Consult Specialists Before Creating Tickets**:
+   - **2-Step Progressive Board Triage (`search_tickets` -> `read_ticket`)**: Scan open boards via `search_tickets(project="<KEY>", lod="low")` (defaults to compact open items ordered `started -> unstarted -> backlog`, excluding `completed` and `cancelled`), then inspect individual tickets one at a time via `read_ticket(identifier="<KEY-N>")` before updating or authoring; avoid bulk `lod="standard"` searches.
+   - **Search First (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating a new ticket. If an existing ticket already covers the target area or upcoming feature, **update that ticket in-place (`update_ticket`)** instead of creating a duplicate.
    - **Consult Domain Specialists in Parallel**: Consult relevant specialists (UX/Frontend, Backend, Security) on Gemini 4 Hydrogen (or Gemini 4 Carbon for non-Hydrogen roles; using `Model="inherit"` on Carbon/Hydrogen or `Model="flash"` only as the legacy `invoke_subagent` enum alias if mapped to Hydrogen) before finalizing ticket specifications.
    - **Do Not Auto-Start Implementation**: When asked to create or update tickets, stop once the tickets are created/updated and wait for explicit instruction to begin implementation.
 1. **Single-Ticket Boundary (No Cross-Ticket Bleed)**:

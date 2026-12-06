@@ -32,6 +32,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    tuple_,
     union_all,
 )
 
@@ -103,6 +104,21 @@ _RANK_NORMALIZATION: Final[int] = 32
 _MAX_QUERY_CHARS: Final[int] = 500
 _MAX_LIMIT: Final[int] = 50
 _TARGET_DIMENSION: Final[int] = 384
+_OPEN_STATE_GROUPS: Final[tuple[str, ...]] = ("started", "unstarted", "backlog")
+_STAGE_RANK_MAP: Final[dict[str, int]] = {
+    "started": 1,
+    "unstarted": 2,
+    "backlog": 3,
+    "completed": 4,
+    "cancelled": 5,
+}
+_PRIORITY_RANK_MAP: Final[dict[str, int]] = {
+    "urgent": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+    "none": 4,
+}
 
 
 def _get_signing_key() -> str:
@@ -238,6 +254,134 @@ def decode_search_cursor(cursor: str, expected_q_hash: str) -> tuple[float, uuid
     return score_val, item_uuid
 
 
+def _encode_board_scan_cursor(
+    sort_key: tuple[int, int, int, str, int],
+    item_id: uuid.UUID,
+    q_hash: str,
+) -> str:
+    """Encode an HMAC-signed keyset cursor for deterministic board-triage ordering."""
+    key = _get_signing_key()
+    id_str = item_id.hex
+    sort_list = list(sort_key)
+    sort_json = json.dumps(sort_list, separators=(",", ":"))
+    raw = f"{sort_json}|{id_str}|{q_hash}"
+    sig = (
+        base64.urlsafe_b64encode(hmac.new(key.encode(), raw.encode(), hashlib.sha256).digest()[:16])
+        .decode("ascii")
+        .rstrip("=")
+    )
+    packet = {
+        "k": sort_list,
+        "i": id_str,
+        "q": q_hash,
+        "s": sig,
+    }
+    dumped = json.dumps(packet, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(dumped).decode("ascii").rstrip("=")
+
+
+def _decode_board_scan_cursor(
+    cursor: str, expected_q_hash: str
+) -> tuple[int, int, int, str, int, uuid.UUID]:
+    """Decode and verify an HMAC-signed keyset cursor for board-triage ordering."""
+    key = _get_signing_key()
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw_bytes = base64.urlsafe_b64decode(padded)
+        packet = json.loads(raw_bytes.decode())
+        sort_key = packet["k"]
+        id_str = str(packet["i"])
+        q_hash = str(packet["q"])
+        sig = str(packet["s"])
+        item_uuid = uuid.UUID(id_str)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ProblemException(
+            code="INVALID_CURSOR",
+            status=422,
+            title="Invalid Cursor",
+            detail="The provided pagination cursor is invalid.",
+        ) from exc
+
+    if not isinstance(sort_key, list) or len(sort_key) != 5:  # noqa: PLR2004
+        raise ProblemException(
+            code="INVALID_CURSOR",
+            status=422,
+            title="Invalid Cursor",
+            detail="The provided pagination cursor is invalid.",
+        )
+
+    try:
+        stage_rank = int(sort_key[0])
+        neg_state_order = int(sort_key[1])
+        priority_rank = int(sort_key[2])
+        board_rank = str(sort_key[3])
+        sequence_id = int(sort_key[4])
+    except (ValueError, TypeError) as exc:
+        raise ProblemException(
+            code="INVALID_CURSOR",
+            status=422,
+            title="Invalid Cursor",
+            detail="The provided pagination cursor is invalid.",
+        ) from exc
+
+    sort_json = json.dumps(
+        [stage_rank, neg_state_order, priority_rank, board_rank, sequence_id],
+        separators=(",", ":"),
+    )
+    expected_sig = (
+        base64.urlsafe_b64encode(
+            hmac.new(
+                key.encode(),
+                f"{sort_json}|{id_str}|{q_hash}".encode(),
+                hashlib.sha256,
+            ).digest()[:16]
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    if not hmac.compare_digest(sig, expected_sig):
+        raise ProblemException(
+            code="INVALID_CURSOR",
+            status=422,
+            title="Invalid Cursor",
+            detail="Cursor signature verification failed.",
+        )
+    if q_hash != expected_q_hash:
+        raise ProblemException(
+            code="INVALID_CURSOR",
+            status=422,
+            title="Invalid Cursor",
+            detail="Cursor was issued for a different query.",
+        )
+    return (stage_rank, neg_state_order, priority_rank, board_rank, sequence_id, item_uuid)
+
+
+def _resolve_issue_state_group_policy(
+    request: IssueSearchRequest,
+    clean_query: str,
+) -> tuple[list[str] | None, bool]:
+    """Determine effective state_group filter and whether to use board-triage ordering."""
+    has_explicit_states = bool(request.filters and request.filters.state_ids)
+    has_filter_groups = bool(request.filters and request.filters.state_groups)
+
+    target_groups: list[str] | None = None
+    if request.state_groups is not None:
+        if request.state_groups == "open":
+            target_groups = list(_OPEN_STATE_GROUPS)
+        else:
+            target_groups = list(dict.fromkeys(request.state_groups))
+    elif request.include_closed is False or (
+        not clean_query
+        and not has_explicit_states
+        and not has_filter_groups
+        and request.include_closed is not True
+    ):
+        target_groups = list(_OPEN_STATE_GROUPS)
+
+    use_board_triage_sort = not clean_query
+    return target_groups, use_board_triage_sort
+
+
 def _build_issue_query(
     clean_query: str,
     project_id: uuid.UUID | None,
@@ -289,7 +433,11 @@ def _build_issue_query(
         select_cols.extend(
             [
                 WorkflowState.name.label("state_name"),
+                WorkflowState.state_group.label("state_group"),
+                WorkflowState.sort_order.label("state_sort_order"),
                 ProjectPriority.slug.label("priority_slug"),
+                Issue.board_rank.label("board_rank"),
+                Issue.sequence_id.label("sequence_id"),
                 Workspace.slug.label("workspace_slug"),
             ]
         )
@@ -485,6 +633,7 @@ class _HydratedCandidate:
     score: float
     match_reason: str
     state_name: str | None = None
+    state_group: str | None = None
     priority_slug: str | None = None
     workspace_slug: str | None = None
 
@@ -598,6 +747,7 @@ async def _hydrate_object_candidates(
         "  pg.body_markdown AS page_body, "
         "  st.body_markdown AS sticky_body, "
         "  ws.name AS state_name, "
+        "  ws.state_group AS state_group, "
         "  pp.slug AS priority_slug, "
         "  w.slug AS workspace_slug "
         "FROM objects o "
@@ -643,8 +793,9 @@ async def _hydrate_object_candidates(
         page_b = str(r[8]) if r[8] else None
         sticky_b = str(r[9]) if r[9] else None
         state_n = str(r[10]) if r[10] else None
-        prio_s = str(r[11]) if r[11] else None
-        ws_slug = str(r[12]) if r[12] else None
+        state_g = str(r[11]) if r[11] else None
+        prio_s = str(r[12]) if r[12] else None
+        ws_slug = str(r[13]) if r[13] else None
 
         body = issue_b or doc_b or page_b or sticky_b or ""
         summary = issue_sum or (title if kind == "issue" else None)
@@ -660,6 +811,7 @@ async def _hydrate_object_candidates(
             score=0.0,
             match_reason="Lexical match",
             state_name=state_n,
+            state_group=state_g,
             priority_slug=prio_s,
             workspace_slug=ws_slug,
         )
@@ -730,6 +882,7 @@ async def _execute_hybrid_search_core(  # noqa: C901, PLR0912, PLR0913, PLR0915,
             score=float(r.score),
             match_reason="Lexical match",
             state_name=getattr(r, "state_name", None),
+            state_group=getattr(r, "state_group", None),
             priority_slug=getattr(r, "priority_slug", None),
             workspace_slug=getattr(r, "workspace_slug", None),
         )
@@ -1053,11 +1206,26 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
         session, caller, request.project, request.filters, request.workspace
     )
 
-    q_hash = _compute_query_hash(clean_query, ["issue"], request.project)
+    target_state_groups, use_board_triage_sort = _resolve_issue_state_group_policy(
+        request, clean_query
+    )
+    if target_state_groups is not None:
+        extra_predicates.append(WorkflowState.state_group.in_(target_state_groups))
+
+    q_hash_scope = request.project or ""
+    if use_board_triage_sort or target_state_groups is not None:
+        groups_sig = ",".join(sorted(target_state_groups)) if target_state_groups else "all"
+        q_hash_scope = f"{q_hash_scope}|triage={int(use_board_triage_sort)}|sg={groups_sig}"
+    q_hash = _compute_query_hash(clean_query, ["issue"], q_hash_scope or None)
+
     cursor_score: float | None = None
     cursor_id: uuid.UUID | None = None
+    board_cursor: tuple[int, int, int, str, int, uuid.UUID] | None = None
     if request.cursor:
-        cursor_score, cursor_id = decode_search_cursor(request.cursor, q_hash)
+        if use_board_triage_sort:
+            board_cursor = _decode_board_scan_cursor(request.cursor, q_hash)
+        else:
+            cursor_score, cursor_id = decode_search_cursor(request.cursor, q_hash)
 
     key_match_tuple = _extract_key_match_tuple(clean_query)
 
@@ -1164,6 +1332,7 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
                         match_spans=snippet_result.match_spans,
                         score=float(cand.score),
                         state=cand.state_name,
+                        stage=cand.state_group,
                         priority=cand.priority_slug,
                         assignees=assignees_by_id.get(cand.id, []),
                         description_markdown=body,
@@ -1189,18 +1358,66 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
     total_count = (await session.execute(count_stmt)).scalar() or 0
 
     paged_stmt = select(issue_query)
-    if cursor_score is not None and cursor_id is not None:
-        paged_stmt = paged_stmt.where(
-            or_(
-                issue_query.c.score < cursor_score,
-                and_(issue_query.c.score == cursor_score, issue_query.c.id < cursor_id),
-            )
+    if use_board_triage_sort:
+        stage_rank_expr = case(
+            (issue_query.c.state_group == "started", 1),
+            (issue_query.c.state_group == "unstarted", 2),
+            (issue_query.c.state_group == "backlog", 3),
+            (issue_query.c.state_group == "completed", 4),
+            (issue_query.c.state_group == "cancelled", 5),
+            else_=6,
         )
+        neg_state_order_expr = -func.coalesce(issue_query.c.state_sort_order, -1)
+        priority_rank_expr = case(
+            (func.lower(issue_query.c.priority_slug) == "urgent", 0),
+            (func.lower(issue_query.c.priority_slug) == "high", 1),
+            (func.lower(issue_query.c.priority_slug) == "medium", 2),
+            (func.lower(issue_query.c.priority_slug) == "low", 3),
+            (func.lower(issue_query.c.priority_slug) == "none", 4),
+            else_=5,
+        )
+        board_rank_expr = func.coalesce(issue_query.c.board_rank, "")
+        seq_expr = func.coalesce(issue_query.c.sequence_id, 0)
+        if board_cursor is not None:
+            paged_stmt = paged_stmt.where(
+                tuple_(
+                    stage_rank_expr,
+                    neg_state_order_expr,
+                    priority_rank_expr,
+                    board_rank_expr,
+                    seq_expr,
+                    issue_query.c.id,
+                )
+                > tuple_(
+                    literal(board_cursor[0]),
+                    literal(board_cursor[1]),
+                    literal(board_cursor[2]),
+                    literal(board_cursor[3]),
+                    literal(board_cursor[4]),
+                    literal(board_cursor[5]),
+                )
+            )
+        paged_stmt = paged_stmt.order_by(
+            stage_rank_expr.asc(),
+            neg_state_order_expr.asc(),
+            priority_rank_expr.asc(),
+            board_rank_expr.asc(),
+            seq_expr.asc(),
+            issue_query.c.id.asc(),
+        ).limit(valid_limit + 1)
+    else:
+        if cursor_score is not None and cursor_id is not None:
+            paged_stmt = paged_stmt.where(
+                or_(
+                    issue_query.c.score < cursor_score,
+                    and_(issue_query.c.score == cursor_score, issue_query.c.id < cursor_id),
+                )
+            )
 
-    paged_stmt = paged_stmt.order_by(
-        issue_query.c.score.desc(),
-        issue_query.c.id.desc(),
-    ).limit(valid_limit + 1)
+        paged_stmt = paged_stmt.order_by(
+            issue_query.c.score.desc(),
+            issue_query.c.id.desc(),
+        ).limit(valid_limit + 1)
 
     rows = (await session.execute(paged_stmt)).all()
 
@@ -1244,6 +1461,7 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
                 match_spans=snippet_result.match_spans,
                 score=float(r.score),
                 state=getattr(r, "state_name", None),
+                stage=getattr(r, "state_group", None),
                 priority=getattr(r, "priority_slug", None),
                 assignees=assignees_by_id.get(r.id, []),
                 description_markdown=body,
@@ -1254,7 +1472,28 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
     next_cursor = None
     if has_more and page_rows:
         last_lex_item = page_rows[-1]
-        next_cursor = encode_search_cursor(last_lex_item.score, last_lex_item.id, q_hash)
+        if use_board_triage_sort:
+            last_stage_group = getattr(last_lex_item, "state_group", None) or ""
+            last_stage_rank = _STAGE_RANK_MAP.get(last_stage_group, 6)
+            last_state_order = getattr(last_lex_item, "state_sort_order", None)
+            last_neg_state_order = -(int(last_state_order) if last_state_order is not None else -1)
+            last_pri_slug = (getattr(last_lex_item, "priority_slug", None) or "").lower()
+            last_pri_rank = _PRIORITY_RANK_MAP.get(last_pri_slug, 5)
+            last_board_rank = str(getattr(last_lex_item, "board_rank", None) or "")
+            last_seq = int(getattr(last_lex_item, "sequence_id", None) or 0)
+            next_cursor = _encode_board_scan_cursor(
+                (
+                    last_stage_rank,
+                    last_neg_state_order,
+                    last_pri_rank,
+                    last_board_rank,
+                    last_seq,
+                ),
+                last_lex_item.id,
+                q_hash,
+            )
+        else:
+            next_cursor = encode_search_cursor(last_lex_item.score, last_lex_item.id, q_hash)
 
     return IssueSearchResponse(
         total=total_count,

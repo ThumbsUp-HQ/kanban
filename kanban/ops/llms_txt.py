@@ -51,7 +51,7 @@ ALLOWED_SKILL_SLUGS: Final[frozenset[str]] = frozenset(
 ONBOARDING_PROMPT_TEMPLATE: Final[str] = (
     "Read {origin}/llms.txt, learn 👍kanban's ticket workflow, "
     "interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), "
-    "Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), "
+    "Model/Quota Strategy (Quota-Sipping Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), "
     "and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - "
     "do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) "
     "unless I explicitly request global installation."
@@ -142,8 +142,8 @@ Present the 4 preference axes to the user with explicit Pros, Cons, Speed, and T
 - [1C] Multi-Agent Swarm (Parallel Worktree Builders + Persistent Roster): Coordinator acts purely as a state machine on the shared board with parallel worktree builders (b-<ticket>, workspace: "share"), persistent waiting reviewers (api-spec, ui-spec, merge-ci, monitor costing 0 tokens while asleep), reusable live full-stack verifiers, and clean-room reality-checker auditors. Pros: Maximum wave velocity across 5-50+ tickets, strict branch isolation. Cons: Highest coordination and merge-gate surface; overkill for a single small fix.
 
 #### Axis 2 - Token Budget & Model Tier Strategy
-- [2A] Quota-Sipping / Cost-Optimized Tier [Recommended]: Flagship Coordinator (Gemini Argon/Pro, Claude Opus/Sonnet, Codex) + fast/lightweight workers (Gemini 3.8 Flash, Claude Haiku, GPT-4o-mini / Codex fast tier) + persistent context-cached conversations. Pros: 2x-4x+ effective quota runway, fastest per-turn latency. Cons: Requires literal, tightly scoped kanban-ticket definitions.
-- [2B] Balanced Hybrid Tier: Mid/flagship coding models (Claude Sonnet, Gemini Argon/Hydrogen, GPT-4o) for architecture and complex implementation diffs + fast models (Flash, Haiku, Codex fast) for unit test expansion, linting, and reality-checker audits. Pros: Strong zero-shot depth on complex refactors while saving 50-70% of QA/test tokens. Cons: Moderate token burn on large implementation diffs.
+- [2A] Quota-Sipping / Cost-Optimized Tier [Recommended]: Flagship Coordinator (Gemini 4 Carbon/Pro, Claude Opus/Sonnet, Codex) + fast/lightweight workers (Gemini 4 Hydrogen, Claude Haiku, GPT-4o-mini / Codex fast tier) + persistent context-cached conversations. Pros: 2x-4x+ effective quota runway, fastest per-turn latency. Cons: Requires literal, tightly scoped kanban-ticket definitions.
+- [2B] Balanced Hybrid Tier: Mid/flagship coding models (Claude Sonnet, Gemini 4 Carbon, GPT-4o) for architecture and complex implementation diffs + fast models (Gemini 4 Hydrogen, Haiku, Codex fast) for unit test expansion, linting, and reality-checker audits. Pros: Strong zero-shot depth on complex refactors while saving 50-70% of QA/test tokens. Cons: Moderate token burn on large implementation diffs.
 - [2C] Unconstrained / Max-Compute Tier ("Spare No Expense"): User has abundant token budget and wants frontier flagship models (OpenAI Sol MAX, Claude Ultra / Opus, or Gemini Carbon / Neon) to execute all planning, coding, testing, and verification end-to-end (either single-threaded or across every sub-agent/swarm worker). Pros: Maximum reasoning depth on novel cryptography, concurrency, or ambiguous greenfield architecture without model-tier handoffs. Cons: Highest token consumption (4x-5x+ vs. fast tier), slower per-turn generation latency, and faster rate-limit/quota depletion.
 
 #### Axis 3 - QA, Coverage & CI Rigor
@@ -226,7 +226,7 @@ This skill defines the Agent Manager orchestration workflow for coordinating tic
    - Delegate implementation to builder sub-agents with dedicated workspace shares or branches.
    - Maintain clean coordinator context; reuse conversationIds where supported.
 4. Passive Forensic Reality-Checker Gate:
-   - When implementation is complete and docs/qa/<TICKET_ID>/ is fully populated, invoke the reality-checker sub-agent on a fast model (Gemini 3.8 Flash, Claude Haiku, Codex fast).
+   - When implementation is complete and docs/qa/<TICKET_ID>/ is fully populated, invoke the reality-checker sub-agent on a fast model (Gemini 4 Hydrogen, Claude Haiku, Codex fast).
    - reality-checker operates strictly in Passive Forensic Verification Mode: zero test execution, zero shell commands, zero browser actions.
    - Only a Grade-A READY certification permits closing the ticket.
 5. Closing Work (complete_work):
@@ -291,7 +291,9 @@ Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs
 
 ### 1b. Low-Context Agent Workflow
 
-read_ticket -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)
+search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)
+
+- Triage boards in 2 steps: scan open items with search_tickets(project="KEY", lod="low") (defaults to open stages ordered started -> unstarted -> backlog), then inspect one ticket at a time via read_ticket(identifier="KEY-N"); avoid bulk standard searches.
 
 - Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
 - The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
@@ -331,7 +333,7 @@ Before writing any agent skills or changing project configs, you MUST complete:
 - Phase 1: Read-only inspection of the local repository (AGENTS.md and .agents/skills/) unless the user explicitly requests global workstation inspection.
 - Phase 2: Interactive user interview across the 4 core preference axes:
   - Axis 1 (Execution Topology): [1A] Single-Threaded Agent (Solo Execution), [1B] Teamwork (Coordinator + Sub-Agents) [Recommended], [1C] Multi-Agent Swarm (Parallel Worktree Builders).
-  - Axis 2 (Token Budget & Model Tier): [2A] Quota-Sipping Flash 3.8 / Haiku [Recommended], [2B] Balanced Hybrid (Sonnet / Argon + Flash / Haiku), [2C] Unconstrained Sol MAX / Claude Ultra / Gemini Carbon.
+  - Axis 2 (Token Budget & Model Tier): [2A] Quota-Sipping Gemini 4 Hydrogen / Haiku [Recommended], [2B] Balanced Hybrid (Sonnet / Carbon + Gemini 4 Hydrogen / Haiku), [2C] Unconstrained Sol MAX / Claude Ultra / Gemini Carbon.
   - Axis 3 (QA, Coverage & CI Rigor): [3A] Pragmatic Baseline (>=80%), [3B] Clean-Room Forensic reality-checker + >=95% Coverage [Recommended].
   - Axis 4 (Persistence Scope): [4A] Local Project Folder Only (.agents/skills/ and AGENTS.md) [Default / Recommended], [4B] Global User Workstation, [4C] Both Project & Global.
 - Phase 3: Persist confirmed selections to .agents/skills/ and AGENTS.md with cross-harness symlinks.

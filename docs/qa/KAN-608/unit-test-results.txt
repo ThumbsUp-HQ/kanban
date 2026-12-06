@@ -1,0 +1,99 @@
+=== COMMAND ===
+PYTEST_XDIST_WORKER=gw_kan608 uv run coverage run -m pytest mcp/tests/test_schema_budget.py mcp/tests/test_protocol.py mcp/tests/test_lod_help.py mcp/tests/agent/test_search_tickets.py mcp/tests/agent/test_read_ticket.py kanban/tests/api/test_llms_txt.py kanban/tests/api/test_search.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan608-d93d46e2/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan608-d93d46e2
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 72 items
+
+mcp/tests/test_schema_budget.py::test_schema_budget_agent_tools PASSED   [  1%]
+mcp/tests/test_schema_budget.py::test_schema_budget_docs_tools PASSED    [  2%]
+mcp/tests/test_protocol.py::test_case_1_positive_initialize_and_tools_list PASSED [  4%]
+mcp/tests/test_protocol.py::test_case_3_protocol_negatives PASSED        [  5%]
+mcp/tests/test_protocol.py::test_disallowed_origin_rejection PASSED      [  6%]
+mcp/tests/test_protocol.py::test_case_4_session_store_capacity_and_idle_ttl PASSED [  8%]
+mcp/tests/test_protocol.py::test_case_6_transcript_redaction_unit PASSED [  9%]
+mcp/tests/test_protocol.py::test_protocol_additional_edge_cases PASSED   [ 11%]
+mcp/tests/test_protocol.py::test_method_not_allowed_and_tool_result_types PASSED [ 12%]
+mcp/tests/test_protocol.py::test_protocol_helper_branches PASSED         [ 13%]
+mcp/tests/test_protocol.py::test_protocol_advanced_dispatch_branches PASSED [ 15%]
+mcp/tests/test_protocol.py::test_protocol_schema_validation_special_branches PASSED [ 16%]
+mcp/tests/test_protocol.py::test_protocol_initialize_and_admin_scope_branches PASSED [ 18%]
+mcp/tests/test_protocol.py::test_case_13_protocol_coverage_exhaustion PASSED [ 19%]
+mcp/tests/test_protocol.py::test_mcp_protocol_version_negotiation_and_http_methods PASSED [ 20%]
+mcp/tests/test_lod_help.py::test_parse_lod_valid_and_invalid PASSED      [ 22%]
+mcp/tests/test_lod_help.py::test_issue_summary_projection_keys PASSED    [ 23%]
+mcp/tests/test_lod_help.py::test_issue_summary_gate_included_only_when_pending PASSED [ 25%]
+mcp/tests/test_lod_help.py::test_issue_standard_and_full_projections PASSED [ 26%]
+mcp/tests/test_lod_help.py::test_provenance_overridden_boundary_cases PASSED [ 27%]
+mcp/tests/test_lod_help.py::test_compact_access_manifest_unit PASSED     [ 29%]
+mcp/tests/test_lod_help.py::test_doc_sticky_project_entity_projections PASSED [ 30%]
+mcp/tests/test_lod_help.py::test_issue_projections_edge_cases PASSED     [ 31%]
+mcp/tests/test_lod_help.py::test_build_help_with_mock_client PASSED      [ 33%]
+mcp/tests/test_lod_help.py::test_build_help_with_live_project_metadata_success PASSED [ 34%]
+mcp/tests/test_lod_help.py::test_build_help_modules_disabled_omits_modules PASSED [ 36%]
+mcp/tests/test_lod_help.py::test_build_help_yaml_rendering PASSED        [ 37%]
+mcp/tests/test_lod_help.py::test_mcp_transcript_help_and_ambiguity PASSED [ 38%]
+mcp/tests/test_lod_help.py::test_internal_exception_non_disclosure PASSED [ 40%]
+mcp/tests/test_lod_help.py::test_build_help_workflow_tools PASSED        [ 41%]
+mcp/tests/test_lod_help.py::test_build_help_edge_cases PASSED            [ 43%]
+mcp/tests/test_lod_help.py::test_extract_issue_sequence_and_child_framing PASSED [ 44%]
+mcp/tests/test_lod_help.py::test_lod_coverage_boosters PASSED            [ 45%]
+mcp/tests/agent/test_search_tickets.py::test_case_1_positive_search_tickets PASSED [ 47%]
+mcp/tests/agent/test_search_tickets.py::test_case_2_rls_security_search_tickets PASSED [ 48%]
+mcp/tests/agent/test_search_tickets.py::test_case_3_boundary_validation_and_pagination PASSED [ 50%]
+mcp/tests/agent/test_search_tickets.py::test_case_4_lod_hybrid_mode_and_gate_status PASSED [ 51%]
+mcp/tests/agent/test_search_tickets.py::test_search_tickets_additional_validations PASSED [ 52%]
+mcp/tests/agent/test_search_tickets.py::test_tools_list_agent_surface PASSED [ 54%]
+mcp/tests/agent/test_search_tickets.py::test_search_tickets_helper_and_request_coverage PASSED [ 55%]
+mcp/tests/agent/test_search_tickets.py::test_search_tickets_filters_and_missing_project PASSED [ 56%]
+mcp/tests/agent/test_search_tickets.py::test_kan608_custom_states_board_scan_ordering_and_next_hint PASSED [ 58%]
+mcp/tests/agent/test_search_tickets.py::test_kan608_state_groups_filters_and_read_ticket_low PASSED [ 59%]
+mcp/tests/agent/test_search_tickets.py::test_kan608_search_tickets_validation_and_standard_preview_cap PASSED [ 61%]
+mcp/tests/agent/test_read_ticket.py::test_case_1_positive_read_ticket_all_lods PASSED [ 62%]
+mcp/tests/agent/test_read_ticket.py::test_case_2_rls_security_identical_404 PASSED [ 63%]
+mcp/tests/agent/test_read_ticket.py::test_case_3_boundary_validation_read_ticket PASSED [ 65%]
+mcp/tests/agent/test_read_ticket.py::test_case_5_read_ticket_help PASSED [ 66%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_formatting_helpers PASSED [ 68%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_additional_validations PASSED [ 69%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_comments_limit_zero PASSED [ 70%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_links_projection_unit PASSED [ 72%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_empty_links_omitted_standard PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_standard_populates_access_from_pill_label PASSED [ 75%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_full_compacts_manifest_activity_provenance PASSED [ 76%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_free_text_secret_scrubbing PASSED [ 77%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_unit_formatters PASSED [ 79%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_load_and_dispatch_branches PASSED [ 80%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_additional_coverage_boosters PASSED [ 81%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_positive_get_and_head PASSED [ 83%]
+kanban/tests/api/test_llms_txt.py::test_llms_full_txt_positive_get_and_head PASSED [ 84%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_endpoints_positive PASSED [ 86%]
+kanban/tests/api/test_llms_txt.py::test_system_skills_catalog_endpoint PASSED [ 87%]
+kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 88%]
+kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 90%]
+kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [ 91%]
+kanban/tests/api/test_search.py::test_case_1_positive_cross_entity_ranking_and_key_boost PASSED [ 93%]
+kanban/tests/api/test_search.py::test_case_2_structured_filter_composition PASSED [ 94%]
+kanban/tests/api/test_search.py::test_case_3_rls_and_zero_side_channel_security PASSED [ 95%]
+kanban/tests/api/test_search.py::test_case_4_hostile_query_and_snippet_safety PASSED [ 97%]
+kanban/tests/api/test_search.py::test_case_5_boundaries_and_pagination PASSED [ 98%]
+kanban/tests/api/test_search.py::test_case_6_coverage_and_edge_cases PASSED [100%]
+
+============================= 72 passed in 36.34s ==============================
+=== PYTEST EXIT CODE: 0 ===
+
+=== COVERAGE REPORT (TOUCHED FILES) ===
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+kanban/api/v1/schemas/search.py           91      0      0      0   100%
+kanban/ops/llms_txt.py                   126      0     20      0   100%
+kanban/services/search.py                636    178    224     17    70%   586->589, 644, 650->653, 654, 659-661, 679-680, 693-694, 713-724, 734-818, 832, 854-998, 1010, 1078-1117, 1176, 1255-1350, 1439->1436, 1518, 1547-1596
+mcp/lod.py                               303      3    198     14    97%   38->45, 95->99, 204->207, 207->209, 209->211, 211->199, 224->223, 240, 244, 246->251, 248->251, 256, 312->315, 333->exit
+mcp/protocol.py                          699    131    332     35    80%   146->145, 190, 196-202, 306-358, 370, 420-424, 448, 555, 590, 612-613, 652-656, 687->692, 697->699, 699->713, 708, 714-750, 791->805, 806->821, 942-949, 968->1005, 994-996, 1060-1176, 1207, 1227-1228, 1243-1254, 1373->1498, 1385, 1500->1577, 1534->1537, 1723, 1727->1726, 1755->1751, 1758, 1796->exit, 1819, 1860, 1869, 1876->1878, 1890->1797, 1916-1918
+mcp/surfaces/agent/read_ticket.py        283      7    144     15    95%   129->127, 168->170, 199->204, 201->204, 206->209, 228->230, 232->234, 234->237, 265, 288->290, 294->303, 325, 332, 340-341, 354->351, 384-385
+mcp/surfaces/agent/search_tickets.py     213      1    110      1    99%   373
+----------------------------------------------------------------------------------
+TOTAL                                   2351    320   1028     82    85%
+=== COVERAGE EXIT CODE: 0 ===

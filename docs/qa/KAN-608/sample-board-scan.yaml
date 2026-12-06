@@ -1,0 +1,77 @@
+mode: lexical
+executed_mode: lexical
+total: 8
+items:
+- key: CUSTOM-10
+  issue_key: CUSTOM-10
+  sequence_number: 10
+  summary: Active Review ready to merge
+  state: Active Review
+  stage: started
+  priority: medium
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-9
+  issue_key: CUSTOM-9
+  sequence_number: 9
+  summary: In Progress urgent fix
+  state: In Progress
+  stage: started
+  priority: urgent
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-8
+  issue_key: CUSTOM-8
+  sequence_number: 8
+  summary: In Progress low priority
+  state: In Progress
+  stage: started
+  priority: low
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-7
+  issue_key: CUSTOM-7
+  sequence_number: 7
+  summary: Crazy idea parking ticket
+  state: Crazy_Ideas
+  stage: started
+  priority: urgent
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-6
+  issue_key: CUSTOM-6
+  sequence_number: 6
+  summary: Queued high priority task
+  state: Queued
+  stage: unstarted
+  priority: high
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-5
+  issue_key: CUSTOM-5
+  sequence_number: 5
+  summary: Queued medium task A
+  state: Queued
+  stage: unstarted
+  priority: medium
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-4
+  issue_key: CUSTOM-4
+  sequence_number: 4
+  summary: Queued medium task B
+  state: Queued
+  stage: unstarted
+  priority: medium
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+- key: CUSTOM-3
+  issue_key: CUSTOM-3
+  sequence_number: 3
+  summary: Icebox long-term refactor
+  state: Icebox
+  stage: backlog
+  priority: high
+  workspace: ws-1f9404939a21
+  match_reason: Lexical match
+next: 'Inspect one ticket at a time via read_ticket(identifier=''<key>'') in order: started -> unstarted -> backlog.'
