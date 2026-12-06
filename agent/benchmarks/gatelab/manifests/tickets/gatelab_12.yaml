@@ -1,0 +1,41 @@
+id: GATELAB-12
+summary: '[GL-CLEAN-CURSOR-12] Implement Authenticated Base64url Keyset Cursor Codec with Composite Tie-Breaking'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Backend Platform Engineer**, I need **an authenticated base64url keyset cursor codec (`src/gatelab/cursor_codec.py`)** so that **paginated feeds reject tampered cursors, enforce strict `1..100` page limits, and never skip or duplicate records across identical-timestamp bursts**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/cursor_codec.py`, `tests/test_cursor_codec.py`
+  2. **Cursor & Pagination Contract (`encode_cursor`, `decode_cursor`, `paginate_records`):**
+     - Enforce `1 <= limit <= 100` (`InvalidPaginationError(code="INVALID_PAGE_LIMIT")`), rejecting `0`, negative values, `> 100`, `bool`, and non-integers.
+     - Authenticate URL-safe base64 JSON cursors with HMAC-SHA256 verified via `hmac.compare_digest` (`InvalidPaginationError(code="INVALID_CURSOR")`).
+     - Paginate records in lossless `(created_at_us DESC, record_id DESC)` composite tie-breaking order across identical-timestamp bursts.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_cursor_codec.py`
+  - **Required Test Cases:**
+    1. Authenticated cursor round-trip and HMAC tamper/wrong-key/malformed-payload rejection (`INVALID_CURSOR`).
+    2. Limit bounds validation (`1`, `100` accepted; `0`, `-5`, `101`, `bool` raise `INVALID_PAGE_LIMIT`).
+    3. Multi-page lossless traversal across identical `created_at_us` timestamp bursts.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/cursor_codec.py` implements `encode_cursor`, `decode_cursor`, and `paginate_records` with `1 <= limit <= 100`, HMAC-SHA256 authentication, and `(created_at_us DESC, record_id DESC)` tie-breaking.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_cursor_codec.py` passes with `>=98%` genuine coverage (100% achieved).
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-12/` contains unconditional `APPROVED` specialist reviews and SHA-256 verified manifest.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `encode_cursor`, `decode_cursor`, and `paginate_records` in `src/gatelab/cursor_codec.py` with tests in `tests/test_cursor_codec.py` (11 passed, 100% statement/branch coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-12/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-12/"
+  artifacts:
+    - "docs/qa/GATELAB-12/api-specialist-review.md"
+    - "docs/qa/GATELAB-12/build-check.txt"
+    - "docs/qa/GATELAB-12/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-12/git-diff.patch"
+    - "docs/qa/GATELAB-12/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-12/ui-specialist-review.md"
+    - "docs/qa/GATELAB-12/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

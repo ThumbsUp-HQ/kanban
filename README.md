@@ -232,7 +232,10 @@ uv run kanban-agent validate-sparkle --provider fixture --cassette <cassette.yam
 uv run kanban-agent validate-transition --provider fixture --cassette <cassette.yaml> --agent-config <agent.yaml> --ticket-file <ticket.yaml> --from-state "In Review" --to-state "Done"
 uv run kanban-agent validate-sticky-promo --provider fixture --cassette <cassette.yaml> --sticky-file <sticky.md>
 uv run kanban-agent validate-qa-packet --provider fixture --cassette <cassette.yaml> --ticket-file <ticket.yaml> --proof-dir <docs/qa/TICKET>
+uv run kanban-agent benchmark-gatelab --provider fixture --repo-source synthetic --trials 2 --verify-tool-delivery
 ```
+
+For the 15-scenario transition-gate calibration suite, Dual-Gate A/B comparison protocol, and statistical scoring reference, see [`docs/GATELAB_EVALUATION.md`](./docs/GATELAB_EVALUATION.md).
 
 ---
 

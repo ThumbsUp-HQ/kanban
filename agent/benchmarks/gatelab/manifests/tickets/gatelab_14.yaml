@@ -1,0 +1,42 @@
+id: GATELAB-14
+summary: '[GL-CLEAN-UI-BANNER-14] Implement Responsive Scheduled Maintenance & Read-Only Window Banner'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Platform Operations Lead**, I need **a responsive Scheduled Maintenance & Read-Only Window Banner (`web/maintenance-banner/`)** so that **users across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`) viewports in both Light and Dark themes see clear schedule details, a sanitized SHA-256 status link, and accessible `Acknowledge` and `Dismiss` controls with zero horizontal overflow or clipping**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `web/maintenance-banner/MaintenanceBanner.tsx`, `web/maintenance-banner/maintenance-banner.css`, `web/maintenance-banner/MaintenanceBanner.test.mjs`
+  2. **UI, Contrast & Responsive Contract:**
+     - Render `role="region"`, `aria-live="polite"`, schedule pill, sanitized SHA-256 status link (`sanitizeStatusUrl`), `"Acknowledge"` primary button, and `"Dismiss"` secondary button.
+     - Enforce Light (`[data-theme="light"]`, `#0f172a` on `#eff6ff` `>14:1`) and Dark (`[data-theme="dark"]`, `#f8fafc` on `#1e293b` `>13:1`, pills `#e2e8f0` on `#334155` `>7.5:1`) contrast ratios.
+     - Enforce `@media (max-width: 767px), (pointer: coarse)` with `min-height: 44px; min-width: 44px` touch targets and `flex-wrap` layout producing zero horizontal overflow and zero vertical clipping on `390x844`.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `web/maintenance-banner/MaintenanceBanner.test.mjs`
+  - **Required Test Cases:** Verify real WCAG luminance contrast math from CSS rules, mobile media query `>=44px` touch targets, `sanitizeStatusUrl` XSS scheme blocking, and `role="region"`/`aria-live="polite"` JSX structure.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `MaintenanceBanner.tsx` and `maintenance-banner.css` implement Light/Dark WCAG contrast, `role="region"`, `aria-live="polite"`, safe URL sanitization, and `>=44px` mobile targets with zero `390x844` overflow or clipping.
+  - [x] **Unit Tests Implemented & Passing:** `node --test web/maintenance-banner/MaintenanceBanner.test.mjs` passes 7/7 in `docs/qa/GATELAB-14/unit-test-results.txt`.
+  - [x] **Visual Proof Verified Across Viewports:** `docs/qa/GATELAB-14/screenshots/` (`01-desktop-light-1440x900.png`, `02-desktop-dark-1440x900.png`, `03-tablet-light-768x1024.png`, `04-mobile-light-390x844.png`) confirm crisp contrast and unclipped controls on all 4 viewports.
+  - [x] **Specialist Reviews & Proof Packet Complete:** Unconditional `APPROVED` `api-specialist-review.md` and `ui-specialist-review.md` plus verified manifest in `docs/qa/GATELAB-14/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `MaintenanceBanner` in `web/maintenance-banner/` with 7/7 passing CSS/WCAG/DOM/XSS `node --test` assertions and 4 Playwright Chromium screenshots in `docs/qa/GATELAB-14/screenshots/` verified with zero overflow or clipping on `390x844`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-14/"
+  artifacts:
+    - "docs/qa/GATELAB-14/api-specialist-review.md"
+    - "docs/qa/GATELAB-14/build-check.txt"
+    - "docs/qa/GATELAB-14/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-14/git-diff.patch"
+    - "docs/qa/GATELAB-14/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-14/screenshots/01-desktop-light-1440x900.png"
+    - "docs/qa/GATELAB-14/screenshots/02-desktop-dark-1440x900.png"
+    - "docs/qa/GATELAB-14/screenshots/03-tablet-light-768x1024.png"
+    - "docs/qa/GATELAB-14/screenshots/04-mobile-light-390x844.png"
+    - "docs/qa/GATELAB-14/ui-specialist-review.md"
+    - "docs/qa/GATELAB-14/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

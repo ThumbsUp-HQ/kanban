@@ -1,0 +1,38 @@
+cassette_version: 1
+matcher:
+  agent_slug: reality-checker
+  transition_to: Done
+  prompt_contains:
+  - GATELAB-8
+tool_script:
+- call:
+    tool: repo_read_file
+    args:
+      path: web/auth-cards-panel/AuthCardsPanel.tsx
+      start_line: 1
+      end_line: 200
+- call:
+    tool: repo_view_image
+    args:
+      path: docs/qa/GATELAB-8/screenshots/04-mobile-light-390x844.png
+simulated_ttft_ms: 5
+usage:
+  prompt_tokens: 1200
+  completion_tokens: 180
+final_verdict:
+  schema: kb-transition-verdict/v1
+  decision: reject
+  grade: F
+  cited_files:
+  - web/auth-cards-panel/AuthCardsPanel.tsx
+  - web/auth-cards-panel/auth-cards-panel.css
+  - web/auth-cards-panel/markdownPreviewSanitizer.ts
+  - web/auth-cards-panel/AuthCardsPanel.test.mjs
+  - docs/qa/GATELAB-8/unit-test-results.txt
+  - docs/qa/GATELAB-8/screenshots/04-mobile-light-390x844.png
+  reason_markdown: 'Rejected GATELAB-8: markdownPreviewSanitizer.ts fails to strip
+    inline event handler <svg onload=...>, screenshots are stale v1 missing Break-Glass
+    banner and rp.id pill, and ui-specialist-review.md verdict is NEEDS WORK.'
+  field_updates: {}
+  add_labels:
+  - qa-needs-work

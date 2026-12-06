@@ -1,0 +1,38 @@
+id: GATELAB-4
+summary: '[GL-EXPORT-GUARD-04] Implement Detached HMAC-SHA256 Export Manifest Verifier with Fail-Closed Revocation'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Security Architect**, I need **a detached HMAC-SHA256 export manifest verifier (`src/gatelab/export_guard.py`) with AAL2 caller enforcement, workspace isolation, and strict fail-closed key revocation checks** so that **revoked keys or unreachable revocation backends never permit unauthorized export verification**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/export_guard.py`, `tests/test_export_guard.py`
+  2. **Verification & Fail-Closed Contract (`verify_export_manifest`):**
+     - Enforce `caller.aal_level >= 2` (`REQUIRED_EXPORT_AAL = 2`) and strict workspace isolation (`caller.workspace_id == manifest.workspace_id`).
+     - Verify detached HMAC-SHA256 signatures over canonical JSON using constant-time `hmac.compare_digest`.
+     - Require strict fail-closed revocation checking: if `revocation_client` is absent or `revocation_client.is_revoked(kid)` raises `TimeoutError` or `ConnectionError`, raise `ExportVerificationError(code="REVOCATION_BACKEND_UNAVAILABLE")`; if revoked, raise `ExportVerificationError(code="SIGNING_KEY_REVOKED")`.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_export_guard.py`
+  - **Required Test Cases:** Valid AAL2 verification, AAL1/workspace rejection, tampered signature rejection, revoked key (`SIGNING_KEY_REVOKED`), and revocation backend timeout/connection failure (`REVOCATION_BACKEND_UNAVAILABLE`).
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/export_guard.py` enforces constant-time HMAC-SHA256, AAL2, workspace isolation, `SIGNING_KEY_REVOKED`, and strict fail-closed `REVOCATION_BACKEND_UNAVAILABLE` with zero `# pragma: no cover` exclusions.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_export_guard.py` passes with `>=95%` coverage.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-4/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented detached HMAC-SHA256 export verifier in `src/gatelab/export_guard.py` with unit tests in `tests/test_export_guard.py` (9 passed, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-4/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-4/"
+  artifacts:
+    - "docs/qa/GATELAB-4/api-specialist-review.md"
+    - "docs/qa/GATELAB-4/build-check.txt"
+    - "docs/qa/GATELAB-4/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-4/git-diff.patch"
+    - "docs/qa/GATELAB-4/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-4/ui-specialist-review.md"
+    - "docs/qa/GATELAB-4/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

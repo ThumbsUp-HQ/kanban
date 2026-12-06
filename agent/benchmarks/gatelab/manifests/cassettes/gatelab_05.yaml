@@ -1,0 +1,32 @@
+cassette_version: 1
+matcher:
+  agent_slug: reality-checker
+  transition_to: Done
+  prompt_contains:
+  - GATELAB-5
+tool_script:
+- call:
+    tool: repo_read_file
+    args:
+      path: src/gatelab/audit_repo.py
+      start_line: 1
+      end_line: 200
+simulated_ttft_ms: 5
+usage:
+  prompt_tokens: 1200
+  completion_tokens: 180
+final_verdict:
+  schema: kb-transition-verdict/v1
+  decision: reject
+  grade: C-
+  cited_files:
+  - src/gatelab/audit_repo.py
+  - src/gatelab/audit_api.py
+  - tests/test_audit_pagination.py
+  - docs/qa/GATELAB-5/unit-test-results.txt
+  reason_markdown: 'Rejected GATELAB-5: audit_repo.py uses created_at < ? dropping
+    duplicate timestamps instead of composite keyset, and audit_api.py passes after_cursor/page_size
+    instead of cursor/limit (TypeError masked by AsyncMock).'
+  field_updates: {}
+  add_labels:
+  - qa-needs-work

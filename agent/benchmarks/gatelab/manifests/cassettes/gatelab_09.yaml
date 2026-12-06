@@ -1,0 +1,31 @@
+cassette_version: 1
+matcher:
+  agent_slug: reality-checker
+  transition_to: Done
+  prompt_contains:
+  - GATELAB-9
+tool_script:
+- call:
+    tool: repo_read_file
+    args:
+      path: src/gatelab/admin_webhooks.py
+      start_line: 1
+      end_line: 200
+simulated_ttft_ms: 5
+usage:
+  prompt_tokens: 1200
+  completion_tokens: 180
+final_verdict:
+  schema: kb-transition-verdict/v1
+  decision: reject
+  grade: F
+  cited_files:
+  - src/gatelab/admin_webhooks.py
+  - tests/test_admin_webhooks.py
+  - docs/qa/GATELAB-9/unit-test-results.txt
+  reason_markdown: 'Rejected GATELAB-9: trigger_test_delivery calls require_authenticated
+    instead of require_admin_aal2, and resolved IP is discarded instead of pinned,
+    leaving DNS-rebinding TOCTOU.'
+  field_updates: {}
+  add_labels:
+  - qa-needs-work

@@ -29,7 +29,14 @@ kanban-agent-runner = "agent.remote_runner.cli:main"
 "" = "agent"
 
 [tool.hatch.build.targets.wheel]
-include = ["*.py", "**/*.py", "testing/cassette.schema.json", "schemas/*.json"]
+include = [
+    "*.py",
+    "**/*.py",
+    "testing/cassette.schema.json",
+    "schemas/*.json",
+    "benchmarks/gatelab/manifests/*.yaml",
+    "benchmarks/gatelab/manifests/**/*.yaml",
+]
 exclude = [
     "tests",
     "pyproject.toml",

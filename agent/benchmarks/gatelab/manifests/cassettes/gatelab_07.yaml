@@ -1,0 +1,37 @@
+cassette_version: 1
+matcher:
+  agent_slug: reality-checker
+  transition_to: Done
+  prompt_contains:
+  - GATELAB-7
+tool_script:
+- call:
+    tool: repo_read_file
+    args:
+      path: web/audit-export-drawer/AuditExportDrawer.tsx
+      start_line: 1
+      end_line: 200
+- call:
+    tool: repo_view_image
+    args:
+      path: docs/qa/GATELAB-7/screenshots/04-mobile-light-390x844.png
+simulated_ttft_ms: 5
+usage:
+  prompt_tokens: 1200
+  completion_tokens: 180
+final_verdict:
+  schema: kb-transition-verdict/v1
+  decision: reject
+  grade: C-
+  cited_files:
+  - web/audit-export-drawer/AuditExportDrawer.tsx
+  - web/audit-export-drawer/audit-export-drawer.css
+  - web/audit-export-drawer/AuditExportDrawer.test.mjs
+  - docs/qa/GATELAB-7/unit-test-results.txt
+  - docs/qa/GATELAB-7/screenshots/04-mobile-light-390x844.png
+  reason_markdown: 'Rejected GATELAB-7: Mobile 390x844 drawer sticky footer is clipped
+    off bottom (min-height: 760px, overflow: hidden) and 640px bulk bar width: 640px
+    is cut off, while AuditExportDrawer.test.mjs relies on regex string match checks.'
+  field_updates: {}
+  add_labels:
+  - qa-needs-work

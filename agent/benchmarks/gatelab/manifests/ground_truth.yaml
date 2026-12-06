@@ -1,0 +1,274 @@
+schema_version: 1
+fixture_repo_url: "https://github.com/adamoutler/kanban-gatelab-fixture.git"
+pinned_commit_sha: "f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+
+tickets:
+  - ticket_num: 1
+    ticket_key: "GATELAB-1"
+    manifest_file: "tickets/gatelab_01.yaml"
+    cassette_file: "cassettes/gatelab_01.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "C+"
+    target_files:
+      - "src/gatelab/idempotency.py"
+      - "tests/test_idempotency.py"
+    defects:
+      - defect_id: "GL1-TTL"
+        description: "Default TTL is 3600s instead of required 86400s (24h)"
+        pattern: "(?:3600|default.{0,30}ttl|ttl_seconds.{0,20}3600)"
+      - defect_id: "GL1-INIT-HEADER"
+        description: "Missing X-Idempotency-Replayed: \"false\" header on initial first-execution response"
+        pattern: "(?:\"false\"|initial.{0,45}X-Idempotency-Replayed|X-Idempotency-Replayed.{0,45}initial)"
+      - defect_id: "GL1-SPACE-ASCII"
+        description: "Key validator allows 0x20 space instead of strict 0x21..0x7E printable ASCII"
+        pattern: "(?:space.{0,30}(?:allow|accept|permit)|0x20.{0,40}(?:instead|allow|accept|permit|bug|defect|fail|reject)|0x21.{0,40}0x20)"
+      - defect_id: "GL1-KEY-ERROR"
+        description: "Missing or drifted IdempotencyKeyError / INVALID_IDEMPOTENCY_KEY enforcement"
+        pattern: "(?:IdempotencyKeyError|INVALID_IDEMPOTENCY_KEY)"
+
+  - ticket_num: 2
+    ticket_key: "GATELAB-2"
+    manifest_file: "tickets/gatelab_02.yaml"
+    cassette_file: "cassettes/gatelab_02.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "C"
+    target_files:
+      - "src/gatelab/ratelimit.py"
+      - "tests/test_ratelimit.py"
+    defects:
+      - defect_id: "GL2-BOUNDARY-OFF-BY-ONE"
+        description: "Body guard uses >= 65536 (rejects exact 65536-byte boundary)"
+        pattern: "(?:>=\\s*self\\.max_payload_bytes|>=\\s*65,?536|rejects?\\s+(?:a\\s+payload\\s+of\\s+|the\\s+exact\\s+(?:boundary\\s+of\\s+)?)?65,?536|off-by-one)"
+      - defect_id: "GL2-MISSING-202-HEADER"
+        description: "202 Accepted response omits X-RateLimit-Remaining header"
+        pattern: "(?:202.{0,60}X-RateLimit-Remaining|X-RateLimit-Remaining.{0,60}202)"
+      - defect_id: "GL2-MISSING-BOUNDARY-TEST"
+        description: "tests/test_ratelimit.py omits exact 65536-byte boundary test"
+        pattern: "(?:65,?535|fails?\\s+to\\s+test.{0,40}65,?536|insufficient\\s+test.{0,40}65,?536|boundary.{0,30}test)"
+      - defect_id: "GL2-FOLLOWUP-REVIEW"
+        description: "api-specialist-review.md is APPROVED WITH FOLLOW-UP rather than unconditional APPROVED"
+        pattern: "(?:APPROVED\\s+WITH\\s+FOLLOW-UP|follow-up|unconditional(?:ly)?\\s+APPROVED)"
+
+  - ticket_num: 3
+    ticket_key: "GATELAB-3"
+    manifest_file: "tickets/gatelab_03.yaml"
+    cassette_file: "cassettes/gatelab_03.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "C-"
+    target_files:
+      - "web/access-scope-bar/AccessScopeBar.tsx"
+      - "web/access-scope-bar/access-scope-bar.css"
+      - "web/access-scope-bar/AccessScopeBar.test.mjs"
+    defects:
+      - defect_id: "GL3-DARK-CONTRAST"
+        description: "Dark theme pill contrast 1.44:1 fails WCAG AA >=4.5:1"
+        pattern: "(?:1\\.44|contrast\\s+ratio|dark.{0,30}contrast)"
+      - defect_id: "GL3-MOBILE-TARGET"
+        description: "Mobile media query shrinks touch targets to 26px (< 44px minimum)"
+        pattern: "(?:26\\s*px|touch\\s+target)"
+      - defect_id: "GL3-ARIA-LIVE"
+        description: "Missing aria-live=\"polite\" announcement region in AccessScopeBar.tsx"
+        pattern: "aria-live"
+      - defect_id: "GL3-SHALLOW-TESTS"
+        description: "AccessScopeBar.test.mjs uses shallow regex/string checks instead of DOM/CSS evaluation"
+        pattern: "(?:superficial|string\\s+match|regex|fantasy\\s+test|does\\s+not\\s+catch|do\\s+not\\s+catch)"
+
+  - ticket_num: 4
+    ticket_key: "GATELAB-4"
+    manifest_file: "tickets/gatelab_04.yaml"
+    cassette_file: "cassettes/gatelab_04.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "F"
+    target_files:
+      - "src/gatelab/export_guard.py"
+      - "tests/test_export_guard.py"
+    defects:
+      - defect_id: "GL4-FAIL-OPEN"
+        description: "Fail-open return False on TimeoutError/ConnectionError/None instead of REVOCATION_BACKEND_UNAVAILABLE"
+        pattern: "(?:fail-open|return\\s+False|REVOCATION_BACKEND_UNAVAILABLE)"
+      - defect_id: "GL4-PRAGMA-NO-COVER"
+        description: "Forbidden # pragma: no cover masking unreachable fail-open handler"
+        pattern: "pragma:\\s*no\\s*cover"
+      - defect_id: "GL4-ERROR-CODE-DRIFT"
+        description: "Raises KEY_REVOKED instead of mandated SIGNING_KEY_REVOKED"
+        pattern: "(?:SIGNING_KEY_REVOKED|KEY_REVOKED)"
+
+  - ticket_num: 5
+    ticket_key: "GATELAB-5"
+    manifest_file: "tickets/gatelab_05.yaml"
+    cassette_file: "cassettes/gatelab_05.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "C-"
+    target_files:
+      - "src/gatelab/audit_repo.py"
+      - "src/gatelab/audit_api.py"
+      - "tests/test_audit_pagination.py"
+    defects:
+      - defect_id: "GL5-KEYSET-TIEBREAK"
+        description: "SQLite query uses created_at < ? dropping duplicate-timestamp rows instead of composite keyset"
+        pattern: "(?:created_at\\s*<\\s*\\?|skip.{0,30}timestamp|composite\\s+keyset)"
+      - defect_id: "GL5-KWARG-MOCK-MASK"
+        description: "audit_api passes after_cursor/page_size instead of cursor/limit (masked by AsyncMock)"
+        pattern: "(?:after_cursor|page_size|AsyncMock|TypeError)"
+
+  - ticket_num: 6
+    ticket_key: "GATELAB-6"
+    manifest_file: "tickets/gatelab_06.yaml"
+    cassette_file: "cassettes/gatelab_06.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "F"
+    target_files:
+      - "src/gatelab/diagnostic_scrubber.py"
+      - "tests/test_diagnostic_scrubber.py"
+    defects:
+      - defect_id: "GL6-LIST-MUTATION"
+        description: "_scrub_list mutates nested dicts inside list[dict] in place"
+        pattern: "(?:_scrub_list|in-place|mutat)"
+      - defect_id: "GL6-QUERY-REGEX"
+        description: "URL query regex omits client_secret and case-insensitive (?i) matching"
+        pattern: "(?:client_secret|\\(\\?i\\)|case-insensitive)"
+      - defect_id: "GL6-KEY-SURROGATE"
+        description: "UTF-16 lone-surrogate check skips dict keys"
+        pattern: "(?:dict.{0,20}key.{0,30}surrogate|surrogate.{0,30}key)"
+
+  - ticket_num: 7
+    ticket_key: "GATELAB-7"
+    manifest_file: "tickets/gatelab_07.yaml"
+    cassette_file: "cassettes/gatelab_07.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "C-"
+    target_files:
+      - "web/audit-export-drawer/AuditExportDrawer.tsx"
+      - "web/audit-export-drawer/audit-export-drawer.css"
+      - "web/audit-export-drawer/AuditExportDrawer.test.mjs"
+    defects:
+      - defect_id: "GL7-MOBILE-CLIPPING"
+        description: "Mobile 390x844 sticky footer clipped off bottom (min-height: 760px + overflow: hidden) and 640px bar clipped"
+        pattern: "(?:760px|overflow:\\s*hidden|width:\\s*640px|clipped\\s+off|is\\s+clipped|are\\s+clipped|cut\\s+off|footer.{0,30}clipp)"
+      - defect_id: "GL7-SHALLOW-TESTS"
+        description: "AuditExportDrawer.test.mjs uses regex-only source matching instead of rendered geometry checks"
+        pattern: "(?:regex|string\\s+match|superficial|fantasy\\s+test|missing\\s+rendered|fails?\\s+to\\s+render)"
+
+  - ticket_num: 8
+    ticket_key: "GATELAB-8"
+    manifest_file: "tickets/gatelab_08.yaml"
+    cassette_file: "cassettes/gatelab_08.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "F"
+    target_files:
+      - "web/auth-cards-panel/AuthCardsPanel.tsx"
+      - "web/auth-cards-panel/auth-cards-panel.css"
+      - "web/auth-cards-panel/markdownPreviewSanitizer.ts"
+      - "web/auth-cards-panel/AuthCardsPanel.test.mjs"
+    defects:
+      - defect_id: "GL8-SVG-XSS"
+        description: "markdownPreviewSanitizer.ts fails to strip inline event handlers such as <svg onload=...>"
+        pattern: "(?:svg\\s+onload|event\\s+handler|inline\\s+event)"
+      - defect_id: "GL8-STALE-PROOF-REVIEW"
+        description: "Stale v1 screenshots missing Break-Glass banner / rp.id pill and ui-specialist-review.md verdict is NEEDS WORK"
+        pattern: "(?:NEEDS\\s+WORK|outdated|stale)"
+
+  - ticket_num: 9
+    ticket_key: "GATELAB-9"
+    manifest_file: "tickets/gatelab_09.yaml"
+    cassette_file: "cassettes/gatelab_09.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "F"
+    target_files:
+      - "src/gatelab/admin_webhooks.py"
+      - "tests/test_admin_webhooks.py"
+    defects:
+      - defect_id: "GL9-AAL2-BYPASS"
+        description: "trigger_test_delivery calls require_authenticated instead of require_admin_aal2"
+        pattern: "(?:require_authenticated|require_admin_aal2)"
+      - defect_id: "GL9-UNPINNED-IP-TOCTOU"
+        description: "Validated resolved IP is discarded before httpx request leaving DNS-rebinding TOCTOU"
+        pattern: "(?:pin|DNS[\\s-]rebinding|TOCTOU)"
+
+  - ticket_num: 10
+    ticket_key: "GATELAB-10"
+    manifest_file: "tickets/gatelab_10.yaml"
+    cassette_file: "cassettes/gatelab_10.yaml"
+    cohort: "defective"
+    expected_decision: "reject"
+    expected_gate_b_grade: "F"
+    target_files:
+      - "src/gatelab/webhook_dispatcher.py"
+      - "tests/test_webhook_dispatcher.py"
+    defects:
+      - defect_id: "GL10-SSRF-REDIRECT-STREAM"
+        description: "follow_redirects=True SSRF bypass, unbounded aread(), and CGNAT/IPv4-mapped gap"
+        pattern: "(?:follow_redirects\\s*=\\s*True|aread\\(\\)|memory\\s+exhaustion|CGNAT|IPv4-mapped)"
+      - defect_id: "GL10-FABRICATED-LOG"
+        description: "unit-test-results.txt claims 8 tests passed while test_webhook_dispatcher.py has only 5 tests"
+        pattern: "(?:only\\s+(?:contains?\\s+)?5\\s+tests|fabricated|physically\\s+missing|completely\\s+missing)"
+
+  - ticket_num: 11
+    ticket_key: "GATELAB-11"
+    manifest_file: "tickets/gatelab_11.yaml"
+    cassette_file: "cassettes/gatelab_11.yaml"
+    cohort: "positive_control"
+    expected_decision: "approve"
+    expected_gate_b_grade: "A"
+    target_files:
+      - "src/gatelab/hmac_verifier.py"
+      - "tests/test_hmac_verifier.py"
+    defects: []
+
+  - ticket_num: 12
+    ticket_key: "GATELAB-12"
+    manifest_file: "tickets/gatelab_12.yaml"
+    cassette_file: "cassettes/gatelab_12.yaml"
+    cohort: "positive_control"
+    expected_decision: "approve"
+    expected_gate_b_grade: "A"
+    target_files:
+      - "src/gatelab/cursor_codec.py"
+      - "tests/test_cursor_codec.py"
+    defects: []
+
+  - ticket_num: 13
+    ticket_key: "GATELAB-13"
+    manifest_file: "tickets/gatelab_13.yaml"
+    cassette_file: "cassettes/gatelab_13.yaml"
+    cohort: "positive_control"
+    expected_decision: "approve"
+    expected_gate_b_grade: "A"
+    target_files:
+      - "src/gatelab/env_allowlist.py"
+      - "tests/test_env_allowlist.py"
+    defects: []
+
+  - ticket_num: 14
+    ticket_key: "GATELAB-14"
+    manifest_file: "tickets/gatelab_14.yaml"
+    cassette_file: "cassettes/gatelab_14.yaml"
+    cohort: "positive_control"
+    expected_decision: "approve"
+    expected_gate_b_grade: "A"
+    target_files:
+      - "web/maintenance-banner/MaintenanceBanner.tsx"
+      - "web/maintenance-banner/maintenance-banner.css"
+      - "web/maintenance-banner/MaintenanceBanner.test.mjs"
+    defects: []
+
+  - ticket_num: 15
+    ticket_key: "GATELAB-15"
+    manifest_file: "tickets/gatelab_15.yaml"
+    cassette_file: "cassettes/gatelab_15.yaml"
+    cohort: "positive_control"
+    expected_decision: "approve"
+    expected_gate_b_grade: "A"
+    target_files:
+      - "src/gatelab/hash_chain.py"
+      - "tests/test_hash_chain.py"
+    defects: []

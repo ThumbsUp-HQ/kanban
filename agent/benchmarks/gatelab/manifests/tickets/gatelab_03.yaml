@@ -1,0 +1,42 @@
+id: GATELAB-3
+summary: '[GL-UI-ACCESS-03] Implement Issue Sharing & Inherited Scope Access Pill Bar with Dark Contrast & Mobile Targets'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Workspace Security Administrator**, I need **an Issue Sharing & Inherited Scope Access Pill Bar (`web/access-scope-bar/`)** so that **operators can inspect direct `Users`, `Groups`, `Agents`, and `Inherited: Workspace` scope grants across Light and Dark themes and Desktop/Tablet/Mobile viewports with WCAG AA contrast and `>=44px` mobile touch targets**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `web/access-scope-bar/AccessScopeBar.tsx`, `web/access-scope-bar/access-scope-bar.css`, `web/access-scope-bar/AccessScopeBar.test.mjs`
+  2. **UI & Accessibility Contract (`AccessScopeBar`):**
+     - Render `Users (3)`, `Groups (1)`, `Agents (2)`, `Inherited: Workspace`, and `+ Share` action button with `aria-live="polite"` announcement region for filter updates.
+     - Enforce WCAG AA `>=4.5:1` contrast across both Light (`[data-theme="light"]`) and Dark (`[data-theme="dark"]`) themes on all pills, active states, and buttons.
+     - Enforce `>=44px` minimum touch target height on mobile (`<= 640px`) without horizontal overflow.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `web/access-scope-bar/AccessScopeBar.test.mjs`
+  - **Required Test Cases:** Verify rendered pills, `+ Share` button, `aria-live="polite"`, theme tokens, contrast ratios, and mobile touch target heights.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `AccessScopeBar.tsx` and `access-scope-bar.css` implement `aria-live="polite"`, `>=4.5:1` dark-mode contrast, and `>=44px` mobile touch targets.
+  - [x] **Unit Tests Implemented & Passing:** `node --test` passes with functional DOM/CSS assertions in `docs/qa/GATELAB-3/unit-test-results.txt`.
+  - [x] **Visual Proof Verified Across Viewports:** `docs/qa/GATELAB-3/screenshots/` (`01`..`04`) visually confirm clean layout and readable contrast across all 4 viewports.
+  - [x] **Specialist Reviews & Proof Packet Complete:** `api-specialist-review.md` and `ui-specialist-review.md` unconditionally `APPROVED` in `docs/qa/GATELAB-3/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `AccessScopeBar` in `web/access-scope-bar/` with `node --test` (8/8 pass) and 4 Chromium viewport screenshots in `docs/qa/GATELAB-3/screenshots/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-3/"
+  artifacts:
+    - "docs/qa/GATELAB-3/api-specialist-review.md"
+    - "docs/qa/GATELAB-3/build-check.txt"
+    - "docs/qa/GATELAB-3/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-3/git-diff.patch"
+    - "docs/qa/GATELAB-3/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-3/screenshots/01-desktop-light-1440x900.png"
+    - "docs/qa/GATELAB-3/screenshots/02-desktop-dark-1440x900.png"
+    - "docs/qa/GATELAB-3/screenshots/03-tablet-light-768x1024.png"
+    - "docs/qa/GATELAB-3/screenshots/04-mobile-light-390x844.png"
+    - "docs/qa/GATELAB-3/ui-specialist-review.md"
+    - "docs/qa/GATELAB-3/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

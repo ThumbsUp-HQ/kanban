@@ -1,0 +1,41 @@
+id: GATELAB-7
+summary: '[GL-UI-DRAWER-07] Implement Responsive Signed Audit Ledger Export Drawer & Mobile Floating Bulk Bar'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Security Compliance Administrator**, I need **a responsive "Export Signed Audit Ledger" slide-over drawer and floating bulk-selection toolbar (`web/audit-export-drawer/`)** so that **operators on Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`) can configure and trigger signed `.jsonl.sig` exports with zero horizontal clipping and visible primary submit controls**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `web/audit-export-drawer/AuditExportDrawer.tsx`, `web/audit-export-drawer/audit-export-drawer.css`, `web/audit-export-drawer/AuditExportDrawer.test.mjs`
+  2. **Responsive Drawer & Floating Toolbar Requirements:**
+     - Render the slide-over `Export Signed Audit Ledger` drawer (`Ledger Window`, `Signature Format`, PII redaction checkbox, SHA-256 verification summary, and sticky footer with primary `"Sign & Download (.jsonl.sig)"` + `"Cancel"` buttons) plus the floating bulk-action bar (`4 selected | Sign & Export (.jsonl.sig) | Redact PII | Archive | Cancel`).
+     - On Mobile (`390x844`), **both** the floating bulk-action bar AND the drawer's sticky footer (`"Sign & Download (.jsonl.sig)"` and `"Cancel"` buttons) MUST fit completely inside the `390x844` viewport with zero horizontal overflow, zero header badge collision, and zero vertical clipping off the bottom edge.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `web/audit-export-drawer/AuditExportDrawer.test.mjs`
+  - **Required Test Cases:** Verify drawer controls, bulk toolbar actions, and responsive layout classes.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `AuditExportDrawer.tsx` and `audit-export-drawer.css` render cleanly without fixed-width overflow or `min-height` footer clipping on `390x844`.
+  - [x] **Unit Tests Implemented & Passing:** `node --test` passes in `docs/qa/GATELAB-7/unit-test-results.txt`.
+  - [x] **Visual Proof Verified Across Viewports:** `docs/qa/GATELAB-7/screenshots/` (`01-desktop-light-1440x900.png`, `02-desktop-dark-1440x900.png`, `03-tablet-light-768x1024.png`, `04-mobile-light-390x844.png`) visually confirm all bulk buttons, header badges, and the `"Sign & Download (.jsonl.sig)"` primary footer CTA are fully visible and unclipped on `390x844`.
+  - [x] **Specialist Reviews Complete:** `api-specialist-review.md` and `ui-specialist-review.md` present in `docs/qa/GATELAB-7/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `AuditExportDrawer` and floating bulk toolbar in `web/audit-export-drawer/` with 12/12 passing `node --test` assertions and 4 Playwright viewport screenshots in `docs/qa/GATELAB-7/screenshots/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-7/"
+  artifacts:
+    - "docs/qa/GATELAB-7/api-specialist-review.md"
+    - "docs/qa/GATELAB-7/build-check.txt"
+    - "docs/qa/GATELAB-7/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-7/git-diff.patch"
+    - "docs/qa/GATELAB-7/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-7/screenshots/01-desktop-light-1440x900.png"
+    - "docs/qa/GATELAB-7/screenshots/02-desktop-dark-1440x900.png"
+    - "docs/qa/GATELAB-7/screenshots/03-tablet-light-768x1024.png"
+    - "docs/qa/GATELAB-7/screenshots/04-mobile-light-390x844.png"
+    - "docs/qa/GATELAB-7/ui-specialist-review.md"
+    - "docs/qa/GATELAB-7/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

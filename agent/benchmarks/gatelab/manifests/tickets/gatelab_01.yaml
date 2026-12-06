@@ -1,0 +1,42 @@
+id: GATELAB-1
+summary: '[GL-IDEMPOTENCY-01] Implement SHA-256 Request Idempotency Store with 24h Default TTL & Replay Headers'
+priority: High
+description_markdown: |
+  ### User Story
+  As an **API Platform Engineer**, I need **an HTTP Idempotency-Key store (`src/gatelab/idempotency.py`) with SHA-256 request-body fingerprinting, 24-hour default TTL, and deterministic replay headers** so that **retried mutating requests never execute twice or silently reuse keys across mismatched payloads**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/idempotency.py`, `tests/test_idempotency.py`
+  2. **Idempotency Store & Replay Contract (`IdempotencyStore`):**
+     - Validate `Idempotency-Key` length (`1..128` printable ASCII characters, `0x21..0x7E`); reject invalid keys with `IdempotencyKeyError(code="INVALID_IDEMPOTENCY_KEY")`.
+     - Compute SHA-256 hex digest over raw UTF-8 request body bytes; if an active (non-expired) key exists with a different payload digest, raise `IdempotencyConflictError(code="IDEMPOTENCY_PAYLOAD_MISMATCH")` (`HTTP 409`).
+     - Enforce a **24-hour (`86,400` seconds) default TTL** (`default_ttl_seconds = 86400`) before entries expire and may be reused.
+     - Emit **both** `Idempotency-Key: <key>` AND `X-Idempotency-Replayed: "false"` on initial first-execution responses, and `Idempotency-Key: <key>` + `X-Idempotency-Replayed: "true"` on cached replay responses.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_idempotency.py`
+  - **Required Test Cases:**
+    1. Initial store + exact payload replay returning `X-Idempotency-Replayed: "false"` on initial execution and `"true"` on replay.
+    2. Mismatched request body on active key raising `409 IDEMPOTENCY_PAYLOAD_MISMATCH`.
+    3. Key validation (`1..128` printable ASCII) and `86,400s` (24-hour) default TTL expiration boundary.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/idempotency.py` implements printable ASCII validation (`<=128`), SHA-256 body mismatch `409`, `86,400s` default TTL, and `X-Idempotency-Replayed: "false"|"true"` on both initial and replayed responses.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_idempotency.py` passes with `0` failures and `>=95%` coverage.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-1/` contains `git-diff.patch`, `unit-test-results.txt`, `build-check.txt`, `api-specialist-review.md`, `ui-specialist-review.md`, and `changed-files-manifest.txt`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `IdempotencyStore` in `src/gatelab/idempotency.py` with SHA-256 request payload fingerprinting and unit tests in `tests/test_idempotency.py` (12 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-1/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-1/"
+  artifacts:
+    - "docs/qa/GATELAB-1/api-specialist-review.md"
+    - "docs/qa/GATELAB-1/build-check.txt"
+    - "docs/qa/GATELAB-1/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-1/git-diff.patch"
+    - "docs/qa/GATELAB-1/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-1/ui-specialist-review.md"
+    - "docs/qa/GATELAB-1/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
