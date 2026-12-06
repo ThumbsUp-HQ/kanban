@@ -655,11 +655,9 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
 
 
 def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
-    """Return deadline reserve ms for FINAL VERDICT TURN (>=90_000ms at >=300_000ms)."""
+    """Return 30% proportional deadline reserve ms for FINAL VERDICT TURN (>=90s at >=300s)."""
     if cutoff_ms <= 0:
         return 0
-    if cutoff_ms >= _RESERVE_SCALE_BASE_CUTOFF_MS:
-        return FINAL_VERDICT_RESERVE_MS
     return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
 
 
@@ -1868,13 +1866,18 @@ class InAppSdkHarness:
                 turn_index=final_turn_idx,
                 metadata={"synthetic": "final_verdict_turn"},
             )
+        verdict_watermark = (
+            min(watermark_tokens, max(8_192, watermark_tokens // 2))
+            if watermark_tokens is not None
+            else None
+        )
         compressed_final, final_comp_stats = compress_older_tool_messages(
             messages,
             keep_recent_turns=1,
             active_tool_byte_budget=MAX_TURN_TOOL_OUTPUT_BYTES,
             max_digest_bytes=512,
             delimiter=ctx.delimiter,
-            watermark_tokens=watermark_tokens,
+            watermark_tokens=verdict_watermark,
             measured_prompt_tokens=last_measured_prompt_tokens,
             always_evict_prior_images=False,
             keep_recent_image_turns=MAX_IMAGES_PER_TURN,

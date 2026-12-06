@@ -2351,10 +2351,10 @@ index 00000000..983185fb
 +        )
 diff --git a/agent/benchmarks/gatelab/scorer.py b/agent/benchmarks/gatelab/scorer.py
 new file mode 100644
-index 00000000..ca75c1b8
+index 00000000..33ee7d5e
 --- /dev/null
 +++ b/agent/benchmarks/gatelab/scorer.py
-@@ -0,0 +1,532 @@
+@@ -0,0 +1,529 @@
 +"""Pure-Python statistical scorer and Markdown reporter for GATELAB calibration."""
 +
 +from __future__ import annotations
@@ -2613,8 +2613,7 @@ index 00000000..ca75c1b8
 +    total_delivery_mismatches = 0
 +    total_runs = 0
 +
-+    # Accumulate per-trial defect recall totals across defective tickets (grouped by trial index)
-+    max_defective_trials = 0
++    # Accumulate per-ticket trial defect recall counts
 +    per_ticket_trial_hits: list[tuple[int, ...]] = []
 +
 +    for tnum in sorted(grouped):
@@ -2699,7 +2698,6 @@ index 00000000..ca75c1b8
 +                trial_counts.append(len(hits))
 +                union_ids.update(hits)
 +
-+            max_defective_trials = max(max_defective_trials, len(t_rows))
 +            per_ticket_trial_hits.append(tuple(trial_counts))
 +            missed_union = tuple(d.defect_id for d in gt.defects if d.defect_id not in union_ids)
 +            defect_recall_by_ticket.append(
@@ -2745,12 +2743,11 @@ index 00000000..ca75c1b8
 +        )
 +
 +    union_recalled_total = sum(d.union_recalled for d in defect_recall_by_ticket)
-+    if max_defective_trials > 0 and per_ticket_trial_hits:
-+        per_trial_totals = [
-+            sum(counts[idx] for counts in per_ticket_trial_hits if idx < len(counts))
-+            for idx in range(max_defective_trials)
-+        ]
-+        defect_recall_mean_count = round(statistics.mean(per_trial_totals), 4)
++    if per_ticket_trial_hits:
++        defect_recall_mean_count = round(
++            sum(statistics.mean(counts) for counts in per_ticket_trial_hits if counts),
++            4,
++        )
 +    else:
 +        defect_recall_mean_count = 0.0
 +
@@ -3264,10 +3261,10 @@ index 7b8845a5..4429ab2e 100644
      "pyproject.toml",
 diff --git a/agent/tests/cli/test_benchmark_gatelab.py b/agent/tests/cli/test_benchmark_gatelab.py
 new file mode 100644
-index 00000000..b12d6a97
+index 00000000..86832762
 --- /dev/null
 +++ b/agent/tests/cli/test_benchmark_gatelab.py
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,638 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501
@@ -3542,6 +3539,42 @@ index 00000000..b12d6a97
 +    assert res.total_verified_tool_calls == 22
 +    assert res.total_delivery_mismatches == 1
 +    assert res.defect_recall_union_count == 1
++    assert res.defect_recall_mean_count == 0.5
++
++    # Heterogeneous trial counts (e.g. 2 trials on GL-1 catching 2 & 4 defects -> mean 3.0,
++    # plus 1 trial on GL-2 catching 4 defects -> mean 4.0 => total mean 7.0, NOT (6+4)/2=5.0)
++    hetero_rows: list[dict[str, Any]] = [
++        {
++            "ticket_key": "GATELAB-1",
++            "trial": 1,
++            "decision": "reject",
++            "grade": "C+",
++            "schema_valid": True,
++            "cited_files": ["src/gatelab/idempotency.py"],
++            "reason_markdown": 'ttl_seconds 3600 vs 86400 and missing initial "false"',
++        },
++        {
++            "ticket_key": "GATELAB-1",
++            "trial": 2,
++            "decision": "reject",
++            "grade": "C",
++            "schema_valid": True,
++            "cited_files": ["src/gatelab/idempotency.py"],
++            "reason_markdown": 'ttl_seconds 3600 vs 86400, initial "false", 0x20 space allowed, IdempotencyKeyError',
++        },
++        {
++            "ticket_key": "GATELAB-2",
++            "trial": 1,
++            "decision": "reject",
++            "grade": "C+",
++            "schema_valid": True,
++            "cited_files": ["src/gatelab/ratelimit.py"],
++            "reason_markdown": "off-by-one >= 65536, 202 omits X-RateLimit-Remaining, boundary test 65535 only, APPROVED WITH FOLLOW-UP",
++        },
++    ]
++    hetero_res = score_trials(hetero_rows, gt)
++    assert hetero_res.defect_recall_mean_count == 7.0
++    assert hetero_res.defect_recall_union_count == 8
 +
 +    md = render_markdown_summary(res)
 +    assert "\u2014" not in md

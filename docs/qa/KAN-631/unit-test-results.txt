@@ -4,26 +4,15 @@ rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 18 items
+collecting ... collected 7 items
 
-agent/tests/cli/test_benchmark_gatelab.py::test_manifests_and_cassettes_integrity PASSED [  5%]
-agent/tests/cli/test_benchmark_gatelab.py::test_fixture_repo_synthetic_path_and_clone_modes PASSED [ 11%]
-agent/tests/cli/test_benchmark_gatelab.py::test_scorer_metrics_variance_and_markdown PASSED [ 16%]
-agent/tests/cli/test_benchmark_gatelab.py::test_parse_ticket_selection_and_load_summary_jsonl PASSED [ 22%]
-agent/tests/cli/test_benchmark_gatelab.py::test_runner_fixture_end_to_end_and_resume PASSED [ 27%]
-agent/tests/cli/test_benchmark_gatelab.py::test_runner_live_provider_error_row_capture PASSED [ 33%]
-agent/tests/cli/test_benchmark_gatelab.py::test_cli_benchmark_gatelab_subcommand_and_exit_codes PASSED [ 38%]
-agent/tests/cli/test_cli_skeleton.py::test_case_1_positive_text_report PASSED [ 44%]
-agent/tests/cli/test_cli_skeleton.py::test_case_2_positive_json_and_verbose_tools PASSED [ 50%]
-agent/tests/cli/test_cli_skeleton.py::test_case_3_policy_and_schema_violations PASSED [ 55%]
-agent/tests/cli/test_cli_skeleton.py::test_case_4_runtime_errors PASSED  [ 61%]
-agent/tests/cli/test_cli_skeleton.py::test_case_5_extensibility_and_boundaries PASSED [ 66%]
-agent/tests/cli/test_cli_skeleton.py::test_cli_report_formatting_and_mapping PASSED [ 72%]
-agent/tests/cli/test_cli_skeleton.py::test_cli_handler_unexpected_exception PASSED [ 77%]
-agent/tests/cli/test_cli_skeleton.py::test_validate_echo_non_fixture_provider_error PASSED [ 83%]
-agent/tests/cli/test_cli_skeleton.py::test_validate_echo_cassette_matcher_adaptation PASSED [ 88%]
-agent/tests/cli/test_cli_skeleton.py::test_validate_echo_structured_fault_handling PASSED [ 94%]
-agent/tests/cli/test_cli_skeleton.py::test_cli_handler_without_scrubber_kwarg PASSED [100%]
+agent/tests/cli/test_benchmark_gatelab.py::test_manifests_and_cassettes_integrity PASSED [ 14%]
+agent/tests/cli/test_benchmark_gatelab.py::test_fixture_repo_synthetic_path_and_clone_modes PASSED [ 28%]
+agent/tests/cli/test_benchmark_gatelab.py::test_scorer_metrics_variance_and_markdown PASSED [ 42%]
+agent/tests/cli/test_benchmark_gatelab.py::test_parse_ticket_selection_and_load_summary_jsonl PASSED [ 57%]
+agent/tests/cli/test_benchmark_gatelab.py::test_runner_fixture_end_to_end_and_resume PASSED [ 71%]
+agent/tests/cli/test_benchmark_gatelab.py::test_runner_live_provider_error_row_capture PASSED [ 85%]
+agent/tests/cli/test_benchmark_gatelab.py::test_cli_benchmark_gatelab_subcommand_and_exit_codes PASSED [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
@@ -33,12 +22,12 @@ Name                                       Stmts   Miss Branch BrPart  Cover   M
 agent/benchmarks/gatelab/__init__.py           4      0      0      0   100%
 agent/benchmarks/gatelab/fixture_repo.py     141      1     50      5    97%   132, 134->133, 145->150, 147->146, 155->152
 agent/benchmarks/gatelab/runner.py           153      0     42      0   100%
-agent/benchmarks/gatelab/scorer.py           267      2     54      5    98%   207->209, 283->286, 323, 363->366, 398
+agent/benchmarks/gatelab/scorer.py           264      1     54      4    98%   207->209, 282->285, 361->364, 395
 agent/cli_commands/benchmark_gatelab.py       75      0      6      0   100%
 --------------------------------------------------------------------------------------
-TOTAL                                        640      3    152     10    98%
-============================= 18 passed in 15.31s ==============================
-=== Hermetic CLI Smoke (trials=2, synthetic repo, verify-tool-delivery) ===
+TOTAL                                        637      2    152      9    99%
+============================== 7 passed in 11.39s ==============================
+
 👍 === 1. RENDERED CONTEXT ===
 👍 # GATELAB Calibration Scorecard
 
@@ -89,7 +78,7 @@ TOTAL                                        640      3    152     10    98%
 👍 Calls: 0; Tools: (none)
 👍
 👍 === 3. LATENCY & TOKENS ===
-👍 TTFT: N/A | Total: 868.4ms | Tokens: 36000 in, 5400 out
+👍 TTFT: N/A | Total: 874.8ms | Tokens: 36000 in, 5400 out
 👍
 👍 === 4. SCHEMA & POLICY STATUS ===
 👍 Valid: true (valid: true) | Status: passed

@@ -256,8 +256,7 @@ def score_trials(  # noqa: C901, PLR0912, PLR0915
     total_delivery_mismatches = 0
     total_runs = 0
 
-    # Accumulate per-trial defect recall totals across defective tickets (grouped by trial index)
-    max_defective_trials = 0
+    # Accumulate per-ticket trial defect recall counts
     per_ticket_trial_hits: list[tuple[int, ...]] = []
 
     for tnum in sorted(grouped):
@@ -342,7 +341,6 @@ def score_trials(  # noqa: C901, PLR0912, PLR0915
                 trial_counts.append(len(hits))
                 union_ids.update(hits)
 
-            max_defective_trials = max(max_defective_trials, len(t_rows))
             per_ticket_trial_hits.append(tuple(trial_counts))
             missed_union = tuple(d.defect_id for d in gt.defects if d.defect_id not in union_ids)
             defect_recall_by_ticket.append(
@@ -388,12 +386,11 @@ def score_trials(  # noqa: C901, PLR0912, PLR0915
         )
 
     union_recalled_total = sum(d.union_recalled for d in defect_recall_by_ticket)
-    if max_defective_trials > 0 and per_ticket_trial_hits:
-        per_trial_totals = [
-            sum(counts[idx] for counts in per_ticket_trial_hits if idx < len(counts))
-            for idx in range(max_defective_trials)
-        ]
-        defect_recall_mean_count = round(statistics.mean(per_trial_totals), 4)
+    if per_ticket_trial_hits:
+        defect_recall_mean_count = round(
+            sum(statistics.mean(counts) for counts in per_ticket_trial_hits if counts),
+            4,
+        )
     else:
         defect_recall_mean_count = 0.0
 

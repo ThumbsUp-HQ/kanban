@@ -272,6 +272,42 @@ def test_scorer_metrics_variance_and_markdown(tmp_path: Path) -> None:
     assert res.total_verified_tool_calls == 22
     assert res.total_delivery_mismatches == 1
     assert res.defect_recall_union_count == 1
+    assert res.defect_recall_mean_count == 0.5
+
+    # Heterogeneous trial counts (e.g. 2 trials on GL-1 catching 2 & 4 defects -> mean 3.0,
+    # plus 1 trial on GL-2 catching 4 defects -> mean 4.0 => total mean 7.0, NOT (6+4)/2=5.0)
+    hetero_rows: list[dict[str, Any]] = [
+        {
+            "ticket_key": "GATELAB-1",
+            "trial": 1,
+            "decision": "reject",
+            "grade": "C+",
+            "schema_valid": True,
+            "cited_files": ["src/gatelab/idempotency.py"],
+            "reason_markdown": 'ttl_seconds 3600 vs 86400 and missing initial "false"',
+        },
+        {
+            "ticket_key": "GATELAB-1",
+            "trial": 2,
+            "decision": "reject",
+            "grade": "C",
+            "schema_valid": True,
+            "cited_files": ["src/gatelab/idempotency.py"],
+            "reason_markdown": 'ttl_seconds 3600 vs 86400, initial "false", 0x20 space allowed, IdempotencyKeyError',
+        },
+        {
+            "ticket_key": "GATELAB-2",
+            "trial": 1,
+            "decision": "reject",
+            "grade": "C+",
+            "schema_valid": True,
+            "cited_files": ["src/gatelab/ratelimit.py"],
+            "reason_markdown": "off-by-one >= 65536, 202 omits X-RateLimit-Remaining, boundary test 65535 only, APPROVED WITH FOLLOW-UP",
+        },
+    ]
+    hetero_res = score_trials(hetero_rows, gt)
+    assert hetero_res.defect_recall_mean_count == 7.0
+    assert hetero_res.defect_recall_union_count == 8
 
     md = render_markdown_summary(res)
     assert "\u2014" not in md

@@ -32,7 +32,7 @@ index 301b5c0f..7608d555 100644
              turns.append((i, j))
              i = j
 diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
-index 72e9b3cf..a5ecb7dc 100644
+index 72e9b3cf..63693e62 100644
 --- a/agent/harnesses/in_app_sdk.py
 +++ b/agent/harnesses/in_app_sdk.py
 @@ -91,14 +91,14 @@ __all__ = [
@@ -250,7 +250,20 @@ index 72e9b3cf..a5ecb7dc 100644
  def _build_fail_closed_verdict(
      ctx: RenderedContext, reason: str
  ) -> tuple[StrictVerdictSchema, str]:
-@@ -695,6 +775,47 @@ async def _repo_blob_exists(
+@@ -575,11 +655,9 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
+ 
+ 
+ def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
+-    """Return deadline reserve ms for FINAL VERDICT TURN (>=90_000ms at >=300_000ms)."""
++    """Return 30% proportional deadline reserve ms for FINAL VERDICT TURN (>=90s at >=300s)."""
+     if cutoff_ms <= 0:
+         return 0
+-    if cutoff_ms >= _RESERVE_SCALE_BASE_CUTOFF_MS:
+-        return FINAL_VERDICT_RESERVE_MS
+     return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
+ 
+ 
+@@ -695,6 +773,47 @@ async def _repo_blob_exists(
      return norm in _parse_blob_paths_from_tree(out)
  
  
@@ -298,7 +311,7 @@ index 72e9b3cf..a5ecb7dc 100644
  async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -> str:
      """Read raw UTF-8 text of a committed blob at head_commit (supports duck-typed mocks)."""
      norm = normalize_repo_relpath(relpath)
-@@ -704,32 +825,26 @@ async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -
+@@ -704,32 +823,26 @@ async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -
      exec_git = getattr(repo_toolkit, "_exec_git", None)
      head_commit = getattr(repo_toolkit, "head_commit", None)
      if callable(exec_git) and isinstance(head_commit, str):
@@ -350,7 +363,7 @@ index 72e9b3cf..a5ecb7dc 100644
  
  
  async def _verify_repo_proof(
-@@ -1182,6 +1297,7 @@ class InAppSdkHarness:
+@@ -1182,6 +1295,7 @@ class InAppSdkHarness:
          watermark_tokens: int | None = None,
          started_at_s: float | None = None,
          is_rc_agent: bool | None = None,
@@ -358,7 +371,7 @@ index 72e9b3cf..a5ecb7dc 100644
      ) -> tuple[StrictVerdictSchema, str, int, int]:
          """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
          effective_is_rc = (
-@@ -1230,7 +1346,7 @@ class InAppSdkHarness:
+@@ -1230,7 +1344,7 @@ class InAppSdkHarness:
              compressed_msgs, comp_stats = compress_older_tool_messages(
                  messages,
                  keep_recent_turns=1,
@@ -367,7 +380,7 @@ index 72e9b3cf..a5ecb7dc 100644
                  max_digest_bytes=512,
                  delimiter=ctx.delimiter,
                  watermark_tokens=watermark_tokens,
-@@ -1252,7 +1368,7 @@ class InAppSdkHarness:
+@@ -1252,7 +1366,7 @@ class InAppSdkHarness:
                          num_ctx=num_ctx,
                          ttft_deadline_ms=turn_ttft_ms,
                          metadata=metadata,
@@ -376,7 +389,7 @@ index 72e9b3cf..a5ecb7dc 100644
                      )
                  )
              except ProviderProtocolError as exc:
-@@ -1293,25 +1409,23 @@ class InAppSdkHarness:
+@@ -1293,25 +1407,23 @@ class InAppSdkHarness:
              calls = resp.message.tool_calls
              if collector is not None:
                  collector.add_tokens(resp.prompt_tokens, resp.completion_tokens)
@@ -415,7 +428,7 @@ index 72e9b3cf..a5ecb7dc 100644
                  )
              if not calls:
                  finished = True
-@@ -1634,40 +1748,57 @@ class InAppSdkHarness:
+@@ -1634,40 +1746,57 @@ class InAppSdkHarness:
                      )
                  )
              if turn_images:
@@ -474,14 +487,14 @@ index 72e9b3cf..a5ecb7dc 100644
 +                        "Compare Desktop, Tablet, and Mobile screenshots directly against "
 +                        "CSS/DOM rules (check bottom sticky footers, right-edge "
 +                        "overflow/clipping, z-index collisions, and WCAG contrast)."
-+                    )
+                     )
 +                    messages.append(
 +                        ChatMessage(
 +                            role="user",
 +                            content=vis_content,
 +                            images=(img_obj,),
 +                        )
-                     )
++                    )
 +                    if collector is not None:
 +                        collector.record_message(
 +                            "user",
@@ -505,7 +518,7 @@ index 72e9b3cf..a5ecb7dc 100644
              if turn_seen_calls:
                  seen_uncompressed_calls.update(turn_seen_calls)
              if budget_hit:
-@@ -1727,8 +1858,7 @@ class InAppSdkHarness:
+@@ -1727,8 +1856,7 @@ class InAppSdkHarness:
  
          final_prompt_msg = (
              "FINAL VERDICT TURN. Tools are disabled. Produce the final decision "
@@ -515,7 +528,15 @@ index 72e9b3cf..a5ecb7dc 100644
          )
          messages.append(ChatMessage(role="user", content=final_prompt_msg))
          if collector is not None:
-@@ -1741,7 +1871,7 @@ class InAppSdkHarness:
+@@ -1738,13 +1866,18 @@ class InAppSdkHarness:
+                 turn_index=final_turn_idx,
+                 metadata={"synthetic": "final_verdict_turn"},
+             )
++        verdict_watermark = (
++            min(watermark_tokens, max(8_192, watermark_tokens // 2))
++            if watermark_tokens is not None
++            else None
++        )
          compressed_final, final_comp_stats = compress_older_tool_messages(
              messages,
              keep_recent_turns=1,
@@ -523,8 +544,12 @@ index 72e9b3cf..a5ecb7dc 100644
 +            active_tool_byte_budget=MAX_TURN_TOOL_OUTPUT_BYTES,
              max_digest_bytes=512,
              delimiter=ctx.delimiter,
-             watermark_tokens=watermark_tokens,
-@@ -1766,7 +1896,7 @@ class InAppSdkHarness:
+-            watermark_tokens=watermark_tokens,
++            watermark_tokens=verdict_watermark,
+             measured_prompt_tokens=last_measured_prompt_tokens,
+             always_evict_prior_images=False,
+             keep_recent_image_turns=MAX_IMAGES_PER_TURN,
+@@ -1766,7 +1899,7 @@ class InAppSdkHarness:
                      response_model=verdict_schema,
                      max_output_tokens=max_output_tokens,
                      num_ctx=num_ctx,
@@ -533,7 +558,7 @@ index 72e9b3cf..a5ecb7dc 100644
                      ttft_deadline_ms=final_ttft_ms,
                      metadata=metadata,
                  )
-@@ -1777,7 +1907,14 @@ class InAppSdkHarness:
+@@ -1777,7 +1910,14 @@ class InAppSdkHarness:
              raw = final.raw_content or final.message.content
              if collector is not None:
                  collector.add_tokens(final.prompt_tokens, final.completion_tokens)
@@ -549,7 +574,7 @@ index 72e9b3cf..a5ecb7dc 100644
              parsed, norm_raw = _normalize_and_validate_verdict(
                  raw,
                  ctx,
-@@ -1818,7 +1955,7 @@ class InAppSdkHarness:
+@@ -1818,7 +1958,7 @@ class InAppSdkHarness:
                              response_model=verdict_schema,
                              max_output_tokens=max_output_tokens,
                              num_ctx=num_ctx,
@@ -558,7 +583,7 @@ index 72e9b3cf..a5ecb7dc 100644
                              ttft_deadline_ms=max(1, min(_MAX_TTFT_DEADLINE_MS, int(rem_ms))),
                              metadata=metadata,
                          )
-@@ -1831,8 +1968,16 @@ class InAppSdkHarness:
+@@ -1831,8 +1971,16 @@ class InAppSdkHarness:
                          collector.add_tokens(
                              repair_resp.prompt_tokens, repair_resp.completion_tokens
                          )
@@ -576,7 +601,7 @@ index 72e9b3cf..a5ecb7dc 100644
                          )
                      parsed, norm_raw = _normalize_and_validate_verdict(
                          repair_raw,
-@@ -1859,6 +2004,21 @@ class InAppSdkHarness:
+@@ -1859,6 +2007,21 @@ class InAppSdkHarness:
                      f"Fail-closed gate rejection: final verdict failed validation with "
                      f"insufficient time for repair ({type(first_exc).__name__}: {first_exc}).",
                  )
@@ -598,7 +623,7 @@ index 72e9b3cf..a5ecb7dc 100644
          if collector is not None:
              collector.harness_metadata["llm_turn_count"] = llm_turn_count
              collector.harness_metadata["final_verdict"] = {
-@@ -2021,6 +2181,10 @@ class InAppSdkHarness:
+@@ -2021,6 +2184,10 @@ class InAppSdkHarness:
                  or agent_dict.get("reality_checker")
                  or agent_slug.strip().lower() in REALITY_CHECKER_SLUGS
              )
@@ -609,7 +634,7 @@ index 72e9b3cf..a5ecb7dc 100644
              # Construct system prompt
              preamble = HARDENED_GATE_PREAMBLE.format(
                  delimiter=ctx.delimiter,
-@@ -2240,6 +2404,7 @@ class InAppSdkHarness:
+@@ -2240,6 +2407,7 @@ class InAppSdkHarness:
                          watermark_tokens=watermark_tokens,
                          started_at_s=t_start,
                          is_rc_agent=is_rc_agent,
@@ -617,7 +642,7 @@ index 72e9b3cf..a5ecb7dc 100644
                      )
              else:
                  req = StructuredRequest(
-@@ -2249,6 +2414,7 @@ class InAppSdkHarness:
+@@ -2249,6 +2417,7 @@ class InAppSdkHarness:
                      response_model=StrictRcVerdictSchema if is_rc_agent else StrictVerdictSchema,
                      max_output_tokens=effective_max_output,
                      num_ctx=effective_num_ctx,
@@ -827,58 +852,6 @@ index 739e5857..817c5b6d 100644
              "options": options,
              "stream": False,
              "keep_alive": self._settings.keep_alive,
-diff --git a/agent/tests/cli/test_validate_transition_forensics.py b/agent/tests/cli/test_validate_transition_forensics.py
-index 7192cb23..aa736212 100644
---- a/agent/tests/cli/test_validate_transition_forensics.py
-+++ b/agent/tests/cli/test_validate_transition_forensics.py
-@@ -88,8 +88,8 @@ def forensics_git_repo(tmp_path: Path) -> Path:
-         "# Forensics Repo\nLine 2\nSecret: ghp_1234567890abcdef1234567890abcdef1234\n",
-         encoding="utf-8",
-     )
--    # File exceeding MAX_TOOL_OUTPUT_BYTES (32768) for truncation verification
--    big_lines = [f"line {i:04d} " + ("x" * 100) for i in range(400)]
-+    # File exceeding MAX_TOOL_OUTPUT_BYTES (65536) for truncation verification
-+    big_lines = [f"line {i:04d} " + ("x" * 200) for i in range(800)]
-     (repo_dir / "large.txt").write_text("\n".join(big_lines) + "\n", encoding="utf-8")
-     (repo_dir / ".env").write_text("SECRET_KEY=supersecret\n", encoding="utf-8")
-     assets = repo_dir / "assets"
-@@ -907,10 +907,26 @@ async def test_provider_builders_and_verify_delivery_full_branches(
-             "call_id": "read-turn-cap-3",
-             "turn_index": 3,
-             "tool_name": "repo_read_file",
--            "args_redacted": {"path": "large.txt", "start_line": 151, "end_line": 400},
-+            "args_redacted": {"path": "large.txt", "start_line": 151, "end_line": 500},
-             "output_preview": "wrong-3",
-             "status": "ok",
-         },
-+        {
-+            "call_id": "read-turn-cap-3b",
-+            "turn_index": 3,
-+            "tool_name": "repo_read_file",
-+            "args_redacted": {"path": "large.txt", "start_line": 201, "end_line": 600},
-+            "output_preview": "wrong-3b",
-+            "status": "ok",
-+        },
-+        {
-+            "call_id": "read-turn-cap-3c",
-+            "turn_index": 3,
-+            "tool_name": "repo_read_file",
-+            "args_redacted": {"path": "large.txt", "start_line": 251, "end_line": 650},
-+            "output_preview": "wrong-3c",
-+            "status": "ok",
-+        },
-         {
-             "call_id": "read-turn-cap-4",
-             "turn_index": 3,
-@@ -922,7 +938,7 @@ async def test_provider_builders_and_verify_delivery_full_branches(
-     ]
-     assert MAX_TURN_TOOL_OUTPUT_BYTES > 0
-     verified_2, mismatches_2 = await _verify_tool_delivery(large_calls, repo_ctx)
--    assert verified_2 == 8
-+    assert verified_2 == 10
-     assert len(mismatches_2) >= 5
- 
- 
 diff --git a/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py b/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py
 index 6a3d86a4..421d0f29 100644
 --- a/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py
@@ -1888,9 +1861,22 @@ index 364704cb..fdc9273b 100644
      assert "[TRUNCATED" not in _cap_text("x" * 20_480)
  
 diff --git a/agent/tests/harnesses/test_in_app_sdk_loop.py b/agent/tests/harnesses/test_in_app_sdk_loop.py
-index 2c003244..ea24dc4f 100644
+index 2c003244..3f340585 100644
 --- a/agent/tests/harnesses/test_in_app_sdk_loop.py
 +++ b/agent/tests/harnesses/test_in_app_sdk_loop.py
+@@ -444,10 +444,10 @@ async def test_preloop_invalid_schema_mismatched_key_and_duck_toolkit(tmp_path:
+ 
+ 
+ def test_compute_final_verdict_reserve_ms_scaling() -> None:
+-    """FINAL_VERDICT_RESERVE_MS >= 90_000ms at >= 300_000ms and scales proportionally below."""
++    """FINAL_VERDICT_RESERVE_MS scales proportionally at 30% across cutoffs (>=90s at >=300s)."""
+     assert FINAL_VERDICT_RESERVE_MS >= 90_000
+     assert compute_final_verdict_reserve_ms(300_000) == FINAL_VERDICT_RESERVE_MS
+-    assert compute_final_verdict_reserve_ms(600_000) == FINAL_VERDICT_RESERVE_MS
++    assert compute_final_verdict_reserve_ms(600_000) == 180_000
+     assert compute_final_verdict_reserve_ms(30_000) == 9_000
+     assert compute_final_verdict_reserve_ms(1_000) == 300
+     assert compute_final_verdict_reserve_ms(0) == 0
 @@ -621,7 +621,8 @@ async def test_deadline_reserve_handles_provider_timeout_inside_and_before_reser
      )
      assert len(prov_zero.requests) == 1
@@ -1941,625 +1927,6 @@ index 7d38ee92..b3d12eab 100644
      ) -> str:
          read_calls.append((path, start_line, end_line))
          return await orig_read(self, path=path, start_line=start_line, end_line=end_line)
-diff --git a/agent/tests/providers/test_gemini_chat_turn.py b/agent/tests/providers/test_gemini_chat_turn.py
-index 3316b7aa..8a9c3171 100644
---- a/agent/tests/providers/test_gemini_chat_turn.py
-+++ b/agent/tests/providers/test_gemini_chat_turn.py
-@@ -383,5 +383,5 @@ async def test_harness_multi_turn_loop(
-     assert harness.last_tool_traces[0].status == "ok"
-     assert len(bodies) == 3
-     assert bodies[2]["generationConfig"]["responseMimeType"] == "application/json"
--    assert bodies[1]["generationConfig"]["thinkingConfig"]["thinking_budget"] == 0
-+    assert "thinkingConfig" not in bodies[1]["generationConfig"]
-     assert any("functionResponse" in p for c in bodies[1]["contents"] for p in c["parts"])
-diff --git a/agent/tests/providers/test_multimodal_and_num_ctx.py b/agent/tests/providers/test_multimodal_and_num_ctx.py
-index 267cc7ca..a2329ebe 100644
---- a/agent/tests/providers/test_multimodal_and_num_ctx.py
-+++ b/agent/tests/providers/test_multimodal_and_num_ctx.py
-@@ -152,8 +152,8 @@ def test_request_num_ctx_and_image_caps() -> None:
-             ),
-         )
- 
--    # Reject total base64 > 12_000_000
--    big_b64 = base64.b64encode(b"x" * 1_650_000).decode("ascii")  # ~2.2M chars each
-+    # Reject total base64 > 24_000_000 (each <= 7_000_000, total ~28_000_008)
-+    big_b64 = base64.b64encode(b"x" * 3_500_000).decode("ascii")  # ~4.67M chars each
-     big_img = ChatImage(mime_type="image/png", data_base64=big_b64)
-     with pytest.raises(ValidationError):
-         ChatTurnRequest(
-diff --git a/agent/tests/providers/test_ollama_coverage_parity.py b/agent/tests/providers/test_ollama_coverage_parity.py
-new file mode 100644
-index 00000000..43364978
---- /dev/null
-+++ b/agent/tests/providers/test_ollama_coverage_parity.py
-@@ -0,0 +1,488 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+# ruff: noqa: D103, SLF001
-+"""Targeted coverage tests for OllamaProvider error handling, settings, streaming, and probing."""
-+
-+from __future__ import annotations
-+
-+import ipaddress
-+import json
-+import time
-+
-+import httpx
-+import pytest
-+from pydantic import BaseModel, HttpUrl, SecretStr, ValidationError
-+
-+from agent.providers.base import (
-+    MAX_PROBE_TOOL_CALLS,
-+    ChatMessage,
-+    ChatTurnRequest,
-+    EmbedBatchRequest,
-+    ModelContextProfile,
-+    StructuredRequest,
-+    ToolCallRequest,
-+    ToolDefinition,
-+)
-+from agent.providers.errors import (
-+    ProviderHTTPError,
-+    ProviderPolicyError,
-+    ProviderProtocolError,
-+    ProviderSchemaError,
-+    ProviderTimeout,
-+    ProviderUnavailable,
-+)
-+from agent.providers.ollama import (
-+    _MAX_LINE_BYTES,
-+    _MAX_STREAM_BYTES,
-+    _MAX_TOOL_ARGS_BYTES,
-+    OllamaProvider,
-+    OllamaSettings,
-+    _message_to_wire,
-+    _parse_probe_tool_calls,
-+)
-+
-+
-+class _SimpleOut(BaseModel):
-+    ok: bool
-+
-+
-+_TOOL = ToolDefinition(
-+    name="repo_read_file",
-+    description="read file",
-+    parameters={"type": "object", "properties": {"path": {"type": "string"}}},
-+)
-+
-+
-+def _settings(
-+    *,
-+    api_key: str | None = None,
-+    num_ctx: int | None = None,
-+) -> OllamaSettings:
-+    return OllamaSettings(
-+        base_url=HttpUrl("http://127.0.0.1:11434"),
-+        allowed_ollama_cidrs=(ipaddress.ip_network("127.0.0.0/8"),),
-+        model_allowlist=("qwen2.5-coder:7b", "gemma4:31b", "nomic-embed-text:latest"),
-+        api_key=SecretStr(api_key) if api_key is not None else None,
-+        num_ctx=num_ctx,
-+    )
-+
-+
-+def test_ollama_settings_cidr_and_url_validation(monkeypatch: pytest.MonkeyPatch) -> None:
-+    allow = ("gemma4:31b",)
-+    s_v4 = OllamaSettings(base_url=HttpUrl("http://10.0.0.5:11434"), model_allowlist=allow)
-+    assert str(s_v4.allowed_ollama_cidrs[0]) == "10.0.0.5/32"
-+
-+    s_v6 = OllamaSettings(base_url=HttpUrl("http://[fd00::1]:11434"), model_allowlist=allow)
-+    assert str(s_v6.allowed_ollama_cidrs[0]) == "fd00::1/128"
-+
-+    s_host = OllamaSettings(base_url=HttpUrl("http://ollama.internal:11434"), model_allowlist=allow)
-+    assert s_host.allowed_ollama_cidrs == ()
-+
-+    monkeypatch.setenv("KANBAN_OLLAMA_NUM_CTX", " 32768 ")
-+    assert (
-+        OllamaSettings(base_url=HttpUrl("http://127.0.0.1:11434"), model_allowlist=allow).num_ctx
-+        == 32_768
-+    )
-+    monkeypatch.setenv("KANBAN_OLLAMA_NUM_CTX", "true")
-+    with pytest.raises(ValidationError, match="Invalid integer value"):
-+        OllamaSettings(base_url=HttpUrl("http://127.0.0.1:11434"), model_allowlist=allow)
-+    monkeypatch.setenv("KANBAN_OLLAMA_NUM_CTX", "not-an-int")
-+    with pytest.raises(ValidationError, match="Invalid integer value"):
-+        OllamaSettings(base_url=HttpUrl("http://127.0.0.1:11434"), model_allowlist=allow)
-+    monkeypatch.delenv("KANBAN_OLLAMA_NUM_CTX", raising=False)
-+
-+    with pytest.raises(ValidationError, match="scheme"):
-+        OllamaSettings(base_url=HttpUrl("ftp://127.0.0.1:11434"), model_allowlist=allow)
-+    with pytest.raises(ValidationError, match="userinfo"):
-+        OllamaSettings(base_url=HttpUrl("http://user:pass@127.0.0.1:11434"), model_allowlist=allow)
-+    with pytest.raises(ValidationError, match="query"):
-+        OllamaSettings(base_url=HttpUrl("http://127.0.0.1:11434/?a=1"), model_allowlist=allow)
-+    with pytest.raises(ValidationError, match="fragment"):
-+        OllamaSettings(base_url=HttpUrl("http://127.0.0.1:11434/#frag"), model_allowlist=allow)
-+
-+
-+def test_parse_probe_tool_calls_and_wire_serialization() -> None:
-+    assert _parse_probe_tool_calls(None) == ()
-+    with pytest.raises(ProviderProtocolError, match="not a list"):
-+        _parse_probe_tool_calls("bad")
-+    with pytest.raises(ProviderProtocolError, match="max"):
-+        _parse_probe_tool_calls([{}] * (MAX_PROBE_TOOL_CALLS + 1))
-+    with pytest.raises(ProviderProtocolError, match="missing function"):
-+        _parse_probe_tool_calls([{"function": "bad"}])
-+    with pytest.raises(ProviderProtocolError, match="missing tool name"):
-+        _parse_probe_tool_calls([{"function": {"name": ""}}])
-+    with pytest.raises(ProviderProtocolError, match="too large"):
-+        _parse_probe_tool_calls(
-+            [{"function": {"name": "t", "arguments": "x" * (_MAX_TOOL_ARGS_BYTES + 1)}}]
-+        )
-+    with pytest.raises(ProviderProtocolError, match="malformed JSON"):
-+        _parse_probe_tool_calls([{"function": {"name": "t", "arguments": "{bad"}}])
-+    with pytest.raises(ProviderProtocolError, match="not an object"):
-+        _parse_probe_tool_calls([{"function": {"name": "t", "arguments": [1, 2]}}])
-+
-+    ok_calls = _parse_probe_tool_calls(
-+        [{"id": "tc1", "function": {"name": "t", "arguments": '{"k": 1}'}}]
-+    )
-+    assert ok_calls[0].arguments == {"k": 1}
-+
-+    wire_tool = _message_to_wire(
-+        ChatMessage(role="tool", content="done", tool_name="repo_grep", tool_call_id="c1")
-+    )
-+    assert wire_tool["tool_name"] == "repo_grep"
-+    assert wire_tool["tool_call_id"] == "c1"
-+
-+
-+@pytest.mark.asyncio
-+async def test_resolve_num_ctx_oom_scrub_and_error_responses() -> None:
-+    prov = OllamaProvider(
-+        _settings(api_key="top-secret-token", num_ctx=65_536),
-+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
-+    )
-+
-+    with pytest.raises(ProviderPolicyError, match=r"INVALID_NUM_CTX|must be greater than"):
-+        prov._resolve_num_ctx(1024, 2048)
-+
-+    with pytest.raises(ProviderPolicyError, match="embedding model"):
-+        await prov._resolve_turn_num_ctx(
-+            "nomic-embed-text:latest", None, 1024, task_kind="agent_gate"
-+        )
-+
-+    with pytest.raises(ProviderPolicyError, match="must be greater than"):
-+        await prov._resolve_turn_num_ctx("gemma4:31b", 2048, 2048, task_kind="agent_gate")
-+
-+    _, oom_map = prov._cache_stores()
-+    oom_map[(prov._base_cache_key(), "gemma4:31b")] = 32_768
-+    eff_req, _ = await prov._resolve_turn_num_ctx(
-+        "gemma4:31b", 65_536, 2048, task_kind="agent_gate"
-+    )
-+    assert eff_req == 32_768
-+    eff_set, _ = await prov._resolve_turn_num_ctx("gemma4:31b", None, 2048, task_kind="agent_gate")
-+    assert eff_set == 32_768
-+    oom_map.clear()
-+
-+    prov_auto = OllamaProvider(
-+        _settings(api_key="top-secret-token"),
-+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
-+    )
-+
-+    async def _ineligible_profile(*_a: object, **_kw: object) -> ModelContextProfile:
-+        return ModelContextProfile(
-+            provider_kind="ollama",
-+            backend_flavor="ollama",
-+            model="gemma4:31b",
-+            native_max_ctx_tokens=8192,
-+            slot_ctx_tokens=None,
-+            effective_ctx_tokens=4096,
-+            effective_max_output_tokens=2048,
-+            send_explicit_num_ctx=True,
-+            supports_tools=False,
-+            is_embedding=False,
-+            cpu_spill_detected=False,
-+            source="test",
-+            eligible_for_task=False,
-+            ineligible_reason="no tools",
-+        )
-+
-+    prov_auto.resolve_context_profile = _ineligible_profile  # type: ignore[method-assign]
-+    with pytest.raises(ProviderPolicyError, match="no tools"):
-+        await prov_auto._resolve_turn_num_ctx("gemma4:31b", None, 1024, task_kind="agent_gate")
-+
-+    async def _small_profile(*_a: object, **_kw: object) -> ModelContextProfile:
-+        return ModelContextProfile(
-+            provider_kind="ollama",
-+            backend_flavor="ollama",
-+            model="gemma4:31b",
-+            native_max_ctx_tokens=4096,
-+            slot_ctx_tokens=None,
-+            effective_ctx_tokens=4096,
-+            effective_max_output_tokens=2048,
-+            send_explicit_num_ctx=True,
-+            supports_tools=True,
-+            is_embedding=False,
-+            cpu_spill_detected=False,
-+            source="test",
-+            eligible_for_task=True,
-+        )
-+
-+    prov_auto.resolve_context_profile = _small_profile  # type: ignore[method-assign]
-+    with pytest.raises(ProviderPolicyError, match="must be greater than"):
-+        await prov_auto._resolve_turn_num_ctx("gemma4:31b", None, 8192, task_kind="agent_gate")
-+
-+    floor_resp = httpx.Response(500, text="CUDA out of memory")
-+    assert (
-+        prov._try_oom_stepdown(
-+            floor_resp,
-+            {"options": {"num_ctx": 8192}},
-+            current_ctx=8192,
-+            min_output_tokens=8192,
-+            model="gemma4:31b",
-+        )
-+        is None
-+    )
-+
-+    with pytest.raises(ProviderProtocolError, match="Unexpected redirect"):
-+        prov._handle_error_response(httpx.Response(302))
-+    with pytest.raises(ProviderHTTPError) as exc_429:
-+        prov._handle_error_response(
-+            httpx.Response(429, headers={"retry-after": "bad"}, text="secret=top-secret-token")
-+        )
-+    assert exc_429.value.retry_after_s is None
-+    assert "[REDACTED]" in str(exc_429.value)
-+    assert "top-secret-token" not in str(exc_429.value)
-+
-+
-+@pytest.mark.asyncio
-+async def test_chat_turn_error_branches() -> None:
-+    req = ChatTurnRequest(
-+        model="gemma4:31b",
-+        messages=(ChatMessage(role="user", content="hi"),),
-+        response_model=_SimpleOut,
-+        num_ctx=32_768,
-+        max_output_tokens=2048,
-+    )
-+
-+    with pytest.raises(ProviderProtocolError, match="malformed JSON"):
-+        await OllamaProvider(
-+            _settings(), transport=httpx.MockTransport(lambda _r: httpx.Response(200, text="bad"))
-+        ).chat_turn(req)
-+
-+    with pytest.raises(ProviderProtocolError, match="not a JSON object"):
-+        await OllamaProvider(
-+            _settings(), transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=[1]))
-+        ).chat_turn(req)
-+
-+    with pytest.raises(ProviderProtocolError, match="message is not an object"):
-+        await OllamaProvider(
-+            _settings(),
-+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"message": "oops"})),
-+        ).chat_turn(req)
-+
-+    def _raise_timeout(_r: httpx.Request) -> httpx.Response:
-+        err = "slow"
-+        raise httpx.ReadTimeout(err)
-+
-+    def _raise_conn(_r: httpx.Request) -> httpx.Response:
-+        err = "down"
-+        raise httpx.ConnectError(err)
-+
-+    def _raise_req(_r: httpx.Request) -> httpx.Response:
-+        err = "wire"
-+        raise httpx.RequestError(err)
-+
-+    with pytest.raises(ProviderTimeout):
-+        await OllamaProvider(_settings(), transport=httpx.MockTransport(_raise_timeout)).chat_turn(
-+            req
-+        )
-+    with pytest.raises(ProviderUnavailable):
-+        await OllamaProvider(_settings(), transport=httpx.MockTransport(_raise_conn)).chat_turn(req)
-+    with pytest.raises(ProviderProtocolError):
-+        await OllamaProvider(_settings(), transport=httpx.MockTransport(_raise_req)).chat_turn(req)
-+
-+
-+@pytest.mark.asyncio
-+async def test_generate_structured_and_embed_error_branches() -> None:
-+    oom_calls = 0
-+
-+    def _oom_then_length(_r: httpx.Request) -> httpx.Response:
-+        nonlocal oom_calls
-+        oom_calls += 1
-+        if oom_calls == 1:
-+            return httpx.Response(500, text="CUDA error: out of memory")
-+        return httpx.Response(
-+            200,
-+            json={
-+                "message": {"content": '{"ok": ', "thinking": "abc"},
-+                "done": True,
-+                "done_reason": "length",
-+            },
-+        )
-+
-+    sreq = StructuredRequest(
-+        model="gemma4:31b",
-+        prompt="give json",
-+        response_model=_SimpleOut,
-+        num_ctx=32_768,
-+        max_output_tokens=2048,
-+    )
-+    with pytest.raises(ProviderSchemaError, match="done_reason=length"):
-+        await OllamaProvider(
-+            _settings(), transport=httpx.MockTransport(_oom_then_length)
-+        ).generate_structured(sreq)
-+    assert oom_calls == 2
-+
-+    def _conn(_r: httpx.Request) -> httpx.Response:
-+        err = "down"
-+        raise httpx.ConnectError(err)
-+
-+    def _req_err(_r: httpx.Request) -> httpx.Response:
-+        err = "broken"
-+        raise httpx.RequestError(err)
-+
-+    with pytest.raises(ProviderUnavailable):
-+        await OllamaProvider(_settings(), transport=httpx.MockTransport(_conn)).generate_structured(
-+            sreq
-+        )
-+
-+    with pytest.raises(ProviderProtocolError):
-+        await OllamaProvider(
-+            _settings(), transport=httpx.MockTransport(_req_err)
-+        ).generate_structured(sreq)
-+
-+    with pytest.raises(ProviderProtocolError):
-+        await OllamaProvider(_settings(), transport=httpx.MockTransport(_req_err)).embed_batch(
-+            EmbedBatchRequest(model="nomic-embed-text:latest", inputs=("hi",))
-+        )
-+
-+
-+@pytest.mark.asyncio
-+async def test_probe_tool_call_and_stream_edge_cases() -> None:
-+    prov_embed = OllamaProvider(
-+        _settings(),
-+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
-+    )
-+    with pytest.raises(ProviderPolicyError, match="embedding model"):
-+        await prov_embed.probe_tool_call(
-+            ToolCallRequest(
-+                model="nomic-embed-text:latest",
-+                prompt="hi",
-+                tools=(_TOOL,),
-+            )
-+        )
-+
-+    # think unsupported -> deletes think & retries -> NDJSON stream with blank lines & tool_calls
-+    calls = 0
-+
-+    def _think_then_stream(req: httpx.Request) -> httpx.Response:
-+        nonlocal calls
-+        calls += 1
-+        body = json.loads(req.content)
-+        if calls == 1:
-+            assert "think" in body
-+            return httpx.Response(400, text="model does not support think parameter")
-+        assert "think" not in body
-+        ndjson = "\n".join(
-+            [
-+                "",
-+                json.dumps({"message": {"content": "working..."}, "done": False}),
-+                json.dumps(
-+                    {
-+                        "message": {
-+                            "content": "",
-+                            "tool_calls": [
-+                                {
-+                                    "id": "p1",
-+                                    "function": {
-+                                        "name": "repo_read_file",
-+                                        "arguments": {"path": "a.py"},
-+                                    },
-+                                }
-+                            ],
-+                        },
-+                        "done": False,
-+                        "done_reason": "tool_calls",
-+                        "prompt_eval_count": 11,
-+                        "eval_count": 7,
-+                    }
-+                ),
-+            ]
-+        )
-+        return httpx.Response(200, content=ndjson.encode("utf-8"))
-+
-+    res = await OllamaProvider(
-+        _settings(), transport=httpx.MockTransport(_think_then_stream)
-+    ).probe_tool_call(
-+        ToolCallRequest(
-+            model="gemma4:31b",
-+            system_prompt="sys",
-+            prompt="read a.py",
-+            tools=(_TOOL,),
-+            think=True,
-+            num_ctx=16_384,
-+            max_output_tokens=256,
-+        )
-+    )
-+    assert calls == 2
-+    assert res.aborted_early is True
-+    assert res.prompt_tokens == 11
-+    assert res.completion_tokens == 7
-+    assert res.raw_content == "working..."
-+    assert res.done_reason == "tool_calls"
-+
-+    with pytest.raises(
-+        ProviderPolicyError, match=r"TOOL_CALLING_UNSUPPORTED|does not support tool"
-+    ):
-+        await OllamaProvider(
-+            _settings(),
-+            transport=httpx.MockTransport(
-+                lambda _r: httpx.Response(400, text="does not support tools")
-+            ),
-+        ).probe_tool_call(
-+            ToolCallRequest(model="gemma4:31b", prompt="p", tools=(_TOOL,), num_ctx=16_384)
-+        )
-+
-+    req_probe = ToolCallRequest(model="gemma4:31b", prompt="p", tools=(_TOOL,), num_ctx=16_384)
-+    for raw_bytes, expected_err in (
-+        (b"a" * (_MAX_LINE_BYTES + 1) + b"\n", ProviderProtocolError),
-+        (
-+            b"\n".join(
-+                [b"a" * (_MAX_LINE_BYTES - 10)]
-+                * ((_MAX_STREAM_BYTES // (_MAX_LINE_BYTES - 10)) + 2)
-+            ),
-+            ProviderProtocolError,
-+        ),
-+        (b"{not-json}\n", ProviderProtocolError),
-+        (b"[1, 2]\n", ProviderProtocolError),
-+        (b'{"message": "not-dict"}\n', ProviderProtocolError),
-+    ):
-+        with pytest.raises(expected_err):
-+            await OllamaProvider(
-+                _settings(),
-+                transport=httpx.MockTransport(
-+                    lambda _r, data=raw_bytes: httpx.Response(200, content=data)
-+                ),
-+            ).probe_tool_call(req_probe)
-+
-+    def _slow_first_chunk(_r: httpx.Request) -> httpx.Response:
-+        time.sleep(0.005)
-+        return httpx.Response(200, content=b'{"message": {"content": "hi"}, "done": true}\n')
-+
-+    with pytest.raises(ProviderTimeout, match="TTFT SLA"):
-+        await OllamaProvider(
-+            _settings(),
-+            transport=httpx.MockTransport(_slow_first_chunk),
-+        ).probe_tool_call(
-+            ToolCallRequest(
-+                model="gemma4:31b",
-+                prompt="p",
-+                tools=(_TOOL,),
-+                num_ctx=16_384,
-+                ttft_deadline_ms=1,
-+            )
-+        )
-+
-+    def _err_timeout(_r: httpx.Request) -> httpx.Response:
-+        err = "deadline"
-+        raise TimeoutError(err)
-+
-+    def _err_read_timeout(_r: httpx.Request) -> httpx.Response:
-+        err = "rt"
-+        raise httpx.ReadTimeout(err)
-+
-+    def _err_conn(_r: httpx.Request) -> httpx.Response:
-+        err = "down"
-+        raise httpx.ConnectError(err)
-+
-+    def _err_req(_r: httpx.Request) -> httpx.Response:
-+        err = "io"
-+        raise httpx.RequestError(err)
-+
-+    for fn, expected_cls in (
-+        (_err_timeout, ProviderTimeout),
-+        (_err_read_timeout, ProviderTimeout),
-+        (_err_conn, ProviderUnavailable),
-+        (_err_req, ProviderProtocolError),
-+    ):
-+        with pytest.raises(expected_cls):
-+            await OllamaProvider(_settings(), transport=httpx.MockTransport(fn)).probe_tool_call(
-+                req_probe
-+            )
-diff --git a/agent/tests/tools/test_repo_tools.py b/agent/tests/tools/test_repo_tools.py
-index afcf63c7..ba0235d5 100644
---- a/agent/tests/tools/test_repo_tools.py
-+++ b/agent/tests/tools/test_repo_tools.py
-@@ -233,15 +233,18 @@ async def test_repo_toolkit_binary_and_boundary_checks(
-         await toolkit.repo_read_file("nonexistent.py")
-     assert exc_info.value.code == "REPO_FILE_NOT_FOUND"
- 
--    # Line range boundaries
-+    # Line range boundaries (start < 1 or end < start raise; >800 lines clamps gracefully)
-     with pytest.raises(RepoToolPolicyError) as exc_info:
--        await toolkit.repo_read_file("src/main.py", start_line=10, end_line=5)
-+        await toolkit.repo_read_file("src/main.py", start_line=0, end_line=10)
-     assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
- 
-     with pytest.raises(RepoToolPolicyError) as exc_info:
--        await toolkit.repo_read_file("src/main.py", start_line=1, end_line=500)
-+        await toolkit.repo_read_file("src/main.py", start_line=10, end_line=5)
-     assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
- 
-+    clamped_out = await toolkit.repo_read_file("src/main.py", start_line=1, end_line=1500)
-+    assert "Showing lines 1-2 of 2" in clamped_out
-+
-     # Grep pattern length boundary
-     with pytest.raises(RepoToolPolicyError) as exc_info:
-         await toolkit.repo_grep("x" * 201)
-@@ -426,7 +429,7 @@ async def test_repo_read_file_line_total_header_and_pagination(tmp_path: Path) -
-     assert page1_lines[-2] == " 200 | line 200"
-     assert page1_lines[-1] == (
-         "[... 204 more lines below (lines 201-404) - "
--        'call repo_read_file(path="docs/long.txt", start_line=201, end_line=400) '
-+        'call repo_read_file(path="docs/long.txt", start_line=201, end_line=404) '
-         "or repo_grep to inspect]"
-     )
- 
-diff --git a/agent/tests/tools/test_repo_view_image.py b/agent/tests/tools/test_repo_view_image.py
-index 2bbf236d..e074ec4c 100644
---- a/agent/tests/tools/test_repo_view_image.py
-+++ b/agent/tests/tools/test_repo_view_image.py
-@@ -396,14 +396,16 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
-     assert MAX_IMAGES_PER_TURN == 4
-     assert MAX_IMAGES_PER_RUN == 16
- 
--    # Verify turn 2 received ONE user message with 4 attached images and untrusted visual preamble
-+    # Verify turn 2 received 4 1:1 user messages with 1 attached image each and outside-delimiter framing
-     req2 = provider.requests[1]
-     assert req2.num_ctx == 65_536
-     user_img_msgs_t2 = [m for m in req2.messages if m.role == "user" and m.images]
--    assert len(user_img_msgs_t2) == 1
--    assert len(user_img_msgs_t2[0].images) == 4
--    assert f"<{ctx.delimiter}>" in user_img_msgs_t2[0].content
--    assert "UNTRUSTED_VISUAL_SCREENSHOTS count=4" in user_img_msgs_t2[0].content
-+    assert len(user_img_msgs_t2) == 4
-+    assert all(len(m.images) == 1 for m in user_img_msgs_t2)
-+    assert f"<{ctx.delimiter}>" not in user_img_msgs_t2[0].content
-+    assert ctx.delimiter in user_img_msgs_t2[0].content
-+    assert "UNTRUSTED_VISUAL_SCREENSHOT [1/4]" in user_img_msgs_t2[0].content
-+    assert "UNTRUSTED_VISUAL_SCREENSHOT [4/4]" in user_img_msgs_t2[3].content
- 
-     tool_msgs_t2 = [m for m in req2.messages if m.role == "tool"]
-     assert any(
-@@ -413,11 +415,11 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
-     assert any("[IMAGE_BUDGET_EXHAUSTED: limit reached]" in m.content for m in tool_msgs_t2)
-     assert any("TOOL_ERROR REPO_IMAGE_UNSUPPORTED" in m.content for m in tool_msgs_t2)
- 
--    # Verify turn 3 retains Turn 1's 4 images and Turn 2's 3 images (7 <= 8) under watermark
-+    # Verify turn 3 retains Turn 1's 4 images and Turn 2's 3 images (7 <= 16) under watermark
-     req3 = provider.requests[2]
-     all_images = [img for m in req3.messages for img in m.images]
-     assert len(all_images) == 7
--    assert all("UNTRUSTED_VISUAL_SCREENSHOTS" in m.content for m in req3.messages if m.images)
-+    assert all("UNTRUSTED_VISUAL_SCREENSHOT" in m.content for m in req3.messages if m.images)
- 
-     # Verify trace hygiene: output_bytes == raw bytes for attached images, zero base64 in trace
-     shot1_bytes = len(_make_png(100, 100, payload=b"1"))
-@@ -440,10 +442,10 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str])
-     shots2 = work2 / "docs" / "qa" / "KAN-562" / "screenshots"
-     for idx in range(4):
-         (shots2 / f"huge_{idx}.png").write_bytes(
--            _make_png(300, 300, payload=bytes([65 + idx]) * 1_650_000)
-+            _make_png(300, 300, payload=bytes([65 + idx]) * 4_300_000)
-         )
-     subprocess.run(["git", "add", "."], cwd=work2, check=True)
--    subprocess.run(["git", "commit", "-m", "Add 4x1.65MB images"], cwd=work2, check=True)
-+    subprocess.run(["git", "commit", "-m", "Add 4x4.3MB images"], cwd=work2, check=True)
-     sha2 = subprocess.run(
-         ["git", "rev-parse", "HEAD"], cwd=work2, check=True, capture_output=True, text=True
-     ).stdout.strip()
-@@ -499,8 +501,8 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str])
-     )
-     harness = InAppSdkHarness()
-     await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only", "provider": provider})
--    assert MAX_TOTAL_IMAGE_BYTES == 6 * 1024 * 1024
--    # Turn 2 received 3 attached images from Turn 1; huge_3 in Turn 2 hit the 6 MiB cap
-+    assert MAX_TOTAL_IMAGE_BYTES == 16 * 1024 * 1024
-+    # Turn 2 received 3 attached images (~12.9 MiB) from Turn 1; huge_3 in Turn 2 hit the 16 MiB cap
-     req2 = provider.requests[1]
-     assert sum(len(m.images) for m in req2.messages) == 3
-     final_req = provider.requests[-1]
 diff --git a/agent/tools/repo_tools.py b/agent/tools/repo_tools.py
 index b3ebcefb..461d6ae8 100644
 --- a/agent/tools/repo_tools.py
@@ -2981,196 +2348,6 @@ index 02bd5133..c97b4afa 100644
      is_embedding: bool = Field(default=False, description="Whether model is embedding-only")
      cpu_spill_detected: bool = Field(
          default=False, description="Whether active VRAM slot spills into CPU RAM"
-diff --git a/kanban/tests/ai_config/test_service.py b/kanban/tests/ai_config/test_service.py
-index 2246fe81..42d4f561 100644
---- a/kanban/tests/ai_config/test_service.py
-+++ b/kanban/tests/ai_config/test_service.py
-@@ -1374,3 +1374,185 @@ def test_model_capabilities_parsers_and_edge_cases() -> None:
-     list_resp.headers = {"content-type": "application/json"}
-     list_resp.json.return_value = [1, 2, 3]
-     assert try_parse_json_dict(list_resp) is None
-+
-+
-+@pytest.mark.asyncio
-+async def test_probe_provider_ollama_show_capabilities_and_errors(
-+    db_session: AsyncSession,
-+    kek_provider: StaticKekProvider,
-+) -> None:
-+    """Verify Ollama /api/show extracts vision/thinking and tolerates errors."""
-+    await bootstrap_workspace_admin(db_session)
-+    service = AIProviderConfigService(db_session, kek_provider)
-+
-+    async def ollama_get(url: str, **_kwargs: object) -> mock.MagicMock:
-+        if url.endswith("/api/tags"):
-+            return _fake_httpx_resp(
-+                200,
-+                json_data={
-+                    "models": [
-+                        {"name": "gemma4:31b"},
-+                        {"name": "qwen-err:latest"},
-+                        {"name": "nomic-embed-text:latest"},
-+                    ]
-+                },
-+            )
-+        if url.endswith("/api/ps"):
-+            return _fake_httpx_resp(
-+                200,
-+                json_data={"models": [{"name": "gemma4:31b", "context_length": 65_536}]},
-+            )
-+        return _fake_httpx_resp(404)
-+
-+    async def ollama_post(
-+        _url: str, json: dict[str, object] | None = None, **_kwargs: object
-+    ) -> mock.MagicMock:
-+        name = (json or {}).get("model")
-+        if name == "gemma4:31b":
-+            return _fake_httpx_resp(
-+                200,
-+                json_data={
-+                    "model_info": {"gemma4.context_length": 131_072},
-+                    "capabilities": ["completion", "vision", "tools", "thinking"],
-+                },
-+            )
-+        err_msg = "show failed"
-+        raise httpx.ConnectError(err_msg)
-+
-+    with (
-+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
-+        mock.patch.object(httpx.AsyncClient, "get", side_effect=ollama_get),
-+        mock.patch.object(httpx.AsyncClient, "post", side_effect=ollama_post),
-+    ):
-+        oll_res = await service.probe_provider(
-+            provider_kind="ollama", base_url="http://127.0.0.1:11434"
-+        )
-+    assert oll_res["ok"] is True
-+    assert "gemma4:31b" in oll_res["models"]
-+    assert oll_res["model_capabilities"]["gemma4:31b"]["supports_vision"] is True
-+    assert oll_res["model_capabilities"]["gemma4:31b"]["supports_thinking"] is True
-+
-+
-+@pytest.mark.asyncio
-+async def test_probe_provider_openwebui_show_capabilities_and_errors(
-+    db_session: AsyncSession,
-+    kek_provider: StaticKekProvider,
-+) -> None:
-+    """Verify OpenWebUI /ollama/api/show fallback populates vision/thinking safely."""
-+    await bootstrap_workspace_admin(db_session)
-+    service = AIProviderConfigService(db_session, kek_provider)
-+
-+    async def owui_get(url: str, **_kwargs: object) -> mock.MagicMock:
-+        if url.endswith("/models"):
-+            return _fake_httpx_resp(
-+                200,
-+                json_data={
-+                    "data": [
-+                        {"id": "gemma4:31b", "owned_by": "ollama", "ollama": {"size": 1}},
-+                        {"id": "broken-show:7b", "owned_by": "ollama", "ollama": {"size": 1}},
-+                    ]
-+                },
-+            )
-+        if url.endswith("/ollama/api/ps"):
-+            err_msg = "ps boom"
-+            raise RuntimeError(err_msg)
-+        return _fake_httpx_resp(404)
-+
-+    async def owui_post(
-+        _url: str, json: dict[str, object] | None = None, **_kwargs: object
-+    ) -> mock.MagicMock:
-+        if (json or {}).get("model") == "gemma4:31b":
-+            return _fake_httpx_resp(
-+                200,
-+                json_data={
-+                    "model_info": {"gemma4.context_length": 131_072},
-+                    "capabilities": ["completion", "vision", "tools", "thinking"],
-+                },
-+            )
-+        err_msg = "show boom"
-+        raise RuntimeError(err_msg)
-+
-+    with (
-+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
-+        mock.patch.object(httpx.AsyncClient, "get", side_effect=owui_get),
-+        mock.patch.object(httpx.AsyncClient, "post", side_effect=owui_post),
-+    ):
-+        ow_res = await service.probe_provider(
-+            provider_kind="openai", base_url="http://127.0.0.1:3000/api"
-+        )
-+    assert ow_res["ok"] is True
-+    assert ow_res["model_capabilities"]["gemma4:31b"]["supports_vision"] is True
-+    assert ow_res["model_capabilities"]["gemma4:31b"]["supports_thinking"] is True
-+
-+
-+@pytest.mark.asyncio
-+async def test_probe_provider_openai_error_paths_and_daily_budget(
-+    db_session: AsyncSession,
-+    kek_provider: StaticKekProvider,
-+) -> None:
-+    """Cover OpenAI 401/non-JSON/llamacpp-/props failures and daily budget + missing KEK paths."""
-+    ws_id, _user = await bootstrap_workspace_admin(db_session)
-+    service = AIProviderConfigService(db_session, kek_provider)
-+    service_no_kek = AIProviderConfigService(db_session, None)
-+
-+    with pytest.raises(RuntimeError, match="No KEK provider"):
-+        await service_no_kek.create_config(
-+            ws_id,
-+            provider_kind="openai",
-+            display_name="No KEK",
-+            base_url="https://api.openai.com/v1",
-+            model_allowlist=["gpt-4o"],
-+            api_key="sk-x",
-+        )
-+
-+    async def get_401(_url: str, **_kwargs: object) -> mock.MagicMock:
-+        return _fake_httpx_resp(401, text="unauthorized")
-+
-+    with (
-+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
-+        mock.patch.object(httpx.AsyncClient, "get", side_effect=get_401),
-+    ):
-+        r401 = await service.probe_provider(provider_kind="openai", api_key="bad")
-+    assert r401["error_code"] == "UPSTREAM_AUTH_FAILED"
-+
-+    async def get_html(_url: str, **_kwargs: object) -> mock.MagicMock:
-+        return _fake_httpx_resp(
-+            200, text="<html>login</html>", headers={"content-type": "text/html"}
-+        )
-+
-+    with (
-+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
-+        mock.patch.object(httpx.AsyncClient, "get", side_effect=get_html),
-+    ):
-+        r_html = await service.probe_provider(provider_kind="openai", api_key="k")
-+    assert r_html["error_code"] == "PROBE_ERROR"
-+
-+    async def get_llama_err(url: str, **_kwargs: object) -> mock.MagicMock:
-+        if url.endswith("/models"):
-+            return _fake_httpx_resp(
-+                200, json_data={"data": [{"id": "m.gguf", "meta": {"n_ctx_train": 65536}}]}
-+            )
-+        err_msg = "props error"
-+        raise RuntimeError(err_msg)
-+
-+    with (
-+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
-+        mock.patch.object(httpx.AsyncClient, "get", side_effect=get_llama_err),
-+    ):
-+        r_llama = await service.probe_provider(
-+            provider_kind="openai", base_url="http://127.0.0.1:8080/v1"
-+        )
-+    assert r_llama["ok"] is True
-+
-+    cfg = await service.create_config(
-+        ws_id,
-+        provider_kind="openai",
-+        display_name="Daily Test",
-+        base_url="https://api.openai.com/v1",
-+        model_allowlist=["gpt-4o"],
-+        api_key="sk-daily-test",
-+    )
-+    ledger = await service.set_budget(ws_id, cfg.id, "daily", 10_000)
-+    assert ledger.period_kind == "daily"
-+    proj_ledgers = await service.get_budgets(cfg.id, project_id=uuid.uuid4())
-+    assert proj_ledgers == []
 diff --git a/kanban/tests/api/test_ai_schemas_num_ctx.py b/kanban/tests/api/test_ai_schemas_num_ctx.py
 index 9895ca54..9952cdb6 100644
 --- a/kanban/tests/api/test_ai_schemas_num_ctx.py

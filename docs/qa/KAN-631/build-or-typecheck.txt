@@ -1,7 +1,7 @@
 uv run ruff check .
 All checks passed!
 uv run ruff format --check .
-3530 files already formatted
+3536 files already formatted
 uv run mypy
 Success: no issues found in 1522 source files
 uv run lint-imports

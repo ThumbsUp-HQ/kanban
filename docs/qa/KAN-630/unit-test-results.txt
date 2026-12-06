@@ -1,7 +1,254 @@
+Duration: 1m10s
+Command exited with code 0.
+
+Command output:
+........................................................................ [  6%]
+........................................................................ [ 13%]
+........................................................................ [ 19%]
+........................................................................ [ 26%]
+........................................................................ [ 33%]
+........................................................................ [ 39%]
+........................................................................ [ 46%]
+........................................................................ [ 52%]
+........................................................................ [ 59%]
+........................................................................ [ 66%]
+........................................................................ [ 72%]
+........................................................................ [ 79%]
+........................................................................ [ 86%]
+........................................................................ [ 92%]
+........................................................................ [ 99%]
+.......                                                                  [100%]
+=============================== warnings summary ===============================
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/websockets/exceptions.py:139: DeprecationWarning: ConnectionClosed.code is deprecated; use Protocol.close_code or ConnectionClosed.rcvd.code
+    warnings.warn(  # deprecated in 13.1 - 2024-09-21
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                                                  Stmts   Miss Branch BrPart  Cover
+-------------------------------------------------------------------------------------------------------
+agent/__init__.py                                                         1      0      0      0   100%
+agent/asgi.py                                                            19      0      8      1    96%
+agent/benchmarks/__init__.py                                              2      0      0      0   100%
+agent/benchmarks/gatelab/__init__.py                                      4      0      0      0   100%
+agent/benchmarks/gatelab/fixture_repo.py                                141      1     50      5    97%
+agent/benchmarks/gatelab/runner.py                                      153      0     42      0   100%
+agent/benchmarks/gatelab/scorer.py                                      264      1     54      4    98%
+agent/budget.py                                                         120      0     36      0   100%
+agent/cli.py                                                             81      1      8      1    98%
+agent/cli_commands/__init__.py                                            2      0      0      0   100%
+agent/cli_commands/benchmark_gatelab.py                                  75      0      6      0   100%
+agent/cli_commands/run_gate_worker.py                                    27     14      2      0    45%
+agent/cli_commands/validate_echo.py                                     186     62     56      5    65%
+agent/cli_commands/validate_qa_packet.py                                164      0     34      0   100%
+agent/cli_commands/validate_sparkle.py                                  264      1     70      5    98%
+agent/cli_commands/validate_sticky_promo.py                              98      0     20      1    99%
+agent/cli_commands/validate_tool_call.py                                168      3     46      5    96%
+agent/cli_commands/validate_transition.py                               894     19    346     22    96%
+agent/cli_commands/validate_verdict.py                                  119      2     38      5    96%
+agent/cli_report.py                                                     117      1     36      2    98%
+agent/context/__init__.py                                                 4      0      0      0   100%
+agent/context/repo_context.py                                            51      1     14      1    97%
+agent/context/transcript_collector.py                                     2      0      0      0   100%
+agent/context/transition_context.py                                     206      5     44      2    97%
+agent/context/verdict.py                                                117      2     24      1    98%
+agent/embeddings/__init__.py                                              4      0      0      0   100%
+agent/embeddings/base.py                                                 37      0      6      0   100%
+agent/embeddings/indexer.py                                             162      2     48      1    99%
+agent/embeddings/onnx_embedder.py                                       181      8     56      3    95%
+agent/embeddings/quantizer.py                                             3      0      0      0   100%
+agent/gates/__init__.py                                                   3      0      0      0   100%
+agent/gates/runner.py                                                   434      7    142     15    96%
+agent/gates/worker.py                                                   222      7     50      6    95%
+agent/harnesses/__init__.py                                               2      0      0      0   100%
+agent/harnesses/context_compressor.py                                   251      4    106      9    96%
+agent/harnesses/in_app_sdk.py                                          1076      6    378     31    97%
+agent/harnesses/remote_runner.py                                        109      7     42      7    91%
+agent/providers/__init__.py                                               6      0      0      0   100%
+agent/providers/air_gap.py                                               20      0     10      0   100%
+agent/providers/base.py                                                 322      5     46      2    98%
+agent/providers/circuit_breaker.py                                      121      0     30      0   100%
+agent/providers/errors.py                                                70      0      2      0   100%
+agent/providers/gemini.py                                               495     27    200     30    92%
+agent/providers/net_guard.py                                             11      0      0      0   100%
+agent/providers/ollama.py                                               825     12    276     19    97%
+agent/providers/openai_provider.py                                      610     62    234     49    86%
+agent/providers/registry.py                                              45      0     22      0   100%
+agent/providers/router.py                                               278     25     90     10    89%
+agent/providers/schema_utils.py                                         177      3     96      7    96%
+agent/qa_validator/__init__.py                                            5      0      0      0   100%
+agent/qa_validator/auditor.py                                            80      0     28      3    97%
+agent/qa_validator/bundle_inspector.py                                  311     10    128     10    95%
+agent/qa_validator/schemas.py                                            37      0      0      0   100%
+agent/remote_runner/__init__.py                                           5      0      0      0   100%
+agent/remote_runner/cli.py                                              166      3     34      3    97%
+agent/remote_runner/config.py                                            85      2     30      3    96%
+agent/remote_runner/daemon.py                                           200     18     52     11    87%
+agent/remote_runner/executor.py                                          94      1     28      3    97%
+agent/runners/__init__.py                                                 4      0      0      0   100%
+agent/runners/cli_pipe.py                                               264     12     88     16    92%
+agent/runners/repo_snapshot.py                                          132      3     46      5    96%
+agent/sparkle/__init__.py                                                 5      0      0      0   100%
+agent/sparkle/output_filter.py                                           29      0     12      0   100%
+agent/sparkle/pipeline.py                                               266      8     92     10    95%
+agent/sparkle/retrieval.py                                               98      0     32      0   100%
+agent/sparkle/router.py                                                 142     29     46      5    78%
+agent/sticky_promo/__init__.py                                            3      0      0      0   100%
+agent/sticky_promo/schemas.py                                            78      0     26      0   100%
+agent/sticky_promo/structurer.py                                        189      3     58      8    96%
+agent/testing/__init__.py                                                 2      0      0      0   100%
+agent/testing/fixtures.py                                               381     19    120      9    94%
+agent/testing/http_cassette.py                                          179     58     76      2    67%
+agent/tests/__init__.py                                                   0      0      0      0   100%
+agent/tests/cli/__init__.py                                               0      0      0      0   100%
+agent/tests/cli/test_benchmark_gatelab.py                               221      0      4      0   100%
+agent/tests/cli/test_cli_skeleton.py                                    186      0      0      0   100%
+agent/tests/cli/test_validate_qa_packet.py                              201      9      0      0    96%
+agent/tests/cli/test_validate_sparkle.py                                299      3     10      2    98%
+agent/tests/cli/test_validate_sticky_promo.py                            94      0      0      0   100%
+agent/tests/cli/test_validate_tool_call.py                              117      0      0      0   100%
+agent/tests/cli/test_validate_transition.py                             272      0      6      0   100%
+agent/tests/cli/test_validate_transition_forensics.py                   509      7     10      0    99%
+agent/tests/cli/test_validate_verdict.py                                174      0      0      0   100%
+agent/tests/context/__init__.py                                           0      0      0      0   100%
+agent/tests/context/test_repo_context.py                                 73      0      0      0   100%
+agent/tests/context/test_transcript_collector.py                         72      2      4      0    97%
+agent/tests/context/test_transition_context.py                          122      0      0      0   100%
+agent/tests/context/test_transition_context_spotlighting.py              56      0      2      0   100%
+agent/tests/context/test_verdict.py                                     138      0      0      0   100%
+agent/tests/embeddings/__init__.py                                        0      0      0      0   100%
+agent/tests/embeddings/test_base.py                                      57      0      0      0   100%
+agent/tests/embeddings/test_indexer.py                                  280      2      4      0    99%
+agent/tests/embeddings/test_matryoshka_quantizer.py                     210      1      6      1    99%
+agent/tests/embeddings/test_onnx_embedder.py                            181      6     10      2    96%
+agent/tests/gates/__init__.py                                             0      0      0      0   100%
+agent/tests/gates/test_gate_runner.py                                   802      1     14      0    99%
+agent/tests/gates/test_gate_runner_context_loading.py                   100      0      0      0   100%
+agent/tests/gates/test_gate_runner_lease_heartbeat.py                   112      2      2      0    98%
+agent/tests/gates/test_gate_runner_rls_session.py                       273      5     14      3    97%
+agent/tests/gates/test_gate_timeout_transcript_and_counts.py            127      2      0      0    98%
+agent/tests/gates/test_gate_worker_timeout_and_errors.py                 58      2      0      0    97%
+agent/tests/gates/test_runner_record_failure_regression.py               30      0      0      0   100%
+agent/tests/gates/test_runner_skip_locked.py                             60      0      0      0   100%
+agent/tests/gates/test_worker.py                                        150      1      0      0    99%
+agent/tests/harnesses/__init__.py                                         0      0      0      0   100%
+agent/tests/harnesses/test_context_compressor.py                        151      0      2      0   100%
+agent/tests/harnesses/test_gate_calibration_and_vision_retention.py     172      2     12      0    99%
+agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py     403      3     38      1    99%
+agent/tests/harnesses/test_hydrogen_parity_harness.py                   282      0     24      0   100%
+agent/tests/harnesses/test_in_app_sdk.py                                542     18     22      0    97%
+agent/tests/harnesses/test_in_app_sdk_clean_room_budgets.py              34      0      0      0   100%
+agent/tests/harnesses/test_in_app_sdk_loop.py                           278      3     22      1    99%
+agent/tests/harnesses/test_remote_runner_harness.py                     156      0      6      1    99%
+agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py         340      2     34      0    99%
+agent/tests/integration/__init__.py                                       0      0      0      0   100%
+agent/tests/integration/test_async_gate_fixture.py                      133      1      4      1    99%
+agent/tests/providers/__init__.py                                         0      0      0      0   100%
+agent/tests/providers/test_air_gap.py                                    45      0      0      0   100%
+agent/tests/providers/test_base_protocol.py                             206      0      2      0   100%
+agent/tests/providers/test_circuit_breaker.py                           128      0      6      0   100%
+agent/tests/providers/test_gemini.py                                    414     10     18      7    96%
+agent/tests/providers/test_gemini_chat_turn.py                          217      1      4      1    99%
+agent/tests/providers/test_multimodal_and_num_ctx.py                    432      5     44      6    98%
+agent/tests/providers/test_net_guard.py                                 113      0      2      0   100%
+agent/tests/providers/test_ollama.py                                    471     10     20     10    96%
+agent/tests/providers/test_ollama_chat_turn.py                           45      0      2      1    98%
+agent/tests/providers/test_ollama_coverage_parity.py                    193      0      8      0   100%
+agent/tests/providers/test_ollama_schema_and_retry.py                   149      0     16      0   100%
+agent/tests/providers/test_ollama_think.py                               59      0      4      0   100%
+agent/tests/providers/test_openai_chat_turn.py                          209      1      4      1    99%
+agent/tests/providers/test_openai_provider.py                           352     11     22     11    94%
+agent/tests/providers/test_probe_tool_call.py                           183      4     10      4    96%
+agent/tests/providers/test_router.py                                    446     39     34      9    90%
+agent/tests/providers/test_schema_utils.py                               79      0      0      0   100%
+agent/tests/qa_validator/__init__.py                                      0      0      0      0   100%
+agent/tests/qa_validator/test_auditor.py                                 76      1      2      1    97%
+agent/tests/qa_validator/test_bundle_inspector.py                       286      2      0      0    99%
+agent/tests/remote_runner/__init__.py                                     0      0      0      0   100%
+agent/tests/remote_runner/test_config_and_enroll.py                     174      0      0      0   100%
+agent/tests/remote_runner/test_daemon_e2e.py                            318      6      8      2    98%
+agent/tests/remote_runner/test_executor.py                              129      0      4      0   100%
+agent/tests/runners/__init__.py                                           0      0      0      0   100%
+agent/tests/runners/conftest.py                                          30      0      0      0   100%
+agent/tests/runners/test_cli_pipe.py                                    343      2      6      0    99%
+agent/tests/runners/test_repo_snapshot.py                               121      1      6      1    98%
+agent/tests/sparkle/__init__.py                                           0      0      0      0   100%
+agent/tests/sparkle/test_latency_budget.py                               60      2      2      0    97%
+agent/tests/sparkle/test_ollama_and_timeouts.py                         150      4     10      2    96%
+agent/tests/sparkle/test_output_filter.py                                40      0      0      0   100%
+agent/tests/sparkle/test_pipeline.py                                    274      5      6      1    98%
+agent/tests/sparkle/test_retrieval.py                                   155      0      6      0   100%
+agent/tests/sparkle/test_router_endpoint.py                             257      1      2      1    99%
+agent/tests/sticky_promo/__init__.py                                      0      0      0      0   100%
+agent/tests/sticky_promo/test_structurer.py                             196      0      0      0   100%
+agent/tests/test_budget.py                                              166      0      0      0   100%
+agent/tests/test_budget_real_wiring.py                                   43      0      0      0   100%
+agent/tests/test_remote_runner.py                                       312      2      8      1    99%
+agent/tests/test_smoke.py                                                 3      0      0      0   100%
+agent/tests/test_sparkle_pipeline.py                                    261      5     18      2    97%
+agent/tests/testing/__init__.py                                           0      0      0      0   100%
+agent/tests/testing/test_fixtures.py                                    312      7     28      7    96%
+agent/tests/testing/test_http_cassette.py                               133      0      0      0   100%
+agent/tests/tools/__init__.py                                             0      0      0      0   100%
+agent/tests/tools/test_mcp_read_tools.py                                118      2      4      0    98%
+agent/tests/tools/test_repo_path_and_mirror_alignment.py                109      0      2      0   100%
+agent/tests/tools/test_repo_path_guard.py                                63      0     12      0   100%
+agent/tests/tools/test_repo_tools.py                                    257      0      4      0   100%
+agent/tests/tools/test_repo_tools_signatures.py                          67      0      0      0   100%
+agent/tests/tools/test_repo_tools_tree_dirs.py                           86      2     16      2    96%
+agent/tests/tools/test_repo_view_image.py                               248      0     20      0   100%
+agent/tests/validation/__init__.py                                        0      0      0      0   100%
+agent/tests/validation/test_canary_tool_probe.py                        195      0      2      0   100%
+agent/tools/__init__.py                                                   5      0      0      0   100%
+agent/tools/mcp_read_tools.py                                            96      1     34      2    98%
+agent/tools/repo_path_guard.py                                          102      2     48      1    98%
+agent/tools/repo_tools.py                                               429     11    166      8    97%
+agent/tools/schemas.py                                                   75      0      6      0   100%
+agent/validation/__init__.py                                              4      0      0      0   100%
+agent/validation/canary.py                                              149      2     26      2    98%
+agent/validation/service.py                                             402    278    108      0    24%
+kanban/ai_config/__init__.py                                              3      0      0      0   100%
+kanban/ai_config/model_capabilities.py                                  298     68    118     29    73%
+kanban/ai_config/net_guard.py                                           129     15     74     10    85%
+kanban/ai_config/service.py                                             620    525    208      5    12%
+-------------------------------------------------------------------------------------------------------
+TOTAL                                                                 29998   1551   5064    476    93%
+1087 passed, 4 warnings in 68.09s (0:01:08)
+Name                                       Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------------
+agent/benchmarks/gatelab/__init__.py           4      0      0      0   100%
+agent/benchmarks/gatelab/fixture_repo.py     141      1     50      5    97%   132, 134->133, 145->150, 147->146, 155->152
+agent/benchmarks/gatelab/runner.py           153      0     42      0   100%
+agent/benchmarks/gatelab/scorer.py           264      1     54      4    98%   207->209, 282->285, 361->364, 395
+agent/cli_commands/benchmark_gatelab.py       75      0      6      0   100%
+agent/harnesses/context_compressor.py        251      4    106      9    96%   153->155, 158->162, 188->190, 229, 257, 343, 349, 371->373, 486->489
+agent/harnesses/in_app_sdk.py               1076      6    378     31    97%   488->493, 589->594, 593, 614->618, 616->618, 618->620, 718->721, 733->728, 839->842, 889->902, 902->exit, 944, 1078, 1121, 1126-1127, 1338->1814, 1433->1435, 1822->1857, 1928->1930, 1993->1995, 2188->2190, 2247->2279, 2323->2335, 2437->2454, 2442->2454, 2479->2488, 2496->2498, 2498->2500, 2500->2502, 2502->2504, 2537->2546, 2546->2549
+agent/providers/base.py                      322      5     46      2    98%   153, 421-422, 531-535
+agent/providers/ollama.py                    825     12    276     19    97%   159->173, 163->173, 194-195, 321->323, 496->498, 510, 541->546, 557->571, 751->753, 762->767, 795-796, 856-857, 920->923, 1117->1123, 1135-1139, 1172->1125, 1192, 1206-1207, 1310->1312, 1371->1376
+agent/tools/repo_tools.py                    429     11    166      8    97%   215->242, 217, 221, 229, 418-421, 423, 626-627, 658
+agent/tools/schemas.py                        75      0      6      0   100%
+kanban/ai_config/model_capabilities.py       298     68    118     29    73%   122, 145, 149-150, 164->163, 166->163, 168, 175-179, 201, 214-215, 243, 258, 268, 271, 275-276, 306, 331-338, 367->371, 376-377, 385-386, 398, 451-506, 521-529, 540->545, 543, 574, 580-585, 594-599, 622, 632, 634-635, 638
+--------------------------------------------------------------------------------------
+TOTAL                                       3913    108   1248    107    96%
+
+-------------------------------------------------------------------------------------------------------
+TOTAL                                                                153929 109525  24510    507    27%
+38 passed in 29.19s
 Name                                     Stmts   Miss Branch BrPart  Cover   Missing
 ------------------------------------------------------------------------------------
 agent/harnesses/context_compressor.py      251      4    106      9    96%   153->155, 158->162, 188->190, 229, 257, 343, 349, 371->373, 486->489
-agent/harnesses/in_app_sdk.py             1077      6    380     31    97%   488->493, 589->594, 593, 614->618, 616->618, 618->620, 720->723, 735->730, 841->844, 891->904, 904->exit, 946, 1080, 1123, 1128-1129, 1340->1816, 1435->1437, 1824->1859, 1925->1927, 1990->1992, 2185->2187, 2244->2276, 2320->2332, 2434->2451, 2439->2451, 2476->2485, 2493->2495, 2495->2497, 2497->2499, 2499->2501, 2534->2543, 2543->2546
+agent/harnesses/in_app_sdk.py             1076      6    378     31    97%   488->493, 589->594, 593, 614->618, 616->618, 618->620, 718->721, 733->728, 839->842, 889->902, 902->exit, 944, 1078, 1121, 1126-1127, 1338->1814, 1433->1435, 1822->1857, 1928->1930, 1993->1995, 2188->2190, 2247->2279, 2323->2335, 2437->2454, 2442->2454, 2479->2488, 2496->2498, 2498->2500, 2500->2502, 2502->2504, 2537->2546, 2546->2549
 agent/providers/base.py                    322      5     46      2    98%   153, 421-422, 531-535
 agent/providers/ollama.py                  825     12    276     19    97%   159->173, 163->173, 194-195, 321->323, 496->498, 510, 541->546, 557->571, 751->753, 762->767, 795-796, 856-857, 920->923, 1117->1123, 1135-1139, 1172->1125, 1192, 1206-1207, 1310->1312, 1371->1376
 agent/tools/repo_tools.py                  429     11    166      8    97%   215->242, 217, 221, 229, 418-421, 423, 626-627, 658
@@ -10,4 +257,4 @@ kanban/ai_config/model_capabilities.py     298      7    118      8    96%   145
 kanban/ai_config/service.py                620     14    208     16    96%   260, 520, 585-586, 608->610, 688-689, 770, 781-782, 845->857, 857->860, 986->991, 997->1007, 999->1007, 1002->1007, 1042->1057, 1184, 1194, 1283, 1362->1388, 1383-1384
 kanban/api/v1/admin/ai_schemas.py          166      0     22      0   100%
 ------------------------------------------------------------------------------------
-TOTAL                                     4063     59   1328     93    97%
+TOTAL                                     4062     59   1326     93    97%
