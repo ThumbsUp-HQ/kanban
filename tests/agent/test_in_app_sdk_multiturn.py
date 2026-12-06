@@ -105,7 +105,7 @@ class ScriptedProvider:
         self.verdict = verdict or {
             "decision": "approve",
             "reason_markdown": "verified",
-            "grade": "B+",
+            "grade": "A-",
             "cited_files": ["src/main.py"],
         }
         self.requests: list[ChatTurnRequest] = []
@@ -150,7 +150,7 @@ async def test_multiturn_approve_with_grade(repo: tuple[Path, str]) -> None:
     harness = InAppSdkHarness(provider=prov)
     out = json.loads(await harness.run(ctx, {"slug": "reality-checker"}))
     assert out["decision"] == "approve"
-    assert out["grade"] == "B+"
+    assert out["grade"] == "A-"
     assert out["cited_files"] == ["src/main.py"]
     assert out["nonce"] == NONCE
     assert [t.tool_name for t in harness.last_tool_traces] == ["repo_tree", "repo_read_file"]
@@ -239,8 +239,11 @@ async def test_repo_tools_absent_without_repo() -> None:
 
 
 async def test_mcp_tools_listed_when_configured(repo: tuple[Path, str]) -> None:
+    async def _mcp_stub(_tool: str, _args: dict[str, Any]) -> str:
+        return "ok"
+
     prov = ScriptedProvider([])
-    await InAppSdkHarness(provider=prov).run(make_ctx(repo, mcp=True), {})
+    await InAppSdkHarness(provider=prov, mcp_transport=_mcp_stub).run(make_ctx(repo, mcp=True), {})
     names = {t.name for t in prov.requests[0].tools}
     assert names == {t.name for t in REPO_TOOL_DEFINITIONS + MCP_READ_TOOL_DEFINITIONS}
 
@@ -432,7 +435,7 @@ async def test_tree_grep_log_exclude_secrets(repo: tuple[Path, str]) -> None:
     assert "terraform.tfvars" not in tree
     assert ".aws" not in tree
     grep_out = await kit.repo_grep("k=v")
-    assert grep_out == ""
+    assert grep_out == "[0 matches for pattern 'k=v' in .]"
     assert "src/main.py" in await kit.repo_grep("hello")
     assert "init" in await kit.repo_git_log()
     assert await kit.repo_git_diff(repo[1]) == ""

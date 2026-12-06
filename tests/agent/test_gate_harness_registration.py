@@ -13,7 +13,7 @@ from agent.context.verdict import TransitionVerdict, VerdictParseError, parse_ve
 from agent.gates.worker import HarnessRegistry
 
 NONCE = "n" * 24
-GRADES = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "F"]
+GRADES = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"]
 
 
 def test_registry_registers_all_default_harnesses() -> None:
@@ -34,7 +34,7 @@ def test_transition_verdict_accepts_grade(grade: Any) -> None:
     assert verdict.grade == grade
 
 
-@pytest.mark.parametrize("grade", ["D", "a", "A++", "", "Z"])
+@pytest.mark.parametrize("grade", ["E", "a", "A++", "", "Z"])
 def test_transition_verdict_rejects_invalid_grade(grade: Any) -> None:
     with pytest.raises(ValidationError):
         TransitionVerdict(nonce=NONCE, decision="approve", reason_markdown="ok", grade=grade)
@@ -67,4 +67,4 @@ def test_parse_verdict_output_forwards_grade(grade: str | None) -> None:
 def test_parse_verdict_output_rejects_invalid_grade() -> None:
     ctx = SimpleNamespace(verdict_nonce=NONCE, allowed_mutable_fields=frozenset())
     with pytest.raises(VerdictParseError):
-        parse_verdict_output(_raw("D").encode("utf-8"), ctx)  # type: ignore[arg-type]
+        parse_verdict_output(_raw("E").encode("utf-8"), ctx)  # type: ignore[arg-type]
