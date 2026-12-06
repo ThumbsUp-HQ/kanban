@@ -21,6 +21,8 @@ a74998f941f21c40ccc2ac00d8266a903fffd273ab2c7d190295021ada4974fb  docs/qa/KAN-62
 c93ddd60e5cab3895f9bbb417409608ff5465c75f7122b6aa46256645c2d5154  docs/qa/KAN-623/unit-test-results.txt
 61f405319699975d020e29005787e65cdbda532d44c5211f845d1ff2ebedb450  docs/qa/KAN-623/build-check.txt
 582b03a886f8dcd1e0684ad711a6481e2301a98d1e889903e16a3ee2375905ab  docs/qa/KAN-623/message-to-reality-checker.md
+5433f4fb96c7d11bdbc72f64bb91a8839ac5b2240e0663d89a124d87d4a97563  docs/qa/KAN-623/api-specialist-review.md
+a78ee3bf6e96800ec874b77f08fad9d6f38656b08b044f7e0e45b162ec676a6a  docs/qa/KAN-623/ui-specialist-review.md
 e8230da8ca590fa2f6c7b98b18469596ffc57c64119994165b3842d050db241c  docs/qa/KAN-623/screenshots/01-desktop-light-before-reorder.png
 a933c765d9d8ec47ebdc4a5cbc1938756dfc7b30a3a25cb0a87691feaa92c26d  docs/qa/KAN-623/screenshots/02-desktop-light-active-drag-drop-indicator.png
 192c4554bf2c92f53f8ab59a64ec3e21738636d9019bd20d5cf5e5b3c5b46b24  docs/qa/KAN-623/screenshots/03-desktop-light-after-reorder-reloaded.png
