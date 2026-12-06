@@ -256,14 +256,6 @@ class SetupBootstrapService:
             text("UPDATE workspaces SET name = :name, slug = :slug WHERE id = :ws_id"),
             {"name": ws_name, "slug": ws_slug, "ws_id": workspace_id},
         )
-        await session.execute(
-            text(
-                "UPDATE workspace_settings "
-                "SET display_name = substring(CAST(:name AS text) from 1 for 80) "
-                "WHERE workspace_id = :ws_id"
-            ),
-            {"name": ws_name, "ws_id": workspace_id},
-        )
 
         # Provision initial project if provided
         p_name = (project_name or "Default Project").strip()

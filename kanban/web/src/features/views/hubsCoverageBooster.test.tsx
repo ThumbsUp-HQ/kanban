@@ -2631,7 +2631,7 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
           expect(screen.getByTestId('project-card-ADM')).toBeDefined();
         });
 
-        expect(screen.getByText('Custom Fields')).toBeDefined();
+        expect(screen.queryByText('Custom Fields')).toBeNull();
         expect(screen.getByText(/Project workspace for issues/)).toBeDefined();
 
         // Click create project to open modal

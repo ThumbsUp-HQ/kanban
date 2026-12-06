@@ -184,9 +184,8 @@ async def test_claim_initial_admin_binds_rls_context(monkeypatch: pytest.MonkeyP
         "local_card_id": local_card_id,
     }
 
-    # 2. UPDATE workspaces & workspace_settings
+    # 2. UPDATE workspaces
     update_res = MagicMock()
-    update_ws_settings_res = MagicMock()
 
     # 3. SELECT id FROM projects (returns None to trigger insert)
     proj_check_res = MagicMock()
@@ -206,7 +205,6 @@ async def test_claim_initial_admin_binds_rls_context(monkeypatch: pytest.MonkeyP
     mock_session.execute.side_effect = [
         consume_res,
         update_res,
-        update_ws_settings_res,
         proj_check_res,
         proj_res,
         obj_res,
@@ -410,14 +408,12 @@ async def test_claim_initial_admin_existing_project_skips_insert(
         "local_card_id": local_card_id,
     }
     update_res = MagicMock()
-    update_ws_settings_res = MagicMock()
     proj_check_res = MagicMock()
     proj_check_res.first.return_value = (uuid.uuid4(),)
 
     mock_session.execute.side_effect = [
         consume_res,
         update_res,
-        update_ws_settings_res,
         proj_check_res,
     ]
 
@@ -439,8 +435,6 @@ async def test_claim_initial_admin_existing_project_skips_insert(
     assert card_id == str(local_card_id)
     ws_update_call = mock_session.execute.call_args_list[1]
     assert ws_update_call.args[1]["name"] == "General"
-    settings_update_call = mock_session.execute.call_args_list[2]
-    assert settings_update_call.args[1]["name"] == "General"
 
 
 def test_resolve_key_material_loads_when_none(monkeypatch: pytest.MonkeyPatch) -> None:

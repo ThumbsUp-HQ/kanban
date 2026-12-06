@@ -600,8 +600,8 @@ async def test_skip_loaded_sequences_inheritance_and_explicit_override(
     await api_env.seed.execute(
         text(
             "INSERT INTO workspace_settings "
-            "(workspace_id, display_name, default_skip_loaded_sequence_numbers) "
-            "VALUES (:ws, 'Workspace', TRUE) "
+            "(workspace_id, default_skip_loaded_sequence_numbers) "
+            "VALUES (:ws, TRUE) "
             "ON CONFLICT (workspace_id) DO UPDATE SET default_skip_loaded_sequence_numbers = TRUE"
         ),
         {"ws": admin.workspace_id},
