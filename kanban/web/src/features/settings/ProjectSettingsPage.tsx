@@ -51,6 +51,11 @@ import { AgentOnboardingPromptCard } from './AgentOnboardingPromptCard';
 import { McpAccessStudio } from './McpAccessStudio';
 import { WorkflowStudioPage } from '../workflows/WorkflowStudioPage';
 import { CustomFieldDefinitionEditor } from '../custom-fields/CustomFieldDefinitionEditor';
+import { ProjectPublicSharePanel } from './ProjectPublicSharePanel';
+import {
+  PUBLIC_SHARES_CHANGED_EVENT,
+  type PublicShareAdminListResponse,
+} from '../public-share/publicShareApi';
 import {
   CORE_ISSUES_LOCKED_BADGE_TEXT,
   DEFAULT_WORKSPACE_FEATURES,
@@ -58,6 +63,7 @@ import {
   PROJECT_FEATURE_GROUPS,
   PROJECT_FEATURE_KEYS,
   applyProjectFeatureTriState,
+  computeEffectiveProjectFeatures,
   getProjectFeatureTriState,
   normalizeProjectOverrides,
   normalizeWorkspaceFeatures,
@@ -243,6 +249,7 @@ export type SettingsTab =
   | 'members'
   | 'roles'
   | 'mcp'
+  | 'public-share'
   | 'workflows'
   | 'custom-fields'
   | 'ai-agents'
@@ -290,6 +297,7 @@ export const PROJECT_SETTINGS_GROUPS: readonly [
       { id: 'members', label: 'Members & Access', testId: 'tab-members' },
       { id: 'roles', label: 'Roles & Permissions', testId: 'tab-roles' },
       { id: 'mcp', label: 'MCP Keys', testId: 'tab-mcp' },
+      { id: 'public-share', label: 'Public Share', testId: 'tab-public-share' },
     ],
   },
   {
@@ -318,6 +326,9 @@ export function resolveSettingsTab(raw?: string | null): SettingsTab {
   if (clean === 'members' || clean === 'members-access') return 'members';
   if (clean === 'roles' || clean === 'roles-permissions') return 'roles';
   if (clean === 'mcp' || clean === 'mcp-keys') return 'mcp';
+  if (clean === 'public-share' || clean === 'public-shares' || clean === 'sharing') {
+    return 'public-share';
+  }
   if (clean === 'workflows' || clean === 'workflow-automation' || clean === 'integrations') {
     return 'workflows';
   }
@@ -329,7 +340,7 @@ export function resolveSettingsTab(raw?: string | null): SettingsTab {
 }
 
 export function getGroupForTab(tab: SettingsTab): SettingsGroup {
-  if (tab === 'members' || tab === 'roles' || tab === 'mcp') {
+  if (tab === 'members' || tab === 'roles' || tab === 'mcp' || tab === 'public-share') {
     return 'security';
   }
   if (
@@ -399,6 +410,8 @@ export function ProjectSettingsPage(): JSX.Element {
   const [trashedItems, setTrashedItems] = useState<TrashedItem[]>([]);
   const [principalsList, setPrincipalsList] = useState<WorkspacePrincipalItem[]>([]);
   const [isServerAdmin, setIsServerAdmin] = useState<boolean>(false);
+  const [isWorkspaceAdmin, setIsWorkspaceAdmin] = useState<boolean>(false);
+  const [activePublicShareCount, setActivePublicShareCount] = useState<number>(0);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -719,16 +732,34 @@ export function ProjectSettingsPage(): JSX.Element {
           // Ignore
         }
 
-        // Check if server admin
+        // Check if server or workspace admin
         try {
           const userRes = (await apiFetch('GET', '/api/v1/auth/me' as never)) as {
             is_server_admin?: boolean;
+            is_workspace_admin?: boolean;
+            workspace_role?: string | null;
           };
           if (active) {
             setIsServerAdmin(Boolean(userRes.is_server_admin));
+            setIsWorkspaceAdmin(
+              Boolean(userRes.is_workspace_admin) || userRes.workspace_role === 'WORKSPACE_ADMIN',
+            );
           }
         } catch {
           // Ignore
+        }
+
+        // Load active public share count for live badge
+        try {
+          const sharesRes = (await apiFetch(
+            'GET',
+            `/api/v1/projects/${encodeURIComponent(projectKey)}/public-shares?include_revoked=false` as never,
+          )) as Partial<PublicShareAdminListResponse> | null;
+          if (active && sharesRes && typeof sharesRes.active_count === 'number') {
+            setActivePublicShareCount(sharesRes.active_count);
+          }
+        } catch {
+          // Ignore when unauthorized or unmocked in unit tests
         }
 
         // Load trash items
@@ -1893,6 +1924,30 @@ export function ProjectSettingsPage(): JSX.Element {
     })();
   };
 
+  useEffect(() => {
+    const handlePublicSharesChanged = (e: Event): void => {
+      const detail = (e as CustomEvent<{ projectKey?: string; activeCount?: number } | undefined>).detail;
+      if (detail?.projectKey === projectKey && typeof detail.activeCount === 'number') {
+        setActivePublicShareCount(detail.activeCount);
+      }
+    };
+    window.addEventListener(PUBLIC_SHARES_CHANGED_EVENT, handlePublicSharesChanged);
+    return () => {
+      window.removeEventListener(PUBLIC_SHARES_CHANGED_EVENT, handlePublicSharesChanged);
+    };
+  }, [projectKey]);
+
+  const effectiveProjectFeatures = useMemo(
+    () =>
+      computeEffectiveProjectFeatures({
+        workspaceFeatures,
+        featureOverrides,
+        effectiveFeatures: project?.effective_features,
+        modulesEnabled,
+      }),
+    [workspaceFeatures, featureOverrides, project?.effective_features, modulesEnabled],
+  );
+
   if (isLoading) {
     return (
       <div data-testid="project-settings-page" className="kb-settings-container">
@@ -1981,10 +2036,25 @@ export function ProjectSettingsPage(): JSX.Element {
       </Link>
       <header className="kb-settings-header">
         <div>
-          <h1 className="kb-settings-title">
-            Project Settings:{' '}
-            {project?.name !== undefined && project.name.length > 0 ? project.name : projectKey}
-          </h1>
+          <div className="kb-settings-title-row">
+            <h1 className="kb-settings-title">
+              Project Settings:{' '}
+              {project?.name !== undefined && project.name.length > 0 ? project.name : projectKey}
+            </h1>
+            {activePublicShareCount > 0 && (
+              <button
+                type="button"
+                className="kb-settings-public-share-badge"
+                data-testid="project-settings-public-share-badge"
+                onClick={() => {
+                  handleTabSwitch('public-share');
+                }}
+              >
+                🌐 {activePublicShareCount} Public{' '}
+                {activePublicShareCount === 1 ? 'Link' : 'Links'} Active
+              </button>
+            )}
+          </div>
           <p className="kb-settings-subtitle">
             Manage general metadata, workflow states, WIP limits, priorities, labels, access, trash,
             and lifecycle.
@@ -2049,7 +2119,15 @@ export function ProjectSettingsPage(): JSX.Element {
                 handleTabSwitch(tab.id);
               }}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.id === 'public-share' && activePublicShareCount > 0 && (
+                <span
+                  className="kb-settings-tab-count-pill"
+                  data-testid="tab-public-share-count"
+                >
+                  {activePublicShareCount}
+                </span>
+              )}
             </button>
           );
         })}
@@ -3676,6 +3754,17 @@ export function ProjectSettingsPage(): JSX.Element {
                 projectKeyOverride={projectKey}
               />,
             )}
+          </div>
+        )}
+
+        {activeTab === 'public-share' && (
+          <div className="kb-settings-section" data-testid="project-public-share-section">
+            <ProjectPublicSharePanel
+              projectKey={projectKey}
+              isWorkspaceAdmin={isServerAdmin || isWorkspaceAdmin}
+              effectiveFeatures={effectiveProjectFeatures}
+              onActiveCountChange={setActivePublicShareCount}
+            />
           </div>
         )}
 

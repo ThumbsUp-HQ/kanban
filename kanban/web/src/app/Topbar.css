@@ -176,6 +176,34 @@
   -webkit-user-select: none;
 }
 
+.kb-header-public-share-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-full, 9999px);
+  border: 1px solid var(--callout-warning-border);
+  background: var(--callout-warning-bg);
+  color: var(--callout-warning-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kb-header-public-share-pill:hover {
+  filter: brightness(0.95);
+  text-decoration: underline;
+}
+
+.kb-header-public-share-pill:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .kb-avatar-wrapper {
   position: relative;
 }

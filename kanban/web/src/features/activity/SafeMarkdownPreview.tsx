@@ -33,6 +33,7 @@ interface SafeMarkdownPreviewProps {
   readonly className?: string;
   readonly disableMedia?: boolean;
   readonly suppressRawHtml?: boolean;
+  readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
 export interface MdastNode {
@@ -104,12 +105,14 @@ export interface RenderContext {
   svgIdx: number;
   disableMedia: boolean;
   suppressRawHtml: boolean;
+  resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
 interface InlineOptions {
   readonly pdfCounterRef?: { count: number };
   readonly disableMedia?: boolean;
   readonly suppressRawHtml?: boolean;
+  readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
 export function renderInlineNodes(
@@ -121,7 +124,13 @@ export function renderInlineNodes(
   const pdfRef = options?.pdfCounterRef ?? { count: 0 };
   const disableMedia = Boolean(options?.disableMedia);
   const suppressRawHtml = Boolean(options?.suppressRawHtml);
-  const nextOpts: InlineOptions = { pdfCounterRef: pdfRef, disableMedia, suppressRawHtml };
+  const resolveAttachmentUrl = options?.resolveAttachmentUrl;
+  const nextOpts: InlineOptions = {
+    pdfCounterRef: pdfRef,
+    disableMedia,
+    suppressRawHtml,
+    resolveAttachmentUrl,
+  };
   const out: ReactNode[] = [];
   let suppressedTagDepth = 0;
 
@@ -185,6 +194,7 @@ export function renderInlineNodes(
               key={key}
               src={imgUrl}
               alt={imgAlt}
+              resolveAttachmentUrl={resolveAttachmentUrl}
               testId={`${keyPrefix}-media-${String(idx)}`}
             />,
           );
@@ -208,7 +218,7 @@ export function renderInlineNodes(
 
           if (isPdfAttachment) {
             const pdfIdx = pdfRef.count++;
-            const resolved = resolveMediaUrl(linkUrl);
+            const resolved = resolveMediaUrl(linkUrl, { resolveAttachmentUrl });
             out.push(
               <PdfAttachmentCard
                 key={key}
@@ -216,6 +226,20 @@ export function renderInlineNodes(
                 downloadUrl={resolved.url}
                 testId={`${keyPrefix}-pdf-${String(pdfIdx)}`}
               />,
+            );
+          } else if (lowerUrl.startsWith('attachment://') && resolveAttachmentUrl) {
+            const resolved = resolveMediaUrl(linkUrl, { resolveAttachmentUrl });
+            out.push(
+              <a
+                key={key}
+                href={resolved.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="safe-md__link"
+                title={node.title ?? undefined}
+              >
+                {linkChildren}
+              </a>,
             );
           } else if (isGateTranscriptUrl(linkUrl)) {
             out.push(
@@ -353,6 +377,7 @@ function inlineOptsFromCtx(ctx: RenderContext): InlineOptions {
   return {
     disableMedia: ctx.disableMedia,
     suppressRawHtml: ctx.suppressRawHtml,
+    resolveAttachmentUrl: ctx.resolveAttachmentUrl,
   };
 }
 
@@ -530,6 +555,7 @@ function renderSingleHtmlDetails(
             className="safe-md__details-inner"
             disableMedia={ctx.disableMedia}
             suppressRawHtml={ctx.suppressRawHtml}
+            resolveAttachmentUrl={ctx.resolveAttachmentUrl}
           />
         </div>
       )}
@@ -756,6 +782,7 @@ export function SafeMarkdownPreview({
   className = 'safe-md-preview',
   disableMedia = false,
   suppressRawHtml = false,
+  resolveAttachmentUrl,
 }: SafeMarkdownPreviewProps): JSX.Element {
   if (customRenderer) {
     const customResult = customRenderer(markdown);
@@ -766,7 +793,13 @@ export function SafeMarkdownPreview({
 
   const normalized = markdown.replace(/\r\n/g, '\n');
   const tree = remarkProcessor.parse(normalized) as unknown as MdastNode;
-  const ctx: RenderContext = { blockIdx: 0, svgIdx: 0, disableMedia, suppressRawHtml };
+  const ctx: RenderContext = {
+    blockIdx: 0,
+    svgIdx: 0,
+    disableMedia,
+    suppressRawHtml,
+    resolveAttachmentUrl,
+  };
   const blocks = renderBlockNodes(tree.children ?? [], ctx);
 
   return <div className={className}>{blocks}</div>;

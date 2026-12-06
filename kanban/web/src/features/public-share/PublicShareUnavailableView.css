@@ -1,0 +1,76 @@
+/* Copyright 2026 Kanban Platform Contributors */
+/* Apache-2.0 License. See LICENSE for details. */
+
+/**
+ * Styles for PublicShareUnavailableView (KAN-605).
+ * Pure semantic design tokens across Light, Dark, and System themes; zero inline styles.
+ */
+
+.kb-public-unavailable {
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6, 24px);
+  background: var(--surface-canvas);
+  color: var(--fg-primary);
+  box-sizing: border-box;
+}
+
+.kb-public-unavailable__card {
+  width: 100%;
+  max-width: 480px;
+  padding: var(--space-8, 32px);
+  border-radius: var(--radius-xl, 16px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3, 12px);
+  box-sizing: border-box;
+}
+
+.kb-public-unavailable__brand {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--fg-secondary);
+  letter-spacing: -0.01em;
+}
+
+.kb-public-unavailable__icon {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-full, 9999px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.5rem;
+  background: var(--surface-well);
+  border: 1px solid var(--border-subtle);
+}
+
+.kb-public-unavailable__title {
+  margin: 0;
+  font-size: var(--type-page-title, 1.5rem);
+  font-weight: var(--type-page-title-weight, 700);
+  line-height: var(--type-page-title-lh, 1.25);
+  color: var(--fg-primary);
+}
+
+.kb-public-unavailable__message {
+  margin: 0;
+  font-size: var(--text-base, 0.9375rem);
+  line-height: 1.55;
+  color: var(--fg-primary);
+}
+
+.kb-public-unavailable__hint {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
